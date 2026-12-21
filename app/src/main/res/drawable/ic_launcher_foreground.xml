@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Launcher icon, foreground layer: the logo's play symbol and sound bars
+  (tools/icons/StreamShield-SonicFlow-SolarFlare.svg, drawn in its 180-unit square). The 108 dp
+  layer is 270 units, so the logo's square fills the 72 dp a launcher shows, as in the original.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="270"
+    android:viewportHeight="270">
+    <group
+        android:translateX="41.5"
+        android:translateY="45">
+        <path android:pathData="M33,78 a6,6 0 0 1 6,6 v12 a6,6 0 0 1 -6,6 a6,6 0 0 1 -6,-6 v-12 a6,6 0 0 1 6,-6 z M52.5,61 a6.5,6.5 0 0 1 6.5,6.5 v45 a6.5,6.5 0 0 1 -6.5,6.5 a6.5,6.5 0 0 1 -6.5,-6.5 v-45 a6.5,6.5 0 0 1 6.5,-6.5 z M77,43 Q67,37 67,50 V130 Q67,143 77,137 L119,98 Q130,90 119,82 Z M136.5,69 a6.5,6.5 0 0 1 6.5,6.5 v29 a6.5,6.5 0 0 1 -6.5,6.5 a6.5,6.5 0 0 1 -6.5,-6.5 v-29 a6.5,6.5 0 0 1 6.5,-6.5 z M155,82 a5,5 0 0 1 5,5 v6 a5,5 0 0 1 -5,5 a5,5 0 0 1 -5,-5 v-6 a5,5 0 0 1 5,-5 z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="27"
+                    android:startY="90"
+                    android:endX="160"
+                    android:endY="90">
+                    <item android:offset="0" android:color="#FFFFDA8C" />
+                    <item android:offset="0.25" android:color="#FFFFB276" />
+                    <item android:offset="0.5" android:color="#FFFF886F" />
+                    <item android:offset="0.75" android:color="#FFF16C9E" />
+                    <item android:offset="1" android:color="#FFD77BE6" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

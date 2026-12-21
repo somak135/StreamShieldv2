@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 180 180" role="img" aria-labelledby="title desc">
+  <title id="title">StreamShield — Sonic Flow, Solar Flare</title>
+  <desc id="desc">A rounded play symbol surrounded by asymmetrical audio waveform bars, in a continuous yellow, orange, coral, pink and violet gradient on a near-black rounded square.</desc>
+  <defs>
+    <linearGradient id="solar-flare" x1="27" y1="90" x2="160" y2="90" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFDA8C"/>
+      <stop offset=".25" stop-color="#FFB276"/>
+      <stop offset=".50" stop-color="#FF886F"/>
+      <stop offset=".75" stop-color="#F16C9E"/>
+      <stop offset="1" stop-color="#D77BE6"/>
+    </linearGradient>
+  </defs>
+  <rect width="180" height="180" rx="43" fill="#121116"/>
+  <g fill="url(#solar-flare)" transform="translate(-3.5 0)">
+    <rect x="27" y="78" width="12" height="24" rx="6"/>
+    <rect x="46" y="61" width="13" height="58" rx="6.5"/>
+    <path d="M77 43 Q67 37 67 50 V130 Q67 143 77 137 L119 98 Q130 90 119 82Z"/>
+    <rect x="130" y="69" width="13" height="42" rx="6.5"/>
+    <rect x="150" y="82" width="10" height="16" rx="5"/>
+  </g>
+</svg>

@@ -7,6 +7,11 @@ Releases are published from version tags: <https://github.com/streamshield-app/S
 In [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) after `c6f91f2` (the fork
 keeps its application id `com.aistudio.streamshield.vytkzp`):
 
+- **New logo** ("Sonic Flow, Solar Flare": a gradient play symbol between sound bars on a
+  near-black square) for the app icon, the themed icon and the logo in the top bars, drawn as
+  vectors from the SVG in `tools/icons`.
+- **Search hides the bottom tabs** while it is open, as in the YouTube app; a minimized video
+  stays above the keyboard.
 - **Lists keep your place.** Home, Music, Subscriptions and Library used to jump back to the top
   after another tab, a video or a channel page; like the YouTube app they now stay where you
   were. Tapping the tab you are on takes its list back to the top.
