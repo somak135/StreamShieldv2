@@ -144,7 +144,9 @@ fun HomeScreen(
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            AppTopBar("StreamShield") {
+            // The owner's choice (2026-12-21): Home is titled like the YouTube app's (the word only;
+            // the icon stays the app's own).
+            AppTopBar("YouTube") {
                 IconButton(onClick = { searching = true }, modifier = Modifier.testTag("home_search")) {
                     Icon(Icons.Default.Search, contentDescription = "Search")
                 }
