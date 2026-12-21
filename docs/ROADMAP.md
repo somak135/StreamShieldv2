@@ -90,6 +90,14 @@ Confirm the activity class name with `adb shell cmd package resolve-activity` be
 
 ## Tier 2: open videos inside the already-loaded YouTube page (medium)
 
+**Status (2026-12-21, emulator): done** (branch `feel/youtube-like`, AGENTS "Opening a video
+without a reload"). Mechanism: a click on a temporary `/watch?v=…` link in the page, which
+YouTube's router handles; fallback to a load after 1.5 s. Video opened by link while a video page
+is loaded: playing 0.71–0.97 s after the tap instead of 1.08–1.37 s, title 0.84–0.90 s instead
+of 1.74–2.17 s, no reload. Checked: resume (`&t=` honoured), the same video again (expands, no
+reload), Back, autoplay with the screen off, the placeholder hand-over (no black frames). Not
+in place: the first video when the warm-up loaded YouTube Music, Shorts, YouTube Music.
+
 When the player WebView already holds a running m.youtube.com page, open the next video through
 YouTube's own in-page navigation instead of `loadUrl`, as a tapped related video does. Fall back to
 `loadUrl` otherwise.

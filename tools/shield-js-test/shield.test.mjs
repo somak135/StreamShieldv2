@@ -1288,6 +1288,32 @@ console.log('Feed previews on m.youtube.com');
 }
 
 // ---------------------------------------------------------------------------------------------
+console.log('Opening a video inside the loaded page (openInPage)');
+{
+    const { context, page } = await openWatchPage();
+    const open = (url) => page.evaluate((u) => window.__streamShield.openInPage(u), url);
+    check('no YouTube app shell yet: the app loads the page', (await open('https://m.youtube.com/watch?v=other123456')) === 'no');
+    // YouTube's router: a click on a /watch link (recorded here instead of navigating).
+    await page.evaluate(() => {
+        document.body.appendChild(document.createElement('ytm-app'));
+        window.__routedClicks = [];
+        document.addEventListener('click', (e) => {
+            const a = e.target.closest && e.target.closest('a');
+            if (a) { window.__routedClicks.push(a.getAttribute('href')); e.preventDefault(); }
+        });
+    });
+    check('the video already shown: same', (await open('https://m.youtube.com/watch?v=abc123def45')) === 'same');
+    const ok = await open('https://www.youtube.com/watch?v=other123456&t=30s');
+    const routed = await page.evaluate(() => ({ clicks: window.__routedClicks.slice(), leftover: document.querySelectorAll('a[href="/watch?v=other123456&t=30s"]').length }));
+    check('another video: a click on its /watch link, start time kept', ok === 'ok' &&
+        routed.clicks.length === 1 && routed.clicks[0] === '/watch?v=other123456&t=30s', { ok, routed });
+    check('the link is removed again', routed.leftover === 0, routed);
+    check('YouTube Music links are loaded instead', (await open('https://music.youtube.com/watch?v=other123456')) === 'no');
+    check('Shorts are loaded instead', (await open('https://m.youtube.com/shorts/other123456')) === 'no');
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
 console.log('First frame (the app keeps its opening placeholder until then)');
 {
     const { context, page } = await openWatchPage();

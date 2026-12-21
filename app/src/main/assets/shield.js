@@ -2833,6 +2833,33 @@
         seekWhenReady: function (videoId, pos) {
             pendingSeek = { id: String(videoId || ''), pos: Number(pos) || 0, until: Date.now() + 20000 };
             applyPendingSeek();
+        },
+        // Opens a video inside this already-loaded m.youtube.com page, the way a tapped related
+        // video opens (YouTube's own router handles a click on a /watch link), instead of the app
+        // reloading the whole site: it plays ~0.4 s and shows its title ~1 s sooner. The link
+        // keeps the app's &t= (YouTube honours it, so resuming needs nothing more).
+        // 'ok': navigating; 'same': this video is already the page's; 'no': not possible here
+        // (another site, no YouTube app shell yet, not a watch link) - the app loads the page.
+        openInPage: function (url) {
+            try {
+                if (!isMobileYouTube || isBrowsePage() || !document.body) return 'no';
+                if (!document.querySelector('ytm-app')) return 'no';
+                var target = new URL(String(url), location.href);
+                if (!/(^|\.)youtube\.com$/.test(target.hostname) || target.hostname === 'music.youtube.com') return 'no';
+                if (target.pathname !== '/watch') return 'no';
+                var id = target.searchParams.get('v');
+                if (!id) return 'no';
+                if (id === currentVideoId()) return 'same';
+                var a = document.createElement('a');
+                a.href = '/watch' + target.search;
+                a.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                return 'ok';
+            } catch (e) {
+                return 'no';
+            }
         }
     };
 })();

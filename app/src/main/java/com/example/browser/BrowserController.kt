@@ -30,6 +30,7 @@ import androidx.webkit.WebViewFeature
 import com.example.BuildConfig
 import com.example.data.ShareLinkRule
 import com.example.data.WebVideoState
+import com.example.data.extractYouTubeVideoId
 import com.example.data.isYouTubeBrowsePage
 import com.example.data.isYouTubeVideoPage
 import com.example.ui.PlaybackSource
@@ -145,6 +146,46 @@ class BrowserController(
     fun load(url: String) {
         sessionStartIndex = webView.copyBackForwardList().currentIndex + 1
         webView.loadUrl(url)
+    }
+
+    /**
+     * Opens [url] for the app (a video tapped in its lists, a shared link): a YouTube video while
+     * a YouTube page is already loaded opens inside that page, as YouTube's own related videos do
+     * (shield.js `openInPage`), which skips reloading the whole site; anything else, or if that
+     * does not get going within [IN_PAGE_FALLBACK_MS], loads as before.
+     */
+    fun open(url: String) {
+        if (destroyed) return
+        val current = webView.url.orEmpty()
+        val targetId = extractYouTubeVideoId(url)
+        val inPageCandidate = targetId != null && isYouTubeVideoPage(url) &&
+            (RequestFilter.hostOf(current) == "m.youtube.com") && webView.progress >= 100
+        if (!inPageCandidate) {
+            load(url)
+            return
+        }
+        val indexBefore = webView.copyBackForwardList().currentIndex
+        webView.evaluateJavascript(
+            "window.__streamShield && window.__streamShield.openInPage ? window.__streamShield.openInPage(${JSONObject.quote(url)}) : 'no'"
+        ) { result ->
+            if (destroyed) return@evaluateJavascript
+            when (result?.trim('"')) {
+                "ok" -> {
+                    // Back from the web page stops here, as after a load.
+                    sessionStartIndex = indexBefore + 1
+                    viewModel.onOpenedInPage(targetId!!, navigated = true)
+                    mainHandler.postDelayed({
+                        if (!destroyed && extractYouTubeVideoId(webView.url.orEmpty()) != targetId) load(url)
+                    }, IN_PAGE_FALLBACK_MS)
+                }
+                "same" -> {
+                    // The page has this video already: show it and let it play.
+                    viewModel.onOpenedInPage(targetId!!, navigated = false)
+                    runPageCommand("play()")
+                }
+                else -> load(url)
+            }
+        }
     }
 
     /** True if Back can stay inside the current visit (see [sessionStartIndex]). */
@@ -704,6 +745,9 @@ class BrowserController(
 
     companion object {
         private const val BRIDGE_NAME = "StreamShieldBridge"
+
+        /** [open]: an in-page open whose address has not changed by then is loaded instead. */
+        private const val IN_PAGE_FALLBACK_MS = 1_500L
 
         /**
          * [preconnect]: no-cors requests with the site's cookies, so they use the same pool of

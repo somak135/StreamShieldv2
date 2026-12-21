@@ -15,6 +15,11 @@ keeps its application id `com.aistudio.streamshield.vytkzp`):
   as its pages inside the app, so there is no colour seam), Android's standard font replaces the
   three bundled fonts, the bottom bar is 56 dp like YouTube's instead of 80 dp, the mini-player
   is a floating card, and the status bar is black on a video page.
+- **Faster: videos open without reloading YouTube.** When a YouTube page is already loaded, a
+  video tapped in the app's lists (or opened from a link) opens inside it, the way a related
+  video does: it plays about 0.4 s sooner and its title shows about 1 s sooner (emulator: 0.7–1.0
+  s and 0.85 s after the tap). Resume, Back and autoplay work as before; anything else still
+  loads the page.
 - **Live floating mini-player, like the YouTube app's.** A minimized video keeps playing in a
   small rounded card at the bottom right, over whatever tab is open: tap it to expand, pause or
   close it with its buttons or by swiping it away (down or sideways), or pull the video down and it shrinks into the card under your

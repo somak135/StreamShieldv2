@@ -191,7 +191,8 @@ class MainActivity : ComponentActivity() {
         observePlaybackForWindow()
         requestNotificationPermissionOnce()
         // Native screens ask for pages through the view model; the WebView lives here.
-        lifecycleScope.launch { viewModel.openUrlRequests.collect { url -> browser.load(url) } }
+        // Videos open inside the loaded YouTube page when possible (no reload), else load.
+        lifecycleScope.launch { viewModel.openUrlRequests.collect { url -> browser.open(url) } }
         lifecycleScope.launch { viewModel.musicPageRequests.collect { url -> browser.loadKeepingMusic(url) } }
         lifecycleScope.launch { viewModel.browseRequests.collect { url -> browsePage.load(url) } }
         // Pull-to-refresh on a web page.

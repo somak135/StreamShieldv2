@@ -237,10 +237,19 @@ private const val MAX_LISTEN_STEP_SEC = 45
 /** The opening-video placeholder goes away after this at most, or this long after the page loaded. */
 private const val PENDING_MAX_MS = 5_000L
 private const val PENDING_AFTER_LOAD_MS = 2_500L
-/** After the new video's page reports itself: time for YouTube to draw it, then it shows. */
-private const val PENDING_AFTER_PAGE_MS = 1_200L
-/** Playing but its first frame not reported (shield.js `frame`): at most this, then the page shows. */
-private const val PENDING_AFTER_PLAYING_MS = 700L
+/**
+ * After the new video's page reports itself: time for YouTube to draw it, then it shows. A video
+ * opened inside the loaded page reports itself at once and its first frame came ~1.4 s after the
+ * tap on the emulator, so 1.2 s took the placeholder away just before it.
+ */
+private const val PENDING_AFTER_PAGE_MS = 1_800L
+/**
+ * Playing but its first frame not reported (shield.js `frame`): at most this, then the page shows.
+ * Only a fallback (the frame report comes on current WebViews): "playing" is reported while the
+ * video still buffers (~0.6 s for a video opened inside the page), and a 700 ms value took the
+ * placeholder away just before the first frame.
+ */
+private const val PENDING_AFTER_PLAYING_MS = 1_500L
 /** After the page reported the first frame: until it is on screen (0.1-0.2 s on the emulator). */
 private const val PENDING_AFTER_FRAME_MS = 350L
 
@@ -819,6 +828,21 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             // The page is there; if the video does not start on its own, show the page anyway.
             schedulePendingClear(PENDING_AFTER_LOAD_MS)
         }
+    }
+
+    /**
+     * The player page opened [videoId] inside the loaded YouTube page instead of loading it
+     * (BrowserController.open). [navigated]: the page is moving to it, which counts as the new
+     * page having started (the placeholder then waits for its first frame); otherwise the page
+     * had that video already and nothing new is coming, so the placeholder goes now.
+     */
+    fun onOpenedInPage(videoId: String, navigated: Boolean) {
+        lastOpen?.let { open ->
+            if (open.videoId == videoId && open.pageStartedAt == 0L) {
+                lastOpen = open.copy(pageStartedAt = android.os.SystemClock.elapsedRealtime())
+            }
+        }
+        if (!navigated && _pendingVideo.value?.videoId == videoId) clearPendingVideo()
     }
 
     /** YouTube logo (or an in-page link to YouTube's home page): the app's Home tab instead. */

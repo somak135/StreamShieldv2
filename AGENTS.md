@@ -210,6 +210,15 @@ installs on a phone over USB.
   top of the page. On the emulator `input swipe` flicks often pause before the finger lifts,
   and Android then reports no speed (by design): test flicks on a phone, or check the logged
   speed.
+- **Opening a video without a reload (tier 2).** `BrowserController.open` asks the loaded
+  m.youtube.com page to open a video itself (`window.__streamShield.openInPage`: a click on a
+  temporary `/watch?v=…` link, which YouTube's router handles like a tapped related video).
+  'same' (already showing) only expands and plays; 'no' (another site, Shorts, no app shell yet)
+  and an address that has not changed after 1.5 s fall back to `load`. YouTube honours `&t=`, so
+  resume needs nothing more. An in-page open must count as "the new page started"
+  (`onOpenedInPage` sets `lastOpen.pageStartedAt`), or the placeholder ignores the first-frame
+  report. YouTube reports such a video as playing while it still buffers (~0.6 s), so placeholder
+  fallbacks keyed on "playing" must be longer than that (1.5 s; the page fallback is 1.8 s).
 - **Live floating mini-player** (`ui/components/FloatingPlayer.kt`, `floatProgress` in
   `MainActivity`). A minimized YouTube video (web playback, a /watch or /live page, not a song,
   download, Short or a closed one: `canFloat`) is not hidden under the tabs: the player page stays
