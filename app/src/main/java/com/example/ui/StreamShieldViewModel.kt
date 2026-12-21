@@ -2722,6 +2722,40 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    // ---- a video in a list (the ⋮ sheet) ----
+
+    /** The playlists [videoId] is in. */
+    fun playlistsContaining(videoId: String): Flow<List<Long>> = library.playlistsContaining(videoId)
+
+    fun toggleWatchLater(video: DownloadTarget, currentlyIn: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            rememberTarget(video)
+            val nowIn = library.toggleBuiltIn(BuiltInPlaylist.WATCH_LATER, video.videoId, currentlyIn)
+            showBanner(if (nowIn) "Saved to Watch later" else "Removed from Watch later")
+        }
+    }
+
+    fun toggleInPlaylist(video: DownloadTarget, playlistId: Long, currentlyIn: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            rememberTarget(video)
+            if (currentlyIn) library.removeFromPlaylist(playlistId, video.videoId) else library.addToPlaylist(playlistId, video.videoId)
+        }
+    }
+
+    fun createPlaylistWith(video: DownloadTarget, name: String) {
+        if (name.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val id = library.createPlaylist(name, if (video.isMusic) PlaylistKind.MUSIC else PlaylistKind.VIDEO)
+            rememberTarget(video)
+            library.addToPlaylist(id, video.videoId)
+            showBanner("Saved to $name")
+        }
+    }
+
+    private suspend fun rememberTarget(video: DownloadTarget) {
+        library.rememberVideo(video.videoId, video.title, video.channelId, video.channelName, video.durationSec, 0L, video.isMusic)
+    }
+
     private suspend fun rememberCurrent(video: WebVideoState) {
         library.rememberVideo(
             video.videoId, video.title, video.channelId, video.channel, video.bestDurationSec, video.viewCount, video.isMusic

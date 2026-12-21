@@ -1,0 +1,194 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.WatchLater
+import androidx.compose.material.icons.outlined.WatchLater
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.BuiltInPlaylist
+import com.example.data.PlaylistSummary
+import com.example.ui.DownloadTarget
+import com.example.ui.screens.NameDialog
+import com.example.ui.theme.ShieldCoral
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+
+/**
+ * What the ⋮ sheet can do with a video in a list, as in the YouTube app's menu: Watch later, a
+ * playlist, download, share. Provided by the activity ([LocalVideoMenuActions]).
+ */
+class VideoMenuActions(
+    val playlists: StateFlow<List<PlaylistSummary>>,
+    val playlistsContaining: (videoId: String) -> Flow<List<Long>>,
+    val toggleWatchLater: (DownloadTarget, currentlyIn: Boolean) -> Unit,
+    val togglePlaylist: (DownloadTarget, playlistId: Long, currentlyIn: Boolean) -> Unit,
+    val createPlaylist: (DownloadTarget, name: String) -> Unit,
+    val download: (DownloadTarget) -> Unit,
+    val share: (DownloadTarget) -> Unit
+)
+
+val LocalVideoMenuActions = staticCompositionLocalOf<VideoMenuActions?> { null }
+
+/**
+ * The ⋮ menu as a sheet from the bottom, like the YouTube app's: for a [video], its standard
+ * actions ([LocalVideoMenuActions]; no download when [canDownload] is false, e.g. live) above
+ * the item's own [actions] ("Not interested", "Remove"...).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ItemMenuSheet(
+    actions: List<MenuAction>,
+    onDismiss: () -> Unit,
+    video: DownloadTarget? = null,
+    canDownload: Boolean = true
+) {
+    val videoActions = if (video != null) LocalVideoMenuActions.current else null
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    var choosingPlaylist by remember { mutableStateOf(false) }
+    var creating by remember { mutableStateOf(false) }
+    // Hide with the sheet's own animation, then do what was picked.
+    fun close(then: () -> Unit = {}) {
+        scope.launch { state.hide() }.invokeOnCompletion {
+            onDismiss()
+            then()
+        }
+    }
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = state,
+        shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
+        // YouTube's raised grey in the dark theme, the page colour in the light one.
+        containerColor = if (dark) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surface,
+        tonalElevation = 0.dp
+    ) {
+        Column(modifier = Modifier.padding(bottom = 12.dp)) {
+            if (videoActions != null && video != null) {
+                val playlists by videoActions.playlists.collectAsState()
+                val inLists by remember(video.videoId) { videoActions.playlistsContaining(video.videoId) }
+                    .collectAsState(initial = emptyList())
+                val laterId = playlists.firstOrNull { it.builtIn == BuiltInPlaylist.WATCH_LATER.name }?.id
+                if (choosingPlaylist) {
+                    Text(
+                        "Save video to…",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 8.dp)
+                    )
+                    playlists.filter { it.builtIn == null || it.id == laterId }.forEach { playlist ->
+                        val inList = playlist.id in inLists
+                        SheetRow(
+                            icon = if (inList) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                            label = if (playlist.id == laterId) "Watch later" else playlist.name,
+                            highlighted = inList,
+                            testTag = "menu_playlist_${playlist.id}"
+                        ) { videoActions.togglePlaylist(video, playlist.id, inList) }
+                    }
+                    SheetRow(Icons.Default.Add, "New playlist", testTag = "menu_new_playlist") { creating = true }
+                } else {
+                    val inLater = laterId != null && laterId in inLists
+                    SheetRow(
+                        icon = if (inLater) Icons.Default.WatchLater else Icons.Outlined.WatchLater,
+                        label = if (inLater) "Remove from Watch later" else "Save to Watch later",
+                        testTag = "menu_watch_later"
+                    ) { close { videoActions.toggleWatchLater(video, inLater) } }
+                    SheetRow(Icons.AutoMirrored.Filled.PlaylistAdd, "Save to playlist", testTag = "menu_save_playlist") {
+                        choosingPlaylist = true
+                    }
+                    if (canDownload) {
+                        SheetRow(Icons.Default.Download, "Download video", testTag = "menu_download") { close { videoActions.download(video) } }
+                    }
+                    SheetRow(Icons.Default.Share, "Share", testTag = "menu_share") { close { videoActions.share(video) } }
+                }
+            }
+            if (!choosingPlaylist) {
+                actions.forEach { action ->
+                    SheetRow(action.icon, action.label, testTag = "menu_" + action.label.lowercase().replace(' ', '_')) {
+                        close(action.onClick)
+                    }
+                }
+            }
+        }
+    }
+    if (creating && video != null && videoActions != null) {
+        NameDialog("New playlist", "", "Create", onConfirm = {
+            videoActions.createPlaylist(video, it)
+            creating = false
+            close()
+        }, onDismiss = { creating = false })
+    }
+}
+
+/** A row of the sheet: icon and label, 48 dp tall as in the YouTube app. */
+@Composable
+private fun SheetRow(
+    icon: ImageVector?,
+    label: String,
+    testTag: String,
+    highlighted: Boolean = false,
+    onClick: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp)
+            .testTag(testTag)
+    ) {
+        if (icon != null) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = if (highlighted) ShieldCoral else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(24.dp)
+            )
+            Spacer(modifier = Modifier.width(20.dp))
+        }
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}

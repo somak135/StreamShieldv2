@@ -18,8 +18,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -191,25 +189,18 @@ fun VideoCard(
     }
 }
 
+/**
+ * The ⋮ button: opens [ItemMenuSheet], a sheet from the bottom as in the YouTube app (it was a
+ * small drop-down). For a [video] the sheet also has its standard actions.
+ */
 @Composable
-fun OverflowMenu(actions: List<MenuAction>) {
+fun OverflowMenu(actions: List<MenuAction>, video: com.example.ui.DownloadTarget? = null, canDownload: Boolean = true) {
     var open by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { open = true }, modifier = Modifier.size(36.dp)) {
-            Icon(Icons.Default.MoreVert, contentDescription = "More", modifier = Modifier.size(18.dp))
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            actions.forEach { action ->
-                DropdownMenuItem(
-                    text = { Text(action.label) },
-                    leadingIcon = action.icon?.let { icon -> { Icon(icon, contentDescription = null) } },
-                    onClick = {
-                        open = false
-                        action.onClick()
-                    }
-                )
-            }
-        }
+    IconButton(onClick = { open = true }, modifier = Modifier.size(36.dp)) {
+        Icon(Icons.Default.MoreVert, contentDescription = "More", modifier = Modifier.size(18.dp))
+    }
+    if (open) {
+        ItemMenuSheet(actions = actions, onDismiss = { open = false }, video = video, canDownload = canDownload)
     }
 }
 

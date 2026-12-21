@@ -274,7 +274,17 @@ fun FeedVideoCard(
                     )
                 }
             }
-            if (menu.isNotEmpty()) OverflowMenu(menu) else Spacer(modifier = Modifier.width(12.dp))
+            // The sheet has the video's own actions (Watch later, playlist, download, share) above
+            // the card's ([menu], e.g. "Not interested"); no download for a live stream.
+            if (menu.isNotEmpty() || LocalVideoMenuActions.current != null) {
+                OverflowMenu(
+                    menu,
+                    video = com.example.ui.DownloadTarget(videoId, title, channelName, channelId, durationSec),
+                    canDownload = badge.isBlank()
+                )
+            } else {
+                Spacer(modifier = Modifier.width(12.dp))
+            }
         }
     }
 }

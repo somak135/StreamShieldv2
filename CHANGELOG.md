@@ -7,6 +7,10 @@ Releases are published from version tags: <https://github.com/streamshield-app/S
 In [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) after `c6f91f2` (the fork
 keeps its application id `com.aistudio.streamshield.vytkzp`):
 
+- **⋮ menus are sheets from the bottom, as in the YouTube app.** On a video card they offer Save
+  to Watch later (or remove it), Save to playlist (with "New playlist"), Download video and
+  Share for that video, above the card's own entries ("Not interested"). The Subscriptions tab
+  shows full-width cards like Home's (it had small rows).
 - **Theme setting: Match device (the default), Light or Dark.** The app used to be dark unless
   switched off. YouTube's pages in the app follow it too (a video already open keeps its colours
   until the next one). The light theme is a very faint cream (`#FCFAF4`) with greys darkened

@@ -56,6 +56,8 @@ import com.example.recommend.ChannelAvatars
 import com.example.ui.components.LocalChannelAvatars
 import com.example.ui.components.LocalTabReselects
 import com.example.ui.components.LocalTabsCover
+import com.example.ui.components.LocalVideoMenuActions
+import com.example.ui.components.VideoMenuActions
 import com.example.ui.components.TabsCover
 import com.example.ui.components.Motion
 import com.example.ui.components.remainingMs
@@ -273,9 +275,25 @@ class MainActivity : ComponentActivity() {
             val channelAvatars by ChannelAvatars.all.collectAsStateWithLifecycle()
             // Screens that hide the bottom tabs while open (the search).
             val tabsCover = remember { TabsCover() }
+            // What the ⋮ sheet of a video in a list can do (save, download, share).
+            val videoMenuActions = remember {
+                VideoMenuActions(
+                    playlists = viewModel.playlists,
+                    playlistsContaining = viewModel::playlistsContaining,
+                    toggleWatchLater = viewModel::toggleWatchLater,
+                    togglePlaylist = viewModel::toggleInPlaylist,
+                    createPlaylist = viewModel::createPlaylistWith,
+                    download = viewModel::requestDownload,
+                    share = { video -> shareVideo(video.videoId) }
+                )
+            }
 
             MyApplicationTheme(darkTheme = darkTheme, amoledBlack = preferences.amoledBlackMode) {
-                CompositionLocalProvider(LocalChannelAvatars provides channelAvatars, LocalTabsCover provides tabsCover) {
+                CompositionLocalProvider(
+                    LocalChannelAvatars provides channelAvatars,
+                    LocalTabsCover provides tabsCover,
+                    LocalVideoMenuActions provides videoMenuActions
+                ) {
                     StreamShieldApp(
                         viewModel = viewModel,
                         browser = browser,
@@ -287,6 +305,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /** Android's share sheet with the video's short link. */
+    private fun shareVideo(videoId: String) {
+        if (videoId.isBlank()) return
+        val send = Intent(Intent.ACTION_SEND)
+            .setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT, "https://youtu.be/$videoId")
+        startActivity(Intent.createChooser(send, null))
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -56,7 +56,7 @@ import androidx.compose.material.icons.filled.Download
 import com.example.ui.components.ChannelAvatar
 import com.example.ui.components.LocalChannelAvatars
 import com.example.ui.components.EmptyState
-import com.example.ui.components.VideoRow
+import com.example.ui.components.FeedVideoCard
 import com.example.ui.components.rememberTabListState
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.ShieldCoral
@@ -208,21 +208,21 @@ fun SubscriptionsScreen(
                 }
             }
             items(feed, key = { it.videoId }) { item ->
-                VideoRow(
+                // Full-width cards as in the YouTube app's Subscriptions (and Home); their ⋮ sheet
+                // has Watch later, playlists, download and share.
+                FeedVideoCard(
                     videoId = item.videoId,
                     title = item.title,
-                    subtitle = listOfNotNull(
+                    channelName = item.channelName,
+                    meta = listOfNotNull(
                         item.channelName.takeIf { it.isNotBlank() },
                         item.viewCount.takeIf { it > 0 }?.let { "${formatCount(it)} views" },
                         formatAgo(item.publishedAt).takeIf { it.isNotBlank() }
-                    ).joinToString(" • "),
+                    ).joinToString(" · "),
                     durationSec = 0,
                     onClick = { onOpenVideo(item.videoId) },
-                    menu = listOf(
-                        MenuAction("Download", Icons.Default.Download) {
-                            onDownload(DownloadTarget(item.videoId, item.title, item.channelName, item.channelId))
-                        }
-                    )
+                    onChannelClick = item.channelId.takeIf { it.startsWith("UC") }?.let { id -> { onOpenChannel(id) } },
+                    channelId = item.channelId
                 )
             }
         }

@@ -406,12 +406,7 @@ private fun ForYouPage(
                         onOpenVideo(v.videoId, 0)
                     },
                     onChannelClick = v.channelId.takeIf { it.startsWith("UC") }?.let { id -> { onOpenChannel(id) } },
-                    menu = listOf(
-                        MenuAction("Download", Icons.Default.Download) {
-                            onDownload(DownloadTarget(v.videoId, v.title, v.channelName, v.channelId, v.durationSec))
-                        },
-                        MenuAction("Not interested", Icons.Default.ThumbDown) { onNotInterested(v) }
-                    )
+                    menu = listOf(MenuAction("Not interested", Icons.Default.ThumbDown) { onNotInterested(v) })
                 )
             }
             if (extending || (end && shown >= forYou.size)) {
@@ -512,9 +507,6 @@ private fun LazyListScope.cardItems(
             },
             onChannelClick = c.channelId.takeIf { it.startsWith("UC") }?.let { id -> { onOpenChannel(id) } },
             menu = listOfNotNull(
-                MenuAction("Download", Icons.Default.Download) {
-                    onDownload(DownloadTarget(c.videoId, c.title, c.channelName, c.channelId, c.durationSec))
-                },
                 if (fromForYou != null && onNotInterested != null) MenuAction("Not interested", Icons.Default.ThumbDown) { onNotInterested(fromForYou) } else null
             )
         )
@@ -593,11 +585,7 @@ private fun ChipFeedPage(
                     badge = if (v.live) "LIVE" else "",
                     onClick = { onOpenVideo(v.videoId, 0) },
                     onChannelClick = v.channelId.takeIf { it.startsWith("UC") }?.let { id -> { onOpenChannel(id) } },
-                    menu = if (v.live) emptyList() else listOf(
-                        MenuAction("Download", Icons.Default.Download) {
-                            onDownload(DownloadTarget(v.videoId, v.title, v.channelName, v.channelId, v.durationSec))
-                        }
-                    )
+                    menu = emptyList()
                 )
             }
         }
