@@ -7,6 +7,19 @@ Releases are published from version tags: <https://github.com/streamshield-app/S
 In [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) after `c6f91f2` (the fork
 keeps its application id `com.aistudio.streamshield.vytkzp`):
 
+- **Faster: an optimized build for the phone** (ROADMAP tier 1). The new `fast` build type is the
+  debug build without debugging and with R8 code optimization, signed with the same key, so it
+  installs over debug and GitHub builds and keeps the data. Emulator: cold start 0.73–1.0 s
+  instead of 1.3–1.5 s, memory with a video playing 164 MB instead of 273 MB, APK 4.5 MB instead
+  of 26 MB, slightly fewer janky frames on the app's own lists. Downloads, smart downloads, For
+  you, YouTube Music, backups, PiP and background autoplay were checked on it.
+- **Less like a browser.** YouTube's pages no longer flash grey on a tap, select text or show a
+  copy bar on long-press, drag links or show scrollbars, and Android's overscroll glow is gone.
+  Search fields and the video description stay selectable.
+- **Faster: videos opened right after start.** The app now opens YouTube's connections from the
+  empty player page as soon as it shows, so the first video does not wait 0.5–1 s for the secure
+  connection. Emulator, a video opened ~4 s after start: YouTube's first answer after 0.08–0.15 s
+  instead of 0.63–0.81 s, playing after 1.5 s instead of 2.0 s (medians of 4).
 - **Fixed: a video opened from the app's lists played alone for ~5 s** (no controls, nothing
   under it, a tap paused it; HANDOFF 4.1). Found on the PC with the new diagnostics and a
   DevTools trace: YouTube's page scheduler finishes a loaded video page (controls, title, the list

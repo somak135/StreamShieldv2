@@ -200,7 +200,10 @@ Diagnostics keep only the last video, so read them right after the slow one. How
   enable WebView debugging, see `BrowserController`). *Done over raw CDP (`Tracing`); the same
   trace opens in DevTools → Performance → Load profile.*
 - Then pick between the fixes in [ROADMAP.md](ROADMAP.md) (tier 1 start-up calm, tier 2 in-page
-  navigation). *Neither was needed for the ~5 s; tier 2 would still save the page download.*
+  navigation). *Neither was needed for the ~5 s; tier 2 would still save the page download.
+  Tier 1 was then done on the emulator (2026-12-21, branch `perf/tier1`; ROADMAP, Tier 1
+  status): the `fast` build, the page-feel changes and an early connection instead of the calm
+  start-up. Still to do: install the `fast` build on the phone and check there.*
 
 ### 4.2 Videos playing at 2x while the setting said 1x (2026-11-23, worked around)
 

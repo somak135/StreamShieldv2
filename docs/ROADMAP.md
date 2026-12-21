@@ -36,6 +36,30 @@ Confirm the activity class name with `adb shell cmd package resolve-activity` be
 
 ## Tier 1: cheap, low risk (days)
 
+**Status (2026-12-21, emulator; the phone is still to do).** Done on branch `perf/tier1`:
+
+- Step 1, optimized build: the `fast` build type (see [DEVELOPMENT.md](DEVELOPMENT.md), Build
+  types). Cold start 0.73–1.0 s instead of 1.3–1.5 s, memory with a video playing 164 MB instead
+  of 273 MB, APK 4.5 MB instead of 26 MB; janky frames scrolling Home's topic lists 4.0–5.9%
+  instead of 5.6–6.5% (the emulator's floor is ~5%; a phone should show more). The Baseline
+  Profile is not done.
+- Step 2, page feel: done, except the two WebView settings. `setRendererPriorityPolicy`: the
+  documentation says WebView already binds its renderer at the highest priority by default, and
+  both WebViews share one renderer. `setOffscreenPreRaster`: meant for an off-screen WebView about
+  to be animated on screen; the player page is always on screen (covered, or sliding), so it
+  would only cost memory.
+- Step 3, calm start-up: measured, not needed. A video opened ~4 s after start lost 0.55–1.0 s
+  to the TLS handshake and certificate check of its first connection; YouTube's server answered
+  in ~0.1 s early and late alike, so the app's start-up downloads were not in the way. Instead,
+  `BrowserController.preconnect` opens the connections from the empty player page when the app
+  shows. A/B on a freshly booted emulator, a fixed video opened ~4 s after start, 4 runs each:
+  first answer 0.08–0.15 s instead of 0.63–0.81 s, playing at 1.08–1.76 s (median 1.53)
+  instead of 1.69–2.15 s (1.99), title and list at 1.81–2.67 s (2.20) instead of 2.42–2.81 s
+  (2.73). Opened 9 s after start (after the warm-up) both builds play at ~1.1–1.4 s. The same A/B
+  showed that step 2's stylesheet costs nothing measurable.
+- Step 4, finger-down: dropped (under 0.1 s for a tap; a press that starts a scroll would load
+  videos). The warm-up stays at 4 s: the preconnect covers the connection, which was the cost.
+
 1. **Optimized build without changing the key.**
    - Add a build type (for example `fast`, via `initWith(debug)`) with `isDebuggable = false` and
      R8 (`isMinifyEnabled = true`), signed with the same debug signing config. It installs over

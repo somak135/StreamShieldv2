@@ -29,9 +29,32 @@ script.
 ```sh
 ./gradlew assembleDebug            # APK in app/build/outputs/apk/debug/
 ./gradlew installDebug             # install on a connected device
+./gradlew assembleFast             # optimized APK for daily use, in app/build/outputs/apk/fast/
 ./gradlew testDebugUnitTest        # JVM/Robolectric unit tests
 NODE_PATH=$(npm root -g) node tools/shield-js-test/shield.test.mjs   # shield.js in headless Chromium
 ```
+
+**Build types.**
+
+| Type | Used by | What it is |
+|---|---|---|
+| `debug` | AI Studio, CI (GitHub's APK), unit tests, development | debuggable, not optimized; WebView inspection on |
+| `fast` | the phone, daily use | debug's twin (same application id and debug key, so it installs over debug and GitHub builds, keeping the data), but not debuggable and optimized by R8 |
+| `release` | nothing yet | signed with the upload key from the environment; R8 off |
+
+The `fast` build makes the app's own screens faster (Compose is slow in debuggable builds): on the
+emulator, cold start 0.73–1.0 s instead of 1.3–1.5 s, memory with a video playing 164 MB instead of
+273 MB, APK 4.5 MB instead of 26 MB. Its R8 rules are in `app/proguard-rules.pro` (class names are
+kept, so crash logs stay readable). After changing code that NewPipe, Room, WorkManager or Media3
+reach by reflection, or a page → native bridge method, test the `fast` build, not only `debug`:
+R8 removes what it thinks is unused. `chrome://inspect` works on it only when built with
+`-PwebviewDebug=true` (measuring on the emulator); the manifest's `<profileable>` lets Perfetto and
+Android Studio's profiler measure it.
+
+A `fast` APK installed with adb or from a file runs with the JIT only (compiler filter `verify`)
+until Android compiles it with its startup profile in the background (idle and charging); on the
+emulator both measured about the same. To measure as a compiled app would run:
+`adb shell cmd package compile -m speed-profile -f com.aistudio.streamshield.vytkzp`.
 
 See [tools/shield-js-test/README.md](../tools/shield-js-test/README.md) for the page-script tests and
 [LOCAL_TESTING.md](LOCAL_TESTING.md) for the on-device test plan.

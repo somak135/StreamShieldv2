@@ -34,6 +34,7 @@ setup, inspecting the live YouTube page over CDP, and the test plan.
 
 ```sh
 ./gradlew assembleDebug                 # build
+./gradlew assembleFast                  # optimized build for the phone (R8, not debuggable; same key)
 ./gradlew testDebugUnitTest             # Robolectric/JVM unit tests
 NODE_PATH=$(npm root -g) node tools/shield-js-test/shield.test.mjs   # shield.js browser tests
 node --check app/src/main/assets/shield.js                          # quick syntax check
@@ -173,6 +174,25 @@ installs on a phone over USB.
   for the starved WebView, and on a device `window.__streamShield.internals.idle()` counts calls,
   capped calls and capped calls that timed out. A trivial page in the same WebView, even with an
   animation, does get idle time; why the YouTube page does not is not known.
+- **The first connection (fast start).** A video opened in the first seconds after start spent
+  0.55–1.0 s on the TLS handshake and certificate check before YouTube answered in ~0.1 s
+  (emulator, 2026-12-21, navigation timing over CDP); the app's own start-up downloads did not
+  slow it (server wait the same early and late), so holding them back was measured and dropped.
+  `BrowserController.preconnect` opens the connections from the empty player page each time the
+  app shows. Its requests must carry credentials (`credentials:'include'`): Chromium keeps
+  uncredentialed requests on separate connections, which the pages would not reuse.
+- **Fast build (R8).** The `fast` build type is what goes on the phone; R8 removes what looks
+  unused. `@JavascriptInterface` methods are kept by a rule in `proguard-rules.pro`, and NewPipe
+  needs its Rhino and time-ago rules. After touching reflection-reached code (NewPipe, Room
+  entities, WorkManager workers, bridges), test the `fast` build, not only `debug`. Its WebView is
+  inspectable only when built with `-PwebviewDebug=true`.
+- **Less like a browser.** `shield.js`'s `streamshield-native-feel` stylesheet turns off text
+  selection on both sites; text fields and the video description must stay selectable (tests
+  check both).
+- **Measuring on the emulator.** After hours of use the emulator ran short of memory (swap in use)
+  and every video start got 1–2 s slower, for every build. Cold-boot it (`-no-snapshot-load`)
+  before comparing builds, open a fixed link (VIEW intent) rather than "the first History item"
+  (autoplay changes it), and alternate the builds.
 - **Layout after PiP/fullscreen.** YouTube sizes its player in JavaScript. After PiP or fullscreen
   transitions, call `nudgeLayout()` or the player stays cropped.
 - **Two pages, one player.** Only the player page plays. The browse page refuses playback and

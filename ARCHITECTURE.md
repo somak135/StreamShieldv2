@@ -141,6 +141,11 @@ The page script. It is idempotent: it returns early if `window.__streamShield` e
    does; Android's back button closes it the same way), else with Escape, then its backdrop.
    The app shares `ShareLinkRule.canonical(url)` (www.youtube.com, only `v`, `list`,
    `search_query`, `sp`) through Android's share sheet.
+   An always-on stylesheet (`streamshield-native-feel`, both sites) makes the pages feel less like
+   a browser: no tap highlight, no text selection or long-press callout, links and images not
+   draggable, no scrollbars. Text fields and the video description
+   (`ytm-expandable-video-description-body-renderer`) stay selectable. Both controllers turn off
+   Android's scrollbars and overscroll effect for their WebViews.
 4. **Player hooks:**
    - a `MutationObserver` on the player's `class` attribute only; when `ad-showing` appears, it
      mutes the ad, presses skip and seeks to the end, then restores sound and speed;
@@ -331,7 +336,11 @@ session.
 `restore`; restored with `loadedAt` 0, so the Music tab refreshes them in the background).
 `prefetchImages` puts the first thumbnails of each list into Coil's disk cache.
 `warmUpRequests` → `BrowserController.warmUp` loads a page without a video only while the player
-page has loaded nothing.
+page has loaded nothing. Before that, each time the app comes on screen, `preconnectRequests` →
+`BrowserController.preconnect` sends two tiny no-cors requests (with cookies, so they share the
+pages' connection pool) to m.youtube.com and music.youtube.com from the empty player page: the
+first page loaded later reuses those connections instead of spending 0.5–1 s on the TLS handshake
+and certificate check.
 
 **Sleep protection** (`data/SleepRule.kt`). The view model's 1 s loop runs `sleepTick` and
 `stillWatchingTick`; `sleepAtEnd` checks each player state for an end-of-video timer. Pausing
