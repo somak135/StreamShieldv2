@@ -23,10 +23,18 @@ private val ObsidianDarkColorScheme = darkColorScheme(
     onBackground = ObsidianTextPrimary,
     surface = ObsidianSurface,
     onSurface = ObsidianTextPrimary,
-    surfaceVariant = ObsidianSurfaceElevated,
+    surfaceVariant = ObsidianSurfaceVariant,
     onSurfaceVariant = ObsidianTextSecondary,
+    // Neutral greys for sheets, menus, bars and dialogs (Material's defaults are tinted), and a
+    // white tint so raised surfaces get lighter grey rather than coral.
+    surfaceTint = Color.White,
+    surfaceContainerLowest = ObsidianBg,
+    surfaceContainerLow = ObsidianSurfaceLow,
+    surfaceContainer = ObsidianSurfaceElevated,
     surfaceContainerHigh = ObsidianSurfaceBright,
+    surfaceContainerHighest = ObsidianSurfaceHighest,
     outline = ObsidianOutline,
+    outlineVariant = ObsidianSurfaceHighest,
     error = CrimsonError,
     onError = Color.White
 )
@@ -34,7 +42,9 @@ private val ObsidianDarkColorScheme = darkColorScheme(
 private val AmoledDarkColorScheme = ObsidianDarkColorScheme.copy(
     background = AmoledBg,
     surface = AmoledSurface,
-    surfaceVariant = AmoledSurfaceElevated
+    surfaceVariant = AmoledSurfaceElevated,
+    surfaceContainerLowest = AmoledBg,
+    surfaceContainerLow = Color(0xFF0C0C0C)
 )
 
 private val DaylightLightColorScheme = lightColorScheme(
