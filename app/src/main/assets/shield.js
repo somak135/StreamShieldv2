@@ -343,6 +343,19 @@
         };
     }
 
+    // YouTube's player pauses itself in the PiP window, on every progress update (about four
+    // times a second), unless the video is "backgroundable", which YouTube's server marks only for
+    // Premium accounts (playabilityStatus.backgroundability; read in the player script on
+    // 2026-12-21). The pause guard (section 4) kept such videos playing, but every refused pause
+    // left the player believing it was paused: after PiP its controls showed "paused" over a
+    // playing video (reported from a phone). Marking every video backgroundable stops those
+    // pauses where they start. Not tied to ad blocking: background play is the app's own feature.
+    function allowBackgroundPlay(pr) {
+        var ps = pr && pr.playabilityStatus;
+        if (!ps || typeof ps !== 'object') return;
+        ps.backgroundability = { backgroundabilityRenderer: { backgroundable: true } };
+    }
+
     function noteDetails(obj) {
         if (!obj || typeof obj !== 'object') return;
         if (Array.isArray(obj)) {
@@ -356,6 +369,7 @@
             if (obj.watchNextResponse) captureNextVideo(obj.watchNextResponse);
         } catch (e) {}
         var pr = obj.videoDetails ? obj : (obj.playerResponse && obj.playerResponse.videoDetails ? obj.playerResponse : null);
+        if (pr) allowBackgroundPlay(pr);
         var vd = pr && pr.videoDetails;
         if (!vd || !vd.videoId) return;
         var mf = pr.microformat && pr.microformat.playerMicroformatRenderer;
@@ -1428,7 +1442,9 @@
 
     // In PiP the only legitimate pause is the user's (through the app's PiP button). YouTube's
     // player pauses the video when it enters the PiP window; refusing that call is what keeps
-    // playback smooth (resuming afterwards made it stutter: pause, play, pause...).
+    // playback smooth (resuming afterwards made it stutter: pause, play, pause...). Videos marked
+    // backgroundable (allowBackgroundPlay) are not paused there at all; this guard stays for
+    // anything that still pauses, such as a response the page read before this script.
     (function installPauseGuard() {
         var proto = window.HTMLMediaElement && HTMLMediaElement.prototype;
         if (!proto || !proto.pause) return;

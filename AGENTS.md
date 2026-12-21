@@ -147,6 +147,25 @@ installs on a phone over USB.
 - **Refused pauses leave YouTube "paused".** After refusing a page pause in PiP, call
   `player.playVideo()` (`resyncPlayer`): a player that believes it is paused stops downloading,
   which live streams (few seconds of buffer) hit within seconds.
+- **Why YouTube pauses in PiP: `backgroundable`** (found 2026-12-21). The player knows it is in
+  PiP and, on every progress update (~4 times a second), calls its own `pauseVideo()` unless the
+  video is backgroundable, which the server marks only for Premium
+  (`playabilityStatus.backgroundability.backgroundabilityRenderer.backgroundable`). Refusing
+  each of those pauses kept the sound going, but the player ended up believing it was paused
+  (and seeking): after PiP and a screen lock its controls showed "play" over a playing video,
+  and nothing (`playVideo`, `seekTo`, synthetic `playing`/`seeked` events) brought it back.
+  `shield.js` (`allowBackgroundPlay`, in `noteDetails`, independent of ad blocking) marks every
+  player response backgroundable, so the player never pauses there; the refusal stays as a
+  fallback. To see what pauses the page, log `HTMLMediaElement.prototype.pause` with
+  `Error.stackTraceLimit = 40`.
+- **Closing the PiP window must pause by itself.** Android 17 stops the activity *before*
+  `onPictureInPictureModeChanged(false)`, so `onStop` cannot tell a closed window from an
+  expanded one; a closed window is "PiP ended while the lifecycle is `CREATED`", and
+  `MainActivity` pauses there (the `onStop` path stays for the other order). Until the
+  backgroundable fix this went unnoticed because YouTube's own PiP pause stopped the video.
+- **Testing with `adb shell am start`.** Quote the whole command when the link has `&`
+  (`adb shell "am start -d 'https://...&t=60' -n ..."`): unquoted, the device shell cuts it at
+  `&`, drops `-n`, and the link opens in the YouTube app if it is installed.
 - **m.youtube.com playlists.** The mobile player does not know the playlist (`getPlaylist()` is
   `[]`), so `player.nextVideo()` leaves a mix for an unrelated suggestion. The queue is in
   `singleColumnWatchNextResults.playlist.playlist` (no `nextVideo` key), and its `contents` can be a

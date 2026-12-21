@@ -113,6 +113,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.example.browser.BrowserController
@@ -396,7 +397,15 @@ class MainActivity : ComponentActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         viewModel.setPipMode(isInPictureInPictureMode)
-        if (!isInPictureInPictureMode) pipJustClosed = true
+        if (!isInPictureInPictureMode) {
+            if (lifecycle.currentState == Lifecycle.State.CREATED) {
+                // The PiP window was closed and Android stopped the activity before saying so
+                // (seen on Android 17), so onStop could not tell: stop watching here.
+                PlaybackCommands.send(PlaybackCommand.PAUSE)
+            } else {
+                pipJustClosed = true
+            }
+        }
         if (isInPictureInPictureMode) {
             viewModel.closeSettings()
             viewModel.dismissSpeedSheet()

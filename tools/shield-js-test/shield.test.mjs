@@ -74,7 +74,8 @@ function watchPage() {
     playerAds: ytInitialPlayerResponse.playerAds,
     enforcement: ytInitialPlayerResponse.auxiliaryUi.messageRenderers.enforcementMessageViewModel,
     upsell: ytInitialPlayerResponse.auxiliaryUi.messageRenderers.upsellDialogRenderer,
-    videoId: ytInitialPlayerResponse.videoDetails.videoId
+    videoId: ytInitialPlayerResponse.videoDetails.videoId,
+    bg: ytInitialPlayerResponse.playabilityStatus.backgroundability
   };
   window.__visibilityEvents = 0;
   window.__inputBlurEvents = 0;
@@ -295,14 +296,18 @@ console.log('JSON pruning');
     check('anti-adblock enforcement message removed', saw.enforcement === undefined);
     check('"Watch in YouTube app" dialog data removed', saw.upsell === undefined);
     check('real player data untouched', saw.videoId === 'abc123def45');
+    check('inline player response marked backgroundable (YouTube does not pause it in PiP)',
+        !!saw.bg && saw.bg.backgroundabilityRenderer.backgroundable === true, saw.bg);
     check('prune reported once for the inline response', (await adEvents(page)).filter((k) => k === 'prune').length === 1, await adEvents(page));
 
     const fetched = await page.evaluate(async () => {
         const r = await fetch('/youtubei/v1/player', { method: 'POST' });
         const data = await r.json();
-        return { ads: data.adPlacements, slots: data.adSlots, status: data.playabilityStatus.status };
+        return { ads: data.adPlacements, slots: data.adSlots, status: data.playabilityStatus.status,
+            bg: !!(data.playabilityStatus.backgroundability && data.playabilityStatus.backgroundability.backgroundabilityRenderer.backgroundable) };
     });
     check('fetch().json() player response pruned', fetched.ads === undefined && fetched.slots === undefined && fetched.status === 'OK', fetched);
+    check('fetch().json() player response marked backgroundable', fetched.bg === true, fetched);
 
     const viaText = await page.evaluate(async () => {
         const r = await fetch('/youtubei/v1/player', { method: 'POST' });
@@ -533,8 +538,10 @@ console.log('Response shapes (in-app navigation, XHR)');
         const data = await r.json();
         const items = data[1].response.contents.singleColumnBrowseResultsRenderer.tabs[0].tabRenderer.content.richGridRenderer.contents;
         return { ads: data[0].playerResponse.adPlacements, slots: data[0].playerResponse.adSlots,
-            status: data[0].playerResponse.playabilityStatus.status, cells: items.length };
+            status: data[0].playerResponse.playabilityStatus.status, cells: items.length,
+            bg: !!data[0].playerResponse.playabilityStatus.backgroundability };
     });
+    check('batched get_watch: wrapped player response marked backgroundable', batch.bg === true, batch);
     check('batched get_watch: wrapped player response pruned', batch.ads === undefined && batch.slots === undefined && batch.status === 'OK', batch);
     check('batched get_watch: up-next ad cells removed', batch.cells === 3, batch);
 
@@ -600,6 +607,9 @@ console.log('17 s player timer');
         setTimeout(() => { clearTimeout(id); resolve(fired); }, 400);
     }));
     check('with the ad shield off, the timer is left alone', plain === false, plain);
+    const sawOff = await page.evaluate(() => window.__pageSaw);
+    check('with the ad shield off, videos are still marked backgroundable (background play)',
+        !!sawOff.bg && sawOff.bg.backgroundabilityRenderer.backgroundable === true, sawOff.bg);
     await context.close();
 }
 

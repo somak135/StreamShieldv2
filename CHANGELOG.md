@@ -7,6 +7,13 @@ Releases are published from version tags: <https://github.com/streamshield-app/S
 In [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) after `c6f91f2` (the fork
 keeps its application id `com.aistudio.streamshield.vytkzp`):
 
+- **After picture-in-picture, the video's controls no longer show "paused" while it plays.**
+  YouTube's player paused itself about four times a second in the PiP window (it keeps
+  background play for Premium); the app refused each pause, so the video played on, but YouTube
+  then believed it was paused: after PiP and a locked screen, a tap on the expanded video showed
+  the play button. Videos are now marked as allowed to play in the background, so YouTube does
+  not pause them at all (also less work while in PiP). Closing the PiP window now pauses through
+  the app itself; on Android 17 the app's own pause never ran and YouTube's pause had done it.
 - **⋮ menus are sheets from the bottom, as in the YouTube app.** On a video card they offer Save
   to Watch later (or remove it), Save to playlist (with "New playlist"), Download video and
   Share for that video, above the card's own entries ("Not interested"). The Subscriptions tab
