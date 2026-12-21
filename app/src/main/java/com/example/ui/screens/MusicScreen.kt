@@ -76,6 +76,7 @@ import com.example.ui.components.EmptyState
 import com.example.ui.components.MenuAction
 import com.example.ui.components.OverflowMenu
 import com.example.ui.components.SearchScreen
+import com.example.ui.components.rememberTabListState
 import com.example.ui.theme.ShieldCoral
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -132,7 +133,7 @@ fun MusicScreen(
     }
     val filtered = ytm.selected.isNotBlank()
 
-    val listState = rememberLazyListState()
+    val listState = rememberTabListState()
     val moreYtm by rememberUpdatedState(onLoadMoreYtm)
     val canLoadMore by rememberUpdatedState(ytm.hasMore && !ytm.loadingMore && !ytm.loading)
     LaunchedEffect(listState) {

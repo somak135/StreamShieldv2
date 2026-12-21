@@ -49,15 +49,18 @@ import com.example.ui.components.FloatingClipShape
 import com.example.ui.components.FloatingPlayer
 import com.example.ui.components.FloatingPlayerControls
 import com.example.ui.components.DecelerateEasing
+import com.example.ui.components.LocalTabReselects
 import com.example.ui.components.Motion
 import com.example.ui.components.remainingMs
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
@@ -147,6 +150,8 @@ import com.example.ui.theme.EmeraldSafe
 import com.example.ui.theme.MyApplicationTheme
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -708,6 +713,10 @@ fun StreamShieldApp(
                 (!playerExpanded || (videoPage && (!playerOnTop || slideShowing)))
             val tabsVisibility = remember { MutableTransitionState(showTabs) }
             tabsVisibility.targetState = showTabs
+            // What each tab's own screen saved (how far its lists were scrolled). Kept here, outside
+            // the tabs, which leave the composition behind an open video: as in the YouTube app,
+            // a list is where it was after another tab, a video or a page.
+            val screenStates = rememberSaveableStateHolder()
             // Fully under the opaque tabs (not while they fade), the player page is not drawn: a
             // song or video playing there was redrawn ~25 times a second for nobody (~35% of a
             // core on the emulator). It keeps playing; only the painting stops.
@@ -933,145 +942,154 @@ fun StreamShieldApp(
                         modifier = innerModifier
                     ) { shown ->
                         val inFront = transition.targetState == EnterExitState.Visible
-                        when (shown) {
-                            is TabScreen.Browse -> BrowsePageScreen(
-                                controller = browsePage,
-                                state = browsePageState,
-                                onClose = viewModel::closeBrowse,
-                                modifier = Modifier.fillMaxSize(),
-                                backEnabled = inFront && showTabs && !playerExpanded,
-                                pull = webPull?.takeIf { it.source == PullSource.BROWSE },
-                                refreshing = webRefreshing == PullSource.BROWSE
-                            )
-                            TabScreen.Downloads -> LocalRefresh(modifier = Modifier.fillMaxSize()) {
-                                DownloadsScreen(
-                                    items = offlineItems,
-                                    smartSizeMb = preferences.smartSizeMb,
-                                    smartSummary = preferences.smartSummary,
-                                    lastSmartRefreshAt = preferences.lastSmartRefreshAt,
-                                    onBack = { viewModel.openLibraryRoute(LibraryRoute.Root) },
-                                    onPlay = viewModel::playDownload,
-                                    onDelete = viewModel::deleteDownload,
-                                    onRetry = viewModel::retryDownload,
-                                    onRefreshSmart = viewModel::refreshSmartNow,
-                                    onOpenSettings = viewModel::openSettings,
-                                    modifier = Modifier.fillMaxSize()
+                        // Taps on this tab while it is shown: its lists go back to the top.
+                        val reselects = remember(shown.tab) { viewModel.tabReselects.filter { it == shown.tab }.map { } }
+                        val content: @Composable () -> Unit = {
+                            when (shown) {
+                                is TabScreen.Browse -> BrowsePageScreen(
+                                    controller = browsePage,
+                                    state = browsePageState,
+                                    onClose = viewModel::closeBrowse,
+                                    modifier = Modifier.fillMaxSize(),
+                                    backEnabled = inFront && showTabs && !playerExpanded,
+                                    pull = webPull?.takeIf { it.source == PullSource.BROWSE },
+                                    refreshing = webRefreshing == PullSource.BROWSE
                                 )
-                            }
-                            is TabScreen.Tab -> when (shown.tab) {
-                                AppTab.HOME -> PullToRefreshContainer(
-                                    refreshing = homeRefreshing,
-                                    onRefresh = viewModel::refreshHome,
-                                    modifier = Modifier.fillMaxSize()
-                                ) {
-                                    HomeScreen(
-                                        forYou = forYouState.items,
-                                        forYouRefreshing = forYouState.refreshing,
-                                        forYouNote = forYouState.note,
-                                        forYouGeneration = forYouState.generation,
-                                        forYouExtending = forYouState.extending,
-                                        forYouEnd = forYouState.endReached,
-                                        feed = feed,
-                                        feedRefreshing = feedRefresh.running,
-                                        hasSubscriptions = subscriptions.isNotEmpty(),
-                                        subscribedChannels = remember(subscriptions) { subscriptions.map { it.channelId }.toSet() },
-                                        history = history,
-                                        recentSearches = recentSearches,
-                                        chips = homeChips,
-                                        selectedChip = homeChip,
-                                        chipFeed = chipFeed,
-                                        onSelectChip = viewModel::selectHomeChip,
-                                        onExplore = viewModel::openExplore,
-                                        onHomeShown = viewModel::onHomeShown,
-                                        onSearch = viewModel::search,
-                                        searchSuggestions = searchSuggestions.takeIf { !it.music }?.items.orEmpty(),
-                                        onSearchQuery = { q -> viewModel.onSearchQuery(q, music = false) },
-                                        onDeleteSearch = viewModel::deleteSearch,
-                                        onOpenVideo = viewModel::openVideo,
-                                        onOpenChannel = { id -> viewModel.openBrowse("$HOME_URL/channel/$id") },
-                                        onOpenSubscriptions = { viewModel.selectTab(AppTab.SUBSCRIPTIONS) },
-                                        onDownload = viewModel::requestDownload,
-                                        onNotInterested = viewModel::forYouNotInterested,
-                                        onForYouOpened = viewModel::forYouOpened,
-                                        onForYouSeen = viewModel::forYouSeen,
-                                        onLoadMore = viewModel::forYouLoadMore,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
-                                AppTab.MUSIC -> PullToRefreshContainer(
-                                    refreshing = musicRefreshing,
-                                    onRefresh = viewModel::refreshMusicHome,
-                                    modifier = Modifier.fillMaxSize()
-                                ) {
-                                    MusicScreen(
-                                        history = history,
-                                        forYou = musicForYouState.items,
-                                        forYouRefreshing = musicForYouState.refreshing,
-                                        forYouNote = musicForYouState.note,
-                                        forYouGeneration = musicForYouState.generation,
-                                        ytm = ytmHome,
-                                        videoPlaying = videoState.isPlaying && !videoState.isMusicPage,
-                                        onSearch = viewModel::searchMusic,
-                                        searchSuggestions = searchSuggestions.takeIf { it.music }?.items.orEmpty(),
-                                        onSearchQuery = { q -> viewModel.onSearchQuery(q, music = true) },
-                                        onOpenYouTubeMusic = viewModel::openYouTubeMusic,
-                                        onPlaySong = viewModel::playSong,
-                                        onPlayRadio = viewModel::playRadio,
-                                        onOpenArtist = viewModel::openMusicArtist,
-                                        onOpenYtmItem = viewModel::openYtmItem,
-                                        onSelectChip = viewModel::selectYtmChip,
-                                        onLoadMoreYtm = viewModel::loadMoreYtm,
-                                        onDownload = viewModel::requestDownload,
-                                        onNotInterested = viewModel::musicNotInterested,
-                                        onSeen = viewModel::musicSeen,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
-                                AppTab.SUBSCRIPTIONS -> PullToRefreshContainer(
-                                    refreshing = feedRefresh.running,
-                                    onRefresh = viewModel::refreshFeeds,
-                                    modifier = Modifier.fillMaxSize()
-                                ) {
-                                    SubscriptionsScreen(
-                                        subscriptions = subscriptions,
-                                        starred = preferences.starredChannels,
-                                        feed = feed,
-                                        refreshState = feedRefresh,
-                                        onRefresh = viewModel::refreshFeeds,
-                                        onImport = { importLauncher.launch(arrayOf("*/*")) },
-                                        onOpenChannel = { id -> viewModel.openBrowse("$HOME_URL/channel/$id") },
-                                        onUnsubscribe = viewModel::unsubscribe,
-                                        onToggleStar = viewModel::toggleStar,
-                                        onOpenVideo = { id -> viewModel.openVideo(id) },
-                                        onDownload = viewModel::requestDownload,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
-                                AppTab.LIBRARY -> LocalRefresh(modifier = Modifier.fillMaxSize()) {
-                                    LibraryScreen(
-                                        route = shown.route ?: LibraryRoute.Root,
-                                        history = history,
-                                        playlists = playlists,
-                                        continueWatching = continueWatching,
-                                        historyPaused = preferences.historyPaused,
-                                        playlistItems = viewModel.playlistItemsFlow,
-                                        onNavigate = viewModel::openLibraryRoute,
-                                        onOpenVideo = viewModel::openVideo,
-                                        onDeleteHistoryEntry = viewModel::deleteHistoryEntry,
-                                        onClearHistory = viewModel::clearWatchHistory,
-                                        onToggleHistoryPaused = viewModel::toggleHistoryPaused,
-                                        onCreatePlaylist = viewModel::createPlaylist,
-                                        onRenamePlaylist = viewModel::renamePlaylist,
-                                        onDeletePlaylist = viewModel::deletePlaylist,
-                                        onRemoveFromPlaylist = viewModel::removeFromPlaylist,
-                                        onMovePlaylistItem = viewModel::movePlaylistItem,
+                                TabScreen.Downloads -> LocalRefresh(modifier = Modifier.fillMaxSize()) {
+                                    DownloadsScreen(
+                                        items = offlineItems,
+                                        smartSizeMb = preferences.smartSizeMb,
+                                        smartSummary = preferences.smartSummary,
+                                        lastSmartRefreshAt = preferences.lastSmartRefreshAt,
+                                        onBack = { viewModel.openLibraryRoute(LibraryRoute.Root) },
+                                        onPlay = viewModel::playDownload,
+                                        onDelete = viewModel::deleteDownload,
+                                        onRetry = viewModel::retryDownload,
+                                        onRefreshSmart = viewModel::refreshSmartNow,
                                         onOpenSettings = viewModel::openSettings,
-                                        downloadsSummary = downloadsSummary(offlineItems),
-                                        onDownload = viewModel::requestDownload,
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 }
+                                is TabScreen.Tab -> when (shown.tab) {
+                                    AppTab.HOME -> PullToRefreshContainer(
+                                        refreshing = homeRefreshing,
+                                        onRefresh = viewModel::refreshHome,
+                                        modifier = Modifier.fillMaxSize()
+                                    ) {
+                                        HomeScreen(
+                                            forYou = forYouState.items,
+                                            forYouRefreshing = forYouState.refreshing,
+                                            forYouNote = forYouState.note,
+                                            forYouGeneration = forYouState.generation,
+                                            forYouExtending = forYouState.extending,
+                                            forYouEnd = forYouState.endReached,
+                                            feed = feed,
+                                            feedRefreshing = feedRefresh.running,
+                                            hasSubscriptions = subscriptions.isNotEmpty(),
+                                            subscribedChannels = remember(subscriptions) { subscriptions.map { it.channelId }.toSet() },
+                                            history = history,
+                                            recentSearches = recentSearches,
+                                            chips = homeChips,
+                                            selectedChip = homeChip,
+                                            chipFeed = chipFeed,
+                                            onSelectChip = viewModel::selectHomeChip,
+                                            onExplore = viewModel::openExplore,
+                                            onHomeShown = viewModel::onHomeShown,
+                                            onSearch = viewModel::search,
+                                            searchSuggestions = searchSuggestions.takeIf { !it.music }?.items.orEmpty(),
+                                            onSearchQuery = { q -> viewModel.onSearchQuery(q, music = false) },
+                                            onDeleteSearch = viewModel::deleteSearch,
+                                            onOpenVideo = viewModel::openVideo,
+                                            onOpenChannel = { id -> viewModel.openBrowse("$HOME_URL/channel/$id") },
+                                            onOpenSubscriptions = { viewModel.selectTab(AppTab.SUBSCRIPTIONS) },
+                                            onDownload = viewModel::requestDownload,
+                                            onNotInterested = viewModel::forYouNotInterested,
+                                            onForYouOpened = viewModel::forYouOpened,
+                                            onForYouSeen = viewModel::forYouSeen,
+                                            onLoadMore = viewModel::forYouLoadMore,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                    AppTab.MUSIC -> PullToRefreshContainer(
+                                        refreshing = musicRefreshing,
+                                        onRefresh = viewModel::refreshMusicHome,
+                                        modifier = Modifier.fillMaxSize()
+                                    ) {
+                                        MusicScreen(
+                                            history = history,
+                                            forYou = musicForYouState.items,
+                                            forYouRefreshing = musicForYouState.refreshing,
+                                            forYouNote = musicForYouState.note,
+                                            forYouGeneration = musicForYouState.generation,
+                                            ytm = ytmHome,
+                                            videoPlaying = videoState.isPlaying && !videoState.isMusicPage,
+                                            onSearch = viewModel::searchMusic,
+                                            searchSuggestions = searchSuggestions.takeIf { it.music }?.items.orEmpty(),
+                                            onSearchQuery = { q -> viewModel.onSearchQuery(q, music = true) },
+                                            onOpenYouTubeMusic = viewModel::openYouTubeMusic,
+                                            onPlaySong = viewModel::playSong,
+                                            onPlayRadio = viewModel::playRadio,
+                                            onOpenArtist = viewModel::openMusicArtist,
+                                            onOpenYtmItem = viewModel::openYtmItem,
+                                            onSelectChip = viewModel::selectYtmChip,
+                                            onLoadMoreYtm = viewModel::loadMoreYtm,
+                                            onDownload = viewModel::requestDownload,
+                                            onNotInterested = viewModel::musicNotInterested,
+                                            onSeen = viewModel::musicSeen,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                    AppTab.SUBSCRIPTIONS -> PullToRefreshContainer(
+                                        refreshing = feedRefresh.running,
+                                        onRefresh = viewModel::refreshFeeds,
+                                        modifier = Modifier.fillMaxSize()
+                                    ) {
+                                        SubscriptionsScreen(
+                                            subscriptions = subscriptions,
+                                            starred = preferences.starredChannels,
+                                            feed = feed,
+                                            refreshState = feedRefresh,
+                                            onRefresh = viewModel::refreshFeeds,
+                                            onImport = { importLauncher.launch(arrayOf("*/*")) },
+                                            onOpenChannel = { id -> viewModel.openBrowse("$HOME_URL/channel/$id") },
+                                            onUnsubscribe = viewModel::unsubscribe,
+                                            onToggleStar = viewModel::toggleStar,
+                                            onOpenVideo = { id -> viewModel.openVideo(id) },
+                                            onDownload = viewModel::requestDownload,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                    AppTab.LIBRARY -> LocalRefresh(modifier = Modifier.fillMaxSize()) {
+                                        LibraryScreen(
+                                            route = shown.route ?: LibraryRoute.Root,
+                                            history = history,
+                                            playlists = playlists,
+                                            continueWatching = continueWatching,
+                                            historyPaused = preferences.historyPaused,
+                                            playlistItems = viewModel.playlistItemsFlow,
+                                            onNavigate = viewModel::openLibraryRoute,
+                                            onOpenVideo = viewModel::openVideo,
+                                            onDeleteHistoryEntry = viewModel::deleteHistoryEntry,
+                                            onClearHistory = viewModel::clearWatchHistory,
+                                            onToggleHistoryPaused = viewModel::toggleHistoryPaused,
+                                            onCreatePlaylist = viewModel::createPlaylist,
+                                            onRenamePlaylist = viewModel::renamePlaylist,
+                                            onDeletePlaylist = viewModel::deletePlaylist,
+                                            onRemoveFromPlaylist = viewModel::removeFromPlaylist,
+                                            onMovePlaylistItem = viewModel::movePlaylistItem,
+                                            onOpenSettings = viewModel::openSettings,
+                                            downloadsSummary = downloadsSummary(offlineItems),
+                                            onDownload = viewModel::requestDownload,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                }
                             }
+                        }
+                        CompositionLocalProvider(LocalTabReselects provides reselects) {
+                            // A tab's own screen keeps its place; deeper pages start afresh each time.
+                            if (shown.depth == 0) screenStates.SaveableStateProvider(shown.toString(), content)
+                            else content()
                         }
                     }
                 }

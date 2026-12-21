@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import com.example.ui.components.rememberTabListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Article
@@ -301,10 +301,21 @@ private fun ForYouPage(
     onSeen: (Collection<String>) -> Unit,
     onLoadMore: () -> Unit
 ) {
-    val listState = rememberLazyListState()
-    // Shown page by page; at the end of what is loaded the list asks for more.
-    var shown by remember(generation) { mutableIntStateOf(ForYouRule.FIRST_PAGE) }
-    var waitingForMore by remember(generation) { mutableStateOf(false) }
+    val listState = rememberTabListState()
+    // Shown page by page; at the end of what is loaded the list asks for more. Saved with the
+    // list's place (another tab, a video), for the list it was made for ([listGeneration]).
+    var listGeneration by rememberSaveable { mutableIntStateOf(generation) }
+    var shown by rememberSaveable { mutableIntStateOf(ForYouRule.FIRST_PAGE) }
+    var waitingForMore by rememberSaveable { mutableStateOf(false) }
+    // A new list starts at the top with its first page.
+    LaunchedEffect(generation) {
+        if (generation != listGeneration) {
+            listGeneration = generation
+            shown = ForYouRule.FIRST_PAGE
+            waitingForMore = false
+            listState.scrollToItem(0)
+        }
+    }
     val currentList by rememberUpdatedState(forYou)
     val canLoadMore by rememberUpdatedState(!end && !extending)
     val loadMore by rememberUpdatedState(onLoadMore)
@@ -339,8 +350,6 @@ private fun ForYouPage(
             waitingForMore = false
         }
     }
-    LaunchedEffect(generation) { listState.scrollToItem(0) }
-
     val now = remember(generation) { System.currentTimeMillis() }
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)) {
         if (refreshing && forYou.isNotEmpty()) item(key = "for_you_refreshing") { Spinner("Finding videos for you…") }
@@ -415,7 +424,7 @@ private fun SubsPage(
     onDownload: (DownloadTarget) -> Unit
 ) {
     val cards = remember(feed, now) { feed.filter { !it.isShort }.sortedByDescending { it.publishedAt }.map { card(it, now) } }
-    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)) {
+    LazyColumn(state = rememberTabListState(), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)) {
         if (refreshing) item(key = "subs_refreshing") { Spinner("Checking your subscriptions…") }
         if (cards.isEmpty()) {
             item {
@@ -450,7 +459,7 @@ private fun CardList(
     onNotInterested: (ForYouVideo) -> Unit,
     onForYouOpened: (String) -> Unit
 ) {
-    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)) {
+    LazyColumn(state = rememberTabListState(), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)) {
         if (cards.isEmpty()) item { empty() }
         else cardItems(cards, forYou, onOpenVideo, onOpenChannel, onDownload, onNotInterested, onForYouOpened)
     }
@@ -516,8 +525,15 @@ private fun ChipFeedPage(
     onDownload: (DownloadTarget) -> Unit
 ) {
     val feed = if (state.key == chip.key) state else ChipFeedState(chip.key, loading = true)
-    val listState = rememberLazyListState()
-    LaunchedEffect(chip.key) { listState.scrollToItem(0) }
+    val listState = rememberTabListState()
+    // Another chip's list starts at the top (the same one keeps its place, see rememberTabListState).
+    var listChip by rememberSaveable { mutableStateOf(chip.key) }
+    LaunchedEffect(chip.key) {
+        if (chip.key != listChip) {
+            listChip = chip.key
+            listState.scrollToItem(0)
+        }
+    }
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)) {
         if (feed.loading && feed.videos.isNotEmpty()) item(key = "chip_loading") { Spinner("Loading ${chip.label}…") }
         if (feed.note.isNotBlank()) {

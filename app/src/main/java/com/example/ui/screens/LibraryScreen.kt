@@ -65,6 +65,7 @@ import com.example.ui.components.SectionHeader
 import com.example.ui.components.VideoCard
 import com.example.ui.components.VideoRow
 import com.example.ui.components.VideoThumbnail
+import com.example.ui.components.rememberTabListState
 import kotlinx.coroutines.flow.Flow
 
 /** Library tab: history, Watch later, Liked, playlists, settings. */
@@ -150,7 +151,7 @@ private fun LibraryRoot(
 ) {
     var creating by remember { mutableStateOf(false) }
 
-    LazyColumn(modifier = modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+    LazyColumn(state = rememberTabListState(), modifier = modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
             Row(
                 modifier = Modifier

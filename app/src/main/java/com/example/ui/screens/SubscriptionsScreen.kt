@@ -56,6 +56,7 @@ import androidx.compose.material.icons.filled.Download
 import com.example.ui.components.ChannelAvatar
 import com.example.ui.components.EmptyState
 import com.example.ui.components.VideoRow
+import com.example.ui.components.rememberTabListState
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.ShieldCoral
 
@@ -126,7 +127,7 @@ fun SubscriptionsScreen(
             return@Column
         }
 
-        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+        LazyColumn(state = rememberTabListState(), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
             item {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),

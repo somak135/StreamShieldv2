@@ -376,6 +376,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     private val _currentTab = MutableStateFlow(AppTab.HOME)
     val currentTab: StateFlow<AppTab> = _currentTab.asStateFlow()
 
+    /** The tab already shown was tapped again on its own screen: its list goes back to the top. */
+    private val _tabReselects = MutableSharedFlow<AppTab>(extraBufferCapacity = 1)
+    val tabReselects: SharedFlow<AppTab> = _tabReselects
+
     /**
      * True while the YouTube page is shown instead of the native tab screens. A video page then
      * fills the screen with the player controls; any other page (search results, channel...)
@@ -1608,6 +1612,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     fun selectTab(tab: AppTab) {
         val sameTab = tab == _currentTab.value
+        // Already on the tab's own screen (no page or sub-screen over it to go back from).
+        val reselect = sameTab && !_playerExpanded.value && _browseTab.value != tab &&
+            (tab != AppTab.LIBRARY || _libraryRoute.value == LibraryRoute.Root) &&
+            (tab != AppTab.MUSIC || !_musicPageShown.value)
+        if (reselect) _tabReselects.tryEmit(tab)
         if (sameTab && tab == AppTab.LIBRARY) _libraryRoute.value = LibraryRoute.Root
         // Tapping the tab that shows the browse page again: back to the tab's own screen.
         if (sameTab && _browseTab.value == tab && !_playerExpanded.value) _browseTab.value = null
