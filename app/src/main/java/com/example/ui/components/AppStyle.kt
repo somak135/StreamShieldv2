@@ -80,11 +80,12 @@ fun AppTopBar(title: String, modifier: Modifier = Modifier, actions: @Composable
             .padding(start = 4.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // The launcher icon's foreground layer has wide margins; the shield fills about 2/3.
+        // The logo's shield on a transparent background (tools/icons/README.md), so it sits on the
+        // page's colour like the YouTube app's logo; the launcher layer brought a navy square.
         Image(
-            painter = painterResource(R.mipmap.ic_launcher_foreground),
+            painter = painterResource(R.drawable.header_logo),
             contentDescription = null,
-            modifier = Modifier.size(44.dp)
+            modifier = Modifier.padding(start = 12.dp, end = 8.dp).height(26.dp)
         )
         Text(
             title,

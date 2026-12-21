@@ -21,3 +21,12 @@ python3 tools/icons/make_icons.py tools/icons/streamshield-logo.png app/src/main
 The measurements at the top of the script (the rounded square's edges and corner radius, the
 shield's top and bottom) are for this logo; a different image needs new ones. The preview shows
 the icon in the common launcher shapes, as a themed icon and at small sizes.
+
+`app/src/main/res/drawable-nodpi/header_logo.png` is the shield alone on a transparent background,
+for the app's top bars (the launcher layers are opaque navy). Made with FFmpeg from the logo:
+
+```sh
+ffmpeg -i tools/icons/streamshield-logo.png \
+  -vf "crop=820:920:218:150,format=rgba,colorkey=0x0B1022:0.22:0.08,scale=-1:192" \
+  app/src/main/res/drawable-nodpi/header_logo.png
+```
