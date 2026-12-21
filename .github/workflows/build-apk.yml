@@ -1,8 +1,9 @@
-# Builds a debug APK on every push to main, on pull requests, and on demand from the Actions tab.
-# The APK is attached to the workflow run as the "StreamShield-debug-apk" artifact and (pushes to
-# main) published as the "latest" pre-release, whose download link needs no GitHub account when
-# the repository is public. Pushing a version tag (v1.0.0, v1.1.0, ...) publishes a permanent
-# release named after the tag instead.
+# Builds the optimized APK (the `fast` build type: R8-optimized, not debuggable, signed with the
+# same key as debug builds, so each installs over the other) on every push to main, on pull
+# requests, and on demand from the Actions tab. The APK is attached to the workflow run as the
+# "StreamShield-apk" artifact and (pushes to main) published as the "latest" pre-release, whose
+# download link needs no GitHub account when the repository is public. Pushing a version tag
+# (v1.0.0, v1.1.0, ...) publishes a permanent release named after the tag instead.
 name: Build APK
 
 on:
@@ -52,10 +53,10 @@ jobs:
           fi
 
       # A tag build is named after the tag (v1.2.0 -> 1.2.0); other builds after the commit.
-      - name: Build debug APK
+      - name: Build the optimized APK
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then VERSION="${GITHUB_REF_NAME#v}"; else VERSION="dev-${GITHUB_SHA::7}"; fi
-          gradle --no-daemon assembleDebug -PversionCode=${{ github.run_number }} -PversionName="$VERSION"
+          gradle --no-daemon assembleFast -PversionCode=${{ github.run_number }} -PversionName="$VERSION"
 
       # Before anything is published: a failing build must not replace a release.
       - name: Unit tests
@@ -64,12 +65,12 @@ jobs:
       - name: Name the APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/StreamShield.apk
+          cp app/build/outputs/apk/fast/app-fast.apk dist/StreamShield.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v5
         with:
-          name: StreamShield-debug-apk
+          name: StreamShield-apk
           path: dist/StreamShield.apk
           if-no-files-found: error
 
@@ -86,7 +87,7 @@ jobs:
             --target "$GITHUB_SHA" \
             --prerelease \
             --title "StreamShield (latest build)" \
-            --notes "Built from ${GITHUB_SHA::7} (${GITHUB_REF_NAME}). On the phone: download StreamShield.apk, open it, and allow installing from this source. It installs over an earlier build only if both were signed with the same key (see README, Signing)."
+            --notes "Optimized build from ${GITHUB_SHA::7} (${GITHUB_REF_NAME}). On the phone: download StreamShield.apk, open it, and allow installing from this source. It installs over an earlier build only if both were signed with the same key (see README, Signing)."
 
       # A version tag: a permanent release, marked as the repository's latest release, so
       # .../releases/latest leads to it.

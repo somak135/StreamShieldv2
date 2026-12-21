@@ -12,7 +12,8 @@ step needs the owner's go-ahead. Current state and open problems: [HANDOFF.md](H
 2. Every video opened from the app's own lists (Home, Subs, search, History) reloads that website
    (`BrowserController.load` → `loadUrl`). YouTube restarts its whole web app each time. Videos
    tapped inside the page don't reload, and the owner reports those are never slow.
-3. The app runs as a **debug build** (AI Studio and CI build `assembleDebug`). Google's Compose
+3. The app ran as a **debug build** (AI Studio and CI built `assembleDebug`; CI builds the optimized
+   `fast` build since 2026-12-21, see tier 1). Google's Compose
    performance guidance says debug mode carries a performance cost and recommends checking
    performance in release mode with R8 enabled. This affects every screen the app draws itself (Home, Music, Subs,
    Library). The gain on this app has not been measured.

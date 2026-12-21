@@ -77,8 +77,9 @@ and what to test.
 ## Continuous integration and releases
 
 `.github/workflows/build-apk.yml` runs on every push to `main`, on pull requests, on version
-tags and on demand (**Actions → Build APK → Run workflow**). Each run builds the debug APK, runs
-the unit tests, and uploads the APK as the run's artifact **StreamShield-debug-apk** (downloading
+tags and on demand (**Actions → Build APK → Run workflow**). Each run builds the optimized APK (the
+`fast` build type, R8, same signing key as debug builds; since 2026-12-21, was the debug APK), runs
+the unit tests, and uploads the APK as the run's artifact **StreamShield-apk** (downloading
 artifacts needs a GitHub login). Nothing is published if the tests fail.
 
 - **Push to `main`:** replaces the pre-release **"StreamShield (latest build)"** (tag `latest`)
