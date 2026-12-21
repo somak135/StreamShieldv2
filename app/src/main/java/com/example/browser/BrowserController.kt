@@ -184,6 +184,21 @@ class BrowserController(
         load(url)
     }
 
+    /**
+     * Fast start: opens the connections to m.youtube.com and music.youtube.com while the player
+     * page is still empty, with a tiny request from that empty page. The first page loaded later
+     * reuses them. Without this, a video opened in the first seconds after start spent 0.55-1.0 s
+     * setting up the connection (TLS handshake and certificate check) before YouTube answered in
+     * ~0.1 s (emulator, 2026-12-21); with it, the connection time is 0. Does nothing once the
+     * page holds a YouTube page (its connections are open anyway). Costs two small requests.
+     */
+    fun preconnect() {
+        if (destroyed) return
+        val current = webView.url
+        if (!current.isNullOrBlank() && current != "about:blank") return
+        webView.evaluateJavascript(PRECONNECT_JS, null)
+    }
+
     /** After [loadAndStart]: start the song once its page is there, although nobody tapped it. */
     private var autoStartAfterLoad = false
 
@@ -671,6 +686,15 @@ class BrowserController(
 
     companion object {
         private const val BRIDGE_NAME = "StreamShieldBridge"
+
+        /**
+         * [preconnect]: no-cors requests with the site's cookies, so they use the same pool of
+         * connections as the pages (a request without credentials would open separate ones).
+         */
+        private const val PRECONNECT_JS =
+            "['https://m.youtube.com/generate_204','https://music.youtube.com/generate_204']" +
+                ".forEach(function(u){try{fetch(u,{mode:'no-cors',credentials:'include',cache:'no-store'})" +
+                ".catch(function(){});}catch(e){}});"
 
         fun isYouTubeUrl(url: String): Boolean {
             val host = RequestFilter.hostOf(url) ?: return false

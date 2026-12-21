@@ -192,6 +192,8 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { viewModel.webStartRequests.collect { url -> browser.loadAndStart(url) } }
         // Fast start: the player page loads the site used last (no video) a few seconds after start.
         lifecycleScope.launch { viewModel.warmUpRequests.collect { url -> browser.warmUp(url) } }
+        // ... and opens YouTube's connections from the empty player page each time the app shows.
+        lifecycleScope.launch { viewModel.preconnectRequests.collect { browser.preconnect() } }
         // After the collectors above: a shared link is loaded through them.
         handleIncomingIntent(intent)
 

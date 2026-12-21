@@ -473,6 +473,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     fun setAppVisible(visible: Boolean) {
         _appVisible.value = visible
+        // A video opened in the first seconds otherwise waits ~0.5-1 s for the connection
+        // (BrowserController.preconnect); the player page ignores this once it holds a page.
+        if (visible) _preconnectRequests.tryEmit(Unit)
         if (visible && _currentTab.value == AppTab.HOME) refreshForYou(force = false)
         if (visible && _currentTab.value == AppTab.MUSIC && !_musicPageShown.value) {
             refreshMusicForYou(force = false)
@@ -532,6 +535,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     private val _warmUpRequests = MutableSharedFlow<String>(extraBufferCapacity = 1)
     /** A YouTube page without a video to load in the (still empty) player page, a few seconds after start. */
     val warmUpRequests: SharedFlow<String> = _warmUpRequests
+    private val _preconnectRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    /** Open YouTube's connections from the (still empty) player page; sent when the app comes on screen. */
+    val preconnectRequests: SharedFlow<Unit> = _preconnectRequests
 
     // ---- pull-down on web pages ----
     private val _webPull = MutableStateFlow<WebPull?>(null)
