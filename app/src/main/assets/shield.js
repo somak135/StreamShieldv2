@@ -27,6 +27,8 @@
  *  10. Browse page: a short fade while YouTube swaps pages.
  *  11. Idle-callback timeouts are capped: the WebView gives YouTube's pages no idle time while
  *      a spinner turns, and YouTube's scheduler waited out 3 s timeouts to finish a video page.
+ *  12. Less like a browser: no tap highlight, no text selection or dragging of links and images
+ *      (text fields and the video description stay selectable), no scrollbars.
  *
  * Native side talks to this script through window.__streamShield.* and receives events through
  * window.StreamShieldBridge (an @JavascriptInterface object).
@@ -813,10 +815,27 @@
     var APP_UI_CSS = 'ytm-pivot-bar-renderer { display: none !important; }';
     var isMobileYouTube = location.hostname === 'm.youtube.com';
 
+    // Takes away what makes the pages feel like a web page rather than an app (both sites, both
+    // WebViews): the grey flash on tap, text selection and its copy bar on long-press, dragging
+    // links and images, scrollbars. Text fields stay selectable (search), and so does the video
+    // description, which people copy links from. The WebViews also turn off Android's own
+    // scrollbars and overscroll effect.
+    var NATIVE_FEEL_CSS = [
+        '* { -webkit-tap-highlight-color: transparent !important; scrollbar-width: none !important; }',
+        '*::-webkit-scrollbar { display: none !important; }',
+        'html, body { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }',
+        'a, img { -webkit-user-drag: none; }',
+        'input, textarea, [contenteditable="true"], [contenteditable="plaintext-only"],',
+        'ytm-expandable-video-description-body-renderer,',
+        'ytm-expandable-video-description-body-renderer * {',
+        '  -webkit-touch-callout: default; -webkit-user-select: text; user-select: text; }'
+    ].join('\n');
+
     function applyStyles() {
         ensureStyle('streamshield-cosmetic', COSMETIC_CSS, config.adBlock);
         ensureStyle('streamshield-pip', PIP_CSS, config.pip);
         ensureStyle('streamshield-app-ui', APP_UI_CSS, isMobileYouTube);
+        ensureStyle('streamshield-native-feel', NATIVE_FEEL_CSS, true);
     }
 
     // The YouTube logo in m.youtube's top bar opens the app's Home tab rather than YouTube's

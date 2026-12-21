@@ -266,6 +266,11 @@ class BrowserController(
             ViewGroup.LayoutParams.MATCH_PARENT
         )
         webView.keepAlive = viewModel.preferences.value.backgroundPlayEnabled
+        // Like an app rather than a browser: no Android scrollbars, no overscroll glow or stretch
+        // (the pull-down gestures are the page script's own). The page's CSS side is in shield.js.
+        webView.overScrollMode = View.OVER_SCROLL_NEVER
+        webView.isVerticalScrollBarEnabled = false
+        webView.isHorizontalScrollBarEnabled = false
 
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)

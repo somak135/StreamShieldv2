@@ -361,6 +361,36 @@ console.log('JSON pruning');
     await sleep(200);
     const again = await page.evaluate(() => getComputedStyle(document.getElementById('openAppAgain')).display);
     check('re-created Open App button (aria-label) hidden after navigation', again === 'none', again);
+
+    // Less like a browser: no tap highlight, no text selection (except text fields and the video
+    // description), links and images not draggable.
+    const feel = await page.evaluate(() => {
+        const desc = document.createElement('ytm-expandable-video-description-body-renderer');
+        desc.innerHTML = '<span id="descText">Description link https://example.com</span>';
+        document.body.appendChild(desc);
+        const cs = (id) => getComputedStyle(document.getElementById(id));
+        const sel = (s) => s.userSelect || s.webkitUserSelect;
+        return {
+            style: !!document.getElementById('streamshield-native-feel'),
+            tap: cs('videoLink').webkitTapHighlightColor,
+            title: sel(getComputedStyle(document.querySelector('.slim-video-information-title'))),
+            input: sel(cs('ytSearch')),
+            desc: sel(cs('descText')),
+            drag: cs('videoLink').webkitUserDrag
+        };
+    });
+    check('native-feel stylesheet installed', feel.style, feel);
+    check('no tap highlight on links', feel.tap === 'rgba(0, 0, 0, 0)', feel.tap);
+    check('page text is not selectable', feel.title === 'none', feel);
+    check('search field stays selectable', feel.input === 'text', feel);
+    check('video description stays selectable', feel.desc === 'text', feel);
+    check('links cannot be dragged', feel.drag === 'none', feel);
+    await page.dblclick('.slim-video-information-title');
+    const picked = await page.evaluate(() => String(window.getSelection()));
+    check('double-tapping page text selects nothing', picked === '', picked);
+    await page.dblclick('#descText');
+    const pickedDesc = await page.evaluate(() => { const s = String(window.getSelection()); window.getSelection().removeAllRanges(); return s; });
+    check('double-tapping the description selects a word', pickedDesc.length > 0, pickedDesc);
     await context.close();
 }
 
