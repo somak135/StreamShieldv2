@@ -51,12 +51,15 @@ object AdBlockShieldEngine {
         inPip: Boolean,
         role: String = "player",
         appVisible: Boolean = true,
-        pull: String = "off"
+        pull: String = "off",
+        /** The page can be seen (not under the app's tabs): the page script tidies it only then. */
+        pageShown: Boolean = true
     ): String {
         val browse = role == "browse"
         return JSONObject()
             .put("role", role)
             .put("appVisible", appVisible)
+            .put("pageShown", pageShown)
             .put("pull", if (inPip) "off" else pull)
             // The player page's drag layout takes pulls that start on the video (PlayerDragLayout).
             .put("nativePull", !browse)

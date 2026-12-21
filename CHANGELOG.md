@@ -18,6 +18,18 @@ keeps its application id `com.aistudio.streamshield.vytkzp`):
   the app get the same cream. Dark is always pure black (the separate "Pure black" switch is
   gone), YouTube's dark pages too. On a video page the status bar is black as intended (it never
   was). Home's pull-to-refresh circle comes out from under the chips, as in the YouTube app.
+- **Library's playlists are a row of cards** like the YouTube app's You tab (the first video's
+  picture under a "stack" edge, or a dark tile with the Watch later or Like icon and the count).
+- **Closing the mini-player stops everything**, as in the YouTube app: the playback notification
+  goes and YouTube's page is no longer kept running in the background for the closed video
+  (emulator, app in the background afterwards: 6.7% of a core before, 1.2% now).
+- **Less work in the background.** The page script no longer tidies a YouTube page that is under
+  the app's tabs or in picture-in-picture (it tidies it as soon as it shows again); a playing
+  download reports its position every 10 s instead of every second while the app is hidden;
+  download progress is saved every 2 s instead of every 0.75 s; the start-up check after a video
+  page loads polls 4 times a second instead of 10 and not while hidden; prefetched pictures are
+  no longer decoded at full size; Settings-only numbers (blocked requests, diagnostics) no longer
+  redraw the whole app when they change; each playback report is parsed once instead of twice.
 - **Music tab closer to YouTube Music:** its chips stay pinned at the top while the page scrolls
   and have YouTube Music's size and outline (40 dp, 16 sp), and the "A video is playing…" note
   under the title is gone.

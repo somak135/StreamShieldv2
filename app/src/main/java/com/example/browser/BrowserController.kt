@@ -52,10 +52,21 @@ import org.json.JSONObject
  * picture-in-picture window. The page side of this lives in assets/shield.js.
  */
 class KeepAliveWebView(context: Context) : WebView(context) {
+    /** The window's real visibility (Chromium is told VISIBLE instead while kept alive). */
+    private var windowVisibility = View.VISIBLE
+
     @Volatile
     var keepAlive: Boolean = true
+        set(value) {
+            if (field == value) return
+            field = value
+            // Changed while the app is hidden (e.g. a closed video): tell Chromium the real state
+            // now, or the page would keep running as if on screen until the app is next shown.
+            if (windowVisibility != View.VISIBLE) super.onWindowVisibilityChanged(if (value) View.VISIBLE else windowVisibility)
+        }
 
     override fun onWindowVisibilityChanged(visibility: Int) {
+        windowVisibility = visibility
         if (keepAlive && visibility != View.VISIBLE) {
             super.onWindowVisibilityChanged(View.VISIBLE)
         } else {
@@ -395,8 +406,9 @@ class BrowserController(
         // Keep the page "visible" in the background only while it has a video or song loaded (so
         // it can play or be resumed from the notification). An idle page (YouTube's start page, or
         // while a download plays) is left to Chromium's normal background throttling.
-        val hasWebMedia = combine(viewModel.videoState, viewModel.playbackSource) { video, source ->
-            source == PlaybackSource.WEB && video.videoId.isNotBlank()
+        // A video whose mini-player was closed does not count (unless it plays again).
+        val hasWebMedia = combine(viewModel.videoState, viewModel.playbackSource, viewModel.miniPlayerDismissedFor) { video, source, closed ->
+            source == PlaybackSource.WEB && video.videoId.isNotBlank() && (video.videoId != closed || video.isPlaying)
         }.distinctUntilChanged()
         activity.lifecycleScope.launch {
             combine(viewModel.preferences, viewModel.isInPipMode, hasWebMedia) { prefs, pip, media ->
@@ -410,8 +422,10 @@ class BrowserController(
             }.collect { }
         }
         activity.lifecycleScope.launch {
-            combine(viewModel.preferences, viewModel.isInPipMode, viewModel.appVisible, viewModel.playerPullMode) { prefs, pip, visible, pull ->
-                AdBlockShieldEngine.configJson(prefs, pip, appVisible = visible, pull = pull)
+            combine(
+                viewModel.preferences, viewModel.isInPipMode, viewModel.appVisible, viewModel.playerPullMode, viewModel.playerPageCovered
+            ) { prefs, pip, visible, pull, covered ->
+                AdBlockShieldEngine.configJson(prefs, pip, appVisible = visible, pull = pull, pageShown = !covered)
             }.distinctUntilChanged().collect { pushConfig(it) }
         }
         activity.lifecycleScope.launch {
@@ -447,7 +461,8 @@ class BrowserController(
             viewModel.preferences.value,
             viewModel.isInPipMode.value,
             appVisible = viewModel.appVisible.value,
-            pull = viewModel.playerPullMode.value
+            pull = viewModel.playerPullMode.value,
+            pageShown = !viewModel.playerPageCovered.value
         )
 
     private fun pushConfig(json: String = currentConfigJson()) {
@@ -506,8 +521,10 @@ class BrowserController(
 
         @JavascriptInterface
         fun onState(json: String?) {
-            val state = parseState(json) ?: return
-            val pagePip = try { JSONObject(json ?: "{}").optBoolean("cfgPip") } catch (_: Exception) { false }
+            // Read once: the state and the page's copy of the PiP flag.
+            val o = try { JSONObject(json ?: return) } catch (_: Exception) { return }
+            val state = parseState(o) ?: return
+            val pagePip = o.optBoolean("cfgPip")
             mainHandler.post {
                 // The page's copy of the PiP flag must match the app's (a lost config update
                 // would leave YouTube's own pause refused): send the config again if not.
@@ -817,10 +834,8 @@ class BrowserController(
             }
         }
 
-        private fun parseState(json: String?): WebVideoState? {
-            if (json.isNullOrBlank()) return null
+        private fun parseState(o: JSONObject): WebVideoState? {
             return try {
-                val o = JSONObject(json)
                 WebVideoState(
                     videoId = o.optString("videoId"),
                     url = o.optString("url"),

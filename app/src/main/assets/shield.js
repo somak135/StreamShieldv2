@@ -2201,7 +2201,9 @@
     // played at the top for ~5 s with no controls and nothing under it; videos tapped inside the
     // page were fine. Measured from the page's start: YouTube's scripts ready (DOMContentLoaded),
     // its play/pause control built, and the title / list under the video drawn.
-    var READY_POLL_MS = 100;
+    // Polled every 250 ms (was 100: each poll looks up the player and forces a layout), and not
+    // while the app is hidden (autoplay loads pages then).
+    var READY_POLL_MS = 250;
     var READY_MAX_MS = 30000;
     var readyTimer = null;
     var PAGE_UNDER_VIDEO = 'ytm-slim-video-metadata-section-renderer, .slim-video-information-title, ' +
@@ -2251,7 +2253,9 @@
         if (readyTimer || isBrowsePage() || isMusicSite() || !diag || !diag.fresh) return;
         readyTimer = setInterval(function () {
             var done = true;
-            try { done = checkPageReady() || !diag.fresh || Date.now() - diag.navAt > READY_MAX_MS; } catch (e) {}
+            try {
+                done = !diag.fresh || Date.now() - diag.navAt > READY_MAX_MS || (inForeground() && checkPageReady());
+            } catch (e) {}
             if (done) {
                 clearInterval(readyTimer);
                 readyTimer = null;
@@ -2282,14 +2286,25 @@
         return config.appVisible !== false || !!config.pip;
     }
 
+    // The page can be seen: the app on screen, the page not under the app's tabs (config.pageShown,
+    // e.g. a minimized song) and not a PiP window (which shows only the video). Tidying the page
+    // (labels, "Open app" buttons, prompts) scans it every heartbeat, so only then.
+    function pageSeen() {
+        return inForeground() && config.pageShown !== false && !config.pip;
+    }
+
     function tick() {
-        if (inForeground()) {
+        if (pageSeen()) {
             checkHomeNavigation();
             applyStyles();
             hideOpenAppButton();
             dismissAppUpsell();
             markSubscribeButtons();
             markLikeButtons();
+        } else if (inForeground()) {
+            // Styles stay applied (the PiP layout among them); a prompt could hold playback.
+            applyStyles();
+            if (!isBrowsePage() && playbackMayBeHeld()) dismissAppUpsell();
         } else if (!isBrowsePage() && playbackMayBeHeld()) {
             // A "use the app" prompt that appeared while hidden (e.g. on the next song's page)
             // would hold playback until the app came back.
@@ -2318,8 +2333,8 @@
     function start() {
         tick();
         // YouTube is a single-page app: re-check after its own navigation events and on a slow
-        // heartbeat for title changes and player re-creation (tick() skips page tidying while
-        // the app is hidden).
+        // heartbeat for title changes and player re-creation (tick() tidies the page only while
+        // it can be seen, pageSeen()).
         ['yt-navigate-finish', 'state-navigateend', 'yt-page-data-updated', 'popstate'].forEach(function (type) {
             window.addEventListener(type, function () {
                 setTimeout(tick, 50);
@@ -2823,13 +2838,14 @@
         setConfig: function (next) {
             var wasPip = config.pip;
             var wasAdBlock = config.adBlock;
-            var wasForeground = inForeground();
+            var wasSeen = pageSeen();
             for (var key in next) {
                 if (Object.prototype.hasOwnProperty.call(next, key)) config[key] = next[key];
             }
             applyStyles();
-            // Back on screen: tidy the page now rather than at the next (slow) heartbeat.
-            if (!wasForeground && inForeground() && document.body) tick();
+            // Seen again (back on screen, uncovered, out of PiP): tidy the page now rather than at
+            // the next heartbeat.
+            if (!wasSeen && pageSeen() && document.body) tick();
             if (wasAdBlock !== config.adBlock) onAdStateChanged();
             applySpeed();
             if (wasPip !== config.pip) {

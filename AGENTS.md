@@ -246,6 +246,18 @@ installs on a phone over USB.
   translated while scrolling (no relayout). Near the top it stays with the list's first item
   (the list registers through `rememberTabListState`). The bar takes all touches on itself:
   without that, a tap on its empty part opened the card scrolled underneath.
+- **Page tidying only when the page is seen.** `shield.js`'s heartbeat tidies the page (labels,
+  "Open app" buttons, prompts, Subscribe/Like marks; it scans the whole page) only when
+  `pageSeen()`: the app visible, `config.pageShown` (the player page not under the tabs,
+  `playerPageCovered` from `MainActivity`) and not PiP. Otherwise it keeps the styles applied
+  and still dismisses prompts that could hold playback. Becoming seen again tidies at once.
+  Values shown only in Settings are collected inside its `AnimatedVisibility`, not at the top of
+  `StreamShieldApp` (each change there recomposes the whole app).
+- **A closed video is not kept alive.** The player page is kept "visible" in the background
+  (`KeepAliveWebView.keepAlive`) only while a video or song is loaded and its mini-player not
+  closed (or it plays again); closing the mini-player also ends the notification session. When
+  `keepAlive` changes while the app is hidden, the WebView passes the real window visibility on
+  to Chromium (it was told VISIBLE), or the page kept running at full speed (~7% of a core).
 - **Saving only in `onStop` is not enough.** With a video playing, Home turns the app into PiP
   (paused, not stopped), and the process can end without `onStop` ever running. Channel pictures
   (`ChannelAvatars`) are therefore also written a minute after new ones arrive; they were lost on

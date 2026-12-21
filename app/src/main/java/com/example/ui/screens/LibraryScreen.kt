@@ -1,6 +1,17 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.material.icons.outlined.ThumbUp
+import androidx.compose.material.icons.outlined.WatchLater
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -28,9 +39,7 @@ import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.VideoLibrary
-import androidx.compose.material.icons.filled.WatchLater
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -248,8 +257,16 @@ private fun LibraryRoot(
                 }
             }
         }
-        items(playlists, key = { it.id }) { playlist ->
-            PlaylistRow(playlist = playlist, onClick = { onNavigate(LibraryRoute.Playlist(playlist.id)) })
+        // A row of cards, as on the YouTube app's You tab (it was a list of rows).
+        item(key = "playlists") {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(playlists, key = { it.id }) { playlist ->
+                    PlaylistCard(playlist = playlist, onClick = { onNavigate(LibraryRoute.Playlist(playlist.id)) })
+                }
+            }
         }
     }
 
@@ -267,40 +284,78 @@ private fun LibraryRoot(
     }
 }
 
+/**
+ * A playlist as a card on the YouTube app's You tab: its first video's picture under a thin
+ * "stack" edge, with the count in a corner; an empty one is a dark tile with its icon and the
+ * count. The name and the number of videos below.
+ */
 @Composable
-private fun PlaylistRow(playlist: PlaylistSummary, onClick: () -> Unit) {
+private fun PlaylistCard(playlist: PlaylistSummary, onClick: () -> Unit) {
+    // Outline icons on the tile, as YouTube's.
     val icon: ImageVector = when (playlist.builtIn) {
-        BuiltInPlaylist.WATCH_LATER.name -> Icons.Default.WatchLater
-        BuiltInPlaylist.LIKED.name -> Icons.Default.ThumbUp
+        BuiltInPlaylist.WATCH_LATER.name -> Icons.Outlined.WatchLater
+        BuiltInPlaylist.LIKED.name -> Icons.Outlined.ThumbUp
         else -> Icons.AutoMirrored.Filled.PlaylistPlay
     }
-    Row(
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val tile = if (dark) Color(0xFF272727) else Color(0xFF4F4F4F)
+    Column(
         modifier = Modifier
-            .fillMaxWidth()
+            .width(150.dp)
+            .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .testTag("library_playlist_${playlist.id}")
     ) {
+        // The stack edge above the picture.
+        Box(
+            modifier = Modifier
+                .padding(horizontal = 8.dp)
+                .fillMaxWidth()
+                .height(4.dp)
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f), RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+        )
         val first = playlist.firstVideoId
         if (first != null) {
-            VideoThumbnail(videoId = first, durationSec = 0, modifier = Modifier.width(110.dp))
+            Box {
+                VideoThumbnail(videoId = first, durationSec = 0, modifier = Modifier.fillMaxWidth())
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(4.dp)
+                        .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.PlaylistPlay, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                    Text(" ${playlist.itemCount}", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                }
+            }
         } else {
-            Column(modifier = Modifier.width(110.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(icon, contentDescription = null, modifier = Modifier.size(36.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .background(tile, RoundedCornerShape(10.dp)),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                Text("${playlist.itemCount}", style = MaterialTheme.typography.labelLarge, color = Color.White)
             }
         }
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
-                Text("  ${playlist.name}", style = MaterialTheme.typography.titleSmall)
-            }
-            Text(
-                "${playlist.itemCount} video${if (playlist.itemCount == 1) "" else "s"}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+        Text(
+            playlist.name,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp)
+        )
+        Text(
+            "${playlist.itemCount} video${if (playlist.itemCount == 1) "" else "s"}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 

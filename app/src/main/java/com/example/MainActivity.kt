@@ -556,10 +556,7 @@ fun StreamShieldApp(
     val tabsCover = LocalTabsCover.current
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val browserState by viewModel.browserState.collectAsStateWithLifecycle()
-    val blockCounts by viewModel.blockCounts.collectAsStateWithLifecycle()
-    val lastStart by viewModel.lastStart.collectAsStateWithLifecycle()
     val videoState by viewModel.videoState.collectAsStateWithLifecycle()
-    val recentBlocked by viewModel.recentBlocked.collectAsStateWithLifecycle()
     val showSettings by viewModel.showSettings.collectAsStateWithLifecycle()
     val showSpeedSheet by viewModel.showSpeedSheet.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
@@ -601,10 +598,6 @@ fun StreamShieldApp(
     val webRefreshing by viewModel.webRefreshing.collectAsStateWithLifecycle()
     val pendingVideo by viewModel.pendingVideo.collectAsStateWithLifecycle()
     val unsubscribeRequest by viewModel.unsubscribeRequest.collectAsStateWithLifecycle()
-    val tapFixes by viewModel.tapFixes.collectAsStateWithLifecycle()
-    val autoplayDiagnostics by viewModel.autoplayDiagnostics.collectAsStateWithLifecycle()
-    val upNextStats by viewModel.upNextStats.collectAsStateWithLifecycle()
-    val fallbackDiagnostics by viewModel.fallbackDiagnostics.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val pendingImport by viewModel.pendingImport.collectAsStateWithLifecycle()
@@ -782,6 +775,8 @@ fun StreamShieldApp(
             // song or video playing there was redrawn ~25 times a second for nobody (~35% of a
             // core on the emulator). It keeps playing; only the painting stops.
             val playerCovered = tabsVisibility.isIdle && tabsVisibility.currentState && !playerOnTop && !isInPipMode
+            // ...and its page script then skips tidying the page (shield.js pageSeen).
+            LaunchedEffect(playerCovered) { viewModel.setPlayerPageCovered(playerCovered) }
 
             BrowserScreen(
                 controller = browser,
@@ -1176,6 +1171,15 @@ fun StreamShieldApp(
                 exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
                 modifier = Modifier.zIndex(4f)
             ) {
+                // Read here, only while Settings shows: read at the top, each blocked request or
+                // diagnostics change redrew the whole app.
+                val blockCounts by viewModel.blockCounts.collectAsStateWithLifecycle()
+                val lastStart by viewModel.lastStart.collectAsStateWithLifecycle()
+                val recentBlocked by viewModel.recentBlocked.collectAsStateWithLifecycle()
+                val tapFixes by viewModel.tapFixes.collectAsStateWithLifecycle()
+                val autoplayDiagnostics by viewModel.autoplayDiagnostics.collectAsStateWithLifecycle()
+                val upNextStats by viewModel.upNextStats.collectAsStateWithLifecycle()
+                val fallbackDiagnostics by viewModel.fallbackDiagnostics.collectAsStateWithLifecycle()
                 SettingsScreen(
                     preferences = preferences,
                     blockCounts = blockCounts,

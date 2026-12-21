@@ -428,6 +428,24 @@ console.log('JSON pruning');
     const again = await page.evaluate(() => getComputedStyle(document.getElementById('openAppAgain')).display);
     check('re-created Open App button (aria-label) hidden after navigation', again === 'none', again);
 
+    // A page nobody sees (under the app's tabs) is not tidied; it is as soon as it shows again.
+    const covered = await page.evaluate(async () => {
+        window.__streamShield.setConfig({ pageShown: false });
+        const r = document.createElement('ytm-button-renderer');
+        r.id = 'openAppCovered';
+        r.innerHTML = '<button aria-label="Open App"><span></span></button>';
+        document.querySelector('ytm-mobile-topbar-renderer').appendChild(r);
+        window.dispatchEvent(new Event('yt-navigate-finish'));
+        await new Promise((done) => setTimeout(done, 1800));
+        const whileCovered = getComputedStyle(r).display;
+        window.__streamShield.setConfig({ pageShown: true });
+        const shown = getComputedStyle(r).display;
+        r.remove();
+        return { whileCovered, shown };
+    });
+    check('covered page: not tidied (button left alone)', covered.whileCovered !== 'none', covered);
+    check('uncovered again: tidied at once', covered.shown === 'none', covered);
+
     // Video pages put the video at the top: no website header above it (marked from the address,
     // from the start of the load), and the header is back on other pages.
     const watchTop = await page.evaluate(async () => {

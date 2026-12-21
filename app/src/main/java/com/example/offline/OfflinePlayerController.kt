@@ -1,5 +1,6 @@
 package com.example.offline
 
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.AudioAttributes
@@ -60,14 +61,20 @@ class OfflinePlayerController(
                 pausedAtEnd = !playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
             }
 
-            // Position updates (mini-player bar, history) only while something plays.
+            // Position updates (mini-player bar, history) only while something plays: every
+            // second on screen, every 10 s when nobody sees them (as the web player reports).
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 positionJob?.cancel()
                 positionJob = if (isPlaying) {
                     activity.lifecycleScope.launch {
+                        var lastAt = 0L
                         while (true) {
                             delay(1_000L)
-                            publish()
+                            val now = SystemClock.elapsedRealtime()
+                            if (viewModel.appVisible.value || now - lastAt >= HIDDEN_POSITION_MS) {
+                                lastAt = now
+                                publish()
+                            }
                         }
                     }
                 } else null
@@ -192,3 +199,6 @@ class OfflinePlayerController(
         player.release()
     }
 }
+
+/** A playing download reports its position this often while the app is hidden (every second on screen). */
+private const val HIDDEN_POSITION_MS = 10_000L

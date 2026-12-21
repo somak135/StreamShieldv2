@@ -258,6 +258,9 @@ private const val PENDING_AFTER_FRAME_MS = 350L
 /** New channel pictures are written this long after they arrive (at most once per this). */
 private const val AVATARS_SAVE_DELAY_MS = 60_000L
 
+/** Prefetched pictures are decoded this small (only their download is kept, on disk). */
+private const val PREFETCH_DECODE_PX = 32
+
 /** A refresh spinner on a web page stops after this at most. */
 private const val WEB_REFRESH_MAX_MS = 12_000L
 
@@ -574,6 +577,17 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     val reloadRequests: SharedFlow<PullSource> = _reloadRequests
     private var refreshSawLoading = false
     private var refreshTimeoutJob: Job? = null
+
+    /**
+     * The player page lies fully under the app's tabs (a minimized video or song): nobody sees
+     * it, so its page script skips tidying it (labels, prompts) until it shows again.
+     */
+    private val _playerPageCovered = MutableStateFlow(false)
+    val playerPageCovered: StateFlow<Boolean> = _playerPageCovered.asStateFlow()
+
+    fun setPlayerPageCovered(covered: Boolean) {
+        _playerPageCovered.value = covered
+    }
 
     /** What a pull-down does on the player page: minimize a video, refresh YouTube Music. */
     val playerPullMode: StateFlow<String> by lazy {
@@ -1714,8 +1728,14 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         clearPendingVideo()
     }
 
+    /**
+     * The mini-player closed (its ✕, a swipe): as in the YouTube app the playback notification
+     * goes too, and the player page is no longer kept running in the background
+     * (BrowserController's keep-alive excludes a closed video): it used ~7% of a core for nothing.
+     */
     fun dismissMiniPlayer() {
         _miniPlayerDismissedFor.value = _videoState.value.videoId
+        if (_playbackSource.value == PlaybackSource.WEB) stopBackgroundSession()
     }
 
     fun openLibraryRoute(route: LibraryRoute) {
@@ -2026,7 +2046,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         val loader = app.imageLoader
         for (url in urls) {
             if (url.isBlank() || !prefetchedImages.add(url)) continue
-            loader.enqueue(ImageRequest.Builder(app).data(url).memoryCachePolicy(CachePolicy.DISABLED).build())
+            // Only the disk cache is wanted: a tiny decode (was full size, up to 1280x720, and
+            // thrown away) still stores the original download.
+            loader.enqueue(
+                ImageRequest.Builder(app).data(url).memoryCachePolicy(CachePolicy.DISABLED).size(PREFETCH_DECODE_PX).build()
+            )
         }
     }
 

@@ -60,7 +60,7 @@ class OfflineDownloader(
             val estimated = plan.estimatedBytes(duration)
             suspend fun report(force: Boolean = false) {
                 val now = System.currentTimeMillis()
-                if (!force && now - lastReport < 750) return
+                if (!force && now - lastReport < PROGRESS_REPORT_MS) return
                 lastReport = now
                 val total = if (progress.total > 0) progress.total else estimated
                 dao.updateProgress(itemId, OfflineStatus.DOWNLOADING.name, progress.done, total)
@@ -71,7 +71,7 @@ class OfflineDownloader(
             coroutineScope {
                 val reporter = launch {
                     while (true) {
-                        delay(750)
+                        delay(PROGRESS_REPORT_MS)
                         report(force = true)
                     }
                 }
@@ -215,6 +215,12 @@ class OfflineDownloader(
     private fun cleanTemp(tempBase: File) = deleteTemp(tempBase)
 
     companion object {
+        /**
+         * Progress is written to the library this often (each write refreshes the downloads
+         * list and redraws what shows it; 750 ms before, the notification moves by whole percents).
+         */
+        private const val PROGRESS_REPORT_MS = 2_000L
+
         /** Manual and smart downloads of the same song use separate temp files. */
         private fun tempBaseFor(context: Context, item: OfflineItemEntity): File {
             val prefix = if (item.origin == OfflineOrigin.SMART.name) "s_" else "m_"
