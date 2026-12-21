@@ -1,21 +1,33 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
+# R8 rules for the optimized builds (the `fast` build type; `release` if it is ever minified).
+# https://developer.android.com/topic/performance/app-optimization/enable-app-optimization
 #
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Room, WorkManager, Media3, DataStore, OkHttp and Coil bring their own rules. When R8 reports
+# missing classes, add a -dontwarn for exactly those classes here, with a comment saying why.
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Shrink and optimize, but keep class and method names: crash logs stay readable without a
+# mapping file (personal-use app; the size saved by renaming does not matter).
+-dontobfuscate
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# The page -> app bridges (BrowserController.PageBridge, BrowsePageController.Bridge): their
+# methods are called only from the page's JavaScript, so R8 would otherwise remove them.
+-keepattributes JavascriptInterface
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# NewPipe Extractor. Rules from its README (Rhino, its JavaScript engine, is used through
+# reflection) and from NewPipe's own app/proguard-rules.pro.
+-keep class org.mozilla.javascript.** { *; }
+-keep class org.mozilla.classfile.ClassFileWriter
+-dontwarn org.mozilla.javascript.tools.**
+-dontwarn org.mozilla.javascript.JavaToJSONConverters
+-dontwarn javax.script.**
+-dontwarn jdk.dynalink.**
+# Its "x minutes ago" patterns are loaded by class name for each language.
+-keep class org.schabi.newpipe.extractor.timeago.patterns.** { *; }
+-keepclassmembers class * implements java.io.Serializable {
+    static final long serialVersionUID;
+    !static !transient <fields>;
+    private void writeObject(java.io.ObjectOutputStream);
+    private void readObject(java.io.ObjectInputStream);
+}

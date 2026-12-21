@@ -257,8 +257,9 @@ class BrowserController(
     // -------------------------------------------------------------------------------------------
 
     private fun configureWebView() {
-        // Debug builds: let chrome://inspect / adb + CDP attach to the YouTube page (testing).
-        if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
+        // Debug builds (and fast builds made with -PwebviewDebug=true): let chrome://inspect /
+        // adb + CDP attach to the YouTube pages (testing). Applies to both WebViews.
+        if (BuildConfig.DEBUG || BuildConfig.WEBVIEW_DEBUG) WebView.setWebContentsDebuggingEnabled(true)
         webView.setBackgroundColor(Color.BLACK)
         webView.layoutParams = ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,

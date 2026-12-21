@@ -22,6 +22,13 @@ android {
     versionName = (project.findProperty("versionName") as String?) ?: "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    // chrome://inspect on the YouTube pages in builds that are not debuggable (the fast build):
+    // off unless the build is run with -PwebviewDebug=true (measuring on the emulator).
+    buildConfigField(
+      "boolean",
+      "WEBVIEW_DEBUG",
+      ((project.findProperty("webviewDebug") as String?) == "true").toString()
+    )
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -54,6 +61,18 @@ android {
     debug {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
+      signingConfig = signingConfigs.getByName("debugConfig")
+    }
+    // The build for daily use: like debug (same application id and debug key, so it installs over
+    // debug and GitHub builds), but not debuggable and optimized by R8, which makes the app's own
+    // screens faster (Compose is slow in debuggable builds). Keep rules: proguard-rules.pro.
+    // Build with ./gradlew assembleFast; the APK is in app/build/outputs/apk/fast/.
+    create("fast") {
+      initWith(getByName("debug"))
+      isDebuggable = false
+      isMinifyEnabled = true
+      isShrinkResources = true
+      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       signingConfig = signingConfigs.getByName("debugConfig")
     }
   }
