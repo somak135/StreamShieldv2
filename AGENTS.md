@@ -252,6 +252,17 @@ installs on a phone over USB.
   the emulator before that.
 - **Search hides the bottom tabs** (`HideTabsWhileShown`, `TabsCover`), as in the YouTube app;
   the floating card then sits at the bottom (`cardRect(tabsShown = false)`), above the keyboard.
+- **Theme setting** (`ThemeMode`: match the device (default), light, dark; the old `dark_mode`
+  switch, if set by hand, maps to light or dark). On Android 12+ `UiModeManager.
+  setApplicationNightMode` follows it, so the window theme (`values`/`values-night`) and the
+  WebViews' `prefers-color-scheme` match. YouTube's server draws m.youtube.com light or dark
+  from bit 0x40000000 of `f6` in its `PREF` cookie; its page script corrects that bit only for
+  the next load, so `YouTubePageTheme` sets it when the app's theme is known or changes, the
+  browse page reloads, and the player page (it may be playing) loads the next video afresh.
+- **Material `Surface` gives its children its own size** (`propagateMinConstraints`). The black
+  strip behind the status bar on video pages was a direct child: it became screen-sized, sat
+  under everything and never showed (invisible in the dark theme, a white status bar in the
+  light one). It is now drawn last, in a `Box` of its own.
 - **Theme colours must not collide.** Material picks a surface's content colour by exact colour
   match (`contentColorFor`): a container colour equal to `surfaceVariant` got grey
   `onSurfaceVariant` text (the mini-player did). Keep `surfaceVariant` distinct from every

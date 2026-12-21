@@ -34,10 +34,16 @@ val AmoledBg = Color(0xFF000000)
 val AmoledSurface = Color(0xFF000000)
 val AmoledSurfaceElevated = Color(0xFF161616)
 
-// Clean Daylight Palette (Light Mode Option)
-val DaylightBg = Color(0xFFF7F8FC)
+// Light theme: the YouTube app's light greys (version 21.18): white base, raised surfaces
+// #F9F9F9 / #F1F1F1 / #E9E9E9, text #0F0F0F, secondary text #606060, outlines #CCCCCC.
+val DaylightBg = Color(0xFFFFFFFF)
 val DaylightSurface = Color(0xFFFFFFFF)
-val DaylightSurfaceElevated = Color(0xFFEEF1F8)
-val DaylightOutline = Color(0xFFD5DCEB)
-val DaylightTextPrimary = Color(0xFF0F1420)
-val DaylightTextSecondary = Color(0xFF4F5B73)
+/** Chips and other filled controls (YouTube's 5% black on white). */
+val DaylightSurfaceVariant = Color(0xFFF2F2F2)
+val DaylightSurfaceLow = Color(0xFFF9F9F9)
+val DaylightSurfaceElevated = Color(0xFFF1F1F1)
+val DaylightSurfaceBright = Color(0xFFE9E9E9)
+val DaylightSurfaceHighest = Color(0xFFE5E5E5)
+val DaylightOutline = Color(0xFFCCCCCC)
+val DaylightTextPrimary = Color(0xFF0F0F0F)
+val DaylightTextSecondary = Color(0xFF606060)

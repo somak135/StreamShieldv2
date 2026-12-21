@@ -81,6 +81,13 @@ class BrowsePageController(
 
     fun reload() = webView.reload()
 
+    /** The theme changed ([YouTubePageTheme]): a loaded page is drawn again in the new colours. */
+    fun onPageThemeChanged() {
+        if (destroyed) return
+        val url = webView.url.orEmpty()
+        if (url.isNotBlank() && url != "about:blank") webView.reload()
+    }
+
     fun destroy() {
         if (destroyed) return
         destroyed = true

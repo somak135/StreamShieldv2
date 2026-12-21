@@ -51,6 +51,10 @@ import androidx.compose.material.icons.filled.Backup
 import com.example.data.BackupFolder
 import com.example.data.formatAgo
 import com.example.data.ShieldPreferencesState
+import com.example.data.ThemeMode
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
+import com.example.ui.theme.isAppInDarkTheme
 import com.example.data.formatCount
 import com.example.data.formatSpeedBadge
 import com.example.ui.BlockCounts
@@ -88,7 +92,7 @@ fun SettingsScreen(
     onToggleBackgroundPlay: (Boolean) -> Unit,
     onToggleAutoPip: (Boolean) -> Unit,
     onOpenSpeedSheet: () -> Unit,
-    onToggleDarkMode: (Boolean) -> Unit,
+    onSetThemeMode: (String) -> Unit,
     onToggleAmoledBlack: (Boolean) -> Unit,
     onResetCounts: () -> Unit,
     onToggleAutoplay: (Boolean) -> Unit,
@@ -282,16 +286,47 @@ fun SettingsScreen(
 
                 item {
                     SettingsSectionCard(title = "Appearance") {
-                        SettingToggleRow(
-                            icon = Icons.Default.DarkMode,
-                            iconTint = ShieldCoral,
-                            title = "Dark mode",
-                            subtitle = "Dark app chrome (YouTube follows its own theme setting)",
-                            checked = preferences.darkMode,
-                            onCheckedChange = onToggleDarkMode,
-                            testTag = "setting_dark_mode_switch"
-                        )
-                        if (preferences.darkMode) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.DarkMode, contentDescription = null, tint = ShieldCoral, modifier = Modifier.size(24.dp))
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text("Theme", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "The app and YouTube's pages in it",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            listOf(
+                                ThemeMode.SYSTEM to "Match device",
+                                ThemeMode.LIGHT to "Light",
+                                ThemeMode.DARK to "Dark"
+                            ).forEach { (mode, label) ->
+                                val selected = preferences.themeMode == mode
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (selected) ShieldCoral.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = if (selected) ShieldCoral else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .selectable(selected = selected, role = Role.RadioButton) { onSetThemeMode(mode) }
+                                        .testTag("setting_theme_$mode")
+                                ) {
+                                    Text(
+                                        label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                        // Pure black applies whenever the app is dark (also a dark phone with "Match device").
+                        if (isAppInDarkTheme(preferences.themeMode)) {
                             HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                             SettingToggleRow(
                                 icon = Icons.Default.Contrast,

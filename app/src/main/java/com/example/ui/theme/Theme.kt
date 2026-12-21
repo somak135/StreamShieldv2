@@ -1,5 +1,6 @@
 package com.example.ui.theme
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -64,12 +65,32 @@ private val DaylightLightColorScheme = lightColorScheme(
     onBackground = DaylightTextPrimary,
     surface = DaylightSurface,
     onSurface = DaylightTextPrimary,
-    surfaceVariant = DaylightSurfaceElevated,
+    surfaceVariant = DaylightSurfaceVariant,
     onSurfaceVariant = DaylightTextSecondary,
+    // Neutral greys as in the dark scheme (Material's defaults are tinted), and no coral tint
+    // on raised surfaces (top bars, sheets, the bar under the video were pink).
+    surfaceTint = Color.White,
+    surfaceContainerLowest = DaylightBg,
+    surfaceContainerLow = DaylightSurfaceLow,
+    surfaceContainer = DaylightSurfaceElevated,
+    surfaceContainerHigh = DaylightSurfaceBright,
+    surfaceContainerHighest = DaylightSurfaceHighest,
     outline = DaylightOutline,
+    outlineVariant = DaylightSurfaceHighest,
     error = CrimsonError,
     onError = Color.White
 )
+
+/**
+ * Whether the app is dark now: the theme setting ([com.example.data.ThemeMode]), or for "Match
+ * device" the phone's own setting (followed live).
+ */
+@Composable
+fun isAppInDarkTheme(themeMode: String): Boolean = when (themeMode) {
+    com.example.data.ThemeMode.LIGHT -> false
+    com.example.data.ThemeMode.DARK -> true
+    else -> isSystemInDarkTheme()
+}
 
 @Composable
 fun MyApplicationTheme(

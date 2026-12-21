@@ -145,7 +145,19 @@ class BrowserController(
     /** Loads [url] as a new visit from the app (a search, a video, a channel, a shared link). */
     fun load(url: String) {
         sessionStartIndex = webView.copyBackForwardList().currentIndex + 1
+        pageThemeStale = false
         webView.loadUrl(url)
+    }
+
+    /**
+     * The loaded page was drawn in the other theme ([YouTubePageTheme]). It is not reloaded (it may
+     * be playing); the next video opened loads a fresh page instead of opening inside this one.
+     */
+    private var pageThemeStale = false
+
+    fun onPageThemeChanged() {
+        val url = webView.url.orEmpty()
+        if (url.isNotBlank() && url != "about:blank") pageThemeStale = true
     }
 
     /**
@@ -158,7 +170,7 @@ class BrowserController(
         if (destroyed) return
         val current = webView.url.orEmpty()
         val targetId = extractYouTubeVideoId(url)
-        val inPageCandidate = targetId != null && isYouTubeVideoPage(url) &&
+        val inPageCandidate = targetId != null && isYouTubeVideoPage(url) && !pageThemeStale &&
             (RequestFilter.hostOf(current) == "m.youtube.com") && webView.progress >= 100
         if (!inPageCandidate) {
             load(url)

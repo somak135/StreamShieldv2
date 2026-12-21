@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="Theme.MyApplication" parent="android:Theme.DeviceDefault.NoActionBar">
-        <!-- Matches the default dark UI so launch and PiP transitions do not flash white. -->
-        <item name="android:windowBackground">@android:color/black</item>
+    <!--
+      Light here, dark in values-night: the window behind the app's screens follows the theme
+      setting (on Android 12+ the app's night mode is set from it; MainActivity), and so do
+      YouTube's pages, which take light or dark from this theme (prefers-color-scheme).
+    -->
+    <style name="Theme.MyApplication" parent="android:Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowBackground">@android:color/white</item>
     </style>
 </resources>

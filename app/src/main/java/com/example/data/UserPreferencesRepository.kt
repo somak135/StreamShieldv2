@@ -19,8 +19,18 @@ import kotlin.math.roundToInt
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "streamshield_prefs")
 
+/** The app's theme setting: follow the phone (the default), or always light or dark. */
+object ThemeMode {
+    const val SYSTEM = "system"
+    const val LIGHT = "light"
+    const val DARK = "dark"
+
+    fun of(value: String?): String = if (value == LIGHT || value == DARK) value else SYSTEM
+}
+
 data class ShieldPreferencesState(
-    val darkMode: Boolean = true,
+    /** [ThemeMode]; the old on/off "dark mode" set by hand maps to light or dark. */
+    val themeMode: String = ThemeMode.SYSTEM,
     val amoledBlackMode: Boolean = false,
     val adBlockEnabled: Boolean = true,
     val sponsorSkipEnabled: Boolean = true,
@@ -60,7 +70,9 @@ data class ShieldPreferencesState(
 class UserPreferencesRepository(private val context: Context) {
 
     private object Keys {
+        /** Before the theme setting: an on/off switch that started "on" (always dark). */
         val DARK_MODE = booleanPreferencesKey("dark_mode")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
         val AMOLED_BLACK = booleanPreferencesKey("amoled_black")
         val ADBLOCK_ENABLED = booleanPreferencesKey("adblock_enabled")
         val SPONSOR_SKIP = booleanPreferencesKey("sponsor_skip")
@@ -91,7 +103,9 @@ class UserPreferencesRepository(private val context: Context) {
 
     val preferencesFlow: Flow<ShieldPreferencesState> = context.dataStore.data.map { prefs ->
         ShieldPreferencesState(
-            darkMode = prefs[Keys.DARK_MODE] ?: true,
+            themeMode = prefs[Keys.THEME_MODE]?.let(ThemeMode::of)
+                ?: prefs[Keys.DARK_MODE]?.let { dark -> if (dark) ThemeMode.DARK else ThemeMode.LIGHT }
+                ?: ThemeMode.SYSTEM,
             amoledBlackMode = prefs[Keys.AMOLED_BLACK] ?: false,
             adBlockEnabled = prefs[Keys.ADBLOCK_ENABLED] ?: true,
             sponsorSkipEnabled = prefs[Keys.SPONSOR_SKIP] ?: true,
@@ -118,8 +132,8 @@ class UserPreferencesRepository(private val context: Context) {
         )
     }
 
-    suspend fun setDarkMode(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.DARK_MODE] = enabled }
+    suspend fun setThemeMode(mode: String) {
+        context.dataStore.edit { it[Keys.THEME_MODE] = ThemeMode.of(mode) }
     }
 
     suspend fun setAmoledBlackMode(enabled: Boolean) {
@@ -168,7 +182,7 @@ class UserPreferencesRepository(private val context: Context) {
      * folder permission) are not included.
      */
     fun toBackupJson(p: ShieldPreferencesState): JSONObject = JSONObject()
-        .put("darkMode", p.darkMode)
+        .put("themeMode", p.themeMode)
         .put("amoledBlackMode", p.amoledBlackMode)
         .put("adBlockEnabled", p.adBlockEnabled)
         .put("sponsorSkipEnabled", p.sponsorSkipEnabled)
@@ -192,7 +206,11 @@ class UserPreferencesRepository(private val context: Context) {
             fun bool(name: String, key: Preferences.Key<Boolean>) {
                 if (json.has(name)) prefs[key] = json.optBoolean(name)
             }
-            bool("darkMode", Keys.DARK_MODE)
+            // Backups made before the theme setting have the old switch ("darkMode").
+            when {
+                json.has("themeMode") -> prefs[Keys.THEME_MODE] = ThemeMode.of(json.optString("themeMode"))
+                json.has("darkMode") -> prefs[Keys.THEME_MODE] = if (json.optBoolean("darkMode")) ThemeMode.DARK else ThemeMode.LIGHT
+            }
             bool("amoledBlackMode", Keys.AMOLED_BLACK)
             bool("adBlockEnabled", Keys.ADBLOCK_ENABLED)
             bool("sponsorSkipEnabled", Keys.SPONSOR_SKIP)

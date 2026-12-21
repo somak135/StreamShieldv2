@@ -14,6 +14,9 @@ import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
 import android.graphics.drawable.Icon as GraphicsIcon
 import android.os.Build
+import android.app.UiModeManager
+import com.example.data.ThemeMode
+import com.example.ui.theme.isAppInDarkTheme
 import android.os.Bundle
 import android.util.Rational
 import android.view.WindowManager
@@ -111,6 +114,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.example.browser.BrowserController
+import com.example.browser.YouTubePageTheme
 import com.example.browser.BrowsePageController
 import com.example.data.OfflineItemEntity
 import com.example.data.WebVideoState
@@ -184,6 +188,24 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        // Android 12+: the app's own night mode follows the theme setting, so the window behind
+        // the screens and YouTube's pages (they take light or dark from the app's theme) match
+        // the app's screens. The system keeps it, so the next start is right from the first frame.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val uiMode = getSystemService(UiModeManager::class.java)
+            lifecycleScope.launch {
+                viewModel.themeModeSetting.collect { mode ->
+                    uiMode?.setApplicationNightMode(
+                        when (mode) {
+                            ThemeMode.LIGHT -> UiModeManager.MODE_NIGHT_NO
+                            ThemeMode.DARK -> UiModeManager.MODE_NIGHT_YES
+                            else -> UiModeManager.MODE_NIGHT_AUTO
+                        }
+                    )
+                }
+            }
+        }
+
         browser = BrowserController(this, viewModel)
         browsePage = BrowsePageController(this, viewModel)
         offline = OfflinePlayerController(this, viewModel)
@@ -228,7 +250,15 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val preferences by viewModel.preferences.collectAsStateWithLifecycle()
-            val darkTheme = preferences.darkMode
+            val darkTheme = isAppInDarkTheme(preferences.themeMode)
+
+            // YouTube's pages take light or dark from YouTube's own cookie when they load.
+            LaunchedEffect(darkTheme) {
+                if (YouTubePageTheme.apply(darkTheme)) {
+                    browser.onPageThemeChanged()
+                    browsePage.onPageThemeChanged()
+                }
+            }
 
             LaunchedEffect(darkTheme) {
                 val style = if (darkTheme) {
@@ -691,23 +721,14 @@ fun StreamShieldApp(
 
     // On a video page the status bar sits on black, as in the YouTube app, so its icons must be
     // light also in the light theme.
-    LaunchedEffect(playerOnTop, videoPage, preferences.darkMode) {
+    val darkTheme = isAppInDarkTheme(preferences.themeMode)
+    LaunchedEffect(playerOnTop, videoPage, darkTheme) {
         val window = (context as? Activity)?.window ?: return@LaunchedEffect
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars =
-            !preferences.darkMode && !(playerOnTop && videoPage)
+            !darkTheme && !(playerOnTop && videoPage)
     }
 
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
-        // Black behind the status bar while a video page is on top; it fades as the page slides down.
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .windowInsetsTopHeight(WindowInsets.statusBars)
-                .graphicsLayer {
-                    alpha = if (playerOnTop && !isInPipMode) (1f - playerSlide.value) * (1f - floatProgress.value) else 0f
-                }
-                .background(Color.Black)
-        )
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1145,7 +1166,7 @@ fun StreamShieldApp(
                     onToggleBackgroundPlay = viewModel::toggleBackgroundPlay,
                     onToggleAutoPip = viewModel::toggleAutoPip,
                     onOpenSpeedSheet = viewModel::openSpeedSheet,
-                    onToggleDarkMode = viewModel::toggleDarkMode,
+                    onSetThemeMode = viewModel::setThemeMode,
                     onToggleAmoledBlack = viewModel::toggleAmoledBlack,
                     onResetCounts = viewModel::resetBlockCounts,
                     onToggleAutoplay = viewModel::toggleAutoplay,
@@ -1201,6 +1222,24 @@ fun StreamShieldApp(
                     }
                 }
             }
+        }
+
+        // Black behind the status bar while a video page is on top, as in the YouTube app; it fades
+        // as the page slides down. Drawn last, over the screens (which leave the status bar's
+        // room empty), and in a Box of its own: the Surface gives its children its whole size,
+        // which made the strip as tall as the screen and put it under everything (it never showed).
+        Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsTopHeight(WindowInsets.statusBars)
+                    .graphicsLayer {
+                        alpha = if (playerOnTop && !isInPipMode && !showSettings) {
+                            (1f - playerSlide.value) * (1f - floatProgress.value)
+                        } else 0f
+                    }
+                    .background(Color.Black)
+            )
         }
     }
 

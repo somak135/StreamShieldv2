@@ -74,6 +74,7 @@ import com.example.offline.WebSnapshot
 import com.example.offline.artistKeyOf
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.Flow
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -344,6 +345,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     // Eager: the page script reads the current config synchronously at document start.
     val preferences: StateFlow<ShieldPreferencesState> = prefsRepo.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, ShieldPreferencesState())
+
+    /** The stored theme setting (not [preferences]' default before it is read), and each change. */
+    val themeModeSetting: Flow<String> = prefsRepo.preferencesFlow.map { it.themeMode }.distinctUntilChanged()
 
     // ---- local library ----
     val history: StateFlow<List<WatchedVideo>> = library.history()
@@ -1350,8 +1354,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch { prefsRepo.setPlaybackSpeed(speed.coerceIn(0.25f, 3.0f)) }
     }
 
-    fun toggleDarkMode(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setDarkMode(enabled) }
+    /** Theme: [com.example.data.ThemeMode] (match the phone, light or dark). */
+    fun setThemeMode(mode: String) {
+        viewModelScope.launch { prefsRepo.setThemeMode(mode) }
     }
 
     fun toggleAmoledBlack(enabled: Boolean) {

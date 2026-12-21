@@ -7,6 +7,10 @@ Releases are published from version tags: <https://github.com/streamshield-app/S
 In [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) after `c6f91f2` (the fork
 keeps its application id `com.aistudio.streamshield.vytkzp`):
 
+- **Theme setting: Match device (the default), Light or Dark.** The app used to be dark unless
+  switched off. YouTube's pages in the app follow it too (a video already open keeps its colours
+  until the next one). The light theme uses the YouTube app's whites and greys (it was bluish,
+  with pink bars), and on a video page the status bar is black as intended (it never was).
 - **New logo** ("Sonic Flow, Solar Flare": a gradient play symbol between sound bars on a
   near-black square) for the app icon, the themed icon and the logo in the top bars, drawn as
   vectors from the SVG in `tools/icons`.
