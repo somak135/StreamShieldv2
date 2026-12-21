@@ -18,6 +18,9 @@ keeps its application id `com.aistudio.streamshield.vytkzp`):
   the app get the same cream. Dark is always pure black (the separate "Pure black" switch is
   gone), YouTube's dark pages too. On a video page the status bar is black as intended (it never
   was). Home's pull-to-refresh circle comes out from under the chips, as in the YouTube app.
+- **Music tab closer to YouTube Music:** its chips stay pinned at the top while the page scrolls
+  and have YouTube Music's size and outline (40 dp, 16 sp), and the "A video is playing…" note
+  under the title is gone.
 - **Tidier pages:** Subscriptions no longer shows a "Long-press a channel to star it" hint (the
   star is still in the long-press menu), and the "Choices for families" promo under children's
   videos is hidden like the YouTube Kids one.

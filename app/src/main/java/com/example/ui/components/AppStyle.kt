@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -145,7 +146,12 @@ fun ChipRow(
     selected: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    leading: (@Composable () -> Unit)? = null
+    leading: (@Composable () -> Unit)? = null,
+    /**
+     * YouTube Music's chips (9.10, values and screenshots): 40 dp tall, 16 sp text, a 1 dp
+     * outline, 16 dp from the edge. YouTube's own are 32 dp, 14 sp, no outline.
+     */
+    musicStyle: Boolean = false
 ) {
     val state = rememberLazyListState()
     val offset = if (leading != null) 1 else 0
@@ -161,24 +167,26 @@ fun ChipRow(
     LazyRow(
         state = state,
         modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        contentPadding = PaddingValues(horizontal = if (musicStyle) 16.dp else 12.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (leading != null) item(key = "chip_leading") { leading() }
         itemsIndexed(titles) { i, title ->
             val on = i == selected
+            val shape = RoundedCornerShape(8.dp)
             Text(
                 title,
-                style = MaterialTheme.typography.labelLarge,
+                style = if (musicStyle) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge,
                 color = if (on) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
-                    .background(
-                        if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceVariant,
-                        RoundedCornerShape(8.dp)
+                    .background(if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceVariant, shape)
+                    .then(
+                        if (musicStyle && !on) Modifier.border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f), shape)
+                        else Modifier
                     )
                     .clickable { onSelect(i) }
-                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                    .padding(horizontal = if (musicStyle) 16.dp else 12.dp, vertical = if (musicStyle) 8.dp else 7.dp)
             )
         }
     }

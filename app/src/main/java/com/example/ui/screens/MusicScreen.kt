@@ -156,11 +156,14 @@ fun MusicScreen(
                 }
             }
             if (ytm.chips.isNotEmpty()) {
-                item(key = "music_chips") {
+                // As in the YouTube Music app: the title scrolls away, the chips stay at the top.
+                stickyHeader(key = "music_chips") {
                     ChipRow(
                         titles = ytm.chips.map { it.title },
                         selected = ytm.chips.indexOfFirst { it.params == ytm.selected },
-                        onSelect = { i -> onSelectChip(ytm.chips[i].params) }
+                        onSelect = { i -> onSelectChip(ytm.chips[i].params) },
+                        musicStyle = true,
+                        modifier = Modifier.background(MaterialTheme.colorScheme.background)
                     )
                 }
             }
