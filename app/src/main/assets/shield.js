@@ -590,6 +590,13 @@
         if (!diag) return;
         var id = currentVideoId();
         if (id === diag.videoId) return;   // same video (e.g. a replaceState adding &t=)
+        if (diag.fresh && !diag.videoId && id === loadedVideoId) {
+            // The loaded page's own video (YouTube rewriting its address): still timed from the
+            // page's start.
+            diag.videoId = id;
+            watchPageReady();
+            return;
+        }
         var now = Date.now();
         var fresh;
         if (now - lastTapAt < NAV_WINDOW_MS) {
@@ -910,6 +917,7 @@
 
     function dismissAppUpsell() {
         if (!document.body) return false;
+        shareItemsInMenus();
         if (!closeUpsellByButton() && !closeAppPrompt()) return false;
         if (isBrowsePage()) return true;
         // The prompt holds back playback; start the video unless the user paused it (or, after
@@ -931,6 +939,7 @@
             if (!text || text.length > 40 || !APP_UPSELL_LABEL.test(text)) continue;
             if (buttons[i].offsetParent === null && getComputedStyle(buttons[i]).position !== 'fixed') continue;
             if (buttons[i].closest(TOP_BARS)) continue;   // hideOpenAppButton() takes care of those
+            if (buttons[i].closest('[data-ss-share]') || siteMenuItem(buttons[i])) continue;   // a menu item
             if (closeDialogAround(buttons[i])) return true;
         }
         return false;
@@ -956,6 +965,14 @@
             if (!text || text.length > 600 || !APP_PROMPT_TEXT.test(text)) continue;
             var video = findVideo();
             if (video && box.contains(video)) continue;
+            // YouTube's own menu with an "Open App" item (see shareItemsInMenus).
+            if (box.querySelector('[data-ss-share]')) continue;
+            var leaf = upsellLabelIn(box);
+            var menuItem = leaf && siteMenuItem(leaf);
+            if (menuItem) {
+                makeShareItem(menuItem);
+                continue;
+            }
             var controls = box.querySelectorAll('button, [role="button"]');
             for (var j = 0; j < controls.length; j++) {
                 var label = (controls[j].getAttribute('aria-label') || controls[j].textContent || '').trim();
@@ -1008,6 +1025,190 @@
         }
     }
 
+    // YouTube's own top-right menu (signed out: Sign in, Settings, Your data in YouTube, Open App,
+    // Feedback, Help) has "Open App" as one item of a list. It is not a prompt: the menu stays,
+    // and that item becomes "Share", which hands the page's link to the app (Android's share
+    // sheet). Agreed December 2026.
+    var MENU_ITEM_TEXT_MAX = 60;
+
+    // A control whose label means "Open App" inside one of YouTube's menus. A menu: the item (the
+    // largest box around the label holding nothing else) has, at its own level or one or two
+    // levels up, at least two other items, each a short tappable entry; none of them closes a
+    // prompt, opens the app or talks about the app, and there is no other text (prompts have
+    // a message).
+    function siteMenuItem(el) {
+        if (!el || el.nodeType !== 1 || !document.body || !document.body.contains(el)) return null;
+        var label = spacedText(el);
+        if (!label || label.length > 40 || !APP_UPSELL_LABEL.test(label)) return null;
+        var item = el;
+        for (var d = 0; d < 6 && item.parentElement && item.parentElement !== document.body; d++) {
+            if (spacedText(item.parentElement) !== label) break;
+            item = item.parentElement;
+        }
+        var node = item;
+        for (var level = 0; level < 3; level++) {
+            var list = node.parentElement;
+            if (!list || list === document.body || list === document.documentElement) return null;
+            var others = 0;
+            for (var i = 0; i < list.children.length; i++) {
+                var sib = list.children[i];
+                if (sib === node) continue;
+                var t = spacedText(sib);
+                if (hasCloseControl(sib)) return null;
+                if (!t) continue;
+                if (t.length > MENU_ITEM_TEXT_MAX || CLOSE_LABEL.test(t) || APP_UPSELL_LABEL.test(t) || APP_PROMPT_TEXT.test(t)) return null;
+                if (!tappable(sib)) return null;
+                others++;
+            }
+            if (others >= 2) return item;
+            node = list;
+        }
+        return null;
+    }
+
+    var CONTROL_SELECTOR = 'button, a[href], [role="button"], [role="menuitem"], [role="option"]';
+
+    function tappable(el) {
+        return !!((el.matches && el.matches(CONTROL_SELECTOR)) || el.querySelector(CONTROL_SELECTOR));
+    }
+
+    function hasCloseControl(el) {
+        var controls = Array.prototype.slice.call(el.querySelectorAll('button, [role="button"]'));
+        if (el.matches && el.matches('button, [role="button"]')) controls.push(el);
+        for (var i = 0; i < controls.length; i++) {
+            var label = (controls[i].getAttribute('aria-label') || controls[i].textContent || '').trim();
+            if (label && CLOSE_LABEL.test(label)) return true;
+        }
+        return false;
+    }
+
+    // The innermost element of [box] whose text is an "Open App" label (parents come before
+    // their children in document order, so the last match on a chain is the innermost).
+    function upsellLabelIn(box) {
+        var all = box.querySelectorAll('*');
+        var found = null;
+        for (var i = 0; i < all.length; i++) {
+            var t = spacedText(all[i]);
+            if (!t || t.length > 40 || !APP_UPSELL_LABEL.test(t)) continue;
+            if (!found || found.contains(all[i])) found = all[i];
+        }
+        return found;
+    }
+
+    // "Open App" items of YouTube's menus, found by their buttons (the usual markup) or menu items.
+    function shareItemsInMenus() {
+        var controls = document.querySelectorAll('button, [role="button"], [role="menuitem"]');
+        for (var i = 0; i < controls.length; i++) {
+            var c = controls[i];
+            var text = (c.textContent || '').trim();
+            if (!text || text.length > 40 || !APP_UPSELL_LABEL.test(text)) continue;
+            if (c.closest(TOP_BARS) || c.closest('[data-ss-share]')) continue;
+            var item = siteMenuItem(c);
+            if (item) makeShareItem(item);
+        }
+    }
+
+    function makeShareItem(item) {
+        if (item.getAttribute('data-ss-share') === '1') return;
+        item.setAttribute('data-ss-share', '1');
+        var texts = [];
+        var walker = document.createTreeWalker(item, NodeFilter.SHOW_TEXT, null);
+        for (var n = walker.nextNode(); n; n = walker.nextNode()) {
+            if (n.nodeValue.trim()) texts.push(n);
+        }
+        var replaced = false;
+        for (var i = 0; i < texts.length; i++) {
+            var v = texts[i].nodeValue.trim();
+            if (APP_UPSELL_LABEL.test(v)) {
+                texts[i].nodeValue = texts[i].nodeValue.replace(v, 'Share');
+                replaced = true;
+            }
+        }
+        if (!replaced && texts.length) {
+            // The label split over several text nodes: the first says "Share", the rest nothing.
+            texts[0].nodeValue = 'Share';
+            for (var j = 1; j < texts.length; j++) texts[j].nodeValue = '';
+        }
+        var labelled = [item].concat(Array.prototype.slice.call(item.querySelectorAll('[aria-label]')));
+        for (var k = 0; k < labelled.length; k++) {
+            var aria = labelled[k].getAttribute('aria-label');
+            if (aria && APP_UPSELL_LABEL.test(aria.trim())) labelled[k].setAttribute('aria-label', 'Share');
+        }
+    }
+
+    // A tap on the menu's share item (or on its "Open App" label before it was renamed): the
+    // page's link goes to the app, YouTube never sees the tap, and the menu closes.
+    function menuShareItemAt(target) {
+        if (!target || target.nodeType !== 1 || !target.closest) return null;
+        var marked = target.closest('[data-ss-share]');
+        if (marked) return marked;
+        var el = target;
+        for (var d = 0; d < 6 && el && el !== document.body; d++, el = el.parentElement) {
+            var t = spacedText(el);
+            if (t.length > 40) return null;
+            if (t && APP_UPSELL_LABEL.test(t)) return el.closest(TOP_BARS) ? null : siteMenuItem(el);
+        }
+        return null;
+    }
+
+    function itemShown(item) {
+        if (!item.isConnected) return false;
+        var r = item.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && getComputedStyle(item).visibility !== 'hidden';
+    }
+
+    // Closed as the user would. m.youtube.com opens its menus as a history entry (the page's
+    // address gets a "#..." part, e.g. "#menu"), which Android's back button closes: so does going
+    // back here (seen in the app, December 2026). Otherwise Escape, then a tap on the menu's
+    // backdrop; hidden only if none of these worked (YouTube may then not show it again until
+    // the page reloads).
+    function closeMenuOf(item) {
+        var viaHistory = location.hash.length > 1;
+        try {
+            if (viaHistory) {
+                history.back();
+            } else {
+                var esc = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true };
+                (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', esc));
+            }
+        } catch (e) {}
+        setTimeout(function () {
+            if (!itemShown(item)) return;
+            var backs = document.querySelectorAll(BACKDROP_SELECTOR);
+            for (var i = 0; i < backs.length; i++) {
+                var r = backs[i].getBoundingClientRect();
+                if (r.width > 0 && r.height > 0 && getComputedStyle(backs[i]).position === 'fixed') {
+                    try { backs[i].click(); } catch (e) {}
+                    break;
+                }
+            }
+            setTimeout(function () {
+                if (!itemShown(item)) return;
+                var box = item.closest('[role="dialog"], dialog, [aria-modal="true"], [role="menu"], [role="listbox"]') ||
+                    fixedAncestor(item);
+                if (box) {
+                    box.style.setProperty('display', 'none', 'important');
+                    hideOverlayBackdrops();
+                }
+            }, 150);
+        }, 150);
+    }
+
+    window.addEventListener('click', function (e) {
+        var item = menuShareItemAt(e.target);
+        if (!item) {
+            // A tap may have opened a menu: rename its "Open App" item before the next heartbeat.
+            if (inForeground()) setTimeout(shareItemsInMenus, 250);
+            return;
+        }
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        makeShareItem(item);
+        // The page's address without the menu's "#..." part.
+        report('onShareLink', location.href.split('#')[0]);
+        closeMenuOf(item);
+    }, true);
+
     function hideOpenAppIn(bar) {
         var candidates = bar.querySelectorAll('button, a, [role="button"]');
         for (var i = 0; i < candidates.length; i++) {
@@ -1038,9 +1239,14 @@
     var adTimer = null;
     // Start-up diagnostics for the current video (shown in the app's settings).
     function newDiag(videoId, navAt) {
-        return { videoId: videoId, navAt: navAt, loadMs: -1, startMs: -1, adMs: 0, adSince: 0, pruned: 0, boosted: 0 };
+        return { videoId: videoId, navAt: navAt, loadMs: -1, startMs: -1, adMs: 0, adSince: 0, pruned: 0, boosted: 0,
+            fresh: false, domMs: -1, ctlMs: -1, listMs: -1 };
     }
     var diag = newDiag('', Date.now() - Math.round((window.performance && performance.now()) || 0));
+    // A video page that was loaded (by the app, a link or a reload), not reached inside YouTube's
+    // page: its video's times count from the page's start (see watchPageReady).
+    var loadedVideoId = currentVideoId();
+    diag.fresh = !!loadedVideoId;
     // PiP pauses: refused page calls (YouTube's own code) vs pauses that came from the browser.
     var pipStats = { blocked: 0, system: 0, stalls: 0 };
     var allowPauseCall = false;   // true while the app itself pauses
@@ -1430,6 +1636,13 @@
             adMs: diag.adMs,
             pruned: diag.pruned,
             boosted: diag.boosted,
+            // A loaded page (not reached inside YouTube's page), and when (ms from its start)
+            // YouTube's scripts were ready, its play/pause control built, the page under the
+            // video drawn (-1: not yet).
+            fresh: !!diag.fresh,
+            domMs: diag.domMs,
+            ctlMs: diag.ctlMs,
+            listMs: diag.listMs,
             // The page's copy of the app's PiP flag (the app re-sends its config if they differ).
             cfgPip: !!config.pip,
             tapFix: tapFix.count,
@@ -1738,6 +1951,8 @@
             // First video since a navigation start (or page load): keep its start time and the
             // ads pruned from responses fetched on the way.
             diag.videoId = id;
+            if (diag.fresh && id !== loadedVideoId) diag.fresh = false;   // not the loaded video
+            watchPageReady();
         } else {
             // Video changed without a navigation event (e.g. autoplay): start timing now.
             diag = newDiag(id, Date.now());
@@ -1746,8 +1961,73 @@
 
     function markNavigationStart() {
         navStartAt = Date.now();
-        diag = newDiag('', navStartAt);
+        // YouTube's own first navigation while a loaded page starts: keep timing from the page's
+        // start.
+        if (!(diag && diag.fresh && !diag.videoId)) diag = newDiag('', navStartAt);
         startNavFade();
+    }
+
+    // ---- how long YouTube takes to draw a loaded video page (Settings > Diagnostics) ---------
+    // Reported from a phone (December 2026): a video opened from the app's lists (a page load)
+    // played at the top for ~5 s with no controls and nothing under it; videos tapped inside the
+    // page were fine. Measured from the page's start: YouTube's scripts ready (DOMContentLoaded),
+    // its play/pause control built, and the title / list under the video drawn.
+    var READY_POLL_MS = 100;
+    var READY_MAX_MS = 30000;
+    var readyTimer = null;
+    var PAGE_UNDER_VIDEO = 'ytm-slim-video-metadata-section-renderer, .slim-video-information-title, ' +
+        'ytm-single-column-watch-next-results-renderer';
+
+    function controlsBuilt() {
+        var areas = document.querySelectorAll(PLAYER_AREA);
+        for (var a = 0; a < areas.length; a++) {
+            var controls = areas[a].querySelectorAll('button, [role="button"]');
+            for (var i = 0; i < controls.length; i++) {
+                if (isPlayPauseControl(controls[i])) return true;
+            }
+        }
+        return false;
+    }
+
+    function pageUnderVideoDrawn() {
+        var list = document.querySelectorAll(PAGE_UNDER_VIDEO);
+        for (var i = 0; i < list.length; i++) {
+            var r = list[i].getBoundingClientRect();
+            if (r.width > 20 && r.height > 4) return true;
+        }
+        return false;
+    }
+
+    // True when there is nothing left to measure for the current video.
+    function checkPageReady() {
+        var d = diag;
+        if (!d || !d.fresh) return true;
+        if (!d.videoId || d.videoId !== currentVideoId()) return false;
+        var changed = false;
+        if (d.domMs < 0 && window.performance && performance.getEntriesByType) {
+            var nav = performance.getEntriesByType('navigation')[0];
+            if (nav && nav.domContentLoadedEventEnd > 0) {
+                d.domMs = Math.round(nav.domContentLoadedEventEnd);
+                changed = true;
+            }
+        }
+        var now = Date.now() - d.navAt;
+        if (d.ctlMs < 0 && controlsBuilt()) { d.ctlMs = now; changed = true; }
+        if (d.listMs < 0 && pageUnderVideoDrawn()) { d.listMs = now; changed = true; }
+        if (changed) reportState();
+        return d.domMs >= 0 && d.ctlMs >= 0 && d.listMs >= 0;
+    }
+
+    function watchPageReady() {
+        if (readyTimer || isBrowsePage() || isMusicSite() || !diag || !diag.fresh) return;
+        readyTimer = setInterval(function () {
+            var done = true;
+            try { done = checkPageReady() || !diag.fresh || Date.now() - diag.navAt > READY_MAX_MS; } catch (e) {}
+            if (done) {
+                clearInterval(readyTimer);
+                readyTimer = null;
+            }
+        }, READY_POLL_MS);
     }
 
     // In-page navigation to m.youtube's home ("/") from another page (e.g. a Home link in a menu):

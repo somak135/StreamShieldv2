@@ -141,6 +141,9 @@ Actions.
 - [docs/LOCAL_TESTING.md](docs/LOCAL_TESTING.md): the Docker dev environment and the on-device
   test plan.
 - [CHANGELOG.md](CHANGELOG.md): what changed in each release.
+- Fork status (December 2026): [docs/HANDOFF.md](docs/HANDOFF.md) (state, keys, open problems),
+  [docs/ROADMAP.md](docs/ROADMAP.md) (towards the YouTube app's fluid feel) and
+  [docs/PC_SESSION_PROMPT.md](docs/PC_SESSION_PROMPT.md) (starting a Claude Code session on a PC).
 
 ## Credits
 

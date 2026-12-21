@@ -194,6 +194,13 @@ class BrowsePageController(
             mainHandler.post { viewModel.onHomeLogoTapped() }
         }
 
+        /** "Share" in YouTube's top-right menu: the page's link to Android's share sheet. */
+        @JavascriptInterface
+        fun onShareLink(url: String?) {
+            if (url.isNullOrBlank()) return
+            mainHandler.post { BrowserController.sharePageLink(activity, url) }
+        }
+
         @JavascriptInterface
         fun onPull(data: String?) {
             val mode = data?.substringBefore(':') ?: return

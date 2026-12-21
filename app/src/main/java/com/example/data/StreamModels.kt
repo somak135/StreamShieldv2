@@ -54,7 +54,17 @@ data class WebVideoState(
     /** Waiting for data since (ms since 1970); 0 if not waiting. */
     val stallAt: Long = 0L,
     /** Paused by the user (the page's own controls or the app's buttons). */
-    val pageUserPaused: Boolean = false
+    val pageUserPaused: Boolean = false,
+    /**
+     * The video's page was loaded (by the app, a link or a reload), not reached inside YouTube's
+     * page; then the times below count from the page's start (ms; -1: not yet): YouTube's
+     * scripts ready (DOMContentLoaded), its play/pause control built, the title / list under
+     * the video drawn.
+     */
+    val freshLoad: Boolean = false,
+    val domMs: Int = -1,
+    val controlsMs: Int = -1,
+    val pageMs: Int = -1
 ) {
     /** Best known duration: the player response's length, else the media element's. */
     val bestDurationSec: Int get() = if (lengthSec > 0) lengthSec else durationSec

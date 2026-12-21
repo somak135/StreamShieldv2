@@ -17,6 +17,13 @@ first for the component map; this file covers commands, conventions and pitfalls
   WorkManager; downloads play in Media3 ExoPlayer (`offline/`).
 - Personal-use app: favour robustness and low battery and CPU use over feature breadth.
 
+## Start here (fork, December 2026)
+
+On the fork `somak135/StreamShieldv2`, read [docs/HANDOFF.md](docs/HANDOFF.md) first: what was
+done, what is verified, the signing keys (AI Studio installs and builds signed with the shared
+key don't install over each other), the open problems (the slow video page start, 4.1) and how the
+owner wants to work. Planned improvements are in [docs/ROADMAP.md](docs/ROADMAP.md).
+
 ## Local environment
 
 If you are running in the Docker dev container (`Dockerfile`) or another environment with

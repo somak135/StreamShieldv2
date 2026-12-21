@@ -142,6 +142,7 @@ function bridgeInit(config) {
       onMusicQueue: function (j) { window.__bridgeLog.push(['musicQueue', JSON.parse(j)]); },
       onMusicUpcoming: function (j) { window.__bridgeLog.push(['musicUpcoming', JSON.parse(j)]); },
       onVideoTopics: function (j) { window.__bridgeLog.push(['topics', JSON.parse(j)]); },
+      onShareLink: function (u) { window.__bridgeLog.push(['share', u]); },
       likeState: function (id) { return (window.__likeStates && window.__likeStates[id]) || ''; },
       resumeAt: function (id) { return (window.__resumeAt && window.__resumeAt[id]) || 0; }
     };`;
@@ -541,6 +542,134 @@ console.log('App upsell dialog');
 }
 
 // ---------------------------------------------------------------------------------------------
+console.log("YouTube's own menu: 'Open App' becomes 'Share'");
+{
+    // The signed-out top-right menu as seen on m.youtube.com (December 2026): Sign in, Settings,
+    // Your data in YouTube, Open App, Feedback, Help, over a backdrop that closes it.
+    const addMenu = (page, { id, dialog = true, items = 'buttons', hash = false }) => page.evaluate(({ id, dialog, items, hash }) => {
+        window.__menuClicks = [];
+        const back = document.createElement('c3-overlay');
+        back.id = id + 'Back';
+        back.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.4)';
+        const m = document.createElement('div');
+        m.id = id;
+        if (dialog) m.setAttribute('role', 'dialog');
+        m.style.cssText = 'position:fixed;top:40px;right:0;width:220px;background:#222';
+        const labels = ['Sign in', 'Settings', 'Your data in YouTube', 'Open App', 'Feedback', 'Help'];
+        const entry = (l, i) => items === 'buttons'
+            ? '<ytm-menu-item><button id="' + id + 'Item' + i + '"><c3-icon></c3-icon><span>' + l + '</span></button></ytm-menu-item>'
+            : '<div class="item" role="menuitem" id="' + id + 'Item' + i + '"><span>' + l + '</span></div>';
+        m.innerHTML = '<div class="menu-content">' + labels.map(entry).join('') + '</div>';
+        m.querySelectorAll('button, [role="menuitem"]').forEach((b) => b.addEventListener('click', () => {
+            window.__menuClicks.push(b.textContent.trim());
+            m.remove(); back.remove();
+        }));
+        const close = () => { m.remove(); back.remove(); };
+        if (hash) {
+            // As m.youtube.com does: the open menu is a history entry; going back closes it, and
+            // then only (its backdrop ignores taps here, to tell the two apart).
+            history.pushState({}, '', location.pathname + location.search + '#menu');
+            window.addEventListener('popstate', () => { if (location.hash !== '#menu') close(); });
+        } else {
+            back.addEventListener('click', close);
+        }
+        document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && window.__escCloses) close(); });
+        document.body.appendChild(back);
+        document.body.appendChild(m);
+    }, { id, dialog, items, hash });
+    const shown = (page, id) => page.evaluate((id) => {
+        const m = document.getElementById(id);
+        return !!m && getComputedStyle(m).display !== 'none';
+    }, id);
+    const shares = (page) => page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'share').map((e) => e[1]));
+
+    const { context, page } = await openWatchPage();
+    await addMenu(page, { id: 'siteMenu' });
+    await page.evaluate(() => window.dispatchEvent(new Event('yt-navigate-finish')));
+    await sleep(400);
+    check('the menu stays open', await shown(page, 'siteMenu'));
+    const label = await page.evaluate(() => document.getElementById('siteMenuItem3').textContent.trim());
+    check("its 'Open App' item now says 'Share'", label === 'Share', label);
+    check('the other items are unchanged', await page.evaluate(() =>
+        document.getElementById('siteMenuItem1').textContent.trim() === 'Settings'));
+    await page.click('#siteMenuItem3');
+    await sleep(500);
+    const sent = await shares(page);
+    check("tapping 'Share' sends the page's link to the app", sent.length === 1 && sent[0] === page.url(), sent);
+    check("YouTube's own 'Open App' action does not run", await page.evaluate(() => window.__menuClicks.length === 0),
+        await page.evaluate(() => window.__menuClicks));
+    check('the menu closes (through its backdrop)', !(await shown(page, 'siteMenu')));
+
+    // Tapped before the heartbeat renamed it: still a share, never "Open App".
+    await addMenu(page, { id: 'quickMenu' });
+    await page.click('#quickMenuItem3');
+    await sleep(500);
+    check("an 'Open App' item tapped at once also shares", (await shares(page)).length === 2);
+    check("... and YouTube's action does not run", await page.evaluate(() => window.__menuClicks.length === 0));
+
+    // The menu as a history entry ("#menu"): closed by going back, the shared link without "#menu".
+    const before = page.url();
+    await addMenu(page, { id: 'hashMenu', hash: true });
+    await page.evaluate(() => window.dispatchEvent(new Event('yt-navigate-finish')));
+    await sleep(400);
+    await page.click('#hashMenuItem3');
+    await sleep(600);
+    const hashShares = await shares(page);
+    check("'#menu' menu: the link is the page's, without '#menu'", hashShares.length === 3 && hashShares[2] === before, hashShares);
+    check("'#menu' menu: closed by going back (the page stays)", !(await shown(page, 'hashMenu')) && page.url() === before, page.url());
+
+    // Menu items without buttons, inside a dialog (found by the dialog's text), closed by Escape.
+    await page.evaluate(() => { window.__escCloses = true; });
+    await addMenu(page, { id: 'divMenu', items: 'menuitems' });
+    await page.evaluate(() => window.dispatchEvent(new Event('yt-navigate-finish')));
+    await sleep(400);
+    check('a menu of plain menu items stays open too', await shown(page, 'divMenu'));
+    check('... with its item renamed', await page.evaluate(() =>
+        document.getElementById('divMenuItem3').textContent.trim() === 'Share'));
+    await page.click('#divMenuItem3');
+    await sleep(500);
+    check('... sharing, and closing with Escape', (await shares(page)).length === 4 && !(await shown(page, 'divMenu')));
+    await page.evaluate(() => { window.__escCloses = false; });
+
+    // Other menus are left as they are.
+    await page.evaluate(() => {
+        const m = document.createElement('div');
+        m.id = 'plainMenu';
+        m.setAttribute('role', 'dialog');
+        m.style.cssText = 'position:fixed;top:40px;right:0;width:220px;background:#222';
+        m.innerHTML = '<button>Save to Watch later</button><button>Save to playlist</button><button>Share</button>';
+        document.body.appendChild(m);
+        window.dispatchEvent(new Event('yt-navigate-finish'));
+    });
+    await sleep(400);
+    check('a menu without an app item is untouched', await shown(page, 'plainMenu') &&
+        await page.evaluate(() => !document.querySelector('#plainMenu [data-ss-share]')));
+    await context.close();
+}
+{
+    // Channel, playlist and search pages (the browse page) have the same menu.
+    const { context, page } = await openWatchPage({ role: 'browse' });
+    await page.evaluate(() => {
+        history.pushState({}, '', '/@testchannel');
+        const m = document.createElement('div');
+        m.id = 'browseMenu';
+        m.setAttribute('role', 'dialog');
+        m.style.cssText = 'position:fixed;top:40px;right:0;width:220px;background:#222';
+        m.innerHTML = ['Sign in', 'Settings', 'Open App', 'Help'].map((l, i) => '<button id="b' + i + '">' + l + '</button>').join('');
+        document.body.appendChild(m);
+        window.dispatchEvent(new Event('yt-navigate-finish'));
+    });
+    await sleep(1800);   // one heartbeat
+    check('browse page: the menu stays open', await page.evaluate(() =>
+        getComputedStyle(document.getElementById('browseMenu')).display !== 'none'));
+    await page.click('#b2');
+    await sleep(500);
+    const sent = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'share').map((e) => e[1]));
+    check("browse page: 'Share' sends the channel's link", sent.length === 1 && sent[0] === 'https://m.youtube.com/@testchannel', sent);
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
 console.log('Start-up timing for in-page navigation');
 {
     const { context, page } = await openWatchPage();
@@ -562,6 +691,44 @@ console.log('Start-up timing for in-page navigation');
         return window.__streamShield.internals.diag() === before;
     });
     check('URL change within the same video keeps its timing', same);
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log('Loaded video page: when YouTube drew it (Diagnostics)');
+{
+    const { context, page } = await openWatchPage();
+    const lastState = () => page.evaluate(() => {
+        const s = window.__bridgeLog.filter((e) => e[0] === 'state');
+        return s.length ? s[s.length - 1][1] : null;
+    });
+    await sleep(600);
+    let s = await lastState();
+    check('a loaded video page counts as a page load', s && s.fresh === true, s && s.fresh);
+    check("YouTube's scripts ready (DOMContentLoaded) is timed", s && s.domMs >= 0, s && s.domMs);
+    check('the title under the video is timed', s && s.listMs >= 0 && s.listMs < 20000, s && s.listMs);
+    check('no play/pause control yet: not timed', s && s.ctlMs === -1, s && s.ctlMs);
+    // YouTube builds its controls later.
+    const builtAt = await page.evaluate(() => {
+        const b = document.createElement('button');
+        b.setAttribute('aria-label', 'Pause video');
+        document.getElementById('movie_player').appendChild(b);
+        return Date.now() - window.__streamShield.internals.diag().navAt;
+    });
+    await sleep(400);
+    s = await lastState();
+    check('the play/pause control is timed when it appears', s && s.ctlMs >= builtAt && s.ctlMs < builtAt + 400, { ctl: s && s.ctlMs, builtAt });
+    // A video tapped inside the page: not a page load, so not timed this way.
+    await page.evaluate(() => {
+        document.getElementById('other').click();
+        history.pushState({}, '', '/watch?v=yyyyyyyyyyy');
+    });
+    await sleep(300);
+    const d = await page.evaluate(() => {
+        const x = window.__streamShield.internals.diag();
+        return { fresh: x.fresh, ctlMs: x.ctlMs, listMs: x.listMs };
+    });
+    check('a video reached inside the page is not a page load', d.fresh === false && d.ctlMs === -1 && d.listMs === -1, d);
     await context.close();
 }
 

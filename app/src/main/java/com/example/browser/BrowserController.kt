@@ -2,6 +2,7 @@ package com.example.browser
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -27,6 +28,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.example.BuildConfig
+import com.example.data.ShareLinkRule
 import com.example.data.WebVideoState
 import com.example.data.isYouTubeBrowsePage
 import com.example.data.isYouTubeVideoPage
@@ -508,6 +510,13 @@ class BrowserController(
             mainHandler.post { viewModel.onHomeLogoTapped() }
         }
 
+        /** "Share" in YouTube's top-right menu: the page's link to Android's share sheet. */
+        @JavascriptInterface
+        fun onShareLink(url: String?) {
+            if (url.isNullOrBlank()) return
+            mainHandler.post { sharePageLink(activity, url) }
+        }
+
         /** A channel / playlist / search link on the video page: open it in the browse page. */
         @JavascriptInterface
         fun onOpenBrowse(url: String?) {
@@ -673,6 +682,20 @@ class BrowserController(
                 .replace(" Version/4.0", "")
         }
 
+        /**
+         * "Share" in YouTube's top-right menu (the page script renames its "Open App" item):
+         * Android's share sheet with the page's link (see [ShareLinkRule]).
+         */
+        fun sharePageLink(context: Context, url: String) {
+            val send = Intent(Intent.ACTION_SEND)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, ShareLinkRule.canonical(url))
+            try {
+                context.startActivity(Intent.createChooser(send, null))
+            } catch (_: Exception) {
+            }
+        }
+
         /** {id, path, name} from the page script's Subscribe button. */
         fun parseChannel(json: String?): PageChannel? {
             if (json.isNullOrBlank()) return null
@@ -716,7 +739,11 @@ class BrowserController(
                     autoAdvance = o.optString("adv"),
                     autoAdvanceAt = o.optLong("advAt"),
                     stallAt = o.optLong("stallAt"),
-                    pageUserPaused = o.optBoolean("up")
+                    pageUserPaused = o.optBoolean("up"),
+                    freshLoad = o.optBoolean("fresh"),
+                    domMs = o.optInt("domMs", -1),
+                    controlsMs = o.optInt("ctlMs", -1),
+                    pageMs = o.optInt("listMs", -1)
                 )
             } catch (_: Exception) {
                 null

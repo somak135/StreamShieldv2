@@ -128,7 +128,16 @@ The page script. It is idempotent: it returns early if `window.__streamShield` e
    its tabs under the page. A capture-phase click listener on `window` turns a tap on the YouTube
    logo into `onHomeLogo` (the app's Home tab); so does in-page navigation to `/`. The "Watch in
    YouTube app" dialog is pruned from player responses (`upsellDialogRenderer`) and, if one still
-   shows, closed with its own close button (`dismissAppUpsell()`).
+   shows, closed with its own close button (`dismissAppUpsell()`). YouTube's own top-right menu
+   (signed out: Sign in, Settings, Your data in YouTube, Open App, Feedback, Help) is not such a
+   prompt: `siteMenuItem()` recognizes "Open App" as one item of a list of short tappable entries
+   (no message, no close button, nothing else about the app), `shareItemsInMenus()` renames it
+   "Share", and a capture-phase click on it (or on "Open App" tapped before the rename) calls
+   `onShareLink(url)` (the address without its `#…` part) instead of YouTube's action and closes
+   the menu: by going back when the menu is a history entry (a `#…` address, as m.youtube.com
+   does; Android's back button closes it the same way), else with Escape, then its backdrop.
+   The app shares `ShareLinkRule.canonical(url)` (www.youtube.com, only `v`, `list`,
+   `search_query`, `sp`) through Android's share sheet.
 4. **Player hooks:**
    - a `MutationObserver` on the player's `class` attribute only; when `ad-showing` appears, it
      mutes the ad, presses skip and seeks to the end, then restores sound and speed;
@@ -181,7 +190,7 @@ The page script. It is idempotent: it returns early if `window.__streamShield` e
 
 Page → native calls go through `window.StreamShieldBridge`: `getConfig()` and `isSubscribed(json)`
 (both synchronous), `onAdBlocked(kind)`, `onState(json)`, `onSpeedChanged(rate)`,
-`onSponsorSkipped(seconds)`, `onHomeLogo(url)`, `onOpenVideo(url)` (browse page),
+`onSponsorSkipped(seconds)`, `onHomeLogo(url)`, `onShareLink(url)`, `onOpenVideo(url)` (browse page),
 `onOpenBrowse(url)` (player page), `onPull(mode:distance)`, `onPullEnd(json)`,
 `onSubscribeTap(json)` and `onResumeResult(result)`. Both controllers implement the same surface.
 Bridge methods run on a background thread; the controllers post to the main thread.

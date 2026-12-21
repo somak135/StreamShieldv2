@@ -7,6 +7,24 @@ Releases are published from version tags: <https://github.com/streamshield-app/S
 In [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) after `c6f91f2` (the fork
 keeps its application id `com.aistudio.streamshield.vytkzp`):
 
+- **Docs for the next phase** (on a PC with Android Studio): `docs/HANDOFF.md` (status, signing
+  keys and install channels, what is verified, open problems with what is known), `docs/ROADMAP.md`
+  (four tiers towards the YouTube app's fluid feel, with risks and how to measure) and
+  `docs/PC_SESSION_PROMPT.md` (the prompt to start Claude Code there).
+- **Diagnostics for slow video pages** (agreed: measure first). Reported: a video opened from the
+  app's lists plays at the top for ~5 s with no controls and nothing under it (videos tapped
+  inside the player page are fine). Settings → Diagnostics now shows, for a video page loaded
+  from the app, when YouTube's scripts were ready (DOMContentLoaded), when its player controls
+  were built and when the title / list under the video were drawn (from the page's start, like
+  "Video data loaded" and "Playback started"), the time from the tap to the page's start, and how
+  long the app had been open. The page script polls for these every 0.1 s for at most 30 s after
+  a page load.
+- **Fixed: YouTube's top-right ⋮ menu closed as soon as it opened** (channel, playlist, search and
+  video pages). The menu has an "Open App" item, so the rule that closes YouTube's "use the app"
+  prompts took the whole menu for one. The menu now stays, and its "Open App" item is a
+  **Share** item (agreed): it opens Android's share sheet with the page's link in the normal form
+  (www.youtube.com, e.g. `https://www.youtube.com/@veritasium`; only the video, playlist and
+  search are kept, not start times or tracking parameters; `data/ShareLinkRule.kt`).
 - **Search suggestions** while typing, as in the apps: Home's search shows YouTube's suggestions
   (its suggestion service, through NewPipe Extractor), the Music search YouTube Music's own
   (`music/get_search_suggestions`, signed out; YouTube's if that fails), under your matching

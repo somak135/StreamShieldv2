@@ -531,7 +531,28 @@ private fun DiagnosticsCard(
                 "Video data loaded",
                 if (lastStart.loadMs >= 0) String.format(Locale.US, "%.1f s", lastStart.loadMs / 1000.0) else "?"
             )
-            DiagnosticLine("Playback started", String.format(Locale.US, "%.1f s", lastStart.startMs / 1000.0))
+            DiagnosticLine(
+                "Playback started",
+                if (lastStart.startMs >= 0) String.format(Locale.US, "%.1f s", lastStart.startMs / 1000.0) else "?"
+            )
+            if (lastStart.freshLoad) {
+                // A video page loaded from the app (its lists, a link): when YouTube's page was
+                // ready, timed from the page's start like the two lines above. A video playing
+                // long before its controls and list are drawn shows up here.
+                val ms = { v: Int -> if (v >= 0) String.format(Locale.US, "%.1f s", v / 1000.0) else "not seen" }
+                DiagnosticLine("YouTube's scripts ready", ms(lastStart.domMs))
+                DiagnosticLine("Player controls built", ms(lastStart.controlsMs))
+                DiagnosticLine("Title / list under the video", ms(lastStart.pageMs))
+                if (lastStart.tapToPageMs >= 0) {
+                    DiagnosticLine("From the tap to the page's start", ms(lastStart.tapToPageMs))
+                }
+                if (lastStart.appOpenMs >= 0) {
+                    DiagnosticLine(
+                        "App open for (at the tap)",
+                        String.format(Locale.US, "%.0f s", lastStart.appOpenMs / 1000.0)
+                    )
+                }
+            }
             DiagnosticLine("Ad shield", if (lastStart.adBlockEnabled) "on" else "off")
             DiagnosticLine("Ads removed before playback", lastStart.adsPruned.toString())
             DiagnosticLine(

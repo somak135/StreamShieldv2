@@ -152,8 +152,25 @@ data class StartDiagnostics(
     val adsPruned: Int,
     val adBlockEnabled: Boolean,
     /** YouTube's 17 s player timers that were shortened (uBlock Origin rule). */
-    val timersBoosted: Int = 0
+    val timersBoosted: Int = 0,
+    val videoId: String = "",
+    /**
+     * The video's page was loaded (opened from the app's lists, a link or a reload); then the
+     * times count from the page's start: YouTube's scripts ready, its play/pause control built,
+     * the title / list under the video drawn (ms; -1: not seen).
+     */
+    val freshLoad: Boolean = false,
+    val domMs: Int = -1,
+    val controlsMs: Int = -1,
+    val pageMs: Int = -1,
+    /** Opened from the app: from the tap until the page started loading (ms; -1: unknown). */
+    val tapToPageMs: Int = -1,
+    /** Opened from the app: how long the app had been open at the tap (ms; -1: unknown). */
+    val appOpenMs: Long = -1L
 )
+
+/** A video the app asked the player page to open (Diagnostics; elapsed realtime, ms). */
+internal data class OpenRequest(val videoId: String, val at: Long, val pageStartedAt: Long = 0L)
 
 /**
  * Bottom navigation tabs. They stay on screen for every browsing page (native screens, YouTube
@@ -538,6 +555,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     }
 
     // ---- opening a video: placeholder until it plays ----
+    /** Diagnostics: when the app was opened, and the last video it asked the player page to open. */
+    private val appStartedAt = android.os.SystemClock.elapsedRealtime()
+    private var lastOpen: OpenRequest? = null
+
     private val _pendingVideo = MutableStateFlow<PendingVideo?>(null)
     val pendingVideo: StateFlow<PendingVideo?> = _pendingVideo.asStateFlow()
     private var pendingVideoJob: Job? = null
@@ -773,6 +794,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     fun onPageChanged(url: String, loading: Boolean) {
         val previousUrl = _browserState.value.url
         _browserState.value = BrowserUiState(url = url, isLoading = loading)
+        lastOpen?.let { open ->
+            if (loading && open.pageStartedAt == 0L && extractYouTubeVideoId(url) == open.videoId) {
+                lastOpen = open.copy(pageStartedAt = android.os.SystemClock.elapsedRealtime())
+            }
+        }
         if (url != previousUrl) {
             _webPageUrl.value = url
             handleSearchPage(url)
@@ -873,18 +899,14 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             _autoplayDiagnostics.update { it.copy(method = state.autoAdvance, methodAt = state.autoAdvanceAt) }
         }
 
+        // Settings > Diagnostics: the last video's start, kept up to date as later times arrive
+        // (YouTube's page can finish drawing after the video plays).
+        val hasTimes = state.loadMs >= 0 || state.startMs >= 0 || state.controlsMs >= 0 || state.pageMs >= 0
+        if (state.videoId.isNotBlank() && hasTimes) _lastStart.value = startDiagnostics(state)
         if (state.startMs >= 0 && (state.videoId != previous.videoId || previous.startMs < 0)) {
-            val start = StartDiagnostics(
-                title = state.title,
-                loadMs = state.loadMs,
-                startMs = state.startMs,
-                adMs = state.adMs,
-                adsPruned = state.adsPruned,
-                adBlockEnabled = preferences.value.adBlockEnabled,
-                timersBoosted = state.timersBoosted
-            )
-            _lastStart.value = start
-            if (preferences.value.showStartTime && !_isInPipMode.value && !state.isMusicPage) showStartNote(start)
+            if (preferences.value.showStartTime && !_isInPipMode.value && !state.isMusicPage) {
+                showStartNote(_lastStart.value ?: startDiagnostics(state))
+            }
         }
 
         if (state.videoId.isNotBlank() && state.videoId != previous.videoId) {
@@ -1212,6 +1234,27 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    /** The last video's start times for Settings > Diagnostics (and the start-time note). */
+    private fun startDiagnostics(state: WebVideoState): StartDiagnostics {
+        val open = lastOpen?.takeIf { it.videoId == state.videoId && state.freshLoad }
+        return StartDiagnostics(
+            title = state.title,
+            loadMs = state.loadMs,
+            startMs = state.startMs,
+            adMs = state.adMs,
+            adsPruned = state.adsPruned,
+            adBlockEnabled = preferences.value.adBlockEnabled,
+            timersBoosted = state.timersBoosted,
+            videoId = state.videoId,
+            freshLoad = state.freshLoad,
+            domMs = state.domMs,
+            controlsMs = state.controlsMs,
+            pageMs = state.pageMs,
+            tapToPageMs = open?.let { if (it.pageStartedAt > 0L) (it.pageStartedAt - it.at).toInt() else -1 } ?: -1,
+            appOpenMs = open?.let { it.at - appStartedAt } ?: -1L
+        )
+    }
+
     /**
      * "Started in 1.3 s · data 0.9 s · 3 ads removed": shown when a video starts (Settings →
      * Diagnostics can turn it off). "data" is when the video's data was loaded; a long gap after
@@ -1338,6 +1381,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         _showSettings.value = false
         val id = extractYouTubeVideoId(url)
         val target = withResume(url)
+        if (id != null && isYouTubeVideoPage(url)) {
+            lastOpen = OpenRequest(id, android.os.SystemClock.elapsedRealtime())
+        }
         if (id != null && isYouTubeVideoPage(url) && id != _videoState.value.videoId) {
             val known = knownVideo(id)
             pendingVideoJob?.cancel()
