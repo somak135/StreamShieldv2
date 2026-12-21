@@ -160,8 +160,9 @@ fun BrowserScreen(
 }
 
 /**
- * What the video page will look like (YouTube's top bar height, the 16:9 thumbnail, the title)
- * while YouTube loads it, so opening a video does not flash an empty or old page.
+ * What the video page will look like (the 16:9 thumbnail at the top, the title) while YouTube
+ * loads it, so opening a video does not flash an empty or old page. The page shows no header
+ * above the video (`WATCH_TOP_CSS` in shield.js), so the placeholder has none either.
  */
 @Composable
 private fun VideoPlaceholder(video: PendingVideo) {
@@ -170,7 +171,6 @@ private fun VideoPlaceholder(video: PendingVideo) {
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        Spacer(modifier = Modifier.height(48.dp))
         Box(
             modifier = Modifier
                 .fillMaxWidth()

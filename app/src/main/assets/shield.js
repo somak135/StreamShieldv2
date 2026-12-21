@@ -626,6 +626,7 @@
                     var before = location.href;
                     var result = original.apply(this, arguments);
                     if (location.href !== before) {
+                        try { markWatchPage(); } catch (e) {}
                         try { onUrlChanged(); } catch (e) {}
                     }
                     return result;
@@ -633,6 +634,7 @@
             } catch (e) {}
         });
         window.addEventListener('popstate', function () {
+            try { markWatchPage(); } catch (e) {}
             try { onUrlChanged(); } catch (e) {}
         });
     })();
@@ -831,11 +833,32 @@
         '  -webkit-touch-callout: default; -webkit-user-select: text; user-select: text; }'
     ].join('\n');
 
+    // Video pages in the player page look like the YouTube app's: the video at the very top, not
+    // under the website's header (logo, search, menu). The app has its own search and the row
+    // under the video has Share. The player container is fixed 48 px down and ytm-app is padded
+    // by 48 px for the header. html.ss-watch is set from the address (markWatchPage), from the
+    // start of the load: YouTube's own html.sticky-player comes later, and the video jumped up.
+    var WATCH_TOP_CSS = [
+        'html.ss-watch ytm-mobile-topbar-renderer, html.ss-watch #header-bar { display: none !important; }',
+        'html.ss-watch #player-container-id { top: 0 !important; }',
+        'html.ss-watch ytm-app { padding-top: 0 !important; }'
+    ].join('\n');
+
+    function markWatchPage() {
+        var root = document.documentElement;
+        if (!root || !root.classList) return;
+        var on = isMobileYouTube && !isBrowsePage() && /^\/(watch|live\/)/.test(location.pathname);
+        if (root.classList.contains('ss-watch') !== on) root.classList.toggle('ss-watch', on);
+    }
+
     function applyStyles() {
         ensureStyle('streamshield-cosmetic', COSMETIC_CSS, config.adBlock);
         ensureStyle('streamshield-pip', PIP_CSS, config.pip);
         ensureStyle('streamshield-app-ui', APP_UI_CSS, isMobileYouTube);
         ensureStyle('streamshield-native-feel', NATIVE_FEEL_CSS, true);
+        ensureStyle('streamshield-watch-top', WATCH_TOP_CSS, isMobileYouTube && !isBrowsePage());
+        markWatchPage();
+        updateSoundLabel();
     }
 
     // The YouTube logo in m.youtube's top bar opens the app's Home tab rather than YouTube's
@@ -1473,6 +1496,24 @@
     var unmuting = false;
     try { userMuted = sessionStorage.getItem(USER_MUTED_FLAG) === '1'; } catch (e) {}
 
+    // YouTube's "Tap to unmute" button flashes while the app unmutes the video itself: it is
+    // hidden then, and shown again when the user muted on purpose or unmuting did not work (still
+    // muted 1.5 s after an attempt, or the attempts for this video used up).
+    var SOUND_LABEL_CSS = '.ytp-unmute { display: none !important; }';
+    var SOUND_CHECK_MS = 1500;
+    var soundLabelHidden = true;
+
+    function updateSoundLabel() {
+        ensureStyle('streamshield-sound-label', SOUND_LABEL_CSS, soundLabelHidden && !userMuted && !isBrowsePage());
+    }
+
+    function stillMuted(video) {
+        var player = hookedPlayer || findPlayer();
+        var playerMuted = false;
+        try { playerMuted = !!(player && typeof player.isMuted === 'function' && player.isMuted()); } catch (e) {}
+        return video.muted || video.volume === 0 || playerMuted;
+    }
+
     function isMuteControl(el) {
         for (var n = el, depth = 0; n && n.nodeType === 1 && depth < 6; n = n.parentElement, depth++) {
             var cls = typeof n.className === 'string' ? n.className : '';
@@ -1488,20 +1529,33 @@
             if (muted) sessionStorage.setItem(USER_MUTED_FLAG, '1');
             else sessionStorage.removeItem(USER_MUTED_FLAG);
         } catch (e) {}
+        updateSoundLabel();
     }
 
     function ensureSound(video) {
         // Only the video of a watch page (or a song): feed previews stay as YouTube started them.
         if (!video || adActive || userMuted || isBrowsePage() || outsideWatchPage()) return;
-        var player = hookedPlayer || findPlayer();
-        var playerMuted = false;
-        try { playerMuted = !!(player && typeof player.isMuted === 'function' && player.isMuted()); } catch (e) {}
-        if (!video.muted && video.volume > 0 && !playerMuted) return;
+        if (!stillMuted(video)) return;
         // At most a few times per video, so the app never fights the page in a loop.
         var id = playingVideoId();
-        if (unmutes.id !== id) unmutes = { id: id, count: 0 };
-        if (unmutes.count >= MAX_UNMUTES_PER_VIDEO) return;
+        if (unmutes.id !== id) {
+            unmutes = { id: id, count: 0 };
+            soundLabelHidden = true;
+            updateSoundLabel();
+        }
+        if (unmutes.count >= MAX_UNMUTES_PER_VIDEO) {
+            soundLabelHidden = false;
+            updateSoundLabel();
+            return;
+        }
         unmutes.count++;
+        setTimeout(function () {
+            if (unmutes.id === id && !userMuted && stillMuted(video)) {
+                soundLabelHidden = false;
+                updateSoundLabel();
+            }
+        }, SOUND_CHECK_MS);
+        var player = hookedPlayer || findPlayer();
         unmuting = true;
         try {
             if (player && typeof player.unMute === 'function') player.unMute();

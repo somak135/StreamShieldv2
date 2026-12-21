@@ -362,6 +362,30 @@ console.log('JSON pruning');
     const again = await page.evaluate(() => getComputedStyle(document.getElementById('openAppAgain')).display);
     check('re-created Open App button (aria-label) hidden after navigation', again === 'none', again);
 
+    // Video pages put the video at the top: no website header above it (marked from the address,
+    // from the start of the load), and the header is back on other pages.
+    const watchTop = await page.evaluate(async () => {
+        const c = document.createElement('div');
+        c.id = 'player-container-id';
+        c.style.cssText = 'position: fixed; top: 48px; left: 0; width: 100px; height: 50px;';
+        document.body.appendChild(c);
+        const bar = document.querySelector('ytm-mobile-topbar-renderer');
+        const look = () => ({ bar: getComputedStyle(bar).display, top: c.getBoundingClientRect().top });
+        const onWatch = look();
+        history.pushState({}, '', '/results?search_query=test');
+        await new Promise((r) => requestAnimationFrame(r));
+        const onResults = look();
+        history.pushState({}, '', '/watch?v=abc123def45');
+        await new Promise((r) => requestAnimationFrame(r));
+        const backOnWatch = look();
+        c.remove();
+        return { onWatch, onResults, backOnWatch };
+    });
+    check('video page: website header hidden and the player at the top',
+        watchTop.onWatch.bar === 'none' && watchTop.onWatch.top === 0, watchTop);
+    check('other pages keep the website header', watchTop.onResults.bar !== 'none' && watchTop.onResults.top === 48, watchTop);
+    check('back on a video page: header hidden again', watchTop.backOnWatch.bar === 'none', watchTop);
+
     // Less like a browser: no tap highlight, no text selection (except text fields and the video
     // description), links and images not draggable.
     const feel = await page.evaluate(() => {
@@ -884,6 +908,8 @@ console.log('Background heartbeat');
 console.log('App navigation hooks');
 {
     const { context, page } = await openWatchPage();
+    // On a search page: video pages have no website header (logo, search) to tap.
+    await page.evaluate(() => history.pushState({}, '', '/results?search_query=test'));
     const pivot = await page.evaluate(() => getComputedStyle(document.getElementById('pivotBar')).display);
     check("m.youtube's own bottom bar is hidden", pivot === 'none', pivot);
     const before = page.url();
@@ -1282,14 +1308,43 @@ console.log("YouTube's muted autoplay");
     }
     const isMuted = (page) => page.evaluate(() => document.querySelector('video').muted);
 
+    // YouTube's "Tap to unmute" button, as m.youtube.com shows it over a muted start.
+    const addUnmuteLabel = (page) => page.evaluate(() => {
+        const b = document.createElement('button');
+        b.id = 'unmuteLabel';
+        b.className = 'ytp-unmute ytp-popup ytp-button';
+        b.textContent = 'Tap to unmute';
+        document.getElementById('movie_player').appendChild(b);
+    });
+    const labelShown = (page) => page.evaluate(() => getComputedStyle(document.getElementById('unmuteLabel')).display !== 'none');
+
     let { context, page } = await openWatchPage();
+    await addUnmuteLabel(page);
     await startMuted(page, { api: true });
     check('a video YouTube started muted plays with sound', (await isMuted(page)) === false);
     check("unmuted through the player's API", (await page.evaluate(() => window.__unMuteCalls)) === 1);
+    check('"Tap to unmute" is hidden while the app unmutes', (await labelShown(page)) === false);
+    await sleep(1700);
+    check('"Tap to unmute" stays hidden once the sound is on', (await labelShown(page)) === false);
     // YouTube mutes again a moment later (e.g. syncing its own state): unmuted again.
     await page.evaluate(() => { document.querySelector('video').muted = true; });
     await sleep(300);
     check('a later automatic mute is undone too', (await isMuted(page)) === false);
+    await context.close();
+
+    // Unmuting does not work (the player keeps itself muted): the label comes back.
+    ({ context, page } = await openWatchPage());
+    await addUnmuteLabel(page);
+    await page.evaluate(async () => {
+        const v = document.querySelector('video');
+        const p = document.getElementById('movie_player');
+        p.isMuted = () => true;
+        p.unMute = () => {};
+        Object.defineProperty(v, 'muted', { get: () => true, set: () => {}, configurable: true });
+        await v.play();
+    });
+    await sleep(2000);
+    check('"Tap to unmute" shows again when unmuting did not work', (await labelShown(page)) === true);
     await context.close();
 
     // The user mutes with the page's own mute button: kept, also on the next page in this tab.
@@ -1303,9 +1358,11 @@ console.log("YouTube's muted autoplay");
         b.addEventListener('click', () => { document.querySelector('video').muted = true; });
         document.getElementById('movie_player').appendChild(b);
     });
+    await addUnmuteLabel(page);
     await page.click('#muteIcon');
     await sleep(400);
     check("the user's own mute is kept", (await isMuted(page)) === true);
+    check('"Tap to unmute" shows after the user muted', (await labelShown(page)) === true);
     await page.goto('https://m.youtube.com/watch?v=abc123def45');
     await page.waitForFunction(() => { const v = document.querySelector('video'); return v && v.readyState >= 1; });
     await startMuted(page);
