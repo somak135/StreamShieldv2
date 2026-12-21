@@ -31,6 +31,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
@@ -701,6 +702,17 @@ fun StreamShieldApp(
             val tabsUnderPage = musicMode || (playerExpanded && !videoPage)
             val musicPlaying = musicMode && videoState.videoId.isNotBlank() && videoState.isMusicPage
 
+            // The tabs: hidden behind an open video (kept until the player has slid over them,
+            // and while it is pulled down) and in the Music tab, where YouTube Music's page shows.
+            val showTabs = !isInPipMode && !musicMode &&
+                (!playerExpanded || (videoPage && (!playerOnTop || slideShowing)))
+            val tabsVisibility = remember { MutableTransitionState(showTabs) }
+            tabsVisibility.targetState = showTabs
+            // Fully under the opaque tabs (not while they fade), the player page is not drawn: a
+            // song or video playing there was redrawn ~25 times a second for nobody (~35% of a
+            // core on the emulator). It keeps playing; only the painting stops.
+            val playerCovered = tabsVisibility.isIdle && tabsVisibility.currentState && !playerOnTop && !isInPipMode
+
             BrowserScreen(
                 controller = browser,
                 browserState = browserState,
@@ -753,7 +765,7 @@ fun StreamShieldApp(
                         }
                         // As in the YouTube app, the page fades as it goes down to the mini-player
                         // (and the floating card as it is swiped away).
-                        alpha = (1f - Motion.PLAYER_SLIDE_FADE * playerSlide.value) *
+                        alpha = if (playerCovered) 0f else (1f - Motion.PLAYER_SLIDE_FADE * playerSlide.value) *
                             (if (p > 0f) cardDragAlpha(size.width * FloatingPlayer.WIDTH_FRACTION) else 1f)
                     },
                 bottomBar = if (tabsUnderPage) {
@@ -853,12 +865,8 @@ fun StreamShieldApp(
                 )
             }
 
-            // The tabs: hidden behind an open video (kept until the player has slid over them,
-            // and while it is pulled down) and in the Music tab, where YouTube Music's page shows.
-            val showTabs = !isInPipMode && !musicMode &&
-                (!playerExpanded || (videoPage && (!playerOnTop || slideShowing)))
             AnimatedVisibility(
-                visible = showTabs,
+                visibleState = tabsVisibility,
                 enter = fadeIn(tween(120)),
                 exit = fadeOut(tween(150)),
                 modifier = Modifier.zIndex(1f)
