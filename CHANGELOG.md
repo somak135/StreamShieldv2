@@ -18,6 +18,8 @@ keeps its application id `com.aistudio.streamshield.vytkzp`):
   the app get the same cream. Dark is always pure black (the separate "Pure black" switch is
   gone), YouTube's dark pages too. On a video page the status bar is black as intended (it never
   was). Home's pull-to-refresh circle comes out from under the chips, as in the YouTube app.
+- **A playing song's mini-player shows its square cover** (48 dp), as in YouTube Music, instead of
+  a wide video picture.
 - **Library's playlists are a row of cards** like the YouTube app's You tab (the first video's
   picture under a "stack" edge, or a dark tile with the Watch later or Like icon and the count).
 - **Closing the mini-player stops everything**, as in the YouTube app: the playback notification

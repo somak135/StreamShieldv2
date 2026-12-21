@@ -1,6 +1,13 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -95,7 +102,30 @@ fun MiniPlayer(
                     .padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                VideoThumbnail(videoId = video.videoId, durationSec = 0, modifier = Modifier.width(96.dp))
+                if (video.isMusicPage) {
+                    // A song: its square cover, as in the YouTube Music app's mini-player (48 dp);
+                    // YouTube's 4:3 thumbnail zoomed so the square shows the cover (Music tab).
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                    ) {
+                        AsyncImage(
+                            model = "https://i.ytimg.com/vi/${video.videoId}/hqdefault.jpg",
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = SONG_COVER_ZOOM
+                                    scaleY = SONG_COVER_ZOOM
+                                }
+                        )
+                    }
+                } else {
+                    VideoThumbnail(videoId = video.videoId, durationSec = 0, modifier = Modifier.width(96.dp))
+                }
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(video.title.ifBlank { "Playing" }, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -316,3 +346,6 @@ private fun ActionRow(
             .testTag(testTag)
     )
 }
+
+/** Song covers are YouTube's 4:3 video thumbnails zoomed so a square shows the cover (as the Music tab). */
+private const val SONG_COVER_ZOOM = 1.34f
