@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -59,7 +60,11 @@ import com.example.ui.SLEEP_END_OF_VIDEO
 import com.example.ui.screens.NameDialog
 import com.example.ui.theme.ShieldCoral
 
-/** Bar above the bottom navigation while a video is loaded in the (hidden) player page. */
+/**
+ * Card above the bottom navigation while a video is loaded in the (hidden) player page. Floats
+ * like the YouTube app's mini-player (its values: 8 dp from the edges, 8 dp corners, 2 dp
+ * shadow), with the progress line along its bottom edge.
+ */
 @Composable
 fun MiniPlayer(
     video: WebVideoState,
@@ -72,16 +77,17 @@ fun MiniPlayer(
     sleepLabel: String = "",
     onSleepClick: () -> Unit = {}
 ) {
-    Surface(tonalElevation = 3.dp, modifier = modifier.fillMaxWidth().testTag("mini_player")) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shadowElevation = 2.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = 8.dp, end = 8.dp, bottom = 8.dp)
+            .testTag("mini_player")
+    ) {
         Column {
-            val duration = video.bestDurationSec
-            if (duration > 0) {
-                LinearProgressIndicator(
-                    progress = { (video.positionSec.toFloat() / duration).coerceIn(0f, 1f) },
-                    color = ShieldCoral,
-                    modifier = Modifier.fillMaxWidth().height(2.dp)
-                )
-            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -125,6 +131,17 @@ fun MiniPlayer(
                 IconButton(onClick = onClose, modifier = Modifier.testTag("mini_player_close")) {
                     Icon(Icons.Default.Close, contentDescription = "Close")
                 }
+            }
+            val duration = video.bestDurationSec
+            if (duration > 0) {
+                LinearProgressIndicator(
+                    progress = { (video.positionSec.toFloat() / duration).coerceIn(0f, 1f) },
+                    color = ShieldCoral,
+                    trackColor = MaterialTheme.colorScheme.outlineVariant,
+                    drawStopIndicator = {},
+                    gapSize = 0.dp,
+                    modifier = Modifier.fillMaxWidth().height(2.dp)
+                )
             }
         }
     }
