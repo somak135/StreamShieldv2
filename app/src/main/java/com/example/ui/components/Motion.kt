@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
 import kotlin.math.PI
 import kotlin.math.cos
@@ -17,6 +18,12 @@ object Motion {
      * only the part still to go runs, slowing down ([DecelerateEasing]).
      */
     const val PLAYER_MIN_MAX_MS = 410
+
+    /** The floating mini-player closed ("down and out"), with [EmphasizedDecelerate]. */
+    const val PLAYER_DISMISS_MS = 500
+
+    /** Emphasized decelerate (0.05, 0, 0, 1). */
+    val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0f, 0f, 1f)
 
     /** How much the video page fades as it slides down (alpha left at the bottom: 1 - this). */
     const val PLAYER_SLIDE_FADE = 0.6f

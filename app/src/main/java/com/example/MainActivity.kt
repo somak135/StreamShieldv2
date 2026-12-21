@@ -40,7 +40,11 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.ui.graphics.Color
 import androidx.core.view.WindowCompat
+import androidx.compose.ui.graphics.TransformOrigin
 import com.example.ui.components.AccelerateDecelerateEasing
+import com.example.ui.components.FloatingClipShape
+import com.example.ui.components.FloatingPlayer
+import com.example.ui.components.FloatingPlayerControls
 import com.example.ui.components.DecelerateEasing
 import com.example.ui.components.Motion
 import com.example.ui.components.remainingMs
@@ -566,15 +570,30 @@ fun StreamShieldApp(
     val playerSlide = remember { Animatable(0f) }
     var playerOnTop by remember { mutableStateOf(false) }
     var playerHeightPx by remember { mutableIntStateOf(1) }
-    val slideShowing by remember { derivedStateOf { playerSlide.value > 0.001f } }
+    var playerWidthPx by remember { mutableIntStateOf(1) }
+    // 0 = the full video page, 1 = shrunk into the floating card (live mini-player).
+    val floatProgress = remember { Animatable(0f) }
+    val slideShowing by remember { derivedStateOf { playerSlide.value > 0.001f || floatProgress.value > 0.001f } }
 
     // Like the YouTube app: a video fills the screen with the player controls; Back or
     // Minimize shrinks it to the mini-player over whatever was open (tab or browse page).
     val videoPage = playerExpanded && isYouTubeVideoPage(webPageUrl)
+    // A YouTube video (not a song, download, Short or a closed one) minimizes into the live
+    // floating card; everything else to the mini-player bar.
+    val canFloat = playbackSource == PlaybackSource.WEB && FloatingPlayer.isWatchPage(webPageUrl) &&
+        videoState.videoId.isNotBlank() && !videoState.isMusicPage && videoState.videoId != miniPlayerDismissedFor
+    val floating = playerOnTop && !videoPage && canFloat
 
     // Durations and curves are the YouTube app's (ui/components/Motion.kt).
     LaunchedEffect(videoPage) {
         if (videoPage) {
+            if (playerOnTop && floatProgress.value > 0f) {
+                // From the floating card (expanding it, or a new video opened meanwhile):
+                // YouTube's min -> max.
+                playerSlide.snapTo(0f)
+                floatProgress.animateTo(0f, tween(remainingMs(Motion.PLAYER_MIN_MAX_MS, 1f - floatProgress.value), easing = FastOutSlowInEasing))
+                return@LaunchedEffect
+            }
             // Opening: slide up from the bottom (from where the mini-player is). A new video
             // "reveals from the bottom"; expanding the mini-player is YouTube's min -> max.
             val fromMini = pendingVideo == null && videoState.videoId.isNotBlank()
@@ -585,9 +604,16 @@ fun StreamShieldApp(
                 if (fromMini) tween(remainingMs(Motion.PLAYER_MIN_MAX_MS, 1f - playerSlide.value), easing = FastOutSlowInEasing)
                 else tween(Motion.PLAYER_OPEN_MS, easing = AccelerateDecelerateEasing)
             )
+        } else if (playerOnTop && canFloat) {
+            // Minimizing into the floating card: the page shrinks there and stays on top. From
+            // rest the whole 410 ms; after a pull-down only the part still to go, slowing down.
+            val from = floatProgress.value
+            floatProgress.animateTo(
+                1f,
+                tween(remainingMs(Motion.PLAYER_MIN_MAX_MS, from), easing = if (from > 0.001f) DecelerateEasing else FastOutSlowInEasing)
+            )
         } else if (playerOnTop) {
-            // Minimizing: slide down, then go back under the tabs. From rest (Minimize, Back) the
-            // whole 410 ms; after a pull-down only the part still to go, slowing down.
+            // Minimizing to the mini-player bar: slide down, then go back under the tabs.
             val from = playerSlide.value
             playerSlide.animateTo(
                 1f,
@@ -595,27 +621,53 @@ fun StreamShieldApp(
             )
             playerOnTop = false
             playerSlide.snapTo(0f)
+            floatProgress.snapTo(0f)
         }
     }
 
-    // Pull-down on the video page: the player follows the finger; released short of the
-    // threshold it slides back (the view model minimizes when it is far enough).
+    // The floating card goes away (closed, a download or YouTube Music took over): down and out,
+    // as in the YouTube app, then the page goes back under the tabs.
+    LaunchedEffect(canFloat) {
+        if (!canFloat && playerOnTop && !videoPage && floatProgress.value > 0f) {
+            playerSlide.animateTo(1f, tween(Motion.PLAYER_DISMISS_MS, easing = Motion.EmphasizedDecelerate))
+            playerOnTop = false
+            playerSlide.snapTo(0f)
+            floatProgress.snapTo(0f)
+        }
+    }
+
+    // Pull-down on the video page: the player follows the finger (shrinking towards the floating
+    // card, or sliding down); released short of the threshold it goes back (the view model
+    // minimizes when it is far enough).
     val minimizeDistance = webPull?.takeIf { it.source == PullSource.PLAYER && it.mode == "minimize" }?.distance
     LaunchedEffect(minimizeDistance) {
         if (minimizeDistance != null) {
-            if (videoPage) playerSlide.snapTo((minimizeDistance * density.density / playerHeightPx).coerceIn(0f, 0.9f))
-        } else if (videoPage && playerSlide.value > 0f) {
+            if (!videoPage) return@LaunchedEffect
+            val px = minimizeDistance * density.density
+            if (canFloat) {
+                // The video's top follows the finger down to where the card sits.
+                val range = FloatingPlayer.cardRect(playerWidthPx.toFloat(), playerHeightPx.toFloat(), density).top
+                floatProgress.snapTo((px / range.coerceAtLeast(1f)).coerceIn(0f, 0.95f))
+            } else {
+                playerSlide.snapTo((px / playerHeightPx).coerceIn(0f, 0.9f))
+            }
+        } else if (videoPage && (playerSlide.value > 0f || floatProgress.value > 0f)) {
             // Let go short of the threshold: back up, in the time the way back takes, slowing down.
-            playerSlide.animateTo(0f, tween(remainingMs(Motion.PLAYER_MIN_MAX_MS, 1f - playerSlide.value), easing = DecelerateEasing))
+            if (floatProgress.value > 0f) {
+                floatProgress.animateTo(0f, tween(remainingMs(Motion.PLAYER_MIN_MAX_MS, 1f - floatProgress.value), easing = DecelerateEasing))
+            }
+            if (playerSlide.value > 0f) {
+                playerSlide.animateTo(0f, tween(remainingMs(Motion.PLAYER_MIN_MAX_MS, 1f - playerSlide.value), easing = DecelerateEasing))
+            }
         }
     }
 
     // On a video page the status bar sits on black, as in the YouTube app, so its icons must be
     // light also in the light theme.
-    LaunchedEffect(playerOnTop, preferences.darkMode) {
+    LaunchedEffect(playerOnTop, videoPage, preferences.darkMode) {
         val window = (context as? Activity)?.window ?: return@LaunchedEffect
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars =
-            !preferences.darkMode && !playerOnTop
+            !preferences.darkMode && !(playerOnTop && videoPage)
     }
 
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
@@ -624,7 +676,9 @@ fun StreamShieldApp(
             modifier = Modifier
                 .fillMaxWidth()
                 .windowInsetsTopHeight(WindowInsets.statusBars)
-                .graphicsLayer { alpha = if (playerOnTop && !isInPipMode) 1f - playerSlide.value else 0f }
+                .graphicsLayer {
+                    alpha = if (playerOnTop && !isInPipMode) (1f - playerSlide.value) * (1f - floatProgress.value) else 0f
+                }
                 .background(Color.Black)
         )
         Box(
@@ -651,11 +705,45 @@ fun StreamShieldApp(
                 refreshing = webRefreshing == PullSource.PLAYER,
                 modifier = Modifier
                     .zIndex(if (playerOnTop && !isInPipMode) 2f else 0f)
-                    .onSizeChanged { playerHeightPx = it.height.coerceAtLeast(1) }
+                    .onSizeChanged {
+                        playerHeightPx = it.height.coerceAtLeast(1)
+                        playerWidthPx = it.width.coerceAtLeast(1)
+                    }
                     .graphicsLayer {
-                        translationY = if (isInPipMode) 0f else playerSlide.value * playerHeightPx
+                        // In picture-in-picture the page fills the window as it is.
+                        val p = if (isInPipMode) 0f else floatProgress.value
+                        if (isInPipMode) {
+                            scaleX = 1f
+                            scaleY = 1f
+                            translationX = 0f
+                            translationY = 0f
+                            clip = false
+                            alpha = 1f
+                            return@graphicsLayer
+                        }
+                        // Shrinking into the floating card: scale the page from its top left corner
+                        // so its video area lands on the card, and crop it to the video.
+                        if (p > 0f) {
+                            val card = FloatingPlayer.cardRect(size.width, size.height, this)
+                            val pageTop = FloatingPlayer.PAGE_TOP.toPx()
+                            val cardScale = card.width / size.width
+                            val s = 1f + (cardScale - 1f) * p
+                            transformOrigin = TransformOrigin(0f, 0f)
+                            scaleX = s
+                            scaleY = s
+                            translationX = card.left * p
+                            translationY = (card.top - pageTop * cardScale) * p + playerSlide.value * playerHeightPx
+                            shape = FloatingClipShape(p, pageTop, size.width * 9f / 16f, FloatingPlayer.CORNER.toPx(), s)
+                            clip = true
+                        } else {
+                            scaleX = 1f
+                            scaleY = 1f
+                            translationX = 0f
+                            translationY = playerSlide.value * playerHeightPx
+                            clip = false
+                        }
                         // As in the YouTube app, the page fades as it goes down to the mini-player.
-                        alpha = if (isInPipMode) 1f else 1f - Motion.PLAYER_SLIDE_FADE * playerSlide.value
+                        alpha = 1f - Motion.PLAYER_SLIDE_FADE * playerSlide.value
                     },
                 bottomBar = if (tabsUnderPage) {
                     {
@@ -707,15 +795,33 @@ fun StreamShieldApp(
             // Back on a video page (Android 14+ shows it as you swipe): the player follows the
             // gesture down, then minimizes. Registered after the player's own handler, so it wins.
             PredictiveBackHandler(enabled = videoPage && !isInPipMode) { progress ->
+                val toCard = canFloat
+                val track = if (toCard) floatProgress else playerSlide
                 try {
-                    progress.collect { event -> playerSlide.snapTo(event.progress * 0.3f) }
+                    progress.collect { event -> track.snapTo(event.progress * 0.3f) }
                     viewModel.collapsePlayer()
                 } catch (e: CancellationException) {
                     scope.launch {
-                        playerSlide.animateTo(0f, tween(remainingMs(Motion.PLAYER_MIN_MAX_MS, 1f - playerSlide.value), easing = DecelerateEasing))
+                        track.animateTo(0f, tween(remainingMs(Motion.PLAYER_MIN_MAX_MS, 1f - track.value), easing = DecelerateEasing))
                     }
                     throw e
                 }
+            }
+
+            // The floating card's own controls, once it has settled in its corner.
+            val floatSettled by remember { derivedStateOf { floatProgress.value >= 0.999f && playerSlide.value < 0.001f } }
+            if (floating && floatSettled && !isInPipMode) {
+                FloatingPlayerControls(
+                    rect = FloatingPlayer.cardRect(playerWidthPx.toFloat(), playerHeightPx.toFloat(), density),
+                    video = videoState,
+                    onExpand = viewModel::expandPlayer,
+                    onTogglePlay = { PlaybackCommands.send(PlaybackCommand.TOGGLE) },
+                    onClose = {
+                        PlaybackCommands.send(PlaybackCommand.PAUSE)
+                        viewModel.dismissMiniPlayer()
+                    },
+                    modifier = Modifier.zIndex(2.5f)
+                )
             }
 
             // The tabs: hidden behind an open video (kept until the player has slid over them,
@@ -728,8 +834,9 @@ fun StreamShieldApp(
                 exit = fadeOut(tween(150)),
                 modifier = Modifier.zIndex(1f)
             ) {
+                // The bar, unless the video floats in its card instead.
                 val showMini = videoState.videoId.isNotBlank() && videoState.videoId != miniPlayerDismissedFor &&
-                    !(offlineActive && offlineExpanded)
+                    !(offlineActive && offlineExpanded) && !floating
                 TabsScaffold(
                     currentTab = currentTab,
                     onSelectTab = viewModel::selectTab,

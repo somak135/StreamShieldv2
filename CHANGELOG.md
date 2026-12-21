@@ -15,6 +15,10 @@ keeps its application id `com.aistudio.streamshield.vytkzp`):
   as its pages inside the app, so there is no colour seam), Android's standard font replaces the
   three bundled fonts, the bottom bar is 56 dp like YouTube's instead of 80 dp, the mini-player
   is a floating card, and the status bar is black on a video page.
+- **Live floating mini-player, like the YouTube app's.** A minimized video keeps playing in a
+  small rounded card at the bottom right, over whatever tab is open: tap it to expand, pause or
+  close it with its buttons, or pull the video down and it shrinks into the card under your
+  finger. Songs, downloads and Shorts keep the mini-player bar.
 - **Pull the video down natively.** Dragging the video down to minimize is handled by the app
   itself, like in the YouTube app, instead of by the web page reporting the finger to the app:
   the page follows the finger directly (it used to trail it, more so while YouTube was busy).

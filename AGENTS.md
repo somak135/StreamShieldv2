@@ -210,6 +210,16 @@ installs on a phone over USB.
   top of the page. On the emulator `input swipe` flicks often pause before the finger lifts,
   and Android then reports no speed (by design): test flicks on a phone, or check the logged
   speed.
+- **Live floating mini-player** (`ui/components/FloatingPlayer.kt`, `floatProgress` in
+  `MainActivity`). A minimized YouTube video (web playback, a /watch or /live page, not a song,
+  download, Short or a closed one: `canFloat`) is not hidden under the tabs: the player page stays
+  on top (z 2) and is scaled from its top left, moved to the card at the bottom right and clipped
+  to its top 16:9 (`FloatingClipShape`), so the live video plays in the card. Compose hit-tests the
+  clipped layer, so touches outside the card reach the tabs. The card's controls are a separate
+  overlay (z 2.5). Everything else keeps the mini-player bar. In PiP the layer must be reset to
+  identity explicitly (an early return keeps the last scale). When `canFloat` turns false (closed,
+  a download or YouTube Music took over) the card goes down and out and the page returns under
+  the tabs.
 - **Motion values** (`ui/components/Motion.kt`) are the YouTube app's durations and curves; use
   them for new transitions of the player and pages rather than ad-hoc numbers. After a drag,
   animate only the remaining part (`remainingMs`), decelerating.

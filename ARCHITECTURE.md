@@ -65,6 +65,9 @@ tree (`StreamShieldApp`) and owns window-level behaviour:
   it;
 - `StreamShieldApp`: the player page is always composed (so playback continues); the tabs are
   drawn over it, and an open video is drawn over the tabs (`zIndex`) with the slide animation;
+  a minimized YouTube video stays over the tabs, shrunk into the live floating card
+  (`FloatingPlayer`, scaled and clipped to the video), other playback minimizes to the
+  mini-player bar;
   the tab area is an `AnimatedContent` keyed by `TabScreen`; pull-to-refresh wrappers; the
   predictive-back handler for the player; the unsubscribe and backup-import dialogs;
 - Back at the root page: moves the task to the background if something is playing with
