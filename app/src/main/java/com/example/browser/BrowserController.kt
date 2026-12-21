@@ -572,6 +572,12 @@ class BrowserController(
             viewModel.onVideoTopics(json ?: return)
         }
 
+        /** Channel pictures from the page's lists ({channelId: url}), for the app's cards. */
+        @JavascriptInterface
+        fun onChannelAvatars(json: String?) {
+            viewModel.onChannelAvatars(json ?: return)
+        }
+
         @JavascriptInterface
         fun onResumeResult(result: String?) {
             val resume = lastResume ?: return

@@ -149,6 +149,7 @@ function bridgeInit(config) {
       onMusicQueue: function (j) { window.__bridgeLog.push(['musicQueue', JSON.parse(j)]); },
       onMusicUpcoming: function (j) { window.__bridgeLog.push(['musicUpcoming', JSON.parse(j)]); },
       onVideoTopics: function (j) { window.__bridgeLog.push(['topics', JSON.parse(j)]); },
+      onChannelAvatars: function (j) { window.__bridgeLog.push(['avatars', JSON.parse(j)]); },
       onShareLink: function (u) { window.__bridgeLog.push(['share', u]); },
       likeState: function (id) { return (window.__likeStates && window.__likeStates[id]) || ''; },
       resumeAt: function (id) { return (window.__resumeAt && window.__resumeAt[id]) || 0; }
@@ -330,6 +331,39 @@ console.log('JSON pruning');
         return JSON.parse(text).entries.map((e) => e.command.reelWatchEndpoint.videoId);
     });
     check('Shorts sequence ad entries removed', shorts.join(',') === 'short1,short2', shorts);
+
+    const avatars = await page.evaluate(() => {
+        const thumb = (id, url) => ({ channelThumbnailWithLinkRenderer: {
+            thumbnail: { thumbnails: [{ url: url, width: 68, height: 68 }] },
+            navigationEndpoint: { browseEndpoint: { browseId: id, canonicalBaseUrl: '/@x' } } } });
+        const text = JSON.stringify({
+            responseContext: {},
+            contents: { singleColumnWatchNextResults: { results: { results: { contents: [
+                { slimVideoMetadataSectionRenderer: { contents: [{ compactChannelBarViewModel: { channelBarHeader: { channelBarHeaderViewModel: {
+                    avatar: { avatarViewModel: { image: { sources: [{ url: 'https://yt3.ggpht.com/owner=s88-c' }] } } },
+                    subscribeButton: { onTap: { browseEndpoint: { browseId: 'UCowner0000000000000000A' } } } } } } }] } },
+                { itemSectionRenderer: { contents: [
+                    { videoWithContextRenderer: { videoId: 'rel00000001', channelThumbnail: thumb('UCrelated00000000000000A', 'https://yt3.ggpht.com/rel=s68-c') } },
+                    { videoWithContextRenderer: { videoId: 'rel00000002', channelThumbnail: thumb('not-a-channel', 'https://yt3.ggpht.com/bad=s68') } },
+                    { videoWithContextRenderer: { videoId: 'rel00000003', channelThumbnail: thumb('UCrelated00000000000000A', 'https://yt3.ggpht.com/rel=s68-c') } }
+                ] } }
+            ] } } } }
+        });
+        JSON.parse(text);
+        window.__streamShield.internals.flushAvatars();
+        const first = window.__bridgeLog.filter((e) => e[0] === 'avatars').map((e) => e[1]);
+        // The same pictures again are not reported twice.
+        JSON.parse(text);
+        window.__streamShield.internals.flushAvatars();
+        const again = window.__bridgeLog.filter((e) => e[0] === 'avatars').length;
+        return { first, again };
+    });
+    check('channel pictures from related videos and the channel bar reported',
+        avatars.first.length === 1 &&
+        avatars.first[0].UCrelated00000000000000A === 'https://yt3.ggpht.com/rel=s68-c' &&
+        avatars.first[0].UCowner0000000000000000A === 'https://yt3.ggpht.com/owner=s88-c' &&
+        Object.keys(avatars.first[0]).length === 2, avatars);
+    check('channel pictures already reported are not sent again', avatars.again === 1, avatars);
 
     const unrelated = await page.evaluate(() => {
         const o = JSON.parse('{"adPlacements":[1],"other":true,"padding":"' + 'x'.repeat(80) + '"}');

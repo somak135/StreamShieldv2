@@ -141,6 +141,74 @@
         return false;
     }
 
+    // Channel pictures. YouTube's lists give each video's channel with its picture (related
+    // videos, search results: channelThumbnailWithLinkRenderer; the watched video's channel:
+    // compactChannelBarViewModel). The app shows them on its own cards; they are picked up
+    // during the ad walk below (no walk of their own) and reported in batches.
+    var AVATAR_KEYS = { channelThumbnailWithLinkRenderer: 1, compactChannelBarViewModel: 1 };
+    var AVATAR_REPORT_DELAY_MS = 2000;
+    var AVATAR_SEEN_MAX = 3000;
+    var CHANNEL_ID_RE = /^UC[A-Za-z0-9_-]{22}$/;
+    var avatarBatch = null;
+    var avatarSeen = {};
+    var avatarSeenCount = 0;
+
+    function noteAvatar(channelId, url) {
+        if (typeof channelId !== 'string' || !CHANNEL_ID_RE.test(channelId) ||
+            typeof url !== 'string' || url.indexOf('http') !== 0) return;
+        if (avatarSeen[channelId] === url || (avatarBatch && avatarBatch[channelId])) return;
+        if (!avatarBatch) {
+            avatarBatch = {};
+            setTimeout(flushAvatars, AVATAR_REPORT_DELAY_MS);
+        }
+        avatarBatch[channelId] = url;
+    }
+
+    function flushAvatars() {
+        var batch = avatarBatch;
+        avatarBatch = null;
+        if (!batch) return;
+        if (avatarSeenCount > AVATAR_SEEN_MAX) {
+            avatarSeen = {};
+            avatarSeenCount = 0;
+        }
+        for (var id in batch) {
+            if (!(id in avatarSeen)) avatarSeenCount++;
+            avatarSeen[id] = batch[id];
+        }
+        report('onChannelAvatars', JSON.stringify(batch));
+    }
+
+    // The watched video's channel bar: its picture and the first channel id in it.
+    function findOwner(node, depth, found) {
+        if (!node || typeof node !== 'object' || depth > 14 || (found.id && found.url)) return;
+        if (Array.isArray(node)) {
+            for (var i = 0; i < node.length; i++) findOwner(node[i], depth + 1, found);
+            return;
+        }
+        if (!found.url && node.avatarViewModel && node.avatarViewModel.image) {
+            var sources = node.avatarViewModel.image.sources;
+            if (sources && sources[0] && sources[0].url) found.url = String(sources[0].url);
+        }
+        if (!found.id && typeof node.browseId === 'string' && CHANNEL_ID_RE.test(node.browseId)) found.id = node.browseId;
+        for (var key in node) {
+            var value = node[key];
+            if (value && typeof value === 'object') findOwner(value, depth + 1, found);
+        }
+    }
+
+    function noteAvatarRenderer(key, value) {
+        if (key === 'channelThumbnailWithLinkRenderer') {
+            var thumbs = value.thumbnail && value.thumbnail.thumbnails;
+            var browse = value.navigationEndpoint && value.navigationEndpoint.browseEndpoint;
+            if (thumbs && thumbs[0] && browse) noteAvatar(browse.browseId, thumbs[0].url);
+        } else {
+            var found = { id: '', url: '' };
+            findOwner(value, 0, found);
+            noteAvatar(found.id, found.url);
+        }
+    }
+
     // Returns the number of ad entries removed.
     function stripAdRenderers(node, depth) {
         if (!node || typeof node !== 'object' || depth > MAX_WALK_DEPTH) return 0;
@@ -160,6 +228,9 @@
             if (!Object.prototype.hasOwnProperty.call(node, key)) continue;
             var value = node[key];
             if (value && typeof value === 'object') {
+                if (AVATAR_KEYS[key]) {
+                    try { noteAvatarRenderer(key, value); } catch (e) {}
+                }
                 if (AD_RENDERER_KEYS[key]) {
                     delete node[key];
                     removed++;
@@ -504,6 +575,7 @@
         MUSIC_PAGE_FALLBACK_MS = musicFallback;
     };
     internals.diag = function () { return diag; };
+    internals.flushAvatars = flushAvatars;
 
     (function installJsonHooks() {
         var nativeParse = JSON.parse;

@@ -1922,6 +1922,17 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         age.takeIf { it.isNotBlank() }
     ).joinToString(" · ")
 
+    /** Channel pictures the pages saw in YouTube's lists, {channelId: url} (bridge thread). */
+    fun onChannelAvatars(json: String) {
+        val pictures = try {
+            val o = JSONObject(json)
+            o.keys().asSequence().map { it to o.optString(it) }.toList()
+        } catch (_: Exception) {
+            return
+        }
+        ChannelAvatars.record(pictures)
+    }
+
     /** A video's category and keywords from the page, once it plays (WebView's bridge thread). */
     fun onVideoTopics(json: String) {
         if (preferences.value.historyPaused) return

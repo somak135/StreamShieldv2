@@ -13,9 +13,10 @@ keeps its application id `com.aistudio.streamshield.vytkzp`):
 - **Home's top bar slides away while you scroll down** and comes back as soon as you scroll up,
   title and chips together, as in the YouTube app (more room for the videos).
 - **Channel pictures on the cards.** Home's cards and the Subscriptions row show a channel's real
-  picture, as in the YouTube app, once the app has seen it in one of YouTube's lists (For you's
-  related videos, search results, the topic chips); until then, the coloured letter. The
-  pictures come with lists the app downloads anyway (saved in `channel_avatars.json`).
+  picture, as in the YouTube app, once the app has seen it in one of YouTube's lists (a video
+  you watch and its related videos, search results and channel pages, For you's lists, the
+  topic chips); until then, the coloured letter. The pictures come with what the app and
+  YouTube's pages download anyway (saved in `channel_avatars.json`).
 - **No "Try YouTube Kids" advert** under made-for-kids videos; their "Comments are turned off"
   note stays.
 - **Looks and moves more like the YouTube app.** The video page shows the video at the very top

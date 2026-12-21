@@ -259,6 +259,12 @@ class BrowsePageController(
         @JavascriptInterface
         fun onVideoTopics(json: String?) = Unit
 
+        /** Channel pictures from search results and channel pages, as on the player page. */
+        @JavascriptInterface
+        fun onChannelAvatars(json: String?) {
+            viewModel.onChannelAvatars(json ?: return)
+        }
+
         @JavascriptInterface
         fun onResumeResult(result: String?) = Unit
 
