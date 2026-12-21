@@ -194,6 +194,12 @@ installs on a phone over USB.
   `markWatchPage`, also on pushState/popstate). Marking from YouTube's own `html.sticky-player`
   was too late in the load: the video jumped up 48 px. `VideoPlaceholder` in `BrowserScreen`
   has no header gap to match; keep the two in step.
+- **Opening placeholder until the first frame.** The thumbnail placeholder stays until
+  `shield.js` reports the video's first frame drawn (`frame` in the state, from
+  `requestVideoFrameCallback`) plus 350 ms (the frame reaches the screen a little later);
+  "playing" alone came early and the page showed black. It also covers reopening the video that
+  was loaded (the page reloads); the old page's reports for the same video are ignored until the
+  new page has started (`lastOpen.pageStartedAt`). The fallback timers stay.
 - **Motion values** (`ui/components/Motion.kt`) are the YouTube app's durations and curves; use
   them for new transitions of the player and pages rather than ad-hoc numbers. After a drag,
   animate only the remaining part (`remainingMs`), decelerating.

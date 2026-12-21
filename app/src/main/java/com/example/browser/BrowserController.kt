@@ -763,6 +763,7 @@ class BrowserController(
                     category = o.optString("category"),
                     positionSec = o.optInt("pos"),
                     ended = o.optBoolean("ended"),
+                    frameShown = o.optBoolean("frame"),
                     timersBoosted = o.optInt("boosted"),
                     tapFixes = o.optInt("tapFix"),
                     tapFixTop = o.optString("tapTop"),

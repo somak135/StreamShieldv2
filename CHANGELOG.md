@@ -15,6 +15,10 @@ keeps its application id `com.aistudio.streamshield.vytkzp`):
   as its pages inside the app, so there is no colour seam), Android's standard font replaces the
   three bundled fonts, the bottom bar is 56 dp like YouTube's instead of 80 dp, the mini-player
   is a floating card, and the status bar is black on a video page.
+- **No black flash when a video opens.** The thumbnail placeholder now stays until the video's
+  first frame is on screen (it used to go when playback was reported, a moment before the first
+  frame), and it also covers reopening the same video after closing the mini-player, which
+  showed about 1.5 s of black. Home's title reads "YouTube".
 - **Faster: an optimized build for the phone** (ROADMAP tier 1). The new `fast` build type is the
   debug build without debugging and with R8 code optimization, signed with the same key, so it
   installs over debug and GitHub builds and keeps the data. Emulator: cold start 0.73–1.0 s

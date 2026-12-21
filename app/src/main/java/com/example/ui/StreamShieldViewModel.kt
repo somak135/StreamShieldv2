@@ -239,6 +239,10 @@ private const val PENDING_MAX_MS = 5_000L
 private const val PENDING_AFTER_LOAD_MS = 2_500L
 /** After the new video's page reports itself: time for YouTube to draw it, then it shows. */
 private const val PENDING_AFTER_PAGE_MS = 1_200L
+/** Playing but its first frame not reported (shield.js `frame`): at most this, then the page shows. */
+private const val PENDING_AFTER_PLAYING_MS = 700L
+/** After the page reported the first frame: until it is on screen (0.1-0.2 s on the emulator). */
+private const val PENDING_AFTER_FRAME_MS = 350L
 
 /** A refresh spinner on a web page stops after this at most. */
 private const val WEB_REFRESH_MAX_MS = 12_000L
@@ -888,12 +892,22 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         _videoState.value = state
 
         _pendingVideo.value?.let { pending ->
-            if (state.videoId == pending.videoId) {
-                // Playing: show the page now. Otherwise the new video's page is there (its script
-                // reported it): give YouTube a moment to draw it. (Waiting for "playing" alone
-                // left the placeholder up for its full time on a phone.)
-                if (state.isPlaying || state.positionSec > 0 || state.ended) clearPendingVideo()
-                else schedulePendingClear(PENDING_AFTER_PAGE_MS)
+            // Reopening the video that was loaded: the old page can still report it until the
+            // new page has started, so wait for that.
+            val newPage = lastOpen?.let { it.videoId != pending.videoId || it.pageStartedAt != 0L } ?: true
+            if (state.videoId == pending.videoId && newPage) {
+                when {
+                    // The video's first frame is drawn: show the page a moment later (the frame
+                    // reaches the screen a little after the page reports it; "playing" comes
+                    // earlier still, and clearing then showed black in between).
+                    state.frameShown || state.ended -> schedulePendingClear(PENDING_AFTER_FRAME_MS)
+                    // Playing (or resuming at a position) but no frame reported yet: shortly.
+                    state.isPlaying || state.positionSec > 0 -> schedulePendingClear(PENDING_AFTER_PLAYING_MS)
+                    // The new video's page is there (its script reported it): give YouTube a
+                    // moment to draw it. (Waiting for "playing" alone left the placeholder up
+                    // for its full time on a phone.)
+                    else -> schedulePendingClear(PENDING_AFTER_PAGE_MS)
+                }
             }
         }
         if (state.tapFixes < pageTapFixes) pageTapFixes = 0   // a new page counts from zero
@@ -1390,7 +1404,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         if (id != null && isYouTubeVideoPage(url)) {
             lastOpen = OpenRequest(id, android.os.SystemClock.elapsedRealtime())
         }
-        if (id != null && isYouTubeVideoPage(url) && id != _videoState.value.videoId) {
+        // The page reloads even for the video already loaded (e.g. after closing the
+        // mini-player), so the placeholder covers that too.
+        if (id != null && isYouTubeVideoPage(url)) {
             val known = knownVideo(id)
             pendingVideoJob?.cancel()
             pendingClearAt = Long.MAX_VALUE

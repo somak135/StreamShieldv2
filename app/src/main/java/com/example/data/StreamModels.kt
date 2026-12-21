@@ -38,6 +38,8 @@ data class WebVideoState(
     /** Playback position: exact while paused, in 10 s steps while playing. */
     val positionSec: Int = 0,
     val ended: Boolean = false,
+    /** The first frame of this video has been drawn (the opening placeholder can go). */
+    val frameShown: Boolean = false,
     /** YouTube's 17 s player timers that were shortened while this video started. */
     val timersBoosted: Int = 0,
     /** Taps on the page's play/pause button that the page missed and the app applied. */

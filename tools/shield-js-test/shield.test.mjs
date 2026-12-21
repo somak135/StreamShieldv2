@@ -1288,6 +1288,23 @@ console.log('Feed previews on m.youtube.com');
 }
 
 // ---------------------------------------------------------------------------------------------
+console.log('First frame (the app keeps its opening placeholder until then)');
+{
+    const { context, page } = await openWatchPage();
+    const lastState = () => page.evaluate(() => {
+        window.__streamShield.reportState();
+        return window.__bridgeLog.filter((e) => e[0] === 'state').pop()[1];
+    });
+    const before = await lastState();
+    check('no first frame reported before playback', before.frame === false, before.frame);
+    await page.evaluate(() => document.querySelector('video').play());
+    await sleep(700);
+    const after = await lastState();
+    check('first frame reported once the video draws', after.frame === true && after.videoId === 'abc123def45', after);
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
 console.log("YouTube's muted autoplay");
 {
     // The page starts the video muted, as m.youtube.com does when it was opened without a tap.

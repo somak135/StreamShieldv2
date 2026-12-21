@@ -1728,6 +1728,7 @@
             ended: !!(video && video.ended),
             duration: video && isFinite(video.duration) ? Math.round(video.duration) : 0,
             playing: playing,
+            frame: !!videoId && frameShownFor === videoId,
             width: video ? video.videoWidth : 0,
             height: video ? video.videoHeight : 0,
             // Start-up diagnostics: ms from navigation to first frame, ms spent in ad state,
@@ -1765,6 +1766,28 @@
         report('onState', json);
     }
 
+    // The first frame of the current video has been drawn (requestVideoFrameCallback). The app
+    // keeps its opening placeholder (the thumbnail) up until then: "playing" comes a moment
+    // before the first frame, and the page showed black in between. Reported as `frame`.
+    var frameShownFor = '';
+
+    function watchFirstFrame(video) {
+        var id = currentVideoId() || (details && details.videoId) || '';
+        if (!id || frameShownFor === id || adActive) return;
+        if (typeof video.requestVideoFrameCallback !== 'function') {
+            frameShownFor = id;    // cannot tell: say so at once, the app then shows the page
+            return;
+        }
+        if (video.__ssFrameFor === id) return;
+        video.__ssFrameFor = id;
+        video.requestVideoFrameCallback(function () {
+            video.__ssFrameFor = '';
+            var now = currentVideoId() || (details && details.videoId) || '';
+            if (now === id) frameShownFor = id;
+            reportState(true);
+        });
+    }
+
     function hookVideo(video) {
         if (!video || video === hookedVideo) return;
         hookedVideo = video;
@@ -1793,6 +1816,7 @@
             }
             applySpeed();
             ensureSound(video);
+            watchFirstFrame(video);
             reportState();
         });
         video.addEventListener('volumechange', function () { onVolumeChange(video); });
