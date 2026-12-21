@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,10 +29,17 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Mood
+import androidx.compose.material.icons.outlined.NewReleases
+import androidx.compose.material.icons.outlined.Podcasts
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,6 +47,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,13 +55,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -65,11 +78,14 @@ import com.example.recommend.MusicShelves
 import com.example.recommend.MusicSong
 import com.example.recommend.MusicSource
 import com.example.recommend.SongStat
+import com.example.recommend.YtmButton
 import com.example.recommend.YtmHomeState
 import com.example.recommend.YtmItem
 import com.example.recommend.YtmKind
+import com.example.recommend.YtmLink
 import com.example.recommend.YtmShelf
 import com.example.ui.DownloadTarget
+import com.example.ui.MusicBrowsePage
 import com.example.ui.components.AppTopBar
 import com.example.ui.components.ChipRow
 import com.example.ui.components.EmptyState
@@ -87,7 +103,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
  * MusicForYouRule), Mixed for you (radios), Forgotten favorites, New releases from your artists.
  * Then YouTube Music's own home shelves (signed out; YouTubeMusicHome), more as it is scrolled.
  * A mood chip shows YouTube Music's home for that mood. Songs play in YouTube Music, whose page
- * then fills the tab (Back, or the tab, returns here).
+ * then fills the tab (Back, or the tab, returns here). The compass opens Explore, YouTube Music's
+ * own Explore page and the pages under it, drawn over this home ([browse]).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -103,7 +120,13 @@ fun MusicScreen(
     /** Suggestions for what is typed in the search, and each change of it. */
     searchSuggestions: List<String> = emptyList(),
     onSearchQuery: (String) -> Unit = {},
-    onOpenYouTubeMusic: () -> Unit,
+    onOpenExplore: () -> Unit,
+    /** Explore and the pages opened from it, the one shown last (empty: this home). */
+    browse: List<MusicBrowsePage> = emptyList(),
+    onBrowseBack: () -> Unit = {},
+    onOpenButton: (YtmButton) -> Unit = {},
+    onOpenMore: (YtmLink, String) -> Unit = { _, _ -> },
+    onRetryBrowse: (key: String) -> Unit = {},
     onPlaySong: (videoId: String) -> Unit,
     onPlayRadio: (videoId: String) -> Unit,
     onOpenArtist: (channelId: String, name: String) -> Unit,
@@ -150,8 +173,8 @@ fun MusicScreen(
                     IconButton(onClick = { searching = true }, modifier = Modifier.testTag("music_search")) {
                         Icon(Icons.Default.Search, contentDescription = "Search")
                     }
-                    IconButton(onClick = onOpenYouTubeMusic, modifier = Modifier.testTag("music_open_ytm")) {
-                        Icon(Icons.Default.Explore, contentDescription = "YouTube Music")
+                    IconButton(onClick = onOpenExplore, modifier = Modifier.testTag("music_explore")) {
+                        Icon(Icons.Default.Explore, contentDescription = "Explore")
                     }
                 }
             }
@@ -264,7 +287,7 @@ fun MusicScreen(
                 }
             }
 
-            ytmShelves(ytm.shelves, onOpenYtmItem)
+            ytmShelves(ytm.shelves, onOpenYtmItem, onOpenButton, onOpenMore)
             if (ytm.loading || ytm.loadingMore) item(key = "ytm_loading") { Loading() }
             if (ytm.error.isNotBlank()) {
                 item(key = "ytm_error") {
@@ -276,6 +299,18 @@ fun MusicScreen(
                     )
                 }
             }
+        }
+
+        if (browse.isNotEmpty()) {
+            MusicBrowseView(
+                stack = browse,
+                onBack = onBrowseBack,
+                onSearch = { searching = true },
+                onOpenItem = onOpenYtmItem,
+                onOpenButton = onOpenButton,
+                onOpenMore = onOpenMore,
+                onRetry = onRetryBrowse
+            )
         }
 
         if (searching) {
@@ -305,7 +340,7 @@ private fun songImage(videoId: String) = "https://i.ytimg.com/vi/$videoId/hqdefa
 private fun artistName(name: String): String = name.trim().removeSuffix(" - Topic")
 
 @Composable
-private fun ShelfHeader(title: String, strapline: String = "", trailing: String = "") {
+private fun ShelfHeader(title: String, strapline: String = "", trailing: String = "", onMore: (() -> Unit)? = null) {
     Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 10.dp)) {
         if (strapline.isNotBlank()) {
             Text(strapline.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -313,6 +348,12 @@ private fun ShelfHeader(title: String, strapline: String = "", trailing: String 
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             if (trailing.isNotBlank()) Text(trailing, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (onMore != null) {
+                // YouTube Music's "More": an arrow after the title.
+                IconButton(onClick = onMore, modifier = Modifier.size(32.dp).testTag("shelf_more")) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "More")
+                }
+            }
         }
     }
 }
@@ -413,6 +454,10 @@ private class SongRowData(
     val title: String,
     val subtitle: String,
     val menu: List<MenuAction>,
+    /** Place in a chart, shown before the picture ("" = none). */
+    val rank: String = "",
+    /** Round picture (an artist). */
+    val round: Boolean = false,
     val onClick: () -> Unit
 )
 
@@ -453,7 +498,17 @@ private fun SongRow(r: SongRowData) {
             .padding(start = 8.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Cover(r.image, 50.dp, RoundedCornerShape(4.dp), r.zoom)
+        if (r.rank.isNotBlank()) {
+            // As in YouTube Music's charts: a large, light number.
+            Text(
+                r.rank,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Normal,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.width(40.dp).padding(end = 8.dp)
+            )
+        }
+        Cover(r.image, 50.dp, if (r.round) CircleShape else RoundedCornerShape(4.dp), r.zoom)
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(r.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -516,28 +571,265 @@ private fun TileRow(tiles: List<TileData>) {
 
 // ---- YouTube Music's own shelves --------------------------------------------------------------
 
-private fun LazyListScope.ytmShelves(shelves: List<YtmShelf>, onOpen: (YtmItem) -> Unit) {
+private fun LazyListScope.ytmShelves(
+    shelves: List<YtmShelf>,
+    onOpen: (YtmItem) -> Unit,
+    onButton: (YtmButton) -> Unit = {},
+    onMore: (YtmLink, String) -> Unit = { _, _ -> }
+) {
     shelves.forEachIndexed { index, shelf ->
-        item(key = "ytm_${index}_${shelf.title}") {
-            Column {
-                ShelfHeader(shelf.title, shelf.strapline)
-                if (shelf.rows) {
-                    SongColumns(shelf.items.map { item ->
-                        SongRowData(item.videoId.ifBlank { item.browseId }, item.thumbnailUrl, 1f, item.title, item.subtitle, emptyList()) { onOpen(item) }
-                    })
-                } else {
-                    TileRow(shelf.items.map { item ->
-                        TileData(
-                            id = item.videoId.ifBlank { item.browseId.ifBlank { item.playlistId } },
-                            image = item.thumbnailUrl,
-                            zoom = 1f,
-                            title = item.title,
-                            subtitle = item.subtitle,
-                            round = item.kind == YtmKind.ARTIST,
-                            wide = item.wide
-                        ) { onOpen(item) }
-                    })
+        val key = "ytm_${index}_${shelf.title}"
+        val more = shelf.more?.let { link -> { onMore(link, shelf.title) } }
+        when {
+            shelf.buttons.isNotEmpty() -> item(key = key) {
+                Column {
+                    if (shelf.title.isNotBlank()) ShelfHeader(shelf.title, shelf.strapline, onMore = more)
+                    when {
+                        shelf.buttons.any { it.icon.isNotBlank() } -> ExploreButtons(shelf.buttons, onButton)
+                        shelf.grid -> MoodGrid(shelf.buttons, onButton)
+                        else -> MoodColumns(shelf.buttons, onButton)
+                    }
                 }
+            }
+            // A page of its own (a "More" page, Charts' list): the items one under the other.
+            shelf.grid && shelf.rows -> {
+                if (shelf.title.isNotBlank()) item(key = key) { ShelfHeader(shelf.title, shelf.strapline, onMore = more) }
+                items(shelf.items.size, key = { "${key}_$it" }) { i -> SongRow(rowOf(shelf.items[i], onOpen)) }
+            }
+            shelf.grid -> {
+                if (shelf.title.isNotBlank()) item(key = key) { ShelfHeader(shelf.title, shelf.strapline, onMore = more) }
+                val rows = shelf.items.chunked(2)
+                items(rows.size, key = { "${key}_r$it" }) { r -> TileGridRow(rows[r], onOpen) }
+            }
+            else -> item(key = key) {
+                Column {
+                    ShelfHeader(shelf.title, shelf.strapline, onMore = more)
+                    if (shelf.rows) {
+                        SongColumns(shelf.items.map { item -> rowOf(item, onOpen) })
+                    } else {
+                        TileRow(shelf.items.map { item ->
+                            TileData(
+                                id = item.videoId.ifBlank { item.browseId.ifBlank { item.playlistId } },
+                                image = item.thumbnailUrl,
+                                zoom = 1f,
+                                title = item.title,
+                                subtitle = item.subtitle,
+                                round = item.kind == YtmKind.ARTIST,
+                                wide = item.wide
+                            ) { onOpen(item) }
+                        })
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun rowOf(item: YtmItem, onOpen: (YtmItem) -> Unit) = SongRowData(
+    id = item.videoId.ifBlank { item.browseId },
+    image = item.thumbnailUrl,
+    zoom = 1f,
+    title = item.title,
+    subtitle = item.subtitle,
+    menu = emptyList(),
+    rank = item.rank,
+    round = item.kind == YtmKind.ARTIST
+) { onOpen(item) }
+
+/** Two tiles side by side (a grid page: new albums, music videos...). */
+@Composable
+private fun TileGridRow(items: List<YtmItem>, onOpen: (YtmItem) -> Unit) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val width = (maxWidth - 32.dp - 12.dp) / 2
+        Row(
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            items.forEach { item ->
+                Column(modifier = Modifier.width(width).clickable { onOpen(item) }) {
+                    Cover(item.thumbnailUrl, width, if (item.kind == YtmKind.ARTIST) CircleShape else RoundedCornerShape(6.dp), 1f, item.wide)
+                    Text(
+                        item.title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                    if (item.subtitle.isNotBlank()) {
+                        Text(
+                            item.subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- Explore: YouTube Music's own pages, over the music home ---------------------------------
+
+/** The page shown last of [stack], with Back and search; the home underneath keeps its place. */
+@Composable
+private fun MusicBrowseView(
+    stack: List<MusicBrowsePage>,
+    onBack: () -> Unit,
+    onSearch: () -> Unit,
+    onOpenItem: (YtmItem) -> Unit,
+    onOpenButton: (YtmButton) -> Unit,
+    onOpenMore: (YtmLink, String) -> Unit,
+    onRetry: (String) -> Unit
+) {
+    val page = stack.last()
+    // Each page keeps how far it was scrolled while a page opened from it is shown.
+    val pages = rememberSaveableStateHolder()
+    BackHandler(onBack = onBack)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            // Touches stay on this page: the music home underneath must not get them.
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+            .testTag("music_browse")
+    ) {
+        pages.SaveableStateProvider(page.key) {
+            LazyColumn(state = rememberLazyListState(), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+                item(key = "browse_top") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = onBack, modifier = Modifier.testTag("music_browse_back")) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                        Text(
+                            page.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(start = 4.dp)
+                        )
+                        IconButton(onClick = onSearch) { Icon(Icons.Default.Search, contentDescription = "Search") }
+                    }
+                }
+                val content = page.page
+                if (content != null) ytmShelves(content.shelves, onOpenItem, onOpenButton, onOpenMore)
+                if (content == null && page.loading) item(key = "browse_loading") { Loading() }
+                if (content == null && page.error.isNotBlank()) {
+                    item(key = "browse_error") {
+                        Column(modifier = Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(page.error, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            TextButton(onClick = { onRetry(page.key) }) { Text("Try again") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Explore's big buttons (New releases, Charts, Moods & genres, Podcasts), two to a row, as in the
+ * YouTube Music app: a tall rounded tile, the icon at the top left, the name at the bottom.
+ */
+@Composable
+private fun ExploreButtons(buttons: List<YtmButton>, onClick: (YtmButton) -> Unit) {
+    Column(
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        buttons.chunked(2).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                row.forEach { b ->
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(86.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .clickable { onClick(b) }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Icon(exploreIcon(b.icon), contentDescription = null, modifier = Modifier.size(22.dp))
+                        Text(b.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (row.size == 1) Spacer(modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/** YouTube Music's icon names for Explore's buttons, as Material icons. */
+private fun exploreIcon(name: String): ImageVector = when (name) {
+    "MUSIC_NEW_RELEASE" -> Icons.Outlined.NewReleases
+    "TRENDING_UP" -> Icons.AutoMirrored.Filled.TrendingUp
+    "STICKER_EMOTICON" -> Icons.Outlined.Mood
+    "BROADCAST" -> Icons.Outlined.Podcasts
+    else -> Icons.Outlined.LibraryMusic
+}
+
+/** A mood or genre: its name on a tile with YouTube Music's coloured stripe at the left. */
+@Composable
+private fun MoodButton(button: YtmButton, onClick: (YtmButton) -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable { onClick(button) },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .width(6.dp)
+                .fillMaxHeight()
+                .background(if (button.stripeColor != 0L) Color(button.stripeColor.toInt()) else MaterialTheme.colorScheme.outline)
+        )
+        Text(
+            button.title,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 12.dp)
+        )
+    }
+}
+
+/** Moods & genres on Explore: columns of four to swipe through. */
+@Composable
+private fun MoodColumns(buttons: List<YtmButton>, onClick: (YtmButton) -> Unit) {
+    val columns = buttons.chunked(4)
+    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(columns.size) { c ->
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                columns[c].forEach { b -> MoodButton(b, onClick, Modifier.width(168.dp)) }
+            }
+        }
+    }
+}
+
+/** The Moods & genres page: two to a row. */
+@Composable
+private fun MoodGrid(buttons: List<YtmButton>, onClick: (YtmButton) -> Unit) {
+    Column(
+        modifier = Modifier.padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        buttons.chunked(2).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { b -> MoodButton(b, onClick, Modifier.weight(1f)) }
+                if (row.size == 1) Spacer(modifier = Modifier.weight(1f))
             }
         }
     }

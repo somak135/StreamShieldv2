@@ -7,6 +7,13 @@ Releases are published from version tags: <https://github.com/streamshield-app/S
 In [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) after `c6f91f2` (the fork
 keeps its application id `com.aistudio.streamshield.vytkzp`):
 
+- **The Music tab's compass opens Explore, as in the YouTube Music app.** It used to open the
+  whole YouTube Music website (its own buttons and prompts; it also replaced a video that was
+  loaded). Explore has New releases, Charts, Moods & genres and Podcasts, then YouTube Music's
+  Explore shelves (new albums and singles, moods and genres, popular episodes, trending, new music
+  videos). Each opens its page in the app (charts numbered, artists round), a shelf's ">" opens
+  its full list, and albums, playlists and songs open in YouTube Music as on the music home. Back
+  steps back; the Music tab returns to the music home.
 - **After picture-in-picture, the video's controls no longer show "paused" while it plays.**
   YouTube's player paused itself about four times a second in the PiP window (it keeps
   background play for Premium); the app refused each pause, so the video played on, but YouTube

@@ -48,7 +48,10 @@ import com.example.recommend.MusicForYouRepository
 import com.example.recommend.MusicSong
 import com.example.recommend.YouTubeMusicHome
 import com.example.recommend.YtmHomeState
+import com.example.recommend.YtmButton
 import com.example.recommend.YtmItem
+import com.example.recommend.YtmKind
+import com.example.recommend.YtmLink
 import com.example.recommend.YtmPage
 import com.example.recommend.ChipVideo
 import com.example.recommend.ExploreEntry
@@ -111,6 +114,10 @@ const val MUSIC_HOME_URL = "https://music.youtube.com"
 private const val YTM_HOME_TTL_MS = 60L * 60 * 1000
 /** Pages of YouTube Music's home shelves loaded as the music home is scrolled. */
 private const val YTM_MAX_PAGES = 6
+/** Explore's pages are loaded again after this (YouTube Music changes them a few times a day). */
+private const val MUSIC_BROWSE_TTL_MS = 30L * 60 * 1000
+/** At most this many Explore pages are kept in memory. */
+private const val MUSIC_BROWSE_CACHE = 12
 /** "Still watching?" after this many minutes without a touch in the app (agreed: 45). */
 private const val STILL_WATCHING_DEFAULT_MIN = 45
 /** Fast start: thumbnails of each list's first cards kept ready, and the player page warmed up. */
@@ -185,6 +192,21 @@ enum class PlaybackSource { WEB, OFFLINE }
 
 /** The browse page (search results, channels, playlists) shown inside a tab. */
 data class BrowsePageState(val url: String = "", val loading: Boolean = false)
+
+/**
+ * A YouTube Music page opened in the Music tab: Explore, or a page under it (New releases, a
+ * mood, a shelf's "More"). [page] is null while it loads (or if it failed: [error]).
+ */
+data class MusicBrowsePage(
+    val browseId: String,
+    val params: String,
+    val title: String,
+    val page: YtmPage? = null,
+    val loading: Boolean = false,
+    val error: String = ""
+) {
+    val key: String get() = "$browseId|$params"
+}
 
 /** A video or song the user wants to download (what the screen knows about it). */
 data class DownloadTarget(
@@ -558,6 +580,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     private var ytmPage: YtmPage? = null
     private var ytmPages = 0
     private var ytmJob: Job? = null
+    /** Explore and the pages opened from it, the one shown last (empty: the music home). */
+    private val _musicBrowse = MutableStateFlow<List<MusicBrowsePage>>(emptyList())
+    val musicBrowse: StateFlow<List<MusicBrowsePage>> = _musicBrowse.asStateFlow()
+    /** Pages loaded lately (key -> loaded at, page), so Back and reopening do not load again. */
+    private val musicBrowseCache = HashMap<String, Pair<Long, YtmPage>>()
 
     // ---- fast start: thumbnails ready, player page warmed up ----
     private val prefetchedImages: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -1647,9 +1674,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         // Already on the tab's own screen (no page or sub-screen over it to go back from).
         val reselect = sameTab && !_playerExpanded.value && _browseTab.value != tab &&
             (tab != AppTab.LIBRARY || _libraryRoute.value == LibraryRoute.Root) &&
-            (tab != AppTab.MUSIC || !_musicPageShown.value)
+            (tab != AppTab.MUSIC || (!_musicPageShown.value && _musicBrowse.value.isEmpty()))
         if (reselect) _tabReselects.tryEmit(tab)
         if (sameTab && tab == AppTab.LIBRARY) _libraryRoute.value = LibraryRoute.Root
+        // The Music tab tapped again on Explore (not over YouTube Music's page): the music home.
+        if (sameTab && tab == AppTab.MUSIC && !_musicPageShown.value && !_playerExpanded.value) _musicBrowse.value = emptyList()
         // Tapping the tab that shows the browse page again: back to the tab's own screen.
         if (sameTab && _browseTab.value == tab && !_playerExpanded.value) _browseTab.value = null
         _currentTab.value = tab
@@ -1688,6 +1717,70 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         _currentTab.value = AppTab.MUSIC
         _playerExpanded.value = false
         _musicPageShown.value = true
+    }
+
+    /** The Music tab's Explore (the compass), as in the YouTube Music app. */
+    fun openMusicExplore() {
+        _musicPageShown.value = false
+        if (_musicBrowse.value.lastOrNull()?.browseId == YouTubeMusicHome.EXPLORE) return
+        _musicBrowse.value = emptyList()
+        openMusicBrowse(YouTubeMusicHome.EXPLORE, "", "Explore")
+    }
+
+    /** A button on a YouTube Music page (New releases, a mood...): its page, on top. */
+    fun openMusicButton(button: YtmButton) = openMusicBrowse(button.browseId, button.params, button.title)
+
+    /** A shelf's "More": YouTube Music's own pages in the app; a playlist in YouTube Music. */
+    fun openMusicMore(link: YtmLink, title: String) {
+        if (link.browseId.startsWith("FEmusic_")) {
+            openMusicBrowse(link.browseId, link.params, title)
+        } else {
+            val kind = if (link.browseId.startsWith("VL")) YtmKind.PLAYLIST else YtmKind.OTHER
+            openYtmItem(YtmItem(kind, title, "", "", browseId = link.browseId))
+        }
+    }
+
+    private fun openMusicBrowse(browseId: String, params: String, title: String) {
+        val entry = MusicBrowsePage(browseId, params, title)
+        _musicBrowse.update { it + entry }
+        loadMusicBrowse(entry.key, force = false)
+    }
+
+    /** Loads (or reuses) the page [key] of the stack. */
+    fun loadMusicBrowse(key: String, force: Boolean) {
+        val entry = _musicBrowse.value.lastOrNull { it.key == key } ?: return
+        val cached = synchronized(musicBrowseCache) { musicBrowseCache[key] }?.takeIf { !force && System.currentTimeMillis() - it.first < MUSIC_BROWSE_TTL_MS }
+        if (cached != null) {
+            updateMusicBrowse(key) { it.copy(page = cached.second, loading = false, error = "") }
+            return
+        }
+        updateMusicBrowse(key) { it.copy(loading = true, error = "") }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val page = YouTubeMusicHome.page(entry.browseId, entry.params)
+                synchronized(musicBrowseCache) {
+                    if (musicBrowseCache.size >= MUSIC_BROWSE_CACHE) {
+                        musicBrowseCache.entries.minByOrNull { it.value.first }?.let { musicBrowseCache.remove(it.key) }
+                    }
+                    musicBrowseCache[key] = System.currentTimeMillis() to page
+                }
+                updateMusicBrowse(key) { it.copy(page = page, title = page.title.ifBlank { it.title }, loading = false) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("StreamShield", "YouTube Music page $key", e)
+                updateMusicBrowse(key) { it.copy(loading = false, error = "This page could not be loaded.") }
+            }
+        }
+    }
+
+    private fun updateMusicBrowse(key: String, change: (MusicBrowsePage) -> MusicBrowsePage) {
+        _musicBrowse.update { stack -> stack.map { if (it.key == key) change(it) else it } }
+    }
+
+    /** Back on a YouTube Music page: the page under it, or the music home. */
+    fun musicBrowseBack() {
+        _musicBrowse.update { it.dropLast(1) }
     }
 
     /** From YouTube Music's page back to the app's music home (the song keeps playing). */

@@ -22,11 +22,34 @@ data class YtmItem(
     /** Browse id of an album / playlist / artist / podcast page. */
     val browseId: String = "",
     /** 16:9 picture (videos) instead of a square one. */
-    val wide: Boolean = false
+    val wide: Boolean = false,
+    /** Place in a chart ("1", "2", ...), or "". */
+    val rank: String = ""
 )
 
-/** A shelf: "Quick picks", "Throwbacks", ... [rows]: songs listed in columns of 4 rows. */
-data class YtmShelf(val title: String, val strapline: String, val items: List<YtmItem>, val rows: Boolean)
+/**
+ * A button that opens another YouTube Music page: Explore's "New releases", "Charts", ... (with
+ * [icon], YouTube Music's icon name) or a mood or genre (with [stripeColor], ARGB, 0 = none).
+ */
+data class YtmButton(val title: String, val browseId: String, val params: String, val icon: String = "", val stripeColor: Long = 0L)
+
+/** A YouTube Music page to open: a browse id and its params ("More" on a shelf). */
+data class YtmLink(val browseId: String, val params: String = "")
+
+/**
+ * A shelf: "Quick picks", "Throwbacks", ... [rows]: songs listed in columns of 4 rows (in a
+ * [grid]: one under the other). [buttons]: buttons instead of items. [grid]: shown as a grid down
+ * the page rather than a row to swipe. [more]: the page its "More" opens, if any.
+ */
+data class YtmShelf(
+    val title: String,
+    val strapline: String,
+    val items: List<YtmItem>,
+    val rows: Boolean,
+    val buttons: List<YtmButton> = emptyList(),
+    val grid: Boolean = false,
+    val more: YtmLink? = null
+)
 
 /** A mood / genre chip at the top of the home page ("Relax", "Workout", ...). */
 data class YtmChip(val title: String, val params: String, val selected: Boolean)
@@ -36,7 +59,9 @@ data class YtmPage(
     val shelves: List<YtmShelf>,
     /** Token for the next shelves, or "". */
     val continuation: String,
-    val visitorData: String
+    val visitorData: String,
+    /** The page's own title ("Charts", "Chill"), "" for the home. */
+    val title: String = ""
 )
 
 /**
@@ -56,9 +81,19 @@ object YouTubeMusicHome {
     private const val HOME = "FEmusic_home"
 
     /** The first page; [chipParams]: a chip's filter ("" = the whole home). */
-    fun fetch(chipParams: String = ""): YtmPage {
-        val body = JSONObject().put("context", context("")).put("browseId", HOME)
-        if (chipParams.isNotBlank()) body.put("params", chipParams)
+    fun fetch(chipParams: String = ""): YtmPage = page(HOME, chipParams)
+
+    /** Explore, the page its buttons open (New releases, Charts, a mood...) and "More" pages. */
+    const val EXPLORE = "FEmusic_explore"
+
+    /**
+     * Blocking: one of YouTube Music's own pages by browse id (Explore and the pages under it:
+     * shapes seen on the live site, December 2026, are the home's shelves plus `gridRenderer`s
+     * and `musicNavigationButtonRenderer` buttons).
+     */
+    fun page(browseId: String, params: String = ""): YtmPage {
+        val body = JSONObject().put("context", context("")).put("browseId", browseId)
+        if (params.isNotBlank()) body.put("params", params)
         return parse(post(BROWSE_URL, body, ""))
     }
 
@@ -139,7 +174,8 @@ object YouTubeMusicHome {
                 ?.optJSONArray("tabs")?.optJSONObject(0)?.optJSONObject("tabRenderer")
                 ?.optJSONObject("content")?.optJSONObject("sectionListRenderer")
         val visitor = root.optJSONObject("responseContext")?.optString("visitorData").orEmpty()
-        if (section == null) return YtmPage(emptyList(), emptyList(), "", visitor)
+        val title = text(root.optJSONObject("header")?.optJSONObject("musicHeaderRenderer")?.optJSONObject("title"))
+        if (section == null) return YtmPage(emptyList(), emptyList(), "", visitor, title)
         val chips = section.optJSONObject("header")?.optJSONObject("chipCloudRenderer")?.optJSONArray("chips")
             .objects().mapNotNull { chip ->
                 val c = chip.optJSONObject("chipCloudChipRenderer") ?: return@mapNotNull null
@@ -151,10 +187,26 @@ object YouTubeMusicHome {
         val continuation = section.optJSONArray("continuations")?.optJSONObject(0)?.let { c ->
             c.keys().asSequence().mapNotNull { c.optJSONObject(it)?.optString("continuation") }.firstOrNull { it.isNotBlank() }
         }.orEmpty()
-        return YtmPage(chips, shelves, continuation, visitor)
+        return YtmPage(chips, shelves, continuation, visitor, title)
     }
 
     private fun shelf(entry: JSONObject): YtmShelf? {
+        // A grid down the page: Explore's buttons, "Moods & moments", a "More" page's albums.
+        entry.optJSONObject("gridRenderer")?.let { g ->
+            val title = text(g.optJSONObject("header")?.optJSONObject("gridHeaderRenderer")?.optJSONObject("title"))
+            val contents = g.optJSONArray("items").objects()
+            val buttons = contents.mapNotNull { button(it) }
+            val items = contents.mapNotNull { item(it) }
+            if (buttons.isEmpty() && items.isEmpty()) return null
+            val rows = contents.any { it.has("musicResponsiveListItemRenderer") || it.has("musicMultiRowListItemRenderer") }
+            return YtmShelf(title, "", items, rows, buttons = buttons, grid = true)
+        }
+        // A list down the page (Charts' first section is one, holding only its country menu).
+        entry.optJSONObject("musicShelfRenderer")?.let { l ->
+            val items = l.optJSONArray("contents").objects().mapNotNull { item(it) }
+            if (items.isEmpty()) return null
+            return YtmShelf(text(l.optJSONObject("title")), "", items, rows = true, grid = true)
+        }
         val s = entry.optJSONObject("musicCarouselShelfRenderer")
             ?: entry.optJSONObject("musicImmersiveCarouselShelfRenderer") ?: return null
         val header = s.optJSONObject("header")?.let {
@@ -164,9 +216,25 @@ object YouTubeMusicHome {
         val strapline = text(header?.optJSONObject("strapline"))
         val contents = s.optJSONArray("contents").objects()
         val items = contents.mapNotNull { item(it) }
-        if (title.isBlank() || items.isEmpty()) return null
+        val buttons = contents.mapNotNull { button(it) }
+        if (title.isBlank() || (items.isEmpty() && buttons.isEmpty())) return null
         val rows = contents.any { it.has("musicResponsiveListItemRenderer") || it.has("musicMultiRowListItemRenderer") }
-        return YtmShelf(title, strapline, items, rows)
+        val more = header?.optJSONObject("moreContentButton")?.optJSONObject("buttonRenderer")
+            ?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
+            ?.let { YtmLink(it.optString("browseId"), it.optString("params")) }
+            ?.takeIf { it.browseId.isNotBlank() }
+        return YtmShelf(title, strapline, items, rows, buttons = buttons, more = more)
+    }
+
+    private fun button(entry: JSONObject): YtmButton? {
+        val b = entry.optJSONObject("musicNavigationButtonRenderer") ?: return null
+        val browse = b.optJSONObject("clickCommand")?.optJSONObject("browseEndpoint") ?: return null
+        val id = browse.optString("browseId")
+        val title = text(b.optJSONObject("buttonText"))
+        if (id.isBlank() || title.isBlank()) return null
+        val icon = b.optJSONObject("iconStyle")?.optJSONObject("icon")?.optString("iconType").orEmpty()
+        val stripe = b.optJSONObject("solid")?.optLong("leftStripeColor") ?: 0L
+        return YtmButton(title, id, browse.optString("params"), icon, stripe)
     }
 
     private fun item(entry: JSONObject): YtmItem? {
@@ -183,10 +251,11 @@ object YouTubeMusicHome {
             val firstRun = columns.getOrNull(0)?.optJSONArray("runs")?.optJSONObject(0)
             val endpoint = firstRun?.optJSONObject("navigationEndpoint") ?: r.optJSONObject("navigationEndpoint")
             val videoId = r.optJSONObject("playlistItemData")?.optString("videoId").orEmpty()
+            val rank = text(r.optJSONObject("customIndexColumn")?.optJSONObject("musicCustomIndexColumnRenderer")?.optJSONObject("text"))
             val parsed = fromEndpoint(endpoint, title, subtitle, thumbnail(r), wide = false)
             return when {
-                parsed != null -> parsed
-                videoId.isNotBlank() -> YtmItem(YtmKind.SONG, title, subtitle, thumbnail(r), videoId = videoId)
+                parsed != null -> parsed.copy(rank = rank)
+                videoId.isNotBlank() -> YtmItem(YtmKind.SONG, title, subtitle, thumbnail(r), videoId = videoId, rank = rank)
                 else -> null
             }
         }

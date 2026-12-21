@@ -335,6 +335,16 @@ installs on a phone over USB.
   read by hand (shapes from the live site, October 2026). Continuations need the first
   response's `visitorData` as `X-Goog-Visitor-Id`, or YouTube returns an empty page. Loaded at
   most once an hour (and on pull-down), up to 6 pages.
+- **Music tab Explore** (the compass; `MusicBrowseView` in `MusicScreen`, the `musicBrowse` page
+  stack in the ViewModel, `YouTubeMusicHome.page`). YouTube Music's own `FEmusic_explore` and the
+  pages under it (`FEmusic_new_releases`, `FEmusic_charts` with params, `FEmusic_moods_and_genres`,
+  `FEmusic_moods_and_genres_category` with params, `FEmusic_non_music_audio`, "More" pages such as
+  `FEmusic_new_releases_albums`), read like the home (WEB_REMIX, signed out; shapes December
+  2026): the home's carousels plus `gridRenderer`s of `musicNavigationButtonRenderer` buttons
+  (an `iconStyle` icon, or a `solid.leftStripeColor` for moods) or of tiles, chart places in
+  `customIndexColumn`, and an empty `musicShelfRenderer` (Charts' country menu). None of these
+  pages had continuations. The pages lie over the music home (which keeps its place) and must
+  take every touch, or taps fall through to the home's cards. Kept in memory 30 min (12 pages).
 - **"Use the app" prompts.** YouTube Music shows them after a page load (pull-to-refresh, coming
   back to the app, autoplay opening the next song's page). `dismissAppUpsell` finds them by the
   app button's label or by a small dialog's own text about the app and presses its own Not now /

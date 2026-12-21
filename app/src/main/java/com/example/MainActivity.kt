@@ -603,6 +603,7 @@ fun StreamShieldApp(
     val musicRefreshing by viewModel.musicRefreshing.collectAsStateWithLifecycle()
     val musicPageShown by viewModel.musicPageShown.collectAsStateWithLifecycle()
     val ytmHome by viewModel.ytmHome.collectAsStateWithLifecycle()
+    val musicBrowse by viewModel.musicBrowse.collectAsStateWithLifecycle()
     val webPull by viewModel.webPull.collectAsStateWithLifecycle()
     val webRefreshing by viewModel.webRefreshing.collectAsStateWithLifecycle()
     val pendingVideo by viewModel.pendingVideo.collectAsStateWithLifecycle()
@@ -1076,8 +1077,12 @@ fun StreamShieldApp(
                                         )
                                     }
                                     AppTab.MUSIC -> PullToRefreshContainer(
-                                        refreshing = musicRefreshing,
-                                        onRefresh = viewModel::refreshMusicHome,
+                                        // On Explore, pulling down reloads the page shown.
+                                        refreshing = musicBrowse.lastOrNull()?.let { it.loading && it.page != null } ?: musicRefreshing,
+                                        onRefresh = {
+                                            val top = musicBrowse.lastOrNull()
+                                            if (top != null) viewModel.loadMusicBrowse(top.key, force = true) else viewModel.refreshMusicHome()
+                                        },
                                         modifier = Modifier.fillMaxSize()
                                     ) {
                                         MusicScreen(
@@ -1090,7 +1095,12 @@ fun StreamShieldApp(
                                             onSearch = viewModel::searchMusic,
                                             searchSuggestions = searchSuggestions.takeIf { it.music }?.items.orEmpty(),
                                             onSearchQuery = { q -> viewModel.onSearchQuery(q, music = true) },
-                                            onOpenYouTubeMusic = viewModel::openYouTubeMusic,
+                                            onOpenExplore = viewModel::openMusicExplore,
+                                            browse = musicBrowse,
+                                            onBrowseBack = viewModel::musicBrowseBack,
+                                            onOpenButton = viewModel::openMusicButton,
+                                            onOpenMore = viewModel::openMusicMore,
+                                            onRetryBrowse = { key -> viewModel.loadMusicBrowse(key, force = true) },
                                             onPlaySong = viewModel::playSong,
                                             onPlayRadio = viewModel::playRadio,
                                             onOpenArtist = viewModel::openMusicArtist,
