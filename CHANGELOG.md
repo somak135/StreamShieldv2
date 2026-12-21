@@ -10,6 +10,8 @@ keeps its application id `com.aistudio.streamshield.vytkzp`):
 - **Lists keep your place.** Home, Music, Subscriptions and Library used to jump back to the top
   after another tab, a video or a channel page; like the YouTube app they now stay where you
   were. Tapping the tab you are on takes its list back to the top.
+- **Home's top bar slides away while you scroll down** and comes back as soon as you scroll up,
+  title and chips together, as in the YouTube app (more room for the videos).
 - **No "Try YouTube Kids" advert** under made-for-kids videos; their "Comments are turned off"
   note stays.
 - **Looks and moves more like the YouTube app.** The video page shows the video at the very top

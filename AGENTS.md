@@ -235,6 +235,17 @@ installs on a phone over USB.
 - **Motion values** (`ui/components/Motion.kt`) are the YouTube app's durations and curves; use
   them for new transitions of the player and pages rather than ad-hoc numbers. After a drag,
   animate only the remaining part (`remainingMs`), decelerating.
+- **Tab lists keep their place** (`ui/components/TabScroll.kt`). Each tab's own screen is
+  wrapped in a `SaveableStateProvider` from a holder in `MainActivity` that lives outside the
+  tabs (they leave the composition behind an open video), so a tab's main list must take its
+  state from `rememberTabListState()` (saveable; scrolls to the top when the shown tab is
+  tapped again). Anything that would reset the list when the screen comes back (a
+  `LaunchedEffect` that scrolls to 0, `remember` of the page count) must be saved too, or
+  coming back jumps to the top. Library sub-screens, downloads and browse pages are not kept.
+- **Home's hiding top bar** (`ui/components/HideOnScroll.kt`) lies over the list and is only
+  translated while scrolling (no relayout). Near the top it stays with the list's first item
+  (the list registers through `rememberTabListState`). The bar takes all touches on itself:
+  without that, a tap on its empty part opened the card scrolled underneath.
 - **Theme colours must not collide.** Material picks a surface's content colour by exact colour
   match (`contentColorFor`): a container colour equal to `surfaceVariant` got grey
   `onSurfaceVariant` text (the mini-player did). Keep `surfaceVariant` distinct from every

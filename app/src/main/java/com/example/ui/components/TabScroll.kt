@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import kotlinx.coroutines.flow.Flow
@@ -22,6 +23,14 @@ val LocalTabReselects = staticCompositionLocalOf<Flow<Unit>> { emptyFlow() }
 @Composable
 fun rememberTabListState(): LazyListState {
     val state = rememberLazyListState()
+    // A bar that hides on scroll above the list follows this list's top.
+    val bar = LocalHideOnScroll.current
+    if (bar != null) {
+        DisposableEffect(bar, state) {
+            bar.list = state
+            onDispose { if (bar.list === state) bar.list = null }
+        }
+    }
     val reselects = LocalTabReselects.current
     LaunchedEffect(state, reselects) {
         reselects.collect {

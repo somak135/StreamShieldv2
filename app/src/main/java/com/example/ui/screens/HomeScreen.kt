@@ -62,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.FeedItemEntity
 import com.example.data.SearchHistoryEntity
@@ -82,6 +83,8 @@ import com.example.ui.components.AppTopBar
 import com.example.ui.components.ChipRow
 import com.example.ui.components.EmptyState
 import com.example.ui.components.FeedVideoCard
+import com.example.ui.components.HideOnScrollLayout
+import com.example.ui.components.HideOnScrollState
 import com.example.ui.components.MenuAction
 import com.example.ui.components.SearchScreen
 import com.example.ui.theme.ShieldCoral
@@ -143,36 +146,46 @@ fun HomeScreen(
     val selected = chips.firstOrNull { it.key == selectedChip } ?: chips.firstOrNull() ?: HomeChip(HomeChipKind.ALL, "All")
 
     Box(modifier = modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // The owner's choice (2026-12-21): Home is titled like the YouTube app's (the word only;
-            // the icon stays the app's own).
-            AppTopBar("YouTube") {
-                IconButton(onClick = { searching = true }, modifier = Modifier.testTag("home_search")) {
-                    Icon(Icons.Default.Search, contentDescription = "Search")
+        // The title bar and the chips slide away while the list scrolls down and come back as
+        // soon as it scrolls up, as in the YouTube app.
+        val bar = remember { HideOnScrollState() }
+        HideOnScrollLayout(
+            state = bar,
+            modifier = Modifier.fillMaxSize(),
+            header = {
+                Column(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
+                    // The owner's choice (2026-12-21): Home is titled like the YouTube app's (the
+                    // word only; the icon stays the app's own).
+                    AppTopBar("YouTube") {
+                        IconButton(onClick = { searching = true }, modifier = Modifier.testTag("home_search")) {
+                            Icon(Icons.Default.Search, contentDescription = "Search")
+                        }
+                    }
+                    ChipRow(
+                        titles = chips.map { it.label },
+                        selected = chips.indexOfFirst { it.key == selected.key },
+                        onSelect = { i -> chips.getOrNull(i)?.let(onSelectChip) },
+                        leading = {
+                            Box(
+                                modifier = Modifier
+                                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp))
+                                    .clickable { exploring = true }
+                                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                                    .testTag("home_explore")
+                            ) {
+                                Icon(Icons.Default.Explore, contentDescription = "Explore", modifier = Modifier.size(22.dp))
+                            }
+                        }
+                    )
                 }
             }
-            ChipRow(
-                titles = chips.map { it.label },
-                selected = chips.indexOfFirst { it.key == selected.key },
-                onSelect = { i -> chips.getOrNull(i)?.let(onSelectChip) },
-                leading = {
-                    Box(
-                        modifier = Modifier
-                            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp))
-                            .clickable { exploring = true }
-                            .padding(horizontal = 8.dp, vertical = 5.dp)
-                            .testTag("home_explore")
-                    ) {
-                        Icon(Icons.Default.Explore, contentDescription = "Explore", modifier = Modifier.size(22.dp))
-                    }
-                }
-            )
+        ) { top ->
             when (selected.kind) {
                 HomeChipKind.ALL -> ForYouPage(
-                    forYou, forYouRefreshing, forYouNote, forYouGeneration, forYouExtending, forYouEnd,
+                    top, forYou, forYouRefreshing, forYouNote, forYouGeneration, forYouExtending, forYouEnd,
                     onOpenVideo, onOpenChannel, onDownload, onNotInterested, onForYouOpened, onForYouSeen, onLoadMore
                 )
-                HomeChipKind.SUBS -> SubsPage(feed, feedRefreshing, hasSubscriptions, now, onOpenVideo, onOpenChannel, onOpenSubscriptions, onDownload)
+                HomeChipKind.SUBS -> SubsPage(top, feed, feedRefreshing, hasSubscriptions, now, onOpenVideo, onOpenChannel, onOpenSubscriptions, onDownload)
                 HomeChipKind.RECENT -> {
                     val cutoff = now - RECENT_DAYS * DAY_MS
                     val cards = remember(forYou, feed, now) {
@@ -182,6 +195,7 @@ fun HomeScreen(
                             .sortedByDescending { it.publishedAt }
                     }
                     CardList(
+                        top = top,
                         cards = cards,
                         empty = { EmptyState(Icons.Default.NewReleases, "No new videos", "Videos of the last $RECENT_DAYS days from For you and your subscriptions show up here.") },
                         forYou = forYou, onOpenVideo = onOpenVideo, onOpenChannel = onOpenChannel,
@@ -200,6 +214,7 @@ fun HomeScreen(
                         }
                     }
                     CardList(
+                        top = top,
                         cards = cards,
                         empty = { EmptyState(Icons.Default.History, "Nothing to watch again yet", "Videos you finished or played twice show up here, from the next day on.") },
                         forYou = forYou, onOpenVideo = onOpenVideo, onOpenChannel = onOpenChannel,
@@ -214,13 +229,14 @@ fun HomeScreen(
                         forYou.filter { it.channelId !in known && it.channelName.trim().lowercase() !in known }.map { card(it, now) }
                     }
                     CardList(
+                        top = top,
                         cards = cards,
                         empty = { EmptyState(Icons.Default.AutoAwesome, "Nothing new yet", "Videos in For you from channels you have not watched yet show up here.") },
                         forYou = forYou, onOpenVideo = onOpenVideo, onOpenChannel = onOpenChannel,
                         onDownload = onDownload, onNotInterested = onNotInterested, onForYouOpened = onForYouOpened
                     )
                 }
-                HomeChipKind.TOPIC, HomeChipKind.PAGE -> ChipFeedPage(selected, chipFeed, onOpenVideo, onOpenChannel, onDownload)
+                HomeChipKind.TOPIC, HomeChipKind.PAGE -> ChipFeedPage(top, selected, chipFeed, onOpenVideo, onOpenChannel, onDownload)
             }
         }
         if (searching) {
@@ -287,6 +303,8 @@ private fun card(f: FeedItemEntity, now: Long) = Card(
 
 @Composable
 private fun ForYouPage(
+    /** Room for the bar over the list. */
+    top: Dp,
     forYou: List<ForYouVideo>,
     refreshing: Boolean,
     note: String,
@@ -351,7 +369,7 @@ private fun ForYouPage(
         }
     }
     val now = remember(generation) { System.currentTimeMillis() }
-    LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)) {
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = top + 8.dp, bottom = 16.dp)) {
         if (refreshing && forYou.isNotEmpty()) item(key = "for_you_refreshing") { Spinner("Finding videos for you…") }
         if (note.isNotBlank()) {
             item(key = "for_you_note") {
@@ -414,6 +432,7 @@ private fun ForYouPage(
 
 @Composable
 private fun SubsPage(
+    top: Dp,
     feed: List<FeedItemEntity>,
     refreshing: Boolean,
     hasSubscriptions: Boolean,
@@ -424,7 +443,7 @@ private fun SubsPage(
     onDownload: (DownloadTarget) -> Unit
 ) {
     val cards = remember(feed, now) { feed.filter { !it.isShort }.sortedByDescending { it.publishedAt }.map { card(it, now) } }
-    LazyColumn(state = rememberTabListState(), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)) {
+    LazyColumn(state = rememberTabListState(), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = top + 8.dp, bottom = 16.dp)) {
         if (refreshing) item(key = "subs_refreshing") { Spinner("Checking your subscriptions…") }
         if (cards.isEmpty()) {
             item {
@@ -450,6 +469,7 @@ private fun SubsPage(
 
 @Composable
 private fun CardList(
+    top: Dp,
     cards: List<Card>,
     empty: @Composable () -> Unit,
     forYou: List<ForYouVideo>,
@@ -459,7 +479,7 @@ private fun CardList(
     onNotInterested: (ForYouVideo) -> Unit,
     onForYouOpened: (String) -> Unit
 ) {
-    LazyColumn(state = rememberTabListState(), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)) {
+    LazyColumn(state = rememberTabListState(), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = top + 8.dp, bottom = 16.dp)) {
         if (cards.isEmpty()) item { empty() }
         else cardItems(cards, forYou, onOpenVideo, onOpenChannel, onDownload, onNotInterested, onForYouOpened)
     }
@@ -518,6 +538,7 @@ private const val FOR_YOU_KEY = "foryou_"
 /** A topic or topic-page chip's list (loaded by the view model, see ChipFeedState). */
 @Composable
 private fun ChipFeedPage(
+    top: Dp,
     chip: HomeChip,
     state: ChipFeedState,
     onOpenVideo: (String, Int) -> Unit,
@@ -534,7 +555,7 @@ private fun ChipFeedPage(
             listState.scrollToItem(0)
         }
     }
-    LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)) {
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = top + 8.dp, bottom = 16.dp)) {
         if (feed.loading && feed.videos.isNotEmpty()) item(key = "chip_loading") { Spinner("Loading ${chip.label}…") }
         if (feed.note.isNotBlank()) {
             item(key = "chip_note") {
