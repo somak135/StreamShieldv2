@@ -99,8 +99,6 @@ fun MusicScreen(
     /** Changes with every new "For you" list. */
     forYouGeneration: Int,
     ytm: YtmHomeState,
-    /** A video (not a song) is playing: opening YouTube Music's home stops it. */
-    videoPlaying: Boolean,
     onSearch: (String) -> Unit,
     /** Suggestions for what is typed in the search, and each change of it. */
     searchSuggestions: List<String> = emptyList(),
@@ -155,16 +153,6 @@ fun MusicScreen(
                     IconButton(onClick = onOpenYouTubeMusic, modifier = Modifier.testTag("music_open_ytm")) {
                         Icon(Icons.Default.Explore, contentDescription = "YouTube Music")
                     }
-                }
-            }
-            if (videoPlaying) {
-                item(key = "music_video_note") {
-                    Text(
-                        "A video is playing: a song or YouTube Music's home stops it.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
                 }
             }
             if (ytm.chips.isNotEmpty()) {

@@ -1083,7 +1083,6 @@ fun StreamShieldApp(
                                             forYouNote = musicForYouState.note,
                                             forYouGeneration = musicForYouState.generation,
                                             ytm = ytmHome,
-                                            videoPlaying = videoState.isPlaying && !videoState.isMusicPage,
                                             onSearch = viewModel::searchMusic,
                                             searchSuggestions = searchSuggestions.takeIf { it.music }?.items.orEmpty(),
                                             onSearchQuery = { q -> viewModel.onSearchQuery(q, music = true) },
