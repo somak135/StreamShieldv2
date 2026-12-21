@@ -1,9 +1,21 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
@@ -15,8 +27,6 @@ import androidx.compose.material.icons.outlined.Subscriptions
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,19 +66,46 @@ fun TabsScaffold(
     }
 }
 
-/** Bottom navigation; also shown under the YouTube Music page in the Music tab. */
+/**
+ * Bottom navigation; also shown under the YouTube Music page in the Music tab. Shaped like the
+ * YouTube app's (2026-12-21): 56 dp tall (Material's bar is 80 dp), 24 dp icons, small labels,
+ * no indicator pill; the selected tab shows a filled icon, the others an outlined one.
+ */
 @Composable
 fun AppNavigationBar(currentTab: AppTab, onSelectTab: (AppTab) -> Unit) {
-    NavigationBar {
-        TABS.forEach { spec ->
-            val selected = spec.tab == currentTab
-            NavigationBarItem(
-                selected = selected,
-                onClick = { onSelectTab(spec.tab) },
-                icon = { Icon(if (selected) spec.selected else spec.unselected, contentDescription = null) },
-                label = { Text(spec.label, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false) },
-                modifier = Modifier.testTag("tab_" + spec.tab.name.lowercase())
-            )
+    Surface(color = MaterialTheme.colorScheme.background) {
+        Column {
+            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+            Row(modifier = Modifier.fillMaxWidth().height(56.dp)) {
+                TABS.forEach { spec ->
+                    val selected = spec.tab == currentTab
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .selectable(selected = selected, role = Role.Tab, onClick = { onSelectTab(spec.tab) })
+                            .testTag("tab_" + spec.tab.name.lowercase()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            if (selected) spec.selected else spec.unselected,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            spec.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
         }
     }
 }
