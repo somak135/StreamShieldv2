@@ -145,7 +145,10 @@ The page script. It is idempotent: it returns early if `window.__streamShield` e
    a browser: no tap highlight, no text selection or long-press callout, links and images not
    draggable, no scrollbars. Text fields and the video description
    (`ytm-expandable-video-description-body-renderer`) stay selectable. Both controllers turn off
-   Android's scrollbars and overscroll effect for their WebViews.
+   Android's scrollbars and overscroll effect for their WebViews. On the player page, video pages
+   (`html.ss-watch`, set from the address) hide m.youtube's header so the video sits at the top,
+   as in the YouTube app, and YouTube's "Tap to unmute" button is hidden while the app unmutes a
+   muted start itself (shown again if the user muted or unmuting did not work).
 4. **Player hooks:**
    - a `MutationObserver` on the player's `class` attribute only; when `ad-showing` appears, it
      mutes the ad, presses skip and seeks to the end, then restores sound and speed;
@@ -231,9 +234,13 @@ Bridge methods run on a background thread; the controllers post to the main thre
   `SettingsScreen` (slides over everything; the WebViews stay alive underneath).
 - `components/`: `TabsScaffold` and `AppNavigationBar`, `VideoComponents` (cards, rows, menus),
   `PlayerChrome` (mini-player, Save sheet), `DownloadComponents` (quality sheet),
-  `PlaybackSpeedSheet`, and `PullRefresh` (`PullToRefreshContainer` for native lists and
-  `PullIndicator`, shared with the web pages).
-- `theme/`: colours, typography and the `MyApplicationTheme` light/dark/AMOLED schemes.
+  `PlaybackSpeedSheet`, `PullRefresh` (`PullToRefreshContainer` for native lists and
+  `PullIndicator`, shared with the web pages) and `Motion` (the YouTube app's durations and
+  curves for the player slide and page transitions). `AppNavigationBar` is a compact 56 dp bar
+  like the YouTube app's; the mini-player is a floating card.
+- `theme/`: colours, typography and the `MyApplicationTheme` light/dark/AMOLED schemes. The dark
+  scheme uses the YouTube app's neutral greys (#0F0F0F base, the same as YouTube's pages in the
+  app); the type is Android's standard font.
 
 ### `service/`
 - `BackgroundPlaybackService.kt`: a foreground service (`mediaPlayback` type) with a

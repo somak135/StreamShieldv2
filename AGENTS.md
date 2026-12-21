@@ -189,6 +189,18 @@ installs on a phone over USB.
 - **Less like a browser.** `shield.js`'s `streamshield-native-feel` stylesheet turns off text
   selection on both sites; text fields and the video description must stay selectable (tests
   check both).
+- **Video page without the website header.** On the player page, video pages hide m.youtube's
+  header so the video sits at the top (`WATCH_TOP_CSS`, `html.ss-watch` set from the address by
+  `markWatchPage`, also on pushState/popstate). Marking from YouTube's own `html.sticky-player`
+  was too late in the load: the video jumped up 48 px. `VideoPlaceholder` in `BrowserScreen`
+  has no header gap to match; keep the two in step.
+- **Motion values** (`ui/components/Motion.kt`) are the YouTube app's durations and curves; use
+  them for new transitions of the player and pages rather than ad-hoc numbers. After a drag,
+  animate only the remaining part (`remainingMs`), decelerating.
+- **Theme colours must not collide.** Material picks a surface's content colour by exact colour
+  match (`contentColorFor`): a container colour equal to `surfaceVariant` got grey
+  `onSurfaceVariant` text (the mini-player did). Keep `surfaceVariant` distinct from every
+  `surfaceContainer*`, or pass `contentColor` explicitly.
 - **Measuring on the emulator.** After hours of use the emulator ran short of memory (swap in use)
   and every video start got 1–2 s slower, for every build. Cold-boot it (`-no-snapshot-load`)
   before comparing builds, open a fixed link (VIEW intent) rather than "the first History item"

@@ -5,9 +5,8 @@ import kotlin.math.PI
 import kotlin.math.cos
 
 /**
- * Durations and curves for the app's own transitions, taken from the YouTube app (21.18, its
- * resources and watch-page code, read 2026-12-21) so moving between screens feels the same.
- * Only the numbers are YouTube's; this is our own code.
+ * Durations and curves for the app's own transitions: the YouTube app's values (version 21.18,
+ * 2026-12-21), so moving between screens feels the same. Only the numbers are YouTube's.
  */
 object Motion {
     /** A video page opened from a list slides up from the bottom ("reveal from bottom"). */

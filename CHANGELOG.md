@@ -7,6 +7,14 @@ Releases are published from version tags: <https://github.com/streamshield-app/S
 In [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) after `c6f91f2` (the fork
 keeps its application id `com.aistudio.streamshield.vytkzp`):
 
+- **Looks and moves more like the YouTube app.** The video page shows the video at the very top
+  (no website header above it) and no longer flashes "Tap to unmute". Minimising, the pull-down,
+  opening the player and moving between pages use the YouTube app's timings (410 ms to the
+  mini-player, only the rest of the way after a pull; 150 ms page fades with a slight zoom), and
+  the video page fades as it slides down. The dark theme uses YouTube's neutral greys (the same
+  as its pages inside the app, so there is no colour seam), Android's standard font replaces the
+  three bundled fonts, the bottom bar is 56 dp like YouTube's instead of 80 dp, the mini-player
+  is a floating card, and the status bar is black on a video page.
 - **Faster: an optimized build for the phone** (ROADMAP tier 1). The new `fast` build type is the
   debug build without debugging and with R8 code optimization, signed with the same key, so it
   installs over debug and GitHub builds and keeps the data. Emulator: cold start 0.73–1.0 s
