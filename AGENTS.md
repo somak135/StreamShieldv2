@@ -259,6 +259,11 @@ installs on a phone over USB.
   from bit 0x40000000 of `f6` in its `PREF` cookie; its page script corrects that bit only for
   the next load, so `YouTubePageTheme` sets it when the app's theme is known or changes, the
   browse page reloads, and the player page (it may be playing) loads the next video afresh.
+- **The light theme's cream** (`#FCFAF4`, the owner's choice) is in three places that must match:
+  `DaylightBg` in `ui/theme/Color.kt`, `CREAM` in `shield.js` (light m.youtube pages: the page
+  background, found white once YouTube's styles apply, is turned cream with `html.ss-cream`),
+  and `window_background_light` in `res/values/colors_window.xml`. The other light greys are the
+  cream darkened by YouTube's see-through black steps (5%, 10%...).
 - **Material `Surface` gives its children its own size** (`propagateMinConstraints`). The black
   strip behind the status bar on video pages was a direct child: it became screen-sized, sat
   under everything and never showed (invisible in the dark theme, a white status bar in the

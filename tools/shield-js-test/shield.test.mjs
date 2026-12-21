@@ -439,6 +439,24 @@ console.log('JSON pruning');
     check('other pages keep the website header', watchTop.onResults.bar !== 'none' && watchTop.onResults.top === 48, watchTop);
     check('back on a video page: header hidden again', watchTop.backOnWatch.bar === 'none', watchTop);
 
+    // The app's light theme is a faint cream: a light (white) YouTube page gets the same cream,
+    // a dark one stays as it is.
+    const cream = await page.evaluate(() => {
+        const root = document.documentElement;
+        const bg = () => getComputedStyle(root).backgroundColor;
+        root.style.backgroundColor = '#0f0f0f';
+        window.__streamShield.setConfig({});
+        const dark = { marked: root.classList.contains('ss-cream'), bg: bg() };
+        root.style.backgroundColor = '#fff';
+        window.__streamShield.setConfig({});
+        const light = { marked: root.classList.contains('ss-cream'), bg: bg() };
+        root.style.backgroundColor = '';
+        root.classList.remove('ss-cream');
+        return { dark, light };
+    });
+    check('a dark YouTube page is left dark', !cream.dark.marked && cream.dark.bg === 'rgb(15, 15, 15)', cream);
+    check('a light YouTube page gets the cream background', cream.light.marked && cream.light.bg === 'rgb(252, 250, 244)', cream);
+
     // Less like a browser: no tap highlight, no text selection (except text fields and the video
     // description), links and images not draggable.
     const feel = await page.evaluate(() => {

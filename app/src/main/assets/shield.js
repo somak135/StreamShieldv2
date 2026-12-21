@@ -928,7 +928,23 @@
         if (root.classList.contains('ss-watch') !== on) root.classList.toggle('ss-watch', on);
     }
 
+    // The app's light theme is a very faint cream (ui/theme/Color.kt DaylightBg); YouTube's light
+    // pages are white. A light m.youtube page (its background white once YouTube's styles apply;
+    // a dark page never is) gets the same cream. Its greys are see-through black, so they darken
+    // the cream as the app's own greys do.
+    var CREAM = '#fcfaf4';
+    var CREAM_CSS = 'html.ss-cream, html.ss-cream body, html.ss-cream ytm-mobile-topbar-renderer, ' +
+        'html.ss-cream #header-bar { background-color: ' + CREAM + ' !important; }';
+
+    function markCreamPage() {
+        var root = document.documentElement;
+        if (!isMobileYouTube || !root || !root.classList || root.classList.contains('ss-cream')) return;
+        if (getComputedStyle(root).backgroundColor === 'rgb(255, 255, 255)') root.classList.add('ss-cream');
+    }
+
     function applyStyles() {
+        ensureStyle('streamshield-cream', CREAM_CSS, isMobileYouTube);
+        markCreamPage();
         ensureStyle('streamshield-cosmetic', COSMETIC_CSS, config.adBlock);
         ensureStyle('streamshield-pip', PIP_CSS, config.pip);
         ensureStyle('streamshield-app-ui', APP_UI_CSS, isMobileYouTube);

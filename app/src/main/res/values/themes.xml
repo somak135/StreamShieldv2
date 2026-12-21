@@ -7,6 +7,6 @@
       YouTube's pages, which take light or dark from this theme (prefers-color-scheme).
     -->
     <style name="Theme.MyApplication" parent="android:Theme.DeviceDefault.Light.NoActionBar">
-        <item name="android:windowBackground">@android:color/white</item>
+        <item name="android:windowBackground">@color/window_background_light</item>
     </style>
 </resources>
