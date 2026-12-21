@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
@@ -30,8 +31,19 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.ui.graphics.Color
+import androidx.core.view.WindowCompat
+import com.example.ui.components.AccelerateDecelerateEasing
+import com.example.ui.components.DecelerateEasing
+import com.example.ui.components.Motion
+import com.example.ui.components.remainingMs
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.derivedStateOf
@@ -560,15 +572,27 @@ fun StreamShieldApp(
     // Minimize shrinks it to the mini-player over whatever was open (tab or browse page).
     val videoPage = playerExpanded && isYouTubeVideoPage(webPageUrl)
 
+    // Durations and curves are the YouTube app's (ui/components/Motion.kt).
     LaunchedEffect(videoPage) {
         if (videoPage) {
-            // Opening: slide up from the bottom (from where the mini-player is).
+            // Opening: slide up from the bottom (from where the mini-player is). A new video
+            // "reveals from the bottom"; expanding the mini-player is YouTube's min -> max.
+            val fromMini = pendingVideo == null && videoState.videoId.isNotBlank()
             if (!playerOnTop) playerSlide.snapTo(1f)
             playerOnTop = true
-            playerSlide.animateTo(0f, tween(320, easing = FastOutSlowInEasing))
+            playerSlide.animateTo(
+                0f,
+                if (fromMini) tween(remainingMs(Motion.PLAYER_MIN_MAX_MS, 1f - playerSlide.value), easing = FastOutSlowInEasing)
+                else tween(Motion.PLAYER_OPEN_MS, easing = AccelerateDecelerateEasing)
+            )
         } else if (playerOnTop) {
-            // Minimizing: slide down, then go back under the tabs.
-            playerSlide.animateTo(1f, tween(240, easing = FastOutLinearInEasing))
+            // Minimizing: slide down, then go back under the tabs. From rest (Minimize, Back) the
+            // whole 410 ms; after a pull-down only the part still to go, slowing down.
+            val from = playerSlide.value
+            playerSlide.animateTo(
+                1f,
+                tween(remainingMs(Motion.PLAYER_MIN_MAX_MS, from), easing = if (from > 0.001f) DecelerateEasing else FastOutSlowInEasing)
+            )
             playerOnTop = false
             playerSlide.snapTo(0f)
         }
@@ -581,11 +605,28 @@ fun StreamShieldApp(
         if (minimizeDistance != null) {
             if (videoPage) playerSlide.snapTo((minimizeDistance * density.density / playerHeightPx).coerceIn(0f, 0.9f))
         } else if (videoPage && playerSlide.value > 0f) {
-            playerSlide.animateTo(0f, tween(200))
+            // Let go short of the threshold: back up, in the time the way back takes, slowing down.
+            playerSlide.animateTo(0f, tween(remainingMs(Motion.PLAYER_MIN_MAX_MS, 1f - playerSlide.value), easing = DecelerateEasing))
         }
     }
 
+    // On a video page the status bar sits on black, as in the YouTube app, so its icons must be
+    // light also in the light theme.
+    LaunchedEffect(playerOnTop, preferences.darkMode) {
+        val window = (context as? Activity)?.window ?: return@LaunchedEffect
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars =
+            !preferences.darkMode && !playerOnTop
+    }
+
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+        // Black behind the status bar while a video page is on top; it fades as the page slides down.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsTopHeight(WindowInsets.statusBars)
+                .graphicsLayer { alpha = if (playerOnTop && !isInPipMode) 1f - playerSlide.value else 0f }
+                .background(Color.Black)
+        )
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -611,7 +652,11 @@ fun StreamShieldApp(
                 modifier = Modifier
                     .zIndex(if (playerOnTop && !isInPipMode) 2f else 0f)
                     .onSizeChanged { playerHeightPx = it.height.coerceAtLeast(1) }
-                    .graphicsLayer { translationY = if (isInPipMode) 0f else playerSlide.value * playerHeightPx },
+                    .graphicsLayer {
+                        translationY = if (isInPipMode) 0f else playerSlide.value * playerHeightPx
+                        // As in the YouTube app, the page fades as it goes down to the mini-player.
+                        alpha = if (isInPipMode) 1f else 1f - Motion.PLAYER_SLIDE_FADE * playerSlide.value
+                    },
                 bottomBar = if (tabsUnderPage) {
                     {
                         Column {
@@ -666,7 +711,9 @@ fun StreamShieldApp(
                     progress.collect { event -> playerSlide.snapTo(event.progress * 0.3f) }
                     viewModel.collapsePlayer()
                 } catch (e: CancellationException) {
-                    scope.launch { playerSlide.animateTo(0f, tween(200)) }
+                    scope.launch {
+                        playerSlide.animateTo(0f, tween(remainingMs(Motion.PLAYER_MIN_MAX_MS, 1f - playerSlide.value), easing = DecelerateEasing))
+                    }
                     throw e
                 }
             }
@@ -721,13 +768,18 @@ fun StreamShieldApp(
                             val into = targetState
                             val from = initialState
                             val sameTab = into.tab == from.tab
+                            // The YouTube app's page transitions: 150 ms, decelerating, a fade with a 5% zoom.
+                            val page = tween<Float>(Motion.PAGE_MS, easing = DecelerateEasing)
                             when {
-                                // Deeper page (browse page, Library sub-screen): slides in from the right.
+                                // Deeper page (browse page, Library sub-screen): comes in from slightly
+                                // larger; the page below fades out shrinking slightly.
                                 sameTab && into.depth > from.depth || into is TabScreen.Browse && from !is TabScreen.Browse ->
-                                    (slideInHorizontally(tween(260)) { it / 5 } + fadeIn(tween(220))) togetherWith fadeOut(tween(160))
-                                // Back out of it: it slides away to the right, on top.
+                                    (fadeIn(page) + scaleIn(page, initialScale = 1f + Motion.PAGE_ZOOM)) togetherWith
+                                        (fadeOut(page) + scaleOut(page, targetScale = 1f - Motion.PAGE_ZOOM))
+                                // Back out of it: the page below grows back; this one fades out growing, on top.
                                 sameTab && into.depth < from.depth || from is TabScreen.Browse && into !is TabScreen.Browse ->
-                                    (fadeIn(tween(200)) togetherWith (slideOutHorizontally(tween(220)) { it / 5 } + fadeOut(tween(200))))
+                                    ((fadeIn(page) + scaleIn(page, initialScale = 1f - Motion.PAGE_ZOOM)) togetherWith
+                                        (fadeOut(page) + scaleOut(page, targetScale = 1f + Motion.PAGE_ZOOM)))
                                         .apply { targetContentZIndex = -1f }
                                 // Another tab: a quick cross-fade.
                                 else -> fadeIn(tween(180)) togetherWith fadeOut(tween(120))
