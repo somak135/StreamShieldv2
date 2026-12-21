@@ -43,7 +43,9 @@ object YouTubeDestinations {
         headers["X-YouTube-Client-Version"] = listOf(version)
         val response = NewPipe.getDownloader().postWithContentTypeJson(BROWSE_URL, headers, body.toString().toByteArray())
         if (response.responseCode() != 200) throw IllegalStateException("HTTP ${response.responseCode()}")
-        return parse(JSONObject(response.responseBody()))
+        return parse(JSONObject(response.responseBody())).also { videos ->
+            ChannelAvatars.record(videos.map { it.channelId to it.avatarUrl })
+        }
     }
 
     /** The website's client version, as NewPipe Extractor finds it; a recent known one if that fails. */
@@ -113,9 +115,17 @@ object YouTubeDestinations {
             durationSec = if (live) 0 else HomeChipRule.parseDuration(length),
             meta = meta,
             live = live,
-            isShort = style == "SHORTS"
+            isShort = style == "SHORTS",
+            avatarUrl = firstImageUrl(
+                r.optJSONObject("channelThumbnailSupportedRenderers")?.optJSONObject("channelThumbnailWithLinkRenderer")
+                    ?.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+                    ?: r.optJSONObject("channelThumbnail")?.optJSONArray("thumbnails")
+            )
         )
     }
+
+    private fun firstImageUrl(images: JSONArray?): String =
+        images?.optJSONObject(0)?.optString("url").orEmpty()
 
     private fun fromLockup(l: JSONObject): ChipVideo? {
         if (l.optString("contentType") != "LOCKUP_CONTENT_TYPE_VIDEO") return null
@@ -140,7 +150,11 @@ object YouTubeDestinations {
             channelName = first?.optString("content").orEmpty(),
             durationSec = if (live) 0 else HomeChipRule.parseDuration(badgeText),
             meta = meta,
-            live = live
+            live = live,
+            avatarUrl = firstImageUrl(
+                md.optJSONObject("image")?.optJSONObject("decoratedAvatarViewModel")?.optJSONObject("avatar")
+                    ?.optJSONObject("avatarViewModel")?.optJSONObject("image")?.optJSONArray("sources")
+            )
         )
     }
 

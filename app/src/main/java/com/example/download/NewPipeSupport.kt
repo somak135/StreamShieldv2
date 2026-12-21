@@ -1,5 +1,6 @@
 package com.example.download
 
+import com.example.recommend.ChannelAvatars
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.MediaFormat
@@ -125,8 +126,11 @@ object NewPipeSupport {
      * Related videos (YouTube's up-next list) for the Home tab's "For you": plain videos and
      * finished live streams, no live streams.
      */
-    fun relatedVideos(info: StreamInfo): List<RelatedVideo> =
-        info.relatedItems.orEmpty().mapNotNull { item -> (item as? StreamInfoItem)?.let(::toRelatedVideo) }
+    fun relatedVideos(info: StreamInfo): List<RelatedVideo> {
+        val streams = info.relatedItems.orEmpty().filterIsInstance<StreamInfoItem>()
+        recordAvatars(streams)
+        return streams.mapNotNull(::toRelatedVideo)
+    }
 
     /**
      * Blocking network call: YouTube's video results for [query] (first page), for the Home
@@ -136,8 +140,18 @@ object NewPipeSupport {
         ensureInit()
         val service = ServiceList.YouTube
         val handler = service.searchQHFactory.fromQuery(query, listOf(YoutubeSearchQueryHandlerFactory.VIDEOS), "")
-        return SearchInfo.getInfo(service, handler).relatedItems.orEmpty()
-            .mapNotNull { item -> (item as? StreamInfoItem)?.let(::toRelatedVideo) }
+        val streams = SearchInfo.getInfo(service, handler).relatedItems.orEmpty().filterIsInstance<StreamInfoItem>()
+        recordAvatars(streams)
+        return streams.mapNotNull(::toRelatedVideo)
+    }
+
+    /** The channels' pictures that came with a list ([ChannelAvatars]); the smallest is enough. */
+    private fun recordAvatars(streams: List<StreamInfoItem>) {
+        ChannelAvatars.record(streams.mapNotNull { s ->
+            val id = channelIdFromUrl(s.uploaderUrl)
+            val url = s.uploaderAvatars.orEmpty().minByOrNull { if (it.height > 0) it.height else Int.MAX_VALUE }?.url
+            if (id.isBlank() || url.isNullOrBlank()) null else id to url
+        })
     }
 
     /**

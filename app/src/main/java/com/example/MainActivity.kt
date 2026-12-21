@@ -49,6 +49,8 @@ import com.example.ui.components.FloatingClipShape
 import com.example.ui.components.FloatingPlayer
 import com.example.ui.components.FloatingPlayerControls
 import com.example.ui.components.DecelerateEasing
+import com.example.recommend.ChannelAvatars
+import com.example.ui.components.LocalChannelAvatars
 import com.example.ui.components.LocalTabReselects
 import com.example.ui.components.Motion
 import com.example.ui.components.remainingMs
@@ -235,15 +237,20 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
 
+            // Channel pictures seen in YouTube's lists, for the cards (letters until then).
+            val channelAvatars by ChannelAvatars.all.collectAsStateWithLifecycle()
+
             MyApplicationTheme(darkTheme = darkTheme, amoledBlack = preferences.amoledBlackMode) {
-                StreamShieldApp(
-                    viewModel = viewModel,
-                    browser = browser,
-                    browsePage = browsePage,
-                    offline = offline,
-                    onEnterPip = { enterPip() },
-                    onExit = { exitToBackground() }
-                )
+                CompositionLocalProvider(LocalChannelAvatars provides channelAvatars) {
+                    StreamShieldApp(
+                        viewModel = viewModel,
+                        browser = browser,
+                        browsePage = browsePage,
+                        offline = offline,
+                        onEnterPip = { enterPip() },
+                        onExit = { exitToBackground() }
+                    )
+                }
             }
         }
     }

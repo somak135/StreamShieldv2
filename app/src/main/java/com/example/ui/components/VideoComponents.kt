@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -242,15 +243,32 @@ fun EmptyState(icon: ImageVector, title: String, message: String, modifier: Modi
     }
 }
 
-/** Initial-letter circle; the RSS feed does not include channel pictures. */
+/**
+ * Channel pictures known to the app, by channel id ([com.example.recommend.ChannelAvatars]),
+ * provided by the activity.
+ */
+val LocalChannelAvatars = compositionLocalOf<Map<String, String>> { emptyMap() }
+
+/**
+ * The channel's picture ([imageUrl]) as in the YouTube app; its initial-letter circle until the
+ * picture is there, and when none is known (the RSS feeds and the history carry none).
+ */
 @Composable
-fun ChannelAvatar(name: String, size: Dp = 48.dp) {
+fun ChannelAvatar(name: String, size: Dp = 48.dp, imageUrl: String = "") {
     val letter = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
     val palette = listOf(Color(0xFFEF5350), Color(0xFF42A5F5), Color(0xFF66BB6A), Color(0xFFFFA726), Color(0xFFAB47BC), Color(0xFF26A69A))
     val color = palette[(name.hashCode() and 0x7fffffff) % palette.size]
     Surface(shape = CircleShape, color = color, modifier = Modifier.size(size)) {
         Box(contentAlignment = Alignment.Center) {
             Text(letter, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            if (imageUrl.isNotBlank()) {
+                AsyncImage(
+                    model = imageUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().clip(CircleShape)
+                )
+            }
         }
     }
 }

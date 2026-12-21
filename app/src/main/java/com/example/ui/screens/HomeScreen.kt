@@ -69,6 +69,7 @@ import com.example.data.SearchHistoryEntity
 import com.example.data.WatchedVideo
 import com.example.data.formatAgo
 import com.example.data.formatCount
+import com.example.recommend.ChannelAvatars
 import com.example.recommend.ExploreEntry
 import com.example.recommend.ForYouRule
 import com.example.recommend.ForYouVideo
@@ -395,6 +396,7 @@ private fun ForYouPage(
                 val c = card(v, now)
                 FeedVideoCard(
                     videoId = c.videoId,
+                    channelId = c.channelId,
                     title = c.title,
                     channelName = c.channelName,
                     meta = c.meta,
@@ -499,6 +501,7 @@ private fun LazyListScope.cardItems(
         val fromForYou = forYou.firstOrNull { it.videoId == c.videoId }
         FeedVideoCard(
             videoId = c.videoId,
+            channelId = c.channelId,
             title = c.title,
             channelName = c.channelName,
             meta = c.meta,
@@ -581,6 +584,8 @@ private fun ChipFeedPage(
             items(feed.videos, key = { "chip_" + it.videoId }) { v ->
                 FeedVideoCard(
                     videoId = v.videoId,
+                    channelId = v.channelId,
+                    avatarUrl = ChannelAvatars.sized(v.avatarUrl),
                     title = v.title,
                     channelName = v.channelName,
                     meta = listOf(v.channelName, v.meta).filter { it.isNotBlank() }.joinToString(" · "),

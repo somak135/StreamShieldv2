@@ -65,7 +65,9 @@ data class ChipVideo(
     val durationSec: Int,
     val meta: String,
     val live: Boolean = false,
-    val isShort: Boolean = false
+    val isShort: Boolean = false,
+    /** The channel's picture, when the page gave one. */
+    val avatarUrl: String = ""
 )
 
 /** A history entry as the Watched chip needs it. */

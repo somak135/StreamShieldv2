@@ -54,6 +54,7 @@ import com.example.ui.FeedRefreshState
 import com.example.ui.components.MenuAction
 import androidx.compose.material.icons.filled.Download
 import com.example.ui.components.ChannelAvatar
+import com.example.ui.components.LocalChannelAvatars
 import com.example.ui.components.EmptyState
 import com.example.ui.components.VideoRow
 import com.example.ui.components.rememberTabListState
@@ -145,7 +146,7 @@ fun SubscriptionsScreen(
                                 )
                         ) {
                             Box {
-                                ChannelAvatar(sub.name)
+                                ChannelAvatar(sub.name, imageUrl = LocalChannelAvatars.current[sub.channelId].orEmpty())
                                 if (isStarred) {
                                     Icon(
                                         Icons.Default.Star,

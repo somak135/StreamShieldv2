@@ -77,4 +77,34 @@ class YouTubeDestinationsTest {
         assertEquals(ChipVideo("cardVideo01", "Card video", "UCstream000000000000000A", "Streamer", 1011, "71K views · 7 days ago"), byId["cardVideo01"])
         assertEquals(ChipVideo("lockupVid01", "A music video", "UCartist000000000000000A", "thekidszn", 157, "403K views · 13 days ago"), byId["lockupVid01"])
     }
+
+    @Test
+    fun `channel pictures`() {
+        val withPictures = """
+        {"contents":[
+          {"videoRenderer":{"videoId":"plainVideo2","title":{"runs":[{"text":"V"}]},
+            "ownerText":{"runs":[{"text":"Chan","navigationEndpoint":{"browseEndpoint":{"browseId":"UCchan00000000000000000B"}}}]},
+            "channelThumbnailSupportedRenderers":{"channelThumbnailWithLinkRenderer":{"thumbnail":{"thumbnails":[
+              {"url":"https://yt3.ggpht.com/abc=s68-c-k-c0x00ffffff-no-rj","width":68,"height":68}]}}}}},
+          {"lockupViewModel":{"contentId":"lockupVid02","contentType":"LOCKUP_CONTENT_TYPE_VIDEO",
+            "metadata":{"lockupMetadataViewModel":{"title":{"content":"L"},
+              "image":{"decoratedAvatarViewModel":{"avatar":{"avatarViewModel":{"image":{"sources":[
+                {"url":"https://yt3.ggpht.com/def=s68-c-k-c0x00ffffff-no-rj","width":68,"height":68}]}}}}}}}}},
+          {"videoRenderer":{"videoId":"plainVideo3","title":{"runs":[{"text":"No picture"}]}}}
+        ]}
+        """.trimIndent()
+        val byId = YouTubeDestinations.parse(JSONObject(withPictures)).associateBy { it.videoId }
+        assertEquals("https://yt3.ggpht.com/abc=s68-c-k-c0x00ffffff-no-rj", byId.getValue("plainVideo2").avatarUrl)
+        assertEquals("https://yt3.ggpht.com/def=s68-c-k-c0x00ffffff-no-rj", byId.getValue("lockupVid02").avatarUrl)
+        assertEquals("", byId.getValue("plainVideo3").avatarUrl)
+    }
+
+    @Test
+    fun `channel pictures are asked at 96 px`() {
+        assertEquals("https://yt3.ggpht.com/abc=s96-c-k-c0x00ffffff-no-rj", ChannelAvatars.sized("https://yt3.ggpht.com/abc=s68-c-k-c0x00ffffff-no-rj"))
+        assertEquals("https://yt3.ggpht.com/abc=s96", ChannelAvatars.sized("//yt3.ggpht.com/abc=s48"))
+        // Other servers and addresses without a size are left as they are.
+        assertEquals("https://i.ytimg.com/x=s68-c", ChannelAvatars.sized("https://i.ytimg.com/x=s68-c"))
+        assertEquals("https://yt3.googleusercontent.com/abc", ChannelAvatars.sized("https://yt3.googleusercontent.com/abc"))
+    }
 }

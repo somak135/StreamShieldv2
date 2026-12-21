@@ -186,7 +186,7 @@ fun ChipRow(
 
 /**
  * A feed card as in the YouTube app: the thumbnail across the whole width (720p picture, the
- * 480 one if a video has none), then the channel's letter avatar, a two-line title, "channel ·
+ * 480 one if a video has none), then the channel's picture (or letter), a two-line title, "channel ·
  * views · age" and the overflow menu.
  */
 @Composable
@@ -201,7 +201,10 @@ fun FeedVideoCard(
     onChannelClick: (() -> Unit)? = null,
     menu: List<MenuAction> = emptyList(),
     /** Shown instead of the length, e.g. "LIVE" (red). */
-    badge: String = ""
+    badge: String = "",
+    /** For the channel's picture ([LocalChannelAvatars]); [avatarUrl] when the list gave one. */
+    channelId: String = "",
+    avatarUrl: String = ""
 ) {
     Column(
         modifier = modifier
@@ -245,7 +248,11 @@ fun FeedVideoCard(
             verticalAlignment = Alignment.Top
         ) {
             Box(modifier = if (onChannelClick != null) Modifier.clickable(onClick = onChannelClick) else Modifier) {
-                ChannelAvatar(channelName.ifBlank { title }, size = 36.dp)
+                ChannelAvatar(
+                    channelName.ifBlank { title },
+                    size = 36.dp,
+                    imageUrl = avatarUrl.ifBlank { LocalChannelAvatars.current[channelId].orEmpty() }
+                )
             }
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {

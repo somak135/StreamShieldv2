@@ -78,6 +78,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import com.example.engine.SponsorBlockClient
+import com.example.recommend.ChannelAvatars
 import kotlinx.coroutines.channels.Channel
 import com.example.service.BackgroundPlaybackService
 import com.example.service.PlaybackCommand
@@ -501,6 +502,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         if (!visible) viewModelScope.launch(Dispatchers.IO) {
             forYou.persist()
             musicForYou.persist()
+            ChannelAvatars.persist()
         }
     }
 
@@ -700,6 +702,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     private var lastBgSignature = ""
 
     init {
+        viewModelScope.launch(Dispatchers.IO) { ChannelAvatars.load(getApplication()) }
         viewModelScope.launch(Dispatchers.IO) {
             SmartDownloads.schedule(getApplication(), prefsRepo.preferencesFlow.first().smartSizeMb)
         }
