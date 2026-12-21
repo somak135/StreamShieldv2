@@ -774,7 +774,12 @@
         '.ytp-ad-text-overlay',
         '.ytp-ad-action-interstitial',
         '.ytp-featured-product',
-        '.ytm-promoted-sparkles-web-renderer'
+        '.ytm-promoted-sparkles-web-renderer',
+        // "Try YouTube Kids · Open app" under made-for-kids videos: a slide of the carousel that
+        // also says "Comments are turned off". Its title follows the slide shown, so it goes too.
+        'yt-carousel-item-view-model:has(a[href*="ytkids."])',
+        'yt-video-metadata-carousel-view-model:has(a[href*="ytkids."]) .ytVideoMetadataCarouselViewModelTitleSection',
+        'yt-video-metadata-carousel-view-model:has(a[href*="ytkids."]):not(:has(yt-comments-entry-point-message-view-model))'
     ].join(',\n') + ' { display: none !important; }';
 
     // Kept as in the original app (known to work in Android PiP): everything but the player is

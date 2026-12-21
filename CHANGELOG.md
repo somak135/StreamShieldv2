@@ -7,6 +7,11 @@ Releases are published from version tags: <https://github.com/streamshield-app/S
 In [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) after `c6f91f2` (the fork
 keeps its application id `com.aistudio.streamshield.vytkzp`):
 
+- **Lists keep your place.** Home, Music, Subscriptions and Library used to jump back to the top
+  after another tab, a video or a channel page; like the YouTube app they now stay where you
+  were. Tapping the tab you are on takes its list back to the top.
+- **No "Try YouTube Kids" advert** under made-for-kids videos; their "Comments are turned off"
+  note stays.
 - **Looks and moves more like the YouTube app.** The video page shows the video at the very top
   (no website header above it) and no longer flashes "Tap to unmute". Minimising, the pull-down,
   opening the player and moving between pages use the YouTube app's timings (410 ms to the

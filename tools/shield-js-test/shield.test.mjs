@@ -105,6 +105,13 @@ function watchPage() {
 <button id="subsTab">Subscriptions</button>
 <ytm-promoted-sparkles-web-renderer id="feedAd">Sponsored</ytm-promoted-sparkles-web-renderer>
 <ytm-rich-item-renderer id="realItem">Real video</ytm-rich-item-renderer>
+<yt-video-metadata-carousel-view-model id="kidsCarousel">
+  <div id="kidsTitle" class="ytVideoMetadataCarouselViewModelTitleSection">Try YouTube Kids</div>
+  <div class="ytVideoMetadataCarouselViewModelCarouselContainer">
+    <yt-carousel-item-view-model id="kidsSlide"><a href="https://ytkids.app.goo.gl/x">Open app</a></yt-carousel-item-view-model>
+    <yt-carousel-item-view-model id="commentsOffSlide"><yt-comments-entry-point-message-view-model>Comments are turned off.</yt-comments-entry-point-message-view-model></yt-carousel-item-view-model>
+  </div>
+</yt-video-metadata-carousel-view-model>
 <ytm-pivot-bar-renderer id="pivotBar">Home Shorts Subscriptions You</ytm-pivot-bar-renderer>
 <a id="videoLink" href="/watch?v=other123456"><span id="videoLinkTitle">Other video</span></a>
 <a id="channelLink" href="/@testchannel">Test Channel</a>
@@ -339,6 +346,18 @@ console.log('JSON pruning');
     }));
     check('cosmetic filter hides promoted renderer', cosmetic.ad === 'none', cosmetic);
     check('cosmetic filter leaves real items visible', cosmetic.real !== 'none', cosmetic);
+
+    const kids = await page.evaluate(() => {
+        const d = (id) => getComputedStyle(document.getElementById(id)).display;
+        return { carousel: d('kidsCarousel'), title: d('kidsTitle'), slide: d('kidsSlide'), comments: d('commentsOffSlide') };
+    });
+    check('YouTube Kids slide and its title hidden', kids.slide === 'none' && kids.title === 'none', kids);
+    check('"Comments are turned off" stays', kids.carousel !== 'none' && kids.comments !== 'none', kids);
+    const kidsOnly = await page.evaluate(() => {
+        document.getElementById('commentsOffSlide').remove();
+        return getComputedStyle(document.getElementById('kidsCarousel')).display;
+    });
+    check('carousel with only the YouTube Kids slide hidden', kidsOnly === 'none', kidsOnly);
 
     const topbar = await page.evaluate(() => ({
         openApp: getComputedStyle(document.getElementById('openAppRenderer')).display,
