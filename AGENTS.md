@@ -216,7 +216,10 @@ installs on a phone over USB.
   on top (z 2) and is scaled from its top left, moved to the card at the bottom right and clipped
   to its top 16:9 (`FloatingClipShape`), so the live video plays in the card. Compose hit-tests the
   clipped layer, so touches outside the card reach the tabs. The card's controls are a separate
-  overlay (z 2.5). Everything else keeps the mini-player bar. In PiP the layer must be reset to
+  overlay (z 2.5): a tap expands; a swipe down past half its height, or sideways past a third of
+  its width, closes it (`cardDrag` moves the page layer and the overlay together; its callbacks go
+  through `rememberUpdatedState`, the gesture handler outlives recompositions). Everything else
+  keeps the mini-player bar. In PiP the layer must be reset to
   identity explicitly (an early return keeps the last scale). When `canFloat` turns false (closed,
   a download or YouTube Music took over) the card goes down and out and the page returns under
   the tabs.

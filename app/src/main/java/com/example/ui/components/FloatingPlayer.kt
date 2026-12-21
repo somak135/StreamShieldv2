@@ -19,10 +19,15 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
@@ -66,6 +71,17 @@ object FloatingPlayer {
         Rect(right - width, bottom - height, right, bottom)
     }
 
+    /**
+     * A swipe sends the card away (closes it) past these shares of its size: down, or sideways
+     * either way. Shorter swipes spring back.
+     */
+    const val DISMISS_DOWN = 0.5f
+    const val DISMISS_SIDEWAYS = 0.35f
+
+    /** True if a card swiped by [drag] (px) is let go far enough to close. */
+    fun swipedAway(drag: Offset, card: Rect): Boolean =
+        drag.y > card.height * DISMISS_DOWN || kotlin.math.abs(drag.x) > card.width * DISMISS_SIDEWAYS
+
     /** A YouTube (not Music) watch page, whose video sits at the top 16:9 of the page. */
     fun isWatchPage(url: String): Boolean {
         val uri = try { Uri.parse(url) } catch (_: Exception) { return false }
@@ -99,7 +115,9 @@ class FloatingClipShape(
 
 /**
  * Controls over the floating video: a tap expands it; play/pause at the top left and close at the
- * top right (as in the YouTube app); the progress along the bottom edge.
+ * top right (as in the YouTube app); the progress along the bottom edge. The card can be swiped
+ * away: [dragOffset] is where the finger has moved it (the page under it moves along), [onDrag]
+ * reports each move and [onDragEnd] the release (the caller decides: away or back).
  */
 @Composable
 fun FloatingPlayerControls(
@@ -108,16 +126,31 @@ fun FloatingPlayerControls(
     onExpand: () -> Unit,
     onTogglePlay: () -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    dragOffset: Offset = Offset.Zero,
+    onDrag: (Offset) -> Unit = {},
+    onDragEnd: () -> Unit = {}
 ) {
     val density = LocalDensity.current
     val widthDp = with(density) { rect.width.toDp() }
     val heightDp = with(density) { rect.height.toDp() }
+    // The gesture handler lives across recompositions: always call the latest callbacks.
+    val currentOnDrag by rememberUpdatedState(onDrag)
+    val currentOnDragEnd by rememberUpdatedState(onDragEnd)
     Box(
         modifier = modifier
-            .offset { IntOffset(rect.left.roundToInt(), rect.top.roundToInt()) }
+            .offset { IntOffset((rect.left + dragOffset.x).roundToInt(), (rect.top + dragOffset.y).roundToInt()) }
             .size(widthDp, heightDp)
             .clip(RoundedCornerShape(FloatingPlayer.CORNER))
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragEnd = { currentOnDragEnd() },
+                    onDragCancel = { currentOnDragEnd() }
+                ) { change, amount ->
+                    change.consume()
+                    currentOnDrag(amount)
+                }
+            }
             .clickable(onClick = onExpand)
             .testTag("floating_player")
     ) {

@@ -40,6 +40,8 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.ui.graphics.Color
 import androidx.core.view.WindowCompat
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.TransformOrigin
 import com.example.ui.components.AccelerateDecelerateEasing
 import com.example.ui.components.FloatingClipShape
@@ -573,6 +575,10 @@ fun StreamShieldApp(
     var playerWidthPx by remember { mutableIntStateOf(1) }
     // 0 = the full video page, 1 = shrunk into the floating card (live mini-player).
     val floatProgress = remember { Animatable(0f) }
+    // Where a swipe has moved the floating card (px); it fades as it goes.
+    val cardDrag = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+    fun cardDragAlpha(cardWidth: Float): Float =
+        1f - 0.6f * (cardDrag.value.getDistance() / cardWidth.coerceAtLeast(1f)).coerceIn(0f, 1f)
     val slideShowing by remember { derivedStateOf { playerSlide.value > 0.001f || floatProgress.value > 0.001f } }
 
     // Like the YouTube app: a video fills the screen with the player controls; Back or
@@ -634,6 +640,7 @@ fun StreamShieldApp(
             playerSlide.snapTo(0f)
             floatProgress.snapTo(0f)
         }
+        cardDrag.snapTo(Offset.Zero)
     }
 
     // Pull-down on the video page: the player follows the finger (shrinking towards the floating
@@ -731,8 +738,9 @@ fun StreamShieldApp(
                             transformOrigin = TransformOrigin(0f, 0f)
                             scaleX = s
                             scaleY = s
-                            translationX = card.left * p
-                            translationY = (card.top - pageTop * cardScale) * p + playerSlide.value * playerHeightPx
+                            translationX = card.left * p + cardDrag.value.x
+                            translationY = (card.top - pageTop * cardScale) * p + playerSlide.value * playerHeightPx +
+                                cardDrag.value.y
                             shape = FloatingClipShape(p, pageTop, size.width * 9f / 16f, FloatingPlayer.CORNER.toPx(), s)
                             clip = true
                         } else {
@@ -742,8 +750,10 @@ fun StreamShieldApp(
                             translationY = playerSlide.value * playerHeightPx
                             clip = false
                         }
-                        // As in the YouTube app, the page fades as it goes down to the mini-player.
-                        alpha = 1f - Motion.PLAYER_SLIDE_FADE * playerSlide.value
+                        // As in the YouTube app, the page fades as it goes down to the mini-player
+                        // (and the floating card as it is swiped away).
+                        alpha = (1f - Motion.PLAYER_SLIDE_FADE * playerSlide.value) *
+                            (if (p > 0f) cardDragAlpha(size.width * FloatingPlayer.WIDTH_FRACTION) else 1f)
                     },
                 bottomBar = if (tabsUnderPage) {
                     {
@@ -811,16 +821,34 @@ fun StreamShieldApp(
             // The floating card's own controls, once it has settled in its corner.
             val floatSettled by remember { derivedStateOf { floatProgress.value >= 0.999f && playerSlide.value < 0.001f } }
             if (floating && floatSettled && !isInPipMode) {
+                val card = FloatingPlayer.cardRect(playerWidthPx.toFloat(), playerHeightPx.toFloat(), density)
+                val closeCard = {
+                    PlaybackCommands.send(PlaybackCommand.PAUSE)
+                    viewModel.dismissMiniPlayer()
+                }
                 FloatingPlayerControls(
-                    rect = FloatingPlayer.cardRect(playerWidthPx.toFloat(), playerHeightPx.toFloat(), density),
+                    rect = card,
                     video = videoState,
                     onExpand = viewModel::expandPlayer,
                     onTogglePlay = { PlaybackCommands.send(PlaybackCommand.TOGGLE) },
-                    onClose = {
-                        PlaybackCommands.send(PlaybackCommand.PAUSE)
-                        viewModel.dismissMiniPlayer()
-                    },
-                    modifier = Modifier.zIndex(2.5f)
+                    onClose = closeCard,
+                    modifier = Modifier.zIndex(2.5f).graphicsLayer { alpha = cardDragAlpha(card.width) },
+                    dragOffset = cardDrag.value,
+                    onDrag = { delta -> scope.launch { cardDrag.snapTo(cardDrag.value + delta) } },
+                    onDragEnd = {
+                        scope.launch {
+                            if (FloatingPlayer.swipedAway(cardDrag.value, card)) {
+                                // Away in the direction it was swiped, then closed.
+                                val d = cardDrag.value
+                                val far = if (d.y > kotlin.math.abs(d.x)) Offset(d.x, card.height * 3f)
+                                else Offset(if (d.x > 0) card.width * 2f else -card.width * 2f, d.y)
+                                cardDrag.animateTo(far, tween(200, easing = DecelerateEasing))
+                                closeCard()
+                            } else {
+                                cardDrag.animateTo(Offset.Zero, tween(250, easing = DecelerateEasing))
+                            }
+                        }
+                    }
                 )
             }
 
