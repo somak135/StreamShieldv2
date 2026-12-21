@@ -120,6 +120,9 @@ The page script. It is idempotent: it returns early if `window.__streamShield` e
    Batched responses (arrays) and wrappers (`{playerResponse, response}`, as returned for in-app
    navigation) are pruned element by element. `setTimeout` calls with exactly 17000 ms and a
    native-code callback are shortened to 17 ms (uBlock Origin's `nano-stb` rule for YouTube).
+   Not tied to ads: `requestIdleCallback` timeouts are capped at 200 ms, because the WebView gives
+   a YouTube page with a turning spinner no idle time and YouTube's scheduler otherwise waited 3 s
+   per step to finish a loaded video page.
 2. **Background play:** overrides `document.hidden` / `visibilityState`, and stops page-level
    `visibilitychange`/`blur`/`pagehide`/`freeze` events with capture listeners registered first.
 3. **Cosmetic CSS** for leftover ad slots, plus a PiP layout stylesheet. `hideOpenAppButton()`
@@ -469,7 +472,8 @@ button, calls `onHideCustomView`.
   YouTube's topic pages, `data/ResumeRuleTest.kt` where opened videos continue, `data/SleepRuleTest.kt` the sleep timer and
   "Still watching?".
 - `tools/shield-js-test/shield.test.mjs` runs `shield.js` in headless Chromium against mock
-  YouTube pages. It covers pruning, the ad fallback, background-play events, speed, SponsorBlock,
+  YouTube pages. It covers pruning, the ad fallback, the 17 s timer rule, the idle-callback cap
+  (against a stand-in for the WebView's missing idle time), background-play events, speed, SponsorBlock,
   PiP layout, page routing, the heartbeat, play/pause tap fixes, Subscribe and Like / Dislike
   buttons, feed previews left muted, pull-down
   gestures, the browse-page fade, resuming after a reload and parse overhead. It cannot catch

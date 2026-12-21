@@ -25,6 +25,8 @@
  *   8. Pull-down gestures (refresh / minimize) are reported to the app, which draws them.
  *   9. YouTube's Subscribe, Like and Dislike buttons work in the app (no account).
  *  10. Browse page: a short fade while YouTube swaps pages.
+ *  11. Idle-callback timeouts are capped: the WebView gives YouTube's pages no idle time while
+ *      a spinner turns, and YouTube's scheduler waited out 3 s timeouts to finish a video page.
  *
  * Native side talks to this script through window.__streamShield.* and receives events through
  * window.StreamShieldBridge (an @JavascriptInterface object).
@@ -655,6 +657,35 @@
         };
         try { window.setTimeout.toString = function () { return fnToString.call(nativeSetTimeout); }; } catch (e) {}
     })();
+
+    // YouTube's page scheduler (scheduler.js) queues the steps that finish a loaded watch page
+    // (player controls, title, the list under the video) with requestIdleCallback and a 3000 ms
+    // timeout. In the app's WebView a YouTube page whose loading spinner is turning never gets
+    // idle time, so each step ran only when its timeout expired: two of them in a row left the
+    // video playing alone for ~6 s (HANDOFF 4.1, measured 2026-12-20). Explicit timeouts are
+    // capped; idle time is still used when the browser has some, and callbacks without a timeout
+    // are left alone. Not tied to the ad shield.
+    var IDLE_TIMEOUT_CAP_MS = 200;
+    var idleStats = { calls: 0, capped: 0, timedOut: 0 };
+    (function installIdleCap() {
+        var nativeIdle = window.requestIdleCallback;
+        if (typeof nativeIdle !== 'function') return;
+        var fnToString = Function.prototype.toString;
+        window.requestIdleCallback = function (callback, options) {
+            idleStats.calls++;
+            var timeout = options && options.timeout;
+            if (typeof callback !== 'function' || !(timeout > IDLE_TIMEOUT_CAP_MS)) {
+                return nativeIdle.apply(window, arguments);
+            }
+            idleStats.capped++;
+            return nativeIdle.call(window, function (deadline) {
+                if (deadline && deadline.didTimeout) idleStats.timedOut++;
+                return callback.apply(this, arguments);
+            }, { timeout: IDLE_TIMEOUT_CAP_MS });
+        };
+        try { window.requestIdleCallback.toString = function () { return fnToString.call(nativeIdle); }; } catch (e) {}
+    })();
+    internals.idle = function () { return idleStats; };
 
     // ---------------------------------------------------------------------------------------
     // 2. Background play: keep the page visible and swallow visibility/pause triggers.

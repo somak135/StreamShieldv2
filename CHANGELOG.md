@@ -7,6 +7,16 @@ Releases are published from version tags: <https://github.com/streamshield-app/S
 In [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) after `c6f91f2` (the fork
 keeps its application id `com.aistudio.streamshield.vytkzp`):
 
+- **Fixed: a video opened from the app's lists played alone for ~5 s** (no controls, nothing
+  under it, a tap paused it; HANDOFF 4.1). Found on the PC with the new diagnostics and a
+  DevTools trace: YouTube's page scheduler finishes a loaded video page (controls, title, the list
+  under the video) through idle callbacks with a 3 s timeout, and in the app's WebView a YouTube
+  page whose loading spinner is turning never gets idle time, so two of those steps each waited
+  the full 3 s. Not the ad shield (the same with Ad blocking off), not the network or the app's
+  start-up work. `shield.js` now caps idle-callback timeouts at 200 ms (callbacks without a
+  timeout are left alone). Emulator, video opened from History: title and list 2.1–3.3 s after
+  the tap instead of 6.1–7.8 s; Settings → Diagnostics "Title / list under the video" 2.1 s
+  instead of 7.6 s.
 - **Docs for the next phase** (on a PC with Android Studio): `docs/HANDOFF.md` (status, signing
   keys and install channels, what is verified, open problems with what is known), `docs/ROADMAP.md`
   (four tiers towards the YouTube app's fluid feel, with risks and how to measure) and

@@ -217,7 +217,8 @@ function nextResponse(kind) {
         contents: { singleColumnWatchNextResults: results } };
 }
 
-async function openWatchPage(config = {}, startUrl = 'https://m.youtube.com/watch?v=abc123def45') {
+// beforeShield: an extra init script that runs before shield.js (e.g. to stand in for a WebView API).
+async function openWatchPage(config = {}, startUrl = 'https://m.youtube.com/watch?v=abc123def45', beforeShield = '') {
     const context = await browser.newContext();
     const page = await context.newPage();
     await page.route('**/*', async (route) => {
@@ -263,6 +264,7 @@ async function openWatchPage(config = {}, startUrl = 'https://m.youtube.com/watc
         return route.fulfill({ status: 404, body: '' });
     });
     await page.addInitScript(bridgeInit({ adBlock: true, bgPlay: true, speed: 1.0, pip: false, sponsorSkip: true, ...config }));
+    if (beforeShield) await page.addInitScript(beforeShield);
     await page.addInitScript(shieldJs);
     await page.goto(startUrl);
     await page.waitForFunction(() => {
@@ -438,6 +440,59 @@ console.log('17 s player timer');
         setTimeout(() => { clearTimeout(id); resolve(fired); }, 400);
     }));
     check('with the ad shield off, the timer is left alone', plain === false, plain);
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log('Idle callbacks (YouTube\'s page scheduler)');
+// The app's WebView, seen on 2026-12-20: on a YouTube page with its spinner turning, an idle
+// callback never gets idle time and runs only when its timeout expires (or never, without one).
+// YouTube's scheduler.js passes 3000 ms, so each step that finishes a loaded video page waited 3 s.
+const STARVED_IDLE = `
+    window.requestIdleCallback = function (cb, opts) {
+      var t = opts && opts.timeout;
+      if (!(t > 0)) return 0;
+      return setTimeout(function () { cb({ didTimeout: true, timeRemaining: function () { return 0; } }); }, t);
+    };
+    window.cancelIdleCallback = function (id) { clearTimeout(id); };`;
+{
+    const { context, page } = await openWatchPage({}, undefined, STARVED_IDLE);
+    const ran = await page.evaluate(() => new Promise((resolve) => {
+        const t0 = performance.now();
+        requestIdleCallback((d) => resolve({ ms: performance.now() - t0, timedOut: d.didTimeout }), { timeout: 3000 });
+    }));
+    check('a 3 s idle callback runs after ~200 ms when the page never gets idle time', ran.ms >= 150 && ran.ms < 700, ran);
+    const short = await page.evaluate(() => new Promise((resolve) => {
+        const t0 = performance.now();
+        requestIdleCallback(() => resolve(performance.now() - t0), { timeout: 50 });
+    }));
+    check('shorter timeouts are kept as they are', short >= 40 && short < 180, short);
+    const leftAlone = await page.evaluate(() => new Promise((resolve) => {
+        let fired = false;
+        requestIdleCallback(() => { fired = true; });
+        setTimeout(() => resolve(fired), 500);
+    }));
+    check('callbacks without a timeout are left alone', leftAlone === false, leftAlone);
+    const cancelled = await page.evaluate(() => new Promise((resolve) => {
+        let fired = false;
+        const id = requestIdleCallback(() => { fired = true; }, { timeout: 3000 });
+        cancelIdleCallback(id);
+        setTimeout(() => resolve(fired), 400);
+    }));
+    check('cancelIdleCallback still cancels a capped callback', cancelled === false, cancelled);
+    const stats = await page.evaluate(() => window.__streamShield.internals.idle());
+    check('capped callbacks that timed out are counted', stats.capped === 2 && stats.timedOut === 1 && stats.calls === 4, stats);
+    await context.close();
+}
+{
+    // Headless Chromium has idle time: the browser's own scheduling is still used.
+    const { context, page } = await openWatchPage();
+    const idle = await page.evaluate(() => new Promise((resolve) => {
+        requestIdleCallback((d) => resolve({ timedOut: d.didTimeout, left: d.timeRemaining() }), { timeout: 3000 });
+    }));
+    check('with idle time, the callback still runs in idle time', idle.timedOut === false, idle);
+    const looksNative = await page.evaluate(() => String(window.requestIdleCallback).indexOf('[native code]') !== -1);
+    check('requestIdleCallback still looks native to the page', looksNative, looksNative);
     await context.close();
 }
 

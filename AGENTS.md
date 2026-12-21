@@ -162,6 +162,17 @@ installs on a phone over USB.
   ~5 s after the tap. The server enforces it: removing the backoff from the response makes the
   player retry and wait longer, and letting the ad play while fast-forwarding takes 13–22 s.
   Videos without a scheduled pre-roll start in ~1 s. Measure with `tools/device-probe`.
+- **Idle callbacks get no idle time (slow video page).** In the app's WebView a YouTube page
+  whose loading spinner is turning gets no idle time: every `requestIdleCallback` runs only when
+  its timeout expires (found 2026-12-20 with a DevTools trace; `FireIdleCallback` with
+  `allotted 0`, `timedOut`). YouTube's `scheduler.js` finishes a loaded watch page (controls,
+  title, the list under the video) through two such callbacks with 3000 ms timeouts, so a video
+  opened from the app's lists played alone for ~6 s (HANDOFF 4.1). `shield.js` caps explicit
+  idle timeouts at 200 ms (`IDLE_TIMEOUT_CAP_MS`); callbacks without a timeout are left alone.
+  Desktop Chromium has idle time on the same page, so it does not show this; the tests stand in
+  for the starved WebView, and on a device `window.__streamShield.internals.idle()` counts calls,
+  capped calls and capped calls that timed out. A trivial page in the same WebView, even with an
+  animation, does get idle time; why the YouTube page does not is not known.
 - **Layout after PiP/fullscreen.** YouTube sizes its player in JavaScript. After PiP or fullscreen
   transitions, call `nudgeLayout()` or the player stays cropped.
 - **Two pages, one player.** Only the player page plays. The browse page refuses playback and

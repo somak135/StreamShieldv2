@@ -95,11 +95,10 @@ check, so nothing there can actually play):
 
 Tests:
 
-- 202 `shield.js` tests pass (`tools/shield-js-test/shield.test.mjs`).
-- 83 JVM/Robolectric unit tests in `app/src/test`. Before this push's Kotlin changes they passed on
-  CI run #7, and `SleepRuleTest` locally. `ShareLinkRuleTest` (new) was checked by hand only. The
-  next CI run (or `gradlew testDebugUnitTest` on the PC) is the first full run of all 83 with the
-  current code.
+- 209 `shield.js` tests pass (`tools/shield-js-test/shield.test.mjs`; 202 before the idle-callback
+  cap, 2026-12-20).
+- 83 JVM/Robolectric unit tests in `app/src/test`: all passed on the PC on 2026-12-20
+  (`gradlew testDebugUnitTest`), including `ShareLinkRuleTest`.
 
 **Not tested on a phone yet:**
 
@@ -118,6 +117,42 @@ History), most often right after starting the app, plays at the top with picture
 about 5 s there are no controls, tapping the video pauses it, and nothing shows below it. Videos
 tapped inside the player page (the list under a video) never do this.
 
+**Status (2026-12-20, PC): cause found, fixed in `shield.js`; verified on the emulator, not yet on
+the phone.**
+
+- **Cause.** YouTube's page scheduler (`scheduler.js`) finishes a loaded watch page (player
+  controls, title, the list under the video) through `requestIdleCallback` with a 3000 ms
+  timeout. In the app's WebView a YouTube page whose loading spinner (`ytm-app > div.spinner`,
+  an infinite CSS animation) is turning gets **no idle time**: in a DevTools trace every
+  `FireIdleCallback` had `allotted 0`, `timedOut`. Two of those steps run one after the other, so
+  the video played alone for 2 × 3 s. During the wait the renderer's main thread was mostly idle
+  (76–286 ms of work per second) and nothing was downloading.
+- **Not the cause:** the ad shield (equally slow with Ad blocking off), the network, the app's
+  start-up work (a warm open with nothing else running was the slowest case), the app's cover.
+- **Controls.** Desktop Chromium with Pixel 7 emulation, same network, with and without
+  `shield.js`: title and list ~0.1 s after playback starts. A trivial page in the same WebView,
+  even with a CSS or rAF animation, gets idle time; on the YouTube page, cancelling its two
+  running animations brought idle time back. Why the YouTube page starves completely is not
+  known (somewhere in Chromium's scheduler); the fix does not depend on it.
+- **Fix.** `shield.js` caps explicit idle-callback timeouts at 200 ms (callbacks without a
+  timeout are left alone); tests stand in for the starved WebView.
+- **Numbers** (emulator, Android 17, WebView 145, video opened from Library → History; seconds
+  after the tap):
+
+  | | playing | title + list | controls |
+  |---|---|---|---|
+  | cold start, before | 4.37 | 6.09 | 6.29 |
+  | cold start, fixed | 2.53 | 3.30 | 3.44 |
+  | app running, before | 1.16 | 7.58 | 7.74 |
+  | app running, fixed | 1.57 / 1.62 | 2.27 / 2.16 | 2.50 / 2.28 |
+
+  Settings → Diagnostics: "Title / list under the video" 7.6 s before, 2.1 s after. The page
+  download itself varies (first byte 0.1–1.2 s, the HTML up to 3 s on a cold start); in-page
+  navigation (ROADMAP tier 2) would still save that part.
+- **Checked with the fix:** autoplay to the next video with the screen off, background play,
+  PiP, YouTube Music playback. The cap fires ~0.4 times a second during playback.
+- **Still to do:** confirm on the phone (Diagnostics after a slow open).
+
 **What is known (from the code).**
 
 - Every video opened from the app's lists is a full page load:
@@ -131,7 +166,8 @@ tapped inside the player page (the list under a video) never do this.
   about 36 thumbnails ahead, and loads `feed/library` into the player page 4 s after start
   (warm-up).
 
-**Hypotheses (unverified).**
+**Hypotheses (before the PC measurements; see Status above: 1 is closest, 2 was ruled out, 3 in
+a different form: YouTube waits for idle time, not for a refused request).**
 
 1. YouTube's core player is already running while the rest of its web app (controls overlay,
    watch-next list) is still starting. A tap that pauses instead of showing controls fits this.
@@ -156,13 +192,15 @@ Diagnostics keep only the last video, so read them right after the slow one. How
 - Scripts ready also late: its code is still loading.
 - A large tap → page time: the app's side.
 
-**Next steps on the PC.**
+**Next steps on the PC** (as planned before the measurements).
 
-- Reproduce on the phone and on an emulator that can play.
+- Reproduce on the phone and on an emulator that can play. *Emulator: done (Status above).
+  Phone: still to do.*
 - Record the page load with Chrome DevTools (desktop Chrome → `chrome://inspect`; debug builds
-  enable WebView debugging, see `BrowserController`).
+  enable WebView debugging, see `BrowserController`). *Done over raw CDP (`Tracing`); the same
+  trace opens in DevTools → Performance → Load profile.*
 - Then pick between the fixes in [ROADMAP.md](ROADMAP.md) (tier 1 start-up calm, tier 2 in-page
-  navigation).
+  navigation). *Neither was needed for the ~5 s; tier 2 would still save the page download.*
 
 ### 4.2 Videos playing at 2x while the setting said 1x (2026-11-23, worked around)
 
