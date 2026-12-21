@@ -200,6 +200,16 @@ installs on a phone over USB.
   "playing" alone came early and the page showed black. It also covers reopening the video that
   was loaded (the page reloads); the old page's reports for the same video are ignored until the
   new page has started (`lastOpen.pageStartedAt`). The fallback timers stay.
+- **Native pull-down on the video** (`browser/PlayerDragLayout.kt`). The player WebView sits in
+  a layout that intercepts a downward drag starting on the video (top 16:9, minus a 24 dp strip
+  for the seek bar) once it passes the touch slop; taps, double taps, sideways and upward moves
+  stay the page's. Use raw (screen) coordinates: the layout slides down with the drag, and its
+  own coordinates halved the distance. The release decision counts distance and speed from the
+  touch-down (a fast flick can be taken over on its last move). The page script leaves such
+  pulls alone (`config.nativePull`) but still reports pulls that start below the video at the
+  top of the page. On the emulator `input swipe` flicks often pause before the finger lifts,
+  and Android then reports no speed (by design): test flicks on a phone, or check the logged
+  speed.
 - **Motion values** (`ui/components/Motion.kt`) are the YouTube app's durations and curves; use
   them for new transitions of the player and pages rather than ad-hoc numbers. After a drag,
   animate only the remaining part (`remainingMs`), decelerating.

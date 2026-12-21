@@ -15,6 +15,10 @@ keeps its application id `com.aistudio.streamshield.vytkzp`):
   as its pages inside the app, so there is no colour seam), Android's standard font replaces the
   three bundled fonts, the bottom bar is 56 dp like YouTube's instead of 80 dp, the mini-player
   is a floating card, and the status bar is black on a video page.
+- **Pull the video down natively.** Dragging the video down to minimize is handled by the app
+  itself, like in the YouTube app, instead of by the web page reporting the finger to the app:
+  the page follows the finger directly (it used to trail it, more so while YouTube was busy).
+  Taps, double-tap seeking, the seek bar and fullscreen are left to YouTube's player.
 - **No black flash when a video opens.** The thumbnail placeholder now stays until the video's
   first frame is on screen (it used to go when playback was reported, a moment before the first
   frame), and it also covers reopening the same video after closing the mini-player, which

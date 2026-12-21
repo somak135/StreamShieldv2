@@ -114,9 +114,9 @@ fun BrowserScreen(
         ) {
             AndroidView(
                 factory = {
-                    // The WebView outlives this composable (it belongs to the activity), so make
-                    // sure it is not still attached to a previous host.
-                    controller.webView.also { (it.parent as? ViewGroup)?.removeView(it) }
+                    // The WebView (in its drag layout) outlives this composable (it belongs to the
+                    // activity), so make sure it is not still attached to a previous host.
+                    controller.playerHost.also { (it.parent as? ViewGroup)?.removeView(it) }
                 },
                 modifier = Modifier.fillMaxSize()
             )

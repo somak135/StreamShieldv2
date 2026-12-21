@@ -2276,7 +2276,9 @@
         if (!target || target.nodeType !== 1 || !target.closest) return false;
         if (document.fullscreenElement || document.webkitFullscreenElement) return false;
         var onVideo = !!target.closest(PULL_VIDEO_AREA);
-        if (mode === 'minimize' && onVideo) return true;
+        // A pull that starts on the video: the app takes it natively (config.nativePull), so the
+        // page reports nothing for it.
+        if (mode === 'minimize' && onVideo) return !config.nativePull;
         if (mode === 'refresh' && onVideo) return false;
         if (!pageAtTop() || insideScrolledBox(target)) return false;
         // Dialogs, sheets and YouTube Music's player page are fixed on top of the page: their own

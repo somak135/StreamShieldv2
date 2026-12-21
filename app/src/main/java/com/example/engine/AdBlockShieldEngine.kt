@@ -58,6 +58,8 @@ object AdBlockShieldEngine {
             .put("role", role)
             .put("appVisible", appVisible)
             .put("pull", if (inPip) "off" else pull)
+            // The player page's drag layout takes pulls that start on the video (PlayerDragLayout).
+            .put("nativePull", !browse)
             .put("adBlock", prefs.adBlockEnabled)
             .put("bgPlay", prefs.backgroundPlayEnabled && !browse)
             .put("speed", prefs.playbackSpeed.toDouble())

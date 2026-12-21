@@ -1806,6 +1806,17 @@ async function drag(page, selector, dx, dy, steps = 8) {
     check('minimize: never in picture-in-picture', inPip.length === 0, inPip);
     await context.close();
 }
+{
+    // The app takes pulls on the video natively (PlayerDragLayout): the page reports none of
+    // those, but still reports a pull from the top of the page below the video.
+    const { context, page } = await openWatchPage({ pull: 'minimize', nativePull: true });
+    let ends = await drag(page, 'video', 0, 200);
+    check('native pull: a pull on the video is left to the app', ends.length === 0, ends);
+    ends = await drag(page, '.slim-video-information-title', 0, 200);
+    check('native pull: a pull from the top of the page below the video is still reported',
+        ends.length === 1 && ends[0].mode === 'minimize', ends);
+    await context.close();
+}
 
 // ---------------------------------------------------------------------------------------------
 console.log('Browse page fade');

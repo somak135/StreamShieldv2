@@ -103,8 +103,26 @@ class BrowserController(
     }
     private var destroyed = false
 
+    /**
+     * What the player screen shows: [webView] inside a layout that takes a downward drag on the
+     * video natively (pull down to minimize, [PlayerDragLayout]).
+     */
+    val playerHost = PlayerDragLayout(activity)
+
     init {
         configureWebView()
+        playerHost.addView(
+            webView,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        playerHost.dragEnabled = {
+            !destroyed && fullscreenView == null && !viewModel.isInPipMode.value &&
+                viewModel.playerPullMode.value == "minimize"
+        }
+        playerHost.onDrag = { distance -> viewModel.onWebPull(PullSource.PLAYER, "minimize", distance) }
+        playerHost.onRelease = { distance, velocity, cancelled ->
+            viewModel.onWebPullEnd(PullSource.PLAYER, "minimize", distance, velocity, cancelled)
+        }
         observeViewModel()
         // Nothing is loaded until the first video or YouTube Music. (It used to open YouTube's
         // home page here, which nobody sees: YouTube played a feed preview on it in the

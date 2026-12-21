@@ -186,6 +186,10 @@ The page script. It is idempotent: it returns early if `window.__streamShield` e
    the page (`onPull`, `onPullEnd` with distance and velocity); nothing is prevented. `config.pull`
    decides: `refresh` (browse page, YouTube Music in the Music tab), `minimize` (video page; also
    a pull that starts on the video) or `off` (and always off in PiP). The app draws the indicator.
+   On the player page a pull that starts on the video is not the page's: `config.nativePull`
+   leaves it to `PlayerDragLayout` (the WebView's parent in `BrowserController.playerHost`), which
+   takes a downward drag on the top 16:9 of the page after the touch slop, natively, and reports it
+   through the same `onWebPull` / `onWebPullEnd`.
 8. **Subscribe buttons:** taps on YouTube's Subscribe buttons are stopped in the capture phase
    (YouTube's sign-in prompt never opens) and sent as `onSubscribeTap {id, path, name}`: the video
    page's channel (player response), a channel row's link, or the channel page (its
