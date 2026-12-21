@@ -3,13 +3,19 @@ package com.example.ui.components
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -17,6 +23,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -130,12 +137,28 @@ fun PullToRefreshContainer(
         }
     }
 
+    val indicatorTop = remember { PullIndicatorTop() }
     Box(modifier = modifier.nestedScroll(connection)) {
-        content()
-        PullIndicator(
-            offsetPx = if (refreshing) maxOf(pullPx, thresholdPx) else pullPx,
-            progress = pullPx / thresholdPx,
-            refreshing = refreshing
-        )
+        CompositionLocalProvider(LocalPullIndicatorTop provides indicatorTop, content = content)
+        // Below the bar, clipped there: the circle comes out from under it.
+        val top = with(density) { indicatorTop.px.toDp() }
+        Box(modifier = Modifier.fillMaxSize().padding(top = top).clipToBounds()) {
+            PullIndicator(
+                offsetPx = if (refreshing) maxOf(pullPx, thresholdPx) else pullPx,
+                progress = pullPx / thresholdPx,
+                refreshing = refreshing
+            )
+        }
     }
 }
+
+/**
+ * Where the pull-to-refresh circle comes from, below a bar over the list (Home's title and chips,
+ * [HideOnScrollLayout]), as in the YouTube app; the top of the screen otherwise.
+ */
+@Stable
+class PullIndicatorTop {
+    var px by mutableIntStateOf(0)
+}
+
+val LocalPullIndicatorTop = staticCompositionLocalOf<PullIndicatorTop?> { null }

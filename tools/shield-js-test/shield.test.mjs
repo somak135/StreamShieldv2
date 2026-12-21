@@ -392,6 +392,19 @@ console.log('JSON pruning');
         return getComputedStyle(document.getElementById('kidsCarousel')).display;
     });
     check('carousel with only the YouTube Kids slide hidden', kidsOnly === 'none', kidsOnly);
+    const families = await page.evaluate(() => {
+        const c = document.createElement('yt-video-metadata-carousel-view-model');
+        c.innerHTML = '<div class="ytVideoMetadataCarouselViewModelTitleSection">Choices for families</div>' +
+            '<yt-carousel-item-view-model id="familySlide"><a href="https://www.youtube.com/myfamily/#mf-compare">Learn more</a></yt-carousel-item-view-model>' +
+            '<yt-carousel-item-view-model id="familyComments"><yt-comments-entry-point-message-view-model>Comments are turned off.</yt-comments-entry-point-message-view-model></yt-carousel-item-view-model>';
+        document.body.appendChild(c);
+        const d = (el) => getComputedStyle(el).display;
+        const out = { slide: d(c.querySelector('#familySlide')), title: d(c.firstElementChild), comments: d(c.querySelector('#familyComments')) };
+        c.remove();
+        return out;
+    });
+    check('"Choices for families" slide hidden, comments note kept',
+        families.slide === 'none' && families.title === 'none' && families.comments !== 'none', families);
 
     const topbar = await page.evaluate(() => ({
         openApp: getComputedStyle(document.getElementById('openAppRenderer')).display,
@@ -439,23 +452,27 @@ console.log('JSON pruning');
     check('other pages keep the website header', watchTop.onResults.bar !== 'none' && watchTop.onResults.top === 48, watchTop);
     check('back on a video page: header hidden again', watchTop.backOnWatch.bar === 'none', watchTop);
 
-    // The app's light theme is a faint cream: a light (white) YouTube page gets the same cream,
-    // a dark one stays as it is.
-    const cream = await page.evaluate(() => {
+    // The app's themes are a faint cream and pure black: a light (white) YouTube page gets the
+    // cream, a dark (#0F0F0F) one black, any other is left alone.
+    const backgrounds = await page.evaluate(() => {
         const root = document.documentElement;
-        const bg = () => getComputedStyle(root).backgroundColor;
-        root.style.backgroundColor = '#0f0f0f';
-        window.__streamShield.setConfig({});
-        const dark = { marked: root.classList.contains('ss-cream'), bg: bg() };
-        root.style.backgroundColor = '#fff';
-        window.__streamShield.setConfig({});
-        const light = { marked: root.classList.contains('ss-cream'), bg: bg() };
+        const look = (color) => {
+            root.classList.remove('ss-cream', 'ss-black');
+            root.style.backgroundColor = color;
+            window.__streamShield.setConfig({});
+            return { cls: [...root.classList].filter((c) => c === 'ss-cream' || c === 'ss-black').join(''), bg: getComputedStyle(root).backgroundColor };
+        };
+        const out = { light: look('#fff'), dark: look('#0f0f0f'), other: look('#123456') };
         root.style.backgroundColor = '';
-        root.classList.remove('ss-cream');
-        return { dark, light };
+        root.classList.remove('ss-cream', 'ss-black');
+        return out;
     });
-    check('a dark YouTube page is left dark', !cream.dark.marked && cream.dark.bg === 'rgb(15, 15, 15)', cream);
-    check('a light YouTube page gets the cream background', cream.light.marked && cream.light.bg === 'rgb(252, 250, 244)', cream);
+    check('a light YouTube page gets the cream background',
+        backgrounds.light.cls === 'ss-cream' && backgrounds.light.bg === 'rgb(252, 250, 244)', backgrounds);
+    check('a dark YouTube page gets pure black',
+        backgrounds.dark.cls === 'ss-black' && backgrounds.dark.bg === 'rgb(0, 0, 0)', backgrounds);
+    check('another page background is left alone',
+        backgrounds.other.cls === '' && backgrounds.other.bg === 'rgb(18, 52, 86)', backgrounds);
 
     // Less like a browser: no tap highlight, no text selection (except text fields and the video
     // description), links and images not draggable.

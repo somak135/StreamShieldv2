@@ -15,7 +15,12 @@ keeps its application id `com.aistudio.streamshield.vytkzp`):
   switched off. YouTube's pages in the app follow it too (a video already open keeps its colours
   until the next one). The light theme is a very faint cream (`#FCFAF4`) with greys darkened
   from it as YouTube's are from white (it was bluish, with pink bars); YouTube's light pages in
-  the app get the same cream. On a video page the status bar is black as intended (it never was).
+  the app get the same cream. Dark is always pure black (the separate "Pure black" switch is
+  gone), YouTube's dark pages too. On a video page the status bar is black as intended (it never
+  was). Home's pull-to-refresh circle comes out from under the chips, as in the YouTube app.
+- **Tidier pages:** Subscriptions no longer shows a "Long-press a channel to star it" hint (the
+  star is still in the long-press menu), and the "Choices for families" promo under children's
+  videos is hidden like the YouTube Kids one.
 - **New logo** ("Sonic Flow, Solar Flare": a gradient play symbol between sound bars on a
   near-black square) for the app icon, the themed icon and the logo in the top bars, drawn as
   vectors from the SVG in `tools/icons`.

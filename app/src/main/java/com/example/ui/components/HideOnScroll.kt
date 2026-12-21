@@ -99,6 +99,8 @@ fun HideOnScrollLayout(
     modifier: Modifier = Modifier,
     content: @Composable (top: Dp) -> Unit
 ) {
+    // A refresh circle around this layout comes out from under the bar ([PullIndicatorTop]).
+    val pullTop = LocalPullIndicatorTop.current
     CompositionLocalProvider(LocalHideOnScroll provides state) {
         SubcomposeLayout(modifier.nestedScroll(state.connection)) { constraints ->
             val headerPlaceables = subcompose(Slot.Header) {
@@ -108,6 +110,7 @@ fun HideOnScrollLayout(
             }.map { it.measure(constraints.copy(minHeight = 0)) }
             val headerHeight = headerPlaceables.maxOfOrNull { it.height } ?: 0
             state.heightPx = headerHeight
+            if (pullTop != null && pullTop.px != headerHeight) pullTop.px = headerHeight
             val top = headerHeight.toDp()
             val contentPlaceables = subcompose(Slot.Content) { content(top) }.map { it.measure(constraints) }
             layout(constraints.maxWidth, constraints.maxHeight) {

@@ -187,16 +187,6 @@ fun SubscriptionsScreen(
                     }
                 }
             }
-            if (starred.isEmpty()) {
-                item {
-                    Text(
-                        "Long-press a channel to star it: starred channels show up more in For you.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
-                    )
-                }
-            }
             if (feed.isEmpty()) {
                 item {
                     Text(

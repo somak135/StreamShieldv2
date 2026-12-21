@@ -32,7 +32,7 @@ val ObsidianTextSecondary = Color(0xFFAAAAAA)
 // Pure AMOLED Black Palette (neutral greys above black)
 val AmoledBg = Color(0xFF000000)
 val AmoledSurface = Color(0xFF000000)
-val AmoledSurfaceElevated = Color(0xFF161616)
+val AmoledSurfaceElevated = Color(0xFF1A1A1A)
 
 // Light theme: a very faint cream (the owner's choice, 2026-12-21) instead of YouTube's pure
 // white. The greys are the cream darkened as YouTube darkens white (5% black for chips, 10% for

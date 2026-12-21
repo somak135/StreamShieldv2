@@ -54,7 +54,6 @@ import com.example.data.ShieldPreferencesState
 import com.example.data.ThemeMode
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
-import com.example.ui.theme.isAppInDarkTheme
 import com.example.data.formatCount
 import com.example.data.formatSpeedBadge
 import com.example.ui.BlockCounts
@@ -93,7 +92,6 @@ fun SettingsScreen(
     onToggleAutoPip: (Boolean) -> Unit,
     onOpenSpeedSheet: () -> Unit,
     onSetThemeMode: (String) -> Unit,
-    onToggleAmoledBlack: (Boolean) -> Unit,
     onResetCounts: () -> Unit,
     onToggleAutoplay: (Boolean) -> Unit,
     onToggleShowStartTime: (Boolean) -> Unit,
@@ -324,19 +322,6 @@ fun SettingsScreen(
                                     )
                                 }
                             }
-                        }
-                        // Pure black applies whenever the app is dark (also a dark phone with "Match device").
-                        if (isAppInDarkTheme(preferences.themeMode)) {
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-                            SettingToggleRow(
-                                icon = Icons.Default.Contrast,
-                                iconTint = CyberCyan,
-                                title = "Pure black",
-                                subtitle = "True black backgrounds for OLED screens",
-                                checked = preferences.amoledBlackMode,
-                                onCheckedChange = onToggleAmoledBlack,
-                                testTag = "setting_amoled_switch"
-                            )
                         }
                     }
                 }

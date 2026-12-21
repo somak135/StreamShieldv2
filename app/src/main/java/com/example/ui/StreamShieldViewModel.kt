@@ -1359,10 +1359,6 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch { prefsRepo.setThemeMode(mode) }
     }
 
-    fun toggleAmoledBlack(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setAmoledBlackMode(enabled) }
-    }
-
     fun toggleAdBlock(enabled: Boolean) {
         viewModelScope.launch {
             prefsRepo.setAdBlockEnabled(enabled)

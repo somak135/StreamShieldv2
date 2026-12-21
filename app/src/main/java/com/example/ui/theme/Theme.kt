@@ -40,12 +40,18 @@ private val ObsidianDarkColorScheme = darkColorScheme(
     onError = Color.White
 )
 
-private val AmoledDarkColorScheme = ObsidianDarkColorScheme.copy(
+/**
+ * The dark theme: pure black (the owner's choice, 2026-12-21; there is no separate "pure black"
+ * switch any more), so OLED screens switch the background pixels off. Chips are 10% white over
+ * black (#1A1A1A), as YouTube's see-through greys are on its pages, which shield.js turns black
+ * too; raised surfaces keep YouTube's dark greys.
+ */
+private val PureBlackDarkColorScheme = ObsidianDarkColorScheme.copy(
     background = AmoledBg,
     surface = AmoledSurface,
     surfaceVariant = AmoledSurfaceElevated,
     surfaceContainerLowest = AmoledBg,
-    surfaceContainerLow = Color(0xFF0C0C0C)
+    surfaceContainerLow = Color(0xFF0D0D0D)
 )
 
 private val DaylightLightColorScheme = lightColorScheme(
@@ -95,14 +101,9 @@ fun isAppInDarkTheme(themeMode: String): Boolean = when (themeMode) {
 @Composable
 fun MyApplicationTheme(
     darkTheme: Boolean = true,
-    amoledBlack: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = when {
-        darkTheme && amoledBlack -> AmoledDarkColorScheme
-        darkTheme -> ObsidianDarkColorScheme
-        else -> DaylightLightColorScheme
-    }
+    val colorScheme = if (darkTheme) PureBlackDarkColorScheme else DaylightLightColorScheme
 
     MaterialTheme(
         colorScheme = colorScheme,

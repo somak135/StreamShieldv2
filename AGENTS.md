@@ -263,7 +263,8 @@ installs on a phone over USB.
   `DaylightBg` in `ui/theme/Color.kt`, `CREAM` in `shield.js` (light m.youtube pages: the page
   background, found white once YouTube's styles apply, is turned cream with `html.ss-cream`),
   and `window_background_light` in `res/values/colors_window.xml`. The other light greys are the
-  cream darkened by YouTube's see-through black steps (5%, 10%...).
+  cream darkened by YouTube's see-through black steps (5%, 10%...). Dark is always pure black
+  (owner's choice; no separate switch): dark m.youtube pages (#0F0F0F) get `html.ss-black`.
 - **Material `Surface` gives its children its own size** (`propagateMinConstraints`). The black
   strip behind the status bar on video pages was a direct child: it became screen-sized, sat
   under everything and never showed (invisible in the dark theme, a white status bar in the

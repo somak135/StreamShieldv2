@@ -31,7 +31,6 @@ object ThemeMode {
 data class ShieldPreferencesState(
     /** [ThemeMode]; the old on/off "dark mode" set by hand maps to light or dark. */
     val themeMode: String = ThemeMode.SYSTEM,
-    val amoledBlackMode: Boolean = false,
     val adBlockEnabled: Boolean = true,
     val sponsorSkipEnabled: Boolean = true,
     val backgroundPlayEnabled: Boolean = true,
@@ -73,7 +72,6 @@ class UserPreferencesRepository(private val context: Context) {
         /** Before the theme setting: an on/off switch that started "on" (always dark). */
         val DARK_MODE = booleanPreferencesKey("dark_mode")
         val THEME_MODE = stringPreferencesKey("theme_mode")
-        val AMOLED_BLACK = booleanPreferencesKey("amoled_black")
         val ADBLOCK_ENABLED = booleanPreferencesKey("adblock_enabled")
         val SPONSOR_SKIP = booleanPreferencesKey("sponsor_skip")
         val BACKGROUND_PLAY = booleanPreferencesKey("background_play")
@@ -106,7 +104,6 @@ class UserPreferencesRepository(private val context: Context) {
             themeMode = prefs[Keys.THEME_MODE]?.let(ThemeMode::of)
                 ?: prefs[Keys.DARK_MODE]?.let { dark -> if (dark) ThemeMode.DARK else ThemeMode.LIGHT }
                 ?: ThemeMode.SYSTEM,
-            amoledBlackMode = prefs[Keys.AMOLED_BLACK] ?: false,
             adBlockEnabled = prefs[Keys.ADBLOCK_ENABLED] ?: true,
             sponsorSkipEnabled = prefs[Keys.SPONSOR_SKIP] ?: true,
             backgroundPlayEnabled = prefs[Keys.BACKGROUND_PLAY] ?: true,
@@ -134,10 +131,6 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setThemeMode(mode: String) {
         context.dataStore.edit { it[Keys.THEME_MODE] = ThemeMode.of(mode) }
-    }
-
-    suspend fun setAmoledBlackMode(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.AMOLED_BLACK] = enabled }
     }
 
     suspend fun setAdBlockEnabled(enabled: Boolean) {
@@ -183,7 +176,6 @@ class UserPreferencesRepository(private val context: Context) {
      */
     fun toBackupJson(p: ShieldPreferencesState): JSONObject = JSONObject()
         .put("themeMode", p.themeMode)
-        .put("amoledBlackMode", p.amoledBlackMode)
         .put("adBlockEnabled", p.adBlockEnabled)
         .put("sponsorSkipEnabled", p.sponsorSkipEnabled)
         .put("backgroundPlayEnabled", p.backgroundPlayEnabled)
@@ -211,7 +203,6 @@ class UserPreferencesRepository(private val context: Context) {
                 json.has("themeMode") -> prefs[Keys.THEME_MODE] = ThemeMode.of(json.optString("themeMode"))
                 json.has("darkMode") -> prefs[Keys.THEME_MODE] = if (json.optBoolean("darkMode")) ThemeMode.DARK else ThemeMode.LIGHT
             }
-            bool("amoledBlackMode", Keys.AMOLED_BLACK)
             bool("adBlockEnabled", Keys.ADBLOCK_ENABLED)
             bool("sponsorSkipEnabled", Keys.SPONSOR_SKIP)
             bool("backgroundPlayEnabled", Keys.BACKGROUND_PLAY)

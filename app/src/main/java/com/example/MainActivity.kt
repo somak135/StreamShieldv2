@@ -288,7 +288,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            MyApplicationTheme(darkTheme = darkTheme, amoledBlack = preferences.amoledBlackMode) {
+            MyApplicationTheme(darkTheme = darkTheme) {
                 CompositionLocalProvider(
                     LocalChannelAvatars provides channelAvatars,
                     LocalTabsCover provides tabsCover,
@@ -1194,7 +1194,6 @@ fun StreamShieldApp(
                     onToggleAutoPip = viewModel::toggleAutoPip,
                     onOpenSpeedSheet = viewModel::openSpeedSheet,
                     onSetThemeMode = viewModel::setThemeMode,
-                    onToggleAmoledBlack = viewModel::toggleAmoledBlack,
                     onResetCounts = viewModel::resetBlockCounts,
                     onToggleAutoplay = viewModel::toggleAutoplay,
                     onToggleShowStartTime = viewModel::toggleShowStartTime,

@@ -847,11 +847,12 @@
         '.ytp-ad-action-interstitial',
         '.ytp-featured-product',
         '.ytm-promoted-sparkles-web-renderer',
-        // "Try YouTube Kids · Open app" under made-for-kids videos: a slide of the carousel that
-        // also says "Comments are turned off". Its title follows the slide shown, so it goes too.
-        'yt-carousel-item-view-model:has(a[href*="ytkids."])',
-        'yt-video-metadata-carousel-view-model:has(a[href*="ytkids."]) .ytVideoMetadataCarouselViewModelTitleSection',
-        'yt-video-metadata-carousel-view-model:has(a[href*="ytkids."]):not(:has(yt-comments-entry-point-message-view-model))'
+        // "Try YouTube Kids · Open app" and "Choices for families · Learn more" (youtube.com/
+        // myfamily) under made-for-kids videos: slides of a carousel that also says "Comments are
+        // turned off". Its title follows the slide shown, so it goes too.
+        'yt-carousel-item-view-model:has(a[href*="ytkids."], a[href*="/myfamily"])',
+        'yt-video-metadata-carousel-view-model:has(a[href*="ytkids."], a[href*="/myfamily"]) .ytVideoMetadataCarouselViewModelTitleSection',
+        'yt-video-metadata-carousel-view-model:has(a[href*="ytkids."], a[href*="/myfamily"]):not(:has(yt-comments-entry-point-message-view-model))'
     ].join(',\n') + ' { display: none !important; }';
 
     // Kept as in the original app (known to work in Android PiP): everything but the player is
@@ -928,23 +929,30 @@
         if (root.classList.contains('ss-watch') !== on) root.classList.toggle('ss-watch', on);
     }
 
-    // The app's light theme is a very faint cream (ui/theme/Color.kt DaylightBg); YouTube's light
-    // pages are white. A light m.youtube page (its background white once YouTube's styles apply;
-    // a dark page never is) gets the same cream. Its greys are see-through black, so they darken
-    // the cream as the app's own greys do.
+    // The app's themes are a very faint cream (ui/theme/Color.kt DaylightBg) and pure black;
+    // YouTube's pages are white and #0F0F0F. A light m.youtube page (its background white once
+    // YouTube's styles apply) gets the cream, a dark one (#0F0F0F) black. Their greys are
+    // see-through black or white, so they shade the new background as the app's own greys do.
     var CREAM = '#fcfaf4';
-    var CREAM_CSS = 'html.ss-cream, html.ss-cream body, html.ss-cream ytm-mobile-topbar-renderer, ' +
-        'html.ss-cream #header-bar { background-color: ' + CREAM + ' !important; }';
+    var PAGE_BACKGROUNDS = { 'rgb(255, 255, 255)': 'ss-cream', 'rgb(15, 15, 15)': 'ss-black' };
+    var PAGE_BACKGROUND_CSS = [
+        'html.ss-cream, html.ss-cream body, html.ss-cream ytm-mobile-topbar-renderer, html.ss-cream #header-bar',
+        '{ background-color: ' + CREAM + ' !important; }',
+        'html.ss-black, html.ss-black body, html.ss-black ytm-mobile-topbar-renderer, html.ss-black #header-bar',
+        '{ background-color: #000 !important; }'
+    ].join('\n');
 
-    function markCreamPage() {
+    function markPageBackground() {
         var root = document.documentElement;
-        if (!isMobileYouTube || !root || !root.classList || root.classList.contains('ss-cream')) return;
-        if (getComputedStyle(root).backgroundColor === 'rgb(255, 255, 255)') root.classList.add('ss-cream');
+        if (!isMobileYouTube || !root || !root.classList) return;
+        if (root.classList.contains('ss-cream') || root.classList.contains('ss-black')) return;
+        var mark = PAGE_BACKGROUNDS[getComputedStyle(root).backgroundColor];
+        if (mark) root.classList.add(mark);
     }
 
     function applyStyles() {
-        ensureStyle('streamshield-cream', CREAM_CSS, isMobileYouTube);
-        markCreamPage();
+        ensureStyle('streamshield-page-background', PAGE_BACKGROUND_CSS, isMobileYouTube);
+        markPageBackground();
         ensureStyle('streamshield-cosmetic', COSMETIC_CSS, config.adBlock);
         ensureStyle('streamshield-pip', PIP_CSS, config.pip);
         ensureStyle('streamshield-app-ui', APP_UI_CSS, isMobileYouTube);
