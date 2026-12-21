@@ -52,6 +52,8 @@ import com.example.ui.components.DecelerateEasing
 import com.example.recommend.ChannelAvatars
 import com.example.ui.components.LocalChannelAvatars
 import com.example.ui.components.LocalTabReselects
+import com.example.ui.components.LocalTabsCover
+import com.example.ui.components.TabsCover
 import com.example.ui.components.Motion
 import com.example.ui.components.remainingMs
 import androidx.compose.animation.core.tween
@@ -239,9 +241,11 @@ class MainActivity : ComponentActivity() {
 
             // Channel pictures seen in YouTube's lists, for the cards (letters until then).
             val channelAvatars by ChannelAvatars.all.collectAsStateWithLifecycle()
+            // Screens that hide the bottom tabs while open (the search).
+            val tabsCover = remember { TabsCover() }
 
             MyApplicationTheme(darkTheme = darkTheme, amoledBlack = preferences.amoledBlackMode) {
-                CompositionLocalProvider(LocalChannelAvatars provides channelAvatars) {
+                CompositionLocalProvider(LocalChannelAvatars provides channelAvatars, LocalTabsCover provides tabsCover) {
                     StreamShieldApp(
                         viewModel = viewModel,
                         browser = browser,
@@ -491,6 +495,8 @@ fun StreamShieldApp(
     onEnterPip: () -> Unit,
     onExit: () -> Unit
 ) {
+    // Hidden bottom tabs (the search): the floating card sits lower.
+    val tabsCover = LocalTabsCover.current
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val browserState by viewModel.browserState.collectAsStateWithLifecycle()
     val blockCounts by viewModel.blockCounts.collectAsStateWithLifecycle()
@@ -667,7 +673,7 @@ fun StreamShieldApp(
             val px = minimizeDistance * density.density
             if (canFloat) {
                 // The video's top follows the finger down to where the card sits.
-                val range = FloatingPlayer.cardRect(playerWidthPx.toFloat(), playerHeightPx.toFloat(), density).top
+                val range = FloatingPlayer.cardRect(playerWidthPx.toFloat(), playerHeightPx.toFloat(), density, tabsCover?.covered != true).top
                 floatProgress.snapTo((px / range.coerceAtLeast(1f)).coerceIn(0f, 0.95f))
             } else {
                 playerSlide.snapTo((px / playerHeightPx).coerceIn(0f, 0.9f))
@@ -760,7 +766,7 @@ fun StreamShieldApp(
                         // Shrinking into the floating card: scale the page from its top left corner
                         // so its video area lands on the card, and crop it to the video.
                         if (p > 0f) {
-                            val card = FloatingPlayer.cardRect(size.width, size.height, this)
+                            val card = FloatingPlayer.cardRect(size.width, size.height, this, tabsCover?.covered != true)
                             val pageTop = FloatingPlayer.PAGE_TOP.toPx()
                             val cardScale = card.width / size.width
                             val s = 1f + (cardScale - 1f) * p
@@ -850,7 +856,7 @@ fun StreamShieldApp(
             // The floating card's own controls, once it has settled in its corner.
             val floatSettled by remember { derivedStateOf { floatProgress.value >= 0.999f && playerSlide.value < 0.001f } }
             if (floating && floatSettled && !isInPipMode) {
-                val card = FloatingPlayer.cardRect(playerWidthPx.toFloat(), playerHeightPx.toFloat(), density)
+                val card = FloatingPlayer.cardRect(playerWidthPx.toFloat(), playerHeightPx.toFloat(), density, tabsCover?.covered != true)
                 val closeCard = {
                     PlaybackCommands.send(PlaybackCommand.PAUSE)
                     viewModel.dismissMiniPlayer()

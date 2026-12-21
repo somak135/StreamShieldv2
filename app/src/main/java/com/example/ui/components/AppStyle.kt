@@ -296,6 +296,8 @@ fun SearchScreen(
     suggestions: List<String> = emptyList(),
     onQueryChange: (String) -> Unit = {}
 ) {
+    // A page of its own, as in the YouTube app: the keyboard gets the bottom tabs' room.
+    HideTabsWhileShown()
     var query by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) {

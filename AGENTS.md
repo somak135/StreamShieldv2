@@ -246,6 +246,12 @@ installs on a phone over USB.
   translated while scrolling (no relayout). Near the top it stays with the list's first item
   (the list registers through `rememberTabListState`). The bar takes all touches on itself:
   without that, a tap on its empty part opened the card scrolled underneath.
+- **Saving only in `onStop` is not enough.** With a video playing, Home turns the app into PiP
+  (paused, not stopped), and the process can end without `onStop` ever running. Channel pictures
+  (`ChannelAvatars`) are therefore also written a minute after new ones arrive; they were lost on
+  the emulator before that.
+- **Search hides the bottom tabs** (`HideTabsWhileShown`, `TabsCover`), as in the YouTube app;
+  the floating card then sits at the bottom (`cardRect(tabsShown = false)`), above the keyboard.
 - **Theme colours must not collide.** Material picks a surface's content colour by exact colour
   match (`contentColorFor`): a container colour equal to `surfaceVariant` got grey
   `onSurfaceVariant` text (the mini-player did). Keep `surfaceVariant` distinct from every

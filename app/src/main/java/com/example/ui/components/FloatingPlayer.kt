@@ -63,11 +63,12 @@ object FloatingPlayer {
     val PAGE_TOP = 2.dp
 
     /** Where the card sits, in the coordinates of the screen area the player page fills. */
-    fun cardRect(containerWidth: Float, containerHeight: Float, density: Density): Rect = with(density) {
+    fun cardRect(containerWidth: Float, containerHeight: Float, density: Density, tabsShown: Boolean = true): Rect = with(density) {
         val width = minOf(containerWidth * WIDTH_FRACTION, MAX_WIDTH.toPx())
         val height = width * 9f / 16f
         val right = containerWidth - INSET.toPx()
-        val bottom = containerHeight - BOTTOM_BAR.toPx() - INSET.toPx()
+        // Over the bottom tabs; at the bottom while a screen (the search) has hidden them.
+        val bottom = containerHeight - (if (tabsShown) BOTTOM_BAR.toPx() else 0f) - INSET.toPx()
         Rect(right - width, bottom - height, right, bottom)
     }
 

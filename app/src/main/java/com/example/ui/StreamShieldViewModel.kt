@@ -254,6 +254,9 @@ private const val PENDING_AFTER_PLAYING_MS = 1_500L
 /** After the page reported the first frame: until it is on screen (0.1-0.2 s on the emulator). */
 private const val PENDING_AFTER_FRAME_MS = 350L
 
+/** New channel pictures are written this long after they arrive (at most once per this). */
+private const val AVATARS_SAVE_DELAY_MS = 60_000L
+
 /** A refresh spinner on a web page stops after this at most. */
 private const val WEB_REFRESH_MAX_MS = 12_000L
 
@@ -702,7 +705,18 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     private var lastBgSignature = ""
 
     init {
-        viewModelScope.launch(Dispatchers.IO) { ChannelAvatars.load(getApplication()) }
+        viewModelScope.launch(Dispatchers.IO) {
+            ChannelAvatars.load(getApplication())
+            // Also written a minute after new pictures arrive: with a video playing, Home turns
+            // the app into picture-in-picture and it may never stop (and save) before it ends.
+            var saving: Job? = null
+            ChannelAvatars.all.collect {
+                if (saving?.isActive != true) saving = launch {
+                    delay(AVATARS_SAVE_DELAY_MS)
+                    ChannelAvatars.persist()
+                }
+            }
+        }
         viewModelScope.launch(Dispatchers.IO) {
             SmartDownloads.schedule(getApplication(), prefsRepo.preferencesFlow.first().smartSizeMb)
         }

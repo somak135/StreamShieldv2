@@ -30,6 +30,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -55,14 +61,42 @@ fun TabsScaffold(
     miniPlayer: (@Composable () -> Unit)?,
     content: @Composable (Modifier) -> Unit
 ) {
+    val covered = LocalTabsCover.current?.covered == true
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 content(Modifier.fillMaxSize())
             }
             miniPlayer?.invoke()
-            AppNavigationBar(currentTab = currentTab, onSelectTab = onSelectTab)
+            if (!covered) AppNavigationBar(currentTab = currentTab, onSelectTab = onSelectTab)
         }
+    }
+}
+
+/**
+ * Screens over a tab that take the bottom tabs' place while they are open: the search, as in
+ * the YouTube app, where the keyboard gets the room. The activity provides one ([LocalTabsCover])
+ * and also moves the floating mini-player down while the tabs are gone.
+ */
+@Stable
+class TabsCover {
+    private var count by mutableIntStateOf(0)
+    val covered: Boolean get() = count > 0
+
+    internal fun add(delta: Int) {
+        count += delta
+    }
+}
+
+val LocalTabsCover = staticCompositionLocalOf<TabsCover?> { null }
+
+/** The bottom tabs are hidden while the calling screen is shown. */
+@Composable
+fun HideTabsWhileShown() {
+    val cover = LocalTabsCover.current ?: return
+    DisposableEffect(cover) {
+        cover.add(1)
+        onDispose { cover.add(-1) }
     }
 }
 
