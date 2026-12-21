@@ -27,7 +27,6 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.example.ui.PULL_DRAG_RATE
 import com.example.ui.PULL_REFRESH_THRESHOLD_DP
-import com.example.ui.theme.ShieldCoral
 
 private val INDICATOR_SIZE = 40.dp
 /** The indicator stops following the finger here (1.6 x the refresh threshold). */
@@ -47,7 +46,8 @@ fun PullIndicator(offsetPx: Float, progress: Float, refreshing: Boolean, modifie
         Surface(
             shape = CircleShape,
             shadowElevation = 6.dp,
-            color = MaterialTheme.colorScheme.surface,
+            // Neutral like the YouTube app's: a light spinner on a raised grey disc.
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
             modifier = Modifier
                 .size(INDICATOR_SIZE)
                 .graphicsLayer {
@@ -61,7 +61,7 @@ fun PullIndicator(offsetPx: Float, progress: Float, refreshing: Boolean, modifie
                     CircularProgressIndicator(
                         modifier = Modifier.size(22.dp),
                         strokeWidth = 2.5.dp,
-                        color = ShieldCoral
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 } else {
                     CircularProgressIndicator(
@@ -70,7 +70,7 @@ fun PullIndicator(offsetPx: Float, progress: Float, refreshing: Boolean, modifie
                             .size(22.dp)
                             .graphicsLayer { rotationZ = progress.coerceIn(0f, 1.6f) * 200f },
                         strokeWidth = 2.5.dp,
-                        color = ShieldCoral
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
