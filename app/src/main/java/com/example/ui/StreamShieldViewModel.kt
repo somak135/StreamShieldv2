@@ -255,7 +255,14 @@ data class ChipFeedState(
 )
 
 /** The last switch to downloaded songs (Settings → Diagnostics). */
-data class FallbackDiagnostics(val at: Long = 0L, val reason: String = "", val songs: Int = 0, val back: String = "")
+data class FallbackDiagnostics(
+    val at: Long = 0L,
+    val reason: String = "",
+    val songs: Int = 0,
+    val back: String = "",
+    /** The downloaded songs stopped without being asked (another player took the sound). */
+    val stopped: String = ""
+)
 
 /** Downloaded items to play, starting at [index]. */
 data class OfflinePlayRequest(val items: List<OfflineItemEntity>, val index: Int, val startMs: Long = 0L)
@@ -2499,7 +2506,13 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             _offlineExpanded.value = false
             _videoState.value = WebVideoState()
             _offlinePlayRequests.tryEmit(OfflinePlayRequest(items, 0, if (first != null) startMs else 0L))
-            showBannerFor("No connection: playing downloaded songs", 3000L)
+            // Android may still report a working connection (a weak signal, or a page the phone
+            // slowed down in the background): then "no connection" would be wrong.
+            showBannerFor(
+                if (network.online.value) "YouTube Music stopped loading: playing downloaded songs"
+                else "No connection: playing downloaded songs",
+                3000L
+            )
             _fallbackDiagnostics.value = FallbackDiagnostics(System.currentTimeMillis(), reason, items.size)
             launch {
                 delay(FALLBACK_START_HOLD_MS)
@@ -3189,6 +3202,17 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     fun onOfflineState(state: WebVideoState) {
         if (_playbackSource.value == PlaybackSource.OFFLINE) applyVideoState(state)
+    }
+
+    /**
+     * The offline player was paused because another player took Android's audio focus. While it
+     * stands in for YouTube Music this is noted in Settings → Diagnostics (on a phone the page
+     * once took the sound back and both stayed silent; the page is now held silent).
+     */
+    fun onOfflineSoundTaken() {
+        if (!fallbackActive) return
+        val at = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+        _fallbackDiagnostics.update { it.copy(stopped = "at $at: another player took the sound") }
     }
 
     fun expandOffline() {

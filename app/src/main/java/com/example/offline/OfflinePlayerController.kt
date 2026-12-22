@@ -59,6 +59,7 @@ class OfflinePlayerController(
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 pausedAtEnd = !playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
+                if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) viewModel.onOfflineSoundTaken()
             }
 
             // Position updates (mini-player bar, history) only while something plays: every

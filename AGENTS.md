@@ -448,6 +448,17 @@ installs on a phone over USB.
   the player holds the new video, so a seek at that moment lands on the old one; `pendingSeek`
   with `afterLoad` waits for `loadedmetadata` after the URL change (or a matching length). Only
   the video whose link was tapped resumes, so autoplay and mixes start at 0:00.
+- **The page is held silent while downloaded songs stand in** (`config.hold`, found 2026-12-22
+  from a phone report). The YouTube Music page holds Android's audio focus while it plays; when
+  the offline player takes over, Chromium gets the loss and lets go. If the page then starts
+  again (a phone that slowed the background page let a stalled song resume after the switch),
+  it takes the focus back and the offline player stops for good: silence, "paused" in the app,
+  and Play there started a downloaded song. While the source is `OFFLINE` the page refuses
+  `play()` unless the user tapped (`navigator.userActivation`); the app's own play commands and
+  `openInPage` clear the hold. Settings → Diagnostics notes when downloaded songs stop because
+  another player took the sound. The trigger in that report was a stall with Wi-Fi working;
+  the emulator kept background playback smooth for 8 minutes behind Chrome, so the slowdown
+  was the phone's.
 - **Downloaded songs when the connection is gone.** Two clocks: `FallbackRule.trigger` uses ms
   since 1970 (the page's `stallAt`), `mayReturn` elapsed realtime (`NetworkMonitor.changedAt`).
   Android's "validated" network does not see a weak signal, hence the timeouts and the 5-minute

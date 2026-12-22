@@ -7,6 +7,13 @@ Releases are published from version tags: <https://github.com/streamshield-app/S
 In [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) after `c6f91f2` (the fork
 keeps its application id `com.aistudio.streamshield.vytkzp`):
 
+- **Downloaded songs no longer go silent after taking over.** When a YouTube Music song stopped
+  loading in the background and downloaded songs took over, the YouTube Music page could start
+  again and take the sound, leaving both silent; Play in the app then started a downloaded
+  song. The page now stays silent while downloaded songs play (a tap on it, or opening something,
+  still hands back to YouTube Music). The note says "YouTube Music stopped loading" rather than
+  "No connection" when the phone is online, and Settings → Diagnostics shows if downloaded songs
+  were stopped by another player.
 - **Colours from the new logo.** Settings and the app's accents (switches, headings, links,
   progress) use the logo's coral, with its orchid, gold, peach and pink for the counters and
   icons, instead of the first logo's orange-red, cyan and green; deeper shades of the same

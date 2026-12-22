@@ -678,6 +678,7 @@ private fun DiagnosticsCard(
                 "Downloaded songs instead of YouTube Music ($at)",
                 fallback.reason + (if (fallback.songs > 0) ", ${fallback.songs} songs" else "")
             )
+            if (fallback.stopped.isNotBlank()) DiagnosticLine("Downloaded songs stopped", fallback.stopped)
             if (fallback.back.isNotBlank()) DiagnosticLine("Back to YouTube Music", fallback.back)
         }
         if (recentBlocked.isNotEmpty()) {

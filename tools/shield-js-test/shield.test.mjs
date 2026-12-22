@@ -2131,6 +2131,56 @@ console.log('Resume after reload (YouTube Music)');
 }
 
 // ---------------------------------------------------------------------------------------------
+console.log('Downloaded songs playing instead: the page is held silent');
+{
+    const { context, page } = await openWatchPage({ hold: true }, 'https://music.youtube.com/watch?v=abc123def45');
+    // YouTube Music's own code starting playback (no tap): through CDP without a user gesture, as
+    // Playwright's evaluate counts as one.
+    const cdp = await context.newCDPSession(page);
+    await page.evaluate(() => document.querySelector('video').pause());
+    await sleep(5200);   // the evaluate's activation lasts 5 s
+    const self = await cdp.send('Runtime.evaluate', {
+        expression: `(async () => { const v = document.querySelector('video');
+            const r = await v.play().then(() => 'played', (e) => 'refused:' + e.name);
+            return JSON.stringify({ r, paused: v.paused, active: navigator.userActivation.isActive, held: window.__streamShield.internals.hold() }); })()`,
+        awaitPromise: true, returnByValue: true, userGesture: false
+    });
+    const held = JSON.parse(self.result.value);
+    check('held: the page cannot start playing by itself', held.r === 'refused:NotAllowedError' && held.paused && held.held.refused === 1, held);
+    // A real tap on the page still plays.
+    const tapped = await page.evaluate(async () => {
+        const v = document.querySelector('video');
+        const r = await v.play().then(() => 'played', (e) => 'refused:' + e.name);
+        return { r, active: navigator.userActivation.isActive };
+    });
+    check('held: a tap on the page still plays', tapped.r === 'played', tapped);
+    // Holding again (downloads took over) pauses what plays.
+    await page.evaluate(() => window.__streamShield.setConfig({ hold: false }));
+    await page.evaluate(() => window.__streamShield.setConfig({ hold: true }));
+    await sleep(200);
+    check('holding pauses what still plays', await page.evaluate(() => document.querySelector('video').paused));
+    // The app's play command (YouTube Music is the player again) clears the hold and plays.
+    await sleep(5200);
+    await cdp.send('Runtime.evaluate', { expression: 'window.__streamShield.play()', userGesture: false });
+    await page.waitForFunction(() => !document.querySelector('video').paused, null, { timeout: 3000 }).catch(() => {});
+    const back = await page.evaluate(() => ({ paused: document.querySelector('video').paused, held: window.__streamShield.internals.hold() }));
+    check("the app's play command clears the hold and plays", !back.paused && !back.held.hold, back);
+    await context.close();
+
+    // Not held (the default): the page plays by itself as before.
+    const free = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45');
+    const fcdp = await free.context.newCDPSession(free.page);
+    await free.page.evaluate(() => document.querySelector('video').pause());
+    await sleep(5200);
+    const r = await fcdp.send('Runtime.evaluate', {
+        expression: `document.querySelector('video').play().then(() => 'played', (e) => 'refused:' + e.name)`,
+        awaitPromise: true, returnByValue: true, userGesture: false
+    });
+    check('not held: the page plays by itself', r.result.value === 'played', r.result.value);
+    await free.context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
 console.log('A video tapped in the player page continues where it was left');
 {
     const { context, page } = await openWatchPage();

@@ -552,10 +552,15 @@ class BrowserController(
         }
         activity.lifecycleScope.launch {
             combine(
-                viewModel.preferences, viewModel.isInPipMode, viewModel.appVisible, viewModel.playerPullMode, viewModel.playerPageCovered
-            ) { prefs, pip, visible, pull, covered ->
-                AdBlockShieldEngine.configJson(prefs, pip, appVisible = visible, pull = pull, pageShown = !covered)
-            }.distinctUntilChanged().collect { pushConfig(it) }
+                combine(
+                    viewModel.preferences, viewModel.isInPipMode, viewModel.appVisible, viewModel.playerPullMode, viewModel.playerPageCovered
+                ) { prefs, pip, visible, pull, covered ->
+                    { hold: Boolean -> AdBlockShieldEngine.configJson(prefs, pip, appVisible = visible, pull = pull, pageShown = !covered, hold = hold) }
+                },
+                // Downloaded songs playing in the page's place: the page stays silent (see shield.js).
+                viewModel.playbackSource
+            ) { json, source -> json(source == PlaybackSource.OFFLINE) }
+                .distinctUntilChanged().collect { pushConfig(it) }
         }
         activity.lifecycleScope.launch {
             viewModel.subscriptionsChanged.collect { runPageCommand("refreshSubscribeButtons()") }
@@ -591,7 +596,8 @@ class BrowserController(
             viewModel.isInPipMode.value,
             appVisible = viewModel.appVisible.value,
             pull = viewModel.playerPullMode.value,
-            pageShown = !viewModel.playerPageCovered.value
+            pageShown = !viewModel.playerPageCovered.value,
+            hold = viewModel.playbackSource.value == PlaybackSource.OFFLINE
         )
 
     private fun pushConfig(json: String = currentConfigJson()) {

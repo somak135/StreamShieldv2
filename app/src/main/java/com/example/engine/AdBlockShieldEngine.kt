@@ -53,7 +53,9 @@ object AdBlockShieldEngine {
         appVisible: Boolean = true,
         pull: String = "off",
         /** The page can be seen (not under the app's tabs): the page script tidies it only then. */
-        pageShown: Boolean = true
+        pageShown: Boolean = true,
+        /** Downloaded songs play in place of the page: it must stay silent (see shield.js). */
+        hold: Boolean = false
     ): String {
         val browse = role == "browse"
         return JSONObject()
@@ -69,6 +71,7 @@ object AdBlockShieldEngine {
             .put("pip", inPip && !browse)
             .put("sponsorSkip", prefs.sponsorSkipEnabled)
             .put("autoplay", prefs.autoplayEnabled)
+            .put("hold", hold && !browse)
             .toString()
     }
 }

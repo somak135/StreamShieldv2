@@ -47,7 +47,7 @@
     // and slows down; playback state is still reported for the notification and autoplay).
     // pull: what a pull-down from the top of the page does in the app: 'refresh', 'minimize'
     // (the video page shrinks to the mini-player) or 'off'.
-    var config = { adBlock: true, bgPlay: true, speed: 1.0, pip: false, sponsorSkip: true, autoplay: true, role: 'player', appVisible: true, pull: 'off' };
+    var config = { adBlock: true, bgPlay: true, speed: 1.0, pip: false, sponsorSkip: true, autoplay: true, role: 'player', appVisible: true, pull: 'off', hold: false };
     try {
         if (bridge && bridge.getConfig) {
             var initial = JSON.parse(String(bridge.getConfig()));
@@ -1600,6 +1600,27 @@
         };
     })();
 
+    // The app plays downloaded songs in place of the page (no connection, or YouTube Music stopped
+    // loading): config.hold. The page must stay silent then. A page that starts playing again takes
+    // Android's audio focus, and the app's player stops for good: found 2026-12-22 on a phone, a
+    // song stalled in the background, the app switched, the page started again and both ended up
+    // silent. The app's own play command (it clears the hold) and a real tap on the page still play.
+    var holdStats = { refused: 0 };
+    (function installHoldGuard() {
+        if (isBrowsePage()) return;
+        var proto = window.HTMLMediaElement && HTMLMediaElement.prototype;
+        if (!proto || !proto.play) return;
+        var nativePlay = proto.play;
+        proto.play = function () {
+            if (config.hold && !(navigator.userActivation && navigator.userActivation.isActive)) {
+                holdStats.refused++;
+                return Promise.reject(new DOMException('Downloaded songs are playing', 'NotAllowedError'));
+            }
+            return nativePlay.apply(this, arguments);
+        };
+    })();
+    internals.hold = function () { return { hold: !!config.hold, refused: holdStats.refused }; };
+
     // m.youtube.com outside a watch page (no video id in the address): YouTube plays feed items
     // there as muted previews. Those are never unmuted (see ensureSound). The player page no
     // longer opens on YouTube's home page (BrowserController), so normally it never shows one.
@@ -2990,8 +3011,14 @@
             var wasPip = config.pip;
             var wasAdBlock = config.adBlock;
             var wasSeen = pageSeen();
+            var wasHold = !!config.hold;
             for (var key in next) {
                 if (Object.prototype.hasOwnProperty.call(next, key)) config[key] = next[key];
+            }
+            // Downloaded songs took over: whatever still plays here stops (the app pauses too).
+            if (config.hold && !wasHold) {
+                var held = findVideo();
+                if (held && !held.paused) pauseVideo(held);
             }
             applyStyles();
             // Seen again (back on screen, uncovered, out of PiP): tidy the page now rather than at
@@ -3024,6 +3051,8 @@
             sponsor = { videoId: String(videoId || ''), segments: Array.isArray(segments) ? segments : [] };
         },
         play: function () {
+            // The app sends this only when the page is its player again.
+            config.hold = false;
             userPaused = false;
             resumeVideo(findVideo());
         },
@@ -3038,6 +3067,7 @@
             var v = findVideo();
             if (!v) return;
             if (v.paused) {
+                config.hold = false;
                 userPaused = false;
                 resumeVideo(v);
             } else {
@@ -3115,6 +3145,8 @@
         // 'ok': navigating; 'same': this video is already the page's; 'no': not possible here
         // (another site, no YouTube app shell yet, not a watch link) - the app loads the page.
         openInPage: function (url) {
+            // The app opens a video here only when the page is its player again.
+            config.hold = false;
             try {
                 if (!isMobileYouTube || isBrowsePage() || !document.body) return 'no';
                 if (!document.querySelector('ytm-app')) return 'no';
