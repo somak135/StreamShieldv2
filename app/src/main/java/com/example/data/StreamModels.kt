@@ -142,6 +142,24 @@ fun formatAgo(epochMs: Long, now: Long = System.currentTimeMillis()): String {
     }
 }
 
+/**
+ * A setting's length of time, as YouTube writes it: "45 min", "1 hr", "1 hr 30 min" (its sleep
+ * timer's short labels, for a value at the end of a row), or with [long] "45 minutes", "1 hour",
+ * "1 hour 30 minutes" (its break reminder's, for a list of choices). 0 or less is "Off".
+ */
+fun durationLabel(minutes: Int, long: Boolean = false): String {
+    if (minutes <= 0) return "Off"
+    val h = minutes / 60
+    val m = minutes % 60
+    val hours = if (!long) "$h hr" else if (h == 1) "1 hour" else "$h hours"
+    val mins = if (!long) "$m min" else if (m == 1) "1 minute" else "$m minutes"
+    return when {
+        h == 0 -> mins
+        m == 0 -> hours
+        else -> "$hours $mins"
+    }
+}
+
 private val YOUTUBE_LINK = Regex(
     """(?i)\b((?:https?://)?(?:[a-z0-9-]+\.)*(?:youtube\.com|youtu\.be)/[^\s<>"']*)"""
 )

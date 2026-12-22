@@ -123,8 +123,6 @@ private const val YTM_MAX_PAGES = 6
 private const val MUSIC_BROWSE_TTL_MS = 30L * 60 * 1000
 /** At most this many Explore pages are kept in memory. */
 private const val MUSIC_BROWSE_CACHE = 12
-/** "Still watching?" after this many minutes without a touch in the app (agreed: 45). */
-private const val STILL_WATCHING_DEFAULT_MIN = 45
 /** Fast start: thumbnails of each list's first cards kept ready, and the player page warmed up. */
 private const val PREFETCH_PER_LIST = 12
 private const val WARM_UP_DELAY_MS = 4_000L
@@ -2724,8 +2722,16 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         if (!keepPlaying) PlaybackCommands.send(PlaybackCommand.PAUSE)
     }
 
-    fun toggleStillWatching(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setStillWatching(if (enabled) STILL_WATCHING_DEFAULT_MIN else 0) }
+    /**
+     * "Ask if I'm still watching" after [minutes] without a touch (0 = off; Settings' choice
+     * sheet). The time counts from this choice, and a question already showing is closed.
+     */
+    fun setStillWatchingMinutes(minutes: Int) {
+        // Chosen in a bottom sheet, whose touches do not reach MainActivity.onUserInteraction.
+        noteUserActivity()
+        // Someone just chose, so a pending question is answered; with Off it must not pause at all.
+        _stillWatching.value = 0L
+        viewModelScope.launch { prefsRepo.setStillWatching(minutes) }
     }
 
     fun toggleUpNextCache(enabled: Boolean) {
