@@ -53,8 +53,11 @@ data class ShieldPreferencesState(
     val smartSizeMb: Int = 1024,
     /** Keep the next songs of YouTube Music's queue downloaded while music plays (up-next cache). */
     val upNextCacheEnabled: Boolean = true,
-    /** "Still watching?" after this many minutes of playback without touching the app; 0 = off. */
-    val stillWatchingMinutes: Int = 45,
+    /**
+     * "Still watching?" after this many minutes without a touch while something plays; 0 = off.
+     * One of [SleepRule.STILL_WATCHING_CHOICES], or another time (at least 15) from a backup.
+     */
+    val stillWatchingMinutes: Int = SleepRule.STILL_WATCHING_DEFAULT_MIN,
     /** Remembered download quality: video height, 0 = audio only, -1 = ask each time. */
     val downloadVideoQuality: Int = -1,
     val downloadMusicQuality: Int = -1,
@@ -124,7 +127,9 @@ class UserPreferencesRepository(private val context: Context) {
             askEnabled = prefs[Keys.ASK_ENABLED] ?: false,
             smartSizeMb = prefs[Keys.SMART_SIZE_MB] ?: 1024,
             upNextCacheEnabled = prefs[Keys.UP_NEXT_CACHE] ?: true,
-            stillWatchingMinutes = (prefs[Keys.STILL_WATCHING_MIN] ?: 45).coerceAtLeast(0),
+            stillWatchingMinutes = SleepRule.clampStillWatching(
+                prefs[Keys.STILL_WATCHING_MIN] ?: SleepRule.STILL_WATCHING_DEFAULT_MIN
+            ),
             downloadVideoQuality = prefs[Keys.DOWNLOAD_VIDEO_QUALITY] ?: -1,
             downloadMusicQuality = prefs[Keys.DOWNLOAD_MUSIC_QUALITY] ?: -1,
             lastSmartRefreshAt = prefs[Keys.LAST_SMART_REFRESH] ?: 0L,
@@ -224,7 +229,10 @@ class UserPreferencesRepository(private val context: Context) {
                 if (json.has(name)) prefs[key] = json.optInt(name)
             }
             int("smartSizeMb", Keys.SMART_SIZE_MB)
-            int("stillWatchingMinutes", Keys.STILL_WATCHING_MIN)
+            // A file edited by hand: a few minutes would ask all the time, so off or at least 15.
+            if (json.has("stillWatchingMinutes")) {
+                prefs[Keys.STILL_WATCHING_MIN] = SleepRule.clampStillWatching(json.optInt("stillWatchingMinutes"))
+            }
             int("downloadVideoQuality", Keys.DOWNLOAD_VIDEO_QUALITY)
             int("downloadMusicQuality", Keys.DOWNLOAD_MUSIC_QUALITY)
             json.optJSONArray("starredChannels")?.let { array ->
@@ -240,8 +248,9 @@ class UserPreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.AUTOPLAY] = enabled }
     }
 
+    /** "Still watching?" after [minutes] without a touch; 0 = off. */
     suspend fun setStillWatching(minutes: Int) {
-        context.dataStore.edit { it[Keys.STILL_WATCHING_MIN] = minutes.coerceAtLeast(0) }
+        context.dataStore.edit { it[Keys.STILL_WATCHING_MIN] = SleepRule.clampStillWatching(minutes) }
     }
 
     suspend fun setUpNextCache(enabled: Boolean) {

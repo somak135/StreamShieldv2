@@ -24,6 +24,17 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.TimerOff
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.semantics.Role
+import com.example.data.SleepRule
+import com.example.data.durationLabel
+import kotlinx.coroutines.launch
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Close
@@ -219,6 +230,66 @@ fun SleepTimerSheet(label: String, music: Boolean, onSelect: (minutes: Int) -> U
                     headlineContent = { Text("Turn off") },
                     leadingContent = { Icon(Icons.Default.TimerOff, contentDescription = null) },
                     modifier = Modifier.clickable { onSelect(0) }.testTag("sleep_off")
+                )
+            }
+        }
+    }
+}
+
+/**
+ * "Ask if I'm still watching" (Settings → Playback): off, or how long without a touch before the
+ * app asks ([SleepRule.STILL_WATCHING_CHOICES]). Looks like [SleepTimerSheet]; the current choice
+ * is bold with a check mark. [onSelect] runs at once, then the sheet slides away and calls
+ * [onDismiss].
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun StillWatchingSheet(minutes: Int, onSelect: (minutes: Int) -> Unit, onDismiss: () -> Unit) {
+    // Opened fully: half open, the longest choices would be below the edge.
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = state,
+        shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
+    ) {
+        // Scrolls on a short (landscape) screen.
+        Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+            Text(
+                "Ask if I'm still watching",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
+            Text(
+                "Asks after this long without a touch while something plays (notification and " +
+                    "headset buttons count), and pauses if nobody answers within a minute. With the " +
+                    "screen off, in another app or in picture-in-picture it can't ask, so playback " +
+                    "pauses a minute later.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+            )
+            SleepRule.STILL_WATCHING_CHOICES.forEach { m ->
+                val selected = m == minutes
+                ListItem(
+                    headlineContent = {
+                        Text(durationLabel(m, long = true), fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                    },
+                    leadingContent = {
+                        Icon(if (m == 0) Icons.Default.TimerOff else Icons.Default.Timer, contentDescription = null)
+                    },
+                    // The row is a selectable radio button, so TalkBack already says "selected".
+                    trailingContent = if (selected) {
+                        { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.flareTint()) }
+                    } else null,
+                    modifier = Modifier
+                        .selectable(selected = selected, role = Role.RadioButton) {
+                            onSelect(m)
+                            // Slide away with the sheet's own animation, as YouTube's menus do.
+                            scope.launch { state.hide() }.invokeOnCompletion { onDismiss() }
+                        }
+                        .testTag("still_watching_choice_$m")
                 )
             }
         }

@@ -1266,7 +1266,7 @@ fun StreamShieldApp(
                     onToggleUpNextCache = viewModel::toggleUpNextCache,
                     sleepLabel = sleepLabel,
                     onOpenSleepTimer = viewModel::openSleepSheet,
-                    onToggleStillWatching = viewModel::toggleStillWatching,
+                    onSetStillWatching = viewModel::setStillWatchingMinutes,
                     onRefreshSmart = viewModel::refreshSmartNow,
                     onResetDownloadQuality = viewModel::resetDownloadQuality,
                     onExportBackup = { exportBackupLauncher.launch(BackupManager.defaultFileName()) },

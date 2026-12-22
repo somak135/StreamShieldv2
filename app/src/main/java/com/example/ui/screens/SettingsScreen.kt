@@ -76,8 +76,13 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import java.util.Locale
 import com.example.ui.components.FlareSwitch
+import com.example.ui.components.StillWatchingSheet
 import com.example.ui.components.flareBackground
 import com.example.ui.components.flareTint
+import com.example.data.durationLabel
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.saveable.rememberSaveable
 
 @Composable
 fun SettingsScreen(
@@ -112,7 +117,8 @@ fun SettingsScreen(
     /** Sleep protection: the sleep timer ("23 min" / "end" while it runs) and "Still watching?". */
     sleepLabel: String = "",
     onOpenSleepTimer: () -> Unit = {},
-    onToggleStillWatching: (Boolean) -> Unit = {},
+    /** "Still watching?" after this many minutes without a touch; 0 = off. */
+    onSetStillWatching: (Int) -> Unit = {},
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
     onToggleAutoBackup: (Boolean) -> Unit,
@@ -133,6 +139,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onClose)
+    var showStillWatching by rememberSaveable { mutableStateOf(false) }
 
     Surface(color = MaterialTheme.colorScheme.background, modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -230,15 +237,30 @@ fun SettingsScreen(
                             testTag = "setting_autoplay_switch"
                         )
                         HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-                        SettingToggleRow(
-                            icon = Icons.Default.Timer,
-                            title = "Ask if I'm still watching",
-                            subtitle = "After ${if (preferences.stillWatchingMinutes > 0) preferences.stillWatchingMinutes else 45} min of playback without touching the app, " +
-                                "asks; pauses if nobody answers within a minute (screen off: pauses then)",
-                            checked = preferences.stillWatchingMinutes > 0,
-                            onCheckedChange = onToggleStillWatching,
-                            testTag = "setting_still_watching_switch"
-                        )
+                        // Off or a time, chosen in a sheet (StillWatchingSheet, below).
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showStillWatching = true }
+                                .padding(vertical = 6.dp)
+                                .testTag("setting_still_watching_row"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(24.dp).flareTint())
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Ask if I'm still watching", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Pauses if nobody answers within a minute",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            SettingValue(
+                                text = durationLabel(preferences.stillWatchingMinutes),
+                                active = preferences.stillWatchingMinutes > 0
+                            )
+                        }
                         HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                         Row(
                             modifier = Modifier
@@ -258,16 +280,13 @@ fun SettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Text(
-                                when {
+                            SettingValue(
+                                text = when {
                                     sleepLabel.isBlank() -> "Off"
                                     sleepLabel == "end" -> "End"
                                     else -> sleepLabel
                                 },
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontWeight = FontWeight.Bold,
-                                modifier = if (sleepLabel.isNotBlank()) Modifier.flareTint() else Modifier
+                                active = sleepLabel.isNotBlank()
                             )
                         }
                         HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
@@ -443,6 +462,33 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (showStillWatching) {
+        StillWatchingSheet(
+            minutes = preferences.stillWatchingMinutes,
+            onSelect = onSetStillWatching,
+            onDismiss = { showStillWatching = false }
+        )
+    }
+}
+
+/**
+ * A row's current value at its end ("45 min", "Off"): bold, in the logo's colours when [active].
+ * 12 dp from the row's text (they ran together: "videoOff") and at least a switch wide, so the
+ * text beside it wraps where a switch row's does.
+ */
+@Composable
+private fun SettingValue(text: String, active: Boolean) {
+    Box(contentAlignment = Alignment.CenterEnd, modifier = Modifier.padding(start = 12.dp).widthIn(min = 52.dp)) {
+        // The gradient spans the text itself, not the box around it.
+        Text(
+            text,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.Bold,
+            modifier = if (active) Modifier.flareTint() else Modifier
+        )
     }
 }
 

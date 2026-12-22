@@ -4,9 +4,14 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.browser.BrowserController
 import com.example.data.ShieldPreferencesState
+import com.example.data.SleepRule
+import com.example.data.UserPreferencesRepository
+import com.example.data.durationLabel
 import com.example.data.extractYouTubeVideoId
 import com.example.data.formatCount
 import com.example.data.formatSpeedBadge
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import com.example.engine.AdBlockShieldEngine
 import com.example.engine.BlockKind
 import com.example.engine.RequestFilter
@@ -131,6 +136,46 @@ class ExampleRobolectricTest {
         assertEquals("999", formatCount(999))
         assertEquals("1.2k", formatCount(1_234))
         assertEquals("45k", formatCount(45_000))
+    }
+
+    @Test
+    fun `setting times read as youtube writes them`() {
+        assertEquals("Off", durationLabel(0))
+        assertEquals("Off", durationLabel(-1, long = true))
+        assertEquals("30 min", durationLabel(30))
+        assertEquals("45 min", durationLabel(45))
+        assertEquals("1 hr", durationLabel(60))
+        assertEquals("1 hr 30 min", durationLabel(90))
+        assertEquals("2 hr", durationLabel(120))
+        assertEquals("50 min", durationLabel(50))
+        assertEquals("30 minutes", durationLabel(30, long = true))
+        assertEquals("45 minutes", durationLabel(45, long = true))
+        assertEquals("1 hour", durationLabel(60, long = true))
+        assertEquals("1 hour 30 minutes", durationLabel(90, long = true))
+        assertEquals("2 hours", durationLabel(120, long = true))
+        assertEquals("1 hour 1 minute", durationLabel(61, long = true))
+        // Every choice in the sheet has its own label.
+        val labels = SleepRule.STILL_WATCHING_CHOICES.map { durationLabel(it, long = true) }
+        assertEquals(labels.size, labels.toSet().size)
+    }
+
+    @Test
+    fun `still watching time survives a backup and odd restored times are clamped`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = UserPreferencesRepository(context)
+        assertEquals(SleepRule.STILL_WATCHING_DEFAULT_MIN, repo.preferencesFlow.first().stillWatchingMinutes)
+        val backup = repo.toBackupJson(ShieldPreferencesState(stillWatchingMinutes = 90))
+        assertEquals(90, backup.getInt("stillWatchingMinutes"))
+        repo.restoreFromBackup(backup)
+        assertEquals(90, repo.preferencesFlow.first().stillWatchingMinutes)
+        repo.restoreFromBackup(JSONObject().put("stillWatchingMinutes", 5))
+        assertEquals(15, repo.preferencesFlow.first().stillWatchingMinutes)
+        repo.restoreFromBackup(JSONObject().put("stillWatchingMinutes", -3))
+        assertEquals(0, repo.preferencesFlow.first().stillWatchingMinutes)
+        // A backup without the key leaves the setting alone.
+        repo.setStillWatching(60)
+        repo.restoreFromBackup(JSONObject().put("autoplayEnabled", true))
+        assertEquals(60, repo.preferencesFlow.first().stillWatchingMinutes)
     }
 
     @Test
