@@ -7,6 +7,10 @@ Releases are published from version tags: <https://github.com/streamshield-app/S
 In [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) after `c6f91f2` (the fork
 keeps its application id `com.aistudio.streamshield.vytkzp`):
 
+- **No freeze when the app closes.** Saving the "ads blocked" counters as the app closed held
+  up the screen until the write finished (once long enough for Android's "isn't responding",
+  after an app update); it now happens in the background, and a save cut off halfway can no
+  longer count the same blocks twice.
 - **Swipe below the video works the first time, and moves smoothly.** On the phone the first
   swipe after opening the app did nothing (the page is not always allowed to go full screen from
   a swipe); the app now takes the swipe itself. The video follows the finger down onto black,

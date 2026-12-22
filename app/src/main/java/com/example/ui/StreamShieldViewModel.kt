@@ -1203,8 +1203,12 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     private suspend fun flushCounts() = flushMutex.withLock {
         val snapshot = pendingCounts.value
         if (snapshot.ads == 0L && snapshot.requests == 0L) return@withLock
-        prefsRepo.addBlockedCounts(snapshot.ads, snapshot.requests)
-        pendingCounts.update { BlockCounts(it.ads - snapshot.ads, it.requests - snapshot.requests) }
+        // Written and taken off together: a flush cancelled between the two (the ViewModel being
+        // cleared) would count the same blocks again in the final flush.
+        withContext(kotlinx.coroutines.NonCancellable) {
+            prefsRepo.addBlockedCounts(snapshot.ads, snapshot.requests)
+            pendingCounts.update { BlockCounts(it.ads - snapshot.ads, it.requests - snapshot.requests) }
+        }
     }
 
     /** Called when the app goes to the background so a process kill loses nothing. */
@@ -3328,11 +3332,19 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     override fun onCleared() {
         network.stop()
         upNext.stopFetching()
-        // Best effort: persist counts that have not been flushed yet.
+        // Best effort: persist counts that have not been flushed yet, off the main thread. This
+        // ran blocking on the main thread, and once (an app update closing the app on Android 17)
+        // held it up long enough for "Input dispatching timed out". Going to the background
+        // already flushes (flushCountsNow), so little is left here.
         val snapshot = pendingCounts.value
         if (snapshot.ads > 0L || snapshot.requests > 0L) {
-            kotlinx.coroutines.runBlocking { prefsRepo.addBlockedCounts(snapshot.ads, snapshot.requests) }
+            finalFlushScope.launch { flushCounts() }
         }
         super.onCleared()
+    }
+
+    private companion object {
+        /** Outlives the ViewModel (its own scope is cancelled before [onCleared]). */
+        val finalFlushScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
     }
 }
