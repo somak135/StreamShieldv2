@@ -176,19 +176,20 @@ a different form: YouTube waits for idle time, not for a refused request).**
 3. YouTube waits for something (a refused request, an ad module) before drawing the rest.
 
 **Diagnostics added (not yet run on the phone).** Settings → Diagnostics, for a video page loaded
-from the app. Times are from the page's start, like "Video data loaded" and "Playback started":
+from the app. Times are from the page's start, like "Video data" and "Playing" (the shorter
+labels of the December 2026 Settings pass; the measurements below quote the old ones):
 
 | Line | Meaning |
 |---|---|
-| YouTube's scripts ready | `DOMContentLoaded` of the page |
-| Player controls built | first time a play/pause button exists in the player (may be before it is visible) |
-| Title / list under the video | first time the title, metadata or watch-next list is drawn (Shorts: "not seen") |
-| From the tap to the page's start | the app's own delay (tap → `onPageStarted`) |
-| App open for (at the tap) | how long the app had been running |
+| Scripts ready (was "YouTube's scripts ready") | `DOMContentLoaded` of the page |
+| Controls ready (was "Player controls built") | first time a play/pause button exists in the player (may be before it is visible) |
+| Title and list (was "Title / list under the video") | first time the title, metadata or watch-next list is drawn (Shorts: "not seen") |
+| Tap to page start (was "From the tap to the page's start") | the app's own delay (tap → `onPageStarted`) |
+| App open (at tap) (was "App open for (at the tap)") | how long the app had been running |
 
 Diagnostics keep only the last video, so read them right after the slow one. How to read them:
 
-- Title/list ≈ 5 s while Playback started is much earlier: YouTube's page is slow (hypothesis 1).
+- Title and list ≈ 5 s while Playing is much earlier: YouTube's page is slow (hypothesis 1).
 - Scripts ready also late: its code is still loading.
 - A large tap → page time: the app's side.
 

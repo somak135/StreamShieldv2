@@ -172,9 +172,10 @@ The page script. It is idempotent: it returns early if `window.__streamShield` e
      ads, not after the user muted on the page, at most 5 times per video), only on a watch page
      or YouTube Music, so feed previews elsewhere stay muted;
    - start-up diagnostics (time to first frame, time in ad state, ads removed, 17 s timers
-     shortened), sent with the state report, shown in Settings → Diagnostics and, unless turned
-     off, as a short note when a video starts. For in-page navigation, timing starts at the user's
-     last tap (the URL only changes, via `history.pushState`, once the data has arrived).
+     shortened), sent with the state report, shown in Settings → Diagnostics and, when turned
+     on there ("Show start time", off by default), as a short note when a video starts. For
+     in-page navigation, timing starts at the user's last tap (the URL only changes, via
+     `history.pushState`, once the data has arrived).
 5. **Native → page API:** `window.__streamShield.setConfig`, `setSponsorSegments`, `play`, `pause`,
    `togglePlay`, `next`, `previous`, `exitFullscreen`, `nudgeLayout`, `refreshSubscribeButtons`,
    `refreshLikeButtons`, `resumeMusic`, `seekWhenReady`. `getConfig`, `reportState` and `internals` are for tests and
@@ -242,10 +243,12 @@ Bridge methods run on a background thread; the controllers post to the main thre
   `SettingsScreen` (slides over everything; the WebViews stay alive underneath).
 - `components/`: `TabsScaffold` and `AppNavigationBar`, `VideoComponents` (cards, rows, menus),
   `PlayerChrome` (mini-player, Save sheet), `DownloadComponents` (quality sheet),
-  `PlaybackSpeedSheet`, `PullRefresh` (`PullToRefreshContainer` for native lists and
-  `PullIndicator`, shared with the web pages) and `Motion` (the YouTube app's durations and
-  curves for the player slide and page transitions). `AppNavigationBar` is a compact 56 dp bar
-  like the YouTube app's; the mini-player is a floating card.
+  `PlaybackSpeedSheet`, `SettingRows` (the rows every Settings card uses: one set of columns,
+  switch rows that toggle from anywhere, "Learn more" dialogs), `PullRefresh`
+  (`PullToRefreshContainer` for native lists and `PullIndicator`, shared with the web pages) and
+  `Motion` (the YouTube app's durations and curves for the player slide and page transitions).
+  `AppNavigationBar` is a compact 56 dp bar like the YouTube app's; the mini-player is a
+  floating card.
 - `theme/`: colours, typography and the `MyApplicationTheme` light/dark/AMOLED schemes. The dark
   scheme uses the YouTube app's neutral greys (#0F0F0F base, the same as YouTube's pages in the
   app); the type is Android's standard font.
@@ -326,7 +329,7 @@ stream with sound built in) → `RangeFetcher` → `MediaRemuxer` → `OfflineSt
 `offline_items` (database v3).
 
 **Smart downloads (music only).** `SmartDownloadWorker` runs daily on Wi-Fi while charging (and
-on "Refresh now" / size changes) and applies `SmartRule` (see its KDoc for the reviewed rule) to
+on "Update now" / size changes) and applies `SmartRule` (see its KDoc for the reviewed rule) to
 the listening log (`play_events`, one row per play, written by the view model), likes, playlists,
 subscriptions and feedback; Discover uses YouTube's related lists via NewPipe Extractor.
 

@@ -1,0 +1,270 @@
+package com.example.ui
+
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.test.core.app.ApplicationProvider
+import com.example.ai.AskUiState
+import com.example.ai.GeminiClient
+import com.example.data.ShieldPreferencesState
+import com.example.data.UserPreferencesRepository
+import com.example.offline.UpNextCache
+import com.example.recommend.DislikeCounts
+import com.example.recommend.RecStats
+import com.example.ui.components.AskSheet
+import com.example.ui.screens.PipStats
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.recStatsLines
+import com.example.ui.screens.upNextInfoText
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * Settings after the owner's alignment and wording pass (December 2026): rows that toggle from
+ * their text, "Learn more" behind long explanations, Diagnostics last and folded (with Copy), the
+ * start-time note off by default, and the Ask card called "Ask" wherever the app points to it.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w411dp-h891dp")
+class SettingsScreenTest {
+
+    // Draws in the empty activity of the debug-only ui-test-manifest (unit tests run for debug only).
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val calls = mutableListOf<Pair<String, Boolean>>()
+    private var context: Context? = null
+
+    private fun show(preferences: ShieldPreferencesState = ShieldPreferencesState()) {
+        compose.setContent {
+            context = LocalContext.current
+            MaterialTheme {
+                SettingsScreen(
+                    preferences = preferences,
+                    blockCounts = BlockCounts(ads = 12, requests = 340),
+                    lastStart = StartDiagnostics(
+                        title = "A video",
+                        loadMs = 900,
+                        startMs = 1300,
+                        adMs = 0,
+                        adsPruned = 2,
+                        adBlockEnabled = true
+                    ),
+                    pipStats = PipStats(0, 0, 0),
+                    recentBlocked = listOf("https://ads.example.com/pagead"),
+                    onClose = {},
+                    onToggleAdBlock = { calls += "adblock" to it },
+                    onToggleSponsorSkip = {},
+                    onToggleBackgroundPlay = {},
+                    onToggleAutoPip = {},
+                    onOpenSpeedSheet = {},
+                    onSetThemeMode = {},
+                    onResetCounts = {},
+                    onToggleAutoplay = {},
+                    onToggleShowStartTime = { calls += "startTime" to it },
+                    askTrace = listOf("12:00 Summarize · captions · 3.4 s"),
+                    onSetSmartSize = {},
+                    onRefreshSmart = {},
+                    onResetDownloadQuality = {},
+                    onToggleUpNextCache = { calls += "upNext" to it },
+                    onExportBackup = {},
+                    onImportBackup = {},
+                    onToggleAutoBackup = {},
+                    onChooseBackupFolder = {},
+                    onBackupNow = {},
+                    onImportTakeoutHistory = {},
+                    hiddenChannels = 2,
+                    recStats = RecStats(shown = 116, opened = 1, dislikes = DislikeCounts(3, 1)) to RecStats(shown = 40, opened = 2)
+                )
+            }
+        }
+    }
+
+    private fun scrollTo(tag: String) {
+        compose.onNodeWithTag("settings_list").performScrollToNode(hasTestTag(tag))
+    }
+
+    @Test
+    fun `Diagnostics is the last row, folded until it is tapped`() {
+        show()
+        scrollTo("settings_diagnostics_row")
+        compose.onNodeWithTag("settings_diagnostics_row").assertIsDisplayed()
+        // Below everything else, the Backup card's last row included.
+        val importTop = compose.onNodeWithTag("setting_import_history_row").getUnclippedBoundsInRoot().top
+        assertTrue(compose.onNodeWithTag("settings_diagnostics_row").getUnclippedBoundsInRoot().top > importTop)
+        compose.onNodeWithTag("setting_show_start_time_switch").assertDoesNotExist()
+        compose.onNodeWithTag("diagnostics_copy").assertDoesNotExist()
+        compose.onAllNodesWithText("Last video start").assertCountEquals(0)
+
+        compose.onNodeWithTag("settings_diagnostics_row").performClick()
+        // On screen without scrolling by hand: Diagnostics is the last item, so it opens below
+        // the bottom edge and the list must bring it up, or the tap looks like it did nothing.
+        compose.onNodeWithTag("setting_show_start_time_switch").assertIsDisplayed()
+        compose.onNodeWithTag("diagnostics_copy").assertIsDisplayed()
+        compose.onNodeWithTag("settings_diagnostics_row").assertIsDisplayed()
+        // All of the switch's row, not a sliver at the bottom edge.
+        val listBottom = compose.onNodeWithTag("settings_list").getUnclippedBoundsInRoot().bottom
+        assertTrue(compose.onNodeWithTag("setting_show_start_time_switch").getUnclippedBoundsInRoot().bottom <= listBottom)
+        compose.onNodeWithText("Last video start").assertExists()
+        compose.onNodeWithText("Ask: last answers").assertExists()
+        compose.onNodeWithText("Recently blocked").assertExists()
+        compose.onNodeWithText("Dislikes at the last update: 3 channels lowered", substring = true).assertExists()
+
+        compose.onNodeWithTag("settings_diagnostics_row").performClick()
+        compose.onNodeWithTag("setting_show_start_time_switch").assertDoesNotExist()
+    }
+
+    @Test
+    fun `the week's recommendation numbers moved from the Recommendations card into Diagnostics`() {
+        show()
+        scrollTo("show_hidden_channels")
+        compose.onNodeWithText("picked on this phone", substring = true).assertExists()
+        compose.onAllNodesWithText("Last 7 days", substring = true).assertCountEquals(0)
+        scrollTo("settings_diagnostics_row")
+        compose.onNodeWithTag("settings_diagnostics_row").performClick()
+        compose.onNodeWithText("Recommendations: Home").assertExists()
+        compose.onNodeWithText("Last 7 days: 116 shown · 1 opened · 0 mostly watched.").assertExists()
+    }
+
+    @Test
+    fun `a switch row toggles from its title and its description`() {
+        show()
+        compose.onNodeWithTag("setting_adblock_switch")
+            .assertIsOn()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+        compose.onNodeWithText("Block ads & trackers", useUnmergedTree = true).performClick()
+        compose.onNodeWithText("Stops video ads, ad slots and trackers", useUnmergedTree = true).performClick()
+        assertEquals(listOf("adblock" to false, "adblock" to false), calls)
+    }
+
+    @Test
+    fun `Learn more explains the up-next cache from its own limits, without toggling it`() {
+        show()
+        scrollTo("setting_up_next_cache_switch")
+        compose.onNodeWithText("Saves the next ${UpNextCache.WINDOW} songs", substring = true).assertExists()
+        compose.onNodeWithText("Learn more").performClick()
+        assertTrue(calls.none { it.first == "upNext" })
+        val text = upNextInfoText()
+        assertTrue(text.contains("next ${UpNextCache.WINDOW} songs"))
+        assertTrue(text.contains("${UpNextCache.CAP_BYTES / (1024 * 1024)} MB"))
+        compose.onNodeWithText(text).assertIsDisplayed()
+        compose.onNodeWithText("OK").performClick()
+        compose.onNodeWithText(text).assertDoesNotExist()
+    }
+
+    @Test
+    fun `Show start time is off by default, for new and existing users`() = runBlocking {
+        assertFalse(ShieldPreferencesState().showStartTime)
+        // Never touched (nothing stored): the new default.
+        val repo = UserPreferencesRepository(ApplicationProvider.getApplicationContext())
+        assertFalse(repo.preferencesFlow.first().showStartTime)
+
+        show()
+        scrollTo("settings_diagnostics_row")
+        compose.onNodeWithTag("settings_diagnostics_row").performClick()
+        compose.onNodeWithTag("setting_show_start_time_switch").assertIsDisplayed().assertIsOff().performClick()
+        assertEquals(listOf("startTime" to true), calls)
+    }
+
+    @Test
+    fun `Copy puts every Diagnostics line on the clipboard as plain text`() {
+        show()
+        scrollTo("settings_diagnostics_row")
+        compose.onNodeWithTag("settings_diagnostics_row").performClick()
+        scrollTo("diagnostics_copy")
+        compose.onNodeWithTag("diagnostics_copy").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        val clipboard = context!!.getSystemService(ClipboardManager::class.java)
+        val text = clipboard.primaryClip!!.getItemAt(0).text.toString()
+        assertTrue(text, text.startsWith("StreamShield "))
+        listOf(
+            "Last video start",
+            "A video",
+            "Video data: 0.9 s",
+            "Playing: 1.3 s",
+            "Ads removed: 2",
+            "Recommendations: Home",
+            "Last 7 days: 116 shown",
+            "Recommendations: Music (Quick picks)",
+            "Ask: last answers\n12:00 Summarize · captions · 3.4 s",
+            "Recently blocked\nhttps://ads.example.com/pagead"
+        ).forEach { assertTrue("missing: $it", text.contains(it)) }
+    }
+
+    @Test
+    fun `the still-watching row shows its time and opens its choices`() {
+        show(ShieldPreferencesState(stillWatchingMinutes = 45))
+        scrollTo("setting_still_watching_row")
+        compose.onNodeWithText("45 min").assertExists()
+        compose.onNodeWithTag("setting_still_watching_row").performClick()
+        compose.onNodeWithTag("still_watching_choice_30").assertExists()
+    }
+
+    @Test
+    fun `the Ask card is called Ask, and the app's pointers to it say Settings → Ask`() {
+        listOf(GeminiClient.NO_KEY_TEXT, GeminiClient.BAD_KEY_TEXT, GeminiClient.NEW_KEY_TEXT).forEach {
+            assertTrue(it, it.contains("Settings → Ask."))
+            assertFalse(it, it.contains("Ask (AI)"))
+        }
+        compose.setContent {
+            MaterialTheme {
+                AskSheet(
+                    state = AskUiState(open = true, needsKey = true),
+                    onClose = {},
+                    onFixed = {},
+                    onQuestion = { _, _ -> },
+                    onSeek = {},
+                    onOpenSettings = {}
+                )
+            }
+        }
+        compose.onNodeWithText("Add it in Settings → Ask.", substring = true).assertExists()
+        compose.onAllNodesWithText("Ask (AI)", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun `the Settings card for Ask is titled Ask`() {
+        show()
+        scrollTo("setting_ask_switch")
+        compose.onNodeWithText("Ask").assertExists()
+        compose.onAllNodesWithText("Ask (AI)", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun `recommendation numbers read in plain words`() {
+        val lines = recStatsLines(RecStats(shown = 10, opened = 3, good = 2, goodNew = 1, playShare = 0.014, learnedFrom = 2), music = false)
+        assertEquals(
+            listOf(
+                "Last 7 days: 10 shown · 3 opened · 2 mostly watched (1 from new channels).",
+                "1% of your watch time started here.",
+                "Learning starts after 30 picks (2 so far)."
+            ),
+            lines
+        )
+    }
+}

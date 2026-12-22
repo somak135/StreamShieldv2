@@ -59,7 +59,7 @@ object SmartDownloads {
         enqueueOnce(context, if (sizeMb <= 0) Constraints.NONE else dailyConstraints())
     }
 
-    /** "Refresh now" in Settings: on Wi-Fi, without waiting for the charger. */
+    /** "Update now" in Settings: on Wi-Fi, without waiting for the charger. */
     fun refreshNow(context: Context) {
         enqueueOnce(context, Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build())
     }

@@ -45,8 +45,8 @@ data class ShieldPreferencesState(
     val autoBackupEnabled: Boolean = false,
     val autoBackupFolder: String = "",
     val lastAutoBackupAt: Long = 0L,
-    /** Diagnostics: a short note with the start time each time a video starts. */
-    val showStartTime: Boolean = true,
+    /** Diagnostics: a short note with the start time each time a video starts. Off unless turned on. */
+    val showStartTime: Boolean = false,
     /** "Ask about this video" (Gemini, the user's own key): the ✦ button and its sheet. Off by default. */
     val askEnabled: Boolean = false,
     /** Smart downloads (music only) size in MB; 0 = off. */
@@ -123,7 +123,7 @@ class UserPreferencesRepository(private val context: Context) {
             autoBackupEnabled = prefs[Keys.AUTO_BACKUP] ?: false,
             autoBackupFolder = prefs[Keys.AUTO_BACKUP_FOLDER] ?: "",
             lastAutoBackupAt = prefs[Keys.LAST_AUTO_BACKUP] ?: 0L,
-            showStartTime = prefs[Keys.SHOW_START_TIME] ?: true,
+            showStartTime = prefs[Keys.SHOW_START_TIME] ?: false,
             askEnabled = prefs[Keys.ASK_ENABLED] ?: false,
             smartSizeMb = prefs[Keys.SMART_SIZE_MB] ?: 1024,
             upNextCacheEnabled = prefs[Keys.UP_NEXT_CACHE] ?: true,

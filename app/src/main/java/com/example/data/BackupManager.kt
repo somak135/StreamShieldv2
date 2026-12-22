@@ -292,7 +292,8 @@ class BackupManager(
 /** Writes backups into a folder the user picked once (Storage Access Framework document tree). */
 object BackupFolder {
     private const val AUTO_PREFIX = "streamshield-auto-"
-    private const val KEEP = 7
+    /** Automatic backups kept in the folder (Settings says so). */
+    const val KEEP = 7
 
     /** Human-readable folder name for a tree URI, e.g. "Documents/Backups". */
     fun displayName(treeUri: String): String = try {

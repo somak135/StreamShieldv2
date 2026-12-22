@@ -251,7 +251,7 @@ class AskController(
             while (true) {
                 val result = try {
                     val main = withContext(Dispatchers.IO) { pickModels(key) }
-                    "Key works · answers from $main (picked automatically from Google's free models)"
+                    "Key works · using $main"
                 } catch (e: GeminiClient.GeminiException) {
                     if (e.notYetActive && tries < NEW_KEY_RETRIES) null
                     // Here the user is in Settings already.
@@ -477,8 +477,8 @@ class AskController(
 
     companion object {
         const val CHECKING = "Checking…"
-        const val WAITING_FOR_KEY = "Google hasn't switched this key on yet (a new key takes up to a minute). Checking again…"
-        const val BAD_KEY_STATUS = "Google didn't accept this key. Copy it again in Google AI Studio with its Copy button."
+        const val WAITING_FOR_KEY = "New keys take up to a minute to work. Checking again…"
+        const val BAD_KEY_STATUS = "Key not accepted. Copy it again with Google AI Studio's Copy button."
         /** A refused new-kind key is checked again this many times, this far apart (~1 minute). */
         const val NEW_KEY_RETRIES = 3
         const val NEW_KEY_RETRY_MS = 20_000L
