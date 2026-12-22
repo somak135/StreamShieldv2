@@ -63,8 +63,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.PathParser
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -141,6 +139,9 @@ fun AskSheet(
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp, end = 4.dp)) {
+                    // The feature's mark, as on the button under the video; the title stays in the text colour.
+                    FlareSparkle(size = 20.dp)
+                    Spacer(Modifier.width(8.dp))
                     Text(
                         "Ask about this video",
                         style = MaterialTheme.typography.titleLarge,
@@ -203,13 +204,6 @@ fun AskSheet(
             QuestionBox(enabled = !state.busy && !state.needsKey, onSend = { onQuestion(it, false) })
         }
     }
-}
-
-/** The four-point sparkle the page's ✦ button uses (the app's own drawing). */
-private val SparkleIcon: ImageVector by lazy {
-    ImageVector.Builder("AskSparkle", 24.dp, 24.dp, 24f, 24f).apply {
-        addPath(PathParser().parsePathString("M12 2Q13 11 22 12Q13 13 12 22Q11 13 2 12Q11 11 12 2Z").toNodes(), fill = SolidColor(Color.Black))
-    }.build()
 }
 
 private fun fixedIcon(fixed: AskPrompts.Fixed): ImageVector = when (fixed) {
@@ -285,7 +279,7 @@ private fun AnswerMessage(
     onRetry: () -> Unit
 ) {
     Column(modifier = Modifier.fillMaxWidth().testTag("ask_answer")) {
-        Icon(rememberVectorPainter(SparkleIcon), contentDescription = null, modifier = Modifier.size(20.dp).flareTint())
+        FlareSparkle(size = 20.dp)
         Spacer(Modifier.height(8.dp))
         when {
             message.error.isNotEmpty() -> {

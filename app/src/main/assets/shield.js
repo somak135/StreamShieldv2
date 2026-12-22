@@ -1154,6 +1154,7 @@
         ensureStyle('streamshield-app-ui', APP_UI_CSS, isMobileYouTube);
         ensureStyle('streamshield-native-feel', NATIVE_FEEL_CSS, true);
         ensureStyle('streamshield-watch-top', WATCH_TOP_CSS, isMobileYouTube && !isBrowsePage());
+        ensureStyle('streamshield-ask', ASK_CSS, isMobileYouTube && !isBrowsePage() && !!config.ask);
         markWatchPage();
         updateSoundLabel();
     }
@@ -2088,14 +2089,22 @@
 
     // The first frame of the current video has been drawn (requestVideoFrameCallback). The app
     // keeps its opening placeholder (the thumbnail) up until then: "playing" comes a moment
-    // before the first frame, and the page showed black in between. Reported as `frame`.
+    // before the first frame, and the page showed black in between. Reported as `frame`; when
+    // (frameShownAt) also times the Ask ✦'s entrance (checkAskIntro).
     var frameShownFor = '';
+    var frameShownAt = 0;
+
+    function noteFirstFrame(id) {
+        frameShownFor = id;
+        frameShownAt = Date.now();
+        try { checkAskIntro(); } catch (e) {}
+    }
 
     function watchFirstFrame(video) {
         var id = currentVideoId() || (details && details.videoId) || '';
         if (!id || frameShownFor === id || adActive) return;
         if (typeof video.requestVideoFrameCallback !== 'function') {
-            frameShownFor = id;    // cannot tell: say so at once, the app then shows the page
+            noteFirstFrame(id);    // cannot tell: say so at once, the app then shows the page
             return;
         }
         if (video.__ssFrameFor === id) return;
@@ -2103,7 +2112,7 @@
         video.requestVideoFrameCallback(function () {
             video.__ssFrameFor = '';
             var now = currentVideoId() || (details && details.videoId) || '';
-            if (now === id) frameShownFor = id;
+            if (now === id) noteFirstFrame(id);
             reportState(true);
         });
     }
@@ -2990,12 +2999,72 @@
 
     // ---- Ask about this video (the app's optional AI feature: config.ask) --------------------
     // As in the YouTube app (December 2026): an icon-only ✦ in the row under the video, right
-    // after Share. It is a copy of the page's Share button (so it looks like its neighbours)
+    // after Share. It is a copy of the page's Share button (so it sits like its neighbours)
     // with the app's own four-point sparkle, on regular video pages only (not Shorts, not a stream
     // that is live now, not YouTube Music), and only while the feature is on: off, it is removed.
-    // A tap opens the app's Ask sheet (onAsk).
+    // A tap opens the app's Ask sheet (onAsk). The same path is the app's ✦ (ASK_SPARKLE_PATH in
+    // ui/components/Sparkle.kt; a unit test keeps them equal).
     var ASK_ID = 'ss-ask-button';
     var ASK_ICON = 'M12 2Q13 11 22 12Q13 13 12 22Q11 13 2 12Q11 11 12 2Z';
+    var SVG_NS = 'http://www.w3.org/2000/svg';
+
+    // Its look (the owner's choice, December 2026), so it stands out among YouTube's outline
+    // icons as YouTube marks its own AI buttons (a sparkle on a soft gradient wash):
+    // - the star is filled with the logo's gradient, gold to orchid left to right like the app's
+    //   flareTint (#ss-ask-flare, built in markAskButton). The fill names currentColor as its
+    //   fallback, and the stops are currentColor until this sheet styles them, so the star never
+    //   disappears (today's plain star at worst);
+    // - a disc of the same colours behind it (::before, under the icon in the isolated button),
+    //   20% strong on the cream and 30% on black, like YouTube's AI washes and the app's
+    //   flareBackground. 36 px, or 40 px (YouTube's own AI disc) when the button is that big
+    //   (--ss-disc, from the Share button's box);
+    // - the button keeps Share's exact box (the disc is absolutely placed, the rest are colours
+    //   and transforms), so YouTube's row (compactify, below) sees no change;
+    // - colours for the page's theme: deepened on the cream (the default), the logo's own on
+    //   black (html.ss-black), and a dark page not marked yet follows prefers-color-scheme (the
+    //   WebView follows the app's theme);
+    // - a press doubles the wash and shrinks the star a little: the copy has none of YouTube's
+    //   own tap feedback (its listeners are not cloned);
+    // - the entrance (ss-ask-pending, then ss-ask-intro) is explained at checkAskIntro.
+    var ASK_LIGHT = '--ss-f1: #a26b12; --ss-f2: #b45a1e; --ss-f3: #c8473a; --ss-f4: #c03a70; --ss-f5: #9b4db5; --ss-wash: .2;';
+    var ASK_DARK = '--ss-f1: #ffda8c; --ss-f2: #ffb276; --ss-f3: #ff886f; --ss-f4: #f16c9e; --ss-f5: #d77be6; --ss-wash: .3;';
+    var ASK_EASE = 'cubic-bezier(.05, 0, 0, 1)';    // emphasized decelerate (Motion.kt)
+    var ASK_CSS = [
+        '#ss-ask-button { position: relative; isolation: isolate; ' + ASK_LIGHT + ' }',
+        'html.ss-black #ss-ask-button { ' + ASK_DARK + ' }',
+        '@media (prefers-color-scheme: dark) { html:not(.ss-cream) #ss-ask-button { ' + ASK_DARK + ' } }',
+        '#ss-ask-flare stop:nth-child(1) { stop-color: var(--ss-f1); }',
+        '#ss-ask-flare stop:nth-child(2) { stop-color: var(--ss-f2); }',
+        '#ss-ask-flare stop:nth-child(3) { stop-color: var(--ss-f3); }',
+        '#ss-ask-flare stop:nth-child(4) { stop-color: var(--ss-f4); }',
+        '#ss-ask-flare stop:nth-child(5) { stop-color: var(--ss-f5); }',
+        '#ss-ask-button svg path { fill: url(#ss-ask-flare) currentColor !important; }',
+        '#ss-ask-button svg { transform-origin: 50% 50%; transition: transform 120ms, opacity 150ms; }',
+        '#ss-ask-button::before { content: ""; position: absolute; left: 50%; top: 50%;',
+        '  width: var(--ss-disc, 36px); height: var(--ss-disc, 36px);',
+        '  margin: calc(var(--ss-disc, 36px) / -2) 0 0 calc(var(--ss-disc, 36px) / -2);',
+        '  border-radius: 50%; pointer-events: none; z-index: -1; opacity: var(--ss-wash);',
+        '  background: linear-gradient(90deg, var(--ss-f1), var(--ss-f2), var(--ss-f3), var(--ss-f4), var(--ss-f5));',
+        '  transition: opacity 120ms; }',
+        '#ss-ask-button:active::before { opacity: calc(var(--ss-wash) * 2); }',
+        '#ss-ask-button:active svg { transform: scale(.88); }',
+        '#ss-ask-button.ss-ask-pending svg, #ss-ask-button.ss-ask-pending::before { opacity: 0; }',
+        // No transitions while it plays: one starting as the ✦ stops waiting would override the
+        // entrance's opacity (a running transition wins over an animation).
+        '#ss-ask-button.ss-ask-intro svg { animation: ss-ask-twinkle 640ms ' + ASK_EASE + ' both; transition: none; }',
+        '#ss-ask-button.ss-ask-intro::before { animation: ss-ask-wash 420ms ' + ASK_EASE + ' both; transition: none; }',
+        // Only the start and the overshoot are given: the end is the star's resting look.
+        '@keyframes ss-ask-twinkle { 0% { transform: rotate(-90deg) scale(.5); opacity: 0; }',
+        '  65% { transform: rotate(8deg) scale(1.12); opacity: 1; } }',
+        '@keyframes ss-ask-wash { from { transform: scale(.4); opacity: 0; } }',
+        // Android's "Remove animations": no entrance and no press movement (the press still shows).
+        '@media (prefers-reduced-motion: reduce) {',
+        '  #ss-ask-button.ss-ask-intro svg, #ss-ask-button.ss-ask-intro::before { animation: none !important; }',
+        '  #ss-ask-button.ss-ask-pending svg { opacity: 1; }',
+        '  #ss-ask-button.ss-ask-pending::before { opacity: var(--ss-wash); }',
+        '  #ss-ask-button:active svg { transform: none; } }'
+    ].join('\n');
+
     function askWanted() {
         if (!config.ask || !isMobileYouTube || isBrowsePage() || location.pathname !== '/watch') return false;
         var id = currentVideoId();
@@ -3032,6 +3101,8 @@
         }
         if (!shareItem) return;
         if (existing && existing.parentNode === shareItem) {
+            // Still in place: its entrance may be due (or, kept by YouTube for the next video, due again).
+            startAskIntro(existing, id);
             if (getComputedStyle(row).opacity !== '0') { askRefits.hiddenTicks = 0; return; }
             if (++askRefits.hiddenTicks < 2) return;
             askRefits.hiddenTicks = 0;
@@ -3046,13 +3117,28 @@
         ask.setAttribute('title', '');
         // The row's items overlap by 7 px (YouTube's margin); the ✦ sits as one of them.
         ask.style.marginInlineStart = '-7px';
+        ask.style.setProperty('--ss-disc', askDiscSize(shareButton) + 'px');
         var svg = ask.querySelector('svg');
         if (svg) {
             // YouTube's pages require Trusted Types: no innerHTML, the icon is built node by node.
             while (svg.firstChild) svg.removeChild(svg.firstChild);
             svg.setAttribute('viewBox', '0 0 24 24');
-            var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+            // The logo's gradient, left to right over the star (a linearGradient's default
+            // direction). Its colours come from ASK_CSS; until then the stops are the text colour.
+            var defs = document.createElementNS(SVG_NS, 'defs');
+            var flare = document.createElementNS(SVG_NS, 'linearGradient');
+            flare.setAttribute('id', 'ss-ask-flare');
+            for (var s = 0; s < 5; s++) {
+                var stop = document.createElementNS(SVG_NS, 'stop');
+                stop.setAttribute('offset', String(s / 4));
+                stop.setAttribute('stop-color', 'currentColor');
+                flare.appendChild(stop);
+            }
+            defs.appendChild(flare);
+            svg.appendChild(defs);
+            var path = document.createElementNS(SVG_NS, 'path');
             path.setAttribute('d', ASK_ICON);
+            path.setAttribute('fill', 'url(#ss-ask-flare) currentColor');
             svg.appendChild(path);
         }
         ask.addEventListener('click', function (e) {
@@ -3061,6 +3147,111 @@
             report('onAsk', currentVideoId());
         }, true);
         shareButton.parentNode.insertBefore(ask, shareButton.nextSibling);
+        startAskIntro(ask, id);
+    }
+
+    /** The disc's size: YouTube's own AI disc (40 px) if the button has room, else 36 px or less. */
+    function askDiscSize(button) {
+        var box = button.getBoundingClientRect();
+        var side = Math.min(box.width, box.height);
+        if (!side) return 36;    // not laid out yet
+        return side >= 40 ? 40 : Math.max(24, Math.min(36, Math.floor(side)));
+    }
+
+    // The ✦'s entrance: the star turns in from a quarter turn back (a four-point star looks the
+    // same there) and grows past its size, 0.5 -> 1.12 -> 1, while the disc grows in; 640 ms,
+    // decelerating. Once per video: a refit (the ✦ put in again) does not replay it. It must play
+    // when the ✦ can first be seen, which is often not when it is put in: the app's opening
+    // placeholder (the thumbnail) covers the whole page until the page reports the video's first
+    // frame (`frame`), stays 350 ms more and then fades out in 260 ms (StreamShieldViewModel,
+    // BrowserScreen), and YouTube keeps the row transparent while it measures it. So a new ✦
+    // waits hidden (ss-ask-pending: the twinkle's own first frame, so nothing jumps) until the
+    // row shows and the first frame was ASK_INTRO_AFTER_FRAME_MS ago. Checked from the heartbeat,
+    // at the first frame, and every ASK_INTRO_CHECK_MS while waiting on screen. A ✦ whose video
+    // shows no frame (paused before it started, failed) appears without the twinkle once it has
+    // waited ASK_INTRO_WAIT_MS on screen (the placeholder is gone by then: at most 5 s). No
+    // entrance when Android asks for less motion (prefers-reduced-motion).
+    var ASK_INTRO_AFTER_FRAME_MS = 650;    // 350 + 260 ms and the report's way to the app: the placeholder is gone
+    var ASK_INTRO_MS = 640;
+    var ASK_INTRO_WAIT_MS = 4000;
+    var ASK_INTRO_CHECK_MS = 250;
+    // how: '' (waiting), 'twinkle', 'no frame' (appeared without it) or 'less motion'.
+    var askIntro = { id: '', done: true, how: '', seenSince: 0, timer: 0 };
+    internals.askIntro = function () {
+        return { id: askIntro.id, done: askIntro.done, how: askIntro.how, frameAt: frameShownAt };
+    };
+    internals.setAskIntroWait = function (ms) { ASK_INTRO_WAIT_MS = ms; };
+
+    function reducedMotion() {
+        try {
+            return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+        } catch (e) {
+            return false;
+        }
+    }
+
+    // Class changes only when needed (no attribute writes every heartbeat): the ✦ sits in
+    // YouTube's row, which may measure itself again when something in it changes.
+    function setClass(el, name, on) {
+        if (el.classList.contains(name) !== on) el.classList.toggle(name, on);
+    }
+
+    /** The ✦ just put in, or still there (perhaps for the next video): its entrance is set up or checked. */
+    function startAskIntro(ask, id) {
+        if (askIntro.id !== id) {
+            clearTimeout(askIntro.timer);
+            var still = reducedMotion();
+            askIntro = { id: id, done: still, how: still ? 'less motion' : '', seenSince: 0, timer: 0 };
+        }
+        if (askIntro.done) setClass(ask, 'ss-ask-pending', false);
+        else if (!ask.classList.contains('ss-ask-intro')) setClass(ask, 'ss-ask-pending', true);
+        checkAskIntro();
+    }
+
+    function checkAskIntro() {
+        clearTimeout(askIntro.timer);
+        askIntro.timer = 0;
+        var ask = document.getElementById(ASK_ID);
+        if (!ask || !ask.classList.contains('ss-ask-pending')) return;
+        if (currentVideoId() !== askIntro.id) return;   // another video: markAskButton sets it up
+        if (askIntro.done) {
+            setClass(ask, 'ss-ask-pending', false);
+            return;
+        }
+        if (!pageSeen()) {
+            askIntro.seenSince = 0;
+            return;   // checked again when the page is seen (setConfig then runs the heartbeat)
+        }
+        var row = ask.closest('.ytCompactifyVideoActionBarViewModelActionButtons');
+        var now = Date.now();
+        var next = ASK_INTRO_CHECK_MS;
+        if (!row || getComputedStyle(row).opacity === '0') {
+            askIntro.seenSince = 0;
+        } else if (frameShownFor === askIntro.id && frameShownAt) {
+            var wait = frameShownAt + ASK_INTRO_AFTER_FRAME_MS - now;
+            if (wait <= 0) {
+                playAskIntro(ask);
+                return;
+            }
+            next = wait;
+        } else if (!askIntro.seenSince) {
+            askIntro.seenSince = now;
+        } else if (now - askIntro.seenSince >= ASK_INTRO_WAIT_MS) {
+            askIntro.done = true;
+            askIntro.how = 'no frame';
+            setClass(ask, 'ss-ask-pending', false);
+            return;
+        }
+        askIntro.timer = setTimeout(checkAskIntro, next);
+    }
+
+    function playAskIntro(ask) {
+        askIntro.done = true;
+        askIntro.how = 'twinkle';
+        setClass(ask, 'ss-ask-pending', false);
+        setClass(ask, 'ss-ask-intro', true);
+        // Taken off once played: an animation starts again when its element is put back in the page.
+        setTimeout(function () { setClass(ask, 'ss-ask-intro', false); }, ASK_INTRO_MS + 60);
     }
 
     // The video's captions for the app's Ask (onAskTranscript: {videoId, lang, lines: [[ms, text]]},

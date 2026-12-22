@@ -75,6 +75,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import java.util.Locale
+import com.example.ui.components.AskSparkleIcon
 import com.example.ui.components.FlareSwitch
 import com.example.ui.components.StillWatchingSheet
 import com.example.ui.components.flareBackground
@@ -826,7 +827,8 @@ private fun AskSettingsCard(
     val context = androidx.compose.ui.platform.LocalContext.current
     SettingsSectionCard(title = "Ask (AI)") {
         SettingToggleRow(
-            icon = Icons.Default.AutoAwesome,
+            // The ✦ of the button under videos (SettingToggleRow paints it in the logo's gradient).
+            icon = AskSparkleIcon,
             title = "Ask about videos",
             subtitle = "A ✦ button under videos answers questions about them (summaries, quizzes, anything you ask) " +
                 "with Google's Gemini, using your own free key",
