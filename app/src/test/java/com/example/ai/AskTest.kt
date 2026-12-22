@@ -111,6 +111,11 @@ class AskTest {
     @Test
     fun `errors become words for the user`() {
         assertEquals(GeminiClient.Kind.BAD_KEY, GeminiClient.errorFor(400, "{\"error\":{\"status\":\"INVALID_ARGUMENT\",\"details\":[{\"reason\":\"API_KEY_INVALID\"}]}}").kind)
+        assertEquals(false, GeminiClient.errorFor(400, "{\"error\":{\"status\":\"INVALID_ARGUMENT\",\"details\":[{\"reason\":\"API_KEY_INVALID\"}]}}").notYetActive)
+        // A key of the new kind ("AQ."), wrong or not switched on yet (Google's answer, Dec 2026).
+        val newKind = GeminiClient.errorFor(401, "{\"error\":{\"code\":401,\"message\":\"API key not valid. Please pass a valid API key.\",\"status\":\"UNAUTHENTICATED\",\"details\":[{\"reason\":\"ACCESS_TOKEN_TYPE_UNSUPPORTED\"}]}}")
+        assertEquals(GeminiClient.Kind.BAD_KEY, newKind.kind)
+        assertEquals(true, newKind.notYetActive)
         assertEquals(GeminiClient.Kind.LIMIT, GeminiClient.errorFor(429, "{\"error\":{\"status\":\"RESOURCE_EXHAUSTED\"}}").kind)
         assertEquals(GeminiClient.Kind.MODEL_GONE, GeminiClient.errorFor(404, "").kind)
         assertEquals(GeminiClient.Kind.NOT_ALLOWED, GeminiClient.errorFor(403, "").kind)

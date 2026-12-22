@@ -11,7 +11,8 @@ keeps its application id `com.aistudio.streamshield.vytkzp`):
   a panel that summarizes the video, quizzes you, makes flashcards or answers anything you ask,
   with times you can tap to jump there and follow-up questions. It uses Google's Gemini with your
   own free key (Settings → Ask (AI), off by default; the button is not there while it is off).
-  The key stays on the phone and out of backups.
+  The key stays on the phone and out of backups. Google's keys now start with "AQ." (not "AIza");
+  one made a moment ago is given up to a minute to start working before the app calls it wrong.
 - **Songs switch without reloading YouTube Music.** A song tapped while YouTube Music is open now
   opens inside it, as its own links do, instead of reloading the whole site: it plays after about
   1.2 s instead of 2.3 s on Wi-Fi, with fewer steps to fail on a weak connection. A song that

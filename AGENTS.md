@@ -489,6 +489,10 @@ installs on a phone over USB.
     from the key's own list (Flash-Lite when the free limit is reached), else the `-latest`
     aliases. The key is kept in `gemini_key.xml`, left out of Android's backups and transfers
     and of the app's backup file; never logged.
+  - Keys made in Google AI Studio since 28 May 2026 are "auth keys" starting with `AQ.`, not
+    `AIza`: never check the prefix. Google refuses a wrong `AQ.` key with 401 UNAUTHENTICATED
+    (an `AIza` one with 400 `API_KEY_INVALID`), and a just-made key gets the same 401 for up to
+    a minute, so "Check key" tries a 401 again 3 times, 20 s apart, before calling it wrong.
   - The sheet lies over the page below the 16:9 video and takes every touch; Back closes it
     first (the video page's predictive Back is off while it shows).
 - **A page load that fails on the network is tried again** (`browser/PageLoadRetry.kt`,

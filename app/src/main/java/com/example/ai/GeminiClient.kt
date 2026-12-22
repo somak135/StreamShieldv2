@@ -23,8 +23,12 @@ class GeminiClient(private val http: OkHttpClient = DEFAULT_HTTP) {
     /** A turn of the conversation: the user's or the model's text. */
     data class Turn(val fromUser: Boolean, val text: String)
 
-    /** Why a request failed, in words for the user. */
-    class GeminiException(val kind: Kind, message: String) : Exception(message)
+    /**
+     * Why a request failed, in words for the user. [notYetActive]: Google refused a key of the
+     * new kind ("AQ.", since May 2026) as unauthenticated, which a key made in the last minute
+     * also gets until Google has switched it on.
+     */
+    class GeminiException(val kind: Kind, message: String, val notYetActive: Boolean = false) : Exception(message)
 
     enum class Kind { NO_KEY, BAD_KEY, LIMIT, NOT_ALLOWED, MODEL_GONE, OFFLINE, OTHER }
 
@@ -143,6 +147,7 @@ class GeminiClient(private val http: OkHttpClient = DEFAULT_HTTP) {
 
         const val NO_KEY_TEXT = "Add your Gemini key in Settings → Ask (AI)."
         const val BAD_KEY_TEXT = "Your Gemini key isn't working. Check it in Settings → Ask (AI)."
+        const val NEW_KEY_TEXT = "Google hasn't accepted your Gemini key. A key made in the last minute may not work yet; otherwise check it in Settings → Ask (AI)."
         const val LIMIT_TEXT = "Gemini's free limit is reached for now. Try again a little later."
         const val NOT_ALLOWED_TEXT = "Gemini isn't available for this key or this video."
         const val OFFLINE_TEXT = "No connection. Try again when you're online."
@@ -162,7 +167,10 @@ class GeminiClient(private val http: OkHttpClient = DEFAULT_HTTP) {
             val status = error?.optString("status").orEmpty()
             val text = body.lowercase()
             return when {
-                "api_key_invalid" in text || "api key not valid" in text || code == 401 -> GeminiException(Kind.BAD_KEY, BAD_KEY_TEXT)
+                // Google's new keys ("AQ.") are refused with 401 UNAUTHENTICATED, also while a
+                // just-made key is being switched on (up to a minute); old ones ("AIza") with 400.
+                code == 401 -> GeminiException(Kind.BAD_KEY, NEW_KEY_TEXT, notYetActive = true)
+                "api_key_invalid" in text || "api key not valid" in text -> GeminiException(Kind.BAD_KEY, BAD_KEY_TEXT)
                 code == 429 || status == "RESOURCE_EXHAUSTED" -> GeminiException(Kind.LIMIT, LIMIT_TEXT)
                 code == 404 || status == "NOT_FOUND" -> GeminiException(Kind.MODEL_GONE, OTHER_TEXT)
                 code == 403 || status == "PERMISSION_DENIED" || status == "FAILED_PRECONDITION" -> GeminiException(Kind.NOT_ALLOWED, NOT_ALLOWED_TEXT)

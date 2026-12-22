@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -185,24 +186,42 @@ class AskController(
         if (key.isBlank()) _keyStatus.value = "" else checkKey()
     }
 
-    /** Checks the key and picks the models from its list (Settings → Check key). */
+    private var checkJob: Job? = null
+
+    /**
+     * Checks the key and picks the models from its list (Settings → Check key). Google switches a
+     * just-made key on within about a minute and refuses it until then, so a refused key of the
+     * new kind is checked again a few times before it is called wrong.
+     */
     fun checkKey() {
         val key = keys.key
+        checkJob?.cancel()
         if (key.isBlank()) {
             _keyStatus.value = ""
             return
         }
         _keyStatus.value = CHECKING
-        scope.launch {
-            _keyStatus.value = try {
-                val names = withContext(Dispatchers.IO) { gemini.listModels(key) }
-                val (main, lite) = GeminiClient.pickModels(names)
-                keys.setModels(main, lite, System.currentTimeMillis())
-                "Key works · answers from $main"
-            } catch (e: GeminiClient.GeminiException) {
-                // Here the user is in Settings already.
-                if (e.kind == GeminiClient.Kind.BAD_KEY) "This key isn't valid. Copy it again from Google AI Studio."
-                else e.message ?: GeminiClient.OTHER_TEXT
+        checkJob = scope.launch {
+            var tries = 0
+            while (true) {
+                val result = try {
+                    val names = withContext(Dispatchers.IO) { gemini.listModels(key) }
+                    val (main, lite) = GeminiClient.pickModels(names)
+                    keys.setModels(main, lite, System.currentTimeMillis())
+                    "Key works · answers from $main"
+                } catch (e: GeminiClient.GeminiException) {
+                    if (e.notYetActive && tries < NEW_KEY_RETRIES) null
+                    // Here the user is in Settings already.
+                    else if (e.kind == GeminiClient.Kind.BAD_KEY) BAD_KEY_STATUS
+                    else e.message ?: GeminiClient.OTHER_TEXT
+                }
+                if (result != null) {
+                    _keyStatus.value = result
+                    break
+                }
+                tries++
+                _keyStatus.value = WAITING_FOR_KEY
+                delay(NEW_KEY_RETRY_MS)
             }
             _state.update { it.copy(needsKey = !keys.hasKey.value) }
         }
@@ -286,6 +305,11 @@ class AskController(
 
     companion object {
         const val CHECKING = "Checking…"
+        const val WAITING_FOR_KEY = "Google hasn't switched this key on yet (a new key takes up to a minute). Checking again…"
+        const val BAD_KEY_STATUS = "Google didn't accept this key. Copy it again in Google AI Studio with its Copy button."
+        /** A refused new-kind key is checked again this many times, this far apart (~1 minute). */
+        const val NEW_KEY_RETRIES = 3
+        const val NEW_KEY_RETRY_MS = 20_000L
         /** How long an answer waits for the page's captions before Gemini watches the video. */
         const val TRANSCRIPT_WAIT_MS = 12_000L
         /** The sheet is updated at most this often while an answer streams in. */

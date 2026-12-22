@@ -801,7 +801,9 @@ private fun AskSettingsCard(
             Text(keyStatus, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 6.dp))
         }
         Text(
-            "Your key stays on this phone (not in backups). On Gemini's free tier, Google may use what you send " +
+            "The key is free as long as you don't set up billing in Google AI Studio: without billing nothing can be " +
+                "charged, and past the free limits Gemini only asks you to wait. " +
+                "Your key stays on this phone (not in backups). On Gemini's free tier, Google may use what you send " +
                 "(your questions, the video's captions and link) to improve its products. The free tier allows a limited " +
                 "number of questions a day, and Gemini can watch up to 8 hours of video a day for videos without captions.",
             style = MaterialTheme.typography.bodySmall,
