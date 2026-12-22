@@ -101,8 +101,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
  * results for it; Recently uploaded is For you and subscription videos of the last 7 days,
  * newest first; Watched is videos to watch again; New to you is For you without channels already
  * watched or subscribed. Explore opens YouTube's topic pages (in the app) and its pages without
- * plain videos (Movies & TV, Charts; on YouTube). Continue watching and history are in
- * Library, as in the app.
+ * plain videos (Movies & TV, Charts; on YouTube). Continue watching and history are in the
+ * You tab, as in the app.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

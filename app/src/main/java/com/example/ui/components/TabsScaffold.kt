@@ -17,14 +17,14 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Subscriptions
-import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Subscriptions
-import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -43,11 +43,16 @@ import com.example.ui.AppTab
 
 private data class TabSpec(val tab: AppTab, val label: String, val selected: ImageVector, val unselected: ImageVector)
 
+/**
+ * The tabs in the YouTube app's order. The last one is YouTube's "You" (its library since 2023,
+ * with Settings behind the gear at the top right of the page): a person in a circle, as YouTube
+ * shows it signed out. Internally it is still [AppTab.LIBRARY] (tag `tab_library`).
+ */
 private val TABS = listOf(
     TabSpec(AppTab.HOME, "Home", Icons.Filled.Home, Icons.Outlined.Home),
     TabSpec(AppTab.MUSIC, "Music", Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic),
     TabSpec(AppTab.SUBSCRIPTIONS, "Subscriptions", Icons.Filled.Subscriptions, Icons.Outlined.Subscriptions),
-    TabSpec(AppTab.LIBRARY, "Library", Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary)
+    TabSpec(AppTab.LIBRARY, "You", Icons.Filled.AccountCircle, Icons.Outlined.AccountCircle)
 )
 
 /**

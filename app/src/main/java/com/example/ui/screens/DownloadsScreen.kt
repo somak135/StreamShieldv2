@@ -55,7 +55,7 @@ import com.example.ui.components.OverflowMenu
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.BrandAccent
 
-/** Library → Downloads: your downloads, then smart downloads (songs chosen for you). */
+/** You → Downloads: your downloads, then smart downloads (songs chosen for you). */
 @Composable
 fun DownloadsScreen(
     items: List<OfflineItemEntity>,
