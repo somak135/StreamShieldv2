@@ -1461,6 +1461,80 @@ console.log('Opening a video inside the loaded page (openInPage)');
 }
 
 // ---------------------------------------------------------------------------------------------
+console.log('Opening a song inside the loaded YouTube Music page');
+{
+    const { context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45&list=RDAMVMabc123def45');
+    const open = (url) => page.evaluate((u) => window.__streamShield.openInPage(u), url);
+    check('no YouTube Music app yet: the app loads the page', (await open('https://music.youtube.com/watch?v=other123456')) === 'no');
+    // YouTube Music's navigation: the yt-navigate event its links send (recorded here; the address
+    // changes as YouTube Music changes it).
+    await page.evaluate(() => {
+        const app = document.createElement('ytmusic-app');
+        document.body.appendChild(app);
+        window.__navigations = [];
+        app.addEventListener('yt-navigate', (e) => {
+            const we = e.detail.endpoint.watchEndpoint;
+            window.__navigations.push(we);
+            history.pushState({}, '', '/watch?v=' + we.videoId + (we.playlistId ? '&list=' + we.playlistId : ''));
+        });
+    });
+    check('the song already playing: same', (await open('https://music.youtube.com/watch?v=abc123def45')) === 'same');
+    check('the same song in its own list: same', (await open('https://music.youtube.com/watch?v=abc123def45&list=RDAMVMabc123def45')) === 'same');
+    const radio = await open('https://music.youtube.com/watch?v=abc123def45&list=RDAMVMother');
+    check('the same song as another radio: opened', radio === 'ok', radio);
+    const ok = await open('https://music.youtube.com/watch?v=other123456&list=PLabc&t=42');
+    const navs = await page.evaluate(() => window.__navigations.slice());
+    const last = navs[navs.length - 1] || {};
+    check('another song: YouTube Music navigates in the page, list and start time kept', ok === 'ok' &&
+        last.videoId === 'other123456' && last.playlistId === 'PLabc' && last.startTimeSeconds === 42, { ok, navs });
+    check('the page was not reloaded', await page.evaluate(() => location.href.includes('other123456') && !!window.__navigations));
+    check('a YouTube video from the YouTube Music page is loaded instead', (await open('https://m.youtube.com/watch?v=other123456')) === 'no');
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log('A song the app opened is started once it can play');
+{
+    // YouTube Music left the song unstarted (state -1) after a slow load.
+    const setup = async (page, state) => page.evaluate(async (state) => {
+        const v = document.querySelector('video');
+        v.pause();
+        if (v.readyState < 2) await new Promise((r) => v.addEventListener('loadeddata', r, { once: true }));
+        const p = document.getElementById('movie_player');
+        p.getPlayerState = () => state;
+        p.playVideo = () => { v.play(); };
+    }, state);
+    const playing = (page) => page.evaluate(() => !document.querySelector('video').paused);
+    let { context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45');
+    await setup(page, -1);
+    await page.evaluate(() => window.__streamShield.startWhenReady('abc123def45'));
+    await sleep(600);
+    check('unstarted after loading: started', await playing(page));
+    await context.close();
+
+    ({ context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45'));
+    await setup(page, 2);
+    await page.evaluate(() => window.__streamShield.startWhenReady('abc123def45'));
+    await sleep(600);
+    check('paused on the page (state 2): left paused', !(await playing(page)));
+    await context.close();
+
+    ({ context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45'));
+    await setup(page, -1);
+    await page.evaluate(() => { window.__streamShield.pause(); window.__streamShield.startWhenReady('abc123def45'); });
+    await sleep(600);
+    check("paused through the app: left paused", !(await playing(page)));
+    await context.close();
+
+    ({ context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45'));
+    await setup(page, -1);
+    await page.evaluate(() => window.__streamShield.startWhenReady('other123456'));
+    await sleep(600);
+    check('another song than the one opened: left alone', !(await playing(page)));
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
 console.log('First frame (the app keeps its opening placeholder until then)');
 {
     const { context, page } = await openWatchPage();

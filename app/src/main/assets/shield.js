@@ -2052,6 +2052,7 @@
             onAdStateChanged();
             cancelAutoAdvance();
             resumeAfterAdvance(video);
+            startIfPending();
             reportState();
         });
         video.addEventListener('durationchange', function () { if (adActive) fastForwardAd(); });
@@ -2114,6 +2115,7 @@
         applySpeed();
         // A page opened by autoplay may have loaded the video before this hook was attached.
         resumeAfterAdvance(video);
+        startIfPending();
         reportState();
     }
 
@@ -2293,6 +2295,57 @@
 
     // After autoplay moved on (possibly to a freshly loaded page), start the new video even
     // though nobody tapped it. Called when a video loads, when it is hooked and on each tick.
+    // A song the app opened (a tap in its lists, a shared link) that YouTube Music loaded but never
+    // started: on a slow connection (EDGE-speed data, 2026-12-22) its player gave up waiting and
+    // left the song at 0:00 in state -1 (unstarted), although the data came later. Start it once
+    // it can play, within START_PENDING_MS. Only a never-started song (state -1 or 5) is started,
+    // so a pause on the page is respected; the app's pause, another song or the time limit end it.
+    var START_PENDING_MS = 120000;
+    var pendingStart = null;
+    var lastPendingTryAt = 0;
+    function startIfPending() {
+        if (!pendingStart) return;
+        var now = Date.now();
+        var id = currentVideoId();
+        if (now > pendingStart.until || userPaused || (id && id !== pendingStart.id)) { pendingStart = null; return; }
+        var v = hookedVideo || findVideo();
+        if (!v || v.ended || adActive || id !== pendingStart.id) return;
+        if (!v.paused) {
+            if (v.currentTime > 0.5) pendingStart = null;
+            return;
+        }
+        var p = hookedPlayer || findPlayer();
+        var state = p && typeof p.getPlayerState === 'function' ? p.getPlayerState() : -1;
+        if (v.readyState < 2 || (state !== -1 && state !== 5) || now - lastPendingTryAt < 3000) return;
+        lastPendingTryAt = now;
+        resumeVideo(v);
+    }
+
+    // YouTube Music: a song opened inside the loaded page through YouTube Music's own navigation
+    // (the yt-navigate event its links send), instead of the app reloading the whole site. Measured
+    // 2026-12-22 on the emulator: sound after 1.3 s instead of ~3 s, the address changes within
+    // ~50 ms, the page's queue and player bar follow. A playlist (&list=, e.g. a radio) and a start
+    // time (&t=) go along. 'same': this song is already the page's (and no other list was asked).
+    function openMusicInPage(target) {
+        var app = document.querySelector('ytmusic-app');
+        if (!app || target.pathname !== '/watch') return 'no';
+        var id = target.searchParams.get('v');
+        if (!id) return 'no';
+        var list = target.searchParams.get('list') || '';
+        var currentList = '';
+        try { currentList = new URL(location.href).searchParams.get('list') || ''; } catch (e) {}
+        if (id === currentVideoId() && (!list || list === currentList)) return 'same';
+        var endpoint = { videoId: id };
+        if (list) endpoint.playlistId = list;
+        var start = parseInt(target.searchParams.get('t') || '', 10);
+        if (start > 0) endpoint.startTimeSeconds = start;
+        userPaused = false;
+        app.dispatchEvent(new CustomEvent('yt-navigate', {
+            bubbles: true, composed: true, detail: { endpoint: { watchEndpoint: endpoint } }
+        }));
+        return 'ok';
+    }
+
     function resumeAfterAdvance(video) {
         if (!lastAdvanceAt) return;
         if (Date.now() - lastAdvanceAt > ADVANCE_RESUME_MS || userPaused) { clearAdvanceFlag(); return; }
@@ -2464,6 +2517,7 @@
         hookPlayer();
         applyPendingSeek();
         if (lastAdvanceAt) resumeAfterAdvance(hookedVideo);
+        startIfPending();
         reportState();
     }
 
@@ -3133,6 +3187,13 @@
                 if (++tries < 24) setTimeout(attempt, 250); else report('onResumeResult', 'fail');
             })();
         },
+        // The app opened the song [videoId]: start it once it can play if YouTube Music leaves it
+        // unstarted (see startIfPending).
+        startWhenReady: function (videoId) {
+            pendingStart = { id: String(videoId || ''), until: Date.now() + START_PENDING_MS };
+            lastPendingTryAt = 0;
+            startIfPending();
+        },
         // Seek to [pos] once the video [videoId] has loaded (within 20 s).
         seekWhenReady: function (videoId, pos) {
             pendingSeek = { id: String(videoId || ''), pos: Number(pos) || 0, until: Date.now() + 20000 };
@@ -3148,7 +3209,10 @@
             // The app opens a video here only when the page is its player again.
             config.hold = false;
             try {
-                if (!isMobileYouTube || isBrowsePage() || !document.body) return 'no';
+                if (isBrowsePage() || !document.body) return 'no';
+                var music = new URL(String(url), location.href);
+                if (isMusicSite() && music.hostname === 'music.youtube.com') return openMusicInPage(music);
+                if (!isMobileYouTube) return 'no';
                 if (!document.querySelector('ytm-app')) return 'no';
                 var target = new URL(String(url), location.href);
                 if (!/(^|\.)youtube\.com$/.test(target.hostname) || target.hostname === 'music.youtube.com') return 'no';

@@ -271,6 +271,18 @@ installs on a phone over USB.
   (`onOpenedInPage` sets `lastOpen.pageStartedAt`), or the placeholder ignores the first-frame
   report. YouTube reports such a video as playing while it still buffers (~0.6 s), so placeholder
   fallbacks keyed on "playing" must be longer than that (1.5 s; the page fallback is 1.8 s).
+- **YouTube Music songs open inside the loaded page too** (December 2026). With YouTube Music
+  loaded in the player page, `open` asks it to navigate itself (`openInPage` → the `yt-navigate`
+  event its own links send, with a `watchEndpoint`: `videoId`, `playlistId` from `&list=`,
+  `startTimeSeconds` from `&t=`). The address changes within ~50 ms, so the 1.5 s fallback to
+  `load` cannot misfire on a slow connection. Measured on the emulator on Wi-Fi: playing after
+  1.1-1.3 s instead of 2.1-2.5 s with a reload; the queue, player bar, notification and history
+  follow. The same song with another list (a radio) loads that queue without restarting the
+  song. Every song the app opens also gets `startWhenReady`: YouTube Music on a slow connection
+  loaded a song and left it at 0:00 in state -1 (unstarted); for 2 minutes a song that never
+  started (state -1 or 5, not a pause) is started once it can play. The emulator's slowed
+  mobile data (`adb emu network speed umts/edge`) stalled far below its nominal speed (2 KB in
+  20 s), probably QUIC through the emulator; do not trust it for comparisons.
 - **Live floating mini-player** (`ui/components/FloatingPlayer.kt`, `floatProgress` in
   `MainActivity`). A minimized YouTube video (web playback, a /watch or /live page, not a song,
   download, Short or a closed one: `canFloat`) is not hidden under the tabs: the player page stays

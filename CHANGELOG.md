@@ -7,6 +7,10 @@ Releases are published from version tags: <https://github.com/streamshield-app/S
 In [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) after `c6f91f2` (the fork
 keeps its application id `com.aistudio.streamshield.vytkzp`):
 
+- **Songs switch without reloading YouTube Music.** A song tapped while YouTube Music is open now
+  opens inside it, as its own links do, instead of reloading the whole site: it plays after about
+  1.2 s instead of 2.3 s on Wi-Fi, with fewer steps to fail on a weak connection. A song that
+  YouTube Music loaded but never started (seen on a very slow connection) is now started.
 - **Songs and videos start when the network hops.** A song opened just as Wi-Fi dropped (leaving
   home, the phone moving to mobile data) left YouTube Music's page on "Webpage not available"
   and never played; YouTube's own apps simply try again. The app now loads the page again as

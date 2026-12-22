@@ -212,18 +212,25 @@ class BrowserController(
     }
 
     /**
-     * Opens [url] for the app (a video tapped in its lists, a shared link): a YouTube video while
-     * a YouTube page is already loaded opens inside that page, as YouTube's own related videos do
-     * (shield.js `openInPage`), which skips reloading the whole site; anything else, or if that
-     * does not get going within [IN_PAGE_FALLBACK_MS], loads as before.
+     * Opens [url] for the app (a video or song tapped in its lists, a shared link): a YouTube
+     * video while a YouTube page is already loaded, or a YouTube Music song while YouTube Music is
+     * loaded, opens inside that page, as the site's own links do (shield.js `openInPage`), which
+     * skips reloading the whole site (a song: sound after 1.3 s instead of ~3 s, and far less to
+     * fetch on a slow connection); anything else, or if that does not get going within
+     * [IN_PAGE_FALLBACK_MS], loads as before. A song the app opens is started once it can play
+     * if YouTube Music leaves it unstarted (shield.js `startWhenReady`).
      */
     fun open(url: String) {
         if (destroyed) return
         val current = webView.url.orEmpty()
         val targetId = extractYouTubeVideoId(url)
-        val inPageCandidate = targetId != null && isYouTubeVideoPage(url) && !pageThemeStale &&
-            (RequestFilter.hostOf(current) == "m.youtube.com") && webView.progress >= 100
+        val currentHost = RequestFilter.hostOf(current)
+        val musicSong = targetId != null && RequestFilter.hostOf(url) == "music.youtube.com" &&
+            android.net.Uri.parse(url).path == "/watch"
+        val inPageCandidate = targetId != null && !pageThemeStale && webView.progress >= 100 &&
+            ((isYouTubeVideoPage(url) && currentHost == "m.youtube.com") || (musicSong && currentHost == "music.youtube.com"))
         if (!inPageCandidate) {
+            startSongAfterLoad = if (musicSong) targetId else null
             load(url)
             return
         }
@@ -237,8 +244,12 @@ class BrowserController(
                     // Back from the web page stops here, as after a load.
                     sessionStartIndex = indexBefore + 1
                     viewModel.onOpenedInPage(targetId!!, navigated = true)
+                    if (musicSong) runPageCommand("startWhenReady(${JSONObject.quote(targetId)})")
                     mainHandler.postDelayed({
-                        if (!destroyed && extractYouTubeVideoId(webView.url.orEmpty()) != targetId) load(url)
+                        if (!destroyed && extractYouTubeVideoId(webView.url.orEmpty()) != targetId) {
+                            startSongAfterLoad = if (musicSong) targetId else null
+                            load(url)
+                        }
                     }, IN_PAGE_FALLBACK_MS)
                 }
                 "same" -> {
@@ -246,10 +257,16 @@ class BrowserController(
                     viewModel.onOpenedInPage(targetId!!, navigated = false)
                     runPageCommand("play()")
                 }
-                else -> load(url)
+                else -> {
+                    startSongAfterLoad = if (musicSong) targetId else null
+                    load(url)
+                }
             }
         }
     }
+
+    /** A YouTube Music song the app loaded: started once it can play (shield.js `startWhenReady`). */
+    private var startSongAfterLoad: String? = null
 
     /** True if Back can stay inside the current visit (see [sessionStartIndex]). */
     fun canGoBackInSession(): Boolean =
@@ -873,6 +890,13 @@ class BrowserController(
             if (autoStartAfterLoad) {
                 autoStartAfterLoad = false
                 runPageCommand("autoStart()")
+            }
+            startSongAfterLoad?.let { id ->
+                // Not on the error page of a failed load (PageLoadRetry loads it again).
+                if (!loadRetry.pending && extractYouTubeVideoId(url.orEmpty()) == id) {
+                    startSongAfterLoad = null
+                    runPageCommand("startWhenReady(${JSONObject.quote(id)})")
+                }
             }
         }
 

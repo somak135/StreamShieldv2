@@ -31,6 +31,9 @@ class PageLoadRetry(
     private var failed = false
     private var timer: Job? = null
 
+    /** A failed page is waiting to be loaded again (its error page is showing). */
+    val pending: Boolean get() = url != null
+
     init {
         // A working connection again (e.g. mobile data after the Wi-Fi went): retry now.
         scope.launch { online.drop(1).collect { if (it && url != null && failed) retryNow() } }
