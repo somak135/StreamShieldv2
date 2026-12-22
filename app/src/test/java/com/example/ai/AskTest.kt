@@ -96,6 +96,13 @@ class AskTest {
         assertEquals(2, links.size)
         (links[1] as LinkAnnotation.Clickable).linkInteractionListener!!.onClick(links[1])
         assertEquals(listOf(163), seeks)
+
+        // Times as models also write them; sub-bullets; headings; a blank line is no empty line.
+        val other = answerText("## Key points\n\nIt starts here (0:04, 1:43).\n- **Walkthrough:**\n  - one example at 2:43", Color.Blue) {}
+        assertEquals(3, other.getLinkAnnotations(0, other.length).size)
+        assertTrue(other.text.startsWith("Key points"))
+        assertTrue(other.text.contains("◦  one example at 2:43"))
+        assertFalse(other.text.contains("\n\n"))
     }
 
     @Test
@@ -105,6 +112,12 @@ class AskTest {
             "gemini-3.8-flash-image", "gemini-2.5-flash-lite", "gemini-flash-latest", "gemini-3-pro"
         )
         assertEquals("gemini-3.8-flash" to "gemini-3.5-flash-lite", GeminiClient.pickModels(names))
+        // The free Gemini 4 models come first (the paid-only Neon is never picked).
+        assertEquals("gemini-helium" to "gemini-3.5-flash-lite", GeminiClient.pickModels(names + listOf("gemini-4-neon", "gemini-4-hydrogen", "gemini-helium")))
+        assertEquals("gemini-4-hydrogen" to "gemini-3.5-flash-lite", GeminiClient.pickModels(names + listOf("gemini-4-neon", "gemini-4-hydrogen")))
+        // Asked in turn when the main one is busy: the other free one, then the newest Flash.
+        assertEquals(listOf("gemini-4-hydrogen", "gemini-3.8-flash"),
+            GeminiClient.pickFallbacks(names + listOf("gemini-4-neon", "gemini-4-hydrogen", "gemini-helium"), "gemini-helium", "gemini-3.5-flash-lite"))
         assertEquals(GeminiClient.DEFAULT_MODEL to GeminiClient.DEFAULT_LITE_MODEL, GeminiClient.pickModels(emptyList()))
     }
 
@@ -117,9 +130,12 @@ class AskTest {
         assertEquals(GeminiClient.Kind.BAD_KEY, newKind.kind)
         assertEquals(true, newKind.notYetActive)
         assertEquals(GeminiClient.Kind.LIMIT, GeminiClient.errorFor(429, "{\"error\":{\"status\":\"RESOURCE_EXHAUSTED\"}}").kind)
+        // Google's answer when the model is overloaded (December 2026).
+        assertEquals(GeminiClient.Kind.BUSY, GeminiClient.errorFor(503, "{\"error\":{\"code\":503,\"message\":\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\",\"status\":\"UNAVAILABLE\"}}").kind)
+        assertEquals(GeminiClient.Kind.BUSY, GeminiClient.errorFor(500, "").kind)
         assertEquals(GeminiClient.Kind.MODEL_GONE, GeminiClient.errorFor(404, "").kind)
         assertEquals(GeminiClient.Kind.NOT_ALLOWED, GeminiClient.errorFor(403, "").kind)
-        assertEquals(GeminiClient.Kind.OTHER, GeminiClient.errorFor(500, "").kind)
+        assertEquals(GeminiClient.Kind.OTHER, GeminiClient.errorFor(400, "{\"error\":{\"status\":\"INVALID_ARGUMENT\"}}").kind)
     }
 
     @Test
@@ -145,6 +161,24 @@ class AskTest {
         assertEquals("https://www.youtube.com/watch?v=abc",
             body.getJSONArray("contents").getJSONObject(0).getJSONArray("parts").getJSONObject(0).getJSONObject("fileData").getString("fileUri"))
         assertEquals("MEDIA_RESOLUTION_LOW", body.getJSONObject("generationConfig").getString("mediaResolution"))
+        assertEquals("low", body.getJSONObject("generationConfig").getJSONObject("thinkingConfig").getString("thinkingLevel"))
+    }
+
+    @Test
+    fun `a model that refuses the thinking setting is asked again without it`() {
+        val bodies = ArrayList<JSONObject>()
+        val client = GeminiClient(fake { request ->
+            bodies += JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+            if (bodies.size == 1) 400 to "{\"error\":{\"code\":400,\"message\":\"Thinking level is not supported for this model.\",\"status\":\"INVALID_ARGUMENT\"}}"
+            else 200 to "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Fine\"}]}}]}\n\n"
+        })
+        assertEquals("Fine", client.stream("KEY", "gemini-flash-latest", "rules", listOf(GeminiClient.Turn(true, "Hi"))) {})
+        assertEquals(2, bodies.size)
+        assertTrue(bodies[0].getJSONObject("generationConfig").has("thinkingConfig"))
+        assertFalse(bodies[1].getJSONObject("generationConfig").has("thinkingConfig"))
+        // Gemini 2.x took a token budget instead: nothing is sent.
+        assertFalse(GeminiClient.thinkingLevelFor("gemini-2.5-flash"))
+        assertTrue(GeminiClient.thinkingLevelFor("gemini-3.8-flash-lite"))
     }
 
     @Test

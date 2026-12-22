@@ -484,11 +484,25 @@ installs on a phone over USB.
     Types (`innerHTML` throws; the tests enforce it too). It sits *inside* the Share item: the
     action row is YouTube's "compactify" bar, transparent (`…Unmeasured`) until it has measured
     its own items, and a fifth item it did not know left it transparent for good.
-  - Gemini: REST with the key in the `x-goog-api-key` header, streamed (`alt=sse`); no model
-    name is fixed (they change often): "Check key" picks the newest stable Flash and Flash-Lite
-    from the key's own list (Flash-Lite when the free limit is reached), else the `-latest`
-    aliases. The key is kept in `gemini_key.xml`, left out of Android's backups and transfers
-    and of the app's backup file; never logged.
+  - Gemini: REST with the key in the `x-goog-api-key` header, streamed (`alt=sse`). The key is
+    kept in `gemini_key.xml`, left out of Android's backups and transfers and of the app's
+    backup file; never logged.
+  - Models (tested with a real free key, 22 Dec 2026). The free tier allows Gemini 4 Helium and
+    Hydrogen (`gemini-helium`, `gemini-4-hydrogen`; Neon and Carbon are paid-only, though the key's
+    list shows them), 3.8 Flash and 3.5 Flash-Lite. `pickModels` takes a free Gemini 4 model
+    (`FREE_MAIN_MODELS`, named by hand: their names follow no pattern), else the newest Flash;
+    Flash-Lite for the suggestions and last. Picked again when `PICK_RULE` changes or after a
+    week. Every model often answers 503 "high demand" on the free tier (in about 0.5 s), and 3.8
+    Flash once sent nothing for 90 s: answers ask each model in turn (`answerWithFallbacks`), and
+    an answer without the video that has not started after 30 s counts as busy.
+  - Thinking counts against `maxOutputTokens`: with 2048 a summary stopped mid-sentence. Answers
+    send `thinkingLevel: low` (Gemini 3 and later; a 400 that mentions thinking is asked again
+    without) and allow 6144 tokens. Measured with captions: 1.2-6.8 s to the whole answer;
+    Gemini watching a 1-minute video without captions: 20 s. Each answer logs one line
+    (`Gemini <model>: N chars, first after ... ms`, finish reason, token counts; never the key
+    or the text) and `Ask <id>: captions (...)` says whether the captions arrived.
+  - Answers' times are linked wherever they are ("(0:04, 1:43)", "at 2:43", not only
+    "(2:43-5:31)"); indented bullets keep their level and headings show bold.
   - Keys made in Google AI Studio since 28 May 2026 are "auth keys" starting with `AQ.`, not
     `AIza`: never check the prefix. Google refuses a wrong `AQ.` key with 401 UNAUTHENTICATED
     (an `AIza` one with 400 `API_KEY_INVALID`), and a just-made key gets the same 401 for up to

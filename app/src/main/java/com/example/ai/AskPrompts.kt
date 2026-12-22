@@ -103,8 +103,11 @@ object AskPrompts {
         return answer to followUps
     }
 
-    /** A time like 2:43 or 1:02:10, alone or as a range, in parentheses: start seconds of each. */
-    val TIME_RANGE = Regex("\\((\\d{1,2}(?::\\d{2}){1,2})(?:\\s*[-–]\\s*(\\d{1,2}(?::\\d{2}){1,2}))?\\)")
+    /**
+     * A time like 2:43 or 1:02:10, alone or as a range (2:43-5:31), anywhere in an answer: the
+     * prompt asks for "(2:43-5:31)", but models also write "(0:04, 1:43)" or "at 2:43".
+     */
+    val TIME_RANGE = Regex("(?<![\\d:])(\\d{1,2}(?::\\d{2}){1,2})(?:\\s*[-–]\\s*(\\d{1,2}(?::\\d{2}){1,2}))?(?![\\d:])")
 
     /** Seconds of a clock time ("2:43", "1:02:10"), or null. */
     fun seconds(clock: String): Int? {

@@ -21,15 +21,25 @@ class GeminiKeyStore(context: Context) {
     /** A lighter model, tried when the main one's free limit is reached. */
     val liteModel: String get() = prefs.getString(LITE_MODEL, "").orEmpty().ifBlank { GeminiClient.DEFAULT_LITE_MODEL }
     val modelsCheckedAt: Long get() = prefs.getLong(MODELS_AT, 0L)
+    /** Other models to ask when the main one is busy, in order (the light one comes last). */
+    val fallbacks: List<String> get() = prefs.getString(FALLBACKS, "").orEmpty().split(',').filter { it.isNotBlank() }
+    /** The [GeminiClient.PICK_RULE] the models were picked with (an older rule: pick again). */
+    val modelsRule: Int get() = prefs.getInt(MODELS_RULE, 0)
 
     fun setKey(value: String) {
         val clean = value.trim()
-        prefs.edit().putString(KEY, clean).remove(MODEL).remove(LITE_MODEL).remove(MODELS_AT).apply()
+        prefs.edit().putString(KEY, clean).remove(MODEL).remove(LITE_MODEL).remove(FALLBACKS).remove(MODELS_AT).apply()
         _hasKey.value = clean.isNotBlank()
     }
 
-    fun setModels(model: String, lite: String, now: Long) {
-        prefs.edit().putString(MODEL, model).putString(LITE_MODEL, lite).putLong(MODELS_AT, now).apply()
+    fun setModels(model: String, lite: String, now: Long, fallbacks: List<String> = emptyList()) {
+        prefs.edit().putString(MODEL, model).putString(LITE_MODEL, lite).putLong(MODELS_AT, now)
+            .putString(FALLBACKS, fallbacks.joinToString(",")).putInt(MODELS_RULE, GeminiClient.PICK_RULE).apply()
+    }
+
+    /** A model is gone: pick them again before the next answer. */
+    fun forgetModels() {
+        prefs.edit().remove(MODELS_AT).apply()
     }
 
     companion object {
@@ -39,5 +49,7 @@ class GeminiKeyStore(context: Context) {
         private const val MODEL = "model"
         private const val LITE_MODEL = "lite_model"
         private const val MODELS_AT = "models_at"
+        private const val MODELS_RULE = "models_rule"
+        private const val FALLBACKS = "fallbacks"
     }
 }

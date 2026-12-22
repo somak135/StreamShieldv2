@@ -363,11 +363,14 @@ private fun NeedsKey(onOpenSettings: () -> Unit) {
 @Composable
 private fun QuestionBox(enabled: Boolean, onSend: (String) -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
     val send = {
         val q = text.trim()
         if (q.isNotEmpty() && enabled) {
             onSend(q)
             text = ""
+            // As in YouTube's panel: the keyboard goes away so the answer can be read.
+            focus.clearFocus()
         }
     }
     Row(
@@ -417,16 +420,33 @@ private fun QuestionBox(enabled: Boolean, onSend: (String) -> Unit) {
 fun answerText(text: String, linkColor: Color, onSeek: (Int) -> Unit): AnnotatedString = buildAnnotatedString {
     val inline = Regex("\\*\\*(.+?)\\*\\*|" + AskPrompts.TIME_RANGE.pattern)
     val lines = text.trim().lines()
-    lines.forEachIndexed { index, raw ->
-        val bullet = Regex("^\\s*[-*•]\\s+").find(raw)
-        val line = if (bullet != null) raw.substring(bullet.range.last + 1) else raw.trim()
-        if (line.isBlank()) {
-            if (index < lines.lastIndex) append("\n")
-            return@forEachIndexed
+    var gap = false
+    lines.forEach { raw ->
+        val bullet = Regex("^(\\s*)[-*•]\\s+").find(raw)
+        // A Markdown heading ("## Key points") shows as a bold line.
+        val heading = if (bullet == null) Regex("^\\s*#{1,6}\\s+").find(raw) else null
+        val line = when {
+            bullet != null -> raw.substring(bullet.range.last + 1)
+            heading != null -> raw.substring(heading.range.last + 1).trim().removeSurrounding("**")
+            else -> raw.trim()
         }
-        val paragraph = if (bullet != null) ParagraphStyle(textIndent = TextIndent(firstLine = 0.sp, restLine = 14.sp)) else ParagraphStyle()
+        if (line.isBlank()) {
+            gap = length > 0
+            return@forEach
+        }
+        // A blank line in the answer: a small gap, not a whole empty line.
+        if (gap) {
+            withStyle(ParagraphStyle(lineHeight = 6.sp)) { withStyle(SpanStyle(fontSize = 6.sp)) { append(" ") } }
+            gap = false
+        }
+        // Bullets indented under another (two spaces or a tab per level) keep their level.
+        val level = bullet?.groupValues?.get(1)?.let { it.replace("\t", "  ").length / 2 }?.coerceAtMost(2) ?: 0
+        val paragraph = if (bullet != null) {
+            ParagraphStyle(textIndent = TextIndent(firstLine = (level * 16).sp, restLine = (level * 16 + 14).sp))
+        } else ParagraphStyle()
         withStyle(paragraph) {
-            if (bullet != null) append("•  ")
+            if (bullet != null) append(if (level == 0) "•  " else "◦  ")
+            if (heading != null) pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
             var at = 0
             for (m in inline.findAll(line)) {
                 append(line.substring(at, m.range.first))
@@ -444,6 +464,7 @@ fun answerText(text: String, linkColor: Color, onSeek: (Int) -> Unit): Annotated
                 at = m.range.last + 1
             }
             append(line.substring(at))
+            if (heading != null) pop()
         }
     }
 }

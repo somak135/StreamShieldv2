@@ -125,6 +125,7 @@ class AskController(
             if (page.channel.isNotBlank()) session.channel = page.channel
             if (page.description.isNotBlank()) session.description = page.description
             if (page.transcript != null) session.transcript = page.transcript
+            android.util.Log.i("StreamShield", "Ask ${page.videoId}: page reported " + (page.transcript?.let { "captions, ${it.lines.size} lines" } ?: "no captions"))
             session.transcriptReady.complete(Unit)
             loadSuggestions(session)
         }
@@ -150,9 +151,15 @@ class AskController(
         session.messages = session.messages + user + answer
         publish(session)
         session.job = scope.launch {
+            val waitStarted = System.currentTimeMillis()
             withTimeoutOrNull(TRANSCRIPT_WAIT_MS) { session.transcriptReady.await() }
             val system = AskPrompts.systemText(session.title, session.channel, session.description, session.transcript)
             val videoUrl = if (session.transcript == null) "https://www.youtube.com/watch?v=${session.videoId}" else null
+            android.util.Log.i(
+                "StreamShield",
+                "Ask ${session.videoId}: " + (session.transcript?.let { "captions (${it.language}, ${it.lines.size} lines)" } ?: "no captions, Gemini watches the video") +
+                    ", waited ${System.currentTimeMillis() - waitStarted} ms"
+            )
             var lastShown = 0L
             val result = runCatching {
                 withContext(Dispatchers.IO) {
@@ -174,6 +181,7 @@ class AskController(
                         error = if (shown.isBlank()) GeminiClient.OTHER_TEXT else "")
                 }
             }.onFailure { e ->
+                if (e !is GeminiClient.GeminiException) android.util.Log.w("StreamShield", "Ask failed: ${e.javaClass.simpleName}: ${e.message?.take(200)}")
                 val message = (e as? GeminiClient.GeminiException)?.message ?: GeminiClient.OTHER_TEXT
                 updateAnswer(session, answer.id) { it.copy(streaming = false, error = message) }
             }
@@ -207,7 +215,9 @@ class AskController(
                 val result = try {
                     val names = withContext(Dispatchers.IO) { gemini.listModels(key) }
                     val (main, lite) = GeminiClient.pickModels(names)
-                    keys.setModels(main, lite, System.currentTimeMillis())
+                    // Model names only (no key): which ones this key offers, and which were picked.
+                    android.util.Log.i("StreamShield", "Gemini models: $main, $lite picked from ${names.sorted().joinToString()}")
+                    keys.setModels(main, lite, System.currentTimeMillis(), GeminiClient.pickFallbacks(names, main, lite))
                     "Key works · answers from $main"
                 } catch (e: GeminiClient.GeminiException) {
                     if (e.notYetActive && tries < NEW_KEY_RETRIES) null
@@ -227,8 +237,11 @@ class AskController(
         }
     }
 
-    // Blocking (IO): the answer, with the lighter model when the main one's free limit is
-    // reached, and the models picked again if the main one is gone.
+    // Blocking (IO): the answer. Each model the key has is asked in turn (the main one, the other
+    // free ones, the light one) while they answer "high demand" (503, often on the free tier in
+    // December 2026; the answer comes in about half a second) or their free limit is reached; a
+    // model that is gone is skipped and the models are picked again next time. All busy: the
+    // light one once more, a moment later.
     private fun answerWithFallbacks(
         system: String,
         turns: List<GeminiClient.Turn>,
@@ -236,18 +249,34 @@ class AskController(
         onText: (String) -> Unit
     ): String {
         val key = keys.key
-        return try {
-            gemini.stream(key, keys.model, system, turns, videoUrl, onText)
-        } catch (e: GeminiClient.GeminiException) {
-            when (e.kind) {
-                GeminiClient.Kind.LIMIT -> gemini.stream(key, keys.liteModel, system, turns, videoUrl, onText)
-                GeminiClient.Kind.MODEL_GONE -> {
-                    val (main, lite) = GeminiClient.pickModels(gemini.listModels(key))
-                    keys.setModels(main, lite, System.currentTimeMillis())
-                    gemini.stream(key, main, system, turns, videoUrl, onText)
+        refreshModelsIfOld(key)
+        val models = (listOf(keys.model) + keys.fallbacks + keys.liteModel).distinct()
+        for (model in models) {
+            try {
+                return gemini.stream(key, model, system, turns, videoUrl, onText)
+            } catch (e: GeminiClient.GeminiException) {
+                when (e.kind) {
+                    GeminiClient.Kind.BUSY, GeminiClient.Kind.LIMIT -> Unit
+                    GeminiClient.Kind.MODEL_GONE -> keys.forgetModels()
+                    else -> throw e
                 }
-                else -> throw e
+                android.util.Log.i("StreamShield", "Ask: $model ${e.kind.name.lowercase()}, trying the next model")
             }
+        }
+        Thread.sleep(BUSY_RETRY_MS)
+        return gemini.stream(key, keys.liteModel, system, turns, videoUrl, onText)
+    }
+
+    // Blocking (IO): models picked by an older rule or more than a week ago (Google adds and
+    // retires models often) are picked again from the key's list; a failure keeps the old ones.
+    private fun refreshModelsIfOld(key: String) {
+        val now = System.currentTimeMillis()
+        if (keys.modelsRule == GeminiClient.PICK_RULE && now - keys.modelsCheckedAt < MODELS_MAX_AGE_MS) return
+        runCatching { gemini.listModels(key) }.onSuccess { names ->
+            val (main, lite) = GeminiClient.pickModels(names)
+            val fallbacks = GeminiClient.pickFallbacks(names, main, lite)
+            keys.setModels(main, lite, now, fallbacks)
+            android.util.Log.i("StreamShield", "Gemini models picked again: $main, then ${fallbacks.joinToString()}, $lite")
         }
     }
 
@@ -261,7 +290,16 @@ class AskController(
             // the video for them would use a lot of the free allowance).
             val system = AskPrompts.systemText(session.title, session.channel, session.description, session.transcript)
             val text = runCatching {
-                withContext(Dispatchers.IO) { gemini.generate(keys.key, keys.liteModel, system, AskPrompts.SUGGESTIONS_PROMPT) }
+                withContext(Dispatchers.IO) {
+                    refreshModelsIfOld(keys.key)
+                    try {
+                        gemini.generate(keys.key, keys.liteModel, system, AskPrompts.SUGGESTIONS_PROMPT)
+                    } catch (e: GeminiClient.GeminiException) {
+                        // The light model busy or used up: the main one writes them.
+                        if (e.kind != GeminiClient.Kind.BUSY && e.kind != GeminiClient.Kind.LIMIT) throw e
+                        gemini.generate(keys.key, keys.model, system, AskPrompts.SUGGESTIONS_PROMPT)
+                    }
+                }
             }.getOrDefault("")
             session.suggestions = AskPrompts.parseSuggestions(text)
             session.suggestionsLoading = false
@@ -310,6 +348,9 @@ class AskController(
         /** A refused new-kind key is checked again this many times, this far apart (~1 minute). */
         const val NEW_KEY_RETRIES = 3
         const val NEW_KEY_RETRY_MS = 20_000L
+        /** Both models busy: the main one is asked again after this wait (Google: "try again later"). */
+        const val BUSY_RETRY_MS = 2_500L
+        const val MODELS_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
         /** How long an answer waits for the page's captions before Gemini watches the video. */
         const val TRANSCRIPT_WAIT_MS = 12_000L
         /** The sheet is updated at most this often while an answer streams in. */
