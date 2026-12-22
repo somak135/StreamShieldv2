@@ -59,7 +59,7 @@ import com.example.data.ShieldPreferencesState
 import com.example.data.formatSpeedBadge
 import com.example.ui.BrowserUiState
 import com.example.ui.theme.EmeraldSafe
-import com.example.ui.theme.ShieldCoral
+import com.example.ui.theme.BrandAccent
 
 /**
  * The player page: the YouTube WebView (YouTube's own header and search stay visible) with a thin
@@ -98,7 +98,7 @@ fun BrowserScreen(
             // Fixed-height slot so the page does not jump when loading starts/stops.
             Box(modifier = Modifier.fillMaxWidth().height(2.dp)) {
                 if (browserState.isLoading) {
-                    LinearProgressIndicator(color = ShieldCoral, modifier = Modifier.fillMaxSize())
+                    LinearProgressIndicator(color = BrandAccent, modifier = Modifier.fillMaxSize())
                 }
             }
         }
@@ -227,7 +227,7 @@ private fun PlayerControlBar(
                     icon = Icons.Default.KeyboardArrowDown,
                     label = "Minimize",
                     active = false,
-                    activeColor = ShieldCoral,
+                    activeColor = BrandAccent,
                     onClick = onMinimize,
                     testTag = "browser_minimize_button"
                 )
@@ -253,7 +253,7 @@ private fun PlayerControlBar(
                     icon = Icons.Default.Speed,
                     label = formatSpeedBadge(playbackSpeed),
                     active = playbackSpeed != 1.0f,
-                    activeColor = ShieldCoral,
+                    activeColor = BrandAccent,
                     onClick = onOpenSpeedSheet,
                     testTag = "browser_speed_button"
                 )
@@ -261,7 +261,7 @@ private fun PlayerControlBar(
                     icon = Icons.Default.Settings,
                     label = "Settings",
                     active = false,
-                    activeColor = ShieldCoral,
+                    activeColor = BrandAccent,
                     onClick = onOpenSettings,
                     testTag = "browser_settings_button"
                 )

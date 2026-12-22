@@ -41,7 +41,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.data.WebVideoState
-import com.example.ui.theme.ShieldCoral
+import com.example.ui.theme.BrandAccent
 import kotlin.math.roundToInt
 
 /**
@@ -181,7 +181,7 @@ fun FloatingPlayerControls(
                     .height(2.dp)
                     .background(Color.White.copy(alpha = 0.3f))
             ) {
-                Box(modifier = Modifier.fillMaxWidth(fraction).height(2.dp).background(ShieldCoral))
+                Box(modifier = Modifier.fillMaxWidth(fraction).height(2.dp).background(BrandAccent))
             }
         }
     }

@@ -68,7 +68,7 @@ import com.example.data.WatchedVideo
 import com.example.data.formatAgo
 import com.example.ui.DownloadTarget
 import com.example.ui.LibraryRoute
-import com.example.ui.theme.ShieldCoral
+import com.example.ui.theme.BrandAccent
 import com.example.ui.components.EmptyState
 import com.example.ui.components.MenuAction
 import com.example.ui.components.SectionHeader
@@ -185,7 +185,7 @@ private fun LibraryRoot(
                     .testTag("library_downloads"),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Default.DownloadForOffline, contentDescription = null, tint = ShieldCoral)
+                Icon(Icons.Default.DownloadForOffline, contentDescription = null, tint = BrandAccent)
                 Spacer(modifier = Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Downloads", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)

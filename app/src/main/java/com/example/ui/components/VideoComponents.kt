@@ -45,7 +45,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.formatDuration
 import com.example.data.thumbnailUrl
-import com.example.ui.theme.ShieldCoral
+import com.example.ui.theme.BrandAccent
 
 /** One entry in a row's overflow menu. */
 data class MenuAction(val label: String, val icon: ImageVector? = null, val onClick: () -> Unit)
@@ -96,7 +96,7 @@ fun VideoThumbnail(
                     modifier = Modifier
                         .fillMaxWidth(progress.coerceIn(0f, 1f))
                         .height(3.dp)
-                        .background(ShieldCoral)
+                        .background(BrandAccent)
                 )
             }
         }

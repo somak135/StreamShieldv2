@@ -68,7 +68,7 @@ import coil.compose.AsyncImage
 import coil.compose.rememberAsyncImagePainter
 import com.example.R
 import com.example.data.formatDuration
-import com.example.ui.theme.ShieldCoral
+import com.example.ui.theme.BrandAccent
 
 // Pieces laid out like the YouTube and YouTube Music Android apps (full-width feed cards, the
 // top bar, the tabs under it, the search screen).
@@ -131,7 +131,7 @@ fun TopTabs(titles: List<String>, selected: Int, onSelect: (Int) -> Unit, modifi
                     modifier = Modifier
                         .height(3.dp)
                         .width(if (on) 24.dp else 0.dp)
-                        .background(ShieldCoral, RoundedCornerShape(2.dp))
+                        .background(BrandAccent, RoundedCornerShape(2.dp))
                 )
             }
         }

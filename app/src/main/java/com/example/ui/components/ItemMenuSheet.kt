@@ -45,7 +45,7 @@ import com.example.data.BuiltInPlaylist
 import com.example.data.PlaylistSummary
 import com.example.ui.DownloadTarget
 import com.example.ui.screens.NameDialog
-import com.example.ui.theme.ShieldCoral
+import com.example.ui.theme.BrandAccent
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -179,7 +179,7 @@ private fun SheetRow(
             Icon(
                 icon,
                 contentDescription = null,
-                tint = if (highlighted) ShieldCoral else MaterialTheme.colorScheme.onSurface,
+                tint = if (highlighted) BrandAccent else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(24.dp)
             )
             Spacer(modifier = Modifier.width(20.dp))

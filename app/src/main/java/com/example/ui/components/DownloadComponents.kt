@@ -43,7 +43,7 @@ import androidx.compose.ui.unit.dp
 import com.example.download.DownloadCatalog
 import com.example.download.QualityOption
 import com.example.ui.DownloadSheetState
-import com.example.ui.theme.ShieldCoral
+import com.example.ui.theme.BrandAccent
 
 /**
  * "Download" sheet: audio only or a video quality, with an estimated size, and "Remember my
@@ -167,7 +167,7 @@ fun NowPlayingDownloadStrip(
                 .testTag("music_download_strip"),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Default.Download, contentDescription = null, tint = ShieldCoral, modifier = Modifier.size(20.dp))
+            Icon(Icons.Default.Download, contentDescription = null, tint = BrandAccent, modifier = Modifier.size(20.dp))
             Spacer(modifier = Modifier.width(10.dp))
             Text(
                 "Download “${title.ifBlank { "this song" }}”",
@@ -178,13 +178,13 @@ fun NowPlayingDownloadStrip(
             )
             if (onSleep != null) {
                 if (sleepLabel.isNotBlank()) {
-                    Text(if (sleepLabel == "end") "end" else sleepLabel, style = MaterialTheme.typography.labelSmall, color = ShieldCoral)
+                    Text(if (sleepLabel == "end") "end" else sleepLabel, style = MaterialTheme.typography.labelSmall, color = BrandAccent)
                 }
                 IconButton(onClick = onSleep, modifier = Modifier.size(36.dp).testTag("music_sleep_timer")) {
                     Icon(
                         Icons.Default.Bedtime,
                         contentDescription = "Sleep timer",
-                        tint = if (sleepLabel.isNotBlank()) ShieldCoral else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (sleepLabel.isNotBlank()) BrandAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
                 }

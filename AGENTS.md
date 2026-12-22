@@ -334,6 +334,11 @@ installs on a phone over USB.
   from bit 0x40000000 of `f6` in its `PREF` cookie; its page script corrects that bit only for
   the next load, so `YouTubePageTheme` sets it when the app's theme is known or changes, the
   browse page reloads, and the player page (it may be playing) loads the next video afresh.
+- **Accent colours come from the logo** (`ui/theme/Color.kt`, December 2026): coral, orchid and
+  gold for primary, secondary and tertiary, and gold, peach, coral, pink and orchid for icons
+  (`Flare.gold` ... `Flare.orchid`). They are the logo's own colours in the dark theme and
+  deepened (about 4.5:1) on the light cream, so use `BrandAccent` / `Flare.*` (theme-aware), not
+  a fixed colour. The dark scheme's `onPrimary` is dark: white on the logo's coral was 2.2:1.
 - **The light theme's cream** (`#FCFAF4`, the owner's choice) is in three places that must match:
   `DaylightBg` in `ui/theme/Color.kt`, `CREAM` in `shield.js` (light m.youtube pages: the page
   background, found white once YouTube's styles apply, is turned cream with `html.ss-cream`),

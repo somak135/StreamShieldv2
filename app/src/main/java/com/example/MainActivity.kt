@@ -157,7 +157,7 @@ import com.example.ui.screens.MusicScreen
 import com.example.ui.screens.PipStats
 import com.example.ui.screens.SubscriptionsScreen
 import com.example.ui.screens.SettingsScreen
-import com.example.ui.theme.EmeraldSafe
+import com.example.ui.theme.BrandAccent
 import com.example.ui.theme.MyApplicationTheme
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -1269,7 +1269,7 @@ fun StreamShieldApp(
                             Icon(
                                 imageVector = Icons.Default.Shield,
                                 contentDescription = null,
-                                tint = EmeraldSafe,
+                                tint = BrandAccent,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))

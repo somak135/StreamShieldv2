@@ -7,6 +7,10 @@ Releases are published from version tags: <https://github.com/streamshield-app/S
 In [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) after `c6f91f2` (the fork
 keeps its application id `com.aistudio.streamshield.vytkzp`):
 
+- **Colours from the new logo.** Settings and the app's accents (switches, headings, links,
+  progress) use the logo's coral, with its orchid, gold, peach and pink for the counters and
+  icons, instead of the first logo's orange-red, cyan and green; deeper shades of the same
+  colours on the light theme so text stays easy to read.
 - **Closer to the YouTube and YouTube Music apps, measured side by side.** Home and
   Subscriptions cards space their text as YouTube does (regular-weight titles, more room under
   each video); the "more" button is three dots side by side; Library's cards and playlists use

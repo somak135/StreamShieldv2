@@ -65,7 +65,7 @@ import com.example.data.WebVideoState
 import com.example.ui.CurrentVideoActions
 import com.example.ui.SLEEP_END_OF_VIDEO
 import com.example.ui.screens.NameDialog
-import com.example.ui.theme.ShieldCoral
+import com.example.ui.theme.BrandAccent
 
 /**
  * Card above the bottom navigation while a video is loaded in the (hidden) player page. Floats
@@ -134,11 +134,11 @@ fun MiniPlayer(
                             modifier = Modifier.clickable(onClick = onSleepClick).testTag("mini_player_sleep"),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Bedtime, contentDescription = null, tint = ShieldCoral, modifier = Modifier.size(12.dp))
+                            Icon(Icons.Default.Bedtime, contentDescription = null, tint = BrandAccent, modifier = Modifier.size(12.dp))
                             Text(
                                 " " + sleepText(sleepLabel, video.isMusic),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = ShieldCoral,
+                                color = BrandAccent,
                                 maxLines = 1
                             )
                         }
@@ -166,7 +166,7 @@ fun MiniPlayer(
             if (duration > 0) {
                 LinearProgressIndicator(
                     progress = { (video.positionSec.toFloat() / duration).coerceIn(0f, 1f) },
-                    color = ShieldCoral,
+                    color = BrandAccent,
                     trackColor = MaterialTheme.colorScheme.outlineVariant,
                     drawStopIndicator = {},
                     gapSize = 0.dp,
@@ -199,7 +199,7 @@ fun SleepTimerSheet(label: String, music: Boolean, onSelect: (minutes: Int) -> U
             Text(
                 sleepText(label, music),
                 style = MaterialTheme.typography.bodySmall,
-                color = if (label.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else ShieldCoral,
+                color = if (label.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else BrandAccent,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
             )
             listOf(15, 30, 45, 60).forEach { m ->
@@ -309,7 +309,7 @@ fun VideoActionsSheet(
                 ListItem(
                     headlineContent = { Text(playlist.name) },
                     leadingContent = {
-                        Icon(if (inList) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank, contentDescription = null, tint = if (inList) ShieldCoral else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(if (inList) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank, contentDescription = null, tint = if (inList) BrandAccent else MaterialTheme.colorScheme.onSurfaceVariant)
                     },
                     modifier = Modifier.clickable { onTogglePlaylist(playlist.id) }
                 )
@@ -337,10 +337,10 @@ private fun ActionRow(
         headlineContent = {
             Text(
                 label,
-                color = if (!enabled) MaterialTheme.colorScheme.onSurfaceVariant else if (highlighted) ShieldCoral else MaterialTheme.colorScheme.onSurface
+                color = if (!enabled) MaterialTheme.colorScheme.onSurfaceVariant else if (highlighted) BrandAccent else MaterialTheme.colorScheme.onSurface
             )
         },
-        leadingContent = { Icon(icon, contentDescription = null, tint = if (highlighted) ShieldCoral else MaterialTheme.colorScheme.onSurfaceVariant) },
+        leadingContent = { Icon(icon, contentDescription = null, tint = if (highlighted) BrandAccent else MaterialTheme.colorScheme.onSurfaceVariant) },
         modifier = Modifier
             .clickable(enabled = enabled, onClick = onClick)
             .testTag(testTag)

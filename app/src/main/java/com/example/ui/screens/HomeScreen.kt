@@ -89,7 +89,7 @@ import com.example.ui.components.HideOnScrollLayout
 import com.example.ui.components.HideOnScrollState
 import com.example.ui.components.MenuAction
 import com.example.ui.components.SearchScreen
-import com.example.ui.theme.ShieldCoral
+import com.example.ui.theme.BrandAccent
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
@@ -454,13 +454,13 @@ private fun SubsPage(
                     message = if (hasSubscriptions) "New videos from your channels show up here. Pull down to check."
                     else "Subscribe on any video or channel, or import your subscriptions from YouTube."
                 ) {
-                    TextButton(onClick = onOpenSubscriptions) { Text("Manage subscriptions", color = ShieldCoral) }
+                    TextButton(onClick = onOpenSubscriptions) { Text("Manage subscriptions", color = BrandAccent) }
                 }
             }
         } else {
             item(key = "subs_manage") {
                 Row(modifier = Modifier.fillMaxWidth().padding(end = 8.dp), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = onOpenSubscriptions) { Text("All channels", color = ShieldCoral) }
+                    TextButton(onClick = onOpenSubscriptions) { Text("All channels", color = BrandAccent) }
                 }
             }
             cardItems(cards, emptyList(), onOpenVideo, onOpenChannel, onDownload, null, null)
@@ -533,7 +533,7 @@ private fun Spinner(label: String) {
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = ShieldCoral)
+        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = BrandAccent)
         Text("  $label", style = MaterialTheme.typography.bodySmall)
     }
 }

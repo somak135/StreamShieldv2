@@ -53,7 +53,7 @@ import com.example.ui.components.EmptyState
 import com.example.ui.components.MenuAction
 import com.example.ui.components.OverflowMenu
 import com.example.ui.components.SectionHeader
-import com.example.ui.theme.ShieldCoral
+import com.example.ui.theme.BrandAccent
 
 /** Library → Downloads: your downloads, then smart downloads (songs chosen for you). */
 @Composable
@@ -121,7 +121,7 @@ fun DownloadsScreen(
                 append(".")
             }
             Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp), verticalAlignment = Alignment.Top) {
-                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = ShieldCoral, modifier = Modifier.padding(end = 8.dp, top = 2.dp))
+                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = BrandAccent, modifier = Modifier.padding(end = 8.dp, top = 2.dp))
                 Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -141,7 +141,7 @@ fun DownloadsScreen(
         if (smart.isNotEmpty()) {
             item {
                 TextButton(onClick = onOpenSettings, modifier = Modifier.padding(horizontal = 8.dp)) {
-                    Text("Change smart download size", color = ShieldCoral)
+                    Text("Change smart download size", color = BrandAccent)
                 }
             }
         }
@@ -216,7 +216,7 @@ private fun OfflineRow(
                 Spacer(modifier = Modifier.height(4.dp))
                 LinearProgressIndicator(
                     progress = { item.progress },
-                    color = ShieldCoral,
+                    color = BrandAccent,
                     modifier = Modifier.fillMaxWidth().height(3.dp)
                 )
             }

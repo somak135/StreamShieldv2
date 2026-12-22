@@ -69,9 +69,8 @@ import com.example.ui.StartDiagnostics
 import com.example.download.SmartDownloads
 import androidx.compose.material.icons.filled.AutoAwesome
 import java.util.Locale
-import com.example.ui.theme.CyberCyan
-import com.example.ui.theme.EmeraldSafe
-import com.example.ui.theme.ShieldCoral
+import com.example.ui.theme.Flare
+import com.example.ui.theme.BrandAccent
 
 @Composable
 fun SettingsScreen(
@@ -144,8 +143,8 @@ fun SettingsScreen(
                 item {
                     SettingsSectionCard(title = "Ad shield") {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                            StatBlock(value = formatCount(blockCounts.ads), label = "ads blocked", color = ShieldCoral)
-                            StatBlock(value = formatCount(blockCounts.requests), label = "ad & tracker requests", color = CyberCyan)
+                            StatBlock(value = formatCount(blockCounts.ads), label = "ads blocked", color = BrandAccent)
+                            StatBlock(value = formatCount(blockCounts.requests), label = "ad & tracker requests", color = Flare.orchid)
                         }
                         TextButton(
                             onClick = onResetCounts,
@@ -154,7 +153,7 @@ fun SettingsScreen(
                         HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                         SettingToggleRow(
                             icon = Icons.Default.Shield,
-                            iconTint = ShieldCoral,
+                            iconTint = BrandAccent,
                             title = "Block ads & trackers",
                             subtitle = "Removes video ads before they load, hides ad slots and blocks tracking requests",
                             checked = preferences.adBlockEnabled,
@@ -164,7 +163,7 @@ fun SettingsScreen(
                         HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                         SettingToggleRow(
                             icon = Icons.Default.FastForward,
-                            iconTint = CyberCyan,
+                            iconTint = Flare.pink,
                             title = "Skip sponsor segments",
                             subtitle = "Skips sponsor reads, self-promotion and subscribe reminders (SponsorBlock)",
                             checked = preferences.sponsorSkipEnabled,
@@ -192,7 +191,7 @@ fun SettingsScreen(
                     SettingsSectionCard(title = "Playback") {
                         SettingToggleRow(
                             icon = Icons.Default.Headphones,
-                            iconTint = EmeraldSafe,
+                            iconTint = Flare.gold,
                             title = "Background play",
                             subtitle = "Keep playing with the screen off or in another app, with lock-screen controls",
                             checked = preferences.backgroundPlayEnabled,
@@ -202,7 +201,7 @@ fun SettingsScreen(
                         HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                         SettingToggleRow(
                             icon = Icons.Default.PictureInPictureAlt,
-                            iconTint = CyberCyan,
+                            iconTint = Flare.orchid,
                             title = "Picture-in-picture on Home",
                             subtitle = "Pop the playing video into a floating window when you leave the app",
                             checked = preferences.autoPipOnLeave,
@@ -212,7 +211,7 @@ fun SettingsScreen(
                         HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                         SettingToggleRow(
                             icon = Icons.Default.SkipNext,
-                            iconTint = EmeraldSafe,
+                            iconTint = Flare.peach,
                             title = "Autoplay",
                             subtitle = "Play the next video or song when one ends, also with the screen off and in picture-in-picture. When off, only playlists, mixes and YouTube Music's queue continue in the background",
                             checked = preferences.autoplayEnabled,
@@ -222,7 +221,7 @@ fun SettingsScreen(
                         HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                         SettingToggleRow(
                             icon = Icons.Default.Timer,
-                            iconTint = CyberCyan,
+                            iconTint = Flare.pink,
                             title = "Ask if I'm still watching",
                             subtitle = "After ${if (preferences.stillWatchingMinutes > 0) preferences.stillWatchingMinutes else 45} min of playback without touching the app, " +
                                 "asks; pauses if nobody answers within a minute (screen off: pauses then)",
@@ -239,7 +238,7 @@ fun SettingsScreen(
                                 .testTag("setting_sleep_timer_row"),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Bedtime, contentDescription = null, tint = ShieldCoral, modifier = Modifier.size(24.dp))
+                            Icon(Icons.Default.Bedtime, contentDescription = null, tint = BrandAccent, modifier = Modifier.size(24.dp))
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Sleep timer", style = MaterialTheme.typography.titleSmall)
@@ -256,7 +255,7 @@ fun SettingsScreen(
                                     else -> sleepLabel
                                 },
                                 style = MaterialTheme.typography.titleMedium,
-                                color = if (sleepLabel.isNotBlank()) ShieldCoral else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (sleepLabel.isNotBlank()) BrandAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -269,7 +268,7 @@ fun SettingsScreen(
                                 .testTag("setting_open_speed_row"),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Speed, contentDescription = null, tint = ShieldCoral, modifier = Modifier.size(24.dp))
+                            Icon(Icons.Default.Speed, contentDescription = null, tint = BrandAccent, modifier = Modifier.size(24.dp))
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Playback speed", style = MaterialTheme.typography.titleSmall)
@@ -282,7 +281,7 @@ fun SettingsScreen(
                             Text(
                                 text = formatSpeedBadge(preferences.playbackSpeed),
                                 style = MaterialTheme.typography.titleMedium,
-                                color = ShieldCoral,
+                                color = BrandAccent,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -292,7 +291,7 @@ fun SettingsScreen(
                 item {
                     SettingsSectionCard(title = "Appearance") {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.DarkMode, contentDescription = null, tint = ShieldCoral, modifier = Modifier.size(24.dp))
+                            Icon(Icons.Default.DarkMode, contentDescription = null, tint = BrandAccent, modifier = Modifier.size(24.dp))
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
                                 Text("Theme", style = MaterialTheme.typography.titleSmall)
@@ -313,8 +312,8 @@ fun SettingsScreen(
                                 val selected = preferences.themeMode == mode
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
-                                    color = if (selected) ShieldCoral.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant,
-                                    contentColor = if (selected) ShieldCoral else MaterialTheme.colorScheme.onSurface,
+                                    color = if (selected) BrandAccent.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = if (selected) BrandAccent else MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier
                                         .weight(1f)
                                         .selectable(selected = selected, role = Role.RadioButton) { onSetThemeMode(mode) }
@@ -392,7 +391,7 @@ fun SettingsScreen(
                         HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                         SettingToggleRow(
                             icon = Icons.Default.Backup,
-                            iconTint = CyberCyan,
+                            iconTint = Flare.orchid,
                             title = "Automatic daily backup",
                             subtitle = if (preferences.autoBackupFolder.isBlank()) "Pick a folder once (for example a Google Drive folder)"
                             else "To ${BackupFolder.displayName(preferences.autoBackupFolder)}" +
@@ -461,7 +460,7 @@ private fun DownloadsCard(
 ) {
     SettingsSectionCard(title = "Downloads") {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = ShieldCoral, modifier = Modifier.size(20.dp))
+            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = BrandAccent, modifier = Modifier.size(20.dp))
             Spacer(modifier = Modifier.width(10.dp))
             Text("Smart downloads (music)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
         }
@@ -478,8 +477,8 @@ private fun DownloadsCard(
                     val selected = preferences.smartSizeMb == mb
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = if (selected) ShieldCoral.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = if (selected) ShieldCoral else MaterialTheme.colorScheme.onSurface,
+                        color = if (selected) BrandAccent.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = if (selected) BrandAccent else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
                             .weight(1f)
                             .clickable { onSetSmartSize(mb) }
@@ -518,7 +517,7 @@ private fun DownloadsCard(
         HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
         SettingToggleRow(
             icon = Icons.Default.CloudOff,
-            iconTint = CyberCyan,
+            iconTint = Flare.pink,
             title = "Keep next songs ready",
             subtitle = "While YouTube Music plays, its next ${UpNextCache.WINDOW} songs are downloaded (also on mobile data), " +
                 "so they play if the connection drops. Kept in the app's cache, at most " +
@@ -584,7 +583,7 @@ private fun DiagnosticsCard(
     SettingsSectionCard(title = "Diagnostics") {
         SettingToggleRow(
             icon = Icons.Default.Speed,
-            iconTint = ShieldCoral,
+            iconTint = BrandAccent,
             title = "Show start time",
             subtitle = "A short note each time a video starts: how long it took and how many ads were removed",
             checked = showStartTime,
@@ -773,7 +772,7 @@ private fun SettingsSectionCard(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                color = ShieldCoral,
+                color = BrandAccent,
                 fontWeight = FontWeight.Bold
             )
             Spacer(modifier = Modifier.height(12.dp))

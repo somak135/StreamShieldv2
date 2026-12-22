@@ -22,7 +22,7 @@ import com.example.ui.PULL_REFRESH_THRESHOLD_DP
 import com.example.ui.WebPull
 import com.example.ui.components.PullIndicator
 import com.example.ui.components.webPullOffsetPx
-import com.example.ui.theme.ShieldCoral
+import com.example.ui.theme.BrandAccent
 
 /**
  * The browse page inside a tab (search results, channels, playlists): YouTube's own page with a
@@ -46,7 +46,7 @@ fun BrowsePageScreen(
     val density = LocalDensity.current.density
     Column(modifier = modifier.fillMaxSize()) {
         Box(modifier = Modifier.fillMaxWidth().height(2.dp)) {
-            if (state.loading) LinearProgressIndicator(color = ShieldCoral, modifier = Modifier.fillMaxSize())
+            if (state.loading) LinearProgressIndicator(color = BrandAccent, modifier = Modifier.fillMaxSize())
         }
         Box(
             modifier = Modifier

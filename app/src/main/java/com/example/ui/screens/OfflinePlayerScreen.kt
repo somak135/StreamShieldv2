@@ -31,7 +31,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.example.data.WebVideoState
 import com.example.offline.OfflinePlayerController
 import com.example.ui.theme.EmeraldSafe
-import com.example.ui.theme.ShieldCoral
+import com.example.ui.theme.BrandAccent
 
 /**
  * Full-screen player for downloads (works offline): the video, or the cover for a song, with
@@ -86,7 +86,7 @@ fun OfflinePlayerScreen(
                         Icon(
                             Icons.Default.Bedtime,
                             contentDescription = "Sleep timer",
-                            tint = if (sleepLabel.isNotBlank()) ShieldCoral else MaterialTheme.colorScheme.onSurface
+                            tint = if (sleepLabel.isNotBlank()) BrandAccent else MaterialTheme.colorScheme.onSurface
                         )
                     }
                     if (video.videoWidth > 0) {

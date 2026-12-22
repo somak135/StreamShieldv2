@@ -59,7 +59,7 @@ import com.example.ui.components.EmptyState
 import com.example.ui.components.FeedVideoCard
 import com.example.ui.components.rememberTabListState
 import com.example.ui.theme.AmberWarning
-import com.example.ui.theme.ShieldCoral
+import com.example.ui.theme.BrandAccent
 
 /**
  * Local subscriptions: channel row (tap = channel page, long-press = star / unsubscribe; starred
@@ -151,7 +151,7 @@ fun SubscriptionsScreen(
                                     Icon(
                                         Icons.Default.Star,
                                         contentDescription = "Starred",
-                                        tint = ShieldCoral,
+                                        tint = BrandAccent,
                                         modifier = Modifier.align(Alignment.TopEnd).size(16.dp)
                                     )
                                 }
