@@ -1478,6 +1478,14 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch { prefsRepo.setShowStartTime(enabled) }
     }
 
+    /** Diagnostics: let a USB-connected computer inspect the YouTube pages (applied in MainActivity). */
+    fun toggleUsbInspection(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setUsbInspection(enabled) }
+    }
+
+    /** The last Ask answers' timings (Settings → Diagnostics). */
+    val askTrace: StateFlow<List<String>> get() = askController.trace
+
     /** "Ask about videos": off removes the ✦ button from the page (config) and every conversation. */
     fun toggleAsk(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setAskEnabled(enabled) }

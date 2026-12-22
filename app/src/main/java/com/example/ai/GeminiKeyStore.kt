@@ -52,6 +52,18 @@ class GeminiKeyStore(context: Context) {
         edit.apply()
     }
 
+    /** The last answers' timings for Settings → Diagnostics (newest first; no question or answer text). */
+    val trace: List<String> get() = try {
+        val a = org.json.JSONArray(prefs.getString(TRACE, "[]").orEmpty())
+        (0 until a.length()).map { a.optString(it) }
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    fun saveTrace(lines: List<String>) {
+        prefs.edit().putString(TRACE, org.json.JSONArray(lines).toString()).apply()
+    }
+
     /** Notes a model's result (any thread). */
     @Synchronized
     fun recordStats(model: String, change: (ModelCatalog.Stats) -> ModelCatalog.Stats) {
@@ -100,5 +112,6 @@ class GeminiKeyStore(context: Context) {
         private const val CANDIDATES = "candidates"
         private const val STATS = "model_stats"
         private const val GONE = "gone_models"
+        private const val TRACE = "ask_trace"
     }
 }

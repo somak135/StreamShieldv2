@@ -23,8 +23,8 @@ class GeminiClient(private val http: OkHttpClient = DEFAULT_HTTP) {
     /** A turn of the conversation: the user's or the model's text. */
     data class Turn(val fromUser: Boolean, val text: String)
 
-    /** What an answer cost: thinking and answer tokens (beyond the question) and the time it took. */
-    data class Usage(val thoughts: Int, val answer: Int, val ms: Long)
+    /** What an answer cost: thinking and answer tokens (beyond the question), the time to its first words and in all. */
+    data class Usage(val thoughts: Int, val answer: Int, val ms: Long, val firstMs: Long = 0L)
 
     /**
      * Why a request failed, in words for the user. [notYetActive]: Google refused a key of the
@@ -40,6 +40,8 @@ class GeminiClient(private val http: OkHttpClient = DEFAULT_HTTP) {
     ) : Exception(message) {
         /** Google did not accept the thinking setting (a model without it): ask again without. */
         val thinkingRefused: Boolean get() = kind == Kind.OTHER && "thinking" in detail.lowercase()
+        /** Google did not accept the video's frame rate: ask again without. */
+        val fpsRefused: Boolean get() = kind == Kind.OTHER && Regex("fps|video_?metadata", RegexOption.IGNORE_CASE).containsMatchIn(detail)
     }
 
     enum class Kind { NO_KEY, BAD_KEY, LIMIT, BUSY, NOT_ALLOWED, MODEL_GONE, OFFLINE, OTHER }
@@ -75,15 +77,23 @@ class GeminiClient(private val http: OkHttpClient = DEFAULT_HTTP) {
         systemText: String,
         turns: List<Turn>,
         videoUrl: String? = null,
+        videoFps: Double? = null,
         onUsage: (Usage) -> Unit = {},
         onText: (String) -> Unit
     ): String {
         if (key.isBlank()) throw GeminiException(Kind.NO_KEY, NO_KEY_TEXT)
-        return try {
-            streamOnce(key, model, systemText, turns, videoUrl, thinkLess = true, onUsage, onText)
-        } catch (e: GeminiException) {
-            if (!e.thinkingRefused) throw e
-            streamOnce(key, model, systemText, turns, videoUrl, thinkLess = false, onUsage, onText)
+        var thinkLess = true
+        var fps = videoFps
+        while (true) {
+            try {
+                return streamOnce(key, model, systemText, turns, videoUrl, thinkLess, fps, onUsage, onText)
+            } catch (e: GeminiException) {
+                when {
+                    thinkLess && e.thinkingRefused -> thinkLess = false
+                    fps != null && e.fpsRefused -> fps = null
+                    else -> throw e
+                }
+            }
         }
     }
 
@@ -103,12 +113,13 @@ class GeminiClient(private val http: OkHttpClient = DEFAULT_HTTP) {
         turns: List<Turn>,
         videoUrl: String?,
         thinkLess: Boolean,
+        fps: Double?,
         onUsage: (Usage) -> Unit,
         onText: (String) -> Unit
     ): String {
         val started = System.currentTimeMillis()
         var firstText = 0L
-        val body = requestBody(model, systemText, turns, videoUrl, maxTokens = ANSWER_TOKENS, thinkLess = thinkLess)
+        val body = requestBody(model, systemText, turns, videoUrl, maxTokens = ANSWER_TOKENS, thinkLess = thinkLess, fps = fps)
         val request = Request.Builder()
             .url("$BASE/models/$model:streamGenerateContent?alt=sse")
             .header(KEY_HEADER, key)
@@ -144,9 +155,9 @@ class GeminiClient(private val http: OkHttpClient = DEFAULT_HTTP) {
         android.util.Log.i(
             LOG_TAG,
             "Gemini $model: ${out.length} chars, first after $firstText ms, all after ${System.currentTimeMillis() - started} ms, " +
-                (if (videoUrl != null) "watching the video, " else "") + SseParser.why(lastData)
+                (if (videoUrl != null) "watching the video" + (fps?.let { " at $it fps" } ?: "") + ", " else "") + SseParser.why(lastData)
         )
-        SseParser.usage(lastData)?.let { (thoughts, answer) -> onUsage(Usage(thoughts, answer, System.currentTimeMillis() - started)) }
+        SseParser.usage(lastData)?.let { (thoughts, answer) -> onUsage(Usage(thoughts, answer, System.currentTimeMillis() - started, firstText)) }
         return out.toString()
     }
 
@@ -176,14 +187,18 @@ class GeminiClient(private val http: OkHttpClient = DEFAULT_HTTP) {
         turns: List<Turn>,
         videoUrl: String?,
         maxTokens: Int,
-        thinkLess: Boolean
+        thinkLess: Boolean,
+        fps: Double? = null
     ): JSONObject {
         val contents = JSONArray()
         turns.forEachIndexed { i, turn ->
             val parts = JSONArray()
             // The video itself, with the first question (Gemini watches it from its address).
             if (i == 0 && turn.fromUser && videoUrl != null) {
-                parts.put(JSONObject().put("fileData", JSONObject().put("fileUri", videoUrl)))
+                val video = JSONObject().put("fileData", JSONObject().put("fileUri", videoUrl))
+                // A long video: fewer frames a second (each frame costs tokens; the sound is kept).
+                if (fps != null) video.put("videoMetadata", JSONObject().put("fps", fps))
+                parts.put(video)
             }
             parts.put(JSONObject().put("text", turn.text))
             contents.put(JSONObject().put("role", if (turn.fromUser) "user" else "model").put("parts", parts))
@@ -264,6 +279,15 @@ class GeminiClient(private val http: OkHttpClient = DEFAULT_HTTP) {
          * first takes longer.
          */
         const val TEXT_WAIT_S = 30L
+
+        /** Frames Gemini looks at in a video it watches (fewer a second for a longer video). */
+        const val MAX_VIDEO_FRAMES = 300
+
+        /** The frame rate for a video of [lengthSeconds] (null: Google's own, 1 a second). */
+        fun videoFps(lengthSeconds: Int): Double? {
+            if (lengthSeconds <= MAX_VIDEO_FRAMES) return null
+            return (Math.round(MAX_VIDEO_FRAMES * 100.0 / lengthSeconds) / 100.0).coerceAtLeast(0.01)
+        }
         const val VIDEO_WAIT_S = 120L
 
         /** The user-facing failure for an HTTP [code] and Google's error [body]. */

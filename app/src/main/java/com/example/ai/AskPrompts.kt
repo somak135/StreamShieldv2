@@ -130,7 +130,10 @@ object AskPrompts {
         val title: String,
         val channel: String,
         val description: String,
-        val transcript: VideoTranscript?
+        val transcript: VideoTranscript?,
+        /** How getting the captions went (the page's words, for the log and Diagnostics). */
+        val captionNote: String = "",
+        val lengthSeconds: Int = 0
     )
 
     /** The page's report ({videoId, lang, lines: [[ms, text]], title, channel, description}), or null. */
@@ -144,7 +147,8 @@ object AskPrompts {
         }.filter { it.second.isNotBlank() }
         if (id.isBlank()) null else PageVideo(
             id, o.optString("title"), o.optString("channel"), o.optString("description"),
-            if (list.isEmpty()) null else VideoTranscript(o.optString("lang"), list)
+            if (list.isEmpty()) null else VideoTranscript(o.optString("lang"), list),
+            o.optString("how"), o.optInt("lengthSeconds")
         )
     } catch (_: Exception) {
         null

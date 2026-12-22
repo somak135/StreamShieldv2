@@ -75,6 +75,10 @@ class AskTest {
 
     @Test
     fun `the page's report is read`() {
+        val withReason = AskPrompts.parsePageVideo("{\"videoId\":\"v1\",\"lines\":[],\"how\":\"no caption request within 8 s, 8.1 s\",\"lengthSeconds\":1228}")!!
+        assertNull(withReason.transcript)
+        assertEquals("no caption request within 8 s, 8.1 s", withReason.captionNote)
+        assertEquals(1228, withReason.lengthSeconds)
         val page = AskPrompts.parsePageVideo(
             JSONObject().put("videoId", "abc").put("lang", "en").put("title", "T").put("channel", "C")
                 .put("lines", org.json.JSONArray().put(org.json.JSONArray().put(1000).put("Hi")).put(org.json.JSONArray().put(2000).put(" ")))
@@ -162,6 +166,23 @@ class AskTest {
             body.getJSONArray("contents").getJSONObject(0).getJSONArray("parts").getJSONObject(0).getJSONObject("fileData").getString("fileUri"))
         assertEquals("MEDIA_RESOLUTION_LOW", body.getJSONObject("generationConfig").getString("mediaResolution"))
         assertEquals("low", body.getJSONObject("generationConfig").getJSONObject("thinkingConfig").getString("thinkingLevel"))
+    }
+
+    @Test
+    fun `a long video is watched at fewer frames a second, or without if refused`() {
+        assertNull(GeminiClient.videoFps(60))
+        assertEquals(0.24, GeminiClient.videoFps(1228)!!, 1e-9)
+        assertEquals(0.04, GeminiClient.videoFps(7200)!!, 1e-9)
+        val bodies = ArrayList<JSONObject>()
+        val client = GeminiClient(fake { request ->
+            bodies += JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+            if (bodies.size == 1) 400 to "{\"error\":{\"code\":400,\"message\":\"Invalid value for video_metadata.fps.\",\"status\":\"INVALID_ARGUMENT\"}}"
+            else 200 to "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Seen\"}]}}]}\n\n"
+        })
+        assertEquals("Seen", client.stream("KEY", "gemini-4-hydrogen", "rules", listOf(GeminiClient.Turn(true, "Hi")), "https://www.youtube.com/watch?v=abc", 0.24) {})
+        val first = bodies[0].getJSONArray("contents").getJSONObject(0).getJSONArray("parts").getJSONObject(0)
+        assertEquals(0.24, first.getJSONObject("videoMetadata").getDouble("fps"), 1e-9)
+        assertFalse(bodies[1].getJSONArray("contents").getJSONObject(0).getJSONArray("parts").getJSONObject(0).has("videoMetadata"))
     }
 
     @Test

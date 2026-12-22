@@ -1654,12 +1654,14 @@ console.log("Ask about this video: the video's captions");
         !got.chosen[got.chosen.length - 1].languageCode, got && got.chosen);
     check('the captions are reported with their times', got && got.report.videoId === 'abc123def45' && got.report.lang === 'en' &&
         JSON.stringify(got.report.lines) === JSON.stringify([[4220, 'This is a 3.'], [10713, 'Your brain sees a 3.']]), got && got.report);
+    check('how the captions came is reported (for Diagnostics)', got && /^caught from the player, track en of 3, [0-9.]+ s$/.test(got.report.how), got && got.report.how);
     await context.close();
 
     ({ context, page } = await openWatchPage());
     await setup(page, []);
     const none = await transcript(page);
     check('no captions: reported empty (Gemini then watches the video)', none && none.report.lines.length === 0, none && none.report);
+    check('no captions: the reason is reported', none && /^no caption list \(video data from player\), [0-9.]+ s$/.test(none.report.how), none && none.report.how);
     await context.close();
 }
 

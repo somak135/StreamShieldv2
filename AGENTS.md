@@ -508,6 +508,19 @@ installs on a phone over USB.
     Gemini watching a 1-minute video without captions: 20 s. Each answer logs one line
     (`Gemini <model>: N chars, first after ... ms`, finish reason, token counts; never the key
     or the text) and `Ask <id>: captions (...)` says whether the captions arrived.
+  - Settings → Diagnostics → "Ask: last answers" (`AskController.trace`, kept in `gemini_key.xml`)
+    shows, per answer, whether captions were used and how getting them went (the page's own
+    words: `fetchTranscript` reports `how`, e.g. "caught from the player", "no caption list", "no
+    caption request within 8 s" with the caption requests it saw), each model tried (busy, no
+    answer, refused, answered with first-word time and thinking tokens) and the total. Found
+    2026-12-22 on the owner's phone (Pixel 9 Pro, WebView 159): captions failed on a video that
+    has them, Gemini watched 20 min of video (130k tokens, 39 s); the emulator, also on WebView
+    159, got them. Cause not known yet.
+  - Videos Gemini watches are sampled at most `MAX_VIDEO_FRAMES` (300) frames (`videoMetadata.fps`,
+    asked again without if refused): a 25.6-min video took 71k tokens and 6.1 s.
+  - Temporary (owner asked to remove it once the caption problem is settled): Settings →
+    Diagnostics → "Allow inspection over USB" (`usbInspection`, off, not in backups) calls
+    `WebView.setWebContentsDebuggingEnabled`, so the phone's pages can be inspected over adb/CDP.
   - Answers' times are linked wherever they are ("(0:04, 1:43)", "at 2:43", not only
     "(2:43-5:31)"); indented bullets keep their level and headings show bold.
   - Keys made in Google AI Studio since 28 May 2026 are "auth keys" starting with `AQ.`, not

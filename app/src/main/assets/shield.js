@@ -704,12 +704,24 @@
     // Captions YouTube's player read (json3, marked wireMagic "pb3"), for the app's Ask
     // (fetchTranscript): the newest one and when it came.
     var lastCaptions = null;
+    var captionsCaught = 0;
     function noteCaptions(obj) {
-        if (obj && Array.isArray(obj.events)) lastCaptions = { at: Date.now(), obj: obj };
+        if (obj && Array.isArray(obj.events)) {
+            lastCaptions = { at: Date.now(), obj: obj };
+            captionsCaught++;
+        }
     }
     // The player's caption address is also read back from the resource timings (fallback): keep
-    // more of them than the default 250 on a long-running page.
-    try { if (performance.setResourceTimingBufferSize) performance.setResourceTimingBufferSize(1500); } catch (e) {}
+    // more of them than the default 250 on a long-running page, and once they are full, start
+    // again (a full list records nothing new, the caption request included).
+    var timingsCleared = 0;
+    try {
+        if (performance.setResourceTimingBufferSize) performance.setResourceTimingBufferSize(1500);
+        performance.addEventListener('resourcetimingbufferfull', function () {
+            timingsCleared++;
+            try { performance.clearResourceTimings(); } catch (e) {}
+        });
+    } catch (e) {}
 
     (function installJsonHooks() {
         var nativeParse = JSON.parse;
@@ -3044,11 +3056,15 @@
         return lines;
     }
     function fetchTranscript(id) {
-        function done(lang, lines) {
+        var began = Date.now();
+        // How it went, in words for the app's log and Settings → Diagnostics (no caption text).
+        function done(lang, lines, how) {
             var d = details && details.videoId === id ? details : null;
             var out = JSON.stringify({
                 videoId: id, lang: lang || '', lines: lines || [],
-                title: d ? d.title : '', channel: d ? d.author : '', description: d ? d.description : ''
+                title: d ? d.title : '', channel: d ? d.author : '', description: d ? d.description : '',
+                lengthSeconds: d ? d.lengthSeconds || 0 : 0,
+                how: (how || '') + ', ' + ((Date.now() - began) / 1000).toFixed(1) + ' s'
             });
             if (lines && lines.length) transcriptCache[id] = out;
             report('onAskTranscript', out);
@@ -3057,22 +3073,42 @@
         if (transcriptCache[id]) { report('onAskTranscript', transcriptCache[id]); return; }
         var p = hookedPlayer || findPlayer();
         var resp = null;
+        var from = 'player';
         try { resp = p && typeof p.getPlayerResponse === 'function' ? p.getPlayerResponse() : null; } catch (e) {}
         if (!resp || !resp.videoDetails || resp.videoDetails.videoId !== id) {
+            var other = resp && resp.videoDetails ? resp.videoDetails.videoId : '';
             var initial = window.ytInitialPlayerResponse;
             resp = initial && initial.videoDetails && initial.videoDetails.videoId === id ? initial : null;
+            from = resp ? 'first page' : (other ? 'none (player holds ' + other + ')' : 'none');
         }
         var list = resp && resp.captions && resp.captions.playerCaptionsTracklistRenderer;
         var tracks = list && list.captionTracks || [];
-        if (!tracks.length || !p || typeof p.setOption !== 'function') { done('', []); return; }
+        if (!p || typeof p.setOption !== 'function') { done('', [], 'no player'); return; }
+        if (!tracks.length) { done('', [], 'no caption list (video data from ' + from + ')'); return; }
         var track = pickCaptionTrack(tracks);
         var lang = track.languageCode || '';
         var started = Date.now();
+        var caughtBefore = captionsCaught;
+        var trackInfo = 'track ' + lang + (track.kind === 'asr' ? ' (automatic)' : '') + ' of ' + tracks.length;
+        // Caption requests the page recorded (any video, and this one), for the reason line.
+        function seen() {
+            var all = 0, mine = 0, withToken = 0;
+            var entries = performance.getEntriesByType ? performance.getEntriesByType('resource') : [];
+            entries.forEach(function (e) {
+                if (e.name.indexOf('timedtext') < 0) return;
+                all++;
+                if (e.name.indexOf('v=' + id) >= 0) { mine++; if (e.name.indexOf('pot=') >= 0) withToken++; }
+            });
+            return 'caption requests seen: ' + mine + ' for this video (' + withToken + ' with token), ' + all +
+                ' in all; ' + entries.length + ' requests recorded' + (timingsCleared ? ', list restarted ' + timingsCleared + 'x' : '') +
+                '; captions caught ' + (captionsCaught - caughtBefore);
+        }
         var known = timedtextAddress(id, lang);
         var before = null;
         var hide = null;
         if (!known) {
             try { before = p.getOption('captions', 'track'); } catch (e) {}
+            trackInfo += before && before.languageCode ? ', captions were on (' + before.languageCode + ')' : '';
             hide = document.createElement('style');
             hide.textContent = '.caption-window,.ytp-caption-window-container,.captions-text,.ytp-caption-segment{visibility:hidden!important}';
             (document.head || document.documentElement).appendChild(hide);
@@ -3089,17 +3125,20 @@
                 var style = hide;
                 setTimeout(function () { style.remove(); }, 400);
             }
-            if (caught && captionLines(caught).length) { done(lang, captionLines(caught)); return; }
-            if (!address) { done(lang, []); return; }
+            if (caught && captionLines(caught).length) { done(lang, captionLines(caught), 'caught from the player, ' + trackInfo); return; }
+            if (!address) { done(lang, [], 'no caption request within 8 s, ' + trackInfo + '; ' + seen()); return; }
             var url = new URL(address, location.href);
             url.searchParams.set('fmt', 'json3');
+            var status = 0;
             fetch(url.toString(), { credentials: 'include' })
-                .then(function (r) { return r.text(); })
+                .then(function (r) { status = r.status; return r.text(); })
                 .then(function (t) {
                     var obj = null;
                     try { obj = JSON.parse(t); } catch (e) {}
-                    done(lang, captionLines(obj));
-                }, function () { done(lang, []); });
+                    var lines = captionLines(obj);
+                    done(lang, lines, (lines.length ? 'fetched' : 'fetched but empty') + ' (HTTP ' + status + ', ' + t.length +
+                        ' bytes' + (known ? ', address known before' : '') + '), ' + trackInfo + (lines.length ? '' : '; ' + seen()));
+                }, function (e) { done(lang, [], 'fetch failed (' + (e && e.name || 'error') + '), ' + trackInfo); });
         })();
     }
 

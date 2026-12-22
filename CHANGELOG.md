@@ -18,6 +18,9 @@ keeps its application id `com.aistudio.streamshield.vytkzp`):
   update; it notices which ones are often busy or use many more tokens and moves them down.
   When Google says a model is too busy, which happens often on the free tier, the app quietly
   asks the next one; answers no longer stop mid-sentence, and times in them can always be tapped.
+  Videos without captions are answered faster (Gemini looks at fewer frames of long videos).
+  Settings → Diagnostics shows how the last answers went, and has a temporary "Allow inspection
+  over USB" switch for finding a problem on a phone.
 - **Songs switch without reloading YouTube Music.** A song tapped while YouTube Music is open now
   opens inside it, as its own links do, instead of reloading the whole site: it plays after about
   1.2 s instead of 2.3 s on Wi-Fi, with fewer steps to fail on a weak connection. A song that

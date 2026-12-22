@@ -258,6 +258,14 @@ class MainActivity : ComponentActivity() {
             val preferences by viewModel.preferences.collectAsStateWithLifecycle()
             val darkTheme = isAppInDarkTheme(preferences.themeMode)
 
+            // Diagnostics (temporary): a USB-connected computer may inspect the YouTube pages while
+            // the user allows it; debug and -PwebviewDebug builds always allow it.
+            LaunchedEffect(preferences.usbInspection) {
+                android.webkit.WebView.setWebContentsDebuggingEnabled(
+                    BuildConfig.DEBUG || BuildConfig.WEBVIEW_DEBUG || preferences.usbInspection
+                )
+            }
+
             // YouTube's pages take light or dark from YouTube's own cookie when they load.
             LaunchedEffect(darkTheme) {
                 if (YouTubePageTheme.apply(darkTheme)) {
@@ -1227,6 +1235,7 @@ fun StreamShieldApp(
                 val autoplayDiagnostics by viewModel.autoplayDiagnostics.collectAsStateWithLifecycle()
                 val upNextStats by viewModel.upNextStats.collectAsStateWithLifecycle()
                 val fallbackDiagnostics by viewModel.fallbackDiagnostics.collectAsStateWithLifecycle()
+                val askTrace by viewModel.askTrace.collectAsStateWithLifecycle()
                 val geminiHasKey by viewModel.geminiHasKey.collectAsStateWithLifecycle()
                 val geminiKeyStatus by viewModel.geminiKeyStatus.collectAsStateWithLifecycle()
                 val hiddenChannels by viewModel.hiddenChannelCount.collectAsStateWithLifecycle()
@@ -1255,6 +1264,8 @@ fun StreamShieldApp(
                     onResetCounts = viewModel::resetBlockCounts,
                     onToggleAutoplay = viewModel::toggleAutoplay,
                     onToggleShowStartTime = viewModel::toggleShowStartTime,
+                    askTrace = askTrace,
+                    onToggleUsbInspection = viewModel::toggleUsbInspection,
                     geminiHasKey = geminiHasKey,
                     geminiKeyStatus = geminiKeyStatus,
                     onToggleAsk = viewModel::toggleAsk,

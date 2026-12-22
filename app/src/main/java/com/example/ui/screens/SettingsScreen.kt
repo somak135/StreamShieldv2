@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -102,6 +103,9 @@ fun SettingsScreen(
     onResetCounts: () -> Unit,
     onToggleAutoplay: (Boolean) -> Unit,
     onToggleShowStartTime: (Boolean) -> Unit,
+    /** Diagnostics: the last Ask answers' timings; USB inspection (temporary). */
+    askTrace: List<String> = emptyList(),
+    onToggleUsbInspection: (Boolean) -> Unit = {},
     onSetSmartSize: (Int) -> Unit,
     onRefreshSmart: () -> Unit,
     onResetDownloadQuality: (Boolean) -> Unit,
@@ -193,7 +197,10 @@ fun SettingsScreen(
                         fallback = fallbackDiagnostics,
                         recentBlocked = recentBlocked,
                         showStartTime = preferences.showStartTime,
-                        onToggleShowStartTime = onToggleShowStartTime
+                        onToggleShowStartTime = onToggleShowStartTime,
+                        askTrace = askTrace,
+                        usbInspection = preferences.usbInspection,
+                        onToggleUsbInspection = onToggleUsbInspection
                     )
                 }
 
@@ -596,7 +603,10 @@ private fun DiagnosticsCard(
     fallback: FallbackDiagnostics,
     recentBlocked: List<String>,
     showStartTime: Boolean,
-    onToggleShowStartTime: (Boolean) -> Unit
+    onToggleShowStartTime: (Boolean) -> Unit,
+    askTrace: List<String>,
+    usbInspection: Boolean,
+    onToggleUsbInspection: (Boolean) -> Unit
 ) {
     SettingsSectionCard(title = "Diagnostics") {
         SettingToggleRow(
@@ -606,6 +616,15 @@ private fun DiagnosticsCard(
             checked = showStartTime,
             onCheckedChange = onToggleShowStartTime,
             testTag = "setting_show_start_time_switch"
+        )
+        HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+        SettingToggleRow(
+            icon = Icons.Default.BugReport,
+            title = "Allow inspection over USB",
+            subtitle = "While on, a computer you have allowed USB debugging can look inside the app's YouTube pages to find problems. Turn it off when done.",
+            checked = usbInspection,
+            onCheckedChange = onToggleUsbInspection,
+            testTag = "setting_usb_inspection_switch"
         )
         HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
         if (lastStart == null) {
@@ -697,6 +716,21 @@ private fun DiagnosticsCard(
             )
             if (fallback.stopped.isNotBlank()) DiagnosticLine("Downloaded songs stopped", fallback.stopped)
             if (fallback.back.isNotBlank()) DiagnosticLine("Back to YouTube Music", fallback.back)
+        }
+        if (askTrace.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "Ask: last answers",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            askTrace.forEach { entry ->
+                Text(
+                    text = entry,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(vertical = 3.dp)
+                )
+            }
         }
         if (recentBlocked.isNotEmpty()) {
             Spacer(modifier = Modifier.height(10.dp))

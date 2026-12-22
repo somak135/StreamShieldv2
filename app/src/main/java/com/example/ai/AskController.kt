@@ -76,6 +76,12 @@ class AskController(
         var suggestionsTried = false
         var messages: List<AskMessage> = emptyList()
         var job: Job? = null
+        /** When the ✦ was first tapped, and how long after it the page reported (0: not yet). */
+        var openedAt = 0L
+        var reportedAfter = 0L
+        /** How getting the captions went, in the page's words; the video's length. */
+        var captionNote = ""
+        var lengthSeconds = 0
     }
 
     private val sessions = LinkedHashMap<String, Session>()
@@ -84,6 +90,7 @@ class AskController(
     /** The ✦ button was tapped on [videoId] ([title] and [channel] as the app knows them). */
     fun open(videoId: String, title: String, channel: String) {
         val session = session(videoId)
+        if (session.openedAt == 0L) session.openedAt = System.currentTimeMillis()
         if (session.title.isBlank()) session.title = title
         if (session.channel.isBlank()) session.channel = channel
         if (!session.transcriptAsked) {
@@ -125,7 +132,10 @@ class AskController(
             if (page.channel.isNotBlank()) session.channel = page.channel
             if (page.description.isNotBlank()) session.description = page.description
             if (page.transcript != null) session.transcript = page.transcript
-            android.util.Log.i("StreamShield", "Ask ${page.videoId}: page reported " + (page.transcript?.let { "captions, ${it.lines.size} lines" } ?: "no captions"))
+            if (page.captionNote.isNotBlank()) session.captionNote = page.captionNote
+            if (page.lengthSeconds > 0) session.lengthSeconds = page.lengthSeconds
+            if (session.reportedAfter == 0L && session.openedAt > 0) session.reportedAfter = (System.currentTimeMillis() - session.openedAt).coerceAtLeast(1)
+            android.util.Log.i("StreamShield", "Ask ${page.videoId}: page reported " + (page.transcript?.let { "captions, ${it.lines.size} lines" } ?: "no captions") + " (${page.captionNote})")
             session.transcriptReady.complete(Unit)
             loadSuggestions(session)
         }
@@ -160,10 +170,12 @@ class AskController(
                 "Ask ${session.videoId}: " + (session.transcript?.let { "captions (${it.language}, ${it.lines.size} lines)" } ?: "no captions, Gemini watches the video") +
                     ", waited ${System.currentTimeMillis() - waitStarted} ms"
             )
+            val waited = System.currentTimeMillis() - waitStarted
+            val steps = java.util.Collections.synchronizedList(ArrayList<String>())
             var lastShown = 0L
             val result = runCatching {
                 withContext(Dispatchers.IO) {
-                    answerWithFallbacks(system, turns, videoUrl) { soFar ->
+                    answerWithFallbacks(system, turns, videoUrl, GeminiClient.videoFps(session.lengthSeconds), steps) { soFar ->
                         val now = System.currentTimeMillis()
                         if (now - lastShown >= STREAM_UI_MS) {
                             lastShown = now
@@ -185,7 +197,32 @@ class AskController(
                 val message = (e as? GeminiClient.GeminiException)?.message ?: GeminiClient.OTHER_TEXT
                 updateAnswer(session, answer.id) { it.copy(streaming = false, error = message) }
             }
+            // For Settings → Diagnostics: what was asked (the kind, not the words), whether the
+            // captions were there, and each model tried with its time.
+            val what = fixed?.label ?: if (fromSuggestion) "Suggested question" else "Typed question"
+            val captions = session.transcript?.let { "captions (${it.lines.size} lines" + captionsReady(session) + ")" }
+                ?: ((if (session.reportedAfter > 0) "no captions (${session.captionNote.ifBlank { "the page found none" }})" else "captions not ready in time") +
+                    ": Gemini watched the video" + (if (session.lengthSeconds > 0) " (${AskPrompts.clock(session.lengthSeconds * 1000L)})" else ""))
+            addTrace(
+                "$what · $captions" + (if (waited >= 500) ", waited ${seconds(waited)} for them" else "") +
+                    " · ${seconds(System.currentTimeMillis() - waitStarted)} in all: " + steps.joinToString("; ") +
+                    (if (result.isFailure) " → not answered" else "")
+            )
         }
+    }
+
+    private fun captionsReady(session: Session): String =
+        if (session.reportedAfter > 0) ", ready ${seconds(session.reportedAfter)} after ✦" else ""
+
+    /** The last answers' timings, newest first (Settings → Diagnostics). */
+    private val _trace = MutableStateFlow(keys.trace)
+    val trace: StateFlow<List<String>> = _trace.asStateFlow()
+
+    private fun addTrace(line: String) {
+        val stamp = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+        val lines = (listOf("$stamp $line") + _trace.value).take(TRACE_SIZE)
+        _trace.value = lines
+        keys.saveTrace(lines)
     }
 
     /** Saves the user's key and checks it (Settings). */
@@ -243,18 +280,48 @@ class AskController(
         system: String,
         turns: List<GeminiClient.Turn>,
         videoUrl: String?,
+        videoFps: Double?,
+        steps: MutableList<String>,
         onText: (String) -> Unit
     ): String {
         val key = keys.key
+        val pickStarted = System.currentTimeMillis()
         refreshModelsIfOld(key)
+        (System.currentTimeMillis() - pickStarted).let { if (it >= 500) steps += "models picked again ${seconds(it)}" }
         val models = modelOrder()
         var refusal: GeminiClient.GeminiException? = null
         var anyBusy = false
+        // One model asked; its result noted in [steps] (and the model's stats by the caller).
+        fun attempt(model: String): String {
+            val started = System.currentTimeMillis()
+            var usage: GeminiClient.Usage? = null
+            try {
+                val text = gemini.stream(key, model, system, turns, videoUrl, videoFps, onUsage = { u ->
+                    usage = u
+                    keys.recordStats(model) { it.answered(u.thoughts + u.answer, u.ms, System.currentTimeMillis()) }
+                }, onText = onText)
+                steps += "$model answered in ${seconds(System.currentTimeMillis() - started)}" +
+                    (usage?.let { " (first words ${seconds(it.firstMs)}, thinking ${it.thoughts} tokens)" } ?: "")
+                return text
+            } catch (e: GeminiClient.GeminiException) {
+                val took = System.currentTimeMillis() - started
+                steps += "$model " + when (e.kind) {
+                    GeminiClient.Kind.BUSY -> when {
+                        took >= 10_000 -> "no answer in ${seconds(took)}"
+                        took >= 1_000 -> "busy (${seconds(took)})"
+                        else -> "busy"
+                    }
+                    GeminiClient.Kind.LIMIT -> "free limit reached"
+                    GeminiClient.Kind.MODEL_GONE -> "gone"
+                    GeminiClient.Kind.OFFLINE -> "connection failed after ${seconds(took)}"
+                    else -> "refused (${e.detail.take(60).ifBlank { e.kind.name.lowercase() }})"
+                }
+                throw e
+            }
+        }
         for (model in models) {
             try {
-                return gemini.stream(key, model, system, turns, videoUrl, onUsage = { usage ->
-                    keys.recordStats(model) { it.answered(usage.thoughts + usage.answer, usage.ms, System.currentTimeMillis()) }
-                }, onText = onText)
+                return attempt(model)
             } catch (e: GeminiClient.GeminiException) {
                 val now = System.currentTimeMillis()
                 when (e.kind) {
@@ -278,7 +345,8 @@ class AskController(
         }
         if (!anyBusy) throw refusal ?: GeminiClient.GeminiException(GeminiClient.Kind.OTHER, GeminiClient.OTHER_TEXT)
         Thread.sleep(BUSY_RETRY_MS)
-        return gemini.stream(key, keys.liteModel, system, turns, videoUrl, onText = onText)
+        steps += "all busy, waited ${seconds(BUSY_RETRY_MS)}"
+        return attempt(keys.liteModel)
     }
 
     // The models in the order they are asked: ranked again before each answer from Google's prices
@@ -420,6 +488,11 @@ class AskController(
         /** A model that answered "no longer available" is left out this long. */
         const val GONE_MEMORY_MS = 30L * 24 * 60 * 60 * 1000
         const val SUGGEST_TRIES = 4
+        /** Answers kept in Settings → Diagnostics. */
+        const val TRACE_SIZE = 6
+
+        /** "3.4 s" (Diagnostics). */
+        fun seconds(ms: Long): String = String.format(java.util.Locale.US, "%.1f s", ms / 1000.0)
         /** How long an answer waits for the page's captions before Gemini watches the video. */
         const val TRANSCRIPT_WAIT_MS = 12_000L
         /** The sheet is updated at most this often while an answer streams in. */
