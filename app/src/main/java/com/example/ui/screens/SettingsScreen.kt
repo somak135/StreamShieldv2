@@ -901,8 +901,7 @@ private fun DiagnosticLine(label: String, value: String) {
 }
 
 /** The short line about what Ask sends; the rest is behind "Learn more" ([ASK_INFO_TEXT]). */
-internal const val ASK_DATA_NOTE = "Your questions and the video's title, channel, description and captions go to " +
-    "Google, which may use them to improve its products"
+internal const val ASK_DATA_NOTE = "Your questions and the video's details go to Google"
 
 /** "Learn more" under the Ask card's note: cost, what is sent, its use, limits, where the key is. */
 internal const val ASK_INFO_TEXT =

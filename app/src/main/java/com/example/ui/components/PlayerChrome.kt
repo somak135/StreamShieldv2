@@ -262,10 +262,10 @@ fun StillWatchingSheet(minutes: Int, onSelect: (minutes: Int) -> Unit, onDismiss
                 modifier = Modifier.padding(horizontal = 20.dp)
             )
             Text(
-                "Asks after this long without a touch while something plays (notification and " +
-                    "headset buttons count), and pauses if nobody answers within a minute. With the " +
-                    "screen off, in another app or in picture-in-picture it can't ask, so playback " +
-                    "pauses a minute later.",
+                // Short, as Settings is: the details (headset buttons count; with the screen off it
+                // can't ask, so it just pauses) are in SleepRule's KDoc.
+                "Asks after this long without a touch. With no answer in a minute, playback pauses " +
+                    "(also with the screen off).",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)

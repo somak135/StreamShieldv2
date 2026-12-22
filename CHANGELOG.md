@@ -7,10 +7,26 @@ Releases are published from version tags: <https://github.com/streamshield-app/S
 In [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) after `c6f91f2` (the fork
 keeps its application id `com.aistudio.streamshield.vytkzp`):
 
+- **The Library tab is now "You"**, as in the YouTube app, with a person-in-a-circle icon;
+  Settings is the gear at its top right. The Settings button under videos is gone (the bar keeps
+  Minimize, Save, Download and the speed).
+- **Settings, tidied.** Every option lines up on one text column with YouTube-sized text, the
+  descriptions are short (longer explanations behind "Learn more"), switches turn from anywhere
+  on their row, Theme has its own icon, and the technical Diagnostics are folded at the bottom
+  (with the recommendation numbers and a Copy button). The "Started in…" note under videos is
+  now off unless you turn it on.
+- **Choose when "Still watching?" asks**: Off, 30 min, 45 min, 1 hr, 1 hr 30 min or 2 hr (it was
+  on/off at 45 min, which stays the starting choice).
+- **A catchier Ask button**: the ✦ under videos is in the logo's colours on a soft circle, with a
+  short twinkle once per video (none when Android's animations are off) and press feedback. The
+  Ask panel and Settings use the same ✦.
+- **Softer dislikes.** A thumbs-down or "Not interested" now lowers that channel a little (fading
+  over about 3 months) instead of burying it; a channel or artist stops being suggested only
+  after two dislikes.
 - **Ask about this video (optional).** As YouTube's Premium "Ask": a ✦ button under videos opens
   a panel that summarizes the video, quizzes you, makes flashcards or answers anything you ask,
   with times you can tap to jump there and follow-up questions. It uses Google's Gemini with your
-  own free key (Settings → Ask (AI), off by default; the button is not there while it is off).
+  own free key (Settings → Ask, off by default; the button is not there while it is off).
   The key stays on the phone and out of backups. Google's keys now start with "AQ." (not "AIza");
   one made a moment ago is given up to a minute to start working before the app calls it wrong.
   The model is chosen automatically: once a week the app reads Google's public price list and

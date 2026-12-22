@@ -10,7 +10,8 @@ first for the component map; this file covers commands, conventions and pitfalls
   page (`browser/BrowsePageController.kt`). Ad blocking, player control, page routing, pull-down
   gestures and Subscribe buttons are done by `app/src/main/assets/shield.js`, injected at document
   start into both.
-- Native screens (Home, Music, Subscriptions, Library, Downloads, Settings) are Compose; state lives
+- Native screens (Home, Music, Subscriptions, You (internally the library: `AppTab.LIBRARY`,
+  `LibraryScreen`), Downloads, Settings) are Compose; state lives
   in `ui/StreamShieldViewModel.kt` (StateFlows). Preferences are in DataStore; the library,
   downloads and listening log in Room.
 - Downloads, smart downloads and "For you" use NewPipe Extractor (JitPack, pinned commit) and
@@ -78,6 +79,14 @@ installs on a phone over USB.
   tests.
 - **Batching.** Counters and other high-frequency events are batched in memory; do not write
   DataStore or Room per event. Progress is written at most every 15 s.
+- **Settings rows** use the composables in `ui/components/SettingRows.kt` (December 2026, the
+  owner found Settings misaligned and wordy): icon 16 dp from the card edge in a 24 dp slot, all
+  row text on the 56 dp keyline, trailing items ending 16 dp before the edge, titles 16 sp and
+  descriptions 14 sp in at most two short lines, dividers starting under the text, switch rows
+  toggling from the whole row (test tag on the row). Longer explanations go behind "Learn more".
+  Diagnostics is the last row and opens in place; it has a Copy button for sharing numbers.
+  Settings is reached from the gear at the top right of the You tab (as in YouTube), the Downloads
+  gear and the Ask sheet's key link; the bar under videos has no Settings button.
 - **Preferences.** New preferences go in `ShieldPreferencesState` + `UserPreferencesRepository`
   (and `toBackupJson` / `restoreFromBackup` if they belong in backups). Toggles are exposed as
   `toggleX(enabled)` on the ViewModel.
@@ -412,22 +421,36 @@ installs on a phone over USB.
   settled 10 min) are left out and lower the channel. Home and Quick picks are rebuilt when shown
   if older than 45 min and something was watched halfway since. Each refresh logs a one-line
   summary (`For you: ...`, `Quick picks: ...`) to logcat.
-- **Learned ranking** (`RecRanker`, `RecLearner`; Home rule version 5, music version 4). A Bayesian
+- **Softer dislikes** (`ForYouRule` version 6, `MusicForYouRule` version 5, agreed December 2026):
+  each dislike or "Not interested" takes 0.25 x 0.5^(days since / 90) off its channel or artist,
+  all of them together at most 0.5 (quick exits are separate); a channel with 2 or more disliked
+  videos (an artist with 2 or more disliked songs) is no longer followed or suggested as a
+  neighbour / similar artist, one dislike only lowers it; the disliked video itself never shows
+  again. Diagnostics shows "Dislikes at the last update: N lowered, M left out" per list
+  (`DislikeCounts`, saved with the lists).
+- **Learned ranking** (`RecRanker`, `RecLearner`; Home rule version 6, music version 5). A Bayesian
   logistic regression per list on the logged score parts, prior = the rule (each part's weight
   centred on 1, impressions on -0.5, sd 0.5), fitted by Newton's method every 6 h at a refresh
   (`rec_model_home.json` / `rec_model_music.json`), used once 30 picks can be judged; each new
   list ranks with weights drawn from the posterior (Thompson sampling). The place in the list is
   learned as a nuisance and left out when ranking. Labels: good = opened from the list within a
   day and played at least half (or 10 minutes), or liked; an opened pick is judged 10 minutes
-  after opening, one never opened after 6 hours; "Not interested" / dislike weigh 3, an opening
+  after opening, one never opened after 6 hours; "Not interested" / dislike weigh 2 (3 let one
+  rejection outweigh too much), an opening
   left at once 1.5. Feature names in `RecRanker.home()/music()` must match the keys the rules
   put in `features`; a saved model with other names is ignored and fitted again. Settings →
-  Recommendations shows each list's last 7 days and what was learned (`RecLearner.stats`).
+  Diagnostics shows each list's last 7 days and what was learned (`RecLearner.stats`).
 - **What lists showed is logged** (`recommend/RecLog.kt`, `rec_home.jsonl` / `rec_music.jsonl`):
   each video or song the first time it is on screen in a list, with its place and score parts,
   and each one opened from the list. Batched in memory, appended on save, cleared with the
   watch history. "Watched" for recommendations is the time actually played (play log,
-  `listenedTotals`), not the furthest point reached.
+  `listenedTotals`), not the furthest point reached. Each shown pick's title and channel/artist
+  also go to `RecTitleLog` (`rec_home_titles.jsonl` / `rec_music_titles.jsonl`) in
+  `noBackupFilesDir` (filesDir is uploaded by Android Auto Backup): newest line per video, 90
+  days, at most 20,000 videos, cleared with the watch history, never in logcat. Nothing reads it
+  yet: it is step 0 of the agreed AI plan (a word-match signal, then an on-phone embedding model,
+  each tested in shadow on these past outcomes before it may change the order; nothing from the
+  viewing goes to Gemini).
 - **YouTube's topic pages** (`recommend/YouTubeDestinations.kt`, Home's Music, Gaming, Live, ...
   chips) are InnerTube WEB browse responses read by hand, signed out and without cookies. Each
   page uses other renderers (`videoRenderer`, `gridVideoRenderer`, `videoCardRenderer`,
@@ -537,6 +560,15 @@ installs on a phone over USB.
     `AIza`: never check the prefix. Google refuses a wrong `AQ.` key with 401 UNAUTHENTICATED
     (an `AIza` one with 400 `API_KEY_INVALID`), and a just-made key gets the same 401 for up to
     a minute, so "Check key" tries a 401 again 3 times, 20 s apart, before calling it wrong.
+  - The ✦'s look (December 2026, owner's choice): the star in the logo gradient (`#ss-ask-flare`,
+    createElementNS, falling back to currentColor) on a `::before` disc of the same colours (20%
+    on the cream, 30% on black, like YouTube's AI buttons), keeping the Share button's exact box
+    so compactify sees no change; `:active` doubles the wash (the clone has none of YouTube's
+    tap feedback). Entrance once per video (rotate -90° and scale 0.5 → 1.12 → 1, 640 ms) only
+    once the row is visible and the first frame was reported 650 ms ago (the placeholder is gone);
+    none under prefers-reduced-motion; `window.__streamShield.internals.askIntro()` reports it.
+    The same star is `ASK_SPARKLE_PATH` / `FlareSparkle` (ui/components/Sparkle.kt) in the Ask
+    sheet title and the Settings row; AskTest keeps the two paths equal.
   - The sheet lies over the page below the 16:9 video and takes every touch; Back closes it
     first (the video page's predictive Back is off while it shows).
 - **A page load that fails on the network is tried again** (`browser/PageLoadRetry.kt`,
