@@ -23,6 +23,9 @@ keeps its application id `com.aistudio.streamshield.vytkzp`):
   still hands back to YouTube Music). The note says "YouTube Music stopped loading" rather than
   "No connection" when the phone is online, and Settings → Diagnostics shows if downloaded songs
   were stopped by another player.
+- **Settings in the logo's gradient.** Headings, counters, icons, switches, buttons and the
+  selected options run from the logo's gold to its orchid, as the logo does (the switches
+  elsewhere too).
 - **Colours from the new logo.** Settings and the app's accents (switches, headings, links,
   progress) use the logo's coral, with its orchid, gold, peach and pink for the counters and
   icons, instead of the first logo's orange-red, cyan and green; deeper shades of the same

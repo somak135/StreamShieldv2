@@ -35,7 +35,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -69,8 +68,9 @@ import com.example.ui.StartDiagnostics
 import com.example.download.SmartDownloads
 import androidx.compose.material.icons.filled.AutoAwesome
 import java.util.Locale
-import com.example.ui.theme.Flare
-import com.example.ui.theme.BrandAccent
+import com.example.ui.components.FlareSwitch
+import com.example.ui.components.flareBackground
+import com.example.ui.components.flareTint
 
 @Composable
 fun SettingsScreen(
@@ -143,17 +143,16 @@ fun SettingsScreen(
                 item {
                     SettingsSectionCard(title = "Ad shield") {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                            StatBlock(value = formatCount(blockCounts.ads), label = "ads blocked", color = BrandAccent)
-                            StatBlock(value = formatCount(blockCounts.requests), label = "ad & tracker requests", color = Flare.orchid)
+                            StatBlock(value = formatCount(blockCounts.ads), label = "ads blocked")
+                            StatBlock(value = formatCount(blockCounts.requests), label = "ad & tracker requests")
                         }
                         TextButton(
                             onClick = onResetCounts,
                             modifier = Modifier.align(Alignment.End).testTag("reset_counts_button")
-                        ) { Text("Reset counters") }
+                        ) { Text("Reset counters", modifier = Modifier.flareTint()) }
                         HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                         SettingToggleRow(
                             icon = Icons.Default.Shield,
-                            iconTint = BrandAccent,
                             title = "Block ads & trackers",
                             subtitle = "Removes video ads before they load, hides ad slots and blocks tracking requests",
                             checked = preferences.adBlockEnabled,
@@ -163,7 +162,6 @@ fun SettingsScreen(
                         HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                         SettingToggleRow(
                             icon = Icons.Default.FastForward,
-                            iconTint = Flare.pink,
                             title = "Skip sponsor segments",
                             subtitle = "Skips sponsor reads, self-promotion and subscribe reminders (SponsorBlock)",
                             checked = preferences.sponsorSkipEnabled,
@@ -191,7 +189,6 @@ fun SettingsScreen(
                     SettingsSectionCard(title = "Playback") {
                         SettingToggleRow(
                             icon = Icons.Default.Headphones,
-                            iconTint = Flare.gold,
                             title = "Background play",
                             subtitle = "Keep playing with the screen off or in another app, with lock-screen controls",
                             checked = preferences.backgroundPlayEnabled,
@@ -201,7 +198,6 @@ fun SettingsScreen(
                         HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                         SettingToggleRow(
                             icon = Icons.Default.PictureInPictureAlt,
-                            iconTint = Flare.orchid,
                             title = "Picture-in-picture on Home",
                             subtitle = "Pop the playing video into a floating window when you leave the app",
                             checked = preferences.autoPipOnLeave,
@@ -211,7 +207,6 @@ fun SettingsScreen(
                         HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                         SettingToggleRow(
                             icon = Icons.Default.SkipNext,
-                            iconTint = Flare.peach,
                             title = "Autoplay",
                             subtitle = "Play the next video or song when one ends, also with the screen off and in picture-in-picture. When off, only playlists, mixes and YouTube Music's queue continue in the background",
                             checked = preferences.autoplayEnabled,
@@ -221,7 +216,6 @@ fun SettingsScreen(
                         HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                         SettingToggleRow(
                             icon = Icons.Default.Timer,
-                            iconTint = Flare.pink,
                             title = "Ask if I'm still watching",
                             subtitle = "After ${if (preferences.stillWatchingMinutes > 0) preferences.stillWatchingMinutes else 45} min of playback without touching the app, " +
                                 "asks; pauses if nobody answers within a minute (screen off: pauses then)",
@@ -238,7 +232,7 @@ fun SettingsScreen(
                                 .testTag("setting_sleep_timer_row"),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Bedtime, contentDescription = null, tint = BrandAccent, modifier = Modifier.size(24.dp))
+                            Icon(Icons.Default.Bedtime, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(24.dp).flareTint())
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Sleep timer", style = MaterialTheme.typography.titleSmall)
@@ -255,8 +249,9 @@ fun SettingsScreen(
                                     else -> sleepLabel
                                 },
                                 style = MaterialTheme.typography.titleMedium,
-                                color = if (sleepLabel.isNotBlank()) BrandAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontWeight = FontWeight.Bold
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.Bold,
+                                modifier = if (sleepLabel.isNotBlank()) Modifier.flareTint() else Modifier
                             )
                         }
                         HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
@@ -268,7 +263,7 @@ fun SettingsScreen(
                                 .testTag("setting_open_speed_row"),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Speed, contentDescription = null, tint = BrandAccent, modifier = Modifier.size(24.dp))
+                            Icon(Icons.Default.Speed, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(24.dp).flareTint())
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Playback speed", style = MaterialTheme.typography.titleSmall)
@@ -281,8 +276,8 @@ fun SettingsScreen(
                             Text(
                                 text = formatSpeedBadge(preferences.playbackSpeed),
                                 style = MaterialTheme.typography.titleMedium,
-                                color = BrandAccent,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.flareTint()
                             )
                         }
                     }
@@ -291,7 +286,7 @@ fun SettingsScreen(
                 item {
                     SettingsSectionCard(title = "Appearance") {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.DarkMode, contentDescription = null, tint = BrandAccent, modifier = Modifier.size(24.dp))
+                            Icon(Icons.Default.DarkMode, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(24.dp).flareTint())
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
                                 Text("Theme", style = MaterialTheme.typography.titleSmall)
@@ -312,10 +307,11 @@ fun SettingsScreen(
                                 val selected = preferences.themeMode == mode
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
-                                    color = if (selected) BrandAccent.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant,
-                                    contentColor = if (selected) BrandAccent else MaterialTheme.colorScheme.onSurface,
+                                    color = if (selected) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier
                                         .weight(1f)
+                                        .then(if (selected) Modifier.flareBackground(RoundedCornerShape(12.dp)) else Modifier)
                                         .selectable(selected = selected, role = Role.RadioButton) { onSetThemeMode(mode) }
                                         .testTag("setting_theme_$mode")
                                 ) {
@@ -323,7 +319,7 @@ fun SettingsScreen(
                                         label,
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp).then(if (selected) Modifier.flareTint() else Modifier),
                                         textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                     )
                                 }
@@ -364,7 +360,7 @@ fun SettingsScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                                 TextButton(onClick = onShowHiddenChannels, modifier = Modifier.testTag("show_hidden_channels")) {
-                                    Text("Show again")
+                                    Text("Show again", modifier = Modifier.flareTint())
                                 }
                             }
                         }
@@ -382,16 +378,15 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             OutlinedButton(onClick = onExportBackup, modifier = Modifier.weight(1f).testTag("backup_export")) {
-                                Text("Export")
+                                Text("Export", modifier = Modifier.flareTint())
                             }
                             OutlinedButton(onClick = onImportBackup, modifier = Modifier.weight(1f).testTag("backup_import")) {
-                                Text("Import")
+                                Text("Import", modifier = Modifier.flareTint())
                             }
                         }
                         HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                         SettingToggleRow(
                             icon = Icons.Default.Backup,
-                            iconTint = Flare.orchid,
                             title = "Automatic daily backup",
                             subtitle = if (preferences.autoBackupFolder.isBlank()) "Pick a folder once (for example a Google Drive folder)"
                             else "To ${BackupFolder.displayName(preferences.autoBackupFolder)}" +
@@ -405,8 +400,8 @@ fun SettingsScreen(
                         )
                         if (preferences.autoBackupFolder.isNotBlank()) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TextButton(onClick = onChooseBackupFolder) { Text("Change folder") }
-                                TextButton(onClick = onBackupNow) { Text("Back up now") }
+                                TextButton(onClick = onChooseBackupFolder) { Text("Change folder", modifier = Modifier.flareTint()) }
+                                TextButton(onClick = onBackupNow) { Text("Back up now", modifier = Modifier.flareTint()) }
                             }
                         }
                         HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
@@ -460,7 +455,7 @@ private fun DownloadsCard(
 ) {
     SettingsSectionCard(title = "Downloads") {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = BrandAccent, modifier = Modifier.size(20.dp))
+            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp).flareTint())
             Spacer(modifier = Modifier.width(10.dp))
             Text("Smart downloads (music)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
         }
@@ -477,10 +472,11 @@ private fun DownloadsCard(
                     val selected = preferences.smartSizeMb == mb
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = if (selected) BrandAccent.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = if (selected) BrandAccent else MaterialTheme.colorScheme.onSurface,
+                        color = if (selected) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
                             .weight(1f)
+                            .then(if (selected) Modifier.flareBackground(RoundedCornerShape(12.dp)) else Modifier)
                             .clickable { onSetSmartSize(mb) }
                             .testTag("smart_size_$mb")
                     ) {
@@ -488,7 +484,7 @@ private fun DownloadsCard(
                             sizeLabel(mb),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp).then(if (selected) Modifier.flareTint() else Modifier),
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center
                         )
                     }
@@ -511,13 +507,12 @@ private fun DownloadsCard(
         )
         if (preferences.smartSizeMb > 0) {
             TextButton(onClick = onRefreshSmart, modifier = Modifier.testTag("smart_refresh_now")) {
-                Text("Refresh now (on Wi-Fi)")
+                Text("Refresh now (on Wi-Fi)", modifier = Modifier.flareTint())
             }
         }
         HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
         SettingToggleRow(
             icon = Icons.Default.CloudOff,
-            iconTint = Flare.pink,
             title = "Keep next songs ready",
             subtitle = "While YouTube Music plays, its next ${UpNextCache.WINDOW} songs are downloaded (also on mobile data), " +
                 "so they play if the connection drops. Kept in the app's cache, at most " +
@@ -554,7 +549,7 @@ private fun QualityLine(title: String, remembered: Int, onReset: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        if (remembered >= 0) TextButton(onClick = onReset) { Text("Ask again") }
+        if (remembered >= 0) TextButton(onClick = onReset) { Text("Ask again", modifier = Modifier.flareTint()) }
     }
 }
 
@@ -583,7 +578,6 @@ private fun DiagnosticsCard(
     SettingsSectionCard(title = "Diagnostics") {
         SettingToggleRow(
             icon = Icons.Default.Speed,
-            iconTint = BrandAccent,
             title = "Show start time",
             subtitle = "A short note each time a video starts: how long it took and how many ads were removed",
             checked = showStartTime,
@@ -714,9 +708,9 @@ private fun DiagnosticLine(label: String, value: String) {
 }
 
 @Composable
-private fun StatBlock(value: String, label: String, color: Color) {
+private fun StatBlock(value: String, label: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(text = value, style = MaterialTheme.typography.headlineMedium, color = color, fontWeight = FontWeight.Bold)
+        Text(text = value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, modifier = Modifier.flareTint())
         Text(text = label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -773,8 +767,8 @@ private fun SettingsSectionCard(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                color = BrandAccent,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.flareTint()
             )
             Spacer(modifier = Modifier.height(12.dp))
             content()
@@ -785,7 +779,6 @@ private fun SettingsSectionCard(
 @Composable
 private fun SettingToggleRow(
     icon: ImageVector,
-    iconTint: Color,
     title: String,
     subtitle: String,
     checked: Boolean,
@@ -806,8 +799,8 @@ private fun SettingToggleRow(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = iconTint,
-                modifier = Modifier.size(24.dp)
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(24.dp).flareTint()
             )
             Spacer(modifier = Modifier.width(12.dp))
             Column {
@@ -822,7 +815,7 @@ private fun SettingToggleRow(
                 )
             }
         }
-        Switch(
+        FlareSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             modifier = Modifier.testTag(testTag)

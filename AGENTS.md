@@ -339,6 +339,10 @@ installs on a phone over USB.
   (`Flare.gold` ... `Flare.orchid`). They are the logo's own colours in the dark theme and
   deepened (about 4.5:1) on the light cream, so use `BrandAccent` / `Flare.*` (theme-aware), not
   a fixed colour. The dark scheme's `onPrimary` is dark: white on the logo's coral was 2.2:1.
+  Settings (the owner's choice) paints every coloured piece with the logo's gradient, gold to
+  orchid left to right: `Modifier.flareTint()` (icons and text: drawn, then the gradient
+  SrcAtop in an offscreen layer), `flareBackground` for a selected option and `FlareSwitch`
+  (Material's size and Switch semantics; also in Library and the speed sheet).
 - **The light theme's cream** (`#FCFAF4`, the owner's choice) is in three places that must match:
   `DaylightBg` in `ui/theme/Color.kt`, `CREAM` in `shield.js` (light m.youtube pages: the page
   background, found white once YouTube's styles apply, is turned cream with `html.ss-cream`),

@@ -45,7 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
+import com.example.ui.components.FlareSwitch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -399,7 +399,7 @@ private fun HistoryList(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("Pause history", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            Switch(checked = historyPaused, onCheckedChange = onTogglePaused, modifier = Modifier.testTag("history_pause_switch"))
+            FlareSwitch(checked = historyPaused, onCheckedChange = onTogglePaused, modifier = Modifier.testTag("history_pause_switch"))
         }
         if (history.isEmpty()) {
             EmptyState(Icons.Default.History, "No history", "Videos you watch appear here.")
