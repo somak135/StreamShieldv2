@@ -122,8 +122,14 @@ class SettingsScreenTest {
         compose.onAllNodesWithText("Last video start").assertCountEquals(0)
 
         compose.onNodeWithTag("settings_diagnostics_row").performClick()
-        compose.onNodeWithTag("setting_show_start_time_switch").assertExists()
-        compose.onNodeWithTag("diagnostics_copy").assertExists()
+        // On screen without scrolling by hand: Diagnostics is the last item, so it opens below
+        // the bottom edge and the list must bring it up, or the tap looks like it did nothing.
+        compose.onNodeWithTag("setting_show_start_time_switch").assertIsDisplayed()
+        compose.onNodeWithTag("diagnostics_copy").assertIsDisplayed()
+        compose.onNodeWithTag("settings_diagnostics_row").assertIsDisplayed()
+        // All of the switch's row, not a sliver at the bottom edge.
+        val listBottom = compose.onNodeWithTag("settings_list").getUnclippedBoundsInRoot().bottom
+        assertTrue(compose.onNodeWithTag("setting_show_start_time_switch").getUnclippedBoundsInRoot().bottom <= listBottom)
         compose.onNodeWithText("Last video start").assertExists()
         compose.onNodeWithText("Ask: last answers").assertExists()
         compose.onNodeWithText("Recently blocked").assertExists()
@@ -181,7 +187,6 @@ class SettingsScreenTest {
         show()
         scrollTo("settings_diagnostics_row")
         compose.onNodeWithTag("settings_diagnostics_row").performClick()
-        scrollTo("setting_show_start_time_switch")
         compose.onNodeWithTag("setting_show_start_time_switch").assertIsDisplayed().assertIsOff().performClick()
         assertEquals(listOf("startTime" to true), calls)
     }

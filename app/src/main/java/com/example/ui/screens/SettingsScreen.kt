@@ -4,11 +4,11 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -61,11 +63,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
@@ -748,7 +753,14 @@ internal fun diagnosticsText(header: String, items: List<DiagnosticItem>): Strin
 /**
  * Diagnostics, last in Settings and folded into one row: the "Show start time" switch and the
  * numbers above ([diagnosticItems]), with Copy so they can be shared from the phone.
+ *
+ * Being the last item, it opens below the bottom of the screen: a list keeps its place, so the
+ * card grew out of sight and the tap seemed to do nothing but turn the chevron. Opening it
+ * therefore scrolls the card into view (all of it, or its top when it is taller than the
+ * screen). The numbers fade in at full height rather than unfolding, so the list can scroll to
+ * them at once: a scroll that runs into the end of a still-growing list is cut short.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DiagnosticsCard(
     lastStart: StartDiagnostics?,
@@ -764,14 +776,28 @@ private fun DiagnosticsCard(
     onToggleShowStartTime: (Boolean) -> Unit
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
+    // Counts taps that opened the card. Not saved: a card still open when it is scrolled back
+    // to (composed again) must not pull the list to itself.
+    var opened by remember { mutableIntStateOf(0) }
+    val requester = remember { BringIntoViewRequester() }
+    LaunchedEffect(opened) {
+        if (opened == 0) return@LaunchedEffect
+        // This starts after the composition that added the numbers; a frame later they are
+        // laid out, and the card's size includes them.
+        withFrameNanos {}
+        if (open) requester.bringIntoView()
+    }
     val turn by animateFloatAsState(if (open) 180f else 0f, label = "diagnosticsChevron")
-    SettingsSectionCard(title = null) {
+    SettingsSectionCard(title = null, modifier = Modifier.bringIntoViewRequester(requester)) {
         SettingRow(
             icon = Icons.Default.Analytics,
             title = "Diagnostics",
             subtitle = "Start times and other numbers",
             modifier = Modifier
-                .clickable(role = Role.Button, onClickLabel = if (open) "Collapse" else "Expand") { open = !open }
+                .clickable(role = Role.Button, onClickLabel = if (open) "Collapse" else "Expand") {
+                    open = !open
+                    if (open) opened++
+                }
                 .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }
                 .testTag("settings_diagnostics_row"),
             trailing = {
@@ -785,7 +811,8 @@ private fun DiagnosticsCard(
         )
         AnimatedVisibility(
             visible = open,
-            enter = expandVertically() + fadeIn(),
+            // Full height at once (see above); closing still folds it away.
+            enter = fadeIn(),
             exit = shrinkVertically() + fadeOut()
         ) {
             Column {
@@ -985,6 +1012,7 @@ private fun StatBlock(value: String, label: String) {
 @Composable
 private fun SettingsSectionCard(
     title: String?,
+    modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Card(
@@ -993,7 +1021,7 @@ private fun SettingsSectionCard(
             containerColor = MaterialTheme.colorScheme.surface
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier
