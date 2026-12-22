@@ -891,7 +891,6 @@ fun StreamShieldApp(
                 onMinimize = viewModel::collapsePlayer,
                 onOpenActions = viewModel::openActionsSheet,
                 onOpenSpeedSheet = viewModel::openSpeedSheet,
-                onOpenSettings = viewModel::openSettings,
                 onDownload = viewModel::downloadCurrent,
                 askSheet = {
                     androidx.compose.animation.AnimatedVisibility(
@@ -1485,7 +1484,7 @@ private fun LocalRefresh(modifier: Modifier = Modifier, content: @Composable () 
     PullToRefreshContainer(refreshing = refreshing, onRefresh = { refreshing = true }, modifier = modifier, content = content)
 }
 
-/** "3 downloads · 120 smart songs" for the Library tab. */
+/** "3 downloads · 120 smart songs" for the You tab. */
 private fun downloadsSummary(items: List<OfflineItemEntity>): String {
     val manual = items.count { !it.isSmart && it.isDone }
     val smart = items.count { it.isSmart && it.isDone }

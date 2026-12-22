@@ -187,6 +187,7 @@ internal data class OpenRequest(val videoId: String, val at: Long, val pageStart
 /**
  * Bottom navigation tabs. They stay on screen for every browsing page (native screens, YouTube
  * search results / channels / playlists, YouTube Music); only a YouTube video page hides them.
+ * [LIBRARY] is labelled "You" on screen, YouTube's name for it.
  */
 enum class AppTab { HOME, MUSIC, SUBSCRIPTIONS, LIBRARY }
 
@@ -304,7 +305,7 @@ private sealed interface PlayLogOp {
     data class Progress(val videoId: String, val position: Int, val duration: Int, val ended: Boolean) : PlayLogOp
 }
 
-/** Screens inside the Library tab. */
+/** Screens inside the You tab ([AppTab.LIBRARY]). */
 sealed interface LibraryRoute {
     data object Root : LibraryRoute
     data object History : LibraryRoute
@@ -3213,7 +3214,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                 )
             )
             DownloadWorker.enqueue(app, id, restart = existing != null && existing.status == OfflineStatus.FAILED.name)
-            showBanner(if (audioOnly) "Downloading audio… (Library → Downloads)" else "Downloading ${height}p… (Library → Downloads)")
+            showBanner(if (audioOnly) "Downloading audio… (You → Downloads)" else "Downloading ${height}p… (You → Downloads)")
         }
     }
 

@@ -26,7 +26,7 @@
 
 StreamShield shows YouTube's mobile website and YouTube Music inside the app and builds native
 screens around them, laid out like the YouTube and YouTube Music apps: Home, Music,
-Subscriptions and Library. There is no sign-in; your subscriptions, history and playlists are
+Subscriptions and You. There is no sign-in; your subscriptions, history and playlists are
 kept on the phone. It is a small personal project, not a Google product, and not on the Play
 Store.
 
@@ -53,8 +53,9 @@ current file was made.
 - **Installed some other way** (through Google AI Studio, or someone else's build of this
   project): Android refuses with "App not installed" or "conflicts with an existing package",
   because that copy was signed with a different key. Move your library over like this:
-  1. In the old app: **Settings** (the gear on the Library tab) → **Backup & restore** →
-     **Export**. Save the file somewhere you can find it (Downloads, Google Drive).
+  1. In the old app: **Settings** (the gear on the You tab, called Library in older versions) →
+     **Backup & restore** → **Export**. Save the file somewhere you can find it (Downloads,
+     Google Drive).
   2. Uninstall the old app (long-press its icon → App info → Uninstall). This erases its library,
      which is why the backup comes first.
   3. Install this one as above.
@@ -87,7 +88,7 @@ differ slightly.
    `subscriptions/subscriptions.csv` and `history/watch-history.json`.
 7. In StreamShield:
    - **Subscriptions** tab → the upload icon at the top right → choose `subscriptions.csv`.
-   - **Settings** (the gear on the Library tab) → **Import YouTube history** → choose
+   - **Settings** (the gear on the You tab) → **Import YouTube history** → choose
      `watch-history.json`.
 
 Your history then shapes "For you" on Home and Quick picks in the Music tab. Your YouTube

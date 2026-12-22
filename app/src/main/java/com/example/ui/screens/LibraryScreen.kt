@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.outlined.WatchLater
 import androidx.compose.foundation.clickable
@@ -38,7 +39,6 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -78,7 +78,11 @@ import com.example.ui.components.VideoThumbnail
 import com.example.ui.components.rememberTabListState
 import kotlinx.coroutines.flow.Flow
 
-/** Library tab: history, Watch later, Liked, playlists, settings. */
+/**
+ * The "You" tab (YouTube's name for its library since 2023; internally still the library):
+ * downloads, continue watching, history, Watch later, Liked and playlists. The gear at the top
+ * right of the page opens Settings, where the YouTube app keeps it too.
+ */
 @Composable
 fun LibraryScreen(
     route: LibraryRoute,
@@ -169,9 +173,10 @@ private fun LibraryRoot(
                     .padding(start = 16.dp, end = 4.dp, top = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Library", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("You", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                // YouTube's top-bar gear is an outline.
                 IconButton(onClick = onOpenSettings, modifier = Modifier.testTag("library_settings")) {
-                    Icon(Icons.Default.Settings, contentDescription = "Settings")
+                    Icon(Icons.Outlined.Settings, contentDescription = "Settings")
                 }
             }
         }

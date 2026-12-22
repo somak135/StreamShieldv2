@@ -10,7 +10,7 @@ WebViews** that live as long as the activity: the *player page* (`BrowserControl
 YouTube Music) and the *browse page* (`BrowsePageController`: search results, channels,
 playlists; nothing plays there, a tapped video is handed to the player page). Downloads play in a
 third, native player (Media3 ExoPlayer, `offline/OfflinePlayerController`). Around them the app
-draws native Compose screens in the YouTube app's layout: Home, Music, Subscriptions, Library,
+draws native Compose screens in the YouTube app's layout: Home, Music, Subscriptions, You,
 Settings, a mini-player and the player controls. Features are added in three layers:
 
 1. **Page layer:** a JavaScript file, `app/src/main/assets/shield.js`, injected into every YouTube
@@ -28,7 +28,7 @@ downloads use NewPipe Extractor (JitPack) to read YouTube's related lists and st
 
 ```
  ┌───────────────────────────────── MainActivity ──────────────────────────────────┐
- │  Compose: StreamShieldApp ── TabsScaffold (Home, Music, Subscriptions, Library,  │
+ │  Compose: StreamShieldApp ── TabsScaffold (Home, Music, Subscriptions, You,      │
  │           browse page) · BrowserScreen (player page) · OfflinePlayerScreen ·     │
  │           SettingsScreen · sheets and dialogs                                    │
  │        │ reads StateFlows / calls actions                                        │
@@ -235,7 +235,8 @@ Bridge methods run on a background thread; the controllers post to the main thre
   Recently uploaded · New to you, full-width cards), `MusicScreen` (the YouTube Music app's
   layout: mood chips, Speed dial, Quick picks, Mixed for you, Forgotten favorites, New releases,
   then YouTube Music's own shelves),
-  `SubscriptionsScreen` (channels with stars, feed), `LibraryScreen` (history, playlists),
+  `SubscriptionsScreen` (channels with stars, feed),
+  `LibraryScreen` (the You tab: history, playlists, the Settings gear),
   `DownloadsScreen`, `BrowserScreen` (player page: the WebView, the opening-video placeholder, the
   pull indicator and the player control bar), `BrowsePageScreen`, `OfflinePlayerScreen` and
   `SettingsScreen` (slides over everything; the WebViews stay alive underneath).
@@ -372,7 +373,7 @@ button never tap a video link, so they start at 0:00.
 reports `WebVideoState` and takes the media buttons (`PlaybackCommands`); the mini-player,
 notification, PiP and history work the same for both.
 
-**Navigation (YouTube-app style).** The app's tabs (Home · Music · Subscriptions · Library) are on
+**Navigation (YouTube-app style).** The app's tabs (Home · Music · Subscriptions · You) are on
 screen for every browsing page: the native screens, and web pages such as search results,
 channels, playlists and YouTube Music (`BrowserScreen`'s `bottomBar` slot). Only a YouTube video
 page (`isYouTubeVideoPage`: `/watch`, `/shorts/`, `/live/<id>`, `/embed/`) hides them and shows the
@@ -395,11 +396,11 @@ minimizing slides it down and puts it back underneath. Back on a video page uses
 video loads, `pendingVideo` (thumbnail and title) covers the page until it plays, 1.2 s after the
 new video's page first reports its state, 2.5 s after the page loaded, or 5 s at most, whichever
 comes first. The tab area is an `AnimatedContent` keyed by `TabScreen`: deeper
-screens (browse page, Library sub-screens) slide in from the right, other tabs cross-fade.
+screens (browse page, the You tab's sub-screens) slide in from the right, other tabs cross-fade.
 
 **Pull-to-refresh.** Native screens use `PullToRefreshContainer` (nested scrolling, no
 experimental Material API): Home refreshes subscriptions and rebuilds "For you", Subscriptions
-refreshes the feeds, the music home rebuilds its "For you", Library / Downloads only show the
+refreshes the feeds, the music home rebuilds its "For you", You / Downloads only show the
 gesture. Web pages report the pull
 from the page script; `StreamShieldViewModel.onWebPullEnd` reloads the page (`reloadRequests`) or
 minimizes the player. Reloading YouTube Music while a song plays stops it, so

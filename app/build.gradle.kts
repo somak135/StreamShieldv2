@@ -164,7 +164,9 @@ dependencies {
   implementation(libs.okhttp)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
-  // testImplementation(libs.androidx.compose.ui.test.junit4)
+  // Compose UI tests under Robolectric (unit tests run for debug only; the activity they draw in
+  // comes from the debug-only ui-test-manifest below).
+  testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)
   testImplementation(libs.junit)

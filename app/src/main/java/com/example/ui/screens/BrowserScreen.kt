@@ -18,7 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.HorizontalDivider
@@ -63,8 +62,8 @@ import com.example.ui.theme.BrandAccent
 
 /**
  * The player page: the YouTube WebView (YouTube's own header and search stay visible) with a thin
- * loading indicator on top and one row of controls at the bottom (minimize to the tabs, library
- * actions, speed, picture-in-picture, settings). In picture-in-picture only the WebView is shown.
+ * loading indicator on top and one row of controls at the bottom (minimize to the tabs, save to a
+ * playlist, download, speed). In picture-in-picture only the WebView is shown.
  */
 @Composable
 fun BrowserScreen(
@@ -78,7 +77,6 @@ fun BrowserScreen(
     onMinimize: () -> Unit,
     onOpenActions: () -> Unit,
     onOpenSpeedSheet: () -> Unit,
-    onOpenSettings: () -> Unit,
     onDownload: () -> Unit,
     modifier: Modifier = Modifier,
     /** A video being opened: its thumbnail and title cover the page until it starts. */
@@ -153,7 +151,6 @@ fun BrowserScreen(
                 onMinimize = onMinimize,
                 onOpenActions = onOpenActions,
                 onOpenSpeedSheet = onOpenSpeedSheet,
-                onOpenSettings = onOpenSettings,
                 onDownload = onDownload
             )
         }
@@ -212,14 +209,19 @@ private fun VideoPlaceholder(video: PendingVideo) {
     }
 }
 
+/**
+ * The row under the video: Minimize, Save, Download and the speed. No Settings button: it opened
+ * the whole app's Settings (not the video's) next to YouTube's own player gear, and the YouTube
+ * app has none there. Settings is at You → gear; speed and the sleep timer are in the speed
+ * sheet. Internal for the UI test (`YouTabTest`).
+ */
 @Composable
-private fun PlayerControlBar(
+internal fun PlayerControlBar(
     playbackSpeed: Float,
     actionsEnabled: Boolean,
     onMinimize: () -> Unit,
     onOpenActions: () -> Unit,
     onOpenSpeedSheet: () -> Unit,
-    onOpenSettings: () -> Unit,
     onDownload: () -> Unit
 ) {
     Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
@@ -265,14 +267,6 @@ private fun PlayerControlBar(
                     activeColor = BrandAccent,
                     onClick = onOpenSpeedSheet,
                     testTag = "browser_speed_button"
-                )
-                ControlButton(
-                    icon = Icons.Default.Settings,
-                    label = "Settings",
-                    active = false,
-                    activeColor = BrandAccent,
-                    onClick = onOpenSettings,
-                    testTag = "browser_settings_button"
                 )
             }
         }
