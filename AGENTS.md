@@ -238,10 +238,26 @@ installs on a phone over USB.
 - **Upright full screen and leaving full screen by swiping down** (YouTube app behaviour, checked
   on the emulator 21 Dec 2026: down on the video minimizes, up on the video goes sideways full
   screen, down below the video goes full screen upright with the video in the middle of black,
-  down on the video in full screen leaves it). A pull of 60+ CSS px below the video makes
-  `shield.js` call `onUprightFullscreen` (the app notes the time) and press YouTube's own
-  `button.fullscreen-icon` inside the touch (full screen needs the user's gesture); a
-  full-screen view arriving within 2 s keeps the screen as the phone is held. m.youtube has its
+  down on the video in full screen leaves it). Full screen needs user activation, and Chrome
+  often grants none for a swipe's `touchend`: on a phone the first swipe after start did
+  nothing. So the app takes the swipe itself. `PlayerDragLayout` intercepts a downward drag that
+  starts below the video once the page has approved that touch (`onUprightCandidate`, sent from
+  the page's touchstart under `config.nativePull`; waited for up to 250 ms). `UprightTransition`
+  slides the page down on a black curtain (half the finger's movement); past 30 % or on a flick
+  it settles in the middle starting at the finger's speed (cubic Hermite), then the app arms the
+  page (`armUprightFullscreen`, 1.5 s) and sends a synthetic tap to the WebView. The page
+  swallows that tap at window capture, and its `touchend` presses YouTube's own
+  `button.fullscreen-icon` (a tap does grant activation). The page's own 60 px pull
+  (`onUprightFullscreen`) stays as a fallback. A full-screen view arriving within 2 s keeps the
+  screen as the phone is held. The full-screen view's first frames show the page in its old
+  layout, so a still of the video (PixelCopy) covers it until the page reports
+  `onFullscreenLaidOut` (fullscreenchange plus two animation frames). Leaving, a still is held
+  where the full-screen video was, in screen coordinates read again before every frame (the
+  system bars coming back move the page down), until the page has laid itself out and frames
+  come on time; then the page slides back up. These moves are clocked by frames drawn, not by
+  time (`FrameAnimation`): the first frames after full screen reach the screen late, and a
+  time-clocked slide then jumped to catch up. Check them with `screenrecord` frame by frame (the
+  video's top row per frame), not by eye. m.youtube has its
   own upright full-screen controls (`enable-fullscreen-controls-for-portrait`). The full-screen
   view sits in `FullscreenDragLayout`, which takes a downward swipe on the video (not in the top
   12 % or bottom 20 %, where the controls are) and leaves full screen past 100 dp or a flick.

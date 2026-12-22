@@ -150,6 +150,8 @@ function bridgeInit(config) {
       onMusicQueue: function (j) { window.__bridgeLog.push(['musicQueue', JSON.parse(j)]); },
       onRelatedList: function (j) { window.__bridgeLog.push(['related', JSON.parse(j)]); },
       onUprightFullscreen: function () { window.__bridgeLog.push(['upright']); },
+      onUprightCandidate: function () { window.__bridgeLog.push(['uprightCandidate']); },
+      onFullscreenLaidOut: function (s) { window.__bridgeLog.push(['fullscreenLaidOut', s]); },
       onMusicUpcoming: function (j) { window.__bridgeLog.push(['musicUpcoming', JSON.parse(j)]); },
       onVideoTopics: function (j) { window.__bridgeLog.push(['topics', JSON.parse(j)]); },
       onChannelAvatars: function (j) { window.__bridgeLog.push(['avatars', JSON.parse(j)]); },
@@ -256,8 +258,8 @@ function nextResponse(kind) {
 }
 
 // beforeShield: an extra init script that runs before shield.js (e.g. to stand in for a WebView API).
-async function openWatchPage(config = {}, startUrl = 'https://m.youtube.com/watch?v=abc123def45', beforeShield = '') {
-    const context = await browser.newContext();
+async function openWatchPage(config = {}, startUrl = 'https://m.youtube.com/watch?v=abc123def45', beforeShield = '', contextOptions = {}) {
+    const context = await browser.newContext(contextOptions);
     const page = await context.newPage();
     await page.route('**/*', async (route) => {
         const url = new URL(route.request().url());
@@ -2040,6 +2042,44 @@ async function drag(page, selector, dx, dy, steps = 8, keep = false) {
     ends = await drag(page, '.slim-video-information-title', 0, 200, 8, true);
     l = await log();
     check('not a video page: a pull below is still a minimize pull', ends.length === 1 && ends[0].mode === 'minimize' && !l.includes('upright'), [ends, l]);
+    await context.close();
+}
+
+{
+    // The app takes a swipe below the video natively when the page agrees for the touch; then it
+    // arms the page and sends one real tap, which the page keeps to itself and turns into a press
+    // of YouTube's full-screen button.
+    const { context, page } = await openWatchPage({ pull: 'minimize', nativePull: true }, undefined, '', { hasTouch: true });
+    await page.evaluate(() => {
+        const b = document.createElement('button');
+        b.className = 'icon-button fullscreen-icon';
+        b.addEventListener('click', () => window.__bridgeLog.push(['fullscreenClick']));
+        document.body.appendChild(b);
+        ['touchstart', 'touchend', 'pointerdown', 'pointerup', 'click'].forEach((t) =>
+            document.addEventListener(t, (e) => { if (e.isTrusted) window.__bridgeLog.push(['pageSaw', t]); }));
+    });
+    const log = (keys) => page.evaluate((keys) => {
+        const l = window.__bridgeLog.map((e) => e[0] === 'pageSaw' ? 'pageSaw:' + e[1] : e[0]).filter((k) => keys.some((x) => k.startsWith(x)));
+        window.__bridgeLog.length = 0;
+        return l;
+    }, keys);
+    await drag(page, '.slim-video-information-title', 0, 200, 8, true);
+    let l = await log(['uprightCandidate']);
+    check('a touch below the video tells the app it may take the swipe', l[0] === 'uprightCandidate', l);
+    await drag(page, 'video', 0, 200, 8, true);
+    l = await log(['uprightCandidate']);
+    check('a touch on the video does not', l.length === 0, l);
+    const armed = await page.evaluate(() => window.__streamShield.armUprightFullscreen());
+    const box = await page.evaluate(() => { const r = document.querySelector('video').getBoundingClientRect(); return { x: r.left + 20, y: r.top + 20 }; });
+    await page.touchscreen.tap(box.x, box.y);
+    await sleep(150);
+    l = await log(['upright', 'fullscreenClick', 'pageSaw']);
+    check('armed: the next tap presses the full-screen button, and the page sees none of it',
+        armed === true && l.join() === 'upright,fullscreenClick', [armed, l]);
+    await page.touchscreen.tap(box.x, box.y);
+    await sleep(150);
+    l = await log(['upright', 'fullscreenClick', 'pageSaw']);
+    check('only one tap: the next one is the page\'s again', !l.includes('fullscreenClick') && l.includes('pageSaw:touchstart'), l);
     await context.close();
 }
 

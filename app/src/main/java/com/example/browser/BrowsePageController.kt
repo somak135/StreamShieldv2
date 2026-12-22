@@ -269,6 +269,12 @@ class BrowsePageController(
         fun onUprightFullscreen(data: String?) = Unit
 
         @JavascriptInterface
+        fun onUprightCandidate(data: String?) = Unit
+
+        @JavascriptInterface
+        fun onFullscreenLaidOut(data: String?) = Unit
+
+        @JavascriptInterface
         fun onMusicUpcoming(json: String?) = Unit
 
         @JavascriptInterface

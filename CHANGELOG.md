@@ -7,6 +7,11 @@ Releases are published from version tags: <https://github.com/streamshield-app/S
 In [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) after `c6f91f2` (the fork
 keeps its application id `com.aistudio.streamshield.vytkzp`):
 
+- **Swipe below the video works the first time, and moves smoothly.** On the phone the first
+  swipe after opening the app did nothing (the page is not always allowed to go full screen from
+  a swipe); the app now takes the swipe itself. The video follows the finger down onto black,
+  settles in the middle at the finger's speed, and full screen takes over without a flash;
+  leaving full screen slides it back up the same way, without the jump at the start.
 - **No "Pop out" button under the video.** It did what going Home does (the video carries on in
   a small window, with "Picture-in-picture on Home" on, as it is by default), and the YouTube
   app has no such button. The downloads player keeps its own (Home does not pop out a

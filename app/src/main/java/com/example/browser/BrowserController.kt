@@ -6,9 +6,13 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -116,6 +120,23 @@ class BrowserController(
     /** When the page asked for upright full screen (a pull below the video; uptime ms). */
     @Volatile
     private var uprightFullscreenAt = 0L
+    /** When the page last said a touch below the video may open upright full screen (uptime ms). */
+    @Volatile
+    private var uprightCandidateAt = 0L
+    /** The move into and out of upright full screen. */
+    private val upright by lazy { UprightTransition(activity, webView) }
+    /** The full screen shown is upright (from a swipe below the video): leaving it moves back. */
+    private var uprightShown = false
+    /** A still of the upright full-screen video while leaving it (see [exitFullscreen]). */
+    private var exitStill: Bitmap? = null
+    /** A still of the settled video, laid over full screen until the page is laid out for it. */
+    private var enterStill: Bitmap? = null
+    private var stillCover: View? = null
+    /** The page did not say it was laid out for full screen: show it anyway. */
+    private val revealTimeout = Runnable { revealFullscreen() }
+    private var exitingFullscreen = false
+    /** Full screen did not come after the move: slide back. */
+    private val uprightTimeout = Runnable { if (fullscreenView == null) upright.cancel() }
     private val fullscreenBackCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() = exitFullscreen()
     }
@@ -140,6 +161,19 @@ class BrowserController(
         playerHost.onDrag = { distance -> viewModel.onWebPull(PullSource.PLAYER, "minimize", distance) }
         playerHost.onRelease = { distance, velocity, cancelled ->
             viewModel.onWebPullEnd(PullSource.PLAYER, "minimize", distance, velocity, cancelled)
+        }
+        // A swipe below the video: upright full screen (the page agrees per touch).
+        playerHost.uprightAllowed = { downTime -> uprightCandidateAt >= downTime && !upright.active }
+        playerHost.onUprightStart = { upright.begin() }
+        playerHost.onUprightDrag = { dy -> upright.drag(dy) }
+        playerHost.onUprightRelease = { velocity, cancelled ->
+            if (!cancelled && upright.shouldCommit(velocity)) {
+                // Settled in the middle: a still of the video (laid over full screen while the page
+                // lays itself out), then full screen.
+                upright.commit(velocity) { captureStill(upright.holeRect()) { still -> enterStill = still; requestUprightFullscreen() } }
+            } else {
+                upright.cancel()
+            }
         }
         observeViewModel()
         // Nothing is loaded until the first video or YouTube Music. (It used to open YouTube's
@@ -332,10 +366,99 @@ class BrowserController(
     fun previous() = runPageCommand("previous()")
 
     fun exitFullscreen() {
+        val view = fullscreenView ?: return
+        // Leaving upright full screen: a still of the video first, shown while the page puts the
+        // video back (it is black for a moment), so the move back has no blink.
+        val decor = activity.window.decorView
+        if (uprightShown && decor.height > decor.width && !exitingFullscreen) {
+            exitingFullscreen = true
+            captureStill(upright.centredVideoRect(view.translationY)) { still ->
+                exitingFullscreen = false
+                exitStill = still
+                leaveFullscreen()
+            }
+            return
+        }
+        leaveFullscreen()
+    }
+
+    /** A still of [rect] of the window (the video, which a SurfaceView may draw); null if none. */
+    private fun captureStill(rect: android.graphics.Rect, done: (Bitmap?) -> Unit) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || rect.width() <= 0 || rect.height() <= 0) {
+            done(null)
+            return
+        }
+        val still = try {
+            Bitmap.createBitmap(rect.width(), rect.height(), Bitmap.Config.ARGB_8888)
+        } catch (_: Throwable) {
+            null
+        }
+        if (still == null) {
+            done(null)
+            return
+        }
+        try {
+            PixelCopy.request(activity.window, rect, still, { result ->
+                done(if (result == PixelCopy.SUCCESS) still else null)
+            }, mainHandler)
+        } catch (_: Exception) {
+            done(null)
+        }
+    }
+
+    /** The page is laid out for full screen (or it did not say in time): the still fades away. */
+    private fun revealFullscreen() {
+        mainHandler.removeCallbacks(revealTimeout)
+        val cover = stillCover ?: return
+        stillCover = null
+        upright.finish()
+        cover.animate().alpha(0f).setDuration(COVER_FADE_MS).withEndAction {
+            (cover.parent as? ViewGroup)?.removeView(cover)
+        }.start()
+    }
+
+    private fun leaveFullscreen() {
         if (fullscreenView == null) return
         runPageCommand("exitFullscreen()")
         fullscreenCallback?.onCustomViewHidden()
         hideFullscreenView()
+    }
+
+    /**
+     * The video has settled in the middle after a swipe below it: the page may only go full
+     * screen right after a tap, so it is armed for one (which it keeps to itself), the tap is
+     * sent, and on that tap it presses YouTube's own full-screen button.
+     */
+    private fun requestUprightFullscreen() {
+        uprightFullscreenAt = SystemClock.uptimeMillis()
+        mainHandler.removeCallbacks(uprightTimeout)
+        mainHandler.postDelayed(uprightTimeout, UPRIGHT_TIMEOUT_MS)
+        webView.evaluateJavascript(
+            "(window.__streamShield && window.__streamShield.armUprightFullscreen) ? window.__streamShield.armUprightFullscreen() : false"
+        ) { result ->
+            if (result == "true") sendTap() else upright.cancel()
+        }
+    }
+
+    /** One quick tap near the video's top-left corner (no control there), for the page. */
+    private fun sendTap() {
+        val x = webView.width * 0.06f
+        val y = webView.width * 9f / 16f * 0.3f
+        val down = SystemClock.uptimeMillis()
+        fun event(action: Int, time: Long): MotionEvent {
+            val props = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER }
+            val coords = MotionEvent.PointerCoords().apply { this.x = x; this.y = y; pressure = 1f; size = 1f }
+            return MotionEvent.obtain(down, time, action, 1, arrayOf(props), arrayOf(coords), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+        }
+        val d = event(MotionEvent.ACTION_DOWN, down)
+        webView.dispatchTouchEvent(d)
+        d.recycle()
+        mainHandler.postDelayed({
+            if (destroyed) return@postDelayed
+            val u = event(MotionEvent.ACTION_UP, SystemClock.uptimeMillis())
+            webView.dispatchTouchEvent(u)
+            u.recycle()
+        }, TAP_MS)
     }
 
     /** Called when the activity stops (screen off, home, PiP window closed). */
@@ -598,6 +721,21 @@ class BrowserController(
             uprightFullscreenAt = SystemClock.uptimeMillis()
         }
 
+        /** A touch went down below the video on a video page at its top, with no panel open. */
+        @JavascriptInterface
+        fun onUprightCandidate(data: String?) {
+            uprightCandidateAt = SystemClock.uptimeMillis()
+        }
+
+        /** The page has drawn its layout after entering ("1") or leaving ("0") full screen. */
+        @JavascriptInterface
+        fun onFullscreenLaidOut(data: String?) {
+            val entered = data == "1"
+            mainHandler.post {
+                if (entered) mainHandler.postDelayed({ revealFullscreen() }, REVEAL_SETTLE_MS) else upright.pageReady()
+            }
+        }
+
         /** YouTube's related list for a video this page opened (Home's For you); parsed on this thread. */
         @JavascriptInterface
         fun onRelatedList(json: String?) {
@@ -775,6 +913,17 @@ class BrowserController(
             holder,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
+        mainHandler.removeCallbacks(uprightTimeout)
+        // Coming from the move into upright full screen: the page's first full-screen frames still
+        // show it as it was, so the still of the video stays over them until it is laid out.
+        if (upright.active) {
+            val rect = upright.holeRect()
+            val cover = StillCover(activity, enterStill, rect)
+            holder.addView(cover, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            stillCover = cover
+            mainHandler.postDelayed(revealTimeout, REVEAL_TIMEOUT_MS)
+        }
+        enterStill = null
 
         WindowCompat.getInsetsController(activity.window, decor).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -785,6 +934,7 @@ class BrowserController(
         // Upright full screen (a pull below the video): the screen stays as the phone is held.
         val upright = SystemClock.uptimeMillis() - uprightFullscreenAt < UPRIGHT_WINDOW_MS
         uprightFullscreenAt = 0L
+        uprightShown = upright
         activity.requestedOrientation = if (portraitVideo || upright) {
             ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         } else {
@@ -798,6 +948,14 @@ class BrowserController(
 
     private fun hideFullscreenView() {
         val view = fullscreenView ?: return
+        // Upright full screen left on an upright screen: the page moves back from the middle.
+        val decor = activity.window.decorView
+        val moveBack = uprightShown && !viewModel.isInPipMode.value && decor.height > decor.width && !destroyed
+        if (moveBack) upright.reverse(view.translationY, exitStill)
+        exitStill = null
+        mainHandler.removeCallbacks(revealTimeout)
+        stillCover = null
+        uprightShown = false
         fullscreenView = null
         fullscreenCallback = null
         (view.parent as? ViewGroup)?.removeView(view)
@@ -816,6 +974,13 @@ class BrowserController(
 
         /** [showFullscreenView]: a full-screen view this soon after the page's upright request is upright. */
         private const val UPRIGHT_WINDOW_MS = 2_000L
+        /** No full screen this long after the move: the page slides back. */
+        private const val UPRIGHT_TIMEOUT_MS = 1_500L
+        /** After the page says it is laid out for full screen, a little more (it reaches the screen). */
+        private const val REVEAL_SETTLE_MS = 60L
+        private const val REVEAL_TIMEOUT_MS = 900L
+        private const val COVER_FADE_MS = 150L
+        private const val TAP_MS = 40L
 
         /** [open]: an in-page open whose address has not changed by then is loaded instead. */
         private const val IN_PAGE_FALLBACK_MS = 1_500L

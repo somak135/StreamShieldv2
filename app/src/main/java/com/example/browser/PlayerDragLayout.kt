@@ -20,6 +20,10 @@ import kotlin.math.max
  * WATCH_TOP_CSS). Taps, double taps, sideways moves (the seek bar) and upward moves stay the
  * page's, and so does the strip along the video's bottom edge where the seek bar sits. Distances
  * are reported in dp, which is the page's CSS px, so the thresholds match the page script's.
+ *
+ * A downward drag that starts below the video is taken too when the page says it may be
+ * ([uprightAllowed]: a video page at its top, no YouTube panel open): it moves the video into
+ * upright full screen ([onUprightDrag], [onUprightRelease]; see UprightTransition).
  */
 class PlayerDragLayout(context: Context) : FrameLayout(context) {
     /** Read at the start of each touch: a video page is open and may be minimized by a drag. */
@@ -34,6 +38,20 @@ class PlayerDragLayout(context: Context) : FrameLayout(context) {
      */
     var onRelease: (distanceDp: Float, velocityDpPerMs: Float, cancelled: Boolean) -> Unit = { _, _, _ -> }
 
+    /**
+     * A drag below the video may move it into upright full screen: the page agreed for the
+     * touch that went down at [downTime] (uptime ms).
+     */
+    var uprightAllowed: (downTime: Long) -> Boolean = { false }
+
+    /** A drag below the video was taken (it starts moving the video). */
+    var onUprightStart: () -> Unit = {}
+
+    /** The finger is [dyPx] below where it touched. */
+    var onUprightDrag: (dyPx: Float) -> Unit = {}
+
+    var onUprightRelease: (velocityDpPerMs: Float, cancelled: Boolean) -> Unit = { _, _ -> }
+
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val density = resources.displayMetrics.density
     private val seekStripPx = SEEK_STRIP_DP * density
@@ -44,6 +62,8 @@ class PlayerDragLayout(context: Context) : FrameLayout(context) {
     private var lastDistanceDp = 0f
     private var candidate = false
     private var dragging = false
+    /** The touch went down below the video (an upright full-screen drag, if it becomes one). */
+    private var below = false
     private var tracker: VelocityTracker? = null
 
     private fun videoBottomPx(): Float = width * 9f / 16f - seekStripPx
@@ -65,7 +85,9 @@ class PlayerDragLayout(context: Context) : FrameLayout(context) {
                 reset()
                 downX = ev.rawX
                 downY = ev.rawY
-                candidate = ev.y < videoBottomPx() && dragEnabled()
+                candidate = dragEnabled()
+                below = candidate && ev.y > width * 9f / 16f
+                if (candidate && !below && ev.y >= videoBottomPx()) candidate = false
                 // The speed is tracked from the touch-down: a quick flick may be taken over on
                 // its last move only, and two points would give no speed.
                 if (candidate) {
@@ -81,11 +103,21 @@ class PlayerDragLayout(context: Context) : FrameLayout(context) {
                     // Sideways (seek bar, swipes) or upward: the page's own gesture.
                     abs(dx) > touchSlop && abs(dx) >= abs(dy) -> reset()
                     dy < -touchSlop -> reset()
-                    dy > touchSlop && dy > abs(dx) * 1.3f -> {
-                        dragging = true
-                        startY = ev.rawY
-                        lastDistanceDp = 0f
-                        parent?.requestDisallowInterceptTouchEvent(true)
+                    dy > touchSlop && dy > abs(dx) * 1.3f -> when {
+                        !below -> {
+                            dragging = true
+                            startY = ev.rawY
+                            lastDistanceDp = 0f
+                            parent?.requestDisallowInterceptTouchEvent(true)
+                        }
+                        uprightAllowed(ev.downTime) -> {
+                            dragging = true
+                            parent?.requestDisallowInterceptTouchEvent(true)
+                            onUprightStart()
+                        }
+                        // The page's answer comes from its own touch handler; past this the
+                        // drag stays the page's.
+                        ev.eventTime - ev.downTime > UPRIGHT_WAIT_MS -> reset()
                     }
                 }
             }
@@ -98,6 +130,24 @@ class PlayerDragLayout(context: Context) : FrameLayout(context) {
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         if (!dragging) return super.onTouchEvent(ev)
         addMovement(ev)
+        if (below) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_MOVE -> onUprightDrag(max(0f, ev.rawY - downY))
+                MotionEvent.ACTION_UP -> {
+                    val velocity = tracker?.let {
+                        it.computeCurrentVelocity(1)
+                        it.yVelocity / density
+                    } ?: 0f
+                    onUprightRelease(velocity, false)
+                    reset()
+                }
+                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
+                    onUprightRelease(0f, true)
+                    reset()
+                }
+            }
+            return true
+        }
         when (ev.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
                 lastDistanceDp = max(0f, ev.rawY - startY) / density
@@ -126,6 +176,7 @@ class PlayerDragLayout(context: Context) : FrameLayout(context) {
     private fun reset() {
         candidate = false
         dragging = false
+        below = false
         tracker?.recycle()
         tracker = null
     }
@@ -133,5 +184,7 @@ class PlayerDragLayout(context: Context) : FrameLayout(context) {
     companion object {
         /** Along the video's bottom edge: YouTube's seek bar, left to the page. */
         const val SEEK_STRIP_DP = 24f
+        /** How long a drag below the video waits for the page's agreement. */
+        const val UPRIGHT_WAIT_MS = 250L
     }
 }

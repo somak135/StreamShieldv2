@@ -8,7 +8,6 @@ import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.min
 
 /**
  * Holds the full-screen video (the page's full-screen element) and takes a downward swipe on it,
@@ -76,10 +75,8 @@ class FullscreenDragLayout(context: Context) : FrameLayout(context) {
         addMovement(ev)
         val dy = max(0f, ev.rawY - downY)
         when (ev.actionMasked) {
-            MotionEvent.ACTION_MOVE -> content()?.let {
-                it.translationY = dy * FOLLOW
-                it.alpha = 1f - min(0.5f, dy / max(1f, height.toFloat()))
-            }
+            // The video only moves (no fading): leaving starts from a still of it as it is.
+            MotionEvent.ACTION_MOVE -> content()?.translationY = dy * FOLLOW
             MotionEvent.ACTION_UP -> {
                 val velocity = tracker?.let {
                     it.computeCurrentVelocity(1)
@@ -98,7 +95,7 @@ class FullscreenDragLayout(context: Context) : FrameLayout(context) {
 
     /** Slides the video back where it was. */
     private fun settle() {
-        content()?.animate()?.translationY(0f)?.alpha(1f)?.setDuration(SETTLE_MS)?.start()
+        content()?.animate()?.translationY(0f)?.setDuration(SETTLE_MS)?.start()
     }
 
     private fun reset() {

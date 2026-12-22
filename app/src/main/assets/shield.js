@@ -63,6 +63,41 @@
         } catch (e) {}
     }
 
+    // Upright full screen after a swipe below the video, which the app takes natively: the page
+    // may only go full screen right after a tap, so the app arms the page
+    // (armUprightFullscreen) and sends one tap. That tap stops here, before YouTube or anything
+    // else sees it (these are the first listeners), and its touchend presses YouTube's own
+    // full-screen button (enterUprightFullscreen). Trailing mouse events of the tap stop too.
+    var uprightArmedUntil = 0;
+    var uprightSwallowUntil = 0;
+    ['touchstart', 'touchmove', 'pointerdown', 'pointermove', 'pointerup', 'mousedown', 'mouseup', 'click'].forEach(function (type) {
+        var trailing = type === 'mousedown' || type === 'mouseup' || type === 'click';
+        window.addEventListener(type, function (e) {
+            var now = Date.now();
+            if (e.isTrusted && (now <= uprightArmedUntil || (trailing && now <= uprightSwallowUntil))) e.stopImmediatePropagation();
+        }, true);
+    });
+    window.addEventListener('touchend', function (e) {
+        if (!e.isTrusted || Date.now() > uprightArmedUntil) return;
+        uprightArmedUntil = 0;
+        uprightSwallowUntil = Date.now() + 350;
+        e.stopImmediatePropagation();
+        if (e.cancelable) e.preventDefault();
+        enterUprightFullscreen();
+    }, { capture: true, passive: false });
+
+    // Full screen entered or left: the page lays itself out again (its first full-screen frames
+    // still show the page as it was). Reported once that is drawn, two frames later, so the app
+    // can keep its still of the video over it until then (UprightTransition).
+    function reportFullscreenLaidOut() {
+        var on = !!(document.fullscreenElement || document.webkitFullscreenElement);
+        requestAnimationFrame(function () {
+            requestAnimationFrame(function () { report('onFullscreenLaidOut', on ? '1' : '0'); });
+        });
+    }
+    document.addEventListener('fullscreenchange', reportFullscreenLaidOut);
+    document.addEventListener('webkitfullscreenchange', reportFullscreenLaidOut);
+
     // The page's own Media Session handlers (YouTube and YouTube Music register "nexttrack" /
     // "previoustrack" for their queue and autoplay). Captured at document start so the app's
     // next/previous buttons (notification, lock screen, PiP) can trigger exactly what the page does.
@@ -2534,6 +2569,9 @@
         var t = e.touches[0];
         var belowVideo = mode === 'minimize' && !isMusicSite() && !(e.target.closest && e.target.closest(PULL_VIDEO_AREA)) &&
             document.documentElement.classList.contains('ss-watch');
+        // The app takes such a swipe itself when the page agrees for this touch (a video page at
+        // its top, no YouTube panel or dialog under the finger: pullStartsAt).
+        if (belowVideo && config.nativePull) report('onUprightCandidate', '');
         pull = { mode: mode, kind: belowVideo ? 'fullscreen' : mode, x0: t.clientX, y0: t.clientY, startY: 0, active: false,
             distance: 0, lastY: t.clientY, lastT: Date.now(), vy: 0 };
     }, { capture: true, passive: true });
@@ -3008,6 +3046,12 @@
                 clearAdvanceFlag();
                 pauseVideo(v);
             }
+        },
+        // The app is about to send the tap that opens upright full screen (see the top).
+        armUprightFullscreen: function () {
+            if (document.fullscreenElement || document.webkitFullscreenElement) return false;
+            uprightArmedUntil = Date.now() + 1500;
+            return true;
         },
         exitFullscreen: function () {
             try {
