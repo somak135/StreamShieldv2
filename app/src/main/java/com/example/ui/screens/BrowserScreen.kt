@@ -18,7 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Download
@@ -59,7 +58,6 @@ import com.example.browser.BrowserController
 import com.example.data.ShieldPreferencesState
 import com.example.data.formatSpeedBadge
 import com.example.ui.BrowserUiState
-import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.EmeraldSafe
 import com.example.ui.theme.ShieldCoral
 
@@ -80,7 +78,6 @@ fun BrowserScreen(
     onMinimize: () -> Unit,
     onOpenActions: () -> Unit,
     onOpenSpeedSheet: () -> Unit,
-    onEnterPip: () -> Unit,
     onOpenSettings: () -> Unit,
     onDownload: () -> Unit,
     modifier: Modifier = Modifier,
@@ -151,7 +148,6 @@ fun BrowserScreen(
                 onMinimize = onMinimize,
                 onOpenActions = onOpenActions,
                 onOpenSpeedSheet = onOpenSpeedSheet,
-                onEnterPip = onEnterPip,
                 onOpenSettings = onOpenSettings,
                 onDownload = onDownload
             )
@@ -214,7 +210,6 @@ private fun PlayerControlBar(
     onMinimize: () -> Unit,
     onOpenActions: () -> Unit,
     onOpenSpeedSheet: () -> Unit,
-    onEnterPip: () -> Unit,
     onOpenSettings: () -> Unit,
     onDownload: () -> Unit
 ) {
@@ -261,14 +256,6 @@ private fun PlayerControlBar(
                     activeColor = ShieldCoral,
                     onClick = onOpenSpeedSheet,
                     testTag = "browser_speed_button"
-                )
-                ControlButton(
-                    icon = Icons.Default.PictureInPictureAlt,
-                    label = "Pop out",
-                    active = false,
-                    activeColor = CyberCyan,
-                    onClick = onEnterPip,
-                    testTag = "browser_pip_button"
                 )
                 ControlButton(
                     icon = Icons.Default.Settings,

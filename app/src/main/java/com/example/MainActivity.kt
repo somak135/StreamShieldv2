@@ -885,7 +885,6 @@ fun StreamShieldApp(
                 onMinimize = viewModel::collapsePlayer,
                 onOpenActions = viewModel::openActionsSheet,
                 onOpenSpeedSheet = viewModel::openSpeedSheet,
-                onEnterPip = onEnterPip,
                 onOpenSettings = viewModel::openSettings,
                 onDownload = viewModel::downloadCurrent
             )
