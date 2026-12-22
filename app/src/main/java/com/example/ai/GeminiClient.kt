@@ -256,9 +256,9 @@ class GeminiClient(private val http: OkHttpClient = DEFAULT_HTTP) {
         const val DEFAULT_LITE_MODEL = "gemini-flash-lite-latest"
         private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
 
-        const val NO_KEY_TEXT = "Add your Gemini key in Settings → Ask (AI)."
-        const val BAD_KEY_TEXT = "Your Gemini key isn't working. Check it in Settings → Ask (AI)."
-        const val NEW_KEY_TEXT = "Google hasn't accepted your Gemini key. A key made in the last minute may not work yet; otherwise check it in Settings → Ask (AI)."
+        const val NO_KEY_TEXT = "Add your Gemini key in Settings → Ask."
+        const val BAD_KEY_TEXT = "Your Gemini key isn't working. Check it in Settings → Ask."
+        const val NEW_KEY_TEXT = "Google hasn't accepted your Gemini key. A key made in the last minute may not work yet; otherwise check it in Settings → Ask."
         const val LIMIT_TEXT = "Gemini's free limit is reached for now. Try again a little later."
         const val BUSY_TEXT = "Gemini is busy right now. Try again in a moment."
         const val NOT_ALLOWED_TEXT = "Gemini isn't available for this key or this video."

@@ -1,39 +1,62 @@
 package com.example.ui.screens
 
+import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Analytics
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AvTimer
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Contrast
-import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Hd
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.ImportExport
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -41,50 +64,63 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.material.icons.filled.Backup
+import com.example.BuildConfig
 import com.example.data.BackupFolder
+import com.example.data.ShieldPreferencesState
+import com.example.data.ThemeMode
+import com.example.data.durationLabel
 import com.example.data.formatAgo
+import com.example.data.formatCount
+import com.example.data.formatSpeedBadge
+import com.example.download.SmartDownloads
+import com.example.offline.UpNextCache
 import com.example.recommend.DislikeCounts
 import com.example.recommend.RecRanker
 import com.example.recommend.RecStats
-import com.example.data.ShieldPreferencesState
-import com.example.data.ThemeMode
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.ui.semantics.Role
-import com.example.data.formatCount
-import com.example.data.formatSpeedBadge
-import com.example.ui.BlockCounts
 import com.example.ui.AutoplayDiagnostics
+import com.example.ui.BlockCounts
 import com.example.ui.FallbackDiagnostics
-import com.example.offline.UpNextCache
-import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.Bedtime
-import androidx.compose.material.icons.filled.Timer
 import com.example.ui.StartDiagnostics
-import com.example.download.SmartDownloads
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
-import java.util.Locale
 import com.example.ui.components.AskSparkleIcon
-import com.example.ui.components.FlareSwitch
+import com.example.ui.components.InfoDialog
+import com.example.ui.components.SettingActions
+import com.example.ui.components.SettingBlock
+import com.example.ui.components.SettingDivider
+import com.example.ui.components.SettingFullDivider
+import com.example.ui.components.SettingNote
+import com.example.ui.components.SettingRow
+import com.example.ui.components.SettingRowSpec
+import com.example.ui.components.SettingSwitchRow
+import com.example.ui.components.SettingTextAction
+import com.example.ui.components.SettingValueRow
 import com.example.ui.components.StillWatchingSheet
 import com.example.ui.components.flareBackground
 import com.example.ui.components.flareTint
-import com.example.data.durationLabel
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.runtime.saveable.rememberSaveable
+import java.util.Locale
 
+/**
+ * Settings: cards of rows that all share one set of columns (`ui/components/SettingRows.kt`),
+ * with short wording (a title, at most two lines under it; longer explanations behind "Learn
+ * more"). Diagnostics is last, folded into one row.
+ */
 @Composable
 fun SettingsScreen(
     preferences: ShieldPreferencesState,
@@ -159,34 +195,42 @@ fun SettingsScreen(
             }
 
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().testTag("settings_list"),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 item {
                     SettingsSectionCard(title = "Ad shield") {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        // Not a row: the counters are centred under the title.
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = SettingRowSpec.Edge),
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
                             StatBlock(value = formatCount(blockCounts.ads), label = "ads blocked")
-                            StatBlock(value = formatCount(blockCounts.requests), label = "ad & tracker requests")
+                            StatBlock(value = formatCount(blockCounts.requests), label = "requests blocked")
                         }
+                        // The label ends where the switches below end.
                         TextButton(
                             onClick = onResetCounts,
-                            modifier = Modifier.align(Alignment.End).testTag("reset_counts_button")
+                            modifier = Modifier
+                                .align(Alignment.End)
+                                .padding(end = SettingRowSpec.Edge - SettingRowSpec.ButtonInset)
+                                .testTag("reset_counts_button")
                         ) { Text("Reset counters", modifier = Modifier.flareTint()) }
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-                        SettingToggleRow(
+                        SettingFullDivider()
+                        SettingSwitchRow(
                             icon = Icons.Default.Shield,
                             title = "Block ads & trackers",
-                            subtitle = "Removes video ads before they load, hides ad slots and blocks tracking requests",
+                            subtitle = "Stops video ads, ad slots and trackers",
                             checked = preferences.adBlockEnabled,
                             onCheckedChange = onToggleAdBlock,
                             testTag = "setting_adblock_switch"
                         )
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-                        SettingToggleRow(
+                        SettingDivider()
+                        SettingSwitchRow(
                             icon = Icons.Default.FastForward,
                             title = "Skip sponsor segments",
-                            subtitle = "Skips sponsor reads, self-promotion and subscribe reminders (SponsorBlock)",
+                            subtitle = "Sponsors, self-promo and subscribe reminders, via SponsorBlock",
                             checked = preferences.sponsorSkipEnabled,
                             onCheckedChange = onToggleSponsorSkip,
                             testTag = "setting_sponsor_skip_switch"
@@ -195,168 +239,95 @@ fun SettingsScreen(
                 }
 
                 item {
-                    DiagnosticsCard(
-                        lastStart = lastStart,
-                        pipStats = pipStats,
-                        tapFixes = tapFixes,
-                        autoplay = autoplayDiagnostics,
-                        upNext = upNextStats,
-                        fallback = fallbackDiagnostics,
-                        recentBlocked = recentBlocked,
-                        showStartTime = preferences.showStartTime,
-                        onToggleShowStartTime = onToggleShowStartTime,
-                        askTrace = askTrace
-                    )
-                }
-
-                item {
                     SettingsSectionCard(title = "Playback") {
-                        SettingToggleRow(
+                        SettingSwitchRow(
                             icon = Icons.Default.Headphones,
                             title = "Background play",
-                            subtitle = "Keep playing with the screen off or in another app, with lock-screen controls",
+                            subtitle = "Keeps playing with the screen off or in other apps",
                             checked = preferences.backgroundPlayEnabled,
                             onCheckedChange = onToggleBackgroundPlay,
                             testTag = "setting_bg_play_switch"
                         )
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-                        SettingToggleRow(
+                        SettingDivider()
+                        SettingSwitchRow(
                             icon = Icons.Default.PictureInPictureAlt,
-                            title = "Picture-in-picture on Home",
-                            subtitle = "Pop the playing video into a floating window when you leave the app",
+                            title = "Picture-in-picture",
+                            subtitle = "Small video window when you leave the app",
                             checked = preferences.autoPipOnLeave,
                             onCheckedChange = onToggleAutoPip,
                             testTag = "setting_auto_pip_switch"
                         )
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-                        SettingToggleRow(
+                        SettingDivider()
+                        SettingSwitchRow(
                             icon = Icons.Default.SkipNext,
-                            title = "Autoplay",
-                            subtitle = "Play the next video or song when one ends, also with the screen off and in picture-in-picture. When off, only playlists, mixes and YouTube Music's queue continue in the background",
+                            title = "Autoplay next video",
+                            subtitle = "Playlists, mixes and music always continue",
                             checked = preferences.autoplayEnabled,
                             onCheckedChange = onToggleAutoplay,
                             testTag = "setting_autoplay_switch"
                         )
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+                        SettingDivider()
                         // Off or a time, chosen in a sheet (StillWatchingSheet, below).
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { showStillWatching = true }
-                                .padding(vertical = 6.dp)
-                                .testTag("setting_still_watching_row"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(24.dp).flareTint())
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Ask if I'm still watching", style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    "Pauses if nobody answers within a minute",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            SettingValue(
-                                text = durationLabel(preferences.stillWatchingMinutes),
-                                active = preferences.stillWatchingMinutes > 0
-                            )
-                        }
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onOpenSleepTimer() }
-                                .padding(vertical = 6.dp)
-                                .testTag("setting_sleep_timer_row"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.Bedtime, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(24.dp).flareTint())
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Sleep timer", style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    "Pause after 15 min to 1 hour, or at the end of the video or song (also in the player)",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            SettingValue(
-                                text = when {
-                                    sleepLabel.isBlank() -> "Off"
-                                    sleepLabel == "end" -> "End"
-                                    else -> sleepLabel
-                                },
-                                active = sleepLabel.isNotBlank()
-                            )
-                        }
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onOpenSpeedSheet() }
-                                .padding(vertical = 6.dp)
-                                .testTag("setting_open_speed_row"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.Speed, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(24.dp).flareTint())
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Playback speed", style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    text = if (preferences.rememberSpeedAcrossVideos) "Kept for every video" else "Resets to 1.0x on each new video",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Text(
-                                text = formatSpeedBadge(preferences.playbackSpeed),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.flareTint()
-                            )
-                        }
+                        SettingValueRow(
+                            icon = Icons.Default.Timer,
+                            title = "Ask if I'm still watching",
+                            subtitle = "Pauses if nobody answers within a minute",
+                            value = durationLabel(preferences.stillWatchingMinutes),
+                            active = preferences.stillWatchingMinutes > 0,
+                            onClick = { showStillWatching = true },
+                            testTag = "setting_still_watching_row"
+                        )
+                        SettingDivider()
+                        SettingValueRow(
+                            icon = Icons.Default.Bedtime,
+                            title = "Sleep timer",
+                            subtitle = "Pause after a set time or at the end of the video or song",
+                            value = when {
+                                sleepLabel.isBlank() -> "Off"
+                                sleepLabel == "end" -> "End"
+                                else -> sleepLabel
+                            },
+                            active = sleepLabel.isNotBlank(),
+                            onClick = onOpenSleepTimer,
+                            testTag = "setting_sleep_timer_row"
+                        )
+                        SettingDivider()
+                        SettingValueRow(
+                            icon = Icons.Default.Speed,
+                            title = "Playback speed",
+                            subtitle = if (preferences.rememberSpeedAcrossVideos) "Same for every video" else "Back to 1.0x for each new video",
+                            value = formatSpeedBadge(preferences.playbackSpeed),
+                            active = true,
+                            onClick = onOpenSpeedSheet,
+                            testTag = "setting_open_speed_row"
+                        )
                     }
                 }
 
                 item {
                     SettingsSectionCard(title = "Appearance") {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.DarkMode, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(24.dp).flareTint())
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column {
-                                Text("Theme", style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    "The app and YouTube's pages in it",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            listOf(
-                                ThemeMode.SYSTEM to "Match device",
-                                ThemeMode.LIGHT to "Light",
-                                ThemeMode.DARK to "Dark"
-                            ).forEach { (mode, label) ->
-                                val selected = preferences.themeMode == mode
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (selected) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant,
-                                    contentColor = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .then(if (selected) Modifier.flareBackground(RoundedCornerShape(12.dp)) else Modifier)
-                                        .selectable(selected = selected, role = Role.RadioButton) { onSetThemeMode(mode) }
-                                        .testTag("setting_theme_$mode")
-                                ) {
-                                    Text(
-                                        label,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp).then(if (selected) Modifier.flareTint() else Modifier),
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        // Its own icon: the sleep timer has the moon.
+                        SettingRow(title = "Theme", icon = Icons.Default.Contrast)
+                        SettingBlock {
+                            // "Match device" gets more room (it wrapped on a 360 dp phone); all as high as the highest.
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)
+                            ) {
+                                listOf(
+                                    ThemeMode.SYSTEM to "Match device",
+                                    ThemeMode.LIGHT to "Light",
+                                    ThemeMode.DARK to "Dark"
+                                ).forEach { (mode, label) ->
+                                    val selected = preferences.themeMode == mode
+                                    ChoiceChip(
+                                        label = label,
+                                        selected = selected,
+                                        modifier = Modifier
+                                            .weight(if (mode == ThemeMode.SYSTEM) 1.5f else 1f)
+                                            .fillMaxHeight()
+                                            .selectable(selected = selected, role = Role.RadioButton) { onSetThemeMode(mode) }
+                                            .testTag("setting_theme_$mode")
                                     )
                                 }
                             }
@@ -386,59 +357,52 @@ fun SettingsScreen(
                 }
 
                 item {
+                    // The week's numbers are in Diagnostics (recStatsLines).
                     SettingsSectionCard(title = "Recommendations") {
-                        Text(
-                            text = "Home and the Music tab pick videos and songs on this phone, from what you watch and " +
-                                "listen to here. Nothing is sent to an account.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        recStats?.let { (home, music) ->
-                            RecStatsBlock("Home", home, music = false)
-                            RecStatsBlock("Music (Quick picks)", music, music = true)
-                        }
+                        SettingNote("Home and Music are picked on this phone from what you play, without an account")
                         if (hiddenChannels > 0) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                                Text(
-                                    if (hiddenChannels == 1) "1 channel hidden (\"Don't recommend channel\")"
-                                    else "$hiddenChannels channels hidden (\"Don't recommend channel\")",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                TextButton(onClick = onShowHiddenChannels, modifier = Modifier.testTag("show_hidden_channels")) {
-                                    Text("Show again", modifier = Modifier.flareTint())
+                            SettingDivider()
+                            SettingRow(
+                                icon = Icons.Default.VisibilityOff,
+                                title = "Hidden channels",
+                                subtitle = "$hiddenChannels hidden with \"Don't recommend channel\"",
+                                trailing = {
+                                    SettingTextAction(
+                                        text = "Show again",
+                                        onClick = onShowHiddenChannels,
+                                        modifier = Modifier.testTag("show_hidden_channels")
+                                    )
                                 }
-                            }
+                            )
                         }
                     }
                 }
 
                 item {
                     SettingsSectionCard(title = "Backup & restore") {
-                        Text(
-                            text = "No account needed: subscriptions, playlists, likes, history, searches and settings " +
-                                "are saved in one file. Import it on a new phone to continue where you left off.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        SettingRow(
+                            icon = Icons.Default.ImportExport,
+                            title = "Backup file",
+                            subtitle = "Your library, history and settings in one file, for a new phone"
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            OutlinedButton(onClick = onExportBackup, modifier = Modifier.weight(1f).testTag("backup_export")) {
-                                Text("Export", modifier = Modifier.flareTint())
-                            }
-                            OutlinedButton(onClick = onImportBackup, modifier = Modifier.weight(1f).testTag("backup_import")) {
-                                Text("Import", modifier = Modifier.flareTint())
+                        SettingBlock {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(onClick = onExportBackup, modifier = Modifier.weight(1f).testTag("backup_export")) {
+                                    Text("Export", modifier = Modifier.flareTint())
+                                }
+                                OutlinedButton(onClick = onImportBackup, modifier = Modifier.weight(1f).testTag("backup_import")) {
+                                    Text("Import", modifier = Modifier.flareTint())
+                                }
                             }
                         }
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-                        SettingToggleRow(
+                        SettingDivider()
+                        SettingSwitchRow(
                             icon = Icons.Default.Backup,
-                            title = "Automatic daily backup",
-                            subtitle = if (preferences.autoBackupFolder.isBlank()) "Pick a folder once (for example a Google Drive folder)"
-                            else "To ${BackupFolder.displayName(preferences.autoBackupFolder)}" +
-                                (if (preferences.lastAutoBackupAt > 0) " \u2022 last ${formatAgo(preferences.lastAutoBackupAt)}" else "") +
-                                " \u2022 keeps the newest 7",
+                            title = "Daily backup",
+                            subtitle = if (preferences.autoBackupFolder.isBlank()) "Choose a folder once"
+                            else "To ${BackupFolder.displayName(preferences.autoBackupFolder).substringAfterLast('/')}" +
+                                (if (preferences.lastAutoBackupAt > 0) " · ${formatAgo(preferences.lastAutoBackupAt)}" else "") +
+                                " · newest ${BackupFolder.KEEP} kept",
                             checked = preferences.autoBackupEnabled && preferences.autoBackupFolder.isNotBlank(),
                             onCheckedChange = { on ->
                                 if (on && preferences.autoBackupFolder.isBlank()) onChooseBackupFolder() else onToggleAutoBackup(on)
@@ -446,20 +410,37 @@ fun SettingsScreen(
                             testTag = "backup_auto_switch"
                         )
                         if (preferences.autoBackupFolder.isNotBlank()) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SettingActions {
                                 TextButton(onClick = onChooseBackupFolder) { Text("Change folder", modifier = Modifier.flareTint()) }
                                 TextButton(onClick = onBackupNow) { Text("Back up now", modifier = Modifier.flareTint()) }
                             }
                         }
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-                        ListEntryRow(
+                        SettingDivider()
+                        SettingRow(
                             icon = Icons.Default.History,
                             title = "Import YouTube history",
-                            subtitle = "watch-history.json from Google Takeout (JSON format) seeds history and recommendations",
-                            onClick = onImportTakeoutHistory,
-                            trailing = null
+                            subtitle = "From Google Takeout (watch-history.json)",
+                            modifier = Modifier
+                                .clickable(role = Role.Button, onClick = onImportTakeoutHistory)
+                                .testTag("setting_import_history_row")
                         )
                     }
+                }
+
+                item {
+                    DiagnosticsCard(
+                        lastStart = lastStart,
+                        pipStats = pipStats,
+                        tapFixes = tapFixes,
+                        autoplay = autoplayDiagnostics,
+                        upNext = upNextStats,
+                        fallback = fallbackDiagnostics,
+                        recStats = recStats,
+                        askTrace = askTrace,
+                        recentBlocked = recentBlocked,
+                        showStartTime = preferences.showStartTime,
+                        onToggleShowStartTime = onToggleShowStartTime
+                    )
                 }
             }
         }
@@ -474,49 +455,46 @@ fun SettingsScreen(
     }
 }
 
-/**
- * A row's current value at its end ("45 min", "Off"): bold, in the logo's colours when [active].
- * 12 dp from the row's text (they ran together: "videoOff") and at least a switch wide, so the
- * text beside it wraps where a switch row's does.
- */
+/** A choice among a few (theme, smart download size); the chosen one in the logo's colours. */
 @Composable
-private fun SettingValue(text: String, active: Boolean) {
-    Box(contentAlignment = Alignment.CenterEnd, modifier = Modifier.padding(start = 12.dp).widthIn(min = 52.dp)) {
-        // The gradient spans the text itself, not the box around it.
-        Text(
-            text,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = FontWeight.Bold,
-            modifier = if (active) Modifier.flareTint() else Modifier
-        )
+private fun ChoiceChip(label: String, selected: Boolean, modifier: Modifier) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = modifier.then(if (selected) Modifier.flareBackground(RoundedCornerShape(12.dp)) else Modifier)
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp)) {
+            // The gradient spans the label itself.
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                textAlign = TextAlign.Center,
+                modifier = if (selected) Modifier.flareTint() else Modifier
+            )
+        }
     }
 }
 
-/** One list's last week and what its ranking learned, in plain words. */
-@Composable
-private fun RecStatsBlock(title: String, s: RecStats, music: Boolean) {
-    val watched = if (music) "listened to most of the way" else "watched most of the way"
-    val new = if (music) "by artists new to you" else "from channels new to you"
-    val lines = buildList {
-        add(
-            "Last 7 days: ${s.shown} shown, ${s.opened} opened, ${s.good} $watched" +
-                (if (s.goodNew > 0) " (${s.goodNew} $new)" else "") + "."
-        )
-        if (s.leftAtOnce > 0) add("${s.leftAtOnce} left within seconds (suggested less from then on).")
-        dislikesLine(s.dislikes, music)?.let(::add)
-        if (s.playShare >= 0) add("${Math.round(s.playShare * 100)} % of the time you ${if (music) "listened" else "watched"} started here.")
-        add(
-            if (s.learning) "Learning from your choices: ${s.learnedFrom} picks, ${s.learnedGood} good ones" +
-                (if (s.learnedAt > 0) " (updated ${formatAgo(s.learnedAt)})." else ".")
-            else "Starts learning from your choices after ${RecRanker.MIN_ROWS} picks (now ${s.learnedFrom})."
-        )
+/** One list's last week and what its ranking learned, in plain words (Diagnostics). */
+internal fun recStatsLines(s: RecStats, music: Boolean): List<String> = buildList {
+    val most = if (music) "mostly played" else "mostly watched"
+    val new = if (music) "by new artists" else "from new channels"
+    add(
+        "Last 7 days: ${s.shown} shown · ${s.opened} opened · ${s.good} $most" +
+            (if (s.goodNew > 0) " (${s.goodNew} $new)" else "") + "."
+    )
+    if (s.leftAtOnce > 0) add("${s.leftAtOnce} left within seconds (now suggested less).")
+    dislikesLine(s.dislikes, music)?.let(::add)
+    if (s.playShare >= 0) {
+        add("${Math.round(s.playShare * 100)}% of your ${if (music) "listening" else "watch time"} started here.")
     }
-    Spacer(modifier = Modifier.height(10.dp))
-    Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-    lines.forEach {
-        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
+    add(
+        if (s.learning) "Learning: ${s.learnedFrom} picks, ${s.learnedGood} good" +
+            (if (s.learnedAt > 0) " · updated ${formatAgo(s.learnedAt)}." else ".")
+        else "Learning starts after ${RecRanker.MIN_ROWS} picks (${s.learnedFrom} so far)."
+    )
 }
 
 /**
@@ -531,7 +509,7 @@ internal fun dislikesLine(d: DislikeCounts?, music: Boolean): String? {
         "${d.leftOut} left out (2 or more dislikes)."
 }
 
-/** Smart download size, refresh, and the remembered download qualities. */
+/** Smart download size and refresh, the up-next cache, and the remembered download qualities. */
 @Composable
 private fun DownloadsCard(
     preferences: ShieldPreferencesState,
@@ -540,104 +518,97 @@ private fun DownloadsCard(
     onResetDownloadQuality: (Boolean) -> Unit,
     onToggleUpNextCache: (Boolean) -> Unit
 ) {
+    var upNextInfo by rememberSaveable { mutableStateOf(false) }
     SettingsSectionCard(title = "Downloads") {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp).flareTint())
-            Spacer(modifier = Modifier.width(10.dp))
-            Text("Smart downloads (music)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-        }
-        Text(
-            "Songs picked from what you listen to (plus some new ones), kept inside the app for offline listening. " +
-                "Updates once a day on Wi-Fi while charging.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+        SettingRow(
+            icon = Icons.Default.AutoAwesome,
+            title = "Smart downloads",
+            subtitle = "A mix of your music, updated daily on Wi-Fi while charging"
         )
-        Spacer(modifier = Modifier.height(10.dp))
-        SmartDownloads.SIZE_OPTIONS_MB.chunked(3).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-                row.forEach { mb ->
-                    val selected = preferences.smartSizeMb == mb
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (selected) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .weight(1f)
-                            .then(if (selected) Modifier.flareBackground(RoundedCornerShape(12.dp)) else Modifier)
-                            .clickable { onSetSmartSize(mb) }
-                            .testTag("smart_size_$mb")
-                    ) {
-                        Text(
-                            sizeLabel(mb),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp).then(if (selected) Modifier.flareTint() else Modifier),
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+        SettingBlock(bottom = if (preferences.smartSizeMb > 0) 0.dp else SettingRowSpec.PadVertical) {
+            SmartDownloads.SIZE_OPTIONS_MB.chunked(3).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    row.forEach { mb ->
+                        ChoiceChip(
+                            label = sizeLabel(mb),
+                            selected = preferences.smartSizeMb == mb,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { onSetSmartSize(mb) }
+                                .testTag("smart_size_$mb")
                         )
                     }
                 }
             }
-        }
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            buildString {
-                if (preferences.smartSizeMb > 0) {
-                    append("≈ ${SmartDownloads.estimatedSongs(preferences.smartSizeMb)} songs (M4A, about 1 MB per minute)")
-                } else {
-                    append("Off")
-                }
-                if (preferences.lastSmartRefreshAt > 0) append(" · last update ${formatAgo(preferences.lastSmartRefreshAt)}")
-                if (preferences.smartSummary.isNotBlank()) append(": ${preferences.smartSummary}")
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        if (preferences.smartSizeMb > 0) {
-            TextButton(onClick = onRefreshSmart, modifier = Modifier.testTag("smart_refresh_now")) {
-                Text("Refresh now (on Wi-Fi)", modifier = Modifier.flareTint())
-            }
-        }
-        HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-        SettingToggleRow(
-            icon = Icons.Default.CloudOff,
-            title = "Keep next songs ready",
-            subtitle = "While YouTube Music plays, its next ${UpNextCache.WINDOW} songs are downloaded (also on mobile data), " +
-                "so they play if the connection drops. Kept in the app's cache, at most " +
-                "${UpNextCache.CAP_BYTES / (1024 * 1024)} MB, emptied when the app is swiped away. " +
-                "Without a connection, downloaded songs play in any case.",
-            checked = preferences.upNextCacheEnabled,
-            onCheckedChange = onToggleUpNextCache,
-            testTag = "setting_up_next_cache_switch"
-        )
-        HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-        QualityLine("Video download quality", preferences.downloadVideoQuality) { onResetDownloadQuality(false) }
-        QualityLine("Song download quality", preferences.downloadMusicQuality) { onResetDownloadQuality(true) }
-        Text(
-            "Downloads are saved to Movies/StreamShield and Music/StreamShield.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 6.dp)
-        )
-    }
-}
-
-@Composable
-private fun QualityLine(title: String, remembered: Int, onReset: () -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium)
             Text(
-                when {
-                    remembered < 0 -> "Ask each time"
-                    remembered == 0 -> "Audio only (remembered)"
-                    else -> "${remembered}p (remembered)"
+                buildString {
+                    if (preferences.smartSizeMb > 0) {
+                        append("≈ ${SmartDownloads.estimatedSongs(preferences.smartSizeMb)} songs")
+                    } else {
+                        append("Off")
+                    }
+                    if (preferences.lastSmartRefreshAt > 0) append(" · updated ${formatAgo(preferences.lastSmartRefreshAt)}")
+                    if (preferences.smartSummary.isNotBlank()) append(": ${preferences.smartSummary}")
                 },
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        if (remembered >= 0) TextButton(onClick = onReset) { Text("Ask again", modifier = Modifier.flareTint()) }
+        if (preferences.smartSizeMb > 0) {
+            SettingActions {
+                TextButton(onClick = onRefreshSmart, modifier = Modifier.testTag("smart_refresh_now")) {
+                    Text("Update now (Wi-Fi)", modifier = Modifier.flareTint())
+                }
+            }
+        }
+        SettingDivider()
+        SettingSwitchRow(
+            icon = Icons.Default.CloudOff,
+            title = "Keep next songs ready",
+            subtitle = "Saves the next ${UpNextCache.WINDOW} songs for when the signal drops",
+            checked = preferences.upNextCacheEnabled,
+            onCheckedChange = onToggleUpNextCache,
+            testTag = "setting_up_next_cache_switch",
+            learnMore = { upNextInfo = true }
+        )
+        SettingDivider()
+        QualityRow(Icons.Default.Hd, "Video quality", preferences.downloadVideoQuality) { onResetDownloadQuality(false) }
+        SettingDivider()
+        QualityRow(Icons.Default.MusicNote, "Song quality", preferences.downloadMusicQuality) { onResetDownloadQuality(true) }
+        SettingDivider()
+        SettingRow(
+            icon = Icons.Default.Folder,
+            title = "Download folders",
+            subtitle = "Movies/StreamShield and Music/StreamShield"
+        )
     }
+    if (upNextInfo) {
+        InfoDialog(title = "Keep next songs ready", text = upNextInfoText(), onDismiss = { upNextInfo = false })
+    }
+}
+
+/** "Learn more" for the up-next cache, from its own limits. */
+internal fun upNextInfoText(): String =
+    "While YouTube Music plays, its next ${UpNextCache.WINDOW} songs are saved, also on mobile data, so they " +
+        "keep playing if the connection drops. They are kept in the app's cache, at most " +
+        "${UpNextCache.CAP_BYTES / (1024 * 1024)} MB, and cleared when you swipe the app away. " +
+        "Your downloaded songs play without a connection either way."
+
+/** A remembered download quality ("Ask each time" until one is chosen), with "Ask again". */
+@Composable
+private fun QualityRow(icon: ImageVector, title: String, remembered: Int, onReset: () -> Unit) {
+    SettingRow(
+        icon = icon,
+        title = title,
+        subtitle = when {
+            remembered < 0 -> "Ask each time"
+            remembered == 0 -> "Audio only"
+            else -> "${remembered}p"
+        },
+        trailing = if (remembered >= 0) {
+            { SettingTextAction(text = "Ask again", onClick = onReset) }
+        } else null
+    )
 }
 
 private fun sizeLabel(mb: Int): String = when {
@@ -649,7 +620,135 @@ private fun sizeLabel(mb: Int): String = when {
 /** Playback interruptions seen in picture-in-picture (shown in Diagnostics). */
 data class PipStats(val refusedPauses: Int, val systemPauses: Int, val stalls: Int)
 
-/** What happened while the last video started: helps tell ad-related delays from other ones. */
+/** One line of Diagnostics: drawn on screen, and copied as text by its Copy button. */
+internal sealed interface DiagnosticItem {
+    /** A small heading over the lines after it. */
+    data class Heading(val text: String) : DiagnosticItem
+    /** A label with its value at the end of the line. */
+    data class Value(val label: String, val value: String) : DiagnosticItem
+    /** A line of its own: [strong] for a video's title; [oneLine] is cut on screen, copied whole. */
+    data class Line(val text: String, val strong: Boolean = false, val oneLine: Boolean = false) : DiagnosticItem
+}
+
+/**
+ * Everything Diagnostics shows: how the last video started (helps tell ad-related delays from
+ * other ones), picture-in-picture, missed taps, background autoplay, the up-next cache and
+ * downloaded songs, the recommendation lists' week, the last Ask answers and recently blocked
+ * requests. The first item is always the "Last video start" heading.
+ */
+internal fun diagnosticItems(
+    lastStart: StartDiagnostics?,
+    pipStats: PipStats = PipStats(0, 0, 0),
+    tapFixes: Pair<Int, String> = 0 to "",
+    autoplay: AutoplayDiagnostics = AutoplayDiagnostics(),
+    upNext: UpNextCache.Stats = UpNextCache.Stats(),
+    fallback: FallbackDiagnostics = FallbackDiagnostics(),
+    recStats: Pair<RecStats, RecStats>? = null,
+    askTrace: List<String> = emptyList(),
+    recentBlocked: List<String> = emptyList()
+): List<DiagnosticItem> = buildList {
+    fun seconds(ms: Int, missing: String = "?") =
+        if (ms >= 0) String.format(Locale.US, "%.1f s", ms / 1000.0) else missing
+    fun clock(at: Long) = java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(java.util.Date(at))
+
+    add(DiagnosticItem.Heading("Last video start"))
+    if (lastStart == null) {
+        add(DiagnosticItem.Line("Play a video to see its start time."))
+    } else {
+        add(DiagnosticItem.Line(lastStart.title.ifBlank { "Last video" }, strong = true, oneLine = true))
+        // A long gap between these two means the player waited; a slow first one means the
+        // page / network was slow.
+        add(DiagnosticItem.Value("Video data", seconds(lastStart.loadMs)))
+        add(DiagnosticItem.Value("Playing", seconds(lastStart.startMs)))
+        if (lastStart.freshLoad) {
+            // A video page loaded from the app (its lists, a link): when YouTube's page was
+            // ready, timed from the page's start like the two lines above. A video playing
+            // long before its controls and list are drawn shows up here.
+            add(DiagnosticItem.Value("Scripts ready", seconds(lastStart.domMs, "not seen")))
+            add(DiagnosticItem.Value("Controls ready", seconds(lastStart.controlsMs, "not seen")))
+            add(DiagnosticItem.Value("Title and list", seconds(lastStart.pageMs, "not seen")))
+            if (lastStart.tapToPageMs >= 0) add(DiagnosticItem.Value("Tap to page start", seconds(lastStart.tapToPageMs)))
+            if (lastStart.appOpenMs >= 0) {
+                add(DiagnosticItem.Value("App open (at tap)", String.format(Locale.US, "%.0f s", lastStart.appOpenMs / 1000.0)))
+            }
+        }
+        add(DiagnosticItem.Value("Ad blocking", if (lastStart.adBlockEnabled) "on" else "off"))
+        add(DiagnosticItem.Value("Ads removed", lastStart.adsPruned.toString()))
+        add(DiagnosticItem.Value("Time in ad state", if (lastStart.adMs > 0) seconds(lastStart.adMs) else "none"))
+        add(DiagnosticItem.Value("Skipped 17 s timers", lastStart.timersBoosted.toString()))
+    }
+    if (pipStats.refusedPauses > 0 || pipStats.systemPauses > 0 || pipStats.stalls > 0) {
+        add(DiagnosticItem.Value("PiP: page pauses refused", pipStats.refusedPauses.toString()))
+        add(DiagnosticItem.Value("PiP: system pauses", pipStats.systemPauses.toString()))
+        add(DiagnosticItem.Value("PiP: stalls", pipStats.stalls.toString()))
+    }
+    if (tapFixes.first > 0) {
+        add(DiagnosticItem.Value("Missed taps fixed", tapFixes.first.toString()))
+        add(DiagnosticItem.Value("Covering the button", tapFixes.second.ifBlank { "?" }))
+    }
+    if (autoplay.method.isNotBlank()) {
+        val how = when (autoplay.method) {
+            "page" -> "opened the next video"
+            "queue" -> "YouTube Music's next track"
+            "player" -> "the page's next track"
+            "none" -> "nothing to play next"
+            "app" -> "back from downloaded songs"
+            else -> autoplay.method
+        }
+        add(DiagnosticItem.Value("Background autoplay (${clock(autoplay.methodAt)})", how))
+    }
+    if (autoplay.gapResult.isNotBlank()) add(DiagnosticItem.Value("Background next-video gap", autoplay.gapResult))
+    if (upNext.songs > 0 || upNext.fetched > 0 || upNext.failed > 0) {
+        add(
+            DiagnosticItem.Value(
+                "Next songs saved",
+                String.format(Locale.US, "%d songs, %.1f MB", upNext.songs, upNext.bytes / (1024.0 * 1024.0))
+            )
+        )
+        add(DiagnosticItem.Value("Saved / failed", "${upNext.fetched} / ${upNext.failed}"))
+    }
+    if (fallback.at > 0) {
+        add(
+            DiagnosticItem.Value(
+                "Switched to downloads (${clock(fallback.at)})",
+                fallback.reason + (if (fallback.songs > 0) ", ${fallback.songs} songs" else "")
+            )
+        )
+        if (fallback.stopped.isNotBlank()) add(DiagnosticItem.Value("Downloads stopped", fallback.stopped))
+        if (fallback.back.isNotBlank()) add(DiagnosticItem.Value("Back to YouTube Music", fallback.back))
+    }
+    recStats?.let { (home, music) ->
+        add(DiagnosticItem.Heading("Recommendations: Home"))
+        recStatsLines(home, music = false).forEach { add(DiagnosticItem.Line(it)) }
+        add(DiagnosticItem.Heading("Recommendations: Music (Quick picks)"))
+        recStatsLines(music, music = true).forEach { add(DiagnosticItem.Line(it)) }
+    }
+    if (askTrace.isNotEmpty()) {
+        add(DiagnosticItem.Heading("Ask: last answers"))
+        askTrace.forEach { add(DiagnosticItem.Line(it)) }
+    }
+    if (recentBlocked.isNotEmpty()) {
+        add(DiagnosticItem.Heading("Recently blocked"))
+        recentBlocked.take(8).forEach { add(DiagnosticItem.Line(it, oneLine = true)) }
+    }
+}
+
+/** Diagnostics as plain text, to share: [header], then one line per item, headings set apart. */
+internal fun diagnosticsText(header: String, items: List<DiagnosticItem>): String = buildString {
+    append(header)
+    items.forEach { item ->
+        when (item) {
+            is DiagnosticItem.Heading -> append("\n\n").append(item.text)
+            is DiagnosticItem.Value -> append('\n').append(item.label).append(": ").append(item.value)
+            is DiagnosticItem.Line -> append('\n').append(item.text)
+        }
+    }
+}
+
+/**
+ * Diagnostics, last in Settings and folded into one row: the "Show start time" switch and the
+ * numbers above ([diagnosticItems]), with Copy so they can be shared from the phone.
+ */
 @Composable
 private fun DiagnosticsCard(
     lastStart: StartDiagnostics?,
@@ -658,139 +757,103 @@ private fun DiagnosticsCard(
     autoplay: AutoplayDiagnostics,
     upNext: UpNextCache.Stats,
     fallback: FallbackDiagnostics,
+    recStats: Pair<RecStats, RecStats>?,
+    askTrace: List<String>,
     recentBlocked: List<String>,
     showStartTime: Boolean,
-    onToggleShowStartTime: (Boolean) -> Unit,
-    askTrace: List<String>
+    onToggleShowStartTime: (Boolean) -> Unit
 ) {
-    SettingsSectionCard(title = "Diagnostics") {
-        SettingToggleRow(
-            icon = Icons.Default.Speed,
-            title = "Show start time",
-            subtitle = "A short note each time a video starts: how long it took and how many ads were removed",
-            checked = showStartTime,
-            onCheckedChange = onToggleShowStartTime,
-            testTag = "setting_show_start_time_switch"
+    var open by rememberSaveable { mutableStateOf(false) }
+    val turn by animateFloatAsState(if (open) 180f else 0f, label = "diagnosticsChevron")
+    SettingsSectionCard(title = null) {
+        SettingRow(
+            icon = Icons.Default.Analytics,
+            title = "Diagnostics",
+            subtitle = "Start times and other numbers",
+            modifier = Modifier
+                .clickable(role = Role.Button, onClickLabel = if (open) "Collapse" else "Expand") { open = !open }
+                .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }
+                .testTag("settings_diagnostics_row"),
+            trailing = {
+                Icon(
+                    Icons.Default.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.rotate(turn)
+                )
+            }
         )
-        HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-        if (lastStart == null) {
-            Text(
-                text = "Play a video to see how long it took to start.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        } else {
-            Text(
-                text = lastStart.title.ifBlank { "Last video" },
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            // A long gap between these two means the player waited; a slow first one means the
-            // page / network was slow.
-            DiagnosticLine(
-                "Video data loaded",
-                if (lastStart.loadMs >= 0) String.format(Locale.US, "%.1f s", lastStart.loadMs / 1000.0) else "?"
-            )
-            DiagnosticLine(
-                "Playback started",
-                if (lastStart.startMs >= 0) String.format(Locale.US, "%.1f s", lastStart.startMs / 1000.0) else "?"
-            )
-            if (lastStart.freshLoad) {
-                // A video page loaded from the app (its lists, a link): when YouTube's page was
-                // ready, timed from the page's start like the two lines above. A video playing
-                // long before its controls and list are drawn shows up here.
-                val ms = { v: Int -> if (v >= 0) String.format(Locale.US, "%.1f s", v / 1000.0) else "not seen" }
-                DiagnosticLine("YouTube's scripts ready", ms(lastStart.domMs))
-                DiagnosticLine("Player controls built", ms(lastStart.controlsMs))
-                DiagnosticLine("Title / list under the video", ms(lastStart.pageMs))
-                if (lastStart.tapToPageMs >= 0) {
-                    DiagnosticLine("From the tap to the page's start", ms(lastStart.tapToPageMs))
-                }
-                if (lastStart.appOpenMs >= 0) {
-                    DiagnosticLine(
-                        "App open for (at the tap)",
-                        String.format(Locale.US, "%.0f s", lastStart.appOpenMs / 1000.0)
-                    )
-                }
-            }
-            DiagnosticLine("Ad shield", if (lastStart.adBlockEnabled) "on" else "off")
-            DiagnosticLine("Ads removed before playback", lastStart.adsPruned.toString())
-            DiagnosticLine(
-                "Time in ad state",
-                if (lastStart.adMs > 0) String.format(Locale.US, "%.1f s", lastStart.adMs / 1000.0) else "none"
-            )
-            DiagnosticLine("17 s player timers skipped", lastStart.timersBoosted.toString())
-        }
-        if (pipStats.refusedPauses > 0 || pipStats.systemPauses > 0 || pipStats.stalls > 0) {
-            DiagnosticLine("PiP: page pauses refused", pipStats.refusedPauses.toString())
-            DiagnosticLine("PiP: system pauses", pipStats.systemPauses.toString())
-            DiagnosticLine("PiP: stalls (waiting for data)", pipStats.stalls.toString())
-        }
-        if (tapFixes.first > 0) {
-            DiagnosticLine("Play/pause taps the page missed (fixed)", tapFixes.first.toString())
-            DiagnosticLine("On top of the button", tapFixes.second.ifBlank { "?" })
-        }
-        if (autoplay.method.isNotBlank()) {
-            val how = when (autoplay.method) {
-                "page" -> "opened the next video"
-                "queue" -> "YouTube Music's next track"
-                "player" -> "the page's next track"
-                "none" -> "nothing to play next"
-                "app" -> "back from downloaded songs"
-                else -> autoplay.method
-            }
-            val at = java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(java.util.Date(autoplay.methodAt))
-            DiagnosticLine("Autoplay in the background ($at)", how)
-        }
-        if (autoplay.gapResult.isNotBlank()) {
-            DiagnosticLine("Next video after one ended in the background", autoplay.gapResult)
-        }
-        if (upNext.songs > 0 || upNext.fetched > 0 || upNext.failed > 0) {
-            DiagnosticLine(
-                "Next songs ready (cache)",
-                String.format(Locale.US, "%d songs, %.1f MB", upNext.songs, upNext.bytes / (1024.0 * 1024.0))
-            )
-            DiagnosticLine("Next songs downloaded / failed", "${upNext.fetched} / ${upNext.failed}")
-        }
-        if (fallback.at > 0) {
-            val at = java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(java.util.Date(fallback.at))
-            DiagnosticLine(
-                "Downloaded songs instead of YouTube Music ($at)",
-                fallback.reason + (if (fallback.songs > 0) ", ${fallback.songs} songs" else "")
-            )
-            if (fallback.stopped.isNotBlank()) DiagnosticLine("Downloaded songs stopped", fallback.stopped)
-            if (fallback.back.isNotBlank()) DiagnosticLine("Back to YouTube Music", fallback.back)
-        }
-        if (askTrace.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = "Ask: last answers",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            askTrace.forEach { entry ->
-                Text(
-                    text = entry,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(vertical = 3.dp)
+        AnimatedVisibility(
+            visible = open,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Column {
+                SettingDivider()
+                SettingSwitchRow(
+                    icon = Icons.Default.AvTimer,
+                    title = "Show start time",
+                    subtitle = "A note when a video starts: how long it took, ads removed",
+                    checked = showStartTime,
+                    onCheckedChange = onToggleShowStartTime,
+                    testTag = "setting_show_start_time_switch"
+                )
+                SettingFullDivider()
+                DiagnosticsData(
+                    diagnosticItems(lastStart, pipStats, tapFixes, autoplay, upNext, fallback, recStats, askTrace, recentBlocked)
                 )
             }
         }
-        if (recentBlocked.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(10.dp))
+    }
+}
+
+/**
+ * The numbers, across the card (they need the width): not on the rows' text column. The first
+ * heading shares its line with Copy.
+ */
+@Composable
+private fun DiagnosticsData(items: List<DiagnosticItem>) {
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    Column(modifier = Modifier.fillMaxWidth().padding(start = SettingRowSpec.Edge, end = SettingRowSpec.Edge, bottom = 8.dp)) {
+        val first = items.firstOrNull() as? DiagnosticItem.Heading
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Text(
-                text = "Recently blocked requests",
+                text = first?.text.orEmpty(),
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
             )
-            recentBlocked.take(8).forEach { entry ->
-                Text(
-                    text = entry,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            SettingTextAction(
+                text = "Copy",
+                onClick = {
+                    val header = "StreamShield ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}), " +
+                        "Android ${Build.VERSION.RELEASE}, " +
+                        java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(java.util.Date())
+                    clipboard.setText(AnnotatedString(diagnosticsText(header, items)))
+                    // Android 13 and later show their own note when something is copied.
+                    if (Build.VERSION.SDK_INT < 33) Toast.makeText(context, "Diagnostics copied", Toast.LENGTH_SHORT).show()
+                },
+                modifier = Modifier.testTag("diagnostics_copy")
+            )
+        }
+        items.drop(if (first != null) 1 else 0).forEach { item ->
+            when (item) {
+                is DiagnosticItem.Heading -> {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = item.text,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                is DiagnosticItem.Value -> DiagnosticLine(item.label, item.value)
+                is DiagnosticItem.Line -> Text(
+                    text = item.text,
+                    style = if (item.strong) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodySmall,
+                    maxLines = if (item.oneLine) 1 else Int.MAX_VALUE,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(vertical = 2.dp)
                 )
             }
         }
@@ -810,10 +873,22 @@ private fun DiagnosticLine(label: String, value: String) {
     }
 }
 
+/** The short line about what Ask sends; the rest is behind "Learn more" ([ASK_INFO_TEXT]). */
+internal const val ASK_DATA_NOTE = "Your questions and the video's title, channel, description and captions go to " +
+    "Google, which may use them to improve its products"
+
+/** "Learn more" under the Ask card's note: cost, what is sent, its use, limits, where the key is. */
+internal const val ASK_INFO_TEXT =
+    "• Free: nothing can be charged unless you set up billing in Google AI Studio. Past the free limits, Gemini asks you to wait.\n" +
+        "• Sent to Google: your questions and the video's title, channel, description and captions (its link when it has none, so Gemini can watch it).\n" +
+        "• On the free tier, Google may use what you send to improve its products.\n" +
+        "• Daily limits: a set number of questions, and up to 8 hours of videos without captions.\n" +
+        "• Your key stays on this phone and is not in backups."
+
 /**
  * Ask about videos (optional, off by default): the switch, and while it is on the user's own
  * Gemini key (masked; kept on this phone, see GeminiKeyStore), a check, the page where a free key
- * is made, and what the free tier means for privacy and limits.
+ * is made, and a line on what is sent, with the rest behind "Learn more".
  */
 @Composable
 private fun AskSettingsCard(
@@ -824,78 +899,75 @@ private fun AskSettingsCard(
     onSaveKey: (String) -> Unit,
     onCheckKey: () -> Unit
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    SettingsSectionCard(title = "Ask (AI)") {
-        SettingToggleRow(
-            // The ✦ of the button under videos (SettingToggleRow paints it in the logo's gradient).
+    val context = LocalContext.current
+    var info by rememberSaveable { mutableStateOf(false) }
+    SettingsSectionCard(title = "Ask") {
+        SettingSwitchRow(
+            // The ✦ of the button under videos, in the logo's gradient as every row icon.
             icon = AskSparkleIcon,
             title = "Ask about videos",
-            subtitle = "A ✦ button under videos answers questions about them (summaries, quizzes, anything you ask) " +
-                "with Google's Gemini, using your own free key",
+            subtitle = "Summaries, quizzes and answers by Gemini",
             checked = enabled,
             onCheckedChange = onToggle,
             testTag = "setting_ask_switch"
         )
-        if (!enabled) return@SettingsSectionCard
-        HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-        var key by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
-        var show by remember { mutableStateOf(false) }
-        androidx.compose.material3.OutlinedTextField(
-            value = key,
-            onValueChange = { key = it },
-            singleLine = true,
-            label = { Text(if (hasKey) "Gemini key (saved)" else "Gemini API key") },
-            placeholder = { Text(if (hasKey) "Paste a new key to replace it" else "Paste your key") },
-            visualTransformation = if (show) androidx.compose.ui.text.input.VisualTransformation.None
-            else androidx.compose.ui.text.input.PasswordVisualTransformation(),
-            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                keyboardType = androidx.compose.ui.text.input.KeyboardType.Password
-            ),
-            trailingIcon = {
-                IconButton(onClick = { show = !show }) {
-                    Icon(
-                        if (show) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                        contentDescription = if (show) "Hide key" else "Show key"
-                    )
-                }
-            },
-            modifier = Modifier.fillMaxWidth().testTag("gemini_key_input")
-        )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(
-                onClick = {
-                    onSaveKey(key)
-                    key = ""
-                    show = false
-                },
-                enabled = key.isNotBlank(),
-                modifier = Modifier.testTag("gemini_key_save")
-            ) { Text("Save key", modifier = if (key.isNotBlank()) Modifier.flareTint() else Modifier) }
-            if (hasKey) TextButton(onClick = onCheckKey) { Text("Check key", modifier = Modifier.flareTint()) }
-            TextButton(onClick = {
-                context.startActivity(
-                    android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://aistudio.google.com/apikey"))
+        if (enabled) {
+            var key by rememberSaveable { mutableStateOf("") }
+            var show by remember { mutableStateOf(false) }
+            SettingBlock(bottom = 4.dp) {
+                OutlinedTextField(
+                    value = key,
+                    onValueChange = { key = it },
+                    singleLine = true,
+                    label = { Text(if (hasKey) "Gemini key (saved)" else "Gemini API key") },
+                    placeholder = { Text(if (hasKey) "Paste a new key" else "Paste your key") },
+                    visualTransformation = if (show) androidx.compose.ui.text.input.VisualTransformation.None
+                    else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Password
+                    ),
+                    trailingIcon = {
+                        IconButton(onClick = { show = !show }) {
+                            Icon(
+                                if (show) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (show) "Hide key" else "Show key"
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("gemini_key_input")
                 )
-            }) { Text("Get a free key", modifier = Modifier.flareTint()) }
-        }
-        if (keyStatus.isNotBlank()) {
-            Text(keyStatus, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 6.dp))
-        }
-        Text(
-            "The key is free as long as you don't set up billing in Google AI Studio: without billing nothing can be " +
-                "charged, and past the free limits Gemini only asks you to wait. " +
-                "Your key stays on this phone (not in backups). On Gemini's free tier, Google may use what you send " +
-                "(your questions, the video's captions and link) to improve its products. The free tier allows a limited " +
-                "number of questions a day, and Gemini can watch up to 8 hours of video a day for videos without captions.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        if (hasKey) {
-            TextButton(onClick = { onSaveKey("") }, contentPadding = PaddingValues(0.dp)) {
-                Text("Remove key", color = MaterialTheme.colorScheme.error)
             }
+            SettingActions {
+                TextButton(
+                    onClick = {
+                        onSaveKey(key)
+                        key = ""
+                        show = false
+                    },
+                    enabled = key.isNotBlank(),
+                    modifier = Modifier.testTag("gemini_key_save")
+                ) { Text("Save key", modifier = if (key.isNotBlank()) Modifier.flareTint() else Modifier) }
+                if (hasKey) TextButton(onClick = onCheckKey) { Text("Check key", modifier = Modifier.flareTint()) }
+                TextButton(onClick = {
+                    context.startActivity(
+                        android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://aistudio.google.com/apikey"))
+                    )
+                }) { Text("Get a free key", modifier = Modifier.flareTint()) }
+                if (hasKey) {
+                    TextButton(onClick = { onSaveKey("") }) {
+                        Text("Remove key", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+            if (keyStatus.isNotBlank()) {
+                SettingBlock(bottom = 0.dp) {
+                    Text(keyStatus, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            SettingNote(text = ASK_DATA_NOTE, learnMore = { info = true })
         }
     }
+    if (info) InfoDialog(title = "About Ask and your key", text = ASK_INFO_TEXT, onDismiss = { info = false })
 }
 
 @Composable
@@ -906,40 +978,13 @@ private fun StatBlock(value: String, label: String) {
     }
 }
 
-@Composable
-private fun ListEntryRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
-    trailing: (@Composable () -> Unit)?
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-        Spacer(modifier = Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        if (trailing != null) trailing()
-    }
-}
-
+/**
+ * A Settings card: its title on the icon column, then rows that carry their own 16 dp edges (so
+ * a row's ripple spans the card). Without a [title] the first row heads the card.
+ */
 @Composable
 private fun SettingsSectionCard(
-    title: String,
+    title: String?,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Card(
@@ -953,63 +998,20 @@ private fun SettingsSectionCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(18.dp)
+                .padding(vertical = 8.dp)
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.flareTint()
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            content()
-        }
-    }
-}
-
-@Composable
-private fun SettingToggleRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    testTag: String
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .weight(1f)
-                .padding(end = 12.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(24.dp).flareTint()
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column {
+            if (title != null) {
+                // Padding before the gradient, so it spans the text and not the space around it.
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleSmall
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .padding(start = SettingRowSpec.Edge, end = SettingRowSpec.Edge, top = 8.dp, bottom = 4.dp)
+                        .flareTint()
                 )
             }
+            content()
         }
-        FlareSwitch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = Modifier.testTag(testTag)
-        )
     }
 }

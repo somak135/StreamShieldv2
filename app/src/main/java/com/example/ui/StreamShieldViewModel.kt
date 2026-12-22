@@ -1413,9 +1413,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     }
 
     /**
-     * "Started in 1.3 s · data 0.9 s · 3 ads removed": shown when a video starts (Settings →
-     * Diagnostics can turn it off). "data" is when the video's data was loaded; a long gap after
-     * it means the player waited.
+     * "Started in 1.3 s · data 0.9 s · 3 ads removed": shown when a video starts if Settings →
+     * Diagnostics → "Show start time" is on (off by default). "data" is when the video's data was
+     * loaded; a long gap after it means the player waited.
      */
     private fun startTimeNote(start: StartDiagnostics): String = buildString {
         append("Started in ").append(seconds(start.startMs))

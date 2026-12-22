@@ -153,7 +153,8 @@ page, Music, downloads, pull-to-refresh and Subscribe buttons.
 4. **No anti-adblock dialog** ("Ad blockers are not allowed") after 20+ videos.
 5. **Start delay** (explained 2026-10-24: a 4 s server-side SABR backoff when a stripped pre-roll was
    scheduled; see the report and "Slow video starts" in AGENTS.md).
-   - Compare "Video data loaded" and "Playback started" with the shield on and off, 5 videos each.
+   - Compare "Video data" and "Playing" (Settings → Diagnostics) with the shield on and off, 5
+     videos each.
    - With CDP, find what happens between `loadedmetadata` and `playing`: requests the player
      waits on, and timers.
    - Compare with the same videos in Chrome on the same device.

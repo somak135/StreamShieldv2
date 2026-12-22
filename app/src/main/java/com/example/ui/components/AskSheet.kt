@@ -344,7 +344,7 @@ private fun NeedsKey(onOpenSettings: () -> Unit) {
         Text("Add your Gemini key", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(6.dp))
         Text(
-            "Ask answers with Google's Gemini, using your own free key. Add it in Settings → Ask (AI).",
+            "Ask answers with Google's Gemini, using your own free key. Add it in Settings → Ask.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
