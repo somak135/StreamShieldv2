@@ -1,6 +1,7 @@
 package com.example.ai
 
 import android.content.Context
+import org.json.JSONObject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,18 +24,63 @@ class GeminiKeyStore(context: Context) {
     val modelsCheckedAt: Long get() = prefs.getLong(MODELS_AT, 0L)
     /** Other models to ask when the main one is busy, in order (the light one comes last). */
     val fallbacks: List<String> get() = prefs.getString(FALLBACKS, "").orEmpty().split(',').filter { it.isNotBlank() }
+    /** The free general models this key may use, with Google's prices ([ModelCatalog.candidates]); empty when the price list could not be read. */
+    val candidates: List<ModelCatalog.Candidate> get() = ModelCatalog.candidatesFromJson(prefs.getString(CANDIDATES, "[]").orEmpty())
+    /** What this phone saw of each model ([ModelCatalog.Stats]). */
+    val stats: Map<String, ModelCatalog.Stats> get() = ModelCatalog.statsFromJson(prefs.getString(STATS, "{}").orEmpty())
+
+    /** Models that answered "not found" / "no longer available" (404), with when: left out for a while. */
+    val gone: Map<String, Long> get() = try {
+        val o = JSONObject(prefs.getString(GONE, "{}").orEmpty())
+        o.keys().asSequence().associateWith { o.optLong(it) }
+    } catch (_: Exception) {
+        emptyMap()
+    }
+
+    /**
+     * [model] is gone for this key (Google still listed gemini-2.5-flash-lite as free in December
+     * 2026, but it answered "no longer available to new users"): it leaves the candidates, and
+     * if it wrote the suggestions, the next cheapest model does.
+     */
+    @Synchronized
+    fun markGone(model: String, now: Long) {
+        val left = candidates.filter { it.id != model }
+        val edit = prefs.edit()
+            .putString(GONE, JSONObject(gone + (model to now)).toString())
+            .putString(CANDIDATES, ModelCatalog.candidatesToJson(left))
+        if (liteModel == model) ModelCatalog.lightest(left, this.model)?.let { edit.putString(LITE_MODEL, it) }
+        edit.apply()
+    }
+
+    /** Notes a model's result (any thread). */
+    @Synchronized
+    fun recordStats(model: String, change: (ModelCatalog.Stats) -> ModelCatalog.Stats) {
+        val all = stats.toMutableMap()
+        all[model] = change(all[model] ?: ModelCatalog.Stats())
+        prefs.edit().putString(STATS, ModelCatalog.statsToJson(all)).apply()
+    }
+
     /** The [GeminiClient.PICK_RULE] the models were picked with (an older rule: pick again). */
     val modelsRule: Int get() = prefs.getInt(MODELS_RULE, 0)
 
     fun setKey(value: String) {
         val clean = value.trim()
-        prefs.edit().putString(KEY, clean).remove(MODEL).remove(LITE_MODEL).remove(FALLBACKS).remove(MODELS_AT).apply()
+        // Another key may be another project, with its own models and limits: start afresh.
+        prefs.edit().putString(KEY, clean).remove(MODEL).remove(LITE_MODEL).remove(FALLBACKS).remove(MODELS_AT)
+            .remove(CANDIDATES).remove(STATS).remove(GONE).apply()
         _hasKey.value = clean.isNotBlank()
     }
 
-    fun setModels(model: String, lite: String, now: Long, fallbacks: List<String> = emptyList()) {
+    fun setModels(
+        model: String,
+        lite: String,
+        now: Long,
+        fallbacks: List<String> = emptyList(),
+        candidates: List<ModelCatalog.Candidate> = emptyList()
+    ) {
         prefs.edit().putString(MODEL, model).putString(LITE_MODEL, lite).putLong(MODELS_AT, now)
-            .putString(FALLBACKS, fallbacks.joinToString(",")).putInt(MODELS_RULE, GeminiClient.PICK_RULE).apply()
+            .putString(FALLBACKS, fallbacks.joinToString(",")).putInt(MODELS_RULE, GeminiClient.PICK_RULE)
+            .putString(CANDIDATES, ModelCatalog.candidatesToJson(candidates)).apply()
     }
 
     /** A model is gone: pick them again before the next answer. */
@@ -51,5 +97,8 @@ class GeminiKeyStore(context: Context) {
         private const val MODELS_AT = "models_at"
         private const val MODELS_RULE = "models_rule"
         private const val FALLBACKS = "fallbacks"
+        private const val CANDIDATES = "candidates"
+        private const val STATS = "model_stats"
+        private const val GONE = "gone_models"
     }
 }

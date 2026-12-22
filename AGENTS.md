@@ -487,14 +487,21 @@ installs on a phone over USB.
   - Gemini: REST with the key in the `x-goog-api-key` header, streamed (`alt=sse`). The key is
     kept in `gemini_key.xml`, left out of Android's backups and transfers and of the app's
     backup file; never logged.
-  - Models (tested with a real free key, 22 Dec 2026). The free tier allows Gemini 4 Helium and
-    Hydrogen (`gemini-helium`, `gemini-4-hydrogen`; Neon and Carbon are paid-only, though the key's
-    list shows them), 3.8 Flash and 3.5 Flash-Lite. `pickModels` takes a free Gemini 4 model
-    (`FREE_MAIN_MODELS`, named by hand: their names follow no pattern), else the newest Flash;
-    Flash-Lite for the suggestions and last. Picked again when `PICK_RULE` changes or after a
-    week. Every model often answers 503 "high demand" on the free tier (in about 0.5 s), and 3.8
-    Flash once sent nothing for 90 s: answers ask each model in turn (`answerWithFallbacks`), and
-    an answer without the video that has not started after 30 s counts as busy.
+  - Models are chosen automatically (`ai/ModelCatalog.kt`, owner's choice: no manual setting).
+    Weekly (and on "Check key"), the app reads Google's public pricing page (`PRICING_URL`, no key
+    sent; apps get a Markdown copy, 34 models priced in December 2026): each model's free-tier
+    status and paid output price. Candidates = free general chat models the key lists (no live,
+    tts, image, robotics, preview ...). Order = dearest first (Google's price as the strength
+    measure), equal prices by fewer busy answers, then the newer version; a model mostly busy in
+    the last 6 h or always refusing goes last, one using over 2.5x the tokens of the next swaps
+    with it (`Stats`, results fading by 0.85, from each answer's `usageMetadata`). The cheapest
+    writes the suggestions. A 404 ("no longer available to new users": gemini-2.5-flash-lite,
+    though priced as free) sets a model aside for 30 days. Without the page: the last
+    candidates, else `pickModels` (Gemini 4 Helium/Hydrogen named by hand, else the newest
+    Flash). Every model often answers 503 "high demand" on the free tier (in about 0.5 s), and
+    3.8 Flash once sent nothing for 90 s: answers ask each model in turn (`answerWithFallbacks`;
+    a refusal also goes to the next), and an answer without the video that has not started after
+    30 s counts as busy.
   - Thinking counts against `maxOutputTokens`: with 2048 a summary stopped mid-sentence. Answers
     send `thinkingLevel: low` (Gemini 3 and later; a 400 that mentions thinking is asked again
     without) and allow 6144 tokens. Measured with captions: 1.2-6.8 s to the whole answer;

@@ -23,6 +23,9 @@ class GeminiClient(private val http: OkHttpClient = DEFAULT_HTTP) {
     /** A turn of the conversation: the user's or the model's text. */
     data class Turn(val fromUser: Boolean, val text: String)
 
+    /** What an answer cost: thinking and answer tokens (beyond the question) and the time it took. */
+    data class Usage(val thoughts: Int, val answer: Int, val ms: Long)
+
     /**
      * Why a request failed, in words for the user. [notYetActive]: Google refused a key of the
      * new kind ("AQ.", since May 2026) as unauthenticated, which a key made in the last minute
@@ -72,14 +75,24 @@ class GeminiClient(private val http: OkHttpClient = DEFAULT_HTTP) {
         systemText: String,
         turns: List<Turn>,
         videoUrl: String? = null,
+        onUsage: (Usage) -> Unit = {},
         onText: (String) -> Unit
     ): String {
         if (key.isBlank()) throw GeminiException(Kind.NO_KEY, NO_KEY_TEXT)
         return try {
-            streamOnce(key, model, systemText, turns, videoUrl, thinkLess = true, onText)
+            streamOnce(key, model, systemText, turns, videoUrl, thinkLess = true, onUsage, onText)
         } catch (e: GeminiException) {
             if (!e.thinkingRefused) throw e
-            streamOnce(key, model, systemText, turns, videoUrl, thinkLess = false, onText)
+            streamOnce(key, model, systemText, turns, videoUrl, thinkLess = false, onUsage, onText)
+        }
+    }
+
+    /** Google's public pricing page ([ModelCatalog.PRICING_URL]); no key is sent. Throws IOException. */
+    fun fetchPricing(): String {
+        val request = Request.Builder().url(ModelCatalog.PRICING_URL).get().build()
+        http.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("pricing page: HTTP ${response.code}")
+            return response.body?.string().orEmpty()
         }
     }
 
@@ -90,6 +103,7 @@ class GeminiClient(private val http: OkHttpClient = DEFAULT_HTTP) {
         turns: List<Turn>,
         videoUrl: String?,
         thinkLess: Boolean,
+        onUsage: (Usage) -> Unit,
         onText: (String) -> Unit
     ): String {
         val started = System.currentTimeMillis()
@@ -132,6 +146,7 @@ class GeminiClient(private val http: OkHttpClient = DEFAULT_HTTP) {
             "Gemini $model: ${out.length} chars, first after $firstText ms, all after ${System.currentTimeMillis() - started} ms, " +
                 (if (videoUrl != null) "watching the video, " else "") + SseParser.why(lastData)
         )
+        SseParser.usage(lastData)?.let { (thoughts, answer) -> onUsage(Usage(thoughts, answer, System.currentTimeMillis() - started)) }
         return out.toString()
     }
 
@@ -273,15 +288,15 @@ class GeminiClient(private val http: OkHttpClient = DEFAULT_HTTP) {
         }
 
         /**
-         * Gemini 4 models that the free tier allows, best first (Google's pricing page, December
-         * 2026: Helium and Hydrogen "Free of charge"; Neon and Carbon "not available on the Free
-         * tier"). Their names follow no pattern, so they are named here; a key without them gets
-         * the newest Flash.
+         * Only when Google's pricing page cannot be read ([ModelCatalog] picks the models
+         * otherwise): Gemini 4 models that the free tier allowed in December 2026, best first
+         * (Helium and Hydrogen "Free of charge"; Neon and Carbon "not available on the Free
+         * tier"). A key without them gets the newest Flash.
          */
         val FREE_MAIN_MODELS = listOf("gemini-helium", "gemini-4-hydrogen")
 
         /** Raised when [pickModels] changes: models picked by an older rule are picked again. */
-        const val PICK_RULE = 3
+        const val PICK_RULE = 4
 
         /**
          * The models asked in turn when [main] is busy, before [lite]: the other free Gemini 4
@@ -328,6 +343,13 @@ object SseParser {
         } catch (_: Exception) {
             null
         }
+    }
+
+    /** Thinking and answer tokens of a response's last piece (its usage), or null. */
+    fun usage(dataLine: String): Pair<Int, Int>? {
+        val json = try { JSONObject(dataLine.removePrefix("data:").trim()) } catch (_: Exception) { return null }
+        val usage = json.optJSONObject("usageMetadata") ?: return null
+        return usage.optInt("thoughtsTokenCount") to usage.optInt("candidatesTokenCount")
     }
 
     /** Why a response has no text, for the log: finish reason, block reason and token counts. */

@@ -213,12 +213,8 @@ class AskController(
             var tries = 0
             while (true) {
                 val result = try {
-                    val names = withContext(Dispatchers.IO) { gemini.listModels(key) }
-                    val (main, lite) = GeminiClient.pickModels(names)
-                    // Model names only (no key): which ones this key offers, and which were picked.
-                    android.util.Log.i("StreamShield", "Gemini models: $main, $lite picked from ${names.sorted().joinToString()}")
-                    keys.setModels(main, lite, System.currentTimeMillis(), GeminiClient.pickFallbacks(names, main, lite))
-                    "Key works · answers from $main"
+                    val main = withContext(Dispatchers.IO) { pickModels(key) }
+                    "Key works · answers from $main (picked automatically from Google's free models)"
                 } catch (e: GeminiClient.GeminiException) {
                     if (e.notYetActive && tries < NEW_KEY_RETRIES) null
                     // Here the user is in Settings already.
@@ -237,11 +233,12 @@ class AskController(
         }
     }
 
-    // Blocking (IO): the answer. Each model the key has is asked in turn (the main one, the other
-    // free ones, the light one) while they answer "high demand" (503, often on the free tier in
-    // December 2026; the answer comes in about half a second) or their free limit is reached; a
-    // model that is gone is skipped and the models are picked again next time. All busy: the
-    // light one once more, a moment later.
+    // Blocking (IO): the answer. The models are asked in the order [ModelCatalog.order] gives
+    // (the strongest free one first, balanced by what this phone saw) while they answer "high
+    // demand" (503, often on the free tier in December 2026; refused in about half a second),
+    // their free limit is reached, or they refuse the request (another may take it); a model
+    // that is gone is skipped and the models are picked again next time. Every result is noted
+    // ([GeminiKeyStore.recordStats]). All busy: the lightest once more, a moment later.
     private fun answerWithFallbacks(
         system: String,
         turns: List<GeminiClient.Turn>,
@@ -250,34 +247,109 @@ class AskController(
     ): String {
         val key = keys.key
         refreshModelsIfOld(key)
-        val models = (listOf(keys.model) + keys.fallbacks + keys.liteModel).distinct()
+        val models = modelOrder()
+        var refusal: GeminiClient.GeminiException? = null
+        var anyBusy = false
         for (model in models) {
             try {
-                return gemini.stream(key, model, system, turns, videoUrl, onText)
+                return gemini.stream(key, model, system, turns, videoUrl, onUsage = { usage ->
+                    keys.recordStats(model) { it.answered(usage.thoughts + usage.answer, usage.ms, System.currentTimeMillis()) }
+                }, onText = onText)
             } catch (e: GeminiClient.GeminiException) {
+                val now = System.currentTimeMillis()
                 when (e.kind) {
-                    GeminiClient.Kind.BUSY, GeminiClient.Kind.LIMIT -> Unit
-                    GeminiClient.Kind.MODEL_GONE -> keys.forgetModels()
-                    else -> throw e
+                    GeminiClient.Kind.BUSY, GeminiClient.Kind.LIMIT -> {
+                        anyBusy = true
+                        keys.recordStats(model) { it.busyAnswer(now) }
+                    }
+                    GeminiClient.Kind.MODEL_GONE -> {
+                        keys.markGone(model, now)
+                        if (keys.candidates.isEmpty()) keys.forgetModels()
+                    }
+                    // The same for every model: no use asking the next one.
+                    GeminiClient.Kind.NO_KEY, GeminiClient.Kind.BAD_KEY, GeminiClient.Kind.OFFLINE -> throw e
+                    else -> {
+                        if (refusal == null) refusal = e
+                        keys.recordStats(model) { it.refusal(now) }
+                    }
                 }
                 android.util.Log.i("StreamShield", "Ask: $model ${e.kind.name.lowercase()}, trying the next model")
             }
         }
+        if (!anyBusy) throw refusal ?: GeminiClient.GeminiException(GeminiClient.Kind.OTHER, GeminiClient.OTHER_TEXT)
         Thread.sleep(BUSY_RETRY_MS)
-        return gemini.stream(key, keys.liteModel, system, turns, videoUrl, onText)
+        return gemini.stream(key, keys.liteModel, system, turns, videoUrl, onText = onText)
+    }
+
+    // The models in the order they are asked: ranked again before each answer from Google's prices
+    // (read weekly) and this phone's results; the built-in choice when the price list was never read.
+    private fun modelOrder(): List<String> {
+        val candidates = keys.candidates
+        if (candidates.isEmpty()) return (listOf(keys.model) + keys.fallbacks + keys.liteModel).distinct()
+        return (ModelCatalog.order(candidates, keys.stats, System.currentTimeMillis()) + keys.liteModel).distinct()
     }
 
     // Blocking (IO): models picked by an older rule or more than a week ago (Google adds and
-    // retires models often) are picked again from the key's list; a failure keeps the old ones.
+    // retires models often) are picked again; a failure keeps the old ones.
     private fun refreshModelsIfOld(key: String) {
+        if (keys.modelsRule == GeminiClient.PICK_RULE && System.currentTimeMillis() - keys.modelsCheckedAt < MODELS_MAX_AGE_MS) return
+        runCatching { pickModels(key) }
+    }
+
+    /**
+     * Blocking (IO): picks the models from the key's list and Google's pricing page (free or not,
+     * paid price as the strength measure; [ModelCatalog]); returns the one that answers first.
+     * Without the pricing page: the candidates read before (still offered by the key), else the
+     * built-in choice ([GeminiClient.pickModels]). Throws what listing the key's models throws.
+     */
+    private fun pickModels(key: String): String {
         val now = System.currentTimeMillis()
-        if (keys.modelsRule == GeminiClient.PICK_RULE && now - keys.modelsCheckedAt < MODELS_MAX_AGE_MS) return
-        runCatching { gemini.listModels(key) }.onSuccess { names ->
+        // Models that answered "no longer available" stay out for a while, though still listed.
+        val gone = keys.gone.filterValues { now - it < GONE_MEMORY_MS }.keys
+        val names = gemini.listModels(key).filter { it !in gone }
+        val priced = runCatching { ModelCatalog.parsePricing(gemini.fetchPricing()) }
+            .onFailure { android.util.Log.w("StreamShield", "Gemini price list not read: ${it.javaClass.simpleName}") }
+            .getOrDefault(emptyList())
+        val candidates = ModelCatalog.candidates(names, priced).ifEmpty { keys.candidates.filter { it.id in names } }
+        if (candidates.isEmpty()) {
             val (main, lite) = GeminiClient.pickModels(names)
             val fallbacks = GeminiClient.pickFallbacks(names, main, lite)
             keys.setModels(main, lite, now, fallbacks)
-            android.util.Log.i("StreamShield", "Gemini models picked again: $main, then ${fallbacks.joinToString()}, $lite")
+            android.util.Log.i("StreamShield", "Gemini models (built-in choice): $main, then ${fallbacks.joinToString()}, $lite")
+            return main
         }
+        val order = ModelCatalog.order(candidates, keys.stats, now)
+        val lite = ModelCatalog.lightest(candidates, order.first()) ?: order.last()
+        keys.setModels(order.first(), lite, now, order.drop(1), candidates)
+        // Model names and Google's prices only (no key).
+        android.util.Log.i(
+            "StreamShield",
+            "Gemini models (Google's free list, ${priced.size} priced): " + candidates.joinToString { "${it.id} \$${it.price}" } +
+                "; order " + order.joinToString() + "; light $lite"
+        )
+        return order.first()
+    }
+
+    // Blocking (IO): the suggested questions, from the lightest model; busy, refusing or gone, the
+    // next lightest (at most [SUGGEST_TRIES] models: suggestions are not worth much of the allowance).
+    private fun suggestWithFallbacks(system: String): String {
+        val models = (listOf(keys.liteModel) + modelOrder().reversed()).distinct().take(SUGGEST_TRIES)
+        var last: GeminiClient.GeminiException? = null
+        for (model in models) {
+            try {
+                return gemini.generate(keys.key, model, system, AskPrompts.SUGGESTIONS_PROMPT)
+            } catch (e: GeminiClient.GeminiException) {
+                val now = System.currentTimeMillis()
+                when (e.kind) {
+                    GeminiClient.Kind.NO_KEY, GeminiClient.Kind.BAD_KEY, GeminiClient.Kind.OFFLINE -> throw e
+                    GeminiClient.Kind.MODEL_GONE -> keys.markGone(model, now)
+                    GeminiClient.Kind.BUSY, GeminiClient.Kind.LIMIT -> keys.recordStats(model) { it.busyAnswer(now) }
+                    else -> keys.recordStats(model) { it.refusal(now) }
+                }
+                last = e
+            }
+        }
+        throw last ?: GeminiClient.GeminiException(GeminiClient.Kind.OTHER, GeminiClient.OTHER_TEXT)
     }
 
     private fun loadSuggestions(session: Session) {
@@ -292,13 +364,7 @@ class AskController(
             val text = runCatching {
                 withContext(Dispatchers.IO) {
                     refreshModelsIfOld(keys.key)
-                    try {
-                        gemini.generate(keys.key, keys.liteModel, system, AskPrompts.SUGGESTIONS_PROMPT)
-                    } catch (e: GeminiClient.GeminiException) {
-                        // The light model busy or used up: the main one writes them.
-                        if (e.kind != GeminiClient.Kind.BUSY && e.kind != GeminiClient.Kind.LIMIT) throw e
-                        gemini.generate(keys.key, keys.model, system, AskPrompts.SUGGESTIONS_PROMPT)
-                    }
+                    suggestWithFallbacks(system)
                 }
             }.getOrDefault("")
             session.suggestions = AskPrompts.parseSuggestions(text)
@@ -351,6 +417,9 @@ class AskController(
         /** Both models busy: the main one is asked again after this wait (Google: "try again later"). */
         const val BUSY_RETRY_MS = 2_500L
         const val MODELS_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
+        /** A model that answered "no longer available" is left out this long. */
+        const val GONE_MEMORY_MS = 30L * 24 * 60 * 60 * 1000
+        const val SUGGEST_TRIES = 4
         /** How long an answer waits for the page's captions before Gemini watches the video. */
         const val TRANSCRIPT_WAIT_MS = 12_000L
         /** The sheet is updated at most this often while an answer streams in. */
