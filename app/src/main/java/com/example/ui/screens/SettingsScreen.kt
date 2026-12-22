@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.filled.Backup
 import com.example.data.BackupFolder
 import com.example.data.formatAgo
+import com.example.recommend.DislikeCounts
 import com.example.recommend.RecRanker
 import com.example.recommend.RecStats
 import com.example.data.ShieldPreferencesState
@@ -456,6 +457,7 @@ private fun RecStatsBlock(title: String, s: RecStats, music: Boolean) {
                 (if (s.goodNew > 0) " (${s.goodNew} $new)" else "") + "."
         )
         if (s.leftAtOnce > 0) add("${s.leftAtOnce} left within seconds (suggested less from then on).")
+        dislikesLine(s.dislikes, music)?.let(::add)
         if (s.playShare >= 0) add("${Math.round(s.playShare * 100)} % of the time you ${if (music) "listened" else "watched"} started here.")
         add(
             if (s.learning) "Learning from your choices: ${s.learnedFrom} picks, ${s.learnedGood} good ones" +
@@ -468,6 +470,18 @@ private fun RecStatsBlock(title: String, s: RecStats, music: Boolean) {
     lines.forEach {
         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+/**
+ * How dislikes acted on the list when it was last made, counts only (the measure of the softer
+ * dislikes: a channel is lowered by its dislikes and left out of new suggestions only after 2);
+ * null before a list has counted them.
+ */
+internal fun dislikesLine(d: DislikeCounts?, music: Boolean): String? {
+    d ?: return null
+    val what = if (music) "artist" else "channel"
+    return "Dislikes at the last update: ${d.lowered} $what${if (d.lowered == 1) "" else "s"} lowered, " +
+        "${d.leftOut} left out (2 or more dislikes)."
 }
 
 /** Smart download size, refresh, and the remembered download qualities. */

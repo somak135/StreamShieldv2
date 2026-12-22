@@ -105,6 +105,11 @@ class ForYouRepository(private val context: Context) {
     @Volatile
     private var loaded = false
 
+    /** How dislikes acted on the last list made (Settings; kept in the file); null before one. */
+    @Volatile
+    internal var dislikes: DislikeCounts? = null
+        private set
+
     /** Your strongest topics, strongest first (Home's topic chips; set by the ViewModel). */
     @Volatile
     var topics: () -> List<String> = { emptyList() }
@@ -134,6 +139,7 @@ class ForYouRepository(private val context: Context) {
                 root.optJSONArray("seen")?.let { a -> for (i in 0 until a.length()) seen.add(a.optString(i)) }
                 root.optJSONArray("pageLists")?.let { a -> for (i in 0 until a.length()) pageLists.add(a.optString(i)) }
                 root.optJSONArray("logged")?.let { a -> for (i in 0 until a.length()) logged.add(a.optString(i)) }
+                dislikes = DislikeCounts.fromJson(root.optJSONArray("dislikes"))
                 root.optJSONObject("features")?.let { o ->
                     o.keys().forEach { id ->
                         val f = o.optJSONObject(id) ?: return@forEach
@@ -196,7 +202,11 @@ class ForYouRepository(private val context: Context) {
             val ranked = scoreWithDeep(inputs, now, tally, ForYouRule.DEEP_FETCHES, neighbours)
             val items = ForYouRule.order(learned(ranked.videos, now, random), now, random, shares = ranked.shares)
             rememberFeatures(ranked.videos, items, fresh = true)
-            logList(ranked, items, neighbours, inputs.user)
+            // Channels a dislike lowers, and those left out of D and N (2 or more dislikes).
+            val disliked = inputs.user.dislikedChannels
+            val counts = DislikeCounts(disliked.size, ForYouRule.leftOutByDislikes(disliked).size)
+            dislikes = counts
+            logList(ranked, items, neighbours, inputs.user.quickExitChannels.values.sum(), counts)
 
             prune(inputs, now)
             val note = noteFor(tally, inputs, now, items.isEmpty())
@@ -283,8 +293,14 @@ class ForYouRepository(private val context: Context) {
         learner.clear()
     }
 
-    /** The last week of For you and what its ranking learned, for Settings (IO thread). */
-    suspend fun stats(now: Long = System.currentTimeMillis()): RecStats = withContext(Dispatchers.IO) { learner.stats(log, now) }
+    /**
+     * The last week of For you, what its ranking learned and how dislikes acted on the last list,
+     * for Settings (IO thread).
+     */
+    suspend fun stats(now: Long = System.currentTimeMillis()): RecStats = withContext(Dispatchers.IO) {
+        load()
+        learner.stats(log, now).copy(dislikes = dislikes)
+    }
 
     /**
      * The scores to order by: the learned ranking's, drawn from what it learned (Thompson
@@ -297,17 +313,21 @@ class ForYouRepository(private val context: Context) {
     }
 
     /** One line about a new list (logcat, counts only: no titles or names), to see how it was made. */
-    private fun logList(ranked: RankedVideos, items: List<ForYouVideo>, neighbours: List<String>, user: UserSignals) {
+    private fun logList(
+        ranked: RankedVideos,
+        items: List<ForYouVideo>,
+        neighbours: List<String>,
+        quickExits: Int,
+        dislikes: DislikeCounts
+    ) {
         val byId = ranked.videos.associateBy { it.video.videoId }
         val first = items.take(24).mapNotNull { byId[it.videoId] }
         val shares = ranked.shares.entries.sortedBy { it.key }.joinToString(" ") { "%.2f".format(it.value) }
-        val quickExits = user.quickExitChannels.values.sum()
-        // Channels a dislike lowers, and those left out of D and N (2 or more dislikes).
-        val dislikes = "${user.dislikedChannels.size} lowered, ${ForYouRule.leftOutByDislikes(user.dislikedChannels).size} left out"
         android.util.Log.i(
             "StreamShield",
             "For you: ${items.size} videos of ${ranked.videos.size}; interests [$shares]; " +
-                "neighbour channels ${neighbours.size}; quick exits left out $quickExits; disliked channels $dislikes; " +
+                "neighbour channels ${neighbours.size}; quick exits left out $quickExits; " +
+                "disliked channels ${dislikes.lowered} lowered, ${dislikes.leftOut} left out; " +
                 "first 24: ${first.count { it.newChannel && !it.isSubscriptionUpload }} new channel, " +
                 "${first.count { it.isSubscriptionUpload }} subscriptions, by source " +
                 first.groupingBy { it.video.source.name.lowercase() }.eachCount()
@@ -618,6 +638,7 @@ class ForYouRepository(private val context: Context) {
                 .put("at", _state.value.refreshedAt)
                 .put("gen", _state.value.generation)
                 .put("items", videosJson(_state.value.items))
+            dislikes?.let { root.put("dislikes", it.toJson()) }
             synchronized(this) {
                 root.put("related", cacheJson(related))
                 root.put("deep", cacheJson(deep))

@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.data.BuiltInPlaylist
 import com.example.data.FeedbackType
 import com.example.data.StreamShieldDatabase
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import kotlin.random.Random
@@ -24,8 +25,34 @@ data class RecStats(
     val learnedGood: Int = 0,
     val learnedAt: Long = 0L,
     /** The learned ranking is in use (enough picks to learn from). */
-    val learning: Boolean = false
+    val learning: Boolean = false,
+    /** How dislikes acted on the last list made; null before one has counted them. */
+    val dislikes: DislikeCounts? = null
 )
+
+/**
+ * How dislikes acted on a list when it was made (counts only, no titles or names), so Settings
+ * can show whether the softer dislikes (For you version 6, Quick picks version 5) work.
+ */
+data class DislikeCounts(
+    /** Channels (Music: artists) with a disliked video, each lowered by it. */
+    val lowered: Int,
+    /** Of those, the ones with 2 or more dislikes: no longer followed or suggested as new. */
+    val leftOut: Int
+) {
+    /** For the list's saved file, so Settings has the counts after a restart too. */
+    fun toJson(): JSONArray = JSONArray().put(lowered).put(leftOut)
+
+    companion object {
+        /** From [toJson]; null when missing or damaged. */
+        fun fromJson(a: JSONArray?): DislikeCounts? {
+            if (a == null || a.length() < 2) return null
+            val lowered = a.optInt(0, -1)
+            val leftOut = a.optInt(1, -1)
+            return if (lowered >= 0 && leftOut in 0..lowered) DislikeCounts(lowered, leftOut) else null
+        }
+    }
+}
 
 /**
  * The learned ranking of one list (Home's For you or the Music tab's Quick picks): keeps its

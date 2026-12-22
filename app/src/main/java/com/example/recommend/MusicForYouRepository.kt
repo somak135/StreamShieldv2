@@ -110,6 +110,11 @@ class MusicForYouRepository(private val context: Context) {
     @Volatile
     private var dirty = false
 
+    /** How dislikes acted on the last list made (Settings; kept in the file); null before one. */
+    @Volatile
+    internal var dislikes: DislikeCounts? = null
+        private set
+
     /** Reads the saved state (once). */
     suspend fun load() = withContext(Dispatchers.IO) {
         if (loaded) return@withContext
@@ -142,6 +147,7 @@ class MusicForYouRepository(private val context: Context) {
                 }
                 root.optJSONArray("seen")?.let { a -> for (i in 0 until a.length()) seen.add(a.optString(i)) }
                 root.optJSONArray("logged")?.let { a -> for (i in 0 until a.length()) logged.add(a.optString(i)) }
+                dislikes = DislikeCounts.fromJson(root.optJSONArray("dislikes"))
                 root.optJSONObject("features")?.let { o ->
                     o.keys().forEach { id ->
                         val f = o.optJSONObject(id) ?: return@forEach
@@ -214,10 +220,12 @@ class MusicForYouRepository(private val context: Context) {
             val first = items.take(32).mapNotNull { byId[it.videoId] }
             // Counts only (no titles or names): artists a dislike lowers, and those left out of C and S.
             val disliked = inputs.signals.dislikedArtists
+            val counts = DislikeCounts(disliked.size, MusicForYouRule.leftOutByDislikes(disliked).size)
+            dislikes = counts
             android.util.Log.i(
                 "StreamShield",
                 "Quick picks: ${items.size} songs of ${ranked.songs.size}; interests ${ranked.shares.size}; similar artists ${similarIds.size}; " +
-                    "disliked artists ${disliked.size} lowered, ${MusicForYouRule.leftOutByDislikes(disliked).size} left out; " +
+                    "disliked artists ${counts.lowered} lowered, ${counts.leftOut} left out; " +
                     "first 32: ${first.count { it.newArtist }} new artist, by source " + first.groupingBy { it.song.source.name.lowercase() }.eachCount()
             )
             prune(inputs, now)
@@ -302,8 +310,14 @@ class MusicForYouRepository(private val context: Context) {
         learner.clear()
     }
 
-    /** The last week of Quick picks and what its ranking learned, for Settings (IO thread). */
-    suspend fun stats(now: Long = System.currentTimeMillis()): RecStats = withContext(Dispatchers.IO) { learner.stats(log, now) }
+    /**
+     * The last week of Quick picks, what its ranking learned and how dislikes acted on the last
+     * list, for Settings (IO thread).
+     */
+    suspend fun stats(now: Long = System.currentTimeMillis()): RecStats = withContext(Dispatchers.IO) {
+        load()
+        learner.stats(log, now).copy(dislikes = dislikes)
+    }
 
     /** The learned ranking's scores once it has learned enough (see [ForYouRepository]); else the rule's. */
     private suspend fun learned(scored: List<ScoredSong>, now: Long, random: Random): List<ScoredSong> {
@@ -620,6 +634,7 @@ class MusicForYouRepository(private val context: Context) {
                 .put("at", _state.value.refreshedAt)
                 .put("gen", _state.value.generation)
                 .put("items", songsJson(_state.value.items))
+            dislikes?.let { root.put("dislikes", it.toJson()) }
             synchronized(this) {
                 root.put("upNext", cacheJson(upNext))
                 root.put("related", cacheJson(related))
