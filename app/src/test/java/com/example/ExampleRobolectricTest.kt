@@ -160,6 +160,23 @@ class ExampleRobolectricTest {
     }
 
     @Test
+    fun `Ask's language is English at first and survives a backup`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = UserPreferencesRepository(context)
+        assertEquals("English", repo.preferencesFlow.first().askLanguage)
+        repo.setAskLanguage("Bengali")
+        assertEquals("Bengali", repo.preferencesFlow.first().askLanguage)
+        val backup = repo.toBackupJson(repo.preferencesFlow.first())
+        assertEquals("Bengali", backup.getString("askLanguage"))
+        repo.setAskLanguage("English")
+        repo.restoreFromBackup(backup)
+        assertEquals("Bengali", repo.preferencesFlow.first().askLanguage)
+        // A hand-edited file with an unknown language: English.
+        repo.restoreFromBackup(JSONObject().put("askLanguage", "Klingon"))
+        assertEquals("English", repo.preferencesFlow.first().askLanguage)
+    }
+
+    @Test
     fun `still watching time survives a backup and odd restored times are clamped`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val repo = UserPreferencesRepository(context)

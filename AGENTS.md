@@ -510,9 +510,11 @@ installs on a phone over USB.
     now takes the original sound's language (`audioTracks[defaultAudioTrackIndex].audioTrackId`,
     e.g. `en-US.4`, else the `adaptiveFormats` audio track with `audioIsDefault`), a hand-made
     track in it first; the Diagnostics line names the track and the sound language. Answers,
-    follow-ups and suggestions are written in the phone's language (`AskPrompts.userLanguage`),
-    whatever the video's ("in the video's language" made the Arabic suggestions); a question
-    typed in another language is answered in that one.
+    follow-ups and suggestions are written in the language chosen in Settings → Ask → Language
+    (`askLanguage`, English by default; owner's choice), whatever the video's or the question's
+    ("in the video's language" made the Arabic suggestions); another language only when the user
+    asks for one in the chat. The language is read at each request (`AskController.language`);
+    a kept video's suggestions are written again after a change, until something was asked.
   - The ✦ is a copy of the Share button built with DOM calls: YouTube's pages enforce Trusted
     Types (`innerHTML` throws; the tests enforce it too). It sits *inside* the Share item: the
     action row is YouTube's "compactify" bar, transparent (`…Unmeasured`) until it has measured

@@ -194,7 +194,9 @@ private fun SettingValue(text: String, active: Boolean) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
-            modifier = if (active) Modifier.flareTint() else Modifier
+            overflow = TextOverflow.Ellipsis,
+            // Never so wide that the row's title and description lose their room.
+            modifier = Modifier.widthIn(max = 140.dp).then(if (active) Modifier.flareTint() else Modifier)
         )
     }
 }

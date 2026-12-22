@@ -25,7 +25,7 @@ object AskPrompts {
         FLASHCARDS(
             "Learn with flashcards",
             "Make 8 flashcards from this video, each as \"**Front:** ...\" then \"Back: ...\" " +
-                "with the moment of the video it comes from."
+                "(the words Front and Back in the language you write in), with the moment of the video it comes from."
         )
     }
 
@@ -52,13 +52,54 @@ object AskPrompts {
         return out.toString()
     }
 
+    /** A language Ask can write in: its English name (what the prompts say) and its own name. */
+    data class Language(val name: String, val native: String)
+
     /**
-     * The language answers are written in, in English words ("English", "Bengali"): the phone's.
-     * Answers used to follow "the video's language", and auto-dubbed videos (whose captions came
-     * from a dub, found 2026-12-22) got Arabic and Chinese answers for an English reader.
+     * Settings → Ask → Language (owner's choice, December 2026: English by default; another
+     * language only when asked for in the chat). Answers used to follow "the video's language",
+     * and auto-dubbed videos (whose captions came from a dub) got Arabic and Chinese answers.
      */
-    fun userLanguage(locale: Locale = Locale.getDefault()): String =
-        locale.getDisplayLanguage(Locale.ENGLISH).takeIf { it.isNotBlank() && it != locale.language } ?: "English"
+    const val DEFAULT_LANGUAGE = "English"
+
+    val LANGUAGES = listOf(
+        Language("English", "English"),
+        Language("Arabic", "العربية"),
+        Language("Bengali", "বাংলা"),
+        Language("Chinese (Simplified)", "简体中文"),
+        Language("Chinese (Traditional)", "繁體中文"),
+        Language("Dutch", "Nederlands"),
+        Language("French", "Français"),
+        Language("German", "Deutsch"),
+        Language("Gujarati", "ગુજરાતી"),
+        Language("Hebrew", "עברית"),
+        Language("Hindi", "हिन्दी"),
+        Language("Indonesian", "Bahasa Indonesia"),
+        Language("Italian", "Italiano"),
+        Language("Japanese", "日本語"),
+        Language("Kannada", "ಕನ್ನಡ"),
+        Language("Korean", "한국어"),
+        Language("Malayalam", "മലയാളം"),
+        Language("Marathi", "मराठी"),
+        Language("Persian", "فارسی"),
+        Language("Polish", "Polski"),
+        Language("Portuguese", "Português"),
+        Language("Punjabi", "ਪੰਜਾਬੀ"),
+        Language("Russian", "Русский"),
+        Language("Spanish", "Español"),
+        Language("Swedish", "Svenska"),
+        Language("Tamil", "தமிழ்"),
+        Language("Telugu", "తెలుగు"),
+        Language("Thai", "ไทย"),
+        Language("Turkish", "Türkçe"),
+        Language("Ukrainian", "Українська"),
+        Language("Urdu", "اردو"),
+        Language("Vietnamese", "Tiếng Việt")
+    )
+
+    /** One of [LANGUAGES] by its English name (a stored or restored value), else [DEFAULT_LANGUAGE]. */
+    fun language(name: String?): String =
+        LANGUAGES.firstOrNull { it.name.equals(name?.trim(), ignoreCase = true) }?.name ?: DEFAULT_LANGUAGE
 
     /** A caption language code ("ar", "pt-BR") in English words, or the code itself. */
     fun languageName(code: String): String {
@@ -73,7 +114,7 @@ object AskPrompts {
         channel: String,
         description: String,
         transcript: VideoTranscript?,
-        language: String = userLanguage()
+        language: String = DEFAULT_LANGUAGE
     ): String {
         val video = buildString {
             append("Title: ").append(title.ifBlank { "(unknown)" }).append('\n')
@@ -86,12 +127,14 @@ object AskPrompts {
                 append("There is no transcript: watch the video given with the first question.\n")
             }
         }
+        // An example request for another language than the chosen one.
+        val example = if (language == "Spanish") "French" else "Spanish"
         return """
             You are "Ask about this video" in a YouTube app. You answer questions about the one video described below.
             Base your answers on the video. If it does not cover something, say so briefly; you may add a little general knowledge, marked as such.
             Cite the moments you rely on as time ranges in parentheses, like (2:43-5:31), or (1:02:10) for a single moment, using the video's times.
             Be concise: a short overview, then bullet points ("- ") with **bold** labels when that helps. Use only **bold** and bullet points: no headings, tables or links.
-            The user reads $language: always write in $language, even when the video, its title or its transcript is in another language. Only when the user writes a question in another language, answer that question in the language (and script) it is written in.
+            Always write in $language (answers and follow-up questions), even when the video, its title, its transcript or the user's question is in another language. Use another language only when the user explicitly asks for one in the chat (for example "answer in $example"), and then keep to it for the rest of the conversation.
             After the answer, write a line with exactly $FOLLOW_UPS_MARKER and then 2 or 3 short follow-up questions the user might ask next, one per line, in the language of your answer, without numbers or bullets.
 
             $video
@@ -99,7 +142,7 @@ object AskPrompts {
     }
 
     /** Asks for three short questions about this video (YouTube's video-specific suggestions), in [language]. */
-    fun suggestionsPrompt(language: String = userLanguage()): String =
+    fun suggestionsPrompt(language: String = DEFAULT_LANGUAGE): String =
         "Write 3 short questions (at most 8 words each) that a viewer might want to ask about this video. " +
             "One per line, no numbering, no quotes, in $language (even if the video is in another language). " +
             "Do not write anything else."
@@ -107,7 +150,8 @@ object AskPrompts {
     fun parseSuggestions(text: String): List<String> =
         text.lines()
             .map { it.trim().trimStart('-', '*', '•', ' ').replace(Regex("^\\d+[.)]\\s*"), "").trim().trim('"') }
-            .filter { it.length in 3..90 && it != FOLLOW_UPS_MARKER }
+            // Not an intro line such as "Here are 3 questions:".
+            .filter { it.length in 3..90 && it != FOLLOW_UPS_MARKER && !it.endsWith(':') && !it.endsWith('：') }
             .take(3)
 
     /** An answer (so far) without the follow-up part, and the follow-up questions once there. */

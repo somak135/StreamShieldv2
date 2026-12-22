@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Card
@@ -87,6 +88,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.ai.AskPrompts
 import com.example.BuildConfig
 import com.example.data.BackupFolder
 import com.example.data.ShieldPreferencesState
@@ -104,6 +106,7 @@ import com.example.ui.AutoplayDiagnostics
 import com.example.ui.BlockCounts
 import com.example.ui.FallbackDiagnostics
 import com.example.ui.StartDiagnostics
+import com.example.ui.components.AskLanguageSheet
 import com.example.ui.components.AskSparkleIcon
 import com.example.ui.components.InfoDialog
 import com.example.ui.components.SettingActions
@@ -178,10 +181,13 @@ fun SettingsScreen(
     onToggleAsk: (Boolean) -> Unit = {},
     onSaveGeminiKey: (String) -> Unit = {},
     onCheckGeminiKey: () -> Unit = {},
+    /** The language Ask writes in (an English name from AskPrompts.LANGUAGES). */
+    onSetAskLanguage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onClose)
     var showStillWatching by rememberSaveable { mutableStateOf(false) }
+    var showAskLanguage by rememberSaveable { mutableStateOf(false) }
 
     Surface(color = MaterialTheme.colorScheme.background, modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -355,9 +361,11 @@ fun SettingsScreen(
                         enabled = preferences.askEnabled,
                         hasKey = geminiHasKey,
                         keyStatus = geminiKeyStatus,
+                        language = preferences.askLanguage,
                         onToggle = onToggleAsk,
                         onSaveKey = onSaveGeminiKey,
-                        onCheckKey = onCheckGeminiKey
+                        onCheckKey = onCheckGeminiKey,
+                        onOpenLanguage = { showAskLanguage = true }
                     )
                 }
 
@@ -456,6 +464,14 @@ fun SettingsScreen(
             minutes = preferences.stillWatchingMinutes,
             onSelect = onSetStillWatching,
             onDismiss = { showStillWatching = false }
+        )
+    }
+    // Outside the list, as the still-watching sheet: an item scrolled away would take it along.
+    if (showAskLanguage) {
+        AskLanguageSheet(
+            language = preferences.askLanguage,
+            onSelect = onSetAskLanguage,
+            onDismiss = { showAskLanguage = false }
         )
     }
 }
@@ -921,9 +937,11 @@ private fun AskSettingsCard(
     enabled: Boolean,
     hasKey: Boolean,
     keyStatus: String,
+    language: String,
     onToggle: (Boolean) -> Unit,
     onSaveKey: (String) -> Unit,
-    onCheckKey: () -> Unit
+    onCheckKey: () -> Unit,
+    onOpenLanguage: () -> Unit
 ) {
     val context = LocalContext.current
     var info by rememberSaveable { mutableStateOf(false) }
@@ -990,6 +1008,17 @@ private fun AskSettingsCard(
                     Text(keyStatus, style = MaterialTheme.typography.bodyMedium)
                 }
             }
+            SettingDivider()
+            SettingValueRow(
+                title = "Language",
+                subtitle = "For answers and suggestions; ask in the chat for another",
+                icon = Icons.Default.Translate,
+                // A long name ("Chinese (Traditional)") by its own shorter one, so the row's text keeps its room.
+                value = AskPrompts.LANGUAGES.firstOrNull { it.name == language && it.name.length > 12 }?.native ?: language,
+                active = true,
+                onClick = onOpenLanguage,
+                testTag = "setting_ask_language_row"
+            )
             SettingNote(text = ASK_DATA_NOTE, learnMore = { info = true })
         }
     }

@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import com.example.ai.AskPrompts
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -49,6 +50,8 @@ data class ShieldPreferencesState(
     val showStartTime: Boolean = false,
     /** "Ask about this video" (Gemini, the user's own key): the ✦ button and its sheet. Off by default. */
     val askEnabled: Boolean = false,
+    /** The language Ask writes in (an English name from [AskPrompts.LANGUAGES]); another only when asked in the chat. */
+    val askLanguage: String = AskPrompts.DEFAULT_LANGUAGE,
     /** Smart downloads (music only) size in MB; 0 = off. */
     val smartSizeMb: Int = 1024,
     /** Keep the next songs of YouTube Music's queue downloaded while music plays (up-next cache). */
@@ -92,6 +95,7 @@ class UserPreferencesRepository(private val context: Context) {
         val LAST_AUTO_BACKUP = longPreferencesKey("last_auto_backup")
         val SHOW_START_TIME = booleanPreferencesKey("show_start_time")
         val ASK_ENABLED = booleanPreferencesKey("ask_enabled")
+        val ASK_LANGUAGE = stringPreferencesKey("ask_language")
         /** Removed settings, deleted once at start ([dropRemovedSettings]). */
         val REMOVED_USB_INSPECTION = booleanPreferencesKey("usb_inspection")
         val SMART_SIZE_MB = intPreferencesKey("smart_size_mb")
@@ -125,6 +129,7 @@ class UserPreferencesRepository(private val context: Context) {
             lastAutoBackupAt = prefs[Keys.LAST_AUTO_BACKUP] ?: 0L,
             showStartTime = prefs[Keys.SHOW_START_TIME] ?: false,
             askEnabled = prefs[Keys.ASK_ENABLED] ?: false,
+            askLanguage = AskPrompts.language(prefs[Keys.ASK_LANGUAGE]),
             smartSizeMb = prefs[Keys.SMART_SIZE_MB] ?: 1024,
             upNextCacheEnabled = prefs[Keys.UP_NEXT_CACHE] ?: true,
             stillWatchingMinutes = SleepRule.clampStillWatching(
@@ -197,6 +202,7 @@ class UserPreferencesRepository(private val context: Context) {
         .put("autoplayEnabled", p.autoplayEnabled)
         .put("showStartTime", p.showStartTime)
         .put("askEnabled", p.askEnabled)
+        .put("askLanguage", p.askLanguage)
         .put("smartSizeMb", p.smartSizeMb)
         .put("upNextCacheEnabled", p.upNextCacheEnabled)
         .put("stillWatchingMinutes", p.stillWatchingMinutes)
@@ -224,6 +230,7 @@ class UserPreferencesRepository(private val context: Context) {
             bool("autoplayEnabled", Keys.AUTOPLAY)
             bool("showStartTime", Keys.SHOW_START_TIME)
             bool("askEnabled", Keys.ASK_ENABLED)
+            if (json.has("askLanguage")) prefs[Keys.ASK_LANGUAGE] = AskPrompts.language(json.optString("askLanguage"))
             bool("upNextCacheEnabled", Keys.UP_NEXT_CACHE)
             fun int(name: String, key: Preferences.Key<Int>) {
                 if (json.has(name)) prefs[key] = json.optInt(name)
@@ -246,6 +253,11 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setAutoplay(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AUTOPLAY] = enabled }
+    }
+
+    /** The language Ask writes in (one of [AskPrompts.LANGUAGES]). */
+    suspend fun setAskLanguage(name: String) {
+        context.dataStore.edit { it[Keys.ASK_LANGUAGE] = AskPrompts.language(name) }
     }
 
     /** "Still watching?" after [minutes] without a touch; 0 = off. */

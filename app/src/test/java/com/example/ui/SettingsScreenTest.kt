@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -58,6 +59,7 @@ class SettingsScreenTest {
     val compose = createComposeRule()
 
     private val calls = mutableListOf<Pair<String, Boolean>>()
+    private var askLanguage: String? = null
     private var context: Context? = null
 
     private fun show(preferences: ShieldPreferencesState = ShieldPreferencesState()) {
@@ -98,6 +100,7 @@ class SettingsScreenTest {
                     onChooseBackupFolder = {},
                     onBackupNow = {},
                     onImportTakeoutHistory = {},
+                    onSetAskLanguage = { askLanguage = it },
                     hiddenChannels = 2,
                     recStats = RecStats(shown = 116, opened = 1, dislikes = DislikeCounts(3, 1)) to RecStats(shown = 40, opened = 2)
                 )
@@ -245,6 +248,27 @@ class SettingsScreenTest {
         }
         compose.onNodeWithText("Add it in Settings → Ask.", substring = true).assertExists()
         compose.onAllNodesWithText("Ask (AI)", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun `Ask's language row shows English and opens the choices, only while Ask is on`() {
+        show(ShieldPreferencesState(askEnabled = true))
+        scrollTo("setting_ask_language_row")
+        compose.onNodeWithTag("setting_ask_language_row").assertExists()
+        compose.onNodeWithText("English").assertExists()
+        compose.onNodeWithTag("setting_ask_language_row").performClick()
+        compose.onNodeWithTag("ask_language_list").performScrollToNode(hasTestTag("ask_language_Bengali"))
+        compose.onNodeWithText("বাংলা").assertExists()
+        compose.onNodeWithTag("ask_language_Bengali").performClick()
+        compose.waitForIdle()
+        assertEquals("Bengali", askLanguage)
+    }
+
+    @Test
+    fun `no language row while Ask is off`() {
+        show()
+        scrollTo("setting_ask_switch")
+        compose.onAllNodesWithTag("setting_ask_language_row").assertCountEquals(0)
     }
 
     @Test

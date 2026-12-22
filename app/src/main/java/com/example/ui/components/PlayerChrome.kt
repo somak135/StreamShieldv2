@@ -13,12 +13,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.example.ai.AskPrompts
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Add
@@ -67,6 +70,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -199,7 +203,12 @@ fun sleepText(label: String, music: Boolean): String = when {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SleepTimerSheet(label: String, music: Boolean, onSelect: (minutes: Int) -> Unit, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)) {
+    // In its rows' colour, as the speed sheet (Material's sheet is a shade darker than list rows).
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
         Column(modifier = Modifier.padding(bottom = 24.dp)) {
             Text(
                 "Sleep timer",
@@ -251,7 +260,8 @@ fun StillWatchingSheet(minutes: Int, onSelect: (minutes: Int) -> Unit, onDismiss
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = state,
-        shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
+        shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
+        containerColor = MaterialTheme.colorScheme.surface
     ) {
         // Scrolls on a short (landscape) screen.
         Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
@@ -296,6 +306,63 @@ fun StillWatchingSheet(minutes: Int, onSelect: (minutes: Int) -> Unit, onDismiss
     }
 }
 
+/**
+ * Settings → Ask → Language: the language Ask writes in, by its English name with its own name
+ * under it. Another language can still be asked for in the chat.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AskLanguageSheet(language: String, onSelect: (name: String) -> Unit, onDismiss: () -> Unit) {
+    // Opened fully, and scrolled to the chosen one, as the list is longer than the screen.
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    val chosen = AskPrompts.LANGUAGES.indexOfFirst { it.name == language }.coerceAtLeast(0)
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = (chosen - 2).coerceAtLeast(0))
+    // The sheet in the list's own colour (Material's sheet is a shade darker than its rows).
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = state,
+        shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Text(
+            "Ask's language",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 20.dp)
+        )
+        Text(
+            "Answers and suggestions are written in it, whatever the video's language. To switch, ask in the chat.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+        )
+        // At most 60% of the screen: the list scrolls inside, and the page behind stays in view.
+        val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.6f).dp
+        LazyColumn(state = list, modifier = Modifier.heightIn(max = maxHeight).padding(bottom = 24.dp).testTag("ask_language_list")) {
+            items(AskPrompts.LANGUAGES, key = { it.name }) { lang ->
+                val selected = lang.name == language
+                ListItem(
+                    headlineContent = { Text(lang.name, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal) },
+                    supportingContent = if (lang.native != lang.name) {
+                        { Text(lang.native) }
+                    } else null,
+                    // The row is a selectable radio button, so TalkBack already says "selected".
+                    trailingContent = if (selected) {
+                        { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.flareTint()) }
+                    } else null,
+                    modifier = Modifier
+                        .selectable(selected = selected, role = Role.RadioButton) {
+                            onSelect(lang.name)
+                            scope.launch { state.hide() }.invokeOnCompletion { onDismiss() }
+                        }
+                        .testTag("ask_language_${lang.name}")
+                )
+            }
+        }
+    }
+}
+
 /** Library actions for the video open in the player (YouTube's own buttons need a login). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -313,7 +380,11 @@ fun VideoActionsSheet(
     onDownload: () -> Unit
 ) {
     var creating by remember { mutableStateOf(false) }
-    ModalBottomSheet(onDismissRequest = onDismiss, shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
         LazyColumn(modifier = Modifier.padding(bottom = 24.dp)) {
             item {
                 Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {

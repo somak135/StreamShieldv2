@@ -54,6 +54,8 @@ class AskController(
     private val scope: CoroutineScope,
     private val keys: GeminiKeyStore,
     private val gemini: GeminiClient = GeminiClient(),
+    /** The language to write in (Settings → Ask), read at each request. */
+    private val language: () -> String = { AskPrompts.DEFAULT_LANGUAGE },
     /** Asks the player page for a video's captions (reported back to [onPageVideo]). */
     private val requestTranscript: (String) -> Unit
 ) {
@@ -74,6 +76,8 @@ class AskController(
         var suggestions: List<String> = emptyList()
         var suggestionsLoading = false
         var suggestionsTried = false
+        /** The language the suggestions were written in (Settings → Ask may change it). */
+        var suggestionsLanguage = ""
         var messages: List<AskMessage> = emptyList()
         var job: Job? = null
         /** When the ✦ was first tapped, and how long after it the page reported (0: not yet). */
@@ -157,15 +161,13 @@ class AskController(
         val history = session.messages.filter { it.error.isEmpty() && it.text.isNotBlank() }.map {
             GeminiClient.Turn(it.fromUser, AskPrompts.Fixed.entries.firstOrNull { f -> it.fromUser && it.fromSuggestion && f.label == it.text }?.prompt ?: it.text)
         }
-        // The app's own requests are English words: name the reader's language, or a phone set to
-        // another language could read them as "a question in another language".
-        val turns = history + GeminiClient.Turn(true, fixed?.prompt?.let { "$it Write it in ${AskPrompts.userLanguage()}." } ?: question)
+        val turns = history + GeminiClient.Turn(true, fixed?.prompt ?: question)
         session.messages = session.messages + user + answer
         publish(session)
         session.job = scope.launch {
             val waitStarted = System.currentTimeMillis()
             withTimeoutOrNull(TRANSCRIPT_WAIT_MS) { session.transcriptReady.await() }
-            val system = AskPrompts.systemText(session.title, session.channel, session.description, session.transcript)
+            val system = AskPrompts.systemText(session.title, session.channel, session.description, session.transcript, language())
             val videoUrl = if (session.transcript == null) "https://www.youtube.com/watch?v=${session.videoId}" else null
             android.util.Log.i(
                 "StreamShield",
@@ -402,12 +404,12 @@ class AskController(
 
     // Blocking (IO): the suggested questions, from the lightest model; busy, refusing or gone, the
     // next lightest (at most [SUGGEST_TRIES] models: suggestions are not worth much of the allowance).
-    private fun suggestWithFallbacks(system: String): String {
+    private fun suggestWithFallbacks(system: String, language: String): String {
         val models = (listOf(keys.liteModel) + modelOrder().reversed()).distinct().take(SUGGEST_TRIES)
         var last: GeminiClient.GeminiException? = null
         for (model in models) {
             try {
-                return gemini.generate(keys.key, model, system, AskPrompts.suggestionsPrompt())
+                return gemini.generate(keys.key, model, system, AskPrompts.suggestionsPrompt(language))
             } catch (e: GeminiClient.GeminiException) {
                 val now = System.currentTimeMillis()
                 when (e.kind) {
@@ -423,6 +425,14 @@ class AskController(
     }
 
     private fun loadSuggestions(session: Session) {
+        // The language changed in Settings since they were written, and nothing was asked yet:
+        // write them again (a kept session would otherwise show the old language all day).
+        if (session.suggestionsTried && !session.suggestionsLoading && session.messages.isEmpty() &&
+            session.suggestionsLanguage != language()
+        ) {
+            session.suggestionsTried = false
+            session.suggestions = emptyList()
+        }
         if (session.suggestionsTried || session.suggestionsLoading || !keys.hasKey.value) return
         session.suggestionsLoading = true
         publish(session)
@@ -430,14 +440,16 @@ class AskController(
             withTimeoutOrNull(TRANSCRIPT_WAIT_MS) { session.transcriptReady.await() }
             // Without captions, the suggestions come from the title and description only (watching
             // the video for them would use a lot of the free allowance).
-            val system = AskPrompts.systemText(session.title, session.channel, session.description, session.transcript)
+            val lang = language()
+            val system = AskPrompts.systemText(session.title, session.channel, session.description, session.transcript, lang)
             val text = runCatching {
                 withContext(Dispatchers.IO) {
                     refreshModelsIfOld(keys.key)
-                    suggestWithFallbacks(system)
+                    suggestWithFallbacks(system, lang)
                 }
             }.getOrDefault("")
             session.suggestions = AskPrompts.parseSuggestions(text)
+            session.suggestionsLanguage = lang
             session.suggestionsLoading = false
             session.suggestionsTried = true
             publish(session)

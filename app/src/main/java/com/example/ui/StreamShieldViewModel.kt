@@ -709,7 +709,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     private val _seekRequests = MutableSharedFlow<Int>(extraBufferCapacity = 4)
     /** A time in an Ask answer was tapped (BrowserController.seekTo). */
     val seekRequests: SharedFlow<Int> = _seekRequests
-    private val askController = com.example.ai.AskController(viewModelScope, geminiKeys) { _askTranscriptRequests.tryEmit(it) }
+    // The language is read at each request (Settings → Ask), not captured once.
+    private val askController = com.example.ai.AskController(viewModelScope, geminiKeys, language = { preferences.value.askLanguage }) {
+        _askTranscriptRequests.tryEmit(it)
+    }
     val ask: StateFlow<com.example.ai.AskUiState> = askController.state
     val geminiHasKey: StateFlow<Boolean> = geminiKeys.hasKey
     val geminiKeyStatus: StateFlow<String> = askController.keyStatus
@@ -2737,6 +2740,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     fun toggleUpNextCache(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setUpNextCache(enabled) }
+    }
+
+    /** The language Ask writes in (Settings → Ask → Language). */
+    fun setAskLanguage(name: String) {
+        viewModelScope.launch { prefsRepo.setAskLanguage(name) }
     }
 
     // ---------------------------------------------------------------------------------------

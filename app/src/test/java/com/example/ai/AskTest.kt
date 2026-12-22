@@ -55,22 +55,35 @@ class AskTest {
     }
 
     @Test
-    fun `answers and suggestions are in the reader's language, whatever the video's`() {
+    fun `answers and suggestions are in the chosen language, whatever the video's`() {
         // An English video's Arabic dub captions (auto-dubbed videos, December 2026) made Arabic
-        // suggestions and a Chinese answer: the language is now said outright.
+        // suggestions and a Chinese answer: the language (Settings → Ask) is now said outright.
         val arabic = VideoTranscript("ar", listOf(0L to "مرحبا"))
-        val text = AskPrompts.systemText("Huge Damage Scaling!", "", "", arabic, language = "English")
-        assertTrue(text.contains("always write in English, even when the video"))
+        val text = AskPrompts.systemText("Huge Damage Scaling!", "", "", arabic, language = "Bengali")
+        assertTrue(text.contains("Always write in Bengali (answers and follow-up questions), even when the video"))
+        assertTrue(text.contains("the user's question is in another language"))
+        assertTrue(text.contains("only when the user explicitly asks for one in the chat"))
         assertTrue(text.contains("Transcript (Arabic)"))
         assertTrue(text.contains("in the language of your answer"))
-        assertTrue(AskPrompts.suggestionsPrompt("English").contains("in English (even if the video is in another language)"))
-        assertFalse(AskPrompts.suggestionsPrompt("English").contains("video's language"))
-        assertEquals("English", AskPrompts.userLanguage(java.util.Locale.US))
-        assertEquals("French", AskPrompts.userLanguage(java.util.Locale.FRANCE))
-        assertEquals("English", AskPrompts.userLanguage(java.util.Locale.ROOT))
+        assertTrue(AskPrompts.systemText("T", "", "", null).contains("Always write in English"))
+        assertTrue(AskPrompts.suggestionsPrompt("Bengali").contains("in Bengali (even if the video is in another language)"))
+        assertFalse(AskPrompts.suggestionsPrompt().contains("video's language"))
         assertEquals("Portuguese", AskPrompts.languageName("pt-BR"))
         assertEquals("Hebrew", AskPrompts.languageName("iw"))
         assertEquals("", AskPrompts.languageName(""))
+    }
+
+    @Test
+    fun `the language choices start with English, and odd stored values fall back to it`() {
+        assertEquals("English", AskPrompts.DEFAULT_LANGUAGE)
+        assertEquals("English", AskPrompts.LANGUAGES.first().name)
+        assertEquals(AskPrompts.LANGUAGES.size, AskPrompts.LANGUAGES.map { it.name }.toSet().size)
+        assertTrue(AskPrompts.LANGUAGES.all { it.name.isNotBlank() && it.native.isNotBlank() })
+        assertEquals("Bengali", AskPrompts.language("bengali "))
+        assertEquals("Chinese (Traditional)", AskPrompts.language("Chinese (Traditional)"))
+        assertEquals("English", AskPrompts.language("Klingon"))
+        assertEquals("English", AskPrompts.language(null))
+        assertEquals("English", AskPrompts.language(""))
     }
 
     @Test
@@ -87,6 +100,57 @@ class AskTest {
             listOf("What is a neural network?", "Why use layers?", "How does it learn?"),
             AskPrompts.parseSuggestions("1. What is a neural network?\n- \"Why use layers?\"\n\nHow does it learn?\nOne more?")
         )
+        // An intro line is no suggestion.
+        assertEquals(
+            listOf("Why use layers?", "How does it learn?"),
+            AskPrompts.parseSuggestions("Here are 3 questions:\nWhy use layers?\nHow does it learn?")
+        )
+    }
+
+    @Test
+    fun `suggestions are written again after the language changes, until something is asked`() {
+        val keys = GeminiKeyStore(ApplicationProvider.getApplicationContext())
+        keys.setKey("test-key")
+        var language = "English"
+        var written = 0
+        val client = GeminiClient(fake { request ->
+            if (!request.url.toString().endsWith(":generateContent")) return@fake 404 to "{}"
+            val body = Buffer().also { request.body!!.writeTo(it) }.readUtf8()
+            written++
+            val lang = if (body.contains("in Bengali (even")) "bn" else "en"
+            200 to "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"First $lang?\\nSecond $lang?\\nThird $lang?\"}]}}]}"
+        })
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
+        val ask = AskController(scope, keys, client, language = { language }) {}
+        ask.open("abc123def45", "A video", "A channel")
+        ask.onPageVideo("{\"videoId\":\"abc123def45\",\"lang\":\"en\",\"lines\":[[0,\"Hello\"]]}")
+        waitUntil { ask.state.value.suggestions.isNotEmpty() }
+        assertEquals("First en?", ask.state.value.suggestions.first())
+
+        // Settings → Ask → Bengali, then the same video's ✦ again: written again in Bengali.
+        ask.close()
+        language = "Bengali"
+        ask.open("abc123def45", "A video", "A channel")
+        waitUntil { ask.state.value.suggestions.firstOrNull() == "First bn?" }
+        assertEquals(2, written)
+
+        // Once something was asked, the suggestions are no longer shown, so not written again.
+        ask.ask("Why?")
+        ask.close()
+        language = "English"
+        ask.open("abc123def45", "A video", "A channel")
+        waitUntil { false }
+        assertEquals(2, written)
+        scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+
+    /** Runs the main thread's queued work until [condition] holds (at most about a second). */
+    private fun waitUntil(condition: () -> Boolean) {
+        val end = System.currentTimeMillis() + 1500
+        while (!condition() && System.currentTimeMillis() < end) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(20)
+        }
     }
 
     @Test
