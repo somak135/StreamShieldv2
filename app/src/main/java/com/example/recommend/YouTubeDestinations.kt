@@ -49,7 +49,7 @@ object YouTubeDestinations {
     }
 
     /** The website's client version, as NewPipe Extractor finds it; a recent known one if that fails. */
-    private fun clientVersion(): String = try {
+    internal fun clientVersion(): String = try {
         NewPipeSupport.ensureInit()
         YoutubeParsingHelper.getClientVersion()
     } catch (_: Exception) {
@@ -62,11 +62,21 @@ object YouTubeDestinations {
     /** Not looked into: Shorts shelves, games, and the lockups handled above. */
     private val SKIPPED = setOf("reelShelfRenderer", "reelItemRenderer", "shortsLockupViewModel", "gameCardRenderer", "lockupViewModel")
 
-    /** All playable videos of a browse response, each once, in order (no Shorts, nothing upcoming). */
-    fun parse(root: JSONObject, max: Int = MAX_VIDEOS): List<ChipVideo> {
+    /**
+     * Renderers of a watch page's related list: m.youtube.com's `videoWithContextRenderer`s and
+     * the end-screen suggestions (`endScreenVideoRenderer`, the ones that carry the upload age).
+     */
+    internal val RELATED_RENDERERS = VIDEO_RENDERERS + setOf("videoWithContextRenderer", "endScreenVideoRenderer")
+
+    /**
+     * All playable videos of a browse (or watch-next, with [renderers] = [RELATED_RENDERERS])
+     * response, each once, in order (no Shorts, nothing upcoming). A video listed twice keeps its
+     * first entry, completed from the second (length, "views · age").
+     */
+    fun parse(root: JSONObject, max: Int = MAX_VIDEOS, renderers: Set<String> = VIDEO_RENDERERS): List<ChipVideo> {
         val out = LinkedHashMap<String, ChipVideo>()
         fun walk(node: Any?, depth: Int) {
-            if (depth > 64 || out.size >= max) return
+            if (depth > 64) return
             when (node) {
                 is JSONArray -> for (i in 0 until node.length()) walk(node.opt(i), depth + 1)
                 is JSONObject -> {
@@ -75,13 +85,16 @@ object YouTubeDestinations {
                         val key = keys.next()
                         val value = node.opt(key)
                         val video = when (key) {
-                            in VIDEO_RENDERERS -> (value as? JSONObject)?.let(::fromRenderer)
+                            in renderers -> (value as? JSONObject)?.let(::fromRenderer)
                             "lockupViewModel" -> (value as? JSONObject)?.let(::fromLockup)
                             else -> null
                         }
                         if (video != null) {
-                            if (!video.isShort && out.size < max) out.putIfAbsent(video.videoId, video)
-                        } else if (key !in VIDEO_RENDERERS && key !in SKIPPED) {
+                            if (video.isShort) continue
+                            val old = out[video.videoId]
+                            if (old != null) out[video.videoId] = completed(old, video)
+                            else if (out.size < max) out[video.videoId] = video
+                        } else if (key !in renderers && key !in SKIPPED) {
                             walk(value, depth + 1)
                         }
                     }
@@ -90,6 +103,21 @@ object YouTubeDestinations {
         }
         walk(root, 0)
         return out.values.toList()
+    }
+
+    /** [a] with what only [b] knows: the length, and the views or age missing from its meta. */
+    private fun completed(a: ChipVideo, b: ChipVideo): ChipVideo {
+        val parts = a.meta.split(" · ").filter { it.isNotBlank() }.toMutableList()
+        fun has(word: String, list: List<String>) = list.any { it.contains(word) }
+        val extra = b.meta.split(" · ").filter { it.isNotBlank() }
+        if (!has("view", parts)) extra.firstOrNull { it.contains("view") }?.let { parts.add(0, it) }
+        if (!has("ago", parts)) extra.firstOrNull { it.contains("ago") }?.let { parts.add(it) }
+        return a.copy(
+            durationSec = if (a.durationSec > 0) a.durationSec else b.durationSec,
+            meta = parts.joinToString(" · "),
+            channelId = a.channelId.ifBlank { b.channelId },
+            avatarUrl = a.avatarUrl.ifBlank { b.avatarUrl }
+        )
     }
 
     private fun fromRenderer(r: JSONObject): ChipVideo? {
@@ -107,12 +135,20 @@ object YouTubeDestinations {
         val live = style == "LIVE" || views.contains("watching") ||
             r.optJSONArray("badges").objects().any { it.optJSONObject("metadataBadgeRenderer")?.optString("style").orEmpty().contains("LIVE") }
         val length = text(r.optJSONObject("lengthText")).ifBlank { text(status?.optJSONObject("text")) }
+        // m.youtube's videoWithContextRenderer: the title is the "headline", the channel's link
+        // may only be on its picture.
+        val channelId = run?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId").orEmpty()
+            .ifBlank {
+                r.optJSONObject("channelThumbnail")?.optJSONObject("channelThumbnailWithLinkRenderer")
+                    ?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId").orEmpty()
+            }
+        val seconds = r.optInt("lengthInSeconds", 0)
         return ChipVideo(
             videoId = id,
-            title = text(r.optJSONObject("title")),
-            channelId = run?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId").orEmpty(),
+            title = text(r.optJSONObject("title")).ifBlank { text(r.optJSONObject("headline")) },
+            channelId = channelId,
             channelName = run?.optString("text").orEmpty(),
-            durationSec = if (live) 0 else HomeChipRule.parseDuration(length),
+            durationSec = if (live) 0 else HomeChipRule.parseDuration(length).takeIf { it > 0 } ?: seconds,
             meta = meta,
             live = live,
             isShort = style == "SHORTS",

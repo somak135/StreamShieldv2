@@ -245,4 +245,64 @@ class ForYouRuleTest {
         // Scores 2.0 vs 1.2: P(fresh first) = 1 / (1 + e^(-0.8 / 0.35)) = 0.908.
         assertEquals(0.908, freshFirst / 500.0, 0.04)
     }
+
+    // ---- version 3 (December 2026) ------------------------------------------------------------
+
+    @Test
+    fun `watched fraction is the time actually played when the log has the video`() {
+        // Jumped to the end of a 10-minute video after 2 minutes: furthest point 1.0, played 0.2.
+        assertEquals(0.2f, ForYouRule.watchedFraction(120, 600, 1f, logged = true), 1e-6f)
+        // Watched twice (two plays added up), capped at 1.
+        assertEquals(1f, ForYouRule.watchedFraction(900, 600, 1f, logged = true), 1e-6f)
+        // Played before the app logged plays: the furthest point reached.
+        assertEquals(0.7f, ForYouRule.watchedFraction(0, 600, 0.7f, logged = false), 1e-6f)
+        // No known length: the furthest point.
+        assertEquals(0.4f, ForYouRule.watchedFraction(120, 0, 0.4f, logged = true), 1e-6f)
+    }
+
+    @Test
+    fun `not interested lowers the channel a little, a dislike more`() {
+        val scaled = mapOf("UC1" to 0.8, "UC2" to 0.8)
+        val a = ForYouRule.channelAffinity(scaled, disliked = mapOf("UC1" to 1), notInterested = mapOf("UC2" to 1, "UC3" to 2))
+        assertEquals(0.3, a.getValue("UC1"), 1e-9)
+        assertEquals(0.55, a.getValue("UC2"), 1e-9)
+        assertEquals(-0.5, a.getValue("UC3"), 1e-9)
+        val many = ForYouRule.channelAffinity(emptyMap(), emptyMap(), notInterested = mapOf("UC4" to 9))
+        assertEquals(-1.0, many.getValue("UC4"), 1e-9)
+    }
+
+    @Test
+    fun `not interested in a video scores its channel's other videos lower`() {
+        val user = UserSignals(
+            watches = listOf(watch("w", "UC1", 1f, 48)),
+            subscribed = emptySet(),
+            starred = emptySet(),
+            notInterestedChannels = mapOf("UC1" to 1)
+        )
+        val plain = UserSignals(listOf(watch("w", "UC1", 1f, 48)), emptySet(), emptySet())
+        val candidates = ForYouCandidates(related = mapOf("w" to listOf(video("x", channel = "UC1"))))
+        val seeds = ForYouRule.seedPool(user.watches, now)
+        val lowered = ForYouRule.score(candidates, user, seeds, now).single().score
+        val before = ForYouRule.score(candidates, plain, seeds, now).single().score
+        assertEquals(0.25, before - lowered, 1e-9)
+    }
+
+    @Test
+    fun `a hidden channel is left out by id or, without an id, by name`() {
+        val withId = video("a", channel = "UC1")
+        val noId = video("b", channel = "", channelName = "Some Channel")
+        assertTrue(ForYouRule.isExcluded(withId, emptySet(), setOf("UC1")))
+        assertTrue(ForYouRule.isExcluded(noId, emptySet(), setOf("some channel")))
+        assertFalse(ForYouRule.isExcluded(noId, emptySet(), setOf("UC1")))
+    }
+
+    @Test
+    fun `scored videos carry the parts of their score`() {
+        val user = UserSignals(listOf(watch("w", "UC1", 1f, 48)), emptySet(), emptySet())
+        val candidates = ForYouCandidates(related = mapOf("w" to listOf(video("x", channel = "UC2", views = 1_000_000))))
+        val s = ForYouRule.score(candidates, user, ForYouRule.seedPool(user.watches, now), now).single()
+        assertEquals(2.0, s.features.getValue("rel"), 1e-9)
+        assertEquals(0.25 * 6.0 / 7.0, s.features.getValue("pop"), 1e-3)
+        assertEquals(s.score, s.features.getValue("score"), 1e-9)
+    }
 }

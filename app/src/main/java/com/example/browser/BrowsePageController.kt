@@ -260,6 +260,10 @@ class BrowsePageController(
         @JavascriptInterface
         fun onMusicQueue(json: String?) = Unit
 
+        /** Videos open in the player page only. */
+        @JavascriptInterface
+        fun onRelatedList(json: String?) = Unit
+
         @JavascriptInterface
         fun onMusicUpcoming(json: String?) = Unit
 

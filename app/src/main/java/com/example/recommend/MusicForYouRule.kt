@@ -56,6 +56,8 @@ data class MusicSignals(
     val plays: List<SongPlay>,
     /** Artist key -> number of the artist's songs the user disliked. */
     val dislikedArtists: Map<String, Int> = emptyMap(),
+    /** Artist key -> number of the artist's songs marked "Not interested". */
+    val notInterestedArtists: Map<String, Int> = emptyMap(),
     val impressions: Map<String, Impression> = emptyMap(),
     /** "Not interested", disliked. */
     val excludedIds: Set<String> = emptySet(),
@@ -67,21 +69,30 @@ data class ScoredSong(
     val song: MusicSong,
     val score: Double,
     val sources: Set<MusicSource>,
-    val impressions: Int
+    val impressions: Int,
+    /** The numbers the score was made of (logged with what the tab shows, for learning). */
+    val features: Map<String, Double> = emptyMap()
 )
 
 /**
- * The Music tab's "For you" rule (songs), as agreed (version 1). It follows Home's rule
- * ([ForYouRule], version 2) with music sources:
+ * The Music tab's "For you" rule (songs), as agreed (version 2, December 2026; version 1 in
+ * November). It follows Home's rule ([ForYouRule], version 3) with music sources:
+ *
+ * Listened fraction: the time actually played (all plays added up, seeks not counted) divided by
+ * the length; for songs played before the app logged plays, the furthest point reached.
  *
  * Seeds: songs played in the app in the last 60 days for at least half their length, liked or
  * saved; strength = listened fraction x 0.5^(days ago / 30) x (1 + ln(play count)) + 1 if liked
  * + 0.5 if saved, doubled if played in the last 3 hours. The 30 strongest form the seed pool.
+ * With fewer than 3 seeds (a new listener), the first songs of YouTube Music's own home (signed
+ * out; when it shows fewer than 6 songs, then the first songs of its first 2 playlists, taking
+ * turns) fill the pool up to 6, at strength 1 (0.5 next to songs of your own).
  *
  * Candidates: A. YouTube Music's queue ("Up next") after a seed song, kept from the page when
- * the song was played (its radio, album or playlist; no requests to YouTube); B. YouTube's
- * related list of a seed: each refresh fetches it for up to 4 pool seeds that have none from the
- * last 24 hours, drawn at random in proportion to strength (3 more when loading more); C. uploads
+ * the song was played (its radio, album or playlist; no requests to YouTube); B. YouTube Music's
+ * radio for a seed (one light request, [YouTubeMusicHome.radio]): each refresh fetches it for up
+ * to 8 pool seeds that have none from the last 24 hours, drawn at random in proportion to
+ * strength (5 more when loading more); C. uploads
  * (60 days) of the 5 artists with the highest listening score (sum over their songs of listened
  * fraction x 0.5^(days ago / 30) x (1 + ln(play count)), at least 1.0), from their channels' RSS
  * feeds.
@@ -90,17 +101,18 @@ data class ScoredSong(
  * the seeds whose queue lists the song; B = 1.5 x b / max b, b = the same for related lists;
  * C = 1.5 x 0.5^(age in days / 14); popularity = 0.25 x min(1, log10(1 + views) / 7); artist =
  * listening score (+ 1 per liked song, at most 3) scaled 0..1 by the highest, - 0.5 per disliked
- * song of the artist, kept within -1..1. A song shown on screen in k lists of the last 3 days
+ * song of the artist - 0.25 per song of the artist marked "Not interested", kept within -1..1.
+ * A song shown on screen in k lists of the last 3 days
  * without being opened scores x 0.6^k. Songs scoring 0 or less are left out.
  *
  * Removed: songs played for at least half their length in the last 14 days (they are in Speed
- * dial), "Not interested", disliked, hidden channels, Shorts, anything shorter than 60 s or longer
+ * dial), "Not interested", disliked, hidden channels (by channel id or artist), Shorts, anything shorter than 60 s or longer
  * than 15 min (mixes, compilations, talk).
  *
  * Order: random, weighted by score (score / 0.35 + a Gumbel(0, 1) draw, highest first, which
  * picks songs in turn with probability proportional to e^(score / 0.35)); no artist more than
- * twice in any 20 consecutive songs. Up to 200 songs; the Music tab shows 30 and 20 more each
- * time the end is reached.
+ * twice in any 20 consecutive songs. Up to 200 songs; Quick picks shows 32 (8 columns of 4) and
+ * 20 more each time it is swiped to the end.
  *
  * Artists are matched by name ("- Topic" removed, case ignored): YouTube Music's queue names the
  * artist, while played songs often belong to the artist's auto-generated "- Topic" channel.
@@ -115,8 +127,11 @@ object MusicForYouRule {
     const val SEED_POOL = 30
     const val SESSION_HOURS = 3
     const val SESSION_BOOST = 2.0
-    const val RELATED_FETCHES_PER_REFRESH = 4
-    const val RELATED_FETCHES_PER_EXTEND = 3
+    const val RELATED_FETCHES_PER_REFRESH = 8
+    const val RELATED_FETCHES_PER_EXTEND = 5
+    /** Fewer seeds than this: YouTube Music's home songs fill the pool. */
+    const val MIN_SEEDS = 3
+    const val NEW_LISTENER_SEEDS = 6
     const val ARTISTS = 5
     const val ARTIST_MIN = 1.0
     const val RECENT_DAYS = 14
@@ -131,13 +146,14 @@ object MusicForYouRule {
     const val IMPRESSION_FACTOR = 0.6
     const val IMPRESSION_DAYS = 3
     const val DISLIKE_PENALTY = 0.5
+    const val NOT_INTERESTED_PENALTY = 0.25
 
     // Order
     const val TEMPERATURE = 0.35
     const val ARTIST_WINDOW = 20
     const val MAX_PER_WINDOW = 2
     const val MAX_LIST = 200
-    const val FIRST_PAGE = 30
+    const val FIRST_PAGE = 32
     const val PAGE = 20
 
     private const val HOUR_MS = 60L * 60 * 1000
@@ -205,8 +221,31 @@ object MusicForYouRule {
         return scores
     }
 
+    /**
+     * The pool topped up for a new listener: with fewer than [MIN_SEEDS] seeds, YouTube Music's
+     * home songs ([homeSongs], in the page's order) up to [NEW_LISTENER_SEEDS], at strength 1
+     * (0.5 when the listener has seeds of their own).
+     */
+    fun withNewListenerSeeds(pool: List<Pair<SongPlay, Double>>, homeSongs: List<MusicSong>, now: Long): List<Pair<SongPlay, Double>> {
+        if (pool.size >= MIN_SEEDS || homeSongs.isEmpty()) return pool
+        val have = pool.mapTo(HashSet()) { it.first.videoId }
+        val strength = if (pool.isEmpty()) 1.0 else 0.5
+        val extra = homeSongs.asSequence()
+            .filter { it.videoId !in have && !it.isShort }
+            .distinctBy { it.videoId }
+            .take(NEW_LISTENER_SEEDS - pool.size)
+            .map { SongPlay(it.videoId, it.channelId, it.artist, 0f, now, 0, liked = false, saved = false) to strength }
+            .toList()
+        return pool + extra
+    }
+
     /** Artist scores within -1..1 (see the rule). */
-    fun artistAffinity(plays: List<SongPlay>, disliked: Map<String, Int>, now: Long): Map<String, Double> {
+    fun artistAffinity(
+        plays: List<SongPlay>,
+        disliked: Map<String, Int>,
+        now: Long,
+        notInterested: Map<String, Int> = emptyMap()
+    ): Map<String, Double> {
         val raw = HashMap(listeningScores(plays, now))
         plays.filter { it.liked && it.artistKey.isNotBlank() }
             .groupingBy { it.artistKey }.eachCount()
@@ -214,7 +253,10 @@ object MusicForYouRule {
         val max = raw.values.maxOrNull()?.takeIf { it > 0 }
         val out = HashMap<String, Double>()
         if (max != null) raw.forEach { (key, v) -> out[key] = (v / max).coerceIn(0.0, 1.0) }
-        disliked.forEach { (key, n) -> out[key] = ((out[key] ?: 0.0) - DISLIKE_PENALTY * n).coerceIn(-1.0, 1.0) }
+        for (key in disliked.keys + notInterested.keys) {
+            val penalty = DISLIKE_PENALTY * (disliked[key] ?: 0) + NOT_INTERESTED_PENALTY * (notInterested[key] ?: 0)
+            out[key] = ((out[key] ?: 0.0) - penalty).coerceIn(-1.0, 1.0)
+        }
         return out
     }
 
@@ -254,6 +296,7 @@ object MusicForYouRule {
     fun isExcluded(s: MusicSong, excludedIds: Set<String>, hiddenChannels: Set<String>): Boolean =
         s.videoId in excludedIds ||
             (s.channelId.isNotBlank() && s.channelId in hiddenChannels) ||
+            (s.artistKey.isNotBlank() && s.artistKey in hiddenChannels) ||
             s.isShort || s.title.contains("#shorts", ignoreCase = true) ||
             (s.durationSec in 1 until MIN_SONG_SEC) || s.durationSec > MAX_SONG_SEC
 
@@ -265,7 +308,7 @@ object MusicForYouRule {
         now: Long
     ): List<ScoredSong> {
         val excluded = signals.excludedIds + recentlyPlayed(signals.plays, now)
-        val artist = artistAffinity(signals.plays, signals.dislikedArtists, now)
+        val artist = artistAffinity(signals.plays, signals.dislikedArtists, now, signals.notInterestedArtists)
         val parts = HashMap<String, DoubleArray>()
         val songs = HashMap<String, MusicSong>()
         fun add(s: MusicSong, source: MusicSource, value: Double) {
@@ -311,7 +354,16 @@ object MusicForYouRule {
             if (discounted <= 0) return@mapNotNull null
             val sources = MusicSource.entries.filter { p[it.ordinal] > 0 }.toSet()
             val main = MusicSource.entries.maxBy { p[it.ordinal] }
-            ScoredSong(s.copy(source = main), discounted, sources, k)
+            val features = mapOf(
+                "next" to p[MusicSource.UP_NEXT.ordinal],
+                "rel" to p[MusicSource.RELATED.ordinal],
+                "art" to p[MusicSource.ARTIST.ordinal],
+                "pop" to popularity,
+                "artist" to (artist[s.artistKey] ?: 0.0),
+                "imp" to k.toDouble(),
+                "score" to discounted
+            )
+            ScoredSong(s.copy(source = main), discounted, sources, k, features)
         }
     }
 

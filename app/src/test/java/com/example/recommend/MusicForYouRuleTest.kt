@@ -208,4 +208,47 @@ class MusicForYouRuleTest {
         assertEquals(listOf("low"), more.map { it.videoId })
         assertFalse(more.any { it.videoId == "top" })
     }
+
+    // ---- version 2 (December 2026) ------------------------------------------------------------
+
+    @Test
+    fun `a new listener's pool is filled from YouTube Music's home`() {
+        val home = listOf(song("h1"), song("h2"), song("h2"), song("h3"), song("h4"), song("h5"), song("h6"), song("h7"))
+        val empty = MusicForYouRule.withNewListenerSeeds(emptyList(), home, now)
+        assertEquals(listOf("h1", "h2", "h3", "h4", "h5", "h6"), empty.map { it.first.videoId })
+        assertTrue(empty.all { it.second == 1.0 })
+        // One song of their own: topped up to 6, home songs at half strength.
+        val own = MusicForYouRule.seedPool(listOf(play("mine")), now)
+        val one = MusicForYouRule.withNewListenerSeeds(own, home, now)
+        assertEquals(6, one.size)
+        assertEquals("mine", one.first().first.videoId)
+        assertTrue(one.drop(1).all { it.second == 0.5 })
+        // Three songs of their own: unchanged.
+        val three = MusicForYouRule.seedPool(listOf(play("a"), play("b"), play("c")), now)
+        assertEquals(three, MusicForYouRule.withNewListenerSeeds(three, home, now))
+    }
+
+    @Test
+    fun `new listener seeds bring their radios into the list`() {
+        val pool = MusicForYouRule.withNewListenerSeeds(emptyList(), listOf(song("h1")), now)
+        val candidates = MusicCandidates(related = mapOf("h1" to listOf(song("r1", source = MusicSource.RELATED), song("r2", source = MusicSource.RELATED))))
+        val scored = MusicForYouRule.score(candidates, MusicSignals(emptyList()), pool, now)
+        assertEquals(setOf("r1", "r2"), scored.map { it.song.videoId }.toSet())
+    }
+
+    @Test
+    fun `not interested lowers the artist a little`() {
+        val plays = listOf(play("a", artist = "X", plays = 3), play("b", artist = "Y", plays = 3))
+        val plain = MusicForYouRule.artistAffinity(plays, emptyMap(), now)
+        val lowered = MusicForYouRule.artistAffinity(plays, emptyMap(), now, notInterested = mapOf("x" to 1))
+        assertEquals(0.25, plain.getValue("x") - lowered.getValue("x"), 1e-9)
+        assertEquals(plain.getValue("y"), lowered.getValue("y"), 1e-9)
+    }
+
+    @Test
+    fun `a hidden artist is left out by name as well as by channel`() {
+        assertTrue(MusicForYouRule.isExcluded(song("s", artist = "Some Artist - Topic"), emptySet(), setOf("some artist")))
+        assertTrue(MusicForYouRule.isExcluded(song("s", channel = "UC1"), emptySet(), setOf("UC1")))
+        assertFalse(MusicForYouRule.isExcluded(song("s", artist = "Other"), emptySet(), setOf("some artist")))
+    }
 }

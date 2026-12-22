@@ -148,6 +148,7 @@ function bridgeInit(config) {
       onResumeResult: function (s) { window.__bridgeLog.push(['resume', s]); },
       onLikeTap: function (j) { window.__bridgeLog.push(['likeTap', JSON.parse(j)]); },
       onMusicQueue: function (j) { window.__bridgeLog.push(['musicQueue', JSON.parse(j)]); },
+      onRelatedList: function (j) { window.__bridgeLog.push(['related', JSON.parse(j)]); },
       onMusicUpcoming: function (j) { window.__bridgeLog.push(['musicUpcoming', JSON.parse(j)]); },
       onVideoTopics: function (j) { window.__bridgeLog.push(['topics', JSON.parse(j)]); },
       onChannelAvatars: function (j) { window.__bridgeLog.push(['avatars', JSON.parse(j)]); },
@@ -178,6 +179,33 @@ function nextResponse(kind) {
     const next = { watchEndpoint: { videoId: 'nextVid0001', playlistId: 'RDabc', index: 3 } };
     const item = (videoId, index, list) => ({ playlistPanelVideoRenderer: { videoId,
         navigationEndpoint: { watchEndpoint: { videoId, playlistId: list, index } } } });
+    if (kind === 'mweb-related') {
+        // m.youtube.com's related list (shape seen on the live site, 21 Dec 2026): a
+        // videoWithContextRenderer per video (title in "headline", no upload age), the same
+        // videos again as end-screen suggestions (with the age); a live stream, a Short and the
+        // video itself are left out.
+        const vwc = (videoId, n, extra) => ({ videoWithContextRenderer: Object.assign({ videoId,
+            headline: { runs: [{ text: 'Related ' + n }] },
+            shortBylineText: { runs: [{ text: 'Channel ' + n, navigationEndpoint: { browseEndpoint: { browseId: 'UCchan' + String(n).padStart(18, '0') } } }] },
+            lengthText: { runs: [{ text: '4:1' + n }] },
+            shortViewCountText: { runs: [{ text: n + '.2M views' }] },
+            thumbnailOverlays: [{ thumbnailOverlayTimeStatusRenderer: { style: 'DEFAULT', text: { runs: [{ text: '4:1' + n }] } } }] }, extra || {}) });
+        const end = (videoId, n) => ({ endScreenVideoRenderer: { videoId, title: { runs: [{ text: 'Related ' + n }] },
+            shortBylineText: { runs: [{ text: 'Channel ' + n }] }, lengthInSeconds: 250 + n,
+            publishedTimeText: { runs: [{ text: n + ' days ago' }] } } });
+        const noBylineLink = vwc('relatedVid3', 3);
+        noBylineLink.videoWithContextRenderer.shortBylineText = { runs: [{ text: 'Channel 3' }] };
+        noBylineLink.videoWithContextRenderer.channelThumbnail = { channelThumbnailWithLinkRenderer: {
+            navigationEndpoint: { browseEndpoint: { browseId: 'UCchan000000000000000003' } } } };
+        return { responseContext: {}, currentVideoEndpoint: { watchEndpoint: { videoId: 'abc123def45' } },
+            contents: { singleColumnWatchNextResults: { results: { results: { contents: [{ itemSectionRenderer: { contents: [
+                vwc('relatedVid1', 1), vwc('abc123def45', 9), vwc('relatedVid2', 2), noBylineLink,
+                vwc('liveVideo01', 4, { thumbnailOverlays: [{ thumbnailOverlayTimeStatusRenderer: { style: 'LIVE' } }] }),
+                vwc('shortVideo1', 5, { thumbnailOverlays: [{ thumbnailOverlayTimeStatusRenderer: { style: 'SHORTS' } }] })
+            ] } }] } } } },
+            playerOverlays: { playerOverlayRenderer: { endScreen: { watchNextEndScreenRenderer: { results: [
+                end('relatedVid2', 2), end('relatedVid6', 6)] } } } } };
+    }
     if (kind === 'music-radio') {
         // A YouTube Music radio as the live site sends it: titles, bylines (artist with its
         // channel, album, year), lengths; started from seedSong001, now playing radioSong02.
@@ -1660,6 +1688,39 @@ console.log('YouTube Music queues (Music tab For you)');
     ({ context, page } = await openWatchPage({}, 'https://m.youtube.com/watch?v=abc123def45'));
     await fetchNext(page, 'music-radio');
     check('not reported from m.youtube.com', (await queues(page)).length === 0);
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log('Related lists (Home For you)');
+{
+    const lists = (page) => page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'related').map((e) => e[1]));
+    const fetchNext = (page, kind) => page.evaluate(async (k) => {
+        await (await fetch('/youtubei/v1/next?kind=' + k, { method: 'POST' })).json();
+    }, kind);
+    let { context, page } = await openWatchPage({}, 'https://m.youtube.com/watch?v=abc123def45');
+    await fetchNext(page, 'mweb-related');
+    let l = await lists(page);
+    const first = l[0];
+    check('the related list is reported under the video', l.length === 1 && first.seed === 'abc123def45', l);
+    check('videos once each, in order, without the video itself, live streams or Shorts',
+        first && first.items.map((i) => i.id).join() === 'relatedVid1,relatedVid2,relatedVid3,relatedVid6', first && first.items);
+    const r2 = first && first.items.find((i) => i.id === 'relatedVid2');
+    check('title, channel, channel id, length and views are read; the age comes from the end screen',
+        r2 && r2.title === 'Related 2' && r2.channel === 'Channel 2' && r2.channelId === 'UCchan000000000000000002' &&
+            r2.dur === 252 && r2.views === '2.2M views' && r2.age === '2 days ago', r2);
+    const r3 = first && first.items.find((i) => i.id === 'relatedVid3');
+    check('the channel id is taken from the channel picture when the name has no link',
+        r3 && r3.channelId === 'UCchan000000000000000003', r3);
+    await fetchNext(page, 'mweb-related');
+    check('the same video is reported once', (await lists(page)).length === 1);
+    await fetchNext(page, 'playlist');
+    check('a watch-next answer without a list is not reported', (await lists(page)).length === 1);
+    await context.close();
+
+    ({ context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45'));
+    await fetchNext(page, 'mweb-related');
+    check('not reported from YouTube Music', (await lists(page)).length === 0);
     await context.close();
 }
 

@@ -466,6 +466,8 @@
         if (!currentId) return;
         if (musicNext) {
             try { reportMusicQueue(queues, currentId); } catch (e) {}
+        } else {
+            try { reportRelated(obj, currentId); } catch (e) {}
         }
         // The current video's entry, found by id: contents can be a window of a long playlist, and
         // currentIndex is the position in the whole playlist, not in contents.
@@ -513,6 +515,76 @@
             }
         }
         return '';
+    }
+
+    // YouTube's related list for a video the player page opened (m.youtube's list under the
+    // video and its end-screen suggestions), for Home's "For you": the app needs no request of
+    // its own for videos that were watched. Reported once per video.
+    var RELATED_MAX = 30;
+    var RELATED_RENDERERS = ['videoWithContextRenderer', 'compactVideoRenderer', 'endScreenVideoRenderer'];
+    var reportedRelated = Object.create(null);
+    var reportedRelatedKeys = [];
+    function relatedItem(r) {
+        if (!r || typeof r.videoId !== 'string' || !/^[A-Za-z0-9_-]{11}$/.test(r.videoId)) return null;
+        var style = '';
+        (r.thumbnailOverlays || []).forEach(function (o) {
+            var s = o && o.thumbnailOverlayTimeStatusRenderer;
+            if (s && typeof s.style === 'string') style = s.style;
+        });
+        var views = runsText(r.shortViewCountText) || runsText(r.viewCountText);
+        if (style === 'LIVE' || style === 'SHORTS' || style === 'UPCOMING' || /watching/.test(views)) return null;
+        var run = null;
+        [r.shortBylineText, r.longBylineText].forEach(function (t) {
+            if (!run && t && Array.isArray(t.runs) && t.runs[0]) run = t.runs[0];
+        });
+        function browseId(e) { return (e && e.browseEndpoint && e.browseEndpoint.browseId) || ''; }
+        var thumb = r.channelThumbnail && r.channelThumbnail.channelThumbnailWithLinkRenderer;
+        var channelId = browseId(run && run.navigationEndpoint) || browseId(thumb && thumb.navigationEndpoint);
+        var dur = typeof r.lengthInSeconds === 'number' ? r.lengthInSeconds : durationSeconds(runsText(r.lengthText));
+        return {
+            id: r.videoId,
+            title: runsText(r.headline) || runsText(r.title),
+            channel: (run && run.text) || '',
+            channelId: /^UC[A-Za-z0-9_-]{22}$/.test(channelId) ? channelId : '',
+            dur: dur || 0,
+            views: views,
+            age: runsText(r.publishedTimeText)
+        };
+    }
+    function reportRelated(obj, currentId) {
+        if (isMusicSite() || isBrowsePage() || reportedRelated[currentId]) return;
+        var byId = Object.create(null);
+        var order = [];
+        (function walk(node, depth) {
+            if (!node || typeof node !== 'object' || depth > MAX_WALK_DEPTH) return;
+            if (Array.isArray(node)) {
+                for (var i = 0; i < node.length; i++) walk(node[i], depth + 1);
+                return;
+            }
+            for (var key in node) {
+                if (!Object.prototype.hasOwnProperty.call(node, key)) continue;
+                var value = node[key];
+                if (!value || typeof value !== 'object') continue;
+                if (RELATED_RENDERERS.indexOf(key) >= 0) {
+                    var it = relatedItem(value);
+                    if (!it || it.id === currentId) continue;
+                    var old = byId[it.id];
+                    if (!old) {
+                        if (order.length < RELATED_MAX) { byId[it.id] = it; order.push(it); }
+                    } else {
+                        // The end-screen entry knows the upload age, the list entry may not.
+                        for (var f in it) if (!old[f] && it[f]) old[f] = it[f];
+                    }
+                    continue;
+                }
+                walk(value, depth + 1);
+            }
+        })(obj, 0);
+        if (order.length < 3) return;
+        reportedRelated[currentId] = true;
+        reportedRelatedKeys.push(currentId);
+        if (reportedRelatedKeys.length > 50) delete reportedRelated[reportedRelatedKeys.shift()];
+        report('onRelatedList', JSON.stringify({ seed: currentId, items: order }));
     }
 
     function durationSeconds(text) {

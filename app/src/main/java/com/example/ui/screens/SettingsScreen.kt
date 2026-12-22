@@ -109,6 +109,9 @@ fun SettingsScreen(
     onChooseBackupFolder: () -> Unit,
     onBackupNow: () -> Unit,
     onImportTakeoutHistory: () -> Unit,
+    /** Channels hidden with "Don't recommend channel". */
+    hiddenChannels: Int = 0,
+    onShowHiddenChannels: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onClose)
@@ -334,6 +337,31 @@ fun SettingsScreen(
                         onResetDownloadQuality = onResetDownloadQuality,
                         onToggleUpNextCache = onToggleUpNextCache
                     )
+                }
+
+                item {
+                    SettingsSectionCard(title = "Recommendations") {
+                        Text(
+                            text = "Home and the Music tab pick videos and songs on this phone, from what you watch and " +
+                                "listen to here. Nothing is sent to an account.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (hiddenChannels > 0) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    if (hiddenChannels == 1) "1 channel hidden (\"Don't recommend channel\")"
+                                    else "$hiddenChannels channels hidden (\"Don't recommend channel\")",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = onShowHiddenChannels, modifier = Modifier.testTag("show_hidden_channels")) {
+                                    Text("Show again")
+                                }
+                            }
+                        }
+                    }
                 }
 
                 item {

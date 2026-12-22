@@ -163,6 +163,11 @@ installs on a phone over USB.
   expanded one; a closed window is "PiP ended while the lifecycle is `CREATED`", and
   `MainActivity` pauses there (the `onStop` path stays for the other order). Until the
   backgroundable fix this went unnoticed because YouTube's own PiP pause stopped the video.
+- **Testing as a new user.** For a fresh install without touching the emulator's data, use a
+  throwaway Android user: `adb shell pm create-user --ephemeral cold`, `am switch-user <id>`,
+  `pm install-existing --user <id> com.aistudio.streamshield.vytkzp`; switching back to user 0
+  removes it. `adb shell svc power stayon true` keeps the screen on (taps on a sleeping screen
+  are lost).
 - **Testing with `adb shell am start`.** Quote the whole command when the link has `&`
   (`adb shell "am start -d 'https://...&t=60' -n ..."`): unquoted, the device shell cuts it at
   `&`, drops `-n`, and the link opens in the YouTube app if it is installed.
@@ -318,12 +323,25 @@ installs on a phone over USB.
   `[StreamShield] subscribe tap {…}` with the button's ancestry to the console (logcat), which
   shows what to match when a channel cannot be identified.
 - **Shorts.** RSS feeds link Shorts as `/shorts/…`; `feed_items.isShort` keeps them out of For you.
-- **For you budget.** Each refresh fetches at most 6 related lists, 2 related-of-related lists,
-  1 search and the watched channels' RSS feeds (6 h); loading more fetches 4 + 2. Every NewPipe
-  stream request is a full YouTube page load, so keep these small. Lists are cached a day and
-  used for a week (`for_you.json`). The Music tab's For you fetches at most 4 related lists per
-  refresh (3 more when loading more) and the followed artists' RSS feeds (6 h); YouTube Music's
-  queues come from the page for free (`onMusicQueue`).
+- **For you budget.** A related list is one light InnerTube `next` request
+  (`recommend/RelatedLists.kt`, client MWEB, ~30 KB, 12 videos; measured 21 Dec 2026), not
+  NewPipe's video lookup (5 requests, ~80 KB, two of them for the streams; still the fallback).
+  The light request also works where YouTube's bot check stops NewPipe (the emulator). The
+  player page hands over the related list of every video it opens (`onRelatedList`, from the
+  watch-next response `captureNextVideo` already reads), so watched videos cost nothing. Each
+  refresh fetches at most 12 related lists, 4 related-of-related lists, 1 search and the watched
+  channels' RSS feeds (6 h); loading more fetches 6 + 2. Lists are cached a day and used for a
+  week (`for_you.json`; page lists of non-seeds are kept for the 60 newest). The Music tab's For
+  you fetches YouTube Music radios (`YouTubeMusicHome.radio`, `RDAMVM<id>`, 50 songs, ~27 KB):
+  at most 8 per refresh, 5 more when loading more, plus the followed artists' RSS feeds (6 h);
+  YouTube Music's queues come from the page for free (`onMusicQueue`). A new listener (fewer
+  than 3 seeds) starts from YouTube Music's home songs, or the first songs of its first two
+  playlists when the signed-out home shows playlists (it usually does).
+- **What lists showed is logged** (`recommend/RecLog.kt`, `rec_home.jsonl` / `rec_music.jsonl`):
+  each video or song the first time it is on screen in a list, with its place and score parts,
+  and each one opened from the list. Batched in memory, appended on save, cleared with the
+  watch history. "Watched" for recommendations is the time actually played (play log,
+  `listenedTotals`), not the furthest point reached.
 - **YouTube's topic pages** (`recommend/YouTubeDestinations.kt`, Home's Music, Gaming, Live, ...
   chips) are InnerTube WEB browse responses read by hand, signed out and without cookies. Each
   page uses other renderers (`videoRenderer`, `gridVideoRenderer`, `videoCardRenderer`,

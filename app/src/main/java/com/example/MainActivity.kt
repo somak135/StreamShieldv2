@@ -1070,6 +1070,7 @@ fun StreamShieldApp(
                                             onOpenSubscriptions = { viewModel.selectTab(AppTab.SUBSCRIPTIONS) },
                                             onDownload = viewModel::requestDownload,
                                             onNotInterested = viewModel::forYouNotInterested,
+                                            onHideChannel = viewModel::forYouHideChannel,
                                             onForYouOpened = viewModel::forYouOpened,
                                             onForYouSeen = viewModel::forYouSeen,
                                             onLoadMore = viewModel::forYouLoadMore,
@@ -1110,6 +1111,8 @@ fun StreamShieldApp(
                                             onDownload = viewModel::requestDownload,
                                             onNotInterested = viewModel::musicNotInterested,
                                             onSeen = viewModel::musicSeen,
+                                            forYouEnd = musicForYouState.endReached,
+                                            onLoadMoreForYou = viewModel::musicLoadMore,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     }
@@ -1199,7 +1202,10 @@ fun StreamShieldApp(
                 val autoplayDiagnostics by viewModel.autoplayDiagnostics.collectAsStateWithLifecycle()
                 val upNextStats by viewModel.upNextStats.collectAsStateWithLifecycle()
                 val fallbackDiagnostics by viewModel.fallbackDiagnostics.collectAsStateWithLifecycle()
+                val hiddenChannels by viewModel.hiddenChannelCount.collectAsStateWithLifecycle()
                 SettingsScreen(
+                    hiddenChannels = hiddenChannels,
+                    onShowHiddenChannels = viewModel::showHiddenChannelsAgain,
                     preferences = preferences,
                     blockCounts = blockCounts,
                     lastStart = lastStart,

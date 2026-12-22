@@ -26,9 +26,11 @@ import java.io.File
 import kotlin.random.Random
 
 /**
- * Builds the Home tab's "For you" list with [ForYouRule]: reads the local library, fetches
- * YouTube lists (related videos, related of related, searches: NewPipe Extractor; uploads of
- * watched channels: RSS) within a small budget per refresh, caches them, and keeps the result,
+ * Builds the Home tab's "For you" list with [ForYouRule]: reads the local library, keeps the
+ * related lists the player page hands over ([addRelated], no requests), fetches YouTube lists
+ * (related videos and related of related: [RelatedLists], one light request each, NewPipe
+ * Extractor if that fails; searches: NewPipe; uploads of watched channels: RSS) within a small
+ * budget per refresh, caches them, and keeps the result,
  * the cache and what was shown in a file so Home shows the last list at once on the next start.
  *
  * A list (generation) is ordered once per refresh; Home shows it page by page and asks for
@@ -85,6 +87,13 @@ class ForYouRepository(private val context: Context) {
     private val impressions = HashMap<String, Impression>()
     /** Videos on screen in the current list. */
     private val seen = HashSet<String>()
+    /** Videos whose related list came from the page, oldest first (kept even when not seeds). */
+    private val pageLists = LinkedHashSet<String>()
+    /** The current list's videos: what their scores were made of (for the log). */
+    private val itemFeatures = HashMap<String, Map<String, Double>>()
+    /** Videos of the current list already logged as shown. */
+    private val logged = HashSet<String>()
+    private val log = RecLog(context, RecLog.HOME_FILE)
 
     @Volatile
     private var loaded = false
@@ -111,6 +120,14 @@ class ForYouRepository(private val context: Context) {
                     }
                 }
                 root.optJSONArray("seen")?.let { a -> for (i in 0 until a.length()) seen.add(a.optString(i)) }
+                root.optJSONArray("pageLists")?.let { a -> for (i in 0 until a.length()) pageLists.add(a.optString(i)) }
+                root.optJSONArray("logged")?.let { a -> for (i in 0 until a.length()) logged.add(a.optString(i)) }
+                root.optJSONObject("features")?.let { o ->
+                    o.keys().forEach { id ->
+                        val f = o.optJSONObject(id) ?: return@forEach
+                        itemFeatures[id] = f.keys().asSequence().associateWith { f.optDouble(it) }
+                    }
+                }
             }
             _state.update {
                 it.copy(
@@ -149,8 +166,9 @@ class ForYouRepository(private val context: Context) {
             inputs.searches.firstOrNull { !fresh(searches, it, now, LIST_TTL_MS) }?.let { q ->
                 fetchInto(searches, listOf(q), now, null) { query -> resultsOf(query) }
             }
-            val scored = scoreWithDeep(inputs, now, tally)
+            val scored = scoreWithDeep(inputs, now, tally, ForYouRule.DEEP_FETCHES)
             val items = ForYouRule.order(scored, now, random)
+            rememberFeatures(scored, items, fresh = true)
 
             prune(inputs, now)
             val note = noteFor(tally, inputs, now, items.isEmpty())
@@ -185,9 +203,10 @@ class ForYouRepository(private val context: Context) {
             inputs.searches.firstOrNull { !fresh(searches, it, now, LIST_TTL_MS) }?.let { q ->
                 fetchInto(searches, listOf(q), now, null) { query -> resultsOf(query) }
             }
-            val scored = scoreWithDeep(inputs, now, null)
+            val scored = scoreWithDeep(inputs, now, null, ForYouRule.DEEP_FETCHES_PER_EXTEND)
             val listed = _state.value.items
             val more = ForYouRule.order(scored, now, random, listed = listed, pin = false, max = EXTEND_MAX)
+            rememberFeatures(scored, more, fresh = false)
             prune(inputs, now)
             _state.update { it.copy(items = listed + more, endReached = more.isEmpty()) }
             save()
@@ -201,7 +220,16 @@ class ForYouRepository(private val context: Context) {
 
     /** Videos that were on screen in Home (counted as shown when the next list is made). */
     fun markSeen(videoIds: Collection<String>) {
-        synchronized(this) { seen.addAll(videoIds) }
+        val now = System.currentTimeMillis()
+        val state = _state.value
+        synchronized(this) {
+            seen.addAll(videoIds)
+            for (id in videoIds) {
+                if (!logged.add(id)) continue
+                val position = state.items.indexOfFirst { it.videoId == id }
+                if (position >= 0) log.shown(id, now, state.generation, position, itemFeatures[id].orEmpty())
+            }
+        }
     }
 
     /** A video opened from Home: it was not skipped. */
@@ -210,17 +238,61 @@ class ForYouRepository(private val context: Context) {
             seen.remove(videoId)
             impressions.remove(videoId)
         }
+        log.opened(videoId, System.currentTimeMillis())
+    }
+
+    /** What Home showed and what was opened (for learning and Settings' numbers). */
+    fun readLog(since: Long): Pair<List<RecLog.Shown>, List<RecLog.Opened>> = log.read(since)
+
+    /** With the watch history: the log of what was shown and opened goes too. */
+    fun clearLog() = log.clear()
+
+    private fun rememberFeatures(scored: List<ScoredVideo>, listed: List<ForYouVideo>, fresh: Boolean) {
+        val ids = listed.mapTo(HashSet()) { it.videoId }
+        synchronized(this) {
+            if (fresh) {
+                itemFeatures.clear()
+                logged.clear()
+            }
+            scored.forEach { if (it.video.videoId in ids) itemFeatures[it.video.videoId] = it.features }
+        }
     }
 
     /** Writes what was shown (e.g. when the app goes to the background). */
     suspend fun persist() = withContext(Dispatchers.IO) {
-        if (loaded) save()
+        if (loaded || pageLists.isNotEmpty()) {
+            load()
+            save()
+        }
+        log.flush()
     }
 
     /** "Not interested" or a dislike: drop it now (the rule leaves it out from then on). */
     suspend fun remove(videoId: String) = withContext(Dispatchers.IO) {
         _state.update { s -> s.copy(items = s.items.filterNot { it.videoId == videoId }) }
         save()
+    }
+
+    /** "Don't recommend channel": drop the channel's videos now. */
+    suspend fun removeChannel(channelKey: String) = withContext(Dispatchers.IO) {
+        if (channelKey.isBlank()) return@withContext
+        _state.update { s -> s.copy(items = s.items.filterNot { it.channelKey == channelKey || it.channelId == channelKey }) }
+        save()
+    }
+
+    /**
+     * The related list of a video the player page opened (from the page, no request): used when
+     * the video becomes a seed, and kept a while for that even if it is not one yet.
+     */
+    fun addRelated(seed: String, items: List<RelatedVideo>) {
+        if (seed.isBlank() || items.isEmpty()) return
+        val list = items.map { it.toForYou(ForYouSource.RELATED) }
+        synchronized(this) {
+            related[seed] = Cached(System.currentTimeMillis(), list)
+            pageLists.remove(seed)
+            pageLists.add(seed)
+            while (pageLists.size > MAX_PAGE_LISTS) pageLists.remove(pageLists.first())
+        }
     }
 
     // ---- building ---------------------------------------------------------------------------
@@ -253,6 +325,13 @@ class ForYouRepository(private val context: Context) {
         val notInterested = targets(FeedbackType.NOT_INTERESTED)
         val hiddenChannels = targets(FeedbackType.HIDE_CHANNEL)
         val disliked = targets(FeedbackType.DISLIKED)
+        // Watched = time actually played (the play log), else the furthest point reached.
+        val listened = StreamShieldDatabase.getInstance(context).offlineDao().listenedTotals().associateBy { it.videoId }
+        fun fraction(id: String): Float {
+            val e = entries[id] ?: return 0f
+            val l = listened[id]
+            return ForYouRule.watchedFraction(l?.listenedSec ?: 0, e.durationSec.takeIf { it > 0 } ?: l?.durationSec ?: 0, e.watchedFraction, l != null)
+        }
 
         val watches = (entries.keys + liked + saved).mapNotNull { id ->
             val v = videos[id] ?: return@mapNotNull null
@@ -261,25 +340,30 @@ class ForYouRepository(private val context: Context) {
                 videoId = id,
                 channelId = v.channelId,
                 channelName = v.channelName,
-                watchedFraction = e?.watchedFraction ?: 0f,
+                watchedFraction = fraction(id),
                 lastWatchedAt = maxOf(e?.lastWatchedAt ?: 0L, addedAt[id] ?: 0L),
                 isMusic = v.isMusic || e?.isMusic == true,
                 liked = id in liked,
                 saved = id in saved
             )
         }.filter { !it.isMusic }
-        val watched = entries.values.filter { it.watchedFraction >= ForYouRule.WATCHED_FRACTION }.map { it.videoId }.toSet()
-        val dislikedChannels = HashMap<String, Int>()
-        for (id in disliked) {
-            val v = videos[id] ?: continue
-            val key = v.channelId.ifBlank { v.channelName.trim().lowercase() }
-            if (key.isNotBlank()) dislikedChannels[key] = (dislikedChannels[key] ?: 0) + 1
+        val watched = entries.keys.filter { fraction(it) >= ForYouRule.WATCHED_FRACTION }.toSet()
+        fun byChannel(ids: Set<String>): Map<String, Int> {
+            val out = HashMap<String, Int>()
+            for (id in ids) {
+                val v = videos[id] ?: continue
+                val key = v.channelId.ifBlank { v.channelName.trim().lowercase() }
+                if (key.isNotBlank()) out[key] = (out[key] ?: 0) + 1
+            }
+            return out
         }
+        val dislikedChannels = byChannel(disliked)
         val user = UserSignals(
             watches = watches,
             subscribed = subscribed,
             starred = starred,
             dislikedChannels = dislikedChannels,
+            notInterestedChannels = byChannel(notInterested),
             impressions = synchronized(this) { HashMap(impressions) },
             excludedIds = watched + notInterested + disliked,
             hiddenChannels = hiddenChannels
@@ -306,9 +390,9 @@ class ForYouRepository(private val context: Context) {
     }
 
     /** Scores, fetches related-of-related lists for the best related videos, scores again. */
-    private suspend fun scoreWithDeep(inputs: Inputs, now: Long, tally: Tally?): List<ScoredVideo> {
+    private suspend fun scoreWithDeep(inputs: Inputs, now: Long, tally: Tally?, deepCount: Int): List<ScoredVideo> {
         val first = ForYouRule.score(candidates(inputs, now), inputs.user, inputs.pool, now)
-        val parents = ForYouRule.deepParents(first, { fresh(deep, it, now, LIST_TTL_MS) })
+        val parents = ForYouRule.deepParents(first, { fresh(deep, it, now, LIST_TTL_MS) }, deepCount)
         if (parents.isEmpty()) return first
         fetchInto(deep, parents, now, tally) { id -> relatedOf(id, ForYouSource.RELATED_DEEP) }
         return ForYouRule.score(candidates(inputs, now), inputs.user, inputs.pool, now)
@@ -361,8 +445,17 @@ class ForYouRepository(private val context: Context) {
         }
     }
 
-    private fun relatedOf(videoId: String, source: ForYouSource): List<ForYouVideo> =
-        NewPipeSupport.relatedVideos(NewPipeSupport.streamInfo(videoId)).map { it.toForYou(source) }
+    /** YouTube's related videos: the light request, NewPipe's full lookup if that fails. */
+    private fun relatedOf(videoId: String, source: ForYouSource): List<ForYouVideo> {
+        val light = try {
+            RelatedLists.fetch(videoId)
+        } catch (e: Exception) {
+            android.util.Log.w("StreamShield", "related list (light) failed, using NewPipe: ${e.javaClass.simpleName}")
+            emptyList()
+        }
+        val list = light.ifEmpty { NewPipeSupport.relatedVideos(NewPipeSupport.streamInfo(videoId)) }
+        return list.map { it.toForYou(source) }
+    }
 
     private fun resultsOf(query: String): List<ForYouVideo> =
         NewPipeSupport.searchVideos(query).take(SEARCH_RESULTS).map { it.toForYou(ForYouSource.SEARCH) }
@@ -390,7 +483,8 @@ class ForYouRepository(private val context: Context) {
     /** Keeps the cache to what the next refreshes can use. */
     private fun prune(inputs: Inputs, now: Long) = synchronized(this) {
         val poolIds = inputs.pool.map { it.first.videoId }.toSet()
-        related.entries.removeAll { it.key !in poolIds || now - it.value.at > KEEP_LISTS_MS }
+        pageLists.retainAll { id -> related[id]?.let { now - it.at <= KEEP_LISTS_MS } ?: false }
+        related.entries.removeAll { (it.key !in poolIds && it.key !in pageLists) || now - it.value.at > KEEP_LISTS_MS }
         deep.entries.removeAll { now - it.value.at > KEEP_LISTS_MS }
         if (deep.size > MAX_DEEP_LISTS) {
             deep.entries.sortedBy { it.value.at }.take(deep.size - MAX_DEEP_LISTS).map { it.key }.forEach { deep.remove(it) }
@@ -414,6 +508,7 @@ class ForYouRepository(private val context: Context) {
     // ---- storage ----------------------------------------------------------------------------
 
     private fun save() {
+        log.flush()
         try {
             val root = JSONObject()
                 .put("v", 2)
@@ -429,6 +524,11 @@ class ForYouRepository(private val context: Context) {
                     impressions.forEach { (id, i) -> put(id, JSONArray().put(i.count).put(i.lastAt)) }
                 })
                 root.put("seen", JSONArray(seen.toList()))
+                root.put("pageLists", JSONArray(pageLists.toList()))
+                root.put("logged", JSONArray(logged.toList()))
+                root.put("features", JSONObject().apply {
+                    itemFeatures.forEach { (id, f) -> put(id, JSONObject(f.mapValues { (_, v) -> if (v.isFinite()) Math.round(v * 1000) / 1000.0 else 0.0 })) }
+                })
             }
             // persist() can run while a refresh saves; both write the same temporary file.
             synchronized(fileLock) {
@@ -451,7 +551,9 @@ class ForYouRepository(private val context: Context) {
         o ?: return
         o.keys().forEach { key ->
             val entry = o.optJSONObject(key) ?: return@forEach
-            into[key] = Cached(entry.optLong("at"), videosFrom(entry.optJSONArray("items")))
+            val at = entry.optLong("at")
+            // A list the page handed over before the file was read is newer.
+            if ((into[key]?.at ?: -1L) < at) into[key] = Cached(at, videosFrom(entry.optJSONArray("items")))
         }
     }
 
@@ -510,6 +612,8 @@ class ForYouRepository(private val context: Context) {
         /** Lists older than this are no longer used. */
         private const val KEEP_LISTS_MS = 7 * DAY_MS
         private const val MAX_DEEP_LISTS = 30
+        /** Related lists handed over by the page, kept for videos that are not (yet) seeds. */
+        private const val MAX_PAGE_LISTS = 60
         private const val SEARCH_RESULTS = 20
         private const val EXTEND_MAX = 100
         private const val PARALLEL_FETCHES = 3

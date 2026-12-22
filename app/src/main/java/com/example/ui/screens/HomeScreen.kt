@@ -21,6 +21,7 @@ import com.example.ui.components.rememberTabListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Article
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Checkroom
@@ -135,6 +136,8 @@ fun HomeScreen(
     onOpenSubscriptions: () -> Unit,
     onDownload: (DownloadTarget) -> Unit,
     onNotInterested: (ForYouVideo) -> Unit,
+    /** "Don't recommend channel". */
+    onHideChannel: (ForYouVideo) -> Unit = {},
     onForYouOpened: (String) -> Unit,
     onForYouSeen: (Collection<String>) -> Unit,
     onLoadMore: () -> Unit,
@@ -184,7 +187,7 @@ fun HomeScreen(
             when (selected.kind) {
                 HomeChipKind.ALL -> ForYouPage(
                     top, forYou, forYouRefreshing, forYouNote, forYouGeneration, forYouExtending, forYouEnd,
-                    onOpenVideo, onOpenChannel, onDownload, onNotInterested, onForYouOpened, onForYouSeen, onLoadMore
+                    onOpenVideo, onOpenChannel, onDownload, onNotInterested, onHideChannel, onForYouOpened, onForYouSeen, onLoadMore
                 )
                 HomeChipKind.SUBS -> SubsPage(top, feed, feedRefreshing, hasSubscriptions, now, onOpenVideo, onOpenChannel, onOpenSubscriptions, onDownload)
                 HomeChipKind.RECENT -> {
@@ -200,7 +203,7 @@ fun HomeScreen(
                         cards = cards,
                         empty = { EmptyState(Icons.Default.NewReleases, "No new videos", "Videos of the last $RECENT_DAYS days from For you and your subscriptions show up here.") },
                         forYou = forYou, onOpenVideo = onOpenVideo, onOpenChannel = onOpenChannel,
-                        onDownload = onDownload, onNotInterested = onNotInterested, onForYouOpened = onForYouOpened
+                        onDownload = onDownload, onNotInterested = onNotInterested, onHideChannel = onHideChannel, onForYouOpened = onForYouOpened
                     )
                 }
                 HomeChipKind.WATCHED -> {
@@ -219,7 +222,7 @@ fun HomeScreen(
                         cards = cards,
                         empty = { EmptyState(Icons.Default.History, "Nothing to watch again yet", "Videos you finished or played twice show up here, from the next day on.") },
                         forYou = forYou, onOpenVideo = onOpenVideo, onOpenChannel = onOpenChannel,
-                        onDownload = onDownload, onNotInterested = onNotInterested, onForYouOpened = onForYouOpened
+                        onDownload = onDownload, onNotInterested = onNotInterested, onHideChannel = onHideChannel, onForYouOpened = onForYouOpened
                     )
                 }
                 HomeChipKind.NEW -> {
@@ -234,7 +237,7 @@ fun HomeScreen(
                         cards = cards,
                         empty = { EmptyState(Icons.Default.AutoAwesome, "Nothing new yet", "Videos in For you from channels you have not watched yet show up here.") },
                         forYou = forYou, onOpenVideo = onOpenVideo, onOpenChannel = onOpenChannel,
-                        onDownload = onDownload, onNotInterested = onNotInterested, onForYouOpened = onForYouOpened
+                        onDownload = onDownload, onNotInterested = onNotInterested, onHideChannel = onHideChannel, onForYouOpened = onForYouOpened
                     )
                 }
                 HomeChipKind.TOPIC, HomeChipKind.PAGE -> ChipFeedPage(top, selected, chipFeed, onOpenVideo, onOpenChannel, onDownload)
@@ -316,6 +319,7 @@ private fun ForYouPage(
     onOpenChannel: (String) -> Unit,
     onDownload: (DownloadTarget) -> Unit,
     onNotInterested: (ForYouVideo) -> Unit,
+    onHideChannel: (ForYouVideo) -> Unit,
     onOpened: (String) -> Unit,
     onSeen: (Collection<String>) -> Unit,
     onLoadMore: () -> Unit
@@ -406,7 +410,7 @@ private fun ForYouPage(
                         onOpenVideo(v.videoId, 0)
                     },
                     onChannelClick = v.channelId.takeIf { it.startsWith("UC") }?.let { id -> { onOpenChannel(id) } },
-                    menu = listOf(MenuAction("Not interested", Icons.Default.ThumbDown) { onNotInterested(v) })
+                    menu = forYouMenu(v, onNotInterested, onHideChannel)
                 )
             }
             if (extending || (end && shown >= forYou.size)) {
@@ -474,13 +478,21 @@ private fun CardList(
     onOpenChannel: (String) -> Unit,
     onDownload: (DownloadTarget) -> Unit,
     onNotInterested: (ForYouVideo) -> Unit,
+    onHideChannel: (ForYouVideo) -> Unit,
     onForYouOpened: (String) -> Unit
 ) {
     LazyColumn(state = rememberTabListState(), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = top + 8.dp, bottom = 16.dp)) {
         if (cards.isEmpty()) item { empty() }
-        else cardItems(cards, forYou, onOpenVideo, onOpenChannel, onDownload, onNotInterested, onForYouOpened)
+        else cardItems(cards, forYou, onOpenVideo, onOpenChannel, onDownload, onNotInterested, onForYouOpened, onHideChannel)
     }
 }
+
+/** A For you video's ⋮ actions, as in the YouTube app's Home. */
+private fun forYouMenu(v: ForYouVideo, onNotInterested: (ForYouVideo) -> Unit, onHideChannel: ((ForYouVideo) -> Unit)?): List<MenuAction> =
+    listOfNotNull(
+        MenuAction("Not interested", Icons.Default.ThumbDown) { onNotInterested(v) },
+        if (onHideChannel != null && v.channelKey.isNotBlank()) MenuAction("Don't recommend channel", Icons.Default.Block) { onHideChannel(v) } else null
+    )
 
 /** Feed cards; videos that are in For you get "Not interested" and count as opened from it. */
 private fun LazyListScope.cardItems(
@@ -490,7 +502,8 @@ private fun LazyListScope.cardItems(
     onOpenChannel: (String) -> Unit,
     onDownload: (DownloadTarget) -> Unit,
     onNotInterested: ((ForYouVideo) -> Unit)?,
-    onForYouOpened: ((String) -> Unit)?
+    onForYouOpened: ((String) -> Unit)?,
+    onHideChannel: ((ForYouVideo) -> Unit)? = null
 ) {
     items(cards, key = { "card_" + it.videoId }) { c ->
         val fromForYou = forYou.firstOrNull { it.videoId == c.videoId }
@@ -506,9 +519,7 @@ private fun LazyListScope.cardItems(
                 onOpenVideo(c.videoId, 0)
             },
             onChannelClick = c.channelId.takeIf { it.startsWith("UC") }?.let { id -> { onOpenChannel(id) } },
-            menu = listOfNotNull(
-                if (fromForYou != null && onNotInterested != null) MenuAction("Not interested", Icons.Default.ThumbDown) { onNotInterested(fromForYou) } else null
-            )
+            menu = if (fromForYou != null && onNotInterested != null) forYouMenu(fromForYou, onNotInterested, onHideChannel) else emptyList()
         )
     }
 }

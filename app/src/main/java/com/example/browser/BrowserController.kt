@@ -583,6 +583,12 @@ class BrowserController(
         @JavascriptInterface
         fun resumeAt(videoId: String?): Int = viewModel.resumeAtFor(videoId.orEmpty())
 
+        /** YouTube's related list for a video this page opened (Home's For you); parsed on this thread. */
+        @JavascriptInterface
+        fun onRelatedList(json: String?) {
+            viewModel.onRelatedList(json ?: return)
+        }
+
         /** YouTube Music's queue for a song (for the Music tab's For you); parsed on this thread. */
         @JavascriptInterface
         fun onMusicQueue(json: String?) {

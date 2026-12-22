@@ -51,6 +51,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -74,6 +75,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.WatchedVideo
+import com.example.recommend.MusicForYouRule
 import com.example.recommend.MusicShelves
 import com.example.recommend.MusicSong
 import com.example.recommend.MusicSource
@@ -136,6 +138,10 @@ fun MusicScreen(
     onDownload: (DownloadTarget) -> Unit,
     onNotInterested: (MusicSong) -> Unit,
     onSeen: (Collection<String>) -> Unit,
+    /** Nothing more to add to Quick picks until the next list. */
+    forYouEnd: Boolean = false,
+    /** Quick picks was swiped to the end of the songs loaded: add more. */
+    onLoadMoreForYou: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -148,7 +154,13 @@ fun MusicScreen(
     val speedDial = remember(songs, now) { MusicShelves.speedDial(songs, now) }
     val radios = remember(songs, now) { MusicShelves.radios(songs, now) }
     val forgotten = remember(songs, now) { MusicShelves.forgottenFavorites(songs, now) }
-    val quickPicks = remember(forYou) { forYou.take(QUICK_PICKS) }
+    // Quick picks: 32 songs (8 columns of 4), 20 more each time it is swiped to the end; past the
+    // songs loaded, more are fetched (MusicForYouRule).
+    var quickPicksShown by rememberSaveable(forYouGeneration) { mutableIntStateOf(MusicForYouRule.FIRST_PAGE) }
+    val quickPicks = remember(forYou, quickPicksShown) { forYou.take(quickPicksShown) }
+    val loadMoreForYou by rememberUpdatedState(onLoadMoreForYou)
+    val forYouSize by rememberUpdatedState(forYou.size)
+    val forYouAtEnd by rememberUpdatedState(forYouEnd)
     val newReleases = remember(forYou) {
         forYou.filter { it.source == MusicSource.ARTIST && it.publishedAt > 0 }.sortedByDescending { it.publishedAt }.take(20)
     }
@@ -231,7 +243,16 @@ fun MusicScreen(
                                         onClick = { onPlaySong(s.videoId) }
                                     )
                                 },
-                                onVisible = onSeen
+                                onVisible = onSeen,
+                                onEnd = {
+                                    if (quickPicksShown < forYouSize) {
+                                        quickPicksShown += MusicForYouRule.PAGE
+                                    } else if (!forYouAtEnd) {
+                                        // The songs it adds show as they arrive.
+                                        quickPicksShown = forYouSize + MusicForYouRule.PAGE
+                                        loadMoreForYou()
+                                    }
+                                }
                             )
                         }
                     }
@@ -330,7 +351,6 @@ fun MusicScreen(
     }
 }
 
-private const val QUICK_PICKS = 20
 /** Song pictures are YouTube's 4:3 video thumbnails; zoomed so the square shows the cover. */
 private const val SONG_ZOOM = 1.34f
 
@@ -462,11 +482,23 @@ private class SongRowData(
 )
 
 @Composable
-private fun SongColumns(rows: List<SongRowData>, onVisible: ((Collection<String>) -> Unit)? = null) {
+private fun SongColumns(
+    rows: List<SongRowData>,
+    onVisible: ((Collection<String>) -> Unit)? = null,
+    /** The last column came into view (more can be added). */
+    onEnd: (() -> Unit)? = null
+) {
     val columns = rows.chunked(4)
     val state = rememberLazyListState()
     val visibleCallback by rememberUpdatedState(onVisible)
+    val endCallback by rememberUpdatedState(onEnd)
     val currentColumns by rememberUpdatedState(columns)
+    LaunchedEffect(state) {
+        snapshotFlow {
+            val info = state.layoutInfo
+            info.totalItemsCount > 0 && (info.visibleItemsInfo.lastOrNull()?.index ?: -1) >= info.totalItemsCount - 1
+        }.distinctUntilChanged().collect { atEnd -> if (atEnd) endCallback?.invoke() }
+    }
     LaunchedEffect(state) {
         // Rows on screen count as shown (the music "For you" fades songs passed over).
         val reported = HashSet<String>()

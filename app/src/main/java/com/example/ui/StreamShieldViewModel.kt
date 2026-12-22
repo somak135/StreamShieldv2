@@ -46,6 +46,9 @@ import com.example.recommend.ForYouRepository
 import com.example.recommend.ForYouVideo
 import com.example.recommend.MusicForYouRepository
 import com.example.recommend.MusicSong
+import com.example.recommend.MusicSource
+import com.example.recommend.RelatedLists
+import com.example.recommend.YtmShelf
 import com.example.recommend.YouTubeMusicHome
 import com.example.recommend.YtmHomeState
 import com.example.recommend.YtmButton
@@ -563,7 +566,16 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     @Volatile
     private var exploreChip: HomeChip? = null
 
-    private val musicForYou = MusicForYouRepository(application)
+    /** The songs of YouTube Music's (unfiltered) home, in order: a new listener's first seeds. */
+    @Volatile
+    private var ytmHomeSongs: List<MusicSong> = emptyList()
+    /** Its playlists (ids, in order), for those seeds when the home has few songs. */
+    @Volatile
+    private var ytmHomePlaylists: List<String> = emptyList()
+    private val musicForYou = MusicForYouRepository(application).also { repo ->
+        repo.homeSongs = { ytmHomeSongs }
+        repo.homePlaylists = { ytmHomePlaylists }
+    }
     val musicForYouState: StateFlow<MusicForYouRepository.State> = musicForYou.state
     private val _musicRefreshing = MutableStateFlow(false)
     val musicRefreshing: StateFlow<Boolean> = _musicRefreshing.asStateFlow()
@@ -1452,6 +1464,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             library.clearHistory()
             homeTopics.clear()
             offlineDao.clearPlays()
+            forYou.clearLog()
+            musicForYou.clearLog()
             database.watchHistoryDao().clearAllHistory()
             showBanner("Watch history cleared")
         }
@@ -1901,9 +1915,37 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     fun forYouNotInterested(video: ForYouVideo) {
         viewModelScope.launch(Dispatchers.IO) {
+            // Kept with its channel: "Not interested" also lowers the channel a little.
+            library.rememberVideo(video.videoId, video.title, video.channelId, video.channelName, video.durationSec, video.viewCount, isMusic = false)
             library.setFeedback(video.videoId, FeedbackType.NOT_INTERESTED, true)
             forYou.remove(video.videoId)
             showBanner("Got it: fewer videos like this")
+        }
+    }
+
+    /** "Don't recommend channel" on a For you video (Settings can show them again). */
+    fun forYouHideChannel(video: ForYouVideo) {
+        val key = video.channelId.takeIf { it.startsWith("UC") } ?: video.channelKey
+        if (key.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            library.setFeedback(key, FeedbackType.HIDE_CHANNEL, true)
+            forYou.removeChannel(key)
+            forYou.removeChannel(video.channelKey)
+            showBanner("Got it: no more videos from ${video.channelName.ifBlank { "this channel" }}")
+        }
+    }
+
+    /** Channels hidden with "Don't recommend channel". */
+    val hiddenChannelCount: StateFlow<Int> = library.feedbackTargets(FeedbackType.HIDE_CHANNEL)
+        .map { it.size }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    /** Settings: hidden channels may be recommended again. */
+    fun showHiddenChannelsAgain() {
+        viewModelScope.launch(Dispatchers.IO) {
+            library.allFeedback().filter { it.type == FeedbackType.HIDE_CHANNEL.name }
+                .forEach { library.setFeedback(it.targetId, FeedbackType.HIDE_CHANNEL, false) }
+            showBanner("Hidden channels can be recommended again")
         }
     }
 
@@ -2116,8 +2158,19 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             null
         } ?: return
         val saved = YouTubeMusicHome.restore(text) ?: return
+        ytmHomeSongs = homeSongsOf(saved.shelves)
+        ytmHomePlaylists = homePlaylistsOf(saved.shelves)
         _ytmHome.update { if (it.shelves.isEmpty() && it.selected.isBlank()) it.copy(chips = it.chips.ifEmpty { saved.chips }, shelves = saved.shelves) else it }
     }
+
+    private fun homePlaylistsOf(shelves: List<YtmShelf>): List<String> =
+        shelves.flatMap { it.items }.map { YouTubeMusicHome.playlistIdOf(it) }.filter { it.isNotBlank() }.distinct()
+
+    private fun homeSongsOf(shelves: List<YtmShelf>): List<MusicSong> =
+        shelves.flatMap { it.items }
+            .filter { (it.kind == YtmKind.SONG || it.kind == YtmKind.VIDEO) && it.videoId.isNotBlank() }
+            .map { MusicSong(it.videoId, it.title, it.subtitle.substringBefore(" \u2022 ").trim(), "", 0, 0L, 0L, false, MusicSource.RELATED) }
+            .distinctBy { it.videoId }
 
     private fun saveYtmHome() {
         try {
@@ -2169,7 +2222,14 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                         loadedAt = System.currentTimeMillis()
                     )
                 }
-                if (chip.isBlank()) saveYtmHome()
+                if (chip.isBlank()) {
+                    saveYtmHome()
+                    val hadSongs = ytmHomeSongs.isNotEmpty() || ytmHomePlaylists.isNotEmpty()
+                    ytmHomeSongs = homeSongsOf(page.shelves)
+                    ytmHomePlaylists = homePlaylistsOf(page.shelves)
+                    // A new listener's Quick picks start from these songs: build them now.
+                    if (!hadSongs && musicForYou.state.value.items.isEmpty()) musicForYou.refresh(force = true)
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -2224,10 +2284,19 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     fun musicNotInterested(song: MusicSong) {
         viewModelScope.launch(Dispatchers.IO) {
+            // Kept with its artist: "Not interested" also lowers the artist a little.
+            library.rememberVideo(song.videoId, song.title, song.channelId, song.artist, song.durationSec, song.viewCount, isMusic = true)
             library.setFeedback(song.videoId, FeedbackType.NOT_INTERESTED, true)
             musicForYou.remove(song.videoId)
             showBanner("Got it: fewer songs like this")
         }
+    }
+
+    /** YouTube's related list for a video the player page opened (WebView's bridge thread). */
+    fun onRelatedList(json: String) {
+        val (seed, items) = RelatedLists.fromPage(json, System.currentTimeMillis()) ?: return
+        android.util.Log.i("StreamShield", "related list from the page: $seed, ${items.size} videos")
+        forYou.addRelated(seed, items)
     }
 
     /** YouTube Music's queue for a song, from the page (called on the WebView's bridge thread). */

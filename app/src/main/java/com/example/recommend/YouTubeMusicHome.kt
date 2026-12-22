@@ -78,6 +78,7 @@ data class YtmPage(
 object YouTubeMusicHome {
     private const val BROWSE_URL = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false"
     private const val SUGGEST_URL = "https://music.youtube.com/youtubei/v1/music/get_search_suggestions?prettyPrint=false"
+    private const val NEXT_URL = "https://music.youtube.com/youtubei/v1/next?prettyPrint=false"
     private const val HOME = "FEmusic_home"
 
     /** The first page; [chipParams]: a chip's filter ("" = the whole home). */
@@ -111,6 +112,85 @@ object YouTubeMusicHome {
             .map { text(it) }
             .filter { it.isNotBlank() }
             .distinct()
+    }
+
+    /**
+     * Blocking: YouTube Music's radio for a song (`RDAMVM<id>`, what "Start radio" plays), the
+     * songs in order without the song itself (shape seen 21 Dec 2026: 50
+     * `playlistPanelVideoRenderer`s, ~27 KB; some may sit in a `playlistPanelVideoWrapperRenderer`).
+     */
+    fun radio(videoId: String): List<MusicSong> {
+        val body = JSONObject().put("context", context("")).put("videoId", videoId)
+            .put("playlistId", "RDAMVM$videoId").put("isAudioOnly", true)
+        return parseRadio(post(NEXT_URL, body, ""), videoId).also {
+            android.util.Log.i("StreamShield", "radio (light): $videoId, ${it.size} songs")
+        }
+    }
+
+    /**
+     * Blocking: the songs of a YouTube Music playlist in order (its queue, as `next` with the
+     * playlist id answers it; the same shape as a radio).
+     */
+    fun playlistSongs(playlistId: String): List<MusicSong> {
+        val body = JSONObject().put("context", context("")).put("playlistId", playlistId).put("isAudioOnly", true)
+        return parseRadio(post(NEXT_URL, body, ""), "").also {
+            android.util.Log.i("StreamShield", "playlist (light): $playlistId, ${it.size} songs")
+        }
+    }
+
+    /** A playlist or album tile's playlist id ("" if it has none). */
+    fun playlistIdOf(item: YtmItem): String = when {
+        item.kind != YtmKind.PLAYLIST && item.kind != YtmKind.ALBUM -> ""
+        item.playlistId.isNotBlank() -> item.playlistId
+        item.browseId.startsWith("VL") -> item.browseId.removePrefix("VL")
+        else -> ""
+    }
+
+    /** The songs of a radio (`next`) response, each once, without [seed]. */
+    fun parseRadio(root: JSONObject, seed: String): List<MusicSong> {
+        val out = LinkedHashMap<String, MusicSong>()
+        fun walk(node: Any?, depth: Int) {
+            if (depth > 48) return
+            when (node) {
+                is JSONArray -> for (i in 0 until node.length()) walk(node.opt(i), depth + 1)
+                is JSONObject -> {
+                    val keys = node.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        val value = node.opt(key)
+                        if (key == "playlistPanelVideoRenderer" && value is JSONObject) {
+                            radioSong(value)?.let { s -> if (s.videoId != seed) out.putIfAbsent(s.videoId, s) }
+                        } else {
+                            walk(value, depth + 1)
+                        }
+                    }
+                }
+            }
+        }
+        walk(root, 0)
+        return out.values.toList()
+    }
+
+    private fun radioSong(r: JSONObject): MusicSong? {
+        val id = r.optString("videoId")
+        if (!Regex("^[A-Za-z0-9_-]{11}$").matches(id)) return null
+        val byline = r.optJSONObject("longBylineText")?.optJSONArray("runs").objects()
+        val artist = text(r.optJSONObject("shortBylineText")).ifBlank { byline.firstOrNull()?.optString("text").orEmpty() }
+        val channelId = byline.firstNotNullOfOrNull { run ->
+            run.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId")?.takeIf { it.startsWith("UC") }
+        }.orEmpty()
+        val views = byline.map { it.optString("text") }.firstOrNull { it.contains("view") }.orEmpty()
+        return MusicSong(
+            videoId = id,
+            title = text(r.optJSONObject("title")),
+            artist = artist,
+            channelId = channelId,
+            durationSec = HomeChipRule.parseDuration(text(r.optJSONObject("lengthText"))),
+            viewCount = RelatedLists.parseCount(views),
+            publishedAt = 0L,
+            isShort = false,
+            source = MusicSource.RELATED
+        )
     }
 
     /** The shelves after [page] (its [YtmPage.continuation] must not be blank). */

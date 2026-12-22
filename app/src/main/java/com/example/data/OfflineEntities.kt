@@ -61,6 +61,9 @@ enum class OfflineStatus { QUEUED, DOWNLOADING, DONE, FAILED }
 
 enum class SmartSection { YOUR_MUSIC, DISCOVER }
 
+/** Seconds actually played of a video, summed over its plays (a query result). */
+data class ListenedTotal(val videoId: String, val listenedSec: Int, val durationSec: Int)
+
 /** One play of a video or song: when it started and how far it got (listening log). */
 @Entity(tableName = "play_events")
 data class PlayEventEntity(
@@ -138,6 +141,14 @@ interface OfflineDao {
 
     @Query("SELECT * FROM play_events WHERE isMusic = 1")
     suspend fun musicPlays(): List<PlayEventEntity>
+
+    /** Time actually played per video, over all its plays (recommendations' "watched"). */
+    @Query("SELECT videoId, SUM(listenedSec) AS listenedSec, MAX(durationSec) AS durationSec FROM play_events GROUP BY videoId")
+    suspend fun listenedTotals(): List<ListenedTotal>
+
+    /** Plays started at or after [since] (recommendations' log of what was opened). */
+    @Query("SELECT * FROM play_events WHERE startedAt >= :since")
+    suspend fun playsSince(since: Long): List<PlayEventEntity>
 
     @Query("DELETE FROM play_events")
     suspend fun clearPlays()

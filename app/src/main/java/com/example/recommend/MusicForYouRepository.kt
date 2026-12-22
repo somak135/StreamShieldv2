@@ -27,7 +27,8 @@ import kotlin.random.Random
 /**
  * Builds the Music tab's "For you" list with [MusicForYouRule]: reads the songs played in the
  * app, keeps YouTube Music's queues as the page reports them ([addQueue], no requests), fetches a
- * few related lists (NewPipe Extractor) and the followed artists' uploads (RSS) per refresh, and
+ * few radios ([YouTubeMusicHome.radio], one light request each; NewPipe's related list if that
+ * fails) and the followed artists' uploads (RSS) per refresh, and
  * keeps the result, the lists and what was shown in a file, so the tab shows the last list at once.
  * Works like [ForYouRepository] (Home).
  */
@@ -76,9 +77,26 @@ class MusicForYouRepository(private val context: Context) {
     private val impressions = HashMap<String, Impression>()
     /** Songs on screen in the current list. */
     private val seen = HashSet<String>()
+    /** The current list's songs: what their scores were made of (for the log). */
+    private val itemFeatures = HashMap<String, Map<String, Double>>()
+    /** Songs of the current list already logged as shown. */
+    private val logged = HashSet<String>()
+    private val log = RecLog(context, RecLog.MUSIC_FILE)
 
     @Volatile
     private var loaded = false
+
+    /** YouTube Music's own home songs (signed out), for a new listener's first seeds. */
+    @Volatile
+    var homeSongs: () -> List<MusicSong> = { emptyList() }
+
+    /** YouTube Music's own home playlists (ids, in order): their songs when the home has few. */
+    @Volatile
+    var homePlaylists: () -> List<String> = { emptyList() }
+
+    /** Songs of the home's first playlists, for a new listener (kept a day). */
+    @Volatile
+    private var starterSongs: Cached? = null
     /** Queues were added since the last save. */
     @Volatile
     private var dirty = false
@@ -104,6 +122,13 @@ class MusicForYouRepository(private val context: Context) {
                     }
                 }
                 root.optJSONArray("seen")?.let { a -> for (i in 0 until a.length()) seen.add(a.optString(i)) }
+                root.optJSONArray("logged")?.let { a -> for (i in 0 until a.length()) logged.add(a.optString(i)) }
+                root.optJSONObject("features")?.let { o ->
+                    o.keys().forEach { id ->
+                        val f = o.optJSONObject(id) ?: return@forEach
+                        itemFeatures[id] = f.keys().asSequence().associateWith { f.optDouble(it) }
+                    }
+                }
             }
             _state.update {
                 it.copy(
@@ -161,7 +186,9 @@ class MusicForYouRepository(private val context: Context) {
             val seeds = MusicForYouRule.seedsToFetch(inputs.pool, { fresh(related, it, now, LIST_TTL_MS) }, MusicForYouRule.RELATED_FETCHES_PER_REFRESH, random)
             fetchInto(related, seeds.map { it.videoId }, now, tally) { id -> relatedOf(id) }
             fetchInto(artists, inputs.follow.filter { !fresh(artists, it, now, ARTIST_TTL_MS) }, now, null) { id -> uploadsOf(id) }
-            val items = MusicForYouRule.order(MusicForYouRule.score(candidates(inputs, now), inputs.signals, inputs.pool, now), random)
+            val scored = MusicForYouRule.score(candidates(inputs, now), inputs.signals, inputs.pool, now)
+            val items = MusicForYouRule.order(scored, random)
+            rememberFeatures(scored, items, fresh = true)
             prune(inputs, now)
             _state.value = State(
                 items = items,
@@ -194,6 +221,7 @@ class MusicForYouRepository(private val context: Context) {
             val listed = _state.value.items
             val scored = MusicForYouRule.score(candidates(inputs, now), inputs.signals, inputs.pool, now)
             val more = MusicForYouRule.order(scored, random, listed = listed, max = EXTEND_MAX)
+            rememberFeatures(scored, more, fresh = false)
             prune(inputs, now)
             _state.update { it.copy(items = listed + more, endReached = more.isEmpty()) }
             save()
@@ -207,14 +235,42 @@ class MusicForYouRepository(private val context: Context) {
 
     /** Songs that were on screen (counted as shown when the next list is made). */
     fun markSeen(videoIds: Collection<String>) {
-        synchronized(this) { seen.addAll(videoIds) }
+        val now = System.currentTimeMillis()
+        val state = _state.value
+        synchronized(this) {
+            seen.addAll(videoIds)
+            for (id in videoIds) {
+                if (!logged.add(id)) continue
+                val position = state.items.indexOfFirst { it.videoId == id }
+                if (position >= 0) log.shown(id, now, state.generation, position, itemFeatures[id].orEmpty())
+            }
+        }
     }
 
     /** A song opened from the list: it was not skipped. */
     fun opened(videoId: String) {
+        val fromList = _state.value.items.any { it.videoId == videoId }
         synchronized(this) {
             seen.remove(videoId)
             impressions.remove(videoId)
+        }
+        if (fromList) log.opened(videoId, System.currentTimeMillis())
+    }
+
+    /** What Quick picks showed and what was opened (for learning and Settings' numbers). */
+    fun readLog(since: Long): Pair<List<RecLog.Shown>, List<RecLog.Opened>> = log.read(since)
+
+    /** With the watch history: the log of what was shown and opened goes too. */
+    fun clearLog() = log.clear()
+
+    private fun rememberFeatures(scored: List<ScoredSong>, listed: List<MusicSong>, fresh: Boolean) {
+        val ids = listed.mapTo(HashSet()) { it.videoId }
+        synchronized(this) {
+            if (fresh) {
+                itemFeatures.clear()
+                logged.clear()
+            }
+            scored.forEach { if (it.song.videoId in ids) itemFeatures[it.song.videoId] = it.features }
         }
     }
 
@@ -259,38 +315,52 @@ class MusicForYouRepository(private val context: Context) {
         val feedback = dao.allFeedback()
         fun targets(type: FeedbackType) = feedback.filter { it.type == type.name }.map { it.targetId }.toSet()
         val notInterested = targets(FeedbackType.NOT_INTERESTED)
-        val hiddenChannels = targets(FeedbackType.HIDE_CHANNEL)
         val disliked = targets(FeedbackType.DISLIKED)
+        // Hidden channels, and the artists they belong to (songs often come from "- Topic" channels).
+        val hiddenIds = targets(FeedbackType.HIDE_CHANNEL)
+        val hiddenChannels = hiddenIds + videos.values.filter { it.channelId in hiddenIds }
+            .map { MusicForYouRule.artistKey(it.channelName, it.channelId) }.filter { it.isNotBlank() }
+        // Listened = time actually played (the play log), else the furthest point reached.
+        val listened = StreamShieldDatabase.getInstance(context).offlineDao().listenedTotals().associateBy { it.videoId }
 
         val plays = (entries.keys + liked + saved).mapNotNull { id ->
             val v = videos[id] ?: return@mapNotNull null
             val e = entries[id]
             if (!v.isMusic && e?.isMusic != true) return@mapNotNull null
+            val l = listened[id]
             SongPlay(
                 videoId = id,
                 channelId = v.channelId,
                 artist = v.channelName,
-                listenedFraction = e?.watchedFraction ?: 0f,
+                listenedFraction = if (e == null) 0f else ForYouRule.watchedFraction(
+                    l?.listenedSec ?: 0, e.durationSec.takeIf { it > 0 } ?: l?.durationSec ?: 0, e.watchedFraction, l != null
+                ),
                 lastPlayedAt = maxOf(e?.lastWatchedAt ?: 0L, addedAt[id] ?: 0L),
                 playCount = e?.playCount ?: 0,
                 liked = id in liked,
                 saved = id in saved
             )
         }
-        val dislikedArtists = HashMap<String, Int>()
-        for (id in disliked) {
-            val v = videos[id] ?: continue
-            val key = MusicForYouRule.artistKey(v.channelName, v.channelId)
-            if (key.isNotBlank()) dislikedArtists[key] = (dislikedArtists[key] ?: 0) + 1
+        fun byArtist(ids: Set<String>): Map<String, Int> {
+            val out = HashMap<String, Int>()
+            for (id in ids) {
+                val v = videos[id] ?: continue
+                val key = MusicForYouRule.artistKey(v.channelName, v.channelId)
+                if (key.isNotBlank()) out[key] = (out[key] ?: 0) + 1
+            }
+            return out
         }
+        val dislikedArtists = byArtist(disliked)
         val signals = MusicSignals(
             plays = plays,
             dislikedArtists = dislikedArtists,
+            notInterestedArtists = byArtist(notInterested),
             impressions = synchronized(this) { HashMap(impressions) },
             excludedIds = notInterested + disliked,
             hiddenChannels = hiddenChannels
         )
-        val pool = MusicForYouRule.seedPool(plays, now)
+        val own = MusicForYouRule.seedPool(plays, now)
+        val pool = MusicForYouRule.withNewListenerSeeds(own, if (own.size < MusicForYouRule.MIN_SEEDS) starterSongs(now) else emptyList(), now)
         val follow = MusicForYouRule.followedArtists(plays, hiddenChannels, dislikedArtists, now)
         return Inputs(signals, pool, follow)
     }
@@ -340,10 +410,46 @@ class MusicForYouRepository(private val context: Context) {
         }
     }
 
-    private fun relatedOf(videoId: String): List<MusicSong> =
-        NewPipeSupport.relatedVideos(NewPipeSupport.streamInfo(videoId)).map {
-            MusicSong(it.videoId, it.title, it.channelName, it.channelId, it.durationSec, it.viewCount, 0L, it.isShort, MusicSource.RELATED)
+    /**
+     * A new listener's first songs: YouTube Music's home songs, and when those are fewer than
+     * [MusicForYouRule.NEW_LISTENER_SEEDS] (the signed-out home starts with playlists), the
+     * first songs of its first [STARTER_PLAYLISTS] playlists, taking turns.
+     */
+    private fun starterSongs(now: Long): List<MusicSong> {
+        val home = homeSongs()
+        if (home.size >= MusicForYouRule.NEW_LISTENER_SEEDS) return home
+        val cached = starterSongs?.takeIf { now - it.at < LIST_TTL_MS && it.items.isNotEmpty() }
+        val fromLists = cached?.items ?: run {
+            val lists = homePlaylists().take(STARTER_PLAYLISTS).map { id ->
+                try {
+                    YouTubeMusicHome.playlistSongs(id)
+                } catch (e: Exception) {
+                    android.util.Log.w("StreamShield", "playlist for a new listener failed: ${e.javaClass.simpleName}")
+                    emptyList()
+                }
+            }
+            val mixed = ArrayList<MusicSong>()
+            for (i in 0 until (lists.maxOfOrNull { it.size } ?: 0)) lists.forEach { l -> l.getOrNull(i)?.let(mixed::add) }
+            if (mixed.isNotEmpty()) starterSongs = Cached(now, mixed)
+            mixed
         }
+        return (home + fromLists).distinctBy { it.videoId }
+    }
+
+    /** YouTube Music's radio for a song; NewPipe's related list if that fails. */
+    private fun relatedOf(videoId: String): List<MusicSong> {
+        val radio = try {
+            YouTubeMusicHome.radio(videoId)
+        } catch (e: Exception) {
+            android.util.Log.w("StreamShield", "radio (light) failed, using NewPipe: ${e.javaClass.simpleName}")
+            emptyList()
+        }
+        return radio.ifEmpty {
+            NewPipeSupport.relatedVideos(NewPipeSupport.streamInfo(videoId)).map {
+                MusicSong(it.videoId, it.title, it.channelName, it.channelId, it.durationSec, it.viewCount, 0L, it.isShort, MusicSource.RELATED)
+            }
+        }
+    }
 
     private suspend fun uploadsOf(channelId: String): List<MusicSong> {
         val feed = feeds.fetch(channelId) ?: throw IllegalStateException("feed unavailable")
@@ -370,6 +476,7 @@ class MusicForYouRepository(private val context: Context) {
     // ---- storage ----------------------------------------------------------------------------
 
     private fun save() {
+        log.flush()
         try {
             val root = JSONObject()
                 .put("v", 1)
@@ -384,6 +491,10 @@ class MusicForYouRepository(private val context: Context) {
                     impressions.forEach { (id, i) -> put(id, JSONArray().put(i.count).put(i.lastAt)) }
                 })
                 root.put("seen", JSONArray(seen.toList()))
+                root.put("logged", JSONArray(logged.toList()))
+                root.put("features", JSONObject().apply {
+                    itemFeatures.forEach { (id, f) -> put(id, JSONObject(f.mapValues { (_, v) -> if (v.isFinite()) Math.round(v * 1000) / 1000.0 else 0.0 })) }
+                })
                 dirty = false
             }
             synchronized(fileLock) {
@@ -460,6 +571,8 @@ class MusicForYouRepository(private val context: Context) {
         const val REFRESH_AFTER_MS = 4L * 60 * 60 * 1000
         /** A related list is fetched again after this. */
         private const val LIST_TTL_MS = DAY_MS
+        /** A new listener's first songs come from this many of the home's playlists. */
+        private const val STARTER_PLAYLISTS = 2
         /** A followed artist's uploads are fetched again after this. */
         private const val ARTIST_TTL_MS = 6L * 60 * 60 * 1000
         /** Related lists and uploads older than this are no longer used. */

@@ -7,6 +7,17 @@ Releases are published from version tags: <https://github.com/streamshield-app/S
 In [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) after `c6f91f2` (the fork
 keeps its application id `com.aistudio.streamshield.vytkzp`):
 
+- **Recommendations, part 1: more to choose from, and fixes.** YouTube's related videos are now
+  fetched with the small request YouTube's own mobile site makes (about a third of the data,
+  one request instead of five), and every video you watch hands its related list over for free,
+  so Home's For you starts from about twice as many lists for less data. The Music tab uses
+  YouTube Music's own radio for a song (50 songs) instead of YouTube's general related list.
+  Quick picks shows 32 songs and 20 more each time it is swiped to the end (it stopped at 20).
+  Home's ⋮ has "Don't recommend channel" (Settings → Recommendations can show such channels
+  again). "Not interested" now also lowers that channel or artist a little, as its message
+  says. "Watched" counts the time actually played, so skipping to the end no longer counts as
+  watching. A new listener gets Quick picks at once, from YouTube Music's own suggestions. What
+  the lists show and what is opened from them is now kept on the phone, to learn from later.
 - **The Music tab's compass opens Explore, as in the YouTube Music app.** It used to open the
   whole YouTube Music website (its own buttons and prompts; it also replaced a video that was
   loaded). Explore has New releases, Charts, Moods & genres and Podcasts, then YouTube Music's
