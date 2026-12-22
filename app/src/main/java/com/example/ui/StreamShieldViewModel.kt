@@ -701,6 +701,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     // ---- downloaded songs when the connection is gone (FallbackRule) and the up-next cache ----
     private val network = NetworkMonitor(application)
+    /** Android has a working internet connection (the default network, validated). */
+    val networkOnline: StateFlow<Boolean> get() = network.online
     private val upNext = UpNextCache(application, viewModelScope)
     val upNextStats: StateFlow<UpNextCache.Stats> = upNext.stats
     @Volatile

@@ -814,7 +814,15 @@ class BrowserController(
         }
     }
 
+    /** Loads the page again after a network error (a Wi-Fi to mobile data hop), see [PageLoadRetry]. */
+    private val loadRetry by lazy { PageLoadRetry(webView, viewModel.networkOnline, activity.lifecycleScope) }
+
     private inner class ShieldWebViewClient : WebViewClient() {
+        override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: android.webkit.WebResourceError?) {
+            super.onReceivedError(view, request, error)
+            if (request?.isForMainFrame == true && error != null) loadRetry.onMainFrameError(request.url.toString(), error.errorCode)
+        }
+
         override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
             if (request == null || request.isForMainFrame) return null
             val adBlock = viewModel.preferences.value.adBlockEnabled
@@ -836,6 +844,7 @@ class BrowserController(
 
         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
             super.onPageStarted(view, url, favicon)
+            loadRetry.onPageStarted(url)
             reportPage(view, url, loading = true)
         }
 
@@ -847,6 +856,7 @@ class BrowserController(
 
         override fun onPageFinished(view: WebView?, url: String?) {
             super.onPageFinished(view, url)
+            loadRetry.onPageFinished(url)
             injectFallback(view)
             pushConfig()
             pushSponsorSegments()

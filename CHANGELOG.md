@@ -7,6 +7,11 @@ Releases are published from version tags: <https://github.com/streamshield-app/S
 In [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) after `c6f91f2` (the fork
 keeps its application id `com.aistudio.streamshield.vytkzp`):
 
+- **Songs and videos start when the network hops.** A song opened just as Wi-Fi dropped (leaving
+  home, the phone moving to mobile data) left YouTube Music's page on "Webpage not available"
+  and never played; YouTube's own apps simply try again. The app now loads the page again as
+  soon as the connection works (and after 1, 2, 4 ... 30 s, for up to 2 minutes): measured, such
+  a song now plays in 3.5-5.4 s instead of never.
 - **No more "Confirm Navigation" dialog stopping a song.** YouTube Music's page sometimes asked
   whether to leave it when another song was opened ("Changes you made may not be saved"); the
   song then waited for an answer, unseen if the app was in the background. The app now always

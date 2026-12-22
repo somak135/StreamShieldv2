@@ -310,7 +310,15 @@ class BrowsePageController(
         fun onOpenBrowse(url: String?) = Unit
     }
 
+    /** Loads the page again after a network error (a Wi-Fi to mobile data hop), see [PageLoadRetry]. */
+    private val loadRetry by lazy { PageLoadRetry(webView, viewModel.networkOnline, activity.lifecycleScope) }
+
     private inner class Client : WebViewClient() {
+        override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: android.webkit.WebResourceError?) {
+            super.onReceivedError(view, request, error)
+            if (request?.isForMainFrame == true && error != null) loadRetry.onMainFrameError(request.url.toString(), error.errorCode)
+        }
+
         override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
             if (request == null || request.isForMainFrame) return null
             val adBlock = viewModel.preferences.value.adBlockEnabled
@@ -339,6 +347,7 @@ class BrowsePageController(
 
         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
             super.onPageStarted(view, url, favicon)
+            loadRetry.onPageStarted(url)
             onUrl(view, url, loading = true)
         }
 
@@ -350,6 +359,7 @@ class BrowsePageController(
 
         override fun onPageFinished(view: WebView?, url: String?) {
             super.onPageFinished(view, url)
+            loadRetry.onPageFinished(url)
             injectFallback(view)
             pushConfig()
             onUrl(view, url, loading = false)

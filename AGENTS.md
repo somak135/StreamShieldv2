@@ -448,6 +448,20 @@ installs on a phone over USB.
   the player holds the new video, so a seek at that moment lands on the old one; `pendingSeek`
   with `afterLoad` waits for `loadedmetadata` after the URL change (or a matching length). Only
   the video whose link was tapped resumes, so autoplay and mixes start at 0:00.
+- **A page load that fails on the network is tried again** (`browser/PageLoadRetry.kt`,
+  2026-12-22). Wi-Fi dropping a second after a song was opened aborted the page
+  (`net::ERR_CONNECTION_ABORTED`) and WebView kept "Webpage not available" for good; the YouTube
+  Music app played the same song in 1.3 s. Main-frame network errors on YouTube pages are now
+  retried at once when Android reports a working connection again, else after 1, 2, 4 ... 30 s
+  (jittered), for 2 minutes, as YouTube's InnerTube retry policy does. Measured on the emulator,
+  cold start to sound with Wi-Fi going off 1 s after opening: never before, 3.5-5.4 s after;
+  Wi-Fi off/on every 6 s: 2.6 s. Still slow: EDGE-speed mobile data (the website took ~75 s to
+  load, then the player did not fetch the song within 2.5 minutes; the YouTube Music app needed
+  45 s), because each song loads the whole website. The app's own lists (Home, Music, For you)
+  are saved on the phone and show at once on a bad network. How the YouTube apps cope (from
+  the reference copies): Cronet with QUIC connection migration on network change, stale/async
+  DNS, retries with backoff for 2 minutes, a cached home first, a 64-256 MB media cache and the
+  next song prefetched.
 - **No "Leave this page?" dialog.** YouTube Music sets a `beforeunload` handler when it has
   unsaved work (more often on a slow network), and once the page has had a tap, WebView then
   shows its own "Confirm Navigation" dialog when the app loads another song, and the page waits
