@@ -92,7 +92,9 @@ class MusicForYouRuleTest {
             play("c", "Quiet", other, fraction = 0.5f, hoursAgo = 24 * 50)
         )
         assertEquals(listOf(topic), MusicForYouRule.followedArtists(plays, emptySet(), emptyMap(), now))
-        assertTrue(MusicForYouRule.followedArtists(plays, emptySet(), mapOf("band" to 1), now).isEmpty())
+        // One disliked song: still followed; two: no longer.
+        assertEquals(listOf(topic), MusicForYouRule.followedArtists(plays, emptySet(), mapOf("band" to listOf(now - day)), now))
+        assertTrue(MusicForYouRule.followedArtists(plays, emptySet(), mapOf("band" to listOf(now - day, now - 2 * day)), now).isEmpty())
         assertTrue(MusicForYouRule.followedArtists(plays, setOf(topic), emptyMap(), now).isEmpty())
     }
 
@@ -150,8 +152,8 @@ class MusicForYouRuleTest {
         val candidates = MusicCandidates(upNext = mapOf(
             "seed1" to listOf(song("a", artist = "Loud")), "seed2" to listOf(song("b", artist = "Calm"))
         ))
-        val scored = MusicForYouRule.score(candidates, MusicSignals(emptyList(), dislikedArtists = mapOf("loud" to 1)), seeds, now)
-        assertEquals(0.5, scoreOf(scored, "b")!! - scoreOf(scored, "a")!!, 1e-9)
+        val scored = MusicForYouRule.score(candidates, MusicSignals(emptyList(), dislikedArtists = mapOf("loud" to listOf(now))), seeds, now)
+        assertEquals(0.25, scoreOf(scored, "b")!! - scoreOf(scored, "a")!!, 1e-9)
     }
 
     @Test
@@ -249,7 +251,7 @@ class MusicForYouRuleTest {
     fun `not interested lowers the artist a little`() {
         val plays = listOf(play("a", artist = "X", plays = 3), play("b", artist = "Y", plays = 3))
         val plain = MusicForYouRule.artistAffinity(plays, emptyMap(), now)
-        val lowered = MusicForYouRule.artistAffinity(plays, emptyMap(), now, notInterested = mapOf("x" to 1))
+        val lowered = MusicForYouRule.artistAffinity(plays, emptyMap(), now, notInterested = mapOf("x" to 1.0))
         assertEquals(0.25, plain.getValue("x") - lowered.getValue("x"), 1e-9)
         assertEquals(plain.getValue("y"), lowered.getValue("y"), 1e-9)
     }
@@ -259,5 +261,44 @@ class MusicForYouRuleTest {
         assertTrue(MusicForYouRule.isExcluded(song("s", artist = "Some Artist - Topic"), emptySet(), setOf("some artist")))
         assertTrue(MusicForYouRule.isExcluded(song("s", channel = "UC1"), emptySet(), setOf("UC1")))
         assertFalse(MusicForYouRule.isExcluded(song("s", artist = "Other"), emptySet(), setOf("some artist")))
+    }
+
+    // ---- version 5 (December 2026): softer dislikes ------------------------------------------
+
+    @Test
+    fun `dislikes lower an artist by 0_25 each, fading over 90 days, at most 0_5 with not interested`() {
+        val names = listOf("Once", "Thrice", "Old", "Mixed", "Plain")
+        val seeds = names.map { play("seed$it") to 1.0 }
+        val candidates = MusicCandidates(upNext = names.associate { "seed$it" to listOf(song(it.lowercase(), artist = it)) })
+        val signals = MusicSignals(
+            plays = emptyList(),
+            dislikedArtists = mapOf(
+                "once" to listOf(now),
+                "thrice" to listOf(now, now - day, now - 2 * day),
+                "old" to listOf(now - 90 * day),
+                "mixed" to listOf(now)
+            ),
+            notInterestedArtists = mapOf("mixed" to listOf(now, now - 90 * day))
+        )
+        val scored = MusicForYouRule.score(candidates, signals, seeds, now)
+        val plain = scoreOf(scored, "plain")!!
+        assertEquals(2.5, plain, 1e-9)
+        assertEquals(0.25, plain - scoreOf(scored, "once")!!, 1e-9)
+        assertEquals(0.5, plain - scoreOf(scored, "thrice")!!, 1e-9)
+        assertEquals(0.125, plain - scoreOf(scored, "old")!!, 1e-9)
+        // 0.25 + 0.25 + 0.125 = 0.625, at most 0.5.
+        assertEquals(0.5, plain - scoreOf(scored, "mixed")!!, 1e-9)
+        assertEquals(0.375, MusicForYouRule.rejectionPenalty(1.0, 0.5), 1e-9)
+    }
+
+    @Test
+    fun `an artist with one disliked song can still be suggested as similar, not with two`() {
+        val once = "UC" + "o".repeat(22)
+        val twice = "UC" + "t".repeat(22)
+        val disliked = mapOf("once" to listOf(now - day), "twice" to listOf(now - 100 * day, now - 200 * day))
+        assertEquals(setOf("twice"), MusicForYouRule.leftOutByDislikes(disliked))
+        val similar = mapOf("seed" to listOf(once to "Once", twice to "Twice"))
+        val picked = MusicForYouRule.similarArtists(similar, mapOf("seed" to 1.0), MusicForYouRule.leftOutByDislikes(disliked))
+        assertEquals(listOf(once), picked)
     }
 }

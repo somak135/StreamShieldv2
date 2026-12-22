@@ -9,7 +9,7 @@ import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
- * The ranking learned from your own reactions (recommendation rules, version 5 / 4): a Bayesian
+ * The ranking learned from your own reactions (recommendation rules, version 6 / 5): a Bayesian
  * logistic regression that predicts "opened from the list and watched (or listened to) most of
  * it" from the numbers each pick's score was made of ([RecLog] keeps them with what was shown).
  *
@@ -28,6 +28,11 @@ import kotlin.random.Random
  * the opening, one not opened [SETTLE_MS] after it was shown. "Not interested",
  * "Don't recommend channel" or a dislike after it was shown weigh [FEEDBACK_WEIGHT]; an opening
  * left at once weighs [FOOLED_WEIGHT].
+ *
+ * A rejection weighs 2 (version 6 / 5; it was 3): it says more than a pick passed over, but it
+ * is one reaction to one video, which the rule already acts on (the video is left out and its
+ * channel lowered, [ForYouRule.rejectionPenalty]); at 3 a single rejection outweighed the
+ * evidence of three ignored picks and pulled the weights of everything that pick had.
  */
 class RecRanker(
     /** Feature names, in the model's order (the intercept comes first, unnamed). */
@@ -177,7 +182,8 @@ class RecRanker(
         const val OPEN_WINDOW_MS = 24L * 60 * 60 * 1000
         const val OPEN_PLAY_MS = 10L * 60 * 1000
         const val GOOD_SEC = 10 * 60
-        const val FEEDBACK_WEIGHT = 3.0
+        /** A rejected pick's weight (see the class: 2, not 3, so one rejection is not over-weighted). */
+        const val FEEDBACK_WEIGHT = 2.0
         const val FOOLED_WEIGHT = 1.5
         /** Fewer labelled picks than this: the rule ranks alone. */
         const val MIN_ROWS = 30

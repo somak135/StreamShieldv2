@@ -60,10 +60,10 @@ data class MusicCandidates(
 /** What the user did, as the rule needs it. */
 data class MusicSignals(
     val plays: List<SongPlay>,
-    /** Artist key -> number of the artist's songs the user disliked. */
-    val dislikedArtists: Map<String, Int> = emptyMap(),
-    /** Artist key -> number of the artist's songs marked "Not interested". */
-    val notInterestedArtists: Map<String, Int> = emptyMap(),
+    /** Artist key -> when each of the artist's songs was disliked (ms). */
+    val dislikedArtists: Map<String, List<Long>> = emptyMap(),
+    /** Artist key -> when each of the artist's songs was marked "Not interested" (ms). */
+    val notInterestedArtists: Map<String, List<Long>> = emptyMap(),
     /** Artist key -> number of the artist's songs skipped at once ([ForYouRule.isQuickExit]). */
     val skippedArtists: Map<String, Int> = emptyMap(),
     val impressions: Map<String, Impression> = emptyMap(),
@@ -90,8 +90,8 @@ data class ScoredSong(
 data class RankedSongs(val songs: List<ScoredSong>, val shares: Map<Int, Double>)
 
 /**
- * The Music tab's "For you" rule (songs), as agreed (version 4, December 2026; version 1 was
- * agreed in November). It follows Home's rule ([ForYouRule], version 5) with music sources:
+ * The Music tab's "For you" rule (songs), as agreed (version 5, December 2026; version 1 was
+ * agreed in November). It follows Home's rule ([ForYouRule], version 6) with music sources:
  *
  * Listened fraction: the time actually played (all plays added up, seeks not counted) divided by
  * the length; for songs played before the app logged plays, the furthest point reached.
@@ -114,9 +114,10 @@ data class RankedSongs(val songs: List<ScoredSong>, val shares: Map<Int, Double>
  * more when loading more), and for up to 3 of the strongest seeds the song's "Related" page (a
  * week): its "You might also like" songs; C. uploads (60 days) of the 5 artists with the highest
  * listening score (sum over their songs of listened fraction x 0.5^(days ago / 30) x (1 + ln(play
- * count)), at least 1.0), from their channels' RSS feeds; S. uploads (60 days) of up to 6 similar
- * artists (the Related pages' "Similar artists", never listened to, ranked by the sum of seed
- * strength x place weight, [similarArtists]).
+ * count)), at least 1.0), not hidden and with fewer than 2 disliked songs, from their channels'
+ * RSS feeds; S. uploads (60 days) of up to 6 similar artists (the Related pages' "Similar
+ * artists", never listened to, not hidden, with fewer than 2 disliked songs, ranked by the sum of
+ * seed strength x place weight, [similarArtists]).
  *
  * Relevance: the walk of Home's rule over the songs YouTube Music relates: a seed and each song of
  * its queue, radio and "You might also like" list (place weight 1 / sqrt(1 + place)), a song and
@@ -124,10 +125,16 @@ data class RankedSongs(val songs: List<ScoredSong>, val shares: Map<Int, Double>
  *
  * Score = R + C + S + popularity + artist, where C = 1.5 x 0.5^(age in days / 14); S = 1 x
  * 0.5^(age / 14); popularity = 0.25 x min(1, log10(1 + views) / 7); artist = listening score
- * (+ 1 per liked song, at most 3) scaled 0..1 by the highest, - 0.5 per disliked song of the
- * artist - 0.25 per song of the artist marked "Not interested" - 0.15 per song skipped at once,
- * kept within -1..1. A song shown on screen in k lists of the last 3 days without being opened
- * scores x 0.6^k. Songs scoring 0 or less are left out.
+ * (+ 1 per liked song, at most 3) scaled 0..1 by the highest, - the artist's rejections (below) -
+ * 0.15 per song skipped at once, kept within -1..1. A song shown on screen in k lists of the last
+ * 3 days without being opened scores x 0.6^k. Songs scoring 0 or less are left out.
+ *
+ * Rejections (version 5, as Home's version 6): each song of the artist disliked or marked "Not
+ * interested" takes 0.25 x 0.5^(days since / 90) off the artist (half after about 3 months), all of
+ * them together at most 0.5 ([rejectionPenalty]). The song itself never shows again, but only an
+ * artist with 2 or more disliked songs is no longer followed (C) or suggested as similar (S)
+ * ([leftOutByDislikes]). Version 4 took 0.5 off per dislike and 0.25 per "Not interested", with no
+ * fading and no limit, and left an artist out of C and S after one dislike.
  *
  * Removed: songs played for at least half their length in the last 14 days (they are in Speed
  * dial), "Not interested", disliked, skipped at once, hidden channels (by channel id or artist),
@@ -143,7 +150,8 @@ data class RankedSongs(val songs: List<ScoredSong>, val shares: Map<Int, Double>
  * of 4) and 20 more each time it is swiped to the end.
  *
  * Learning (version 4): as Home's, with its own model of what makes a good pick for you here (a
- * song opened from Quick picks and listened to at least halfway, or liked).
+ * song opened from Quick picks and listened to at least halfway, or liked). A rejected pick counts
+ * twice as much as one passed over (version 5, three times before).
  *
  * Artists are matched by name ("- Topic" removed, case ignored): YouTube Music's queue names the
  * artist, while played songs often belong to the artist's auto-generated "- Topic" channel.
@@ -178,8 +186,14 @@ object MusicForYouRule {
     const val LISTEN_HALF_LIFE_DAYS = 30.0
     const val IMPRESSION_FACTOR = 0.6
     const val IMPRESSION_DAYS = 3
-    const val DISLIKE_PENALTY = 0.5
+    const val DISLIKE_PENALTY = 0.25
     const val NOT_INTERESTED_PENALTY = 0.25
+    /** Dislikes and "Not interested" together lower an artist by at most this much. */
+    const val REJECTION_CAP = 0.5
+    /** A dislike or "Not interested" counts half after this many days (about 3 months). */
+    const val REJECTION_HALF_LIFE_DAYS = 90.0
+    /** An artist with this many disliked songs is no longer followed (C) or similar (S). */
+    const val DISLIKES_TO_LEAVE_OUT = 2
     const val SKIP_PENALTY = 0.15
 
     // Order
@@ -274,12 +288,37 @@ object MusicForYouRule {
         return scores
     }
 
-    /** Artist scores within -1..1 (see the rule). */
+    /**
+     * Each rejection (dislike or "Not interested") counted by its age, 0.5^(days since /
+     * [REJECTION_HALF_LIFE_DAYS]), added up per artist key ([times]: when each was given).
+     */
+    fun fadedCounts(times: Map<String, List<Long>>, now: Long): Map<String, Double> =
+        times.mapValues { (_, list) -> list.sumOf { decay(now - it, REJECTION_HALF_LIFE_DAYS) } }
+
+    /**
+     * What an artist's rejections take off it: [DISLIKE_PENALTY] per disliked song and
+     * [NOT_INTERESTED_PENALTY] per "Not interested" one, each counted by its age ([fadedCounts]),
+     * at most [REJECTION_CAP] together.
+     */
+    fun rejectionPenalty(disliked: Double, notInterested: Double): Double =
+        min(REJECTION_CAP, DISLIKE_PENALTY * disliked + NOT_INTERESTED_PENALTY * notInterested)
+
+    /**
+     * Artists no longer followed (C) or suggested as similar (S): [DISLIKES_TO_LEAVE_OUT] or more
+     * disliked songs ([disliked]: artist key -> when each was disliked).
+     */
+    fun leftOutByDislikes(disliked: Map<String, List<Long>>): Set<String> =
+        disliked.filterValues { it.size >= DISLIKES_TO_LEAVE_OUT }.keys
+
+    /**
+     * Artist scores within -1..1 (see the rule); [disliked] and [notInterested] are faded counts
+     * ([fadedCounts]).
+     */
     fun artistAffinity(
         plays: List<SongPlay>,
-        disliked: Map<String, Int>,
+        disliked: Map<String, Double>,
         now: Long,
-        notInterested: Map<String, Int> = emptyMap(),
+        notInterested: Map<String, Double> = emptyMap(),
         skipped: Map<String, Int> = emptyMap()
     ): Map<String, Double> {
         val raw = HashMap(listeningScores(plays, now))
@@ -290,8 +329,7 @@ object MusicForYouRule {
         val out = HashMap<String, Double>()
         if (max != null) raw.forEach { (key, v) -> out[key] = (v / max).coerceIn(0.0, 1.0) }
         for (key in disliked.keys + notInterested.keys + skipped.keys) {
-            val penalty = DISLIKE_PENALTY * (disliked[key] ?: 0) + NOT_INTERESTED_PENALTY * (notInterested[key] ?: 0) +
-                SKIP_PENALTY * (skipped[key] ?: 0)
+            val penalty = rejectionPenalty(disliked[key] ?: 0.0, notInterested[key] ?: 0.0) + SKIP_PENALTY * (skipped[key] ?: 0)
             out[key] = ((out[key] ?: 0.0) - penalty).coerceIn(-1.0, 1.0)
         }
         return out
@@ -299,13 +337,13 @@ object MusicForYouRule {
 
     /**
      * Channels whose uploads are followed (source C): the artists with the highest listening
-     * scores, at least [ARTIST_MIN], neither hidden nor disliked; each by the channel id most of
-     * their played songs have.
+     * scores, at least [ARTIST_MIN], neither hidden nor [leftOutByDislikes] ([disliked]: artist
+     * key -> when each song was disliked); each by the channel id most of their played songs have.
      */
     fun followedArtists(
         plays: List<SongPlay>,
         hidden: Set<String>,
-        disliked: Map<String, Int>,
+        disliked: Map<String, List<Long>>,
         now: Long,
         count: Int = ARTISTS
     ): List<String> {
@@ -314,8 +352,9 @@ object MusicForYouRule {
             if (!CHANNEL_ID.matches(p.channelId)) continue
             channels.getOrPut(p.artistKey) { HashMap() }.merge(p.channelId, 1, Int::plus)
         }
+        val leftOut = leftOutByDislikes(disliked)
         return listeningScores(plays, now).entries
-            .filter { (key, s) -> s >= ARTIST_MIN && (disliked[key] ?: 0) == 0 && channels.containsKey(key) }
+            .filter { (key, s) -> s >= ARTIST_MIN && key !in leftOut && channels.containsKey(key) }
             .sortedByDescending { it.value }
             .mapNotNull { (key, _) -> channels[key]?.maxByOrNull { it.value }?.key }
             .filter { it !in hidden }
@@ -326,8 +365,8 @@ object MusicForYouRule {
     /**
      * Similar artists (source S): the "Similar artists" of the seeds' Related pages ([similar],
      * seed id -> artists as (channel id, name), in the page's order), not listened to, hidden or
-     * disliked ([exclude]: artist keys and channel ids), ranked by the sum of seed strength x place
-     * weight; their channel ids.
+     * [leftOutByDislikes] ([exclude]: artist keys and channel ids), ranked by the sum of seed
+     * strength x place weight; their channel ids.
      */
     fun similarArtists(
         similar: Map<String, List<Pair<String, String>>>,
@@ -379,7 +418,9 @@ object MusicForYouRule {
         now: Long
     ): RankedSongs {
         val excluded = signals.excludedIds + recentlyPlayed(signals.plays, now)
-        val artist = artistAffinity(signals.plays, signals.dislikedArtists, now, signals.notInterestedArtists, signals.skippedArtists)
+        val artist = artistAffinity(
+            signals.plays, fadedCounts(signals.dislikedArtists, now), now, fadedCounts(signals.notInterestedArtists, now), signals.skippedArtists
+        )
         val parts = HashMap<String, DoubleArray>()
         val listedIn = HashMap<String, HashSet<MusicSource>>()
         val songs = HashMap<String, MusicSong>()

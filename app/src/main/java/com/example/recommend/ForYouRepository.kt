@@ -62,7 +62,7 @@ class ForYouRepository(private val context: Context) {
         val pool: List<Pair<WatchSignal, Double>>,
         val searches: List<String>,
         val follow: List<String>,
-        /** Channels that are not new: watched, subscribed, hidden, disliked. */
+        /** Channels that are not new: watched, subscribed, hidden, 2 or more videos disliked. */
         val knownChannels: Set<String>,
         /** Your strongest topics (this week's videos are searched for them). */
         val topics: List<String>
@@ -196,7 +196,7 @@ class ForYouRepository(private val context: Context) {
             val ranked = scoreWithDeep(inputs, now, tally, ForYouRule.DEEP_FETCHES, neighbours)
             val items = ForYouRule.order(learned(ranked.videos, now, random), now, random, shares = ranked.shares)
             rememberFeatures(ranked.videos, items, fresh = true)
-            logList(ranked, items, neighbours, inputs.user.quickExitChannels.values.sum())
+            logList(ranked, items, neighbours, inputs.user)
 
             prune(inputs, now)
             val note = noteFor(tally, inputs, now, items.isEmpty())
@@ -255,7 +255,9 @@ class ForYouRepository(private val context: Context) {
             for (id in videoIds) {
                 if (!logged.add(id)) continue
                 val position = state.items.indexOfFirst { it.videoId == id }
-                if (position >= 0) log.shown(id, now, state.generation, position, itemFeatures[id].orEmpty())
+                if (position < 0) continue
+                val v = state.items[position]
+                log.shown(id, now, state.generation, position, itemFeatures[id].orEmpty(), v.title, v.channelName)
             }
         }
     }
@@ -272,7 +274,10 @@ class ForYouRepository(private val context: Context) {
     /** What Home showed and what was opened (for learning and Settings' numbers). */
     fun readLog(since: Long): Pair<List<RecLog.Shown>, List<RecLog.Opened>> = log.read(since)
 
-    /** With the watch history: the log of what was shown and opened, and what was learned, go too. */
+    /**
+     * With the watch history: the log of what was shown and opened (and its titles,
+     * [RecTitleLog]), and what was learned, go too.
+     */
     fun clearLog() {
         log.clear()
         learner.clear()
@@ -291,15 +296,19 @@ class ForYouRepository(private val context: Context) {
         return scored.map { s -> s.copy(score = scores[s.video.videoId] ?: s.score) }
     }
 
-    /** One line about a new list (logcat), to see how it was made. */
-    private fun logList(ranked: RankedVideos, items: List<ForYouVideo>, neighbours: List<String>, quickExits: Int) {
+    /** One line about a new list (logcat, counts only: no titles or names), to see how it was made. */
+    private fun logList(ranked: RankedVideos, items: List<ForYouVideo>, neighbours: List<String>, user: UserSignals) {
         val byId = ranked.videos.associateBy { it.video.videoId }
         val first = items.take(24).mapNotNull { byId[it.videoId] }
         val shares = ranked.shares.entries.sortedBy { it.key }.joinToString(" ") { "%.2f".format(it.value) }
+        val quickExits = user.quickExitChannels.values.sum()
+        // Channels a dislike lowers, and those left out of D and N (2 or more dislikes).
+        val dislikes = "${user.dislikedChannels.size} lowered, ${ForYouRule.leftOutByDislikes(user.dislikedChannels).size} left out"
         android.util.Log.i(
             "StreamShield",
             "For you: ${items.size} videos of ${ranked.videos.size}; interests [$shares]; " +
-                "neighbour channels ${neighbours.size}; quick exits left out $quickExits; first 24: ${first.count { it.newChannel && !it.isSubscriptionUpload }} new channel, " +
+                "neighbour channels ${neighbours.size}; quick exits left out $quickExits; disliked channels $dislikes; " +
+                "first 24: ${first.count { it.newChannel && !it.isSubscriptionUpload }} new channel, " +
                 "${first.count { it.isSubscriptionUpload }} subscriptions, by source " +
                 first.groupingBy { it.video.source.name.lowercase() }.eachCount()
         )
@@ -379,10 +388,11 @@ class ForYouRepository(private val context: Context) {
         val addedAt = playlistItems.groupBy { it.videoId }.mapValues { (_, list) -> list.maxOf { it.addedAt } }
         val subscribed = dao.allSubscriptions().map { it.channelId }.toSet()
         val feedback = dao.allFeedback()
-        fun targets(type: FeedbackType) = feedback.filter { it.type == type.name }.map { it.targetId }.toSet()
-        val notInterested = targets(FeedbackType.NOT_INTERESTED)
-        val hiddenChannels = targets(FeedbackType.HIDE_CHANNEL)
-        val disliked = targets(FeedbackType.DISLIKED)
+        // Target id -> when it was given (dislikes and "Not interested" fade with age).
+        fun given(type: FeedbackType): Map<String, Long> = feedback.filter { it.type == type.name }.associate { it.targetId to it.at }
+        val notInterested = given(FeedbackType.NOT_INTERESTED)
+        val hiddenChannels = given(FeedbackType.HIDE_CHANNEL).keys
+        val disliked = given(FeedbackType.DISLIKED)
         // Watched = time actually played (the play log), else the furthest point reached.
         val listened = StreamShieldDatabase.getInstance(context).offlineDao().listenedTotals().associateBy { it.videoId }
         fun fraction(id: String): Float {
@@ -413,25 +423,26 @@ class ForYouRepository(private val context: Context) {
             !e.isMusic && videos[e.videoId]?.isMusic != true &&
                 ForYouRule.isQuickExit(l.listenedSec, fraction(e.videoId), e.lastWatchedAt, e.videoId in liked, e.videoId in saved, now)
         }.mapTo(HashSet()) { it.videoId }
-        fun byChannel(ids: Set<String>): Map<String, Int> {
-            val out = HashMap<String, Int>()
+        // Videos by channel key, with what to keep of each (e.g. when it was disliked).
+        fun <T> byChannel(ids: Collection<String>, value: (String) -> T): Map<String, List<T>> {
+            val out = HashMap<String, MutableList<T>>()
             for (id in ids) {
                 val v = videos[id] ?: continue
                 val key = v.channelId.ifBlank { v.channelName.trim().lowercase() }
-                if (key.isNotBlank()) out[key] = (out[key] ?: 0) + 1
+                if (key.isNotBlank()) out.getOrPut(key) { ArrayList() }.add(value(id))
             }
             return out
         }
-        val dislikedChannels = byChannel(disliked)
+        val dislikedChannels = byChannel(disliked.keys) { disliked.getValue(it) }
         val user = UserSignals(
             watches = watches,
             subscribed = subscribed,
             starred = starred,
             dislikedChannels = dislikedChannels,
-            notInterestedChannels = byChannel(notInterested),
-            quickExitChannels = byChannel(quickExits),
+            notInterestedChannels = byChannel(notInterested.keys) { notInterested.getValue(it) },
+            quickExitChannels = byChannel(quickExits) { it }.mapValues { it.value.size },
             impressions = synchronized(this) { HashMap(impressions) },
-            excludedIds = watched + notInterested + disliked + quickExits,
+            excludedIds = watched + notInterested.keys + disliked.keys + quickExits,
             hiddenChannels = hiddenChannels
         )
         val uploads = dao.allFeedItems().map {
@@ -456,7 +467,8 @@ class ForYouRepository(private val context: Context) {
         entries.keys.forEach { id -> videos[id]?.channelId?.takeIf { it.isNotBlank() }?.let(known::add) }
         known += subscribed
         known += hiddenChannels
-        known += dislikedChannels.keys
+        // One dislike may be about that video only: a channel stays a possible neighbour until two.
+        known += ForYouRule.leftOutByDislikes(dislikedChannels)
         val topics = try {
             topics().take(ForYouRule.FRESH_TOPICS)
         } catch (_: Exception) {

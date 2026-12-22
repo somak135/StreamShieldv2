@@ -130,7 +130,14 @@ class RecRankerTest {
         val rows = RecRanker.home().rows(out.map { (id, o) -> picks.first { it.id == id } to o })
         assertEquals(8, rows.size)
         assertEquals(3, rows.count { it.y == 1 })
-        assertEquals(RecRanker.FEEDBACK_WEIGHT, rows.first { it.weight > 2 }.weight, 0.0)
+        // A rejection weighs 2 (version 6 / 5; 3 before), a pick left at once 1.5, the rest 1.
+        val rejected = RecRanker.home().rows(listOf(picks.first { it.id == "rejected" } to out.getValue("rejected"))).single()
+        assertEquals(0, rejected.y)
+        assertEquals(2.0, rejected.weight, 0.0)
+        assertEquals(RecRanker.FEEDBACK_WEIGHT, rejected.weight, 0.0)
+        val left = RecRanker.home().rows(listOf(picks.first { it.id == "left" } to out.getValue("left"))).single()
+        assertEquals(1.5, left.weight, 0.0)
+        assertEquals(listOf(1.0, 1.5, 2.0), rows.map { it.weight }.distinct().sorted())
     }
 
     @Test

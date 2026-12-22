@@ -75,10 +75,10 @@ data class UserSignals(
     val watches: List<WatchSignal>,
     val subscribed: Set<String>,
     val starred: Set<String>,
-    /** Channel key -> number of the channel's videos the user disliked. */
-    val dislikedChannels: Map<String, Int> = emptyMap(),
-    /** Channel key -> number of the channel's videos marked "Not interested". */
-    val notInterestedChannels: Map<String, Int> = emptyMap(),
+    /** Channel key -> when each of the channel's videos was disliked (ms). */
+    val dislikedChannels: Map<String, List<Long>> = emptyMap(),
+    /** Channel key -> when each of the channel's videos was marked "Not interested" (ms). */
+    val notInterestedChannels: Map<String, List<Long>> = emptyMap(),
     /** Channel key -> number of the channel's videos opened and left at once ([ForYouRule.isQuickExit]). */
     val quickExitChannels: Map<String, Int> = emptyMap(),
     val impressions: Map<String, Impression> = emptyMap(),
@@ -109,7 +109,7 @@ data class ScoredVideo(
 data class RankedVideos(val videos: List<ScoredVideo>, val shares: Map<Int, Double>)
 
 /**
- * The "For you" rule (videos; songs stay in the Music tab), as agreed (version 5, December 2026;
+ * The "For you" rule (videos; songs stay in the Music tab), as agreed (version 6, December 2026;
  * version 2 was reviewed in November):
  *
  * Watched fraction: the time actually played (all plays added up, seeks not counted) divided by
@@ -132,12 +132,13 @@ data class RankedVideos(val videos: List<ScoredVideo>, val shares: Map<Int, Doub
  * Candidates: A. new uploads of subscribed channels (30 days); B. the seeds' related videos;
  * C. related videos of the 4 best-scoring B videos not expanded in the last 24 hours (2 more when
  * loading more); D. uploads (30 days) of the 5 channels with the highest watch score (sum of
- * watched fraction x 0.5^(days ago / 30), at least 1.0) that are not subscribed, hidden or
- * disliked; N. uploads (30 days) of up to 8 neighbour channels: channels never watched, not
- * subscribed, hidden or disliked, found in the related lists of at least 2 seeds, ranked by the
- * sum of seed strength x place weight ([neighbourChannels]); E. results of the 2 most recent
- * searches (14 days); F. YouTube's videos of this week for your 2 strongest topics (the
- * creators' keywords of what you watched, as Home's topic chips), 20 each.
+ * watched fraction x 0.5^(days ago / 30), at least 1.0) that are not subscribed or hidden and
+ * have fewer than 2 disliked videos; N. uploads (30 days) of up to 8 neighbour channels: channels
+ * never watched, not subscribed or hidden, with fewer than 2 disliked videos, found in the related
+ * lists of at least 2 seeds, ranked by the sum of seed strength x place weight
+ * ([neighbourChannels]); E. results of the 2 most recent searches (14 days); F. YouTube's videos
+ * of this week for your 2 strongest topics (the creators' keywords of what you watched, as Home's
+ * topic chips), 20 each.
  *
  * Relevance: a walk over what YouTube relates ([RecGraph]): a seed and each video of its related
  * list (place weight 1 / sqrt(1 + place)), a related video and its own list, a video and its
@@ -150,10 +151,17 @@ data class RankedVideos(val videos: List<ScoredVideo>, val shares: Map<Int, Doub
  * (1 - position / number of results); F = 0.8 x (1 - position / number of results); popularity =
  * 0.25 x min(1, log10(1 + views) / 7); channel = channel score scaled 0..1 (watched fraction x
  * 0.5^(days ago / 30) per watched video, + 2 if subscribed, + 2 more if starred, + 1 per liked
- * video, at most 3) - 0.5 per disliked video of the channel - 0.25 per video of the channel
- * marked "Not interested" - 0.15 per quick exit, kept within -1..1. A video shown on screen in k
- * lists of the last 3 days without being opened scores x 0.6^k. Videos scoring 0 or less are left
- * out.
+ * video, at most 3) - the channel's rejections (below) - 0.15 per quick exit, kept within -1..1.
+ * A video shown on screen in k lists of the last 3 days without being opened scores x 0.6^k.
+ * Videos scoring 0 or less are left out.
+ *
+ * Rejections (version 6, "softer dislikes"): each video of the channel disliked or marked "Not
+ * interested" takes 0.25 x 0.5^(days since / 90) off the channel (half after about 3 months), all
+ * of them together at most 0.5 ([rejectionPenalty]). The video itself never shows again (see
+ * Removed), but one dislike no longer keeps its channel out: only a channel with 2 or more
+ * disliked videos is no longer followed (D) or suggested as a neighbour (N) ([leftOutByDislikes]).
+ * Version 5 took 0.5 off per dislike and 0.25 per "Not interested", with no fading and no limit,
+ * and left a channel out of D and N after one dislike.
  *
  * Removed: watched at least 50 %, "Not interested", disliked, quick exits, channels marked "Don't
  * recommend channel", Shorts, live streams, "- Topic" (auto-generated music) channels.
@@ -178,7 +186,9 @@ data class RankedVideos(val videos: List<ScoredVideo>, val shares: Map<Int, Doub
  * opened and watched most of the way, from a Bayesian logistic regression on the score's parts
  * whose prior is this rule ([RecRanker], [RecLearner]); each new list draws its weights from
  * what was learned (Thompson sampling). Which videos are candidates, the interests, the pattern
- * of places and the spacing stay as above.
+ * of places and the spacing stay as above. A pick rejected ("Not interested", a dislike) after it
+ * was shown counts twice as much there as a pick passed over ([RecRanker.FEEDBACK_WEIGHT];
+ * version 6, three times before).
  */
 object ForYouRule {
     const val WATCHED_FRACTION = 0.5f
@@ -221,8 +231,14 @@ object ForYouRule {
     const val TOPIC_WEIGHT = 0.8
     const val IMPRESSION_FACTOR = 0.6
     const val IMPRESSION_DAYS = 3
-    const val DISLIKE_PENALTY = 0.5
+    const val DISLIKE_PENALTY = 0.25
     const val NOT_INTERESTED_PENALTY = 0.25
+    /** Dislikes and "Not interested" together lower a channel by at most this much. */
+    const val REJECTION_CAP = 0.5
+    /** A dislike or "Not interested" counts half after this many days (about 3 months). */
+    const val REJECTION_HALF_LIFE_DAYS = 90.0
+    /** A channel with this many disliked videos is no longer followed (D) or a neighbour (N). */
+    const val DISLIKES_TO_LEAVE_OUT = 2
     const val QUICK_EXIT_PENALTY = 0.15
 
     // Order
@@ -298,18 +314,42 @@ object ForYouRule {
     }
 
     /**
-     * Scaled channel scores minus [DISLIKE_PENALTY] per disliked video, [NOT_INTERESTED_PENALTY]
-     * per "Not interested" video and [QUICK_EXIT_PENALTY] per quick exit, within -1..1.
+     * Each rejection (dislike or "Not interested") counted by its age, 0.5^(days since /
+     * [REJECTION_HALF_LIFE_DAYS]), added up per channel key ([times]: when each was given).
+     */
+    fun fadedCounts(times: Map<String, List<Long>>, now: Long): Map<String, Double> =
+        times.mapValues { (_, list) -> list.sumOf { decay(now - it, REJECTION_HALF_LIFE_DAYS) } }
+
+    /**
+     * What a channel's rejections take off it: [DISLIKE_PENALTY] per disliked video and
+     * [NOT_INTERESTED_PENALTY] per "Not interested" one, each counted by its age ([fadedCounts]),
+     * at most [REJECTION_CAP] together, so a few rejections lower a channel without burying it.
+     */
+    fun rejectionPenalty(disliked: Double, notInterested: Double): Double =
+        min(REJECTION_CAP, DISLIKE_PENALTY * disliked + NOT_INTERESTED_PENALTY * notInterested)
+
+    /**
+     * Channels no longer followed (D) or suggested as neighbours (N): [DISLIKES_TO_LEAVE_OUT] or
+     * more disliked videos ([disliked]: channel key -> when each was disliked). One dislike may be
+     * about that video only.
+     */
+    fun leftOutByDislikes(disliked: Map<String, List<Long>>): Set<String> =
+        disliked.filterValues { it.size >= DISLIKES_TO_LEAVE_OUT }.keys
+
+    /**
+     * Scaled channel scores minus the channel's rejections ([rejectionPenalty]; [disliked] and
+     * [notInterested] are faded counts, [fadedCounts]) and [QUICK_EXIT_PENALTY] per quick exit,
+     * within -1..1.
      */
     fun channelAffinity(
         scaled: Map<String, Double>,
-        disliked: Map<String, Int>,
-        notInterested: Map<String, Int> = emptyMap(),
+        disliked: Map<String, Double>,
+        notInterested: Map<String, Double> = emptyMap(),
         quickExits: Map<String, Int> = emptyMap()
     ): Map<String, Double> {
         val out = HashMap(scaled)
         for (key in disliked.keys + notInterested.keys + quickExits.keys) {
-            val penalty = DISLIKE_PENALTY * (disliked[key] ?: 0) + NOT_INTERESTED_PENALTY * (notInterested[key] ?: 0) +
+            val penalty = rejectionPenalty(disliked[key] ?: 0.0, notInterested[key] ?: 0.0) +
                 QUICK_EXIT_PENALTY * (quickExits[key] ?: 0)
             out[key] = ((out[key] ?: 0.0) - penalty).coerceIn(-1.0, 1.0)
         }
@@ -318,13 +358,14 @@ object ForYouRule {
 
     /**
      * Channels to follow without a subscription (source D): the highest watch scores (watches
-     * only, no subscription or like bonus), at least [WATCHED_CHANNEL_MIN].
+     * only, no subscription or like bonus), at least [WATCHED_CHANNEL_MIN]; not subscribed,
+     * hidden or [leftOutByDislikes] ([disliked]: channel key -> when each video was disliked).
      */
     fun watchedChannels(
         watches: List<WatchSignal>,
         subscribed: Set<String>,
         hidden: Set<String>,
-        disliked: Map<String, Int>,
+        disliked: Map<String, List<Long>>,
         now: Long,
         count: Int = WATCHED_CHANNELS
     ): List<String> {
@@ -334,8 +375,9 @@ object ForYouRule {
             scores[w.channelId] = (scores[w.channelId] ?: 0.0) +
                 w.watchedFraction * decay(now - w.lastWatchedAt, CHANNEL_HALF_LIFE_DAYS)
         }
+        val leftOut = leftOutByDislikes(disliked)
         return scores.entries
-            .filter { (id, s) -> s >= WATCHED_CHANNEL_MIN && id !in subscribed && id !in hidden && (disliked[id] ?: 0) == 0 }
+            .filter { (id, s) -> s >= WATCHED_CHANNEL_MIN && id !in subscribed && id !in hidden && id !in leftOut }
             .sortedByDescending { it.value }
             .take(count)
             .map { it.key }
@@ -343,8 +385,9 @@ object ForYouRule {
 
     /**
      * Neighbour channels (source N): channels in the seeds' related lists ([related], seed id ->
-     * list) that are not in [exclude] (watched, subscribed, hidden, disliked), found in the lists
-     * of at least [NEIGHBOUR_MIN_SEEDS] seeds, ranked by the sum of seed strength x place weight.
+     * list) that are not in [exclude] (watched, subscribed, hidden, [leftOutByDislikes]), found in
+     * the lists of at least [NEIGHBOUR_MIN_SEEDS] seeds, ranked by the sum of seed strength x
+     * place weight.
      */
     fun neighbourChannels(
         related: Map<String, List<ForYouVideo>>,
@@ -442,8 +485,8 @@ object ForYouRule {
     ): RankedVideos {
         val channel = channelAffinity(
             channelScores(rawChannelScores(user.watches, user.subscribed, user.starred, now)),
-            user.dislikedChannels,
-            user.notInterestedChannels,
+            fadedCounts(user.dislikedChannels, now),
+            fadedCounts(user.notInterestedChannels, now),
             user.quickExitChannels
         )
         val parts = HashMap<String, DoubleArray>()
