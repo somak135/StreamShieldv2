@@ -1,6 +1,7 @@
 package com.example.ai
 
 import org.json.JSONObject
+import java.util.Locale
 
 /** A video's captions as the page read them: start (ms) and text of each line. */
 data class VideoTranscript(val language: String, val lines: List<Pair<Long, String>>)
@@ -51,14 +52,35 @@ object AskPrompts {
         return out.toString()
     }
 
+    /**
+     * The language answers are written in, in English words ("English", "Bengali"): the phone's.
+     * Answers used to follow "the video's language", and auto-dubbed videos (whose captions came
+     * from a dub, found 2026-12-22) got Arabic and Chinese answers for an English reader.
+     */
+    fun userLanguage(locale: Locale = Locale.getDefault()): String =
+        locale.getDisplayLanguage(Locale.ENGLISH).takeIf { it.isNotBlank() && it != locale.language } ?: "English"
+
+    /** A caption language code ("ar", "pt-BR") in English words, or the code itself. */
+    fun languageName(code: String): String {
+        if (code.isBlank()) return ""
+        val name = Locale.forLanguageTag(code).getDisplayLanguage(Locale.ENGLISH)
+        return if (name.isBlank() || name.equals(code, ignoreCase = true)) code else name
+    }
+
     /** The rules and the video (title, channel, description and the transcript if there is one). */
-    fun systemText(title: String, channel: String, description: String, transcript: VideoTranscript?): String {
+    fun systemText(
+        title: String,
+        channel: String,
+        description: String,
+        transcript: VideoTranscript?,
+        language: String = userLanguage()
+    ): String {
         val video = buildString {
             append("Title: ").append(title.ifBlank { "(unknown)" }).append('\n')
             if (channel.isNotBlank()) append("Channel: ").append(channel).append('\n')
             if (description.isNotBlank()) append("Description:\n").append(description.take(3000)).append('\n')
             if (transcript != null) {
-                append("Transcript (").append(transcript.language.ifBlank { "captions" }).append("), each line with its start time:\n")
+                append("Transcript (").append(languageName(transcript.language).ifBlank { "captions" }).append("), each line with its start time:\n")
                 append(transcriptText(transcript))
             } else {
                 append("There is no transcript: watch the video given with the first question.\n")
@@ -69,17 +91,18 @@ object AskPrompts {
             Base your answers on the video. If it does not cover something, say so briefly; you may add a little general knowledge, marked as such.
             Cite the moments you rely on as time ranges in parentheses, like (2:43-5:31), or (1:02:10) for a single moment, using the video's times.
             Be concise: a short overview, then bullet points ("- ") with **bold** labels when that helps. Use only **bold** and bullet points: no headings, tables or links.
-            Answer in the language of the user's question.
-            After the answer, write a line with exactly $FOLLOW_UPS_MARKER and then 2 or 3 short follow-up questions the user might ask next, one per line, in the same language, without numbers or bullets.
+            The user reads $language: always write in $language, even when the video, its title or its transcript is in another language. Only when the user writes a question in another language, answer that question in the language (and script) it is written in.
+            After the answer, write a line with exactly $FOLLOW_UPS_MARKER and then 2 or 3 short follow-up questions the user might ask next, one per line, in the language of your answer, without numbers or bullets.
 
             $video
         """.trimIndent()
     }
 
-    /** Asks for three short questions about this video (YouTube's video-specific suggestions). */
-    const val SUGGESTIONS_PROMPT =
+    /** Asks for three short questions about this video (YouTube's video-specific suggestions), in [language]. */
+    fun suggestionsPrompt(language: String = userLanguage()): String =
         "Write 3 short questions (at most 8 words each) that a viewer might want to ask about this video. " +
-            "One per line, no numbering, no quotes, in the video's language. Do not write anything else."
+            "One per line, no numbering, no quotes, in $language (even if the video is in another language). " +
+            "Do not write anything else."
 
     fun parseSuggestions(text: String): List<String> =
         text.lines()

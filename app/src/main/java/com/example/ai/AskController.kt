@@ -157,7 +157,9 @@ class AskController(
         val history = session.messages.filter { it.error.isEmpty() && it.text.isNotBlank() }.map {
             GeminiClient.Turn(it.fromUser, AskPrompts.Fixed.entries.firstOrNull { f -> it.fromUser && it.fromSuggestion && f.label == it.text }?.prompt ?: it.text)
         }
-        val turns = history + GeminiClient.Turn(true, fixed?.prompt ?: question)
+        // The app's own requests are English words: name the reader's language, or a phone set to
+        // another language could read them as "a question in another language".
+        val turns = history + GeminiClient.Turn(true, fixed?.prompt?.let { "$it Write it in ${AskPrompts.userLanguage()}." } ?: question)
         session.messages = session.messages + user + answer
         publish(session)
         session.job = scope.launch {
@@ -200,7 +202,7 @@ class AskController(
             // For Settings → Diagnostics: what was asked (the kind, not the words), whether the
             // captions were there, and each model tried with its time.
             val what = fixed?.label ?: if (fromSuggestion) "Suggested question" else "Typed question"
-            val captions = session.transcript?.let { "captions (${it.lines.size} lines" + captionsReady(session) + ")" }
+            val captions = session.transcript?.let { "captions (" + (if (it.language.isNotBlank()) "${it.language}, " else "") + "${it.lines.size} lines" + captionsReady(session) + ")" }
                 ?: ((if (session.reportedAfter > 0) "no captions (${session.captionNote.ifBlank { "the page found none" }})" else "captions not ready in time") +
                     ": Gemini watched the video" + (if (session.lengthSeconds > 0) " (${AskPrompts.clock(session.lengthSeconds * 1000L)})" else ""))
             addTrace(
@@ -405,7 +407,7 @@ class AskController(
         var last: GeminiClient.GeminiException? = null
         for (model in models) {
             try {
-                return gemini.generate(keys.key, model, system, AskPrompts.SUGGESTIONS_PROMPT)
+                return gemini.generate(keys.key, model, system, AskPrompts.suggestionsPrompt())
             } catch (e: GeminiClient.GeminiException) {
                 val now = System.currentTimeMillis()
                 when (e.kind) {

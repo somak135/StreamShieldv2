@@ -503,6 +503,16 @@ installs on a phone over USB.
     json3 as the player parses it (`wireMagic: "pb3"` in the JSON hooks), else reads the
     player's own address again from the resource timings. No captions: Gemini watches the
     video from its YouTube address (`fileData`, low media resolution).
+  - Which captions, and the answer language (found 2026-12-22: Arabic suggestions on the phone,
+    a Chinese answer on the emulator, for English videos). Auto-dubbed videos have an audio
+    track per dub and each dub its own automatic captions, all `kind: 'asr'`, listed
+    alphabetically (Arabic first); "the automatic track" was the first dub's. `pickCaptionTrack`
+    now takes the original sound's language (`audioTracks[defaultAudioTrackIndex].audioTrackId`,
+    e.g. `en-US.4`, else the `adaptiveFormats` audio track with `audioIsDefault`), a hand-made
+    track in it first; the Diagnostics line names the track and the sound language. Answers,
+    follow-ups and suggestions are written in the phone's language (`AskPrompts.userLanguage`),
+    whatever the video's ("in the video's language" made the Arabic suggestions); a question
+    typed in another language is answered in that one.
   - The ✦ is a copy of the Share button built with DOM calls: YouTube's pages enforce Trusted
     Types (`innerHTML` throws; the tests enforce it too). It sits *inside* the Share item: the
     action row is YouTube's "compactify" bar, transparent (`…Unmeasured`) until it has measured

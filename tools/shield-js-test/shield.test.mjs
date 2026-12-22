@@ -1851,9 +1851,10 @@ console.log("Ask about this video: the video's captions");
 {
     // YouTube's player: a list of caption tracks; choosing one makes it load and read them
     // (JSON.parse of the json3 captions, as the real player does).
-    const setup = (page, tracks) => page.evaluate((tracks) => {
+    const setup = (page, tracks, extra) => page.evaluate(({ tracks, extra }) => {
         const p = document.getElementById('movie_player');
-        p.getPlayerResponse = () => ({ videoDetails: { videoId: 'abc123def45' }, captions: { playerCaptionsTracklistRenderer: { captionTracks: tracks } } });
+        p.getPlayerResponse = () => Object.assign({ videoDetails: { videoId: 'abc123def45' },
+            captions: { playerCaptionsTracklistRenderer: Object.assign({ captionTracks: tracks }, extra && extra.list) } }, extra && extra.resp);
         window.__chosen = [];
         p.loadModule = () => {};
         p.getOption = () => ({});
@@ -1866,7 +1867,7 @@ console.log("Ask about this video: the video's captions");
                 { tStartMs: 10713, segs: [{ utf8: 'Your brain sees a 3.' }] }
             ] })), 100);
         };
-    }, tracks);
+    }, { tracks, extra: extra || null });
     const transcript = (page) => page.evaluate(async () => {
         window.__bridgeLog.length = 0;
         window.__streamShield.askTranscript('abc123def45');
@@ -1897,6 +1898,43 @@ console.log("Ask about this video: the video's captions");
     const none = await transcript(page);
     check('no captions: reported empty (Gemini then watches the video)', none && none.report.lines.length === 0, none && none.report);
     check('no captions: the reason is reported', none && /^no caption list \(video data from player\), [0-9.]+ s$/.test(none.report.how), none && none.report.how);
+    await context.close();
+
+    // An auto-dubbed video (December 2026: an English video with 19 dubs): each dub has its own
+    // automatic captions, listed alphabetically, and the first (Arabic) made Ask answer in Arabic.
+    // The original sound's captions are chosen.
+    ({ context, page } = await openWatchPage());
+    await setup(page, [
+        { languageCode: 'ar', kind: 'asr' }, { languageCode: 'bn', kind: 'asr' }, { languageCode: 'en', kind: 'asr' },
+        { languageCode: 'fr', kind: 'asr' }, { languageCode: 'ko', kind: 'asr' }
+    ], { list: { audioTracks: [{ audioTrackId: 'ar.10' }, { audioTrackId: 'bn.10' }, { audioTrackId: 'en-US.10' }, { audioTrackId: 'fr-FR.10' },
+        { audioTrackId: 'ko.4' }], defaultAudioTrackIndex: 4 } });
+    const dubbed = await transcript(page);
+    check("an auto-dubbed video: the original sound's captions, not the first dub's (nor the viewer's)", dubbed &&
+        dubbed.chosen[0].languageCode === 'ko' && dubbed.chosen[0].kind === 'asr' && dubbed.report.lang === 'ko', dubbed && dubbed.chosen);
+    check('the original sound\'s language is reported (for Diagnostics)', dubbed && /track ko \(automatic\) of 5, sound ko, /.test(dubbed.report.how),
+        dubbed && dubbed.report.how);
+    await context.close();
+
+    // The original sound named only by the media formats (its id ends in .4; the default flag may
+    // be a dub's, as on www.youtube.com); a hand-made track in its language wins.
+    ({ context, page } = await openWatchPage());
+    await setup(page, [
+        { languageCode: 'de', kind: 'asr' }, { languageCode: 'en', kind: 'asr' }, { languageCode: 'es', kind: 'asr' }, { languageCode: 'es-419', kind: '' }
+    ], { resp: { streamingData: { adaptiveFormats: [{ audioTrack: { id: 'de-DE.10', audioIsDefault: true } }, { audioTrack: { id: 'es-US.4', audioIsDefault: false } }] } } });
+    const spanish = await transcript(page);
+    check('a Spanish video with dubs: its own hand-made Spanish captions', spanish && spanish.chosen[0].languageCode === 'es-419' &&
+        spanish.chosen[0].kind === '', spanish && spanish.chosen);
+    await context.close();
+
+    // Several automatic tracks and nothing saying which sound is the original: the viewer's
+    // language (the test browser's is English), not the alphabetically first.
+    ({ context, page } = await openWatchPage());
+    await setup(page, [{ languageCode: 'ar', kind: 'asr' }, { languageCode: 'en', kind: 'asr' }, { languageCode: 'ja', kind: 'asr' }]);
+    const unknown = await page.evaluate(() => navigator.language).then(async (viewer) => ({ viewer, got: await transcript(page) }));
+    const expected = ['ar', 'ja'].indexOf(String(unknown.viewer).split('-')[0]) >= 0 ? String(unknown.viewer).split('-')[0] : 'en';
+    check("several automatic tracks, original unknown: the viewer's language (else English)", unknown.got &&
+        unknown.got.chosen[0].languageCode === expected, unknown);
     await context.close();
 
     // The viewer's captions on (December 2026, a phone): the player shows the track already, so

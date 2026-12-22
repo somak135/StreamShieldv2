@@ -3261,12 +3261,52 @@
     // set back as the user had them), and the captions are taken as the player reads them
     // (noteCaptions), or else read again from the address it used.
     var transcriptCache = {};
-    function pickCaptionTrack(tracks) {
-        // The spoken language is the auto-generated track's; a hand-made track in it is better.
-        var asr = tracks.filter(function (t) { return t.kind === 'asr'; })[0];
-        var spoken = asr ? asr.languageCode : '';
-        var manual = spoken ? tracks.filter(function (t) { return t.kind !== 'asr' && t.languageCode === spoken; })[0] : null;
-        return manual || asr || tracks.filter(function (t) { return /^en/.test(t.languageCode); })[0] || tracks[0];
+    // Language codes compared by their first part (en-US is en), with YouTube's old codes.
+    function baseLanguage(code) {
+        var base = String(code || '').split(/[-_.]/)[0].toLowerCase();
+        return base === 'he' ? 'iw' : base === 'in' ? 'id' : base;
+    }
+    // The language of the video's own sound. Auto-dubbed videos (found 2026-12-22: an English
+    // video with 19 dubs) have an audio track per dub, and each dub its own automatic captions,
+    // listed alphabetically: "the automatic track" was then the Arabic dub's, and Ask answered
+    // in Arabic. The original track is the default one ("English (US) original").
+    function originalAudioLanguage(resp) {
+        var list = resp && resp.captions && resp.captions.playerCaptionsTracklistRenderer;
+        var audio = list && list.audioTracks;
+        var index = list && list.defaultAudioTrackIndex;
+        if (audio && typeof index === 'number' && audio[index] && audio[index].audioTrackId) return baseLanguage(audio[index].audioTrackId);
+        // Else the media formats: the original's id ends in .4 (a person's dub .3, an automatic
+        // one .10), and on m.youtube it is also the default (on www.youtube.com the default is
+        // the dub in the viewer's language).
+        var formats = resp && resp.streamingData && resp.streamingData.adaptiveFormats || [];
+        var fallback = '';
+        for (var i = 0; i < formats.length; i++) {
+            var t = formats[i] && formats[i].audioTrack;
+            if (!t || !t.id) continue;
+            if (/\.4$/.test(t.id)) return baseLanguage(t.id);
+            if (t.audioIsDefault && !fallback) fallback = baseLanguage(t.id);
+        }
+        return fallback;
+    }
+    function pickCaptionTrack(tracks, original) {
+        function isAsr(t) { return t.kind === 'asr'; }
+        function inLanguage(lang) { return function (t) { return baseLanguage(t.languageCode) === lang; }; }
+        var asr = tracks.filter(isAsr);
+        // The spoken language: the original audio's, else the only automatic track's (a video
+        // without dubs has one); a hand-made track in it is better than the automatic one.
+        var spoken = original || (asr.length === 1 ? baseLanguage(asr[0].languageCode) : '');
+        if (spoken) {
+            var mine = tracks.filter(inLanguage(spoken));
+            var pick = mine.filter(function (t) { return !isAsr(t); })[0] || mine[0];
+            if (pick) return pick;
+        }
+        // Not known (or no captions in it): the viewer's language, then English, a hand-made track
+        // before an automatic one; then any hand-made track (with dubs, most automatic tracks are
+        // a dub's). Answers are in the viewer's language whatever the captions' (the app says so).
+        var viewer = baseLanguage(navigator.language || 'en');
+        function best(list) { return list.filter(function (t) { return !isAsr(t); })[0] || list[0]; }
+        return best(tracks.filter(inLanguage(viewer))) || best(tracks.filter(inLanguage('en'))) ||
+            tracks.filter(function (t) { return !isAsr(t); })[0] || tracks[0];
     }
     function timedtextAddress(id, lang) {
         var entries = performance.getEntriesByType ? performance.getEntriesByType('resource') : [];
@@ -3320,11 +3360,13 @@
         var tracks = list && list.captionTracks || [];
         if (!p || typeof p.setOption !== 'function') { done('', [], 'no player'); return; }
         if (!tracks.length) { done('', [], 'no caption list (video data from ' + from + ')'); return; }
-        var track = pickCaptionTrack(tracks);
+        var original = originalAudioLanguage(resp);
+        var track = pickCaptionTrack(tracks, original);
         var lang = track.languageCode || '';
         var started = Date.now();
         var caughtBefore = captionsCaught;
-        var trackInfo = 'track ' + lang + (track.kind === 'asr' ? ' (automatic)' : '') + ' of ' + tracks.length;
+        var trackInfo = 'track ' + lang + (track.kind === 'asr' ? ' (automatic)' : '') + ' of ' + tracks.length +
+            (original ? ', sound ' + original : '');
         // Loaded already (the viewer's captions are on): no need to ask the player.
         var early = captionsByVideo[id];
         var earlyLines = early ? captionLines(early) : [];
@@ -3332,7 +3374,8 @@
         if (earlyLines.length && (!length || earlyLines[earlyLines.length - 1][0] <= length * 1000 + 15000)) {
             var shown = null;
             try { shown = p.getOption('captions', 'track'); } catch (e) {}
-            done(shown && shown.languageCode || lang, earlyLines, 'caught earlier from the player (captions on)');
+            done(shown && shown.languageCode || lang, earlyLines, 'caught earlier from the player (captions on' +
+                (shown && shown.languageCode ? ', ' + shown.languageCode : '') + (original ? ', sound ' + original : '') + ')');
             return;
         }
         // Caption requests the page recorded (any video, and this one), for the reason line.

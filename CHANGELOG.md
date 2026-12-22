@@ -7,6 +7,10 @@ Releases are published from version tags: <https://github.com/streamshield-app/S
 In [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) after `c6f91f2` (the fork
 keeps its application id `com.aistudio.streamshield.vytkzp`):
 
+- **Ask answers in your language.** On YouTube's auto-dubbed videos Ask read a dub's captions
+  (Arabic, say) and wrote its suggested questions, and sometimes its answers, in that language.
+  It now reads the original sound's captions and always writes in your phone's language;
+  *italic* words in answers show in italics instead of with stars.
 - **The Library tab is now "You"**, as in the YouTube app, with a person-in-a-circle icon;
   Settings is the gear at its top right. The Settings button under videos is gone (the bar keeps
   Minimize, Save, Download and the speed).

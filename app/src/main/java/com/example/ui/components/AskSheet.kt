@@ -72,6 +72,7 @@ import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -412,7 +413,8 @@ private fun QuestionBox(enabled: Boolean, onSend: (String) -> Unit) {
  * as links that jump the video ([onSeek] gets the first time's seconds), in [linkColor].
  */
 fun answerText(text: String, linkColor: Color, onSeek: (Int) -> Unit): AnnotatedString = buildAnnotatedString {
-    val inline = Regex("\\*\\*(.+?)\\*\\*|" + AskPrompts.TIME_RANGE.pattern)
+    // **bold**, a time, or *italic* (models write titles that way though the prompt asks for bold only).
+    val inline = Regex("\\*\\*(.+?)\\*\\*|" + AskPrompts.TIME_RANGE.pattern + "|(?<![*\\w])\\*(?![\\s*])(.+?)(?<![\\s*])\\*(?![*\\w])")
     val lines = text.trim().lines()
     var gap = false
     lines.forEach { raw ->
@@ -445,8 +447,11 @@ fun answerText(text: String, linkColor: Color, onSeek: (Int) -> Unit): Annotated
             for (m in inline.findAll(line)) {
                 append(line.substring(at, m.range.first))
                 val bold = m.groups[1]?.value
+                val italic = m.groups[4]?.value
                 if (bold != null) {
                     withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(bold) }
+                } else if (italic != null) {
+                    withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(italic) }
                 } else {
                     val seconds = AskPrompts.seconds(m.groups[2]?.value.orEmpty())
                     if (seconds == null) append(m.value) else {

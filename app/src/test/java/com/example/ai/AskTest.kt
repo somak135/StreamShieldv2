@@ -55,6 +55,25 @@ class AskTest {
     }
 
     @Test
+    fun `answers and suggestions are in the reader's language, whatever the video's`() {
+        // An English video's Arabic dub captions (auto-dubbed videos, December 2026) made Arabic
+        // suggestions and a Chinese answer: the language is now said outright.
+        val arabic = VideoTranscript("ar", listOf(0L to "مرحبا"))
+        val text = AskPrompts.systemText("Huge Damage Scaling!", "", "", arabic, language = "English")
+        assertTrue(text.contains("always write in English, even when the video"))
+        assertTrue(text.contains("Transcript (Arabic)"))
+        assertTrue(text.contains("in the language of your answer"))
+        assertTrue(AskPrompts.suggestionsPrompt("English").contains("in English (even if the video is in another language)"))
+        assertFalse(AskPrompts.suggestionsPrompt("English").contains("video's language"))
+        assertEquals("English", AskPrompts.userLanguage(java.util.Locale.US))
+        assertEquals("French", AskPrompts.userLanguage(java.util.Locale.FRANCE))
+        assertEquals("English", AskPrompts.userLanguage(java.util.Locale.ROOT))
+        assertEquals("Portuguese", AskPrompts.languageName("pt-BR"))
+        assertEquals("Hebrew", AskPrompts.languageName("iw"))
+        assertEquals("", AskPrompts.languageName(""))
+    }
+
+    @Test
     fun `follow-ups are split off, also a marker still arriving`() {
         val (answer, followUps) = AskPrompts.splitFollowUps("Summary (0:04-2:42).\n<<<FOLLOWUPS>>>\n- What is a neuron?\n2. Why layers?\n")
         assertEquals("Summary (0:04-2:42).", answer)
@@ -112,6 +131,13 @@ class AskTest {
         assertTrue(other.text.startsWith("Key points"))
         assertTrue(other.text.contains("◦  one example at 2:43"))
         assertFalse(other.text.contains("\n\n"))
+
+        // *Italic* titles show in italics without their stars; a lone star or 2 * 3 stays as it is.
+        val italic = answerText("He plays *Slay the Spire 2* (0:34). 2 * 3 = 6, and a * alone.", Color.Blue) {}
+        assertEquals("He plays Slay the Spire 2 (0:34). 2 * 3 = 6, and a * alone.", italic.text)
+        assertEquals(1, italic.getLinkAnnotations(0, italic.length).size)
+        assertTrue(italic.spanStyles.any { it.item.fontStyle == androidx.compose.ui.text.font.FontStyle.Italic &&
+            italic.text.substring(it.start, it.end) == "Slay the Spire 2" })
     }
 
     @Test
