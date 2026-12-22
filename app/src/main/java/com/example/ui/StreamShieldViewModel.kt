@@ -789,6 +789,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     private var lastBgSignature = ""
 
     init {
+        viewModelScope.launch { prefsRepo.dropRemovedSettings() }
         viewModelScope.launch(Dispatchers.IO) {
             ChannelAvatars.load(getApplication())
             // Also written a minute after new pictures arrive: with a video playing, Home turns
@@ -1476,11 +1477,6 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     fun toggleShowStartTime(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setShowStartTime(enabled) }
-    }
-
-    /** Diagnostics: let a USB-connected computer inspect the YouTube pages (applied in MainActivity). */
-    fun toggleUsbInspection(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setUsbInspection(enabled) }
     }
 
     /** The last Ask answers' timings (Settings → Diagnostics). */

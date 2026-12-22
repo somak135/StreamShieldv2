@@ -21,8 +21,7 @@ keeps its application id `com.aistudio.streamshield.vytkzp`):
   Videos without captions are answered faster (Gemini looks at fewer frames of long videos).
   Fixed: reading a video's captions for Ask could switch captions on for all your videos, and
   then Ask could no longer read them (it watched the whole video instead, which was slow).
-  Settings → Diagnostics shows how the last answers went, and has a temporary "Allow inspection
-  over USB" switch for finding a problem on a phone.
+  Settings → Diagnostics shows how the last answers went.
 - **Songs switch without reloading YouTube Music.** A song tapped while YouTube Music is open now
   opens inside it, as its own links do, instead of reloading the whole site: it plays after about
   1.2 s instead of 2.3 s on Wi-Fi, with fewer steps to fail on a weak connection. A song that

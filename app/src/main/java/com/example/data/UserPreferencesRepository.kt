@@ -49,12 +49,6 @@ data class ShieldPreferencesState(
     val showStartTime: Boolean = true,
     /** "Ask about this video" (Gemini, the user's own key): the ✦ button and its sheet. Off by default. */
     val askEnabled: Boolean = false,
-    /**
-     * Diagnostics, temporary (December 2026, to find why captions fail on the owner's phone):
-     * let a computer allowed USB debugging inspect the app's YouTube pages. Off by default, not
-     * in backups.
-     */
-    val usbInspection: Boolean = false,
     /** Smart downloads (music only) size in MB; 0 = off. */
     val smartSizeMb: Int = 1024,
     /** Keep the next songs of YouTube Music's queue downloaded while music plays (up-next cache). */
@@ -95,7 +89,8 @@ class UserPreferencesRepository(private val context: Context) {
         val LAST_AUTO_BACKUP = longPreferencesKey("last_auto_backup")
         val SHOW_START_TIME = booleanPreferencesKey("show_start_time")
         val ASK_ENABLED = booleanPreferencesKey("ask_enabled")
-        val USB_INSPECTION = booleanPreferencesKey("usb_inspection")
+        /** Removed settings, deleted once at start ([dropRemovedSettings]). */
+        val REMOVED_USB_INSPECTION = booleanPreferencesKey("usb_inspection")
         val SMART_SIZE_MB = intPreferencesKey("smart_size_mb")
         val UP_NEXT_CACHE = booleanPreferencesKey("up_next_cache")
         val STILL_WATCHING_MIN = intPreferencesKey("still_watching_min")
@@ -127,7 +122,6 @@ class UserPreferencesRepository(private val context: Context) {
             lastAutoBackupAt = prefs[Keys.LAST_AUTO_BACKUP] ?: 0L,
             showStartTime = prefs[Keys.SHOW_START_TIME] ?: true,
             askEnabled = prefs[Keys.ASK_ENABLED] ?: false,
-            usbInspection = prefs[Keys.USB_INSPECTION] ?: false,
             smartSizeMb = prefs[Keys.SMART_SIZE_MB] ?: 1024,
             upNextCacheEnabled = prefs[Keys.UP_NEXT_CACHE] ?: true,
             stillWatchingMinutes = (prefs[Keys.STILL_WATCHING_MIN] ?: 45).coerceAtLeast(0),
@@ -281,8 +275,12 @@ class UserPreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.SHOW_START_TIME] = enabled }
     }
 
-    suspend fun setUsbInspection(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.USB_INSPECTION] = enabled }
+    /**
+     * Deletes the values of settings that no longer exist: "Allow inspection over USB" (a
+     * temporary Diagnostics switch, December 2026, used to find why captions failed on a phone).
+     */
+    suspend fun dropRemovedSettings() {
+        context.dataStore.edit { it.remove(Keys.REMOVED_USB_INSPECTION) }
     }
 
     suspend fun setAskEnabled(enabled: Boolean) {

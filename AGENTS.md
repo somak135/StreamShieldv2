@@ -526,9 +526,11 @@ installs on a phone over USB.
     as the phone had them and load a video.
   - Videos Gemini watches are sampled at most `MAX_VIDEO_FRAMES` (300) frames (`videoMetadata.fps`,
     asked again without if refused): a 25.6-min video took 71k tokens and 6.1 s.
-  - Temporary (owner asked to remove it once the caption problem is settled): Settings →
-    Diagnostics → "Allow inspection over USB" (`usbInspection`, off, not in backups) calls
-    `WebView.setWebContentsDebuggingEnabled`, so the phone's pages can be inspected over adb/CDP.
+  - A temporary Diagnostics switch "Allow inspection over USB" (December 2026) let the owner's
+    phone pages be inspected over adb/CDP; it found the caption cause and was removed again (its
+    saved value is deleted at start, `dropRemovedSettings`). To inspect a phone-only problem
+    again, a build made with `-PwebviewDebug=true` is inspectable, but it is versionCode 1 and
+    will not install over a GitHub build: bring the switch back for the occasion instead.
   - Answers' times are linked wherever they are ("(0:04, 1:43)", "at 2:43", not only
     "(2:43-5:31)"); indented bullets keep their level and headings show bold.
   - Keys made in Google AI Studio since 28 May 2026 are "auth keys" starting with `AQ.`, not

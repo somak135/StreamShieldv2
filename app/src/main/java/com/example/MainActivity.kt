@@ -258,14 +258,6 @@ class MainActivity : ComponentActivity() {
             val preferences by viewModel.preferences.collectAsStateWithLifecycle()
             val darkTheme = isAppInDarkTheme(preferences.themeMode)
 
-            // Diagnostics (temporary): a USB-connected computer may inspect the YouTube pages while
-            // the user allows it; debug and -PwebviewDebug builds always allow it.
-            LaunchedEffect(preferences.usbInspection) {
-                android.webkit.WebView.setWebContentsDebuggingEnabled(
-                    BuildConfig.DEBUG || BuildConfig.WEBVIEW_DEBUG || preferences.usbInspection
-                )
-            }
-
             // YouTube's pages take light or dark from YouTube's own cookie when they load.
             LaunchedEffect(darkTheme) {
                 if (YouTubePageTheme.apply(darkTheme)) {
@@ -1265,7 +1257,6 @@ fun StreamShieldApp(
                     onToggleAutoplay = viewModel::toggleAutoplay,
                     onToggleShowStartTime = viewModel::toggleShowStartTime,
                     askTrace = askTrace,
-                    onToggleUsbInspection = viewModel::toggleUsbInspection,
                     geminiHasKey = geminiHasKey,
                     geminiKeyStatus = geminiKeyStatus,
                     onToggleAsk = viewModel::toggleAsk,
