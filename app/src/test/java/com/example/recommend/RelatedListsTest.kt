@@ -166,4 +166,42 @@ class RelatedListsTest {
         assertEquals("", YouTubeMusicHome.playlistIdOf(YtmItem(YtmKind.ALBUM, "A", "", "", browseId = "MPREb_1")))
         assertEquals("", YouTubeMusicHome.playlistIdOf(YtmItem(YtmKind.SONG, "S", "", "", videoId = "abcdefghijk", playlistId = "RDAMVMabc")))
     }
+
+    @Test
+    fun `a song's Related page gives its songs and similar artists`() {
+        // The Related tab (MPTRt_...) has its shelves right under contents (shape of 21 Dec 2026).
+        val page = """
+        {"contents":{"sectionListRenderer":{"contents":[
+         {"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"You might also like"}]}}},"contents":[
+          {"musicResponsiveListItemRenderer":{"flexColumns":[
+            {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Ai Se Eu Te Pego","navigationEndpoint":{"watchEndpoint":{"videoId":"alsoLike001"}}}]}}},
+            {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Michel Teló","navigationEndpoint":{"browseEndpoint":{"browseId":"UCmichel0000000000000000"}}}]}}}]}},
+          {"musicResponsiveListItemRenderer":{"flexColumns":[
+            {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Bailando","navigationEndpoint":{"watchEndpoint":{"videoId":"alsoLike002"}}}]}}},
+            {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Enrique Iglesias"}]}}}]}}
+         ]}},
+         {"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"Similar artists"}]}}},"contents":[
+          {"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"Carlos Baute"}]},"subtitle":{"runs":[{"text":"1.48M subscribers"}]},
+            "navigationEndpoint":{"browseEndpoint":{"browseId":"UCA_Ap1bLQft4gt7ibW0rRMA","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}}}}
+         ]}}
+        ]}}}
+        """.trimIndent()
+        val related = YouTubeMusicHome.relatedOf(YouTubeMusicHome.parse(JSONObject(page)))
+        assertEquals(listOf("alsoLike001", "alsoLike002"), related.songs.map { it.videoId })
+        assertEquals("Michel Teló", related.songs[0].artist)
+        assertEquals(listOf("UCA_Ap1bLQft4gt7ibW0rRMA" to "Carlos Baute"), related.artists)
+    }
+
+    @Test
+    fun `the radio names its song's Related page`() {
+        val next = """
+        {"contents":{"singleColumnMusicWatchNextResultsRenderer":{"tabbedRenderer":{"watchNextTabbedResultsRenderer":{"tabs":[
+         {"tabRenderer":{"title":"Up next"}},
+         {"tabRenderer":{"title":"Lyrics","endpoint":{"browseEndpoint":{"browseId":"MPLYt_lyrics"}}}},
+         {"tabRenderer":{"title":"Related","endpoint":{"browseEndpoint":{"browseId":"MPTRt_0XNX5s8uBvI"}}}}
+        ]}}}}}
+        """.trimIndent()
+        assertEquals("MPTRt_0XNX5s8uBvI", YouTubeMusicHome.relatedPageOf(JSONObject(next)))
+        assertEquals("", YouTubeMusicHome.relatedPageOf(JSONObject("{}")))
+    }
 }

@@ -337,6 +337,21 @@ installs on a phone over USB.
   YouTube Music's queues come from the page for free (`onMusicQueue`). A new listener (fewer
   than 3 seeds) starts from YouTube Music's home songs, or the first songs of its first two
   playlists when the signed-out home shows playlists (it usually does).
+- **How For you and Quick picks rank** (`ForYouRule` version 4, `MusicForYouRule` version 3, agreed
+  December 2026; their KDoc is the specification). Relevance is a personalized PageRank walk over
+  what YouTube relates (`RecGraph`: seed - listed video with place weight 1/sqrt(1+place), video -
+  channel 0.5), not a count of lists. Seeds are grouped into interests (same channel, one listing
+  the other, or 2 shared listed videos), each interest gets places in proportion to strength^0.7,
+  and `RecOrder` fills places in a fixed pattern: Home `OOSNOSNOSNOS` (every third a subscription
+  upload, 1 in 4 a channel new to you, as the owner chose), Music `OOON`. A kind with nothing
+  left hands its places on, so with a small history more than 1 in 4 can be new. Discovery
+  sources: neighbour channels (in 2+ seeds' related lists, never watched; their RSS), this week's
+  videos for the 2 strongest Home topics (`RelatedLists.searchThisWeek`, filter `EgQIAxAB`), and
+  for music each strong seed's "Related" page (`MPTRt_...`, named in its radio's `next` answer;
+  "You might also like" and "Similar artists"). Quick exits (opened, played < 30 s and < 25 %,
+  settled 10 min) are left out and lower the channel. Home and Quick picks are rebuilt when shown
+  if older than 45 min and something was watched halfway since. Each refresh logs a one-line
+  summary (`For you: ...`, `Quick picks: ...`) to logcat.
 - **What lists showed is logged** (`recommend/RecLog.kt`, `rec_home.jsonl` / `rec_music.jsonl`):
   each video or song the first time it is on screen in a list, with its place and score parts,
   and each one opened from the list. Batched in memory, appended on save, cleared with the

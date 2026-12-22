@@ -7,6 +7,17 @@ Releases are published from version tags: <https://github.com/streamshield-app/S
 In [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) after `c6f91f2` (the fork
 keeps its application id `com.aistudio.streamshield.vytkzp`):
 
+- **Recommendations, part 2: finding new things that fit.** Home now also follows "neighbour"
+  channels (channels YouTube keeps relating to what you watch but you have never watched) and
+  searches this week's videos for your two strongest topics; the Music tab reads each favourite
+  song's "Related" page on YouTube Music ("You might also like", "Similar artists") and follows
+  similar artists' new songs. Relevance is now worked out over the whole web of what YouTube
+  relates (a video several of your favourites lead to, even indirectly, ranks higher), your
+  favourites are grouped into interests that share the list fairly, and 1 in 4 places go to
+  channels or artists new to you. What you watched this week counts more than older things. A
+  video opened and left within seconds is not suggested again and lowers its channel a little.
+  After you have watched something, Home and Quick picks are rebuilt the next time they show
+  (if the list is older than 45 minutes).
 - **Recommendations, part 1: more to choose from, and fixes.** YouTube's related videos are now
   fetched with the small request YouTube's own mobile site makes (about a third of the data,
   one request instead of five), and every video you watch hands its related list over for free,

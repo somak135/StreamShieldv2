@@ -53,7 +53,9 @@ class MusicForYouRepository(private val context: Context) {
     private class Inputs(
         val signals: MusicSignals,
         val pool: List<Pair<SongPlay, Double>>,
-        val follow: List<String>
+        val follow: List<String>,
+        /** Artists that are not new: listened to, followed, hidden, disliked (keys and channel ids). */
+        val knownArtists: Set<String>
     )
 
     private class Tally {
@@ -74,6 +76,12 @@ class MusicForYouRepository(private val context: Context) {
     private val upNext = HashMap<String, Cached>()
     private val related = HashMap<String, Cached>()
     private val artists = HashMap<String, Cached>()
+    /** Seed -> its "Related" page's browse id (from its radio). */
+    private val relatedPages = HashMap<String, String>()
+    /** Seed -> its Related page's songs ("You might also like" first). */
+    private val alsoLike = HashMap<String, Cached>()
+    /** Seed -> its Related page's artists (channel id, name), and when they were read. */
+    private val similar = HashMap<String, Pair<Long, List<Pair<String, String>>>>()
     private val impressions = HashMap<String, Impression>()
     /** Songs on screen in the current list. */
     private val seen = HashSet<String>()
@@ -115,6 +123,16 @@ class MusicForYouRepository(private val context: Context) {
                 readCache(root.optJSONObject("upNext"), upNext)
                 readCache(root.optJSONObject("related"), related)
                 readCache(root.optJSONObject("artists"), artists)
+                readCache(root.optJSONObject("alsoLike"), alsoLike)
+                root.optJSONObject("relatedPages")?.let { o -> o.keys().forEach { k -> relatedPages.putIfAbsent(k, o.optString(k)) } }
+                root.optJSONObject("similar")?.let { o ->
+                    o.keys().forEach { k ->
+                        val e = o.optJSONObject(k) ?: return@forEach
+                        val a = e.optJSONArray("a") ?: return@forEach
+                        val list = (0 until a.length()).mapNotNull { i -> a.optJSONArray(i)?.let { it.optString(0) to it.optString(1) } }
+                        if (!similar.containsKey(k)) similar[k] = e.optLong("at") to list
+                    }
+                }
                 root.optJSONObject("impressions")?.let { o ->
                     o.keys().forEach { id ->
                         val a = o.optJSONArray(id) ?: return@forEach
@@ -175,7 +193,7 @@ class MusicForYouRepository(private val context: Context) {
     suspend fun refresh(force: Boolean) = withContext(Dispatchers.IO) {
         load()
         val now = System.currentTimeMillis()
-        if (!force && !isStale(now) && _state.value.items.isNotEmpty()) return@withContext
+        if (!force && !due(now) && _state.value.items.isNotEmpty()) return@withContext
         if (!mutex.tryLock()) return@withContext
         try {
             _state.update { it.copy(refreshing = true) }
@@ -185,10 +203,19 @@ class MusicForYouRepository(private val context: Context) {
             val tally = Tally()
             val seeds = MusicForYouRule.seedsToFetch(inputs.pool, { fresh(related, it, now, LIST_TTL_MS) }, MusicForYouRule.RELATED_FETCHES_PER_REFRESH, random)
             fetchInto(related, seeds.map { it.videoId }, now, tally) { id -> relatedOf(id) }
-            fetchInto(artists, inputs.follow.filter { !fresh(artists, it, now, ARTIST_TTL_MS) }, now, null) { id -> uploadsOf(id) }
-            val scored = MusicForYouRule.score(candidates(inputs, now), inputs.signals, inputs.pool, now)
-            val items = MusicForYouRule.order(scored, random)
-            rememberFeatures(scored, items, fresh = true)
+            fetchRelatedPages(inputs, now)
+            val similarIds = similarOf(inputs, now)
+            fetchInto(artists, (inputs.follow + similarIds).filter { !fresh(artists, it, now, ARTIST_TTL_MS) }, now, null) { id -> uploadsOf(id) }
+            val ranked = MusicForYouRule.rank(candidates(inputs, now, similarIds), inputs.signals, inputs.pool, now)
+            val items = MusicForYouRule.order(ranked.songs, random, shares = ranked.shares)
+            rememberFeatures(ranked.songs, items, fresh = true)
+            val byId = ranked.songs.associateBy { it.song.videoId }
+            val first = items.take(32).mapNotNull { byId[it.videoId] }
+            android.util.Log.i(
+                "StreamShield",
+                "Quick picks: ${items.size} songs of ${ranked.songs.size}; interests ${ranked.shares.size}; similar artists ${similarIds.size}; " +
+                    "first 32: ${first.count { it.newArtist }} new artist, by source " + first.groupingBy { it.song.source.name.lowercase() }.eachCount()
+            )
             prune(inputs, now)
             _state.value = State(
                 items = items,
@@ -219,9 +246,9 @@ class MusicForYouRepository(private val context: Context) {
             val seeds = MusicForYouRule.seedsToFetch(inputs.pool, { fresh(related, it, now, LIST_TTL_MS) }, MusicForYouRule.RELATED_FETCHES_PER_EXTEND, random)
             fetchInto(related, seeds.map { it.videoId }, now, null) { id -> relatedOf(id) }
             val listed = _state.value.items
-            val scored = MusicForYouRule.score(candidates(inputs, now), inputs.signals, inputs.pool, now)
-            val more = MusicForYouRule.order(scored, random, listed = listed, max = EXTEND_MAX)
-            rememberFeatures(scored, more, fresh = false)
+            val ranked = MusicForYouRule.rank(candidates(inputs, now, similarOf(inputs, now)), inputs.signals, inputs.pool, now)
+            val more = MusicForYouRule.order(ranked.songs, random, listed = listed, max = EXTEND_MAX, shares = ranked.shares)
+            rememberFeatures(ranked.songs, more, fresh = false)
             prune(inputs, now)
             _state.update { it.copy(items = listed + more, endReached = more.isEmpty()) }
             save()
@@ -351,28 +378,108 @@ class MusicForYouRepository(private val context: Context) {
             return out
         }
         val dislikedArtists = byArtist(disliked)
+        // Skipped at once (only songs the play log knows), as Home's quick exits.
+        val skipped = plays.filter { p ->
+            val l = listened[p.videoId] ?: return@filter false
+            val e = entries[p.videoId] ?: return@filter false
+            ForYouRule.isQuickExit(l.listenedSec, p.listenedFraction, e.lastWatchedAt, p.liked, p.saved, now)
+        }.mapTo(HashSet()) { it.videoId }
         val signals = MusicSignals(
             plays = plays,
             dislikedArtists = dislikedArtists,
             notInterestedArtists = byArtist(notInterested),
+            skippedArtists = byArtist(skipped),
             impressions = synchronized(this) { HashMap(impressions) },
-            excludedIds = notInterested + disliked,
+            excludedIds = notInterested + disliked + skipped,
             hiddenChannels = hiddenChannels
         )
         val own = MusicForYouRule.seedPool(plays, now)
         val pool = MusicForYouRule.withNewListenerSeeds(own, if (own.size < MusicForYouRule.MIN_SEEDS) starterSongs(now) else emptyList(), now)
         val follow = MusicForYouRule.followedArtists(plays, hiddenChannels, dislikedArtists, now)
-        return Inputs(signals, pool, follow)
+        val known = HashSet<String>()
+        plays.forEach { p ->
+            if (p.artistKey.isNotBlank()) known += p.artistKey
+            if (p.channelId.isNotBlank()) known += p.channelId
+        }
+        known += follow
+        known += hiddenChannels
+        known += dislikedArtists.keys
+        return Inputs(signals, pool, follow, known)
     }
 
-    private fun candidates(inputs: Inputs, now: Long): MusicCandidates = synchronized(this) {
+    private fun candidates(inputs: Inputs, now: Long, similarIds: List<String>): MusicCandidates = synchronized(this) {
         fun usable(c: Cached?, keep: Long) = c != null && now - c.at <= keep
         val seeds = inputs.pool.map { it.first.videoId }
         MusicCandidates(
             upNext = seeds.mapNotNull { id -> upNext[id]?.takeIf { usable(it, KEEP_QUEUES_MS) }?.let { id to it.items } }.toMap(),
-            related = seeds.mapNotNull { id -> related[id]?.takeIf { usable(it, KEEP_LISTS_MS) }?.let { id to it.items } }.toMap(),
-            artistUploads = inputs.follow.flatMap { id -> artists[id]?.takeIf { usable(it, KEEP_LISTS_MS) }?.items.orEmpty() }
+            // The radio and the Related page's songs, taking turns (both are YouTube Music's own).
+            related = seeds.mapNotNull { id ->
+                val radio = related[id]?.takeIf { usable(it, KEEP_LISTS_MS) }?.items.orEmpty()
+                val also = alsoLike[id]?.takeIf { usable(it, KEEP_PAGES_MS) }?.items.orEmpty()
+                interleave(radio, also).takeIf { it.isNotEmpty() }?.let { id to it }
+            }.toMap(),
+            artistUploads = inputs.follow.flatMap { id -> artists[id]?.takeIf { usable(it, KEEP_LISTS_MS) }?.items.orEmpty() },
+            similarUploads = similarIds.flatMap { id -> artists[id]?.takeIf { usable(it, KEEP_LISTS_MS) }?.items.orEmpty() }
         )
+    }
+
+    private fun <T> interleave(a: List<T>, b: List<T>): List<T> {
+        val out = ArrayList<T>(a.size + b.size)
+        for (i in 0 until maxOf(a.size, b.size)) {
+            a.getOrNull(i)?.let(out::add)
+            b.getOrNull(i)?.let(out::add)
+        }
+        return out
+    }
+
+    /**
+     * The Related pages of up to [MusicForYouRule.RELATED_PAGES] of the strongest seeds without a
+     * recent one (a week), whose radio named the page.
+     */
+    private suspend fun fetchRelatedPages(inputs: Inputs, now: Long) {
+        val pages = synchronized(this) {
+            inputs.pool.map { it.first.videoId }
+                .filter { id -> relatedPages[id]?.isNotBlank() == true && (alsoLike[id]?.let { now - it.at >= KEEP_PAGES_MS } ?: true) }
+                .take(MusicForYouRule.RELATED_PAGES)
+                .associateWith { relatedPages.getValue(it) }
+        }
+        if (pages.isEmpty()) return
+        coroutineScope {
+            pages.map { (seed, browseId) ->
+                async {
+                    try {
+                        val r = YouTubeMusicHome.related(browseId)
+                        android.util.Log.i("StreamShield", "related page (light): $seed, ${r.songs.size} songs, ${r.artists.size} artists")
+                        synchronized(this@MusicForYouRepository) {
+                            alsoLike[seed] = Cached(now, r.songs.filter { it.videoId != seed })
+                            similar[seed] = now to r.artists
+                        }
+                    } catch (e: Exception) {
+                        android.util.Log.w("StreamShield", "related page failed: ${e.javaClass.simpleName}")
+                    }
+                }
+            }.awaitAll()
+        }
+    }
+
+    /** Similar artists (channel ids) from the seeds' Related pages at hand. */
+    private fun similarOf(inputs: Inputs, now: Long): List<String> = synchronized(this) {
+        val lists = inputs.pool.mapNotNull { (seed, _) ->
+            similar[seed.videoId]?.takeIf { now - it.first <= KEEP_PAGES_MS }?.let { seed.videoId to it.second }
+        }.toMap()
+        MusicForYouRule.similarArtists(lists, inputs.pool.associate { it.first.videoId to it.second }, inputs.knownArtists)
+    }
+
+    /**
+     * A new list is due: the current one is older than [REFRESH_AFTER_MS], or older than
+     * [KEEP_UP_MS] and a song was played (at least halfway) since it was made.
+     */
+    private suspend fun due(now: Long): Boolean {
+        if (isStale(now)) return true
+        val at = _state.value.refreshedAt
+        if (now - at < KEEP_UP_MS) return false
+        val played = StreamShieldDatabase.getInstance(context).libraryDao().latestWatchedAt(music = true) ?: 0L
+        return played > at
     }
 
     private fun fresh(cache: HashMap<String, Cached>, key: String, now: Long, ttl: Long): Boolean =
@@ -439,7 +546,9 @@ class MusicForYouRepository(private val context: Context) {
     /** YouTube Music's radio for a song; NewPipe's related list if that fails. */
     private fun relatedOf(videoId: String): List<MusicSong> {
         val radio = try {
-            YouTubeMusicHome.radio(videoId)
+            YouTubeMusicHome.radio(videoId).also { r ->
+                if (r.relatedPage.isNotBlank()) synchronized(this) { relatedPages[videoId] = r.relatedPage }
+            }.songs
         } catch (e: Exception) {
             android.util.Log.w("StreamShield", "radio (light) failed, using NewPipe: ${e.javaClass.simpleName}")
             emptyList()
@@ -463,7 +572,10 @@ class MusicForYouRepository(private val context: Context) {
         val poolIds = inputs.pool.map { it.first.videoId }.toSet()
         related.entries.removeAll { it.key !in poolIds || now - it.value.at > KEEP_LISTS_MS }
         upNext.entries.removeAll { now - it.value.at > KEEP_QUEUES_MS }
-        val followKeep = inputs.follow.toSet()
+        relatedPages.keys.retainAll(poolIds)
+        alsoLike.entries.removeAll { it.key !in poolIds || now - it.value.at > KEEP_PAGES_MS }
+        similar.entries.removeAll { it.key !in poolIds || now - it.value.first > KEEP_PAGES_MS }
+        val followKeep = inputs.follow.toSet() + similarOf(inputs, now)
         artists.entries.removeAll { it.key !in followKeep }
     }
 
@@ -487,6 +599,13 @@ class MusicForYouRepository(private val context: Context) {
                 root.put("upNext", cacheJson(upNext))
                 root.put("related", cacheJson(related))
                 root.put("artists", cacheJson(artists))
+                root.put("alsoLike", cacheJson(alsoLike))
+                root.put("relatedPages", JSONObject(relatedPages as Map<*, *>))
+                root.put("similar", JSONObject().apply {
+                    similar.forEach { (k, v) ->
+                        put(k, JSONObject().put("at", v.first).put("a", JSONArray().apply { v.second.forEach { put(JSONArray().put(it.first).put(it.second)) } }))
+                    }
+                })
                 root.put("impressions", JSONObject().apply {
                     impressions.forEach { (id, i) -> put(id, JSONArray().put(i.count).put(i.lastAt)) }
                 })
@@ -575,6 +694,10 @@ class MusicForYouRepository(private val context: Context) {
         private const val STARTER_PLAYLISTS = 2
         /** A followed artist's uploads are fetched again after this. */
         private const val ARTIST_TTL_MS = 6L * 60 * 60 * 1000
+        /** A song's Related page is read again after this (and used this long). */
+        private const val KEEP_PAGES_MS = 7 * DAY_MS
+        /** After listening, a list older than this is made again when the tab shows. */
+        private const val KEEP_UP_MS = 45L * 60 * 1000
         /** Related lists and uploads older than this are no longer used. */
         private const val KEEP_LISTS_MS = 7 * DAY_MS
         /** YouTube Music queues are kept this long (they cost nothing to get). */

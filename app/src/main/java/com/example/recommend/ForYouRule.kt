@@ -6,8 +6,12 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.random.Random
 
-/** Where a "For you" video came from. */
-enum class ForYouSource { SUBSCRIPTION, RELATED, RELATED_DEEP, CHANNEL, SEARCH }
+/**
+ * Where a "For you" video came from: subscriptions, related lists, related of related, uploads of
+ * watched channels, uploads of neighbour channels ([ForYouRule.neighbourChannels]), recent
+ * searches, and this week's videos on your topics.
+ */
+enum class ForYouSource { SUBSCRIPTION, RELATED, RELATED_DEEP, CHANNEL, SEARCH, NEIGHBOUR, FRESH }
 
 /** A candidate video. 0 / "" = unknown. */
 data class ForYouVideo(
@@ -37,7 +41,9 @@ data class WatchSignal(
     val lastWatchedAt: Long,
     val isMusic: Boolean,
     val liked: Boolean,
-    val saved: Boolean
+    val saved: Boolean,
+    /** Seconds actually played (all plays), 0 when not logged. */
+    val watchedSec: Int = 0
 ) {
     val channelKey: String get() = channelId.ifBlank { channelName.trim().lowercase() }
 }
@@ -56,7 +62,11 @@ data class ForYouCandidates(
     /** Recent uploads of watched channels that are not subscribed. */
     val channelUploads: List<ForYouVideo> = emptyList(),
     /** Recent searches, newest first, with their results in YouTube's order. */
-    val searches: List<Pair<String, List<ForYouVideo>>> = emptyList()
+    val searches: List<Pair<String, List<ForYouVideo>>> = emptyList(),
+    /** Recent uploads of neighbour channels ([ForYouRule.neighbourChannels]). */
+    val neighbourUploads: List<ForYouVideo> = emptyList(),
+    /** Your strongest topics, with YouTube's results of this week for each, in order. */
+    val fresh: List<Pair<String, List<ForYouVideo>>> = emptyList()
 )
 
 /** What the user did, as the rule needs it. */
@@ -69,8 +79,10 @@ data class UserSignals(
     val dislikedChannels: Map<String, Int> = emptyMap(),
     /** Channel key -> number of the channel's videos marked "Not interested". */
     val notInterestedChannels: Map<String, Int> = emptyMap(),
+    /** Channel key -> number of the channel's videos opened and left at once ([ForYouRule.isQuickExit]). */
+    val quickExitChannels: Map<String, Int> = emptyMap(),
     val impressions: Map<String, Impression> = emptyMap(),
-    /** Watched at least [ForYouRule.WATCHED_FRACTION], "Not interested", disliked. */
+    /** Watched at least [ForYouRule.WATCHED_FRACTION], "Not interested", disliked, quick exits. */
     val excludedIds: Set<String> = emptySet(),
     /** "Don't recommend channel": channel ids (or channel keys). */
     val hiddenChannels: Set<String> = emptySet()
@@ -84,53 +96,82 @@ data class ScoredVideo(
     val starred: Boolean,
     val impressions: Int,
     /** The numbers the score was made of (logged with what Home shows, for learning). */
-    val features: Map<String, Double> = emptyMap()
+    val features: Map<String, Double> = emptyMap(),
+    /** The interest it belongs to (0 = the strongest; -1 = none). */
+    val interest: Int = -1,
+    /** From a channel never watched and not subscribed to. */
+    val newChannel: Boolean = false
 ) {
     val isSubscriptionUpload: Boolean get() = ForYouSource.SUBSCRIPTION in sources
 }
 
+/** Scored candidates and each interest's share of the places. */
+data class RankedVideos(val videos: List<ScoredVideo>, val shares: Map<Int, Double>)
+
 /**
- * The "For you" rule (videos; songs stay in the Music tab), as agreed (version 3, December 2026;
+ * The "For you" rule (videos; songs stay in the Music tab), as agreed (version 4, December 2026;
  * version 2 was reviewed in November):
  *
  * Watched fraction: the time actually played (all plays added up, seeks not counted) divided by
  * the length; for videos played before the app logged plays, the furthest point reached.
+ * Engagement = the larger of the watched fraction and minutes played / 40 (at most 1), so 40
+ * minutes of a long video count fully.
  *
- * Seeds: non-music videos of the last 60 days watched at least 50 %, liked or saved; strength =
- * watched fraction x 0.5^(days ago / 30) + 1 if liked + 0.5 if saved, doubled if watched in the
- * last 3 hours. The 30 strongest form the seed pool. A video the player page opens hands its
- * related list over (no request); each refresh fetches YouTube's related list for up to 12 pool
- * seeds that have none from the last 24 hours, drawn at random in proportion to strength (the
- * other seeds' lists come from the cache); loading more at the end of the list fetches 6 more.
- * A related list is one light request (m.youtube's own, [RelatedLists]).
+ * Seeds: non-music videos of the last 90 days watched at least 50 % or 20 minutes, liked or
+ * saved; strength = (engagement + 1 if liked + 0.5 if saved) x clock, where clock = half of
+ * 0.5^(days ago / 2) plus half of 0.5^(days ago / 45) (this week's interests and lasting ones),
+ * x 1.5 if watched in the last 3 hours. The 40 strongest form the seed pool. A video the player
+ * page opens hands its related list over (no request); each refresh fetches YouTube's related
+ * list for up to 12 pool seeds that have none from the last 24 hours, drawn at random in
+ * proportion to strength; loading more at the end fetches 6 more. A related list is one light
+ * request (m.youtube's own, [RelatedLists]).
+ *
+ * Quick exits: videos opened in the last 30 days and played less than 30 seconds and less than a
+ * quarter, neither liked nor saved, last opened more than 10 minutes ago ([isQuickExit]).
  *
  * Candidates: A. new uploads of subscribed channels (30 days); B. the seeds' related videos;
  * C. related videos of the 4 best-scoring B videos not expanded in the last 24 hours (2 more when
  * loading more); D. uploads (30 days) of the 5 channels with the highest watch score (sum of
  * watched fraction x 0.5^(days ago / 30), at least 1.0) that are not subscribed, hidden or
- * disliked; E. results of the 2 most recent searches (14 days).
+ * disliked; N. uploads (30 days) of up to 8 neighbour channels: channels never watched, not
+ * subscribed, hidden or disliked, found in the related lists of at least 2 seeds, ranked by the
+ * sum of seed strength x place weight ([neighbourChannels]); E. results of the 2 most recent
+ * searches (14 days); F. YouTube's videos of this week for your 2 strongest topics (the
+ * creators' keywords of what you watched, as Home's topic chips), 20 each.
  *
- * Score = A + B + C + D + E + popularity + channel, where A = 3 x 0.5^(age in days / 7);
- * B = 2 x r / max r, r = sum of the strengths of the seeds listing the video; C = number of
- * related-of-related lists with the video / the highest such number; D = 1.5 x 0.5^(age / 7);
- * E = 1 (newest search) or 0.7 (second) x (1 - position / number of results); popularity =
+ * Relevance: a walk over what YouTube relates ([RecGraph]): a seed and each video of its related
+ * list (place weight 1 / sqrt(1 + place)), a related video and its own list, a video and its
+ * channel (0.5); the walk starts at the seeds in proportion to strength and goes back to them
+ * with probability 0.25 at each step (personalized PageRank, 20 steps). R = 2.5 x the video's
+ * share / the highest share among candidates.
+ *
+ * Score = A + R + D + N + E + F + popularity + channel, where A = 3 x 0.5^(age in days / 7);
+ * D = 1.5 x 0.5^(age / 7); N = 1 x 0.5^(age / 7); E = 1 (newest search) or 0.7 (second) x
+ * (1 - position / number of results); F = 0.8 x (1 - position / number of results); popularity =
  * 0.25 x min(1, log10(1 + views) / 7); channel = channel score scaled 0..1 (watched fraction x
  * 0.5^(days ago / 30) per watched video, + 2 if subscribed, + 2 more if starred, + 1 per liked
  * video, at most 3) - 0.5 per disliked video of the channel - 0.25 per video of the channel
- * marked "Not interested", kept within -1..1. A video shown
- * on screen in k lists of the last 3 days without being opened scores x 0.6^k. Videos scoring
- * 0 or less are left out.
+ * marked "Not interested" - 0.15 per quick exit, kept within -1..1. A video shown on screen in k
+ * lists of the last 3 days without being opened scores x 0.6^k. Videos scoring 0 or less are left
+ * out.
  *
- * Removed: watched at least 50 %, "Not interested", disliked, channels marked "Don't recommend
- * channel", Shorts, live streams, "- Topic" (auto-generated music) channels.
+ * Removed: watched at least 50 %, "Not interested", disliked, quick exits, channels marked "Don't
+ * recommend channel", Shorts, live streams, "- Topic" (auto-generated music) channels.
+ *
+ * Interests: seeds of the same channel, or one of which lists the other, or whose related lists
+ * share at least 2 videos, are one interest; interests are ranked by their seeds' total strength
+ * (the 6th and later share one); each takes a share of the places in proportion to that strength
+ * to the power 0.7. A candidate belongs to the interest whose seeds' walk reaches it most (none
+ * if no walk reaches it).
  *
  * Order: up to 4 uploads of the last 48 hours from subscribed channels first (starred channels
- * first, then newest; not after 2 lists showed them unopened). Then a random order weighted by
- * score: each group (subscription uploads; everything else) is sorted by score / 0.35 + a
- * Gumbel(0, 1) draw, which picks videos in turn with probability proportional to
- * e^(score / 0.35); every third place is a subscription upload (spare places go to the other
- * group). No channel more than twice in any 20 consecutive videos. Up to 200 videos; Home shows
- * 30 and 20 more each time the end is reached.
+ * first, then newest; not after 2 lists showed them unopened). Then places follow the pattern
+ * O O S N O S N O S N O S ([RecOrder.HOME_PATTERN]): every third place a subscription upload,
+ * 1 in 4 a video from a channel new to you (never watched, not subscribed), the others the best
+ * video of the interest furthest below its share; a place with nothing of its kind goes to the
+ * others. Within each, a random order weighted by score (score / 0.35 + a Gumbel(0, 1) draw,
+ * highest first). No channel more than twice in any 20 consecutive videos. Up to 200 videos; Home
+ * shows 30 and 20 more each time the end is reached.
  */
 object ForYouRule {
     const val WATCHED_FRACTION = 0.5f
@@ -138,27 +179,44 @@ object ForYouRule {
     const val MIN_VIDEO_SEC = 60
 
     // Seeds and fetching
-    const val SEED_DAYS = 60
-    const val SEED_POOL = 30
+    const val SEED_DAYS = 90
+    const val SEED_POOL = 40
+    const val SEED_MIN_SEC = 20 * 60
+    const val FULL_ENGAGEMENT_SEC = 40 * 60
+    const val SHORT_HALF_LIFE_DAYS = 2.0
+    const val LONG_HALF_LIFE_DAYS = 45.0
     const val SESSION_HOURS = 3
-    const val SESSION_BOOST = 2.0
+    const val SESSION_BOOST = 1.5
     const val SEED_FETCHES_PER_REFRESH = 12
     const val SEED_FETCHES_PER_EXTEND = 6
     const val DEEP_FETCHES = 4
     const val DEEP_FETCHES_PER_EXTEND = 2
     const val WATCHED_CHANNELS = 5
     const val WATCHED_CHANNEL_MIN = 1.0
+    const val NEIGHBOUR_CHANNELS = 8
+    const val NEIGHBOUR_MIN_SEEDS = 2
     const val SEARCH_QUERIES = 2
     const val SEARCH_DAYS = 14
+    const val FRESH_TOPICS = 2
+
+    // Quick exits
+    const val QUICK_EXIT_SEC = 30
+    const val QUICK_EXIT_FRACTION = 0.25f
+    const val QUICK_EXIT_DAYS = 30
+    const val QUICK_EXIT_SETTLE_MIN = 10
 
     // Scores
     const val UPLOAD_DAYS = 30
     const val CHANNEL_HALF_LIFE_DAYS = 30.0
     const val FRESH_HALF_LIFE_DAYS = 7.0
+    const val RELEVANCE_WEIGHT = 2.5
+    const val NEIGHBOUR_WEIGHT = 1.0
+    const val TOPIC_WEIGHT = 0.8
     const val IMPRESSION_FACTOR = 0.6
     const val IMPRESSION_DAYS = 3
     const val DISLIKE_PENALTY = 0.5
     const val NOT_INTERESTED_PENALTY = 0.25
+    const val QUICK_EXIT_PENALTY = 0.15
 
     // Order
     const val TEMPERATURE = 0.35
@@ -174,9 +232,14 @@ object ForYouRule {
 
     private const val HOUR_MS = 60L * 60 * 1000
     private const val DAY_MS = 24 * HOUR_MS
+    private val CHANNEL_ID = Regex("^UC[A-Za-z0-9_-]{22}$")
 
     fun decay(ageMs: Long, halfLifeDays: Double): Double =
         0.5.pow(ageMs.coerceAtLeast(0L).toDouble() / DAY_MS / halfLifeDays)
+
+    /** Half of a 2-day and half of a 45-day half-life: this week's interests and lasting ones. */
+    fun clock(ageMs: Long): Double =
+        0.5 * decay(ageMs, SHORT_HALF_LIFE_DAYS) + 0.5 * decay(ageMs, LONG_HALF_LIFE_DAYS)
 
     /**
      * The watched fraction (0..1): [listenedSec] (time actually played, from the play log) / the
@@ -184,6 +247,19 @@ object ForYouRule {
      */
     fun watchedFraction(listenedSec: Int, durationSec: Int, furthest: Float, logged: Boolean): Float =
         if (logged && durationSec > 0) (listenedSec.toFloat() / durationSec).coerceIn(0f, 1f) else furthest.coerceIn(0f, 1f)
+
+    /** The larger of the watched fraction and minutes played / 40, at most 1. */
+    fun engagement(w: WatchSignal): Double =
+        maxOf(w.watchedFraction.toDouble(), min(1.0, w.watchedSec.toDouble() / FULL_ENGAGEMENT_SEC))
+
+    /**
+     * Opened and left at once: played less than [QUICK_EXIT_SEC] seconds and less than
+     * [QUICK_EXIT_FRACTION] (play log), neither liked nor saved, opened in the last
+     * [QUICK_EXIT_DAYS] days but not in the last [QUICK_EXIT_SETTLE_MIN] minutes (it may still play).
+     */
+    fun isQuickExit(listenedSec: Int, fraction: Float, lastOpenedAt: Long, liked: Boolean, saved: Boolean, now: Long): Boolean =
+        !liked && !saved && listenedSec < QUICK_EXIT_SEC && fraction < QUICK_EXIT_FRACTION &&
+            now - lastOpenedAt <= QUICK_EXIT_DAYS * DAY_MS && now - lastOpenedAt >= QUICK_EXIT_SETTLE_MIN * 60_000L
 
     // ---- channels -------------------------------------------------------------------------
 
@@ -215,18 +291,19 @@ object ForYouRule {
     }
 
     /**
-     * Scaled channel scores minus [DISLIKE_PENALTY] per disliked video and
-     * [NOT_INTERESTED_PENALTY] per "Not interested" video, within -1..1.
+     * Scaled channel scores minus [DISLIKE_PENALTY] per disliked video, [NOT_INTERESTED_PENALTY]
+     * per "Not interested" video and [QUICK_EXIT_PENALTY] per quick exit, within -1..1.
      */
     fun channelAffinity(
         scaled: Map<String, Double>,
         disliked: Map<String, Int>,
-        notInterested: Map<String, Int> = emptyMap()
+        notInterested: Map<String, Int> = emptyMap(),
+        quickExits: Map<String, Int> = emptyMap()
     ): Map<String, Double> {
         val out = HashMap(scaled)
-        val keys = disliked.keys + notInterested.keys
-        for (key in keys) {
-            val penalty = DISLIKE_PENALTY * (disliked[key] ?: 0) + NOT_INTERESTED_PENALTY * (notInterested[key] ?: 0)
+        for (key in disliked.keys + notInterested.keys + quickExits.keys) {
+            val penalty = DISLIKE_PENALTY * (disliked[key] ?: 0) + NOT_INTERESTED_PENALTY * (notInterested[key] ?: 0) +
+                QUICK_EXIT_PENALTY * (quickExits[key] ?: 0)
             out[key] = ((out[key] ?: 0.0) - penalty).coerceIn(-1.0, 1.0)
         }
         return out
@@ -257,13 +334,39 @@ object ForYouRule {
             .map { it.key }
     }
 
-    private val CHANNEL_ID = Regex("^UC[A-Za-z0-9_-]{22}$")
+    /**
+     * Neighbour channels (source N): channels in the seeds' related lists ([related], seed id ->
+     * list) that are not in [exclude] (watched, subscribed, hidden, disliked), found in the lists
+     * of at least [NEIGHBOUR_MIN_SEEDS] seeds, ranked by the sum of seed strength x place weight.
+     */
+    fun neighbourChannels(
+        related: Map<String, List<ForYouVideo>>,
+        strength: Map<String, Double>,
+        exclude: Set<String>,
+        count: Int = NEIGHBOUR_CHANNELS
+    ): List<String> {
+        val score = HashMap<String, Double>()
+        val seeds = HashMap<String, HashSet<String>>()
+        for ((seed, list) in related) {
+            val w = strength[seed] ?: continue
+            list.forEachIndexed { rank, v ->
+                val id = v.channelId
+                if (!CHANNEL_ID.matches(id) || id in exclude || v.channelName.trim().endsWith(" - Topic")) return@forEachIndexed
+                score[id] = (score[id] ?: 0.0) + w * RecGraph.rankWeight(rank)
+                seeds.getOrPut(id) { HashSet() }.add(seed)
+            }
+        }
+        return score.entries
+            .filter { (seeds[it.key]?.size ?: 0) >= NEIGHBOUR_MIN_SEEDS }
+            .sortedWith(compareByDescending<Map.Entry<String, Double>> { it.value }.thenBy { it.key })
+            .take(count)
+            .map { it.key }
+    }
 
     // ---- seeds ----------------------------------------------------------------------------
 
     fun seedStrength(w: WatchSignal, now: Long): Double {
-        val base = w.watchedFraction * decay(now - w.lastWatchedAt, CHANNEL_HALF_LIFE_DAYS) +
-            (if (w.liked) 1.0 else 0.0) + (if (w.saved) 0.5 else 0.0)
+        val base = (engagement(w) + (if (w.liked) 1.0 else 0.0) + (if (w.saved) 0.5 else 0.0)) * clock(now - w.lastWatchedAt)
         return if (now - w.lastWatchedAt <= SESSION_HOURS * HOUR_MS) base * SESSION_BOOST else base
     }
 
@@ -271,7 +374,7 @@ object ForYouRule {
     fun seedPool(watches: List<WatchSignal>, now: Long): List<Pair<WatchSignal, Double>> =
         watches.asSequence()
             .filter { !it.isMusic && now - it.lastWatchedAt <= SEED_DAYS * DAY_MS }
-            .filter { it.watchedFraction >= WATCHED_FRACTION || it.liked || it.saved }
+            .filter { it.watchedFraction >= WATCHED_FRACTION || it.watchedSec >= SEED_MIN_SEC || it.liked || it.saved }
             .distinctBy { it.videoId }
             .map { it to seedStrength(it, now) }
             .filter { it.second > 0 }
@@ -321,84 +424,144 @@ object ForYouRule {
         user: UserSignals,
         seeds: List<Pair<WatchSignal, Double>>,
         now: Long
-    ): List<ScoredVideo> {
+    ): List<ScoredVideo> = rank(candidates, user, seeds, now).videos
+
+    /** Scores every candidate and works out the interests' shares; see the rule above. */
+    fun rank(
+        candidates: ForYouCandidates,
+        user: UserSignals,
+        seeds: List<Pair<WatchSignal, Double>>,
+        now: Long
+    ): RankedVideos {
         val channel = channelAffinity(
             channelScores(rawChannelScores(user.watches, user.subscribed, user.starred, now)),
             user.dislikedChannels,
-            user.notInterestedChannels
+            user.notInterestedChannels,
+            user.quickExitChannels
         )
         val parts = HashMap<String, DoubleArray>()
+        val listedIn = HashMap<String, HashSet<ForYouSource>>()
         val videos = HashMap<String, ForYouVideo>()
-        fun add(v: ForYouVideo, source: ForYouSource, value: Double) {
-            if (value <= 0 || isExcluded(v, user.excludedIds, user.hiddenChannels)) return
+        fun keep(v: ForYouVideo, source: ForYouSource): Boolean {
+            if (isExcluded(v, user.excludedIds, user.hiddenChannels)) return false
             videos[v.videoId] = richer(videos[v.videoId], v)
-            parts.getOrPut(v.videoId) { DoubleArray(ForYouSource.entries.size) }[source.ordinal] += value
+            listedIn.getOrPut(v.videoId) { HashSet() }.add(source)
+            parts.getOrPut(v.videoId) { DoubleArray(ForYouSource.entries.size) }
+            return true
+        }
+        fun add(v: ForYouVideo, source: ForYouSource, value: Double) {
+            if (value <= 0 || !keep(v, source)) return
+            parts.getValue(v.videoId)[source.ordinal] += value
         }
         fun recentUpload(v: ForYouVideo) = v.publishedAt > 0 && now - v.publishedAt <= UPLOAD_DAYS * DAY_MS
 
-        // A. subscription uploads
-        for (v in candidates.uploads.distinctBy { it.videoId }) {
-            if (recentUpload(v)) add(v, ForYouSource.SUBSCRIPTION, 3.0 * decay(now - v.publishedAt, FRESH_HALF_LIFE_DAYS))
-        }
-        // B. related videos of the seeds, weighted by seed strength
+        // The graph of what YouTube relates, and the walk from the seeds.
+        val graph = RecGraph()
         val strength = seeds.associate { it.first.videoId to it.second }
-        val r = HashMap<String, Double>()
-        val relatedVideos = HashMap<String, ForYouVideo>()
-        for ((seedId, list) in candidates.related) {
-            val w = strength[seedId] ?: continue
-            for (v in list.distinctBy { it.videoId }) {
-                if (isExcluded(v, user.excludedIds, user.hiddenChannels)) continue
-                r[v.videoId] = (r[v.videoId] ?: 0.0) + w
-                relatedVideos[v.videoId] = richer(relatedVideos[v.videoId], v)
+        val seedIds = strength.keys
+        for ((seed, _) in seeds) {
+            graph.add(RecGraph.video(seed.videoId))
+            if (seed.channelKey.isNotBlank()) graph.edge(RecGraph.video(seed.videoId), RecGraph.channel(seed.channelKey), RecGraph.CHANNEL_EDGE)
+        }
+        fun attach(v: ForYouVideo) {
+            if (v.channelKey.isNotBlank()) graph.edge(RecGraph.video(v.videoId), RecGraph.channel(v.channelKey), RecGraph.CHANNEL_EDGE)
+        }
+        fun link(parent: String, list: List<ForYouVideo>, source: ForYouSource) {
+            list.distinctBy { it.videoId }.forEachIndexed { rank, v ->
+                if (v.videoId == parent) return@forEachIndexed
+                if (v.videoId !in seedIds && !keep(v, source)) return@forEachIndexed
+                graph.edge(RecGraph.video(parent), RecGraph.video(v.videoId), RecGraph.rankWeight(rank))
+                attach(v)
             }
         }
-        val maxR = r.values.maxOrNull()?.takeIf { it > 0 } ?: 1.0
-        r.forEach { (id, value) -> add(relatedVideos.getValue(id), ForYouSource.RELATED, 2.0 * value / maxR) }
-        // C. related of related
-        val d = HashMap<String, Int>()
-        val deepVideos = HashMap<String, ForYouVideo>()
-        for ((_, list) in candidates.deep) {
+        for ((seedId, list) in candidates.related) if (seedId in seedIds) link(seedId, list, ForYouSource.RELATED)
+        for ((parent, list) in candidates.deep) link(parent, list, ForYouSource.RELATED_DEEP)
+
+        fun uploads(list: List<ForYouVideo>, source: ForYouSource, weight: Double) {
             for (v in list.distinctBy { it.videoId }) {
-                d[v.videoId] = (d[v.videoId] ?: 0) + 1
-                deepVideos[v.videoId] = richer(deepVideos[v.videoId], v)
+                if (!recentUpload(v)) continue
+                add(v, source, weight * decay(now - v.publishedAt, FRESH_HALF_LIFE_DAYS))
+                if (v.videoId in parts) attach(v)
             }
         }
-        val maxD = d.values.maxOrNull()?.takeIf { it > 0 } ?: 1
-        d.forEach { (id, n) -> add(deepVideos.getValue(id), ForYouSource.RELATED_DEEP, n.toDouble() / maxD) }
-        // D. watched channels without a subscription
-        for (v in candidates.channelUploads.distinctBy { it.videoId }) {
-            if (recentUpload(v)) add(v, ForYouSource.CHANNEL, 1.5 * decay(now - v.publishedAt, FRESH_HALF_LIFE_DAYS))
-        }
+        uploads(candidates.uploads, ForYouSource.SUBSCRIPTION, 3.0)          // A
+        uploads(candidates.channelUploads, ForYouSource.CHANNEL, 1.5)        // D
+        uploads(candidates.neighbourUploads, ForYouSource.NEIGHBOUR, NEIGHBOUR_WEIGHT)   // N
         // E. recent searches
         candidates.searches.take(SEARCH_QUERIES).forEachIndexed { qi, (_, list) ->
             val weight = if (qi == 0) 1.0 else 0.7
             val n = list.size
-            list.forEachIndexed { i, v -> add(v, ForYouSource.SEARCH, weight * (1.0 - i.toDouble() / n)) }
+            list.forEachIndexed { i, v ->
+                add(v, ForYouSource.SEARCH, weight * (1.0 - i.toDouble() / n))
+                if (v.videoId in parts) attach(v)
+            }
+        }
+        // F. this week's videos on your topics
+        candidates.fresh.take(FRESH_TOPICS).forEach { (_, list) ->
+            val n = list.size
+            list.forEachIndexed { i, v ->
+                add(v, ForYouSource.FRESH, TOPIC_WEIGHT * (1.0 - i.toDouble() / n))
+                if (v.videoId in parts) attach(v)
+            }
         }
 
+        // Relevance: the walk from all seeds; interests: the walk from each interest's seeds.
+        val walk = graph.ppr(seeds.associate { RecGraph.video(it.first.videoId) to it.second })
+        val candidateIds = parts.keys.filter { it !in seedIds }
+        val maxWalk = candidateIds.maxOfOrNull { walk[RecGraph.video(it)] ?: 0.0 }?.takeIf { it > 0 } ?: 1.0
+        val lists = candidates.related.filterKeys { it in seedIds }.mapValues { (_, l) -> l.mapTo(HashSet()) { it.videoId } }
+        val interestOf = RecGraph.interests(seeds.map { it.first.videoId to it.second }, seeds.associate { it.first.videoId to it.first.channelKey }, lists)
+        val shares = RecGraph.shares(interestOf, strength)
+        val interestWalks = interestOf.entries.groupBy({ it.value }, { it.key }).mapValues { (_, ids) ->
+            graph.ppr(ids.associate { RecGraph.video(it) to (strength[it] ?: 0.0) })
+        }
+        val watchedChannels = user.watches.filter { it.watchedFraction > 0f || it.watchedSec > 0 }.mapTo(HashSet()) { it.channelKey }
+
         val impressionWindow = IMPRESSION_DAYS * DAY_MS
-        return parts.mapNotNull { (id, p) ->
+        val out = ArrayList<ScoredVideo>()
+        for (id in candidateIds) {
+            val p = parts.getValue(id)
             val v = videos.getValue(id)
+            val relevance = RELEVANCE_WEIGHT * (walk[RecGraph.video(id)] ?: 0.0) / maxWalk
             val popularity = 0.25 * min(1.0, log10(1.0 + v.viewCount.coerceAtLeast(0L)) / 7.0)
-            val raw = p.sum() + popularity + (channel[v.channelKey] ?: 0.0)
+            val raw = p.sum() + relevance + popularity + (channel[v.channelKey] ?: 0.0)
             val k = user.impressions[id]?.takeIf { now - it.lastAt <= impressionWindow }?.count ?: 0
             val discounted = if (raw > 0) raw * IMPRESSION_FACTOR.pow(k) else raw
-            if (discounted <= 0) return@mapNotNull null
-            val sources = ForYouSource.entries.filter { p[it.ordinal] > 0 }.toSet()
-            val main = ForYouSource.entries.maxBy { p[it.ordinal] }
+            if (discounted <= 0) continue
+            val sources = listedIn[id].orEmpty()
+            // The source that counted most: a source's own points, else the list it came from.
+            val main = ForYouSource.entries.filter { p[it.ordinal] > 0 }.maxByOrNull { p[it.ordinal] }
+                ?.takeIf { p[it.ordinal] >= relevance }
+                ?: sources.firstOrNull { it == ForYouSource.RELATED } ?: sources.firstOrNull() ?: ForYouSource.RELATED
+            var interest = -1
+            var best = 0.0
+            for ((c, w) in interestWalks) {
+                val x = w[RecGraph.video(id)] ?: 0.0
+                if (x > best) {
+                    best = x
+                    interest = c
+                }
+            }
+            val newChannel = v.channelKey.isNotBlank() && v.channelKey !in watchedChannels &&
+                v.channelKey !in user.subscribed && v.channelId !in user.subscribed
+            val ageDays = if (v.publishedAt > 0) (now - v.publishedAt).coerceAtLeast(0L).toDouble() / DAY_MS else -1.0
             val features = mapOf(
                 "sub" to p[ForYouSource.SUBSCRIPTION.ordinal],
-                "rel" to p[ForYouSource.RELATED.ordinal],
-                "deep" to p[ForYouSource.RELATED_DEEP.ordinal],
+                "rel" to relevance,
                 "chup" to p[ForYouSource.CHANNEL.ordinal],
+                "nb" to p[ForYouSource.NEIGHBOUR.ordinal],
                 "srch" to p[ForYouSource.SEARCH.ordinal],
+                "fresh" to p[ForYouSource.FRESH.ordinal],
                 "pop" to popularity,
                 "chan" to (channel[v.channelKey] ?: 0.0),
                 "imp" to k.toDouble(),
+                "new" to if (newChannel) 1.0 else 0.0,
+                "age" to ageDays,
                 "score" to discounted
             )
-            ScoredVideo(v.copy(source = main), discounted, sources, v.channelKey in user.starred, k, features)
+            out += ScoredVideo(v.copy(source = main), discounted, sources, v.channelKey in user.starred, k, features, interest, newChannel)
         }
+        return RankedVideos(out, shares)
     }
 
     /** Of two copies of a video from different lists, the one that knows more. */
@@ -412,14 +575,12 @@ object ForYouRule {
     // ---- order ----------------------------------------------------------------------------
 
     /** A Gumbel(0, 1) draw. */
-    fun gumbel(random: Random): Double {
-        val u = random.nextDouble().coerceIn(1e-12, 1 - 1e-12)
-        return -ln(-ln(u))
-    }
+    fun gumbel(random: Random): Double = RecOrder.gumbel(random)
 
     /**
      * Orders [scored] as the rule says. [listed] are videos already in the list (left out; the
-     * last of them count for the channel spacing); [pin] puts fresh subscription uploads first.
+     * last of them count for the channel spacing); [pin] puts fresh subscription uploads first;
+     * [shares]: each interest's share of the places (none: one interest).
      */
     fun order(
         scored: List<ScoredVideo>,
@@ -427,26 +588,19 @@ object ForYouRule {
         random: Random,
         listed: List<ForYouVideo> = emptyList(),
         pin: Boolean = true,
-        max: Int = MAX_LIST
+        max: Int = MAX_LIST,
+        shares: Map<Int, Double> = emptyMap()
     ): List<ForYouVideo> {
         val listedIds = listed.mapTo(HashSet()) { it.videoId }
         val pool = scored.filter { it.video.videoId !in listedIds }
 
         val out = ArrayList<ForYouVideo>()
         val placed = ArrayList<ForYouVideo>(listed.takeLast(CHANNEL_WINDOW - 1))
-        fun place(v: ForYouVideo) {
-            out.add(v)
-            placed.add(v)
-        }
         fun allowed(v: ForYouVideo): Boolean {
             val key = v.channelKey
             if (key.isBlank()) return true
             val window = placed.subList((placed.size - (CHANNEL_WINDOW - 1)).coerceAtLeast(0), placed.size)
             return window.count { it.channelKey == key } < MAX_PER_WINDOW
-        }
-        fun takeAllowed(queue: ArrayDeque<ForYouVideo>): ForYouVideo? {
-            val i = queue.indexOfFirst { allowed(it) }
-            return if (i >= 0) queue.removeAt(i) else null
         }
 
         // Fresh subscription uploads first (also within the channel spacing).
@@ -459,27 +613,30 @@ object ForYouRule {
                 .sortedWith(compareByDescending<ScoredVideo> { it.starred }.thenByDescending { it.video.publishedAt })
                 .forEach { p ->
                     if (pinnedIds.size < MAX_PINNED && out.size < max && allowed(p.video)) {
-                        place(p.video)
+                        out.add(p.video)
+                        placed.add(p.video)
                         pinnedIds.add(p.video.videoId)
                     }
                 }
         }
-        fun weightedOrder(list: List<ScoredVideo>): ArrayDeque<ForYouVideo> =
-            ArrayDeque(list.map { it to it.score / TEMPERATURE + gumbel(random) }.sortedByDescending { it.second }.map { it.first.video })
-        val rest = pool.filter { it.video.videoId !in pinnedIds }
-        val subs = weightedOrder(rest.filter { it.isSubscriptionUpload })
-        val others = weightedOrder(rest.filter { !it.isSubscriptionUpload })
-
-        var slot = 0
-        while (out.size < max && (subs.isNotEmpty() || others.isNotEmpty())) {
-            val subscriptionTurn = slot % SUBSCRIPTION_EVERY == SUBSCRIPTION_EVERY - 1
-            val first = if (subscriptionTurn) subs else others
-            val second = if (subscriptionTurn) others else subs
-            // Nothing fits the spacing (only one or two channels left): take the next anyway.
-            val next = takeAllowed(first) ?: takeAllowed(second) ?: first.removeFirstOrNull() ?: second.removeFirst()
-            place(next)
-            slot++
+        val slotted = pool.filter { it.video.videoId !in pinnedIds }.map { s ->
+            Slotted(
+                item = s.video,
+                id = s.video.videoId,
+                score = s.score,
+                group = s.video.channelKey,
+                interest = if (shares.isEmpty()) 0 else s.interest,
+                kind = when {
+                    s.isSubscriptionUpload -> SlotKind.SUBSCRIPTION
+                    s.newChannel -> SlotKind.NEW
+                    else -> SlotKind.OTHER
+                }
+            )
         }
+        out += RecOrder.order(
+            slotted, random, TEMPERATURE, RecOrder.HOME_PATTERN, shares,
+            CHANNEL_WINDOW, MAX_PER_WINDOW, max - out.size, placed.map { it.channelKey }
+        )
         return out
     }
 }

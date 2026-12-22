@@ -53,6 +53,37 @@ object RelatedLists {
         return toRelated(videos, videoId, System.currentTimeMillis())
     }
 
+    /**
+     * Blocking network call: YouTube's videos of this week for [query] (the website's search,
+     * client WEB, filter "upload date: this week, type: video"; ~40 KB, 20 results, checked
+     * 21 Dec 2026), in YouTube's order.
+     */
+    fun searchThisWeek(query: String): List<RelatedVideo> {
+        NewPipeSupport.ensureInit()
+        val version = YouTubeDestinations.clientVersion()
+        val client = JSONObject()
+            .put("clientName", "WEB")
+            .put("clientVersion", version)
+            .put("hl", "en")
+            .put("gl", Locale.getDefault().country.ifBlank { "US" })
+        val body = JSONObject().put("context", JSONObject().put("client", client)).put("query", query).put("params", THIS_WEEK)
+        val headers = HashMap<String, List<String>>()
+        headers["Origin"] = listOf("https://www.youtube.com")
+        headers["Referer"] = listOf("https://www.youtube.com/")
+        headers["X-YouTube-Client-Name"] = listOf("1")
+        headers["X-YouTube-Client-Version"] = listOf(version)
+        val response = NewPipe.getDownloader().postWithContentTypeJson(SEARCH_URL, headers, body.toString().toByteArray())
+        if (response.responseCode() != 200) throw IllegalStateException("HTTP ${response.responseCode()}")
+        val videos = YouTubeDestinations.parse(JSONObject(response.responseBody()), MAX)
+        ChannelAvatars.record(videos.map { it.channelId to it.avatarUrl })
+        android.util.Log.i("StreamShield", "this week's videos (light): \"$query\", ${videos.size} videos")
+        return toRelated(videos, "", System.currentTimeMillis())
+    }
+
+    private const val SEARCH_URL = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false"
+    /** Search filter: upload date this week, type video. */
+    private const val THIS_WEEK = "EgQIAxAB"
+
     /** Parsed lists as [RelatedVideo]s: no live streams, not the video itself. */
     fun toRelated(videos: List<ChipVideo>, videoId: String, now: Long): List<RelatedVideo> =
         videos.filter { !it.live && it.videoId != videoId }.map { v ->

@@ -231,6 +231,10 @@ abstract class LibraryDao {
     @Query("SELECT * FROM watch_entries")
     abstract suspend fun allWatchEntries(): List<WatchEntryEntity>
 
+    /** When a video (or song) was last watched at least halfway (recommendations keep up). */
+    @Query("SELECT MAX(lastWatchedAt) FROM watch_entries WHERE isMusic = :music AND watchedFraction >= 0.5")
+    abstract suspend fun latestWatchedAt(music: Boolean): Long?
+
     @Query("SELECT * FROM playlists")
     abstract suspend fun allPlaylists(): List<PlaylistEntity>
 

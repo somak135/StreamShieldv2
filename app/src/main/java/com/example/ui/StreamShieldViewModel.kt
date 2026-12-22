@@ -43,6 +43,7 @@ import com.example.download.QualityOption
 import com.example.download.SmartDownloads
 import com.example.download.NewPipeSupport
 import com.example.recommend.ForYouRepository
+import com.example.recommend.ForYouRule
 import com.example.recommend.ForYouVideo
 import com.example.recommend.MusicForYouRepository
 import com.example.recommend.MusicSong
@@ -542,7 +543,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     }
 
     // ---- For you (Home) ----
-    private val forYou = ForYouRepository(application)
+    private val homeTopics = HomeTopics(application)
+    private val forYou = ForYouRepository(application).also { repo ->
+        // This week's videos are searched for the strongest of Home's own topics.
+        repo.topics = { HomeChipRule.topics(homeTopics.all(), emptyList(), System.currentTimeMillis(), ForYouRule.FRESH_TOPICS) }
+    }
     val forYouState: StateFlow<ForYouRepository.State> = forYou.state
     private val _homeRefreshing = MutableStateFlow(false)
     val homeRefreshing: StateFlow<Boolean> = _homeRefreshing.asStateFlow()
@@ -550,7 +555,6 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     // ---- Music tab: the app's music home (For you, recently played) or YouTube Music's page ----
     // ---- Home's chip row (HomeChipRule) ----
-    private val homeTopics = HomeTopics(application)
     private val _homeChips = MutableStateFlow(HomeChipRule.chips(emptyList(), emptyList(), 0L))
     val homeChips: StateFlow<List<HomeChip>> = _homeChips.asStateFlow()
     private val _homeChip = MutableStateFlow("all")

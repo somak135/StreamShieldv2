@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.log10
+import kotlin.math.pow
 import kotlin.random.Random
 
 /** The Home tab's "For you" rule, version 2 (pure Kotlin, no Android). */
@@ -58,19 +59,24 @@ class ForYouRuleTest {
     }
 
     @Test
-    fun `seed pool keeps the strongest, doubles watches of the last 3 hours, skips music and old`() {
+    fun `seed pool keeps the strongest, boosts the last 3 hours, skips music and old`() {
         val watches = listOf(
             watch("now", "UC1", 0.6f, hoursAgo = 1),
             watch("day", "UC1", 1f, hoursAgo = 24),
             watch("half", "UC2", 0.4f, hoursAgo = 24),        // under 50 %, not liked
-            watch("old", "UC3", 1f, hoursAgo = 61 * 24),      // older than 60 days
+            watch("old", "UC3", 1f, hoursAgo = 91 * 24),      // older than 90 days
             watch("song", "UC4", 1f, hoursAgo = 2, music = true),
-            watch("liked", "UC5", 0.1f, hoursAgo = 48, liked = true)
+            watch("liked", "UC5", 0.1f, hoursAgo = 48, liked = true),
+            watch("long", "UC6", 0.3f, hoursAgo = 72).copy(watchedSec = 25 * 60)   // 25 minutes of a long video
         )
         val pool = ForYouRule.seedPool(watches, now)
-        // "liked": 0.1 x 0.5^(2 / 30) + 1 = 1.10 > "day": 0.98
-        assertEquals(listOf("now", "liked", "day"), pool.map { it.first.videoId })
-        assertEquals(2.0 * 0.6f * ForYouRule.decay(hour, 30.0), pool[0].second, 1e-9)
+        assertEquals(listOf("now", "day", "liked", "long"), pool.map { it.first.videoId })
+        // (0.6) x clock x 1.5; clock = half of 0.5^(days / 2) + half of 0.5^(days / 45).
+        assertEquals(0.6 * ForYouRule.clock(hour) * 1.5, pool[0].second, 1e-6)   // 0.6f is a float
+        assertEquals(1.0 * ForYouRule.clock(day), pool[1].second, 1e-6)
+        assertEquals(1.1 * ForYouRule.clock(2 * day), pool[2].second, 1e-6)
+        assertEquals(25.0 / 40.0 * ForYouRule.clock(3 * day), pool[3].second, 1e-6)
+        assertEquals(0.5 * 0.5 + 0.5 * 0.5.pow(2.0 / 45), ForYouRule.clock(2 * day), 1e-12)
     }
 
     @Test
@@ -105,7 +111,7 @@ class ForYouRuleTest {
     // ---- scores ------------------------------------------------------------------------------
 
     @Test
-    fun `score sums the sources, popularity and channel, and leaves out excluded videos`() {
+    fun `score sums the sources, relevance, popularity and channel, and leaves out excluded videos`() {
         val user = UserSignals(
             watches = listOf(watch("s1", "UCx"), watch("s2", "UCy")),
             subscribed = setOf("UCsub"),
@@ -126,18 +132,23 @@ class ForYouRuleTest {
         val result = ForYouRule.score(candidates, user, seeds, now).associateBy { it.video.videoId }
         assertFalse("gone" in result)
         assertFalse("short" in result)
-        // Channels: UCsub (2) is the top raw score; UCx and UCy have 1 each -> 0.5 scaled.
+        // Not linked to the seeds: no relevance. Channels: UCsub (2) is the top raw score.
         assertEquals(3.0 * 0.5 + 1.0, result.getValue("up").score, 1e-9)
-        assertEquals(2.0 * 3.0 / 3.0, result.getValue("both").score, 1e-9)     // r = 2 + 1 = max
-        assertEquals(2.0 * 2.0 / 3.0, result.getValue("one").score, 1e-9)
-        assertEquals(1.0, result.getValue("deep1").score, 1e-9)                // in 2 of 2 lists
-        assertEquals(0.5, result.getValue("deep2").score, 1e-9)
         assertEquals(1.5, result.getValue("ch").score, 1e-9)
         assertEquals(1.0, result.getValue("q0").score, 1e-9)
         assertEquals(0.5, result.getValue("q1").score, 1e-9)
         assertEquals(0.7, result.getValue("p0").score, 1e-9)
+        // Listed first by both seeds: the most relevant (2.5); fewer or weaker links, less.
+        assertEquals(2.5, result.getValue("both").score, 1e-9)
+        val one = result.getValue("one").score
+        val deep1 = result.getValue("deep1").score
+        val deep2 = result.getValue("deep2").score
+        assertTrue("one $one", one in 0.5..2.4)
+        assertTrue("deep1 $deep1 under one $one", deep1 < one)
+        assertTrue("deep1 $deep1 over deep2 $deep2", deep1 > deep2 && deep2 > 0)
         assertEquals(setOf(ForYouSource.RELATED), result.getValue("both").sources)
         assertEquals(ForYouSource.RELATED, result.getValue("both").video.source)
+        assertEquals(setOf(ForYouSource.RELATED_DEEP), result.getValue("deep2").sources)
     }
 
     @Test
@@ -150,20 +161,20 @@ class ForYouRuleTest {
                 "seenOld" to Impression(5, now - 4 * day)   // older than 3 days: forgotten
             )
         )
-        val seeds = listOf(watch("s", "UCs") to 1.0)
-        val candidates = ForYouCandidates(
-            related = mapOf("s" to listOf(
-                video("popular", views = 10_000_000), video("some", views = 1000),
-                video("seen2"), video("seenOld"), video("bad", "UCbad")
-            ))
-        )
+        // Each listed first by a seed of its own: equally relevant (2.5).
+        val ids = listOf("popular", "some", "seen2", "seenOld", "bad")
+        val seeds = ids.map { watch("s$it", "UCs$it") to 1.0 }
+        val candidates = ForYouCandidates(related = mapOf(
+            "spopular" to listOf(video("popular", views = 10_000_000)), "ssome" to listOf(video("some", views = 1000)),
+            "sseen2" to listOf(video("seen2")), "sseenOld" to listOf(video("seenOld")), "sbad" to listOf(video("bad", "UCbad"))
+        ))
         val result = ForYouRule.score(candidates, user, seeds, now).associateBy { it.video.videoId }
-        assertEquals(2.0 + 0.25, result.getValue("popular").score, 1e-9)
-        assertEquals(2.0 + 0.25 * log10(1001.0) / 7.0, result.getValue("some").score, 1e-9)
-        assertEquals(2.0 * 0.36, result.getValue("seen2").score, 1e-9)
+        assertEquals(2.5 + 0.25, result.getValue("popular").score, 1e-9)
+        assertEquals(2.5 + 0.25 * log10(1001.0) / 7.0, result.getValue("some").score, 1e-9)
+        assertEquals(2.5 * 0.36, result.getValue("seen2").score, 1e-9)
         assertEquals(2, result.getValue("seen2").impressions)
-        assertEquals(2.0, result.getValue("seenOld").score, 1e-9)
-        assertEquals(1.5, result.getValue("bad").score, 1e-9)
+        assertEquals(2.5, result.getValue("seenOld").score, 1e-9)
+        assertEquals(2.0, result.getValue("bad").score, 1e-9)
     }
 
     // ---- order -------------------------------------------------------------------------------
@@ -237,13 +248,13 @@ class ForYouRuleTest {
         val seeds = listOf(watch("s", "UCs") to 1.0, watch("t", "UCt") to 1.0)
         val candidates = ForYouCandidates(related = mapOf(
             "s" to listOf(video("shown"), video("fresh")),
-            "t" to listOf(video("shown"), video("fresh"))
+            "t" to listOf(video("fresh"), video("shown"))
         ))
         val s = ForYouRule.score(candidates, user, seeds, now)
         var freshFirst = 0
         repeat(500) { seed -> if (ForYouRule.order(s, now, Random(seed)).first().videoId == "fresh") freshFirst++ }
-        // Scores 2.0 vs 1.2: P(fresh first) = 1 / (1 + e^(-0.8 / 0.35)) = 0.908.
-        assertEquals(0.908, freshFirst / 500.0, 0.04)
+        // Scores 2.5 vs 2.5 x 0.6 = 1.5: P(fresh first) = 1 / (1 + e^(-1.0 / 0.35)) = 0.946.
+        assertEquals(0.946, freshFirst / 500.0, 0.04)
     }
 
     // ---- version 3 (December 2026) ------------------------------------------------------------
@@ -301,8 +312,13 @@ class ForYouRuleTest {
         val user = UserSignals(listOf(watch("w", "UC1", 1f, 48)), emptySet(), emptySet())
         val candidates = ForYouCandidates(related = mapOf("w" to listOf(video("x", channel = "UC2", views = 1_000_000))))
         val s = ForYouRule.score(candidates, user, ForYouRule.seedPool(user.watches, now), now).single()
-        assertEquals(2.0, s.features.getValue("rel"), 1e-9)
+        assertEquals(2.5, s.features.getValue("rel"), 1e-9)
         assertEquals(0.25 * 6.0 / 7.0, s.features.getValue("pop"), 1e-3)
+        assertEquals(1.0, s.features.getValue("new"), 1e-9)
+        assertEquals(1.0, s.features.getValue("age"), 1e-9)
         assertEquals(s.score, s.features.getValue("score"), 1e-9)
+        assertTrue(s.newChannel)
+        assertEquals(0, s.interest)
     }
+
 }

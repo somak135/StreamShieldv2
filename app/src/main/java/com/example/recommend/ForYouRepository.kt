@@ -61,7 +61,11 @@ class ForYouRepository(private val context: Context) {
         val uploads: List<ForYouVideo>,
         val pool: List<Pair<WatchSignal, Double>>,
         val searches: List<String>,
-        val follow: List<String>
+        val follow: List<String>,
+        /** Channels that are not new: watched, subscribed, hidden, disliked. */
+        val knownChannels: Set<String>,
+        /** Your strongest topics (this week's videos are searched for them). */
+        val topics: List<String>
     )
 
     /** Fetch results of one refresh, for the note. */
@@ -84,6 +88,8 @@ class ForYouRepository(private val context: Context) {
     private val deep = HashMap<String, Cached>()
     private val searches = HashMap<String, Cached>()
     private val channels = HashMap<String, Cached>()
+    /** Topic -> this week's videos for it. */
+    private val freshLists = HashMap<String, Cached>()
     private val impressions = HashMap<String, Impression>()
     /** Videos on screen in the current list. */
     private val seen = HashSet<String>()
@@ -97,6 +103,10 @@ class ForYouRepository(private val context: Context) {
 
     @Volatile
     private var loaded = false
+
+    /** Your strongest topics, strongest first (Home's topic chips; set by the ViewModel). */
+    @Volatile
+    var topics: () -> List<String> = { emptyList() }
 
     /** Reads the saved state (once). */
     suspend fun load() = withContext(Dispatchers.IO) {
@@ -113,6 +123,7 @@ class ForYouRepository(private val context: Context) {
                 readCache(root.optJSONObject("deep"), deep)
                 readCache(root.optJSONObject("searches"), searches)
                 readCache(root.optJSONObject("channels"), channels)
+                readCache(root.optJSONObject("fresh"), freshLists)
                 root.optJSONObject("impressions")?.let { o ->
                     o.keys().forEach { id ->
                         val a = o.optJSONArray(id) ?: return@forEach
@@ -145,13 +156,26 @@ class ForYouRepository(private val context: Context) {
         now - _state.value.refreshedAt > REFRESH_AFTER_MS
 
     /**
+     * A new list is due: the current one is older than [REFRESH_AFTER_MS], or older than
+     * [KEEP_UP_MS] and a video was watched (at least halfway) since it was made, so Home takes in
+     * what was just watched, as YouTube's does.
+     */
+    private suspend fun due(now: Long): Boolean {
+        if (isStale(now)) return true
+        val at = _state.value.refreshedAt
+        if (now - at < KEEP_UP_MS) return false
+        val watched = StreamShieldDatabase.getInstance(context).libraryDao().latestWatchedAt(music = false) ?: 0L
+        return watched > at
+    }
+
+    /**
      * Makes a new list ([force]: even if the current one is recent). [starred] are the starred
      * channel ids. Returns at once if a refresh is already running.
      */
     suspend fun refresh(starred: Set<String>, force: Boolean) = withContext(Dispatchers.IO) {
         load()
         val now = System.currentTimeMillis()
-        if (!force && !isStale(now)) return@withContext
+        if (!force && !due(now)) return@withContext
         if (!mutex.tryLock()) return@withContext
         try {
             _state.update { it.copy(refreshing = true) }
@@ -162,13 +186,16 @@ class ForYouRepository(private val context: Context) {
 
             val seeds = ForYouRule.seedsToFetch(inputs.pool, { fresh(related, it, now, LIST_TTL_MS) }, ForYouRule.SEED_FETCHES_PER_REFRESH, random)
             fetchInto(related, seeds.map { it.videoId }, now, tally) { id -> relatedOf(id, ForYouSource.RELATED) }
-            fetchInto(channels, inputs.follow.filter { !fresh(channels, it, now, CHANNEL_TTL_MS) }, now, null) { id -> uploadsOf(id) }
+            val neighbours = neighboursOf(inputs, now)
+            fetchInto(channels, (inputs.follow + neighbours).filter { !fresh(channels, it, now, CHANNEL_TTL_MS) }, now, null) { id -> uploadsOf(id) }
             inputs.searches.firstOrNull { !fresh(searches, it, now, LIST_TTL_MS) }?.let { q ->
                 fetchInto(searches, listOf(q), now, null) { query -> resultsOf(query) }
             }
-            val scored = scoreWithDeep(inputs, now, tally, ForYouRule.DEEP_FETCHES)
-            val items = ForYouRule.order(scored, now, random)
-            rememberFeatures(scored, items, fresh = true)
+            fetchInto(freshLists, inputs.topics.filter { !fresh(freshLists, it, now, FRESH_TTL_MS) }, now, null) { q -> thisWeekOf(q) }
+            val ranked = scoreWithDeep(inputs, now, tally, ForYouRule.DEEP_FETCHES, neighbours)
+            val items = ForYouRule.order(ranked.videos, now, random, shares = ranked.shares)
+            rememberFeatures(ranked.videos, items, fresh = true)
+            logList(ranked, items, neighbours)
 
             prune(inputs, now)
             val note = noteFor(tally, inputs, now, items.isEmpty())
@@ -203,10 +230,10 @@ class ForYouRepository(private val context: Context) {
             inputs.searches.firstOrNull { !fresh(searches, it, now, LIST_TTL_MS) }?.let { q ->
                 fetchInto(searches, listOf(q), now, null) { query -> resultsOf(query) }
             }
-            val scored = scoreWithDeep(inputs, now, null, ForYouRule.DEEP_FETCHES_PER_EXTEND)
+            val ranked = scoreWithDeep(inputs, now, null, ForYouRule.DEEP_FETCHES_PER_EXTEND, neighboursOf(inputs, now))
             val listed = _state.value.items
-            val more = ForYouRule.order(scored, now, random, listed = listed, pin = false, max = EXTEND_MAX)
-            rememberFeatures(scored, more, fresh = false)
+            val more = ForYouRule.order(ranked.videos, now, random, listed = listed, pin = false, max = EXTEND_MAX, shares = ranked.shares)
+            rememberFeatures(ranked.videos, more, fresh = false)
             prune(inputs, now)
             _state.update { it.copy(items = listed + more, endReached = more.isEmpty()) }
             save()
@@ -246,6 +273,20 @@ class ForYouRepository(private val context: Context) {
 
     /** With the watch history: the log of what was shown and opened goes too. */
     fun clearLog() = log.clear()
+
+    /** One line about a new list (logcat), to see how it was made. */
+    private fun logList(ranked: RankedVideos, items: List<ForYouVideo>, neighbours: List<String>) {
+        val byId = ranked.videos.associateBy { it.video.videoId }
+        val first = items.take(24).mapNotNull { byId[it.videoId] }
+        val shares = ranked.shares.entries.sortedBy { it.key }.joinToString(" ") { "%.2f".format(it.value) }
+        android.util.Log.i(
+            "StreamShield",
+            "For you: ${items.size} videos of ${ranked.videos.size}; interests [$shares]; " +
+                "neighbour channels ${neighbours.size}; first 24: ${first.count { it.newChannel && !it.isSubscriptionUpload }} new channel, " +
+                "${first.count { it.isSubscriptionUpload }} subscriptions, by source " +
+                first.groupingBy { it.video.source.name.lowercase() }.eachCount()
+        )
+    }
 
     private fun rememberFeatures(scored: List<ScoredVideo>, listed: List<ForYouVideo>, fresh: Boolean) {
         val ids = listed.mapTo(HashSet()) { it.videoId }
@@ -344,10 +385,17 @@ class ForYouRepository(private val context: Context) {
                 lastWatchedAt = maxOf(e?.lastWatchedAt ?: 0L, addedAt[id] ?: 0L),
                 isMusic = v.isMusic || e?.isMusic == true,
                 liked = id in liked,
-                saved = id in saved
+                saved = id in saved,
+                watchedSec = listened[id]?.listenedSec ?: 0
             )
         }.filter { !it.isMusic }
         val watched = entries.keys.filter { fraction(it) >= ForYouRule.WATCHED_FRACTION }.toSet()
+        // Opened and left at once (only videos the play log knows).
+        val quickExits = entries.values.filter { e ->
+            val l = listened[e.videoId] ?: return@filter false
+            !e.isMusic && videos[e.videoId]?.isMusic != true &&
+                ForYouRule.isQuickExit(l.listenedSec, fraction(e.videoId), e.lastWatchedAt, e.videoId in liked, e.videoId in saved, now)
+        }.mapTo(HashSet()) { it.videoId }
         fun byChannel(ids: Set<String>): Map<String, Int> {
             val out = HashMap<String, Int>()
             for (id in ids) {
@@ -364,8 +412,9 @@ class ForYouRepository(private val context: Context) {
             starred = starred,
             dislikedChannels = dislikedChannels,
             notInterestedChannels = byChannel(notInterested),
+            quickExitChannels = byChannel(quickExits),
             impressions = synchronized(this) { HashMap(impressions) },
-            excludedIds = watched + notInterested + disliked,
+            excludedIds = watched + notInterested + disliked + quickExits,
             hiddenChannels = hiddenChannels
         )
         val uploads = dao.allFeedItems().map {
@@ -386,19 +435,37 @@ class ForYouRepository(private val context: Context) {
             .take(ForYouRule.SEARCH_QUERIES)
             .map { it.query }
         val follow = ForYouRule.watchedChannels(watches, subscribed, hiddenChannels, dislikedChannels, now)
-        return Inputs(user, uploads, pool, recentSearches, follow)
+        val known = HashSet<String>()
+        entries.keys.forEach { id -> videos[id]?.channelId?.takeIf { it.isNotBlank() }?.let(known::add) }
+        known += subscribed
+        known += hiddenChannels
+        known += dislikedChannels.keys
+        val topics = try {
+            topics().take(ForYouRule.FRESH_TOPICS)
+        } catch (_: Exception) {
+            emptyList()
+        }
+        return Inputs(user, uploads, pool, recentSearches, follow, known, topics)
     }
 
     /** Scores, fetches related-of-related lists for the best related videos, scores again. */
-    private suspend fun scoreWithDeep(inputs: Inputs, now: Long, tally: Tally?, deepCount: Int): List<ScoredVideo> {
-        val first = ForYouRule.score(candidates(inputs, now), inputs.user, inputs.pool, now)
-        val parents = ForYouRule.deepParents(first, { fresh(deep, it, now, LIST_TTL_MS) }, deepCount)
+    private suspend fun scoreWithDeep(inputs: Inputs, now: Long, tally: Tally?, deepCount: Int, neighbours: List<String>): RankedVideos {
+        val first = ForYouRule.rank(candidates(inputs, now, neighbours), inputs.user, inputs.pool, now)
+        val parents = ForYouRule.deepParents(first.videos, { fresh(deep, it, now, LIST_TTL_MS) }, deepCount)
         if (parents.isEmpty()) return first
         fetchInto(deep, parents, now, tally) { id -> relatedOf(id, ForYouSource.RELATED_DEEP) }
-        return ForYouRule.score(candidates(inputs, now), inputs.user, inputs.pool, now)
+        return ForYouRule.rank(candidates(inputs, now, neighbours), inputs.user, inputs.pool, now)
     }
 
-    private fun candidates(inputs: Inputs, now: Long): ForYouCandidates = synchronized(this) {
+    /** Neighbour channels, from the seeds' related lists at hand. */
+    private fun neighboursOf(inputs: Inputs, now: Long): List<String> = synchronized(this) {
+        val lists = inputs.pool.mapNotNull { (seed, _) ->
+            related[seed.videoId]?.takeIf { now - it.at <= KEEP_LISTS_MS }?.let { seed.videoId to it.items }
+        }.toMap()
+        ForYouRule.neighbourChannels(lists, inputs.pool.associate { it.first.videoId to it.second }, inputs.knownChannels)
+    }
+
+    private fun candidates(inputs: Inputs, now: Long, neighbours: List<String>): ForYouCandidates = synchronized(this) {
         val keep = KEEP_LISTS_MS
         fun usable(c: Cached?) = c != null && now - c.at <= keep
         ForYouCandidates(
@@ -406,7 +473,9 @@ class ForYouRepository(private val context: Context) {
             related = inputs.pool.mapNotNull { (seed, _) -> related[seed.videoId]?.takeIf(::usable)?.let { seed.videoId to it.items } }.toMap(),
             deep = deep.filterValues(::usable).mapValues { it.value.items },
             channelUploads = inputs.follow.flatMap { id -> channels[id]?.takeIf(::usable)?.items.orEmpty() },
-            searches = inputs.searches.mapNotNull { q -> searches[q]?.takeIf(::usable)?.let { q to it.items } }
+            searches = inputs.searches.mapNotNull { q -> searches[q]?.takeIf(::usable)?.let { q to it.items } },
+            neighbourUploads = neighbours.flatMap { id -> channels[id]?.takeIf(::usable)?.items.orEmpty() },
+            fresh = inputs.topics.mapNotNull { q -> freshLists[q]?.takeIf { now - it.at <= FRESH_KEEP_MS }?.let { q to it.items } }
         )
     }
 
@@ -457,6 +526,9 @@ class ForYouRepository(private val context: Context) {
         return list.map { it.toForYou(source) }
     }
 
+    private fun thisWeekOf(query: String): List<ForYouVideo> =
+        RelatedLists.searchThisWeek(query).map { it.toForYou(ForYouSource.FRESH) }
+
     private fun resultsOf(query: String): List<ForYouVideo> =
         NewPipeSupport.searchVideos(query).take(SEARCH_RESULTS).map { it.toForYou(ForYouSource.SEARCH) }
 
@@ -491,8 +563,10 @@ class ForYouRepository(private val context: Context) {
         }
         val searchKeep = inputs.searches.toSet()
         searches.entries.removeAll { it.key !in searchKeep || now - it.value.at > KEEP_LISTS_MS }
-        val followKeep = inputs.follow.toSet()
+        val followKeep = inputs.follow.toSet() + neighboursOf(inputs, now)
         channels.entries.removeAll { it.key !in followKeep }
+        val topicKeep = inputs.topics.toSet()
+        freshLists.entries.removeAll { it.key !in topicKeep || now - it.value.at > FRESH_KEEP_MS }
     }
 
     private fun noteFor(tally: Tally, inputs: Inputs, now: Long, empty: Boolean): String {
@@ -520,6 +594,7 @@ class ForYouRepository(private val context: Context) {
                 root.put("deep", cacheJson(deep))
                 root.put("searches", cacheJson(searches))
                 root.put("channels", cacheJson(channels))
+                root.put("fresh", cacheJson(freshLists))
                 root.put("impressions", JSONObject().apply {
                     impressions.forEach { (id, i) -> put(id, JSONArray().put(i.count).put(i.lastAt)) }
                 })
@@ -609,6 +684,11 @@ class ForYouRepository(private val context: Context) {
         private const val LIST_TTL_MS = DAY_MS
         /** A watched channel's uploads are fetched again after this. */
         private const val CHANNEL_TTL_MS = 6L * 60 * 60 * 1000
+        /** This week's videos for a topic are fetched again after this, and used this long. */
+        private const val FRESH_TTL_MS = 12L * 60 * 60 * 1000
+        private const val FRESH_KEEP_MS = 3 * DAY_MS
+        /** After watching something, a list older than this is made again when Home shows. */
+        private const val KEEP_UP_MS = 45L * 60 * 1000
         /** Lists older than this are no longer used. */
         private const val KEEP_LISTS_MS = 7 * DAY_MS
         private const val MAX_DEEP_LISTS = 30

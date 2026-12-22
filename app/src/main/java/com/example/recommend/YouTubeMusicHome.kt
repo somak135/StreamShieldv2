@@ -51,6 +51,12 @@ data class YtmShelf(
     val more: YtmLink? = null
 )
 
+/** A song's radio, and its "Related" page's browse id ("" if none). */
+data class YtmRadio(val songs: List<MusicSong>, val relatedPage: String)
+
+/** A song's "Related" page: its songs ("You might also like" first) and artists (channel id, name). */
+data class YtmRelated(val songs: List<MusicSong>, val artists: List<Pair<String, String>>)
+
 /** A mood / genre chip at the top of the home page ("Relax", "Workout", ...). */
 data class YtmChip(val title: String, val params: String, val selected: Boolean)
 
@@ -119,12 +125,48 @@ object YouTubeMusicHome {
      * songs in order without the song itself (shape seen 21 Dec 2026: 50
      * `playlistPanelVideoRenderer`s, ~27 KB; some may sit in a `playlistPanelVideoWrapperRenderer`).
      */
-    fun radio(videoId: String): List<MusicSong> {
+    fun radio(videoId: String): YtmRadio {
         val body = JSONObject().put("context", context("")).put("videoId", videoId)
             .put("playlistId", "RDAMVM$videoId").put("isAudioOnly", true)
-        return parseRadio(post(NEXT_URL, body, ""), videoId).also {
-            android.util.Log.i("StreamShield", "radio (light): $videoId, ${it.size} songs")
+        val root = post(NEXT_URL, body, "")
+        return YtmRadio(parseRadio(root, videoId), relatedPageOf(root)).also {
+            android.util.Log.i("StreamShield", "radio (light): $videoId, ${it.songs.size} songs")
         }
+    }
+
+    /** The browse id of a `next` answer's "Related" tab (`MPTRt_...`), or "". */
+    fun relatedPageOf(root: JSONObject): String {
+        fun walk(node: Any?, depth: Int): String? {
+            if (depth > 40) return null
+            when (node) {
+                is JSONObject -> {
+                    node.optJSONObject("browseEndpoint")?.optString("browseId")?.takeIf { it.startsWith("MPTRt_") }?.let { return it }
+                    val keys = node.keys()
+                    while (keys.hasNext()) walk(node.opt(keys.next()), depth + 1)?.let { return it }
+                }
+                is JSONArray -> for (i in 0 until node.length()) walk(node.opt(i), depth + 1)?.let { return it }
+            }
+            return null
+        }
+        return walk(root, 0).orEmpty()
+    }
+
+    /**
+     * Blocking: a song's "Related" page ([relatedPageOf]; shape seen 21 Dec 2026: "You might also
+     * like" songs, recommended playlists, other performances, "Similar artists", the artist's
+     * songs): its songs in order and its artists as (channel id, name).
+     */
+    fun related(browseId: String): YtmRelated = relatedOf(page(browseId))
+
+    fun relatedOf(page: YtmPage): YtmRelated {
+        val items = page.shelves.flatMap { it.items }
+        val songs = items.filter { (it.kind == YtmKind.SONG || it.kind == YtmKind.VIDEO) && it.videoId.isNotBlank() }
+            .map { MusicSong(it.videoId, it.title, it.subtitle.substringBefore(" \u2022 ").trim(), "", 0, 0L, 0L, false, MusicSource.RELATED) }
+            .distinctBy { it.videoId }
+        val artists = items.filter { it.kind == YtmKind.ARTIST && it.browseId.startsWith("UC") }
+            .map { it.browseId to it.title }
+            .distinctBy { it.first }
+        return YtmRelated(songs, artists)
     }
 
     /**
@@ -253,6 +295,8 @@ object YouTubeMusicHome {
             ?: root.optJSONObject("contents")?.optJSONObject("singleColumnBrowseResultsRenderer")
                 ?.optJSONArray("tabs")?.optJSONObject(0)?.optJSONObject("tabRenderer")
                 ?.optJSONObject("content")?.optJSONObject("sectionListRenderer")
+            // A song's Related page (MPTRt_...) has its shelves right under contents.
+            ?: root.optJSONObject("contents")?.optJSONObject("sectionListRenderer")
         val visitor = root.optJSONObject("responseContext")?.optString("visitorData").orEmpty()
         val title = text(root.optJSONObject("header")?.optJSONObject("musicHeaderRenderer")?.optJSONObject("title"))
         if (section == null) return YtmPage(emptyList(), emptyList(), "", visitor, title)

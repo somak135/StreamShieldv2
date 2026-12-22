@@ -48,14 +48,15 @@ class MusicForYouRuleTest {
 
     @Test
     fun `seed strength grows with play count, likes, saves and a recent session`() {
+        val clock = ForYouRule.clock(30 * day)
         val once = MusicForYouRule.seedStrength(play("a", hoursAgo = 30 * 24), now)
-        assertEquals(0.5, once, 1e-9)
+        assertEquals(clock, once, 1e-9)
         val often = MusicForYouRule.seedStrength(play("a", hoursAgo = 30 * 24, plays = 4), now)
-        assertEquals(0.5 * (1 + ln(4.0)), often, 1e-9)
+        assertEquals(clock * (1 + ln(4.0)), often, 1e-9)
         val liked = MusicForYouRule.seedStrength(play("a", hoursAgo = 30 * 24, liked = true, saved = true), now)
-        assertEquals(0.5 + 1.0 + 0.5, liked, 1e-9)
+        assertEquals(clock + 1.0 + 0.5, liked, 1e-9)
         val justNow = MusicForYouRule.seedStrength(play("a", hoursAgo = 1), now)
-        assertTrue(justNow > 1.9 && justNow <= 2.0)
+        assertEquals(ForYouRule.clock(hour) * 1.5, justNow, 1e-9)
     }
 
     @Test
@@ -98,17 +99,19 @@ class MusicForYouRuleTest {
     // ---- scoring -----------------------------------------------------------------------------
 
     @Test
-    fun `up next counts more than related, weighted by seed strength`() {
+    fun `songs listed by more and stronger seeds count more, queues and radios alike`() {
         val seeds = listOf(play("seedA") to 2.0, play("seedB") to 1.0)
         val candidates = MusicCandidates(
             upNext = mapOf("seedA" to listOf(song("x"), song("both")), "seedB" to listOf(song("both"))),
             related = mapOf("seedA" to listOf(song("r", source = MusicSource.RELATED)))
         )
         val scored = MusicForYouRule.score(candidates, MusicSignals(emptyList()), seeds, now)
-        assertEquals(2.0, scoreOf(scored, "both")!!, 1e-9)            // (2 + 1) / 3 x 2
-        assertEquals(2.0 * 2 / 3, scoreOf(scored, "x")!!, 1e-9)
-        assertEquals(1.5, scoreOf(scored, "r")!!, 1e-9)
+        assertEquals(2.5, scoreOf(scored, "both")!!, 1e-9)
+        // First in seedA's queue and first in its radio: the same.
+        assertEquals(scoreOf(scored, "x")!!, scoreOf(scored, "r")!!, 1e-9)
+        assertTrue(scoreOf(scored, "x")!! < 2.5)
         assertEquals(setOf(MusicSource.UP_NEXT), scored.first { it.song.videoId == "x" }.sources)
+        assertEquals(setOf(MusicSource.RELATED), scored.first { it.song.videoId == "r" }.sources)
     }
 
     @Test
@@ -132,8 +135,10 @@ class MusicForYouRuleTest {
 
     @Test
     fun `artist affinity joins Topic channels and artist names`() {
-        val seeds = listOf(play("seed") to 1.0)
-        val candidates = MusicCandidates(upNext = mapOf("seed" to listOf(song("fav", artist = "Band"), song("new", artist = "Stranger"))))
+        val seeds = listOf(play("seed1") to 1.0, play("seed2") to 1.0)
+        val candidates = MusicCandidates(upNext = mapOf(
+            "seed1" to listOf(song("fav", artist = "Band")), "seed2" to listOf(song("new", artist = "Stranger"))
+        ))
         val signals = MusicSignals(plays = listOf(play("old1", "Band - Topic", "UCt", hoursAgo = 30 * 24)))
         val scored = MusicForYouRule.score(candidates, signals, seeds, now)
         assertEquals(1.0, scoreOf(scored, "fav")!! - scoreOf(scored, "new")!!, 1e-9)
@@ -141,8 +146,10 @@ class MusicForYouRuleTest {
 
     @Test
     fun `a disliked artist scores lower`() {
-        val seeds = listOf(play("seed") to 1.0)
-        val candidates = MusicCandidates(upNext = mapOf("seed" to listOf(song("a", artist = "Loud"), song("b", artist = "Calm"))))
+        val seeds = listOf(play("seed1") to 1.0, play("seed2") to 1.0)
+        val candidates = MusicCandidates(upNext = mapOf(
+            "seed1" to listOf(song("a", artist = "Loud")), "seed2" to listOf(song("b", artist = "Calm"))
+        ))
         val scored = MusicForYouRule.score(candidates, MusicSignals(emptyList(), dislikedArtists = mapOf("loud" to 1)), seeds, now)
         assertEquals(0.5, scoreOf(scored, "b")!! - scoreOf(scored, "a")!!, 1e-9)
     }
@@ -164,18 +171,20 @@ class MusicForYouRuleTest {
 
     @Test
     fun `songs shown without being opened fade`() {
-        val seeds = listOf(play("seed") to 1.0)
-        val candidates = MusicCandidates(upNext = mapOf("seed" to listOf(song("a"), song("b"))))
+        val seeds = listOf(play("seed1") to 1.0, play("seed2") to 1.0)
+        val candidates = MusicCandidates(upNext = mapOf("seed1" to listOf(song("a")), "seed2" to listOf(song("b"))))
         val signals = MusicSignals(emptyList(), impressions = mapOf("a" to Impression(2, now - day), "b" to Impression(2, now - 4 * day)))
         val scored = MusicForYouRule.score(candidates, signals, seeds, now)
-        assertEquals(2.0 * 0.36, scoreOf(scored, "a")!!, 1e-6)
-        assertEquals(2.0, scoreOf(scored, "b")!!, 1e-9)
+        assertEquals(2.5 * 0.36, scoreOf(scored, "a")!!, 1e-6)
+        assertEquals(2.5, scoreOf(scored, "b")!!, 1e-9)
     }
 
     @Test
     fun `popularity adds up to a quarter point`() {
-        val seeds = listOf(play("seed") to 1.0)
-        val candidates = MusicCandidates(related = mapOf("seed" to listOf(song("hit", views = 10_000_000L), song("niche"))))
+        val seeds = listOf(play("seed1") to 1.0, play("seed2") to 1.0)
+        val candidates = MusicCandidates(related = mapOf(
+            "seed1" to listOf(song("hit", views = 10_000_000L)), "seed2" to listOf(song("niche"))
+        ))
         val scored = MusicForYouRule.score(candidates, MusicSignals(emptyList()), seeds, now)
         assertEquals(0.25, scoreOf(scored, "hit")!! - scoreOf(scored, "niche")!!, 1e-6)
     }
