@@ -109,7 +109,7 @@ data class ScoredVideo(
 data class RankedVideos(val videos: List<ScoredVideo>, val shares: Map<Int, Double>)
 
 /**
- * The "For you" rule (videos; songs stay in the Music tab), as agreed (version 4, December 2026;
+ * The "For you" rule (videos; songs stay in the Music tab), as agreed (version 5, December 2026;
  * version 2 was reviewed in November):
  *
  * Watched fraction: the time actually played (all plays added up, seeks not counted) divided by
@@ -172,6 +172,13 @@ data class RankedVideos(val videos: List<ScoredVideo>, val shares: Map<Int, Doub
  * others. Within each, a random order weighted by score (score / 0.35 + a Gumbel(0, 1) draw,
  * highest first). No channel more than twice in any 20 consecutive videos. Up to 200 videos; Home
  * shows 30 and 20 more each time the end is reached.
+ *
+ * Learning (version 5): once [RecRanker.MIN_ROWS] picks shown on Home can be judged (shown 6
+ * hours ago or more), the order uses, instead of the score above, the log-odds that a pick is
+ * opened and watched most of the way, from a Bayesian logistic regression on the score's parts
+ * whose prior is this rule ([RecRanker], [RecLearner]); each new list draws its weights from
+ * what was learned (Thompson sampling). Which videos are candidates, the interests, the pattern
+ * of places and the spacing stay as above.
  */
 object ForYouRule {
     const val WATCHED_FRACTION = 0.5f

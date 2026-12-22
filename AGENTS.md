@@ -352,6 +352,17 @@ installs on a phone over USB.
   settled 10 min) are left out and lower the channel. Home and Quick picks are rebuilt when shown
   if older than 45 min and something was watched halfway since. Each refresh logs a one-line
   summary (`For you: ...`, `Quick picks: ...`) to logcat.
+- **Learned ranking** (`RecRanker`, `RecLearner`; Home rule version 5, music version 4). A Bayesian
+  logistic regression per list on the logged score parts, prior = the rule (each part's weight
+  centred on 1, impressions on -0.5, sd 0.5), fitted by Newton's method every 6 h at a refresh
+  (`rec_model_home.json` / `rec_model_music.json`), used once 30 picks can be judged; each new
+  list ranks with weights drawn from the posterior (Thompson sampling). The place in the list is
+  learned as a nuisance and left out when ranking. Labels: good = opened from the list within a
+  day and played at least half (or 10 minutes), or liked; an opened pick is judged 10 minutes
+  after opening, one never opened after 6 hours; "Not interested" / dislike weigh 3, an opening
+  left at once 1.5. Feature names in `RecRanker.home()/music()` must match the keys the rules
+  put in `features`; a saved model with other names is ignored and fitted again. Settings →
+  Recommendations shows each list's last 7 days and what was learned (`RecLearner.stats`).
 - **What lists showed is logged** (`recommend/RecLog.kt`, `rec_home.jsonl` / `rec_music.jsonl`):
   each video or song the first time it is on screen in a list, with its place and score parts,
   and each one opened from the list. Batched in memory, appended on save, cleared with the

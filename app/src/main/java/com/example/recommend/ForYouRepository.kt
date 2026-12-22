@@ -100,6 +100,7 @@ class ForYouRepository(private val context: Context) {
     /** Videos of the current list already logged as shown. */
     private val logged = HashSet<String>()
     private val log = RecLog(context, RecLog.HOME_FILE)
+    private val learner = RecLearner(context, RecRanker.home(), RecLearner.HOME_FILE, music = false)
 
     @Volatile
     private var loaded = false
@@ -193,9 +194,9 @@ class ForYouRepository(private val context: Context) {
             }
             fetchInto(freshLists, inputs.topics.filter { !fresh(freshLists, it, now, FRESH_TTL_MS) }, now, null) { q -> thisWeekOf(q) }
             val ranked = scoreWithDeep(inputs, now, tally, ForYouRule.DEEP_FETCHES, neighbours)
-            val items = ForYouRule.order(ranked.videos, now, random, shares = ranked.shares)
+            val items = ForYouRule.order(learned(ranked.videos, now, random), now, random, shares = ranked.shares)
             rememberFeatures(ranked.videos, items, fresh = true)
-            logList(ranked, items, neighbours)
+            logList(ranked, items, neighbours, inputs.user.quickExitChannels.values.sum())
 
             prune(inputs, now)
             val note = noteFor(tally, inputs, now, items.isEmpty())
@@ -232,7 +233,7 @@ class ForYouRepository(private val context: Context) {
             }
             val ranked = scoreWithDeep(inputs, now, null, ForYouRule.DEEP_FETCHES_PER_EXTEND, neighboursOf(inputs, now))
             val listed = _state.value.items
-            val more = ForYouRule.order(ranked.videos, now, random, listed = listed, pin = false, max = EXTEND_MAX, shares = ranked.shares)
+            val more = ForYouRule.order(learned(ranked.videos, now, random), now, random, listed = listed, pin = false, max = EXTEND_MAX, shares = ranked.shares)
             rememberFeatures(ranked.videos, more, fresh = false)
             prune(inputs, now)
             _state.update { it.copy(items = listed + more, endReached = more.isEmpty()) }
@@ -271,18 +272,34 @@ class ForYouRepository(private val context: Context) {
     /** What Home showed and what was opened (for learning and Settings' numbers). */
     fun readLog(since: Long): Pair<List<RecLog.Shown>, List<RecLog.Opened>> = log.read(since)
 
-    /** With the watch history: the log of what was shown and opened goes too. */
-    fun clearLog() = log.clear()
+    /** With the watch history: the log of what was shown and opened, and what was learned, go too. */
+    fun clearLog() {
+        log.clear()
+        learner.clear()
+    }
+
+    /** The last week of For you and what its ranking learned, for Settings (IO thread). */
+    suspend fun stats(now: Long = System.currentTimeMillis()): RecStats = withContext(Dispatchers.IO) { learner.stats(log, now) }
+
+    /**
+     * The scores to order by: the learned ranking's, drawn from what it learned (Thompson
+     * sampling), once it has learned from enough picks; else the rule's own.
+     */
+    private suspend fun learned(scored: List<ScoredVideo>, now: Long, random: Random): List<ScoredVideo> {
+        val model = learner.current(log, now)
+        val scores = learner.scores(model, scored.associate { it.video.videoId to it.features }, random) ?: return scored
+        return scored.map { s -> s.copy(score = scores[s.video.videoId] ?: s.score) }
+    }
 
     /** One line about a new list (logcat), to see how it was made. */
-    private fun logList(ranked: RankedVideos, items: List<ForYouVideo>, neighbours: List<String>) {
+    private fun logList(ranked: RankedVideos, items: List<ForYouVideo>, neighbours: List<String>, quickExits: Int) {
         val byId = ranked.videos.associateBy { it.video.videoId }
         val first = items.take(24).mapNotNull { byId[it.videoId] }
         val shares = ranked.shares.entries.sortedBy { it.key }.joinToString(" ") { "%.2f".format(it.value) }
         android.util.Log.i(
             "StreamShield",
             "For you: ${items.size} videos of ${ranked.videos.size}; interests [$shares]; " +
-                "neighbour channels ${neighbours.size}; first 24: ${first.count { it.newChannel && !it.isSubscriptionUpload }} new channel, " +
+                "neighbour channels ${neighbours.size}; quick exits left out $quickExits; first 24: ${first.count { it.newChannel && !it.isSubscriptionUpload }} new channel, " +
                 "${first.count { it.isSubscriptionUpload }} subscriptions, by source " +
                 first.groupingBy { it.video.source.name.lowercase() }.eachCount()
         )

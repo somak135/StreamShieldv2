@@ -90,8 +90,8 @@ data class ScoredSong(
 data class RankedSongs(val songs: List<ScoredSong>, val shares: Map<Int, Double>)
 
 /**
- * The Music tab's "For you" rule (songs), as agreed (version 3, December 2026; version 1 was
- * agreed in November). It follows Home's rule ([ForYouRule], version 4) with music sources:
+ * The Music tab's "For you" rule (songs), as agreed (version 4, December 2026; version 1 was
+ * agreed in November). It follows Home's rule ([ForYouRule], version 5) with music sources:
  *
  * Listened fraction: the time actually played (all plays added up, seeks not counted) divided by
  * the length; for songs played before the app logged plays, the furthest point reached.
@@ -141,6 +141,9 @@ data class RankedSongs(val songs: List<ScoredSong>, val shares: Map<Int, Double>
  * random order weighted by score (score / 0.35 + a Gumbel(0, 1) draw, highest first). No artist
  * more than twice in any 20 consecutive songs. Up to 200 songs; Quick picks shows 32 (8 columns
  * of 4) and 20 more each time it is swiped to the end.
+ *
+ * Learning (version 4): as Home's, with its own model of what makes a good pick for you here (a
+ * song opened from Quick picks and listened to at least halfway, or liked).
  *
  * Artists are matched by name ("- Topic" removed, case ignored): YouTube Music's queue names the
  * artist, while played songs often belong to the artist's auto-generated "- Topic" channel.

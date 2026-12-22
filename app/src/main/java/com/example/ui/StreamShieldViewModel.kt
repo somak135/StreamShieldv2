@@ -49,6 +49,7 @@ import com.example.recommend.MusicForYouRepository
 import com.example.recommend.MusicSong
 import com.example.recommend.MusicSource
 import com.example.recommend.RelatedLists
+import com.example.recommend.RecStats
 import com.example.recommend.YtmShelf
 import com.example.recommend.YouTubeMusicHome
 import com.example.recommend.YtmHomeState
@@ -1943,6 +1944,21 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     val hiddenChannelCount: StateFlow<Int> = library.feedbackTargets(FeedbackType.HIDE_CHANNEL)
         .map { it.size }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    /** Home's and the Music tab's last week and what their rankings learned (Settings). */
+    private val _recStats = MutableStateFlow<Pair<RecStats, RecStats>?>(null)
+    val recStats: StateFlow<Pair<RecStats, RecStats>?> = _recStats.asStateFlow()
+
+    /** Settings opened: works the numbers out (reads the logs). */
+    fun loadRecStats() {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                _recStats.value = forYou.stats() to musicForYou.stats()
+            } catch (e: Exception) {
+                android.util.Log.w("StreamShield", "recommendation numbers", e)
+            }
+        }
+    }
 
     /** Settings: hidden channels may be recommended again. */
     fun showHiddenChannelsAgain() {

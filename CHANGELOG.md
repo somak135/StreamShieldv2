@@ -7,6 +7,14 @@ Releases are published from version tags: <https://github.com/streamshield-app/S
 In [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) after `c6f91f2` (the fork
 keeps its application id `com.aistudio.streamshield.vytkzp`):
 
+- **Recommendations, part 3: learning from you.** Home and Quick picks now learn, on the phone,
+  which kinds of picks you actually open and watch (or listen to) most of the way, and which you
+  skip, leave at once or mark "Not interested", and weigh their reasons accordingly. Until about
+  30 picks can be judged they follow the agreed rule exactly, and they move away from it only as
+  your own choices show; each new list tries a little (picks the app is unsure about get a
+  chance now and then). Settings → Recommendations shows, for each list, the last week (shown,
+  opened, watched most of the way, from channels new to you, left at once, share of your
+  watching that started there) and what it has learned from.
 - **Recommendations, part 2: finding new things that fit.** Home now also follows "neighbour"
   channels (channels YouTube keeps relating to what you watch but you have never watched) and
   searches this week's videos for your two strongest topics; the Music tab reads each favourite

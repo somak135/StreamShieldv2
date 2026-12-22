@@ -90,6 +90,7 @@ class MusicForYouRepository(private val context: Context) {
     /** Songs of the current list already logged as shown. */
     private val logged = HashSet<String>()
     private val log = RecLog(context, RecLog.MUSIC_FILE)
+    private val learner = RecLearner(context, RecRanker.music(), RecLearner.MUSIC_FILE, music = true)
 
     @Volatile
     private var loaded = false
@@ -207,7 +208,7 @@ class MusicForYouRepository(private val context: Context) {
             val similarIds = similarOf(inputs, now)
             fetchInto(artists, (inputs.follow + similarIds).filter { !fresh(artists, it, now, ARTIST_TTL_MS) }, now, null) { id -> uploadsOf(id) }
             val ranked = MusicForYouRule.rank(candidates(inputs, now, similarIds), inputs.signals, inputs.pool, now)
-            val items = MusicForYouRule.order(ranked.songs, random, shares = ranked.shares)
+            val items = MusicForYouRule.order(learned(ranked.songs, now, random), random, shares = ranked.shares)
             rememberFeatures(ranked.songs, items, fresh = true)
             val byId = ranked.songs.associateBy { it.song.videoId }
             val first = items.take(32).mapNotNull { byId[it.videoId] }
@@ -247,7 +248,7 @@ class MusicForYouRepository(private val context: Context) {
             fetchInto(related, seeds.map { it.videoId }, now, null) { id -> relatedOf(id) }
             val listed = _state.value.items
             val ranked = MusicForYouRule.rank(candidates(inputs, now, similarOf(inputs, now)), inputs.signals, inputs.pool, now)
-            val more = MusicForYouRule.order(ranked.songs, random, listed = listed, max = EXTEND_MAX, shares = ranked.shares)
+            val more = MusicForYouRule.order(learned(ranked.songs, now, random), random, listed = listed, max = EXTEND_MAX, shares = ranked.shares)
             rememberFeatures(ranked.songs, more, fresh = false)
             prune(inputs, now)
             _state.update { it.copy(items = listed + more, endReached = more.isEmpty()) }
@@ -287,8 +288,21 @@ class MusicForYouRepository(private val context: Context) {
     /** What Quick picks showed and what was opened (for learning and Settings' numbers). */
     fun readLog(since: Long): Pair<List<RecLog.Shown>, List<RecLog.Opened>> = log.read(since)
 
-    /** With the watch history: the log of what was shown and opened goes too. */
-    fun clearLog() = log.clear()
+    /** With the watch history: the log of what was shown and opened, and what was learned, go too. */
+    fun clearLog() {
+        log.clear()
+        learner.clear()
+    }
+
+    /** The last week of Quick picks and what its ranking learned, for Settings (IO thread). */
+    suspend fun stats(now: Long = System.currentTimeMillis()): RecStats = withContext(Dispatchers.IO) { learner.stats(log, now) }
+
+    /** The learned ranking's scores once it has learned enough (see [ForYouRepository]); else the rule's. */
+    private suspend fun learned(scored: List<ScoredSong>, now: Long, random: Random): List<ScoredSong> {
+        val model = learner.current(log, now)
+        val scores = learner.scores(model, scored.associate { it.song.videoId to it.features }, random) ?: return scored
+        return scored.map { s -> s.copy(score = scores[s.song.videoId] ?: s.score) }
+    }
 
     private fun rememberFeatures(scored: List<ScoredSong>, listed: List<MusicSong>, fresh: Boolean) {
         val ids = listed.mapTo(HashSet()) { it.videoId }

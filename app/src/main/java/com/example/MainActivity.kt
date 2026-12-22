@@ -1203,8 +1203,11 @@ fun StreamShieldApp(
                 val upNextStats by viewModel.upNextStats.collectAsStateWithLifecycle()
                 val fallbackDiagnostics by viewModel.fallbackDiagnostics.collectAsStateWithLifecycle()
                 val hiddenChannels by viewModel.hiddenChannelCount.collectAsStateWithLifecycle()
+                val recStats by viewModel.recStats.collectAsStateWithLifecycle()
+                LaunchedEffect(Unit) { viewModel.loadRecStats() }
                 SettingsScreen(
                     hiddenChannels = hiddenChannels,
+                    recStats = recStats,
                     onShowHiddenChannels = viewModel::showHiddenChannelsAgain,
                     preferences = preferences,
                     blockCounts = blockCounts,

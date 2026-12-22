@@ -33,9 +33,10 @@ class RecLog(private val context: Context, private val name: String) {
         )
     }
 
-    @Synchronized
+    /** An opening is rare and worth keeping: written at once (on a background thread). */
     fun opened(id: String, at: Long) {
-        pending.add(JSONObject().put("t", "o").put("id", id).put("at", at).toString())
+        synchronized(this) { pending.add(JSONObject().put("t", "o").put("id", id).put("at", at).toString()) }
+        WRITER.execute { flush() }
     }
 
     /** Appends what was kept in memory (IO thread). */
@@ -118,5 +119,6 @@ class RecLog(private val context: Context, private val name: String) {
         private const val MAX_LINES = 20_000
         private const val DAY_MS = 24L * 60 * 60 * 1000
         private val LOCK = Any()
+        private val WRITER = java.util.concurrent.Executors.newSingleThreadExecutor()
     }
 }

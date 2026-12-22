@@ -50,6 +50,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.filled.Backup
 import com.example.data.BackupFolder
 import com.example.data.formatAgo
+import com.example.recommend.RecRanker
+import com.example.recommend.RecStats
 import com.example.data.ShieldPreferencesState
 import com.example.data.ThemeMode
 import androidx.compose.foundation.selection.selectable
@@ -112,6 +114,8 @@ fun SettingsScreen(
     /** Channels hidden with "Don't recommend channel". */
     hiddenChannels: Int = 0,
     onShowHiddenChannels: () -> Unit = {},
+    /** Home's and the Music tab's last week and what their rankings learned (null: being read). */
+    recStats: Pair<RecStats, RecStats>? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onClose)
@@ -347,6 +351,10 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        recStats?.let { (home, music) ->
+                            RecStatsBlock("Home", home, music = false)
+                            RecStatsBlock("Music (Quick picks)", music, music = true)
+                        }
                         if (hiddenChannels > 0) {
                             Spacer(modifier = Modifier.height(8.dp))
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -414,6 +422,31 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+}
+
+/** One list's last week and what its ranking learned, in plain words. */
+@Composable
+private fun RecStatsBlock(title: String, s: RecStats, music: Boolean) {
+    val watched = if (music) "listened to most of the way" else "watched most of the way"
+    val new = if (music) "by artists new to you" else "from channels new to you"
+    val lines = buildList {
+        add(
+            "Last 7 days: ${s.shown} shown, ${s.opened} opened, ${s.good} $watched" +
+                (if (s.goodNew > 0) " (${s.goodNew} $new)" else "") + "."
+        )
+        if (s.leftAtOnce > 0) add("${s.leftAtOnce} left within seconds (suggested less from then on).")
+        if (s.playShare >= 0) add("${Math.round(s.playShare * 100)} % of the time you ${if (music) "listened" else "watched"} started here.")
+        add(
+            if (s.learning) "Learning from your choices: ${s.learnedFrom} picks, ${s.learnedGood} good ones" +
+                (if (s.learnedAt > 0) " (updated ${formatAgo(s.learnedAt)})." else ".")
+            else "Starts learning from your choices after ${RecRanker.MIN_ROWS} picks (now ${s.learnedFrom})."
+        )
+    }
+    Spacer(modifier = Modifier.height(10.dp))
+    Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+    lines.forEach {
+        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
