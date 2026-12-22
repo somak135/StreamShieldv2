@@ -19,6 +19,8 @@ keeps its application id `com.aistudio.streamshield.vytkzp`):
   When Google says a model is too busy, which happens often on the free tier, the app quietly
   asks the next one; answers no longer stop mid-sentence, and times in them can always be tapped.
   Videos without captions are answered faster (Gemini looks at fewer frames of long videos).
+  Fixed: reading a video's captions for Ask could switch captions on for all your videos, and
+  then Ask could no longer read them (it watched the whole video instead, which was slow).
   Settings → Diagnostics shows how the last answers went, and has a temporary "Allow inspection
   over USB" switch for finding a problem on a phone.
 - **Songs switch without reloading YouTube Music.** A song tapped while YouTube Music is open now

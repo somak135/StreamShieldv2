@@ -705,10 +705,21 @@
     // (fetchTranscript): the newest one and when it came.
     var lastCaptions = null;
     var captionsCaught = 0;
+    // Captions the player loaded, by the video showing then: with the user's captions on, the
+    // player loads them as the video starts, and Ask can use them at once (December 2026: asking
+    // the player for the track it already shows loads nothing, and Ask waited 8 s in vain).
+    var captionsByVideo = {};
     function noteCaptions(obj) {
         if (obj && Array.isArray(obj.events)) {
             lastCaptions = { at: Date.now(), obj: obj };
             captionsCaught++;
+            var vid = '';
+            try { vid = currentVideoId(); } catch (e) {}
+            if (vid) {
+                captionsByVideo[vid] = obj;
+                var ids = Object.keys(captionsByVideo);
+                if (ids.length > 4) delete captionsByVideo[ids[0]];
+            }
         }
     }
     // The player's caption address is also read back from the resource timings (fallback): keep
@@ -722,6 +733,38 @@
             try { performance.clearResourceTimings(); } catch (e) {}
         });
     } catch (e) {}
+    // YouTube's page clears the resource timings itself (on a phone only 5 were left, December
+    // 2026): caption addresses are also noted as they are recorded.
+    var timedtextSeen = [];
+    try {
+        new PerformanceObserver(function (list) {
+            list.getEntries().forEach(function (e) {
+                if (e.name.indexOf('/api/timedtext') < 0) return;
+                timedtextSeen.push(e.name);
+                if (timedtextSeen.length > 20) timedtextSeen.shift();
+            });
+        }).observe({ type: 'resource', buffered: true });
+    } catch (e) {}
+
+    // YouTube keeps the viewer's caption choice in localStorage ("yt-player-caption-…"); selecting
+    // a track to read it saved "captions on" there, so every later video showed captions
+    // (December 2026). Ask puts them back as they were.
+    function captionPrefs() {
+        var saved = {};
+        try {
+            for (var i = 0; i < localStorage.length; i++) {
+                var k = localStorage.key(i);
+                if (k && k.indexOf('yt-player-caption') === 0) saved[k] = localStorage.getItem(k);
+            }
+        } catch (e) {}
+        return saved;
+    }
+    function restoreCaptionPrefs(saved) {
+        try {
+            Object.keys(captionPrefs()).forEach(function (k) { if (!(k in saved)) localStorage.removeItem(k); });
+            Object.keys(saved).forEach(function (k) { if (localStorage.getItem(k) !== saved[k]) localStorage.setItem(k, saved[k]); });
+        } catch (e) {}
+    }
 
     (function installJsonHooks() {
         var nativeParse = JSON.parse;
@@ -3036,8 +3079,9 @@
     }
     function timedtextAddress(id, lang) {
         var entries = performance.getEntriesByType ? performance.getEntriesByType('resource') : [];
-        for (var i = entries.length - 1; i >= 0; i--) {
-            var n = entries[i].name;
+        var names = timedtextSeen.concat(entries.map(function (e) { return e.name; }));
+        for (var i = names.length - 1; i >= 0; i--) {
+            var n = names[i];
             if (n.indexOf('/api/timedtext') < 0 || n.indexOf('pot=') < 0) continue;
             try {
                 var u = new URL(n);
@@ -3090,6 +3134,16 @@
         var started = Date.now();
         var caughtBefore = captionsCaught;
         var trackInfo = 'track ' + lang + (track.kind === 'asr' ? ' (automatic)' : '') + ' of ' + tracks.length;
+        // Loaded already (the viewer's captions are on): no need to ask the player.
+        var early = captionsByVideo[id];
+        var earlyLines = early ? captionLines(early) : [];
+        var length = details && details.videoId === id ? details.lengthSeconds || 0 : 0;
+        if (earlyLines.length && (!length || earlyLines[earlyLines.length - 1][0] <= length * 1000 + 15000)) {
+            var shown = null;
+            try { shown = p.getOption('captions', 'track'); } catch (e) {}
+            done(shown && shown.languageCode || lang, earlyLines, 'caught earlier from the player (captions on)');
+            return;
+        }
         // Caption requests the page recorded (any video, and this one), for the reason line.
         function seen() {
             var all = 0, mine = 0, withToken = 0;
@@ -3106,14 +3160,24 @@
         var known = timedtextAddress(id, lang);
         var before = null;
         var hide = null;
+        var prefs = null;
         if (!known) {
             try { before = p.getOption('captions', 'track'); } catch (e) {}
-            trackInfo += before && before.languageCode ? ', captions were on (' + before.languageCode + ')' : '';
-            hide = document.createElement('style');
-            hide.textContent = '.caption-window,.ytp-caption-window-container,.captions-text,.ytp-caption-segment{visibility:hidden!important}';
-            (document.head || document.documentElement).appendChild(hide);
+            var showing = before && before.languageCode === lang && (before.kind || '') === (track.kind || '');
+            trackInfo += before && before.languageCode ? ', captions were on (' + before.languageCode + (showing ? ', reloaded' : '') + ')' : '';
+            prefs = captionPrefs();
+            if (!showing) {
+                hide = document.createElement('style');
+                hide.textContent = '.caption-window,.ytp-caption-window-container,.captions-text,.ytp-caption-segment{visibility:hidden!important}';
+                (document.head || document.documentElement).appendChild(hide);
+            }
             try { p.loadModule('captions'); } catch (e) {}
-            try { p.setOption('captions', 'track', { languageCode: lang, kind: track.kind }); } catch (e) {}
+            // The track the player shows already: selecting it again loads nothing, so reload it.
+            if (showing) {
+                try { p.setOption('captions', 'reload', true); } catch (e) {}
+            } else {
+                try { p.setOption('captions', 'track', { languageCode: lang, kind: track.kind }); } catch (e) {}
+            }
         }
         var tries = 0;
         (function wait() {
@@ -3124,6 +3188,12 @@
                 try { p.setOption('captions', 'track', before && before.languageCode ? before : {}); } catch (e) {}
                 var style = hide;
                 setTimeout(function () { style.remove(); }, 400);
+            }
+            // The viewer's caption choice as it was (YouTube may save it a moment later, too).
+            if (prefs) {
+                var keep = prefs;
+                restoreCaptionPrefs(keep);
+                setTimeout(function () { restoreCaptionPrefs(keep); }, 1500);
             }
             if (caught && captionLines(caught).length) { done(lang, captionLines(caught), 'caught from the player, ' + trackInfo); return; }
             if (!address) { done(lang, [], 'no caption request within 8 s, ' + trackInfo + '; ' + seen()); return; }

@@ -514,8 +514,16 @@ installs on a phone over USB.
     caption request within 8 s" with the caption requests it saw), each model tried (busy, no
     answer, refused, answered with first-word time and thinking tokens) and the total. Found
     2026-12-22 on the owner's phone (Pixel 9 Pro, WebView 159): captions failed on a video that
-    has them, Gemini watched 20 min of video (130k tokens, 39 s); the emulator, also on WebView
-    159, got them. Cause not known yet.
+    has them, Gemini watched 20 min of video (130k tokens, 39 s). Cause, found by inspecting the
+    phone's page: the app's own earlier caption fetch had saved "captions on" in YouTube's
+    localStorage (`yt-player-caption-persistence` true, `…-sticky-language` en; selecting a track
+    saves it), so every video started with English shown, selecting it again loaded nothing, and
+    the wait ran out (and the owner's videos showed captions). Now: captions the player loads are
+    kept per video (`captionsByVideo`) and used at once; a track already shown is reloaded
+    (`setOption('captions','reload',true)`); the `yt-player-caption*` keys are put back as they
+    were. YouTube's page also clears its resource timings (5 left on the phone), so caption
+    addresses are noted by a PerformanceObserver too. To test on the emulator, set those two keys
+    as the phone had them and load a video.
   - Videos Gemini watches are sampled at most `MAX_VIDEO_FRAMES` (300) frames (`videoMetadata.fps`,
     asked again without if refused): a 25.6-min video took 71k tokens and 6.1 s.
   - Temporary (owner asked to remove it once the caption problem is settled): Settings →

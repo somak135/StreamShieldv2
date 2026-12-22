@@ -1663,6 +1663,41 @@ console.log("Ask about this video: the video's captions");
     check('no captions: reported empty (Gemini then watches the video)', none && none.report.lines.length === 0, none && none.report);
     check('no captions: the reason is reported', none && /^no caption list \(video data from player\), [0-9.]+ s$/.test(none.report.how), none && none.report.how);
     await context.close();
+
+    // The viewer's captions on (December 2026, a phone): the player shows the track already, so
+    // selecting it again loaded nothing and Ask waited 8 s. It is reloaded instead, and the
+    // viewer's caption choice (YouTube's localStorage) is left as it was.
+    const captionsOn = (page) => page.evaluate(() => {
+        const p = document.getElementById('movie_player');
+        p.getPlayerResponse = () => ({ videoDetails: { videoId: 'abc123def45' }, captions: { playerCaptionsTracklistRenderer: { captionTracks: [{ languageCode: 'en', kind: '' }] } } });
+        window.__chosen = [];
+        p.loadModule = () => {};
+        p.getOption = () => ({ languageCode: 'en', kind: '' });
+        p.setOption = (module, option, value) => {
+            window.__chosen.push(option + ':' + JSON.stringify(value));
+            localStorage.setItem('yt-player-caption-sticky-language', 'changed by the player');
+            if (option === 'track' && !(value && value.languageCode)) return;
+            setTimeout(() => JSON.parse(JSON.stringify({ wireMagic: 'pb3', events: [{ tStartMs: 1000, segs: [{ utf8: 'Hello.' }] }] })), 100);
+        };
+    });
+    ({ context, page } = await openWatchPage());
+    await page.evaluate(() => localStorage.setItem('yt-player-caption-persistence', 'on, the viewer\'s choice'));
+    await captionsOn(page);
+    const reloaded = await transcript(page);
+    check('captions already shown: the track is reloaded, not selected again', reloaded && reloaded.report.lines.length === 1 &&
+        reloaded.chosen.join() === 'reload:true' && /reloaded/.test(reloaded.report.how), reloaded);
+    const prefs = await page.evaluate(() => [localStorage.getItem('yt-player-caption-persistence'), localStorage.getItem('yt-player-caption-sticky-language')]);
+    check("the viewer's caption choice is left as it was", prefs[0] === "on, the viewer's choice" && prefs[1] === null, prefs);
+    await context.close();
+
+    // Loaded by the player as the video started (captions on): used at once, nothing asked.
+    ({ context, page } = await openWatchPage());
+    await captionsOn(page);
+    await page.evaluate(() => JSON.parse(JSON.stringify({ wireMagic: 'pb3', events: [{ tStartMs: 2000, segs: [{ utf8: 'Loaded earlier.' }] }] })));
+    const early = await transcript(page);
+    check('captions loaded earlier are used at once', early && early.report.lines[0][1] === 'Loaded earlier.' &&
+        early.chosen.length === 0 && /^caught earlier from the player/.test(early.report.how), early);
+    await context.close();
 }
 
 // ---------------------------------------------------------------------------------------------
