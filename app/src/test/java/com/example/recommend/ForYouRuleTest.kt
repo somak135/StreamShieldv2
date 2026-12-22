@@ -51,11 +51,11 @@ class ForYouRuleTest {
     }
 
     @Test
-    fun `each disliked video lowers the channel by 0_5, within -1 to 1`() {
-        val a = ForYouRule.channelAffinity(mapOf("UC1" to 0.8, "UC2" to 0.2), mapOf("UC1" to 1, "UC2" to 5, "UC3" to 1))
-        assertEquals(0.3, a.getValue("UC1"), 1e-9)
-        assertEquals(-1.0, a.getValue("UC2"), 1e-9)
-        assertEquals(-0.5, a.getValue("UC3"), 1e-9)
+    fun `each disliked video lowers the channel by 0_25, at most 0_5 in all`() {
+        val a = ForYouRule.channelAffinity(mapOf("UC1" to 0.8, "UC2" to 0.2), mapOf("UC1" to 1.0, "UC2" to 5.0, "UC3" to 1.0))
+        assertEquals(0.55, a.getValue("UC1"), 1e-9)
+        assertEquals(-0.3, a.getValue("UC2"), 1e-9)
+        assertEquals(-0.25, a.getValue("UC3"), 1e-9)
     }
 
     @Test
@@ -95,17 +95,21 @@ class ForYouRuleTest {
     }
 
     @Test
-    fun `watched channels have a high watch score and are not subscribed, hidden or disliked`() {
+    fun `watched channels have a high watch score and are not subscribed, hidden or disliked twice`() {
         val a = "UC" + "a".repeat(22)
         val b = "UC" + "b".repeat(22)
         val c = "UC" + "c".repeat(22)
         val d = "UC" + "d".repeat(22)
+        val e = "UC" + "e".repeat(22)
         val watches = listOf(
-            watch("1", a), watch("2", a), watch("3", b), watch("4", b),
-            watch("5", c), watch("6", c), watch("7", d, 0.5f)   // d: 0.5 < 1.0
+            watch("1", a, hoursAgo = 1), watch("2", a, hoursAgo = 1), watch("3", b), watch("4", b),
+            watch("5", c), watch("6", c), watch("7", d, 0.5f),   // d: 0.5 < 1.0
+            watch("8", e), watch("9", e)
         )
-        val chosen = ForYouRule.watchedChannels(watches, subscribed = setOf(b), hidden = emptySet(), disliked = mapOf(c to 1), now = now)
-        assertEquals(listOf(a), chosen)
+        val disliked = mapOf(c to listOf(now - day, now - 2 * day), e to listOf(now - day))
+        val chosen = ForYouRule.watchedChannels(watches, subscribed = setOf(b), hidden = emptySet(), disliked = disliked, now = now)
+        // c has 2 disliked videos: left out; e has one: still followed.
+        assertEquals(listOf(a, e), chosen)
     }
 
     // ---- scores ------------------------------------------------------------------------------
@@ -155,7 +159,7 @@ class ForYouRuleTest {
     fun `popularity adds at most 0_25, impressions discount, disliked channels sink`() {
         val user = UserSignals(
             watches = emptyList(), subscribed = emptySet(), starred = emptySet(),
-            dislikedChannels = mapOf("UCbad" to 1),
+            dislikedChannels = mapOf("UCbad" to listOf(now - hour)),
             impressions = mapOf(
                 "seen2" to Impression(2, now - 2 * day),
                 "seenOld" to Impression(5, now - 4 * day)   // older than 3 days: forgotten
@@ -174,7 +178,8 @@ class ForYouRuleTest {
         assertEquals(2.5 * 0.36, result.getValue("seen2").score, 1e-9)
         assertEquals(2, result.getValue("seen2").impressions)
         assertEquals(2.5, result.getValue("seenOld").score, 1e-9)
-        assertEquals(2.0, result.getValue("bad").score, 1e-9)
+        // One dislike an hour ago: 0.25 x 0.5^(1 / 24 / 90).
+        assertEquals(2.5 - 0.25 * 0.5.pow(1.0 / 24 / 90), result.getValue("bad").score, 1e-9)
     }
 
     // ---- order -------------------------------------------------------------------------------
@@ -272,14 +277,17 @@ class ForYouRuleTest {
     }
 
     @Test
-    fun `not interested lowers the channel a little, a dislike more`() {
+    fun `not interested and a dislike each lower the channel by 0_25, together at most 0_5`() {
         val scaled = mapOf("UC1" to 0.8, "UC2" to 0.8)
-        val a = ForYouRule.channelAffinity(scaled, disliked = mapOf("UC1" to 1), notInterested = mapOf("UC2" to 1, "UC3" to 2))
-        assertEquals(0.3, a.getValue("UC1"), 1e-9)
+        val a = ForYouRule.channelAffinity(scaled, disliked = mapOf("UC1" to 1.0, "UC3" to 1.0), notInterested = mapOf("UC2" to 1.0, "UC3" to 2.0))
+        assertEquals(0.55, a.getValue("UC1"), 1e-9)
         assertEquals(0.55, a.getValue("UC2"), 1e-9)
         assertEquals(-0.5, a.getValue("UC3"), 1e-9)
-        val many = ForYouRule.channelAffinity(emptyMap(), emptyMap(), notInterested = mapOf("UC4" to 9))
-        assertEquals(-1.0, many.getValue("UC4"), 1e-9)
+        val many = ForYouRule.channelAffinity(emptyMap(), emptyMap(), notInterested = mapOf("UC4" to 9.0))
+        assertEquals(-0.5, many.getValue("UC4"), 1e-9)
+        // Quick exits are not rejections: they still add up beyond the limit (within -1..1).
+        val left = ForYouRule.channelAffinity(emptyMap(), mapOf("UC5" to 4.0), quickExits = mapOf("UC5" to 2))
+        assertEquals(-0.8, left.getValue("UC5"), 1e-9)
     }
 
     @Test
@@ -288,7 +296,7 @@ class ForYouRuleTest {
             watches = listOf(watch("w", "UC1", 1f, 48)),
             subscribed = emptySet(),
             starred = emptySet(),
-            notInterestedChannels = mapOf("UC1" to 1)
+            notInterestedChannels = mapOf("UC1" to listOf(now))
         )
         val plain = UserSignals(listOf(watch("w", "UC1", 1f, 48)), emptySet(), emptySet())
         val candidates = ForYouCandidates(related = mapOf("w" to listOf(video("x", channel = "UC1"))))
@@ -319,6 +327,62 @@ class ForYouRuleTest {
         assertEquals(s.score, s.features.getValue("score"), 1e-9)
         assertTrue(s.newChannel)
         assertEquals(0, s.interest)
+    }
+
+    // ---- version 6 (December 2026): softer dislikes ------------------------------------------
+
+    @Test
+    fun `a rejection counts half after 90 days`() {
+        val faded = ForYouRule.fadedCounts(
+            mapOf("UC1" to listOf(now, now - 90 * day, now - 180 * day), "UC2" to listOf(now + hour)),
+            now
+        )
+        assertEquals(1.0 + 0.5 + 0.25, faded.getValue("UC1"), 1e-9)
+        // A time a little ahead of the clock counts in full, not more.
+        assertEquals(1.0, faded.getValue("UC2"), 1e-9)
+        assertEquals(0.25, ForYouRule.rejectionPenalty(1.0, 0.0), 1e-9)
+        assertEquals(0.5, ForYouRule.rejectionPenalty(1.0, 1.0), 1e-9)
+        assertEquals(0.5, ForYouRule.rejectionPenalty(3.0, 2.0), 1e-9)
+        assertEquals(0.375, ForYouRule.rejectionPenalty(1.0, 0.5), 1e-9)
+    }
+
+    @Test
+    fun `dislikes lower a channel's other videos by 0_25 each, fading, at most 0_5`() {
+        val ids = listOf("once", "thrice", "old", "mixed", "plain")
+        val seeds = ids.map { watch("s$it", "UCs$it") to 1.0 }
+        val candidates = ForYouCandidates(related = ids.associate { "s$it" to listOf(video(it, "UC$it")) })
+        val user = UserSignals(
+            watches = emptyList(), subscribed = emptySet(), starred = emptySet(),
+            dislikedChannels = mapOf(
+                "UConce" to listOf(now),
+                "UCthrice" to listOf(now, now - day, now - 2 * day),
+                "UCold" to listOf(now - 90 * day),
+                "UCmixed" to listOf(now)
+            ),
+            notInterestedChannels = mapOf("UCmixed" to listOf(now, now))
+        )
+        val result = ForYouRule.score(candidates, user, seeds, now).associate { it.video.videoId to it.score }
+        val plain = result.getValue("plain")
+        assertEquals(2.5, plain, 1e-9)
+        assertEquals(0.25, plain - result.getValue("once"), 1e-9)
+        assertEquals(0.5, plain - result.getValue("thrice"), 1e-9)
+        assertEquals(0.125, plain - result.getValue("old"), 1e-9)
+        assertEquals(0.5, plain - result.getValue("mixed"), 1e-9)
+    }
+
+    @Test
+    fun `one dislike no longer keeps a channel from being a neighbour, two do`() {
+        val once = "UC" + "o".repeat(22)
+        val twice = "UC" + "t".repeat(22)
+        val disliked = mapOf(once to listOf(now - day), twice to listOf(now - 200 * day, now - 300 * day), "UCx" to emptyList())
+        // Old dislikes count: the number of disliked videos, not their age, keeps a channel out.
+        assertEquals(setOf(twice), ForYouRule.leftOutByDislikes(disliked))
+        val related = mapOf(
+            "s1" to listOf(video("a1", once), video("b1", twice)),
+            "s2" to listOf(video("a2", once), video("b2", twice))
+        )
+        val neighbours = ForYouRule.neighbourChannels(related, mapOf("s1" to 1.0, "s2" to 1.0), ForYouRule.leftOutByDislikes(disliked))
+        assertEquals(listOf(once), neighbours)
     }
 
 }

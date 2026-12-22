@@ -54,7 +54,7 @@ class MusicForYouRepository(private val context: Context) {
         val signals: MusicSignals,
         val pool: List<Pair<SongPlay, Double>>,
         val follow: List<String>,
-        /** Artists that are not new: listened to, followed, hidden, disliked (keys and channel ids). */
+        /** Artists that are not new: listened to, followed, hidden, 2 or more songs disliked (keys and channel ids). */
         val knownArtists: Set<String>
     )
 
@@ -110,6 +110,11 @@ class MusicForYouRepository(private val context: Context) {
     @Volatile
     private var dirty = false
 
+    /** How dislikes acted on the last list made (Settings; kept in the file); null before one. */
+    @Volatile
+    internal var dislikes: DislikeCounts? = null
+        private set
+
     /** Reads the saved state (once). */
     suspend fun load() = withContext(Dispatchers.IO) {
         if (loaded) return@withContext
@@ -142,6 +147,7 @@ class MusicForYouRepository(private val context: Context) {
                 }
                 root.optJSONArray("seen")?.let { a -> for (i in 0 until a.length()) seen.add(a.optString(i)) }
                 root.optJSONArray("logged")?.let { a -> for (i in 0 until a.length()) logged.add(a.optString(i)) }
+                dislikes = DislikeCounts.fromJson(root.optJSONArray("dislikes"))
                 root.optJSONObject("features")?.let { o ->
                     o.keys().forEach { id ->
                         val f = o.optJSONObject(id) ?: return@forEach
@@ -212,9 +218,14 @@ class MusicForYouRepository(private val context: Context) {
             rememberFeatures(ranked.songs, items, fresh = true)
             val byId = ranked.songs.associateBy { it.song.videoId }
             val first = items.take(32).mapNotNull { byId[it.videoId] }
+            // Counts only (no titles or names): artists a dislike lowers, and those left out of C and S.
+            val disliked = inputs.signals.dislikedArtists
+            val counts = DislikeCounts(disliked.size, MusicForYouRule.leftOutByDislikes(disliked).size)
+            dislikes = counts
             android.util.Log.i(
                 "StreamShield",
                 "Quick picks: ${items.size} songs of ${ranked.songs.size}; interests ${ranked.shares.size}; similar artists ${similarIds.size}; " +
+                    "disliked artists ${counts.lowered} lowered, ${counts.leftOut} left out; " +
                     "first 32: ${first.count { it.newArtist }} new artist, by source " + first.groupingBy { it.song.source.name.lowercase() }.eachCount()
             )
             prune(inputs, now)
@@ -270,7 +281,9 @@ class MusicForYouRepository(private val context: Context) {
             for (id in videoIds) {
                 if (!logged.add(id)) continue
                 val position = state.items.indexOfFirst { it.videoId == id }
-                if (position >= 0) log.shown(id, now, state.generation, position, itemFeatures[id].orEmpty())
+                if (position < 0) continue
+                val s = state.items[position]
+                log.shown(id, now, state.generation, position, itemFeatures[id].orEmpty(), s.title, s.artist)
             }
         }
     }
@@ -288,14 +301,23 @@ class MusicForYouRepository(private val context: Context) {
     /** What Quick picks showed and what was opened (for learning and Settings' numbers). */
     fun readLog(since: Long): Pair<List<RecLog.Shown>, List<RecLog.Opened>> = log.read(since)
 
-    /** With the watch history: the log of what was shown and opened, and what was learned, go too. */
+    /**
+     * With the watch history: the log of what was shown and opened (and its titles,
+     * [RecTitleLog]), and what was learned, go too.
+     */
     fun clearLog() {
         log.clear()
         learner.clear()
     }
 
-    /** The last week of Quick picks and what its ranking learned, for Settings (IO thread). */
-    suspend fun stats(now: Long = System.currentTimeMillis()): RecStats = withContext(Dispatchers.IO) { learner.stats(log, now) }
+    /**
+     * The last week of Quick picks, what its ranking learned and how dislikes acted on the last
+     * list, for Settings (IO thread).
+     */
+    suspend fun stats(now: Long = System.currentTimeMillis()): RecStats = withContext(Dispatchers.IO) {
+        load()
+        learner.stats(log, now).copy(dislikes = dislikes)
+    }
 
     /** The learned ranking's scores once it has learned enough (see [ForYouRepository]); else the rule's. */
     private suspend fun learned(scored: List<ScoredSong>, now: Long, random: Random): List<ScoredSong> {
@@ -354,11 +376,12 @@ class MusicForYouRepository(private val context: Context) {
         val saved = playlistItems.filter { it.playlistId != likedId }.map { it.videoId }.toSet()
         val addedAt = playlistItems.groupBy { it.videoId }.mapValues { (_, list) -> list.maxOf { it.addedAt } }
         val feedback = dao.allFeedback()
-        fun targets(type: FeedbackType) = feedback.filter { it.type == type.name }.map { it.targetId }.toSet()
-        val notInterested = targets(FeedbackType.NOT_INTERESTED)
-        val disliked = targets(FeedbackType.DISLIKED)
+        // Target id -> when it was given (dislikes and "Not interested" fade with age).
+        fun given(type: FeedbackType): Map<String, Long> = feedback.filter { it.type == type.name }.associate { it.targetId to it.at }
+        val notInterested = given(FeedbackType.NOT_INTERESTED)
+        val disliked = given(FeedbackType.DISLIKED)
         // Hidden channels, and the artists they belong to (songs often come from "- Topic" channels).
-        val hiddenIds = targets(FeedbackType.HIDE_CHANNEL)
+        val hiddenIds = given(FeedbackType.HIDE_CHANNEL).keys
         val hiddenChannels = hiddenIds + videos.values.filter { it.channelId in hiddenIds }
             .map { MusicForYouRule.artistKey(it.channelName, it.channelId) }.filter { it.isNotBlank() }
         // Listened = time actually played (the play log), else the furthest point reached.
@@ -382,16 +405,17 @@ class MusicForYouRepository(private val context: Context) {
                 saved = id in saved
             )
         }
-        fun byArtist(ids: Set<String>): Map<String, Int> {
-            val out = HashMap<String, Int>()
+        // Songs by artist key, with what to keep of each (e.g. when it was disliked).
+        fun <T> byArtist(ids: Collection<String>, value: (String) -> T): Map<String, List<T>> {
+            val out = HashMap<String, MutableList<T>>()
             for (id in ids) {
                 val v = videos[id] ?: continue
                 val key = MusicForYouRule.artistKey(v.channelName, v.channelId)
-                if (key.isNotBlank()) out[key] = (out[key] ?: 0) + 1
+                if (key.isNotBlank()) out.getOrPut(key) { ArrayList() }.add(value(id))
             }
             return out
         }
-        val dislikedArtists = byArtist(disliked)
+        val dislikedArtists = byArtist(disliked.keys) { disliked.getValue(it) }
         // Skipped at once (only songs the play log knows), as Home's quick exits.
         val skipped = plays.filter { p ->
             val l = listened[p.videoId] ?: return@filter false
@@ -401,10 +425,10 @@ class MusicForYouRepository(private val context: Context) {
         val signals = MusicSignals(
             plays = plays,
             dislikedArtists = dislikedArtists,
-            notInterestedArtists = byArtist(notInterested),
-            skippedArtists = byArtist(skipped),
+            notInterestedArtists = byArtist(notInterested.keys) { notInterested.getValue(it) },
+            skippedArtists = byArtist(skipped) { it }.mapValues { it.value.size },
             impressions = synchronized(this) { HashMap(impressions) },
-            excludedIds = notInterested + disliked + skipped,
+            excludedIds = notInterested.keys + disliked.keys + skipped,
             hiddenChannels = hiddenChannels
         )
         val own = MusicForYouRule.seedPool(plays, now)
@@ -417,7 +441,8 @@ class MusicForYouRepository(private val context: Context) {
         }
         known += follow
         known += hiddenChannels
-        known += dislikedArtists.keys
+        // One dislike may be about that song only: an artist stays a possible suggestion until two.
+        known += MusicForYouRule.leftOutByDislikes(dislikedArtists)
         return Inputs(signals, pool, follow, known)
     }
 
@@ -609,6 +634,7 @@ class MusicForYouRepository(private val context: Context) {
                 .put("at", _state.value.refreshedAt)
                 .put("gen", _state.value.generation)
                 .put("items", songsJson(_state.value.items))
+            dislikes?.let { root.put("dislikes", it.toJson()) }
             synchronized(this) {
                 root.put("upNext", cacheJson(upNext))
                 root.put("related", cacheJson(related))

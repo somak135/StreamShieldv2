@@ -14,7 +14,9 @@ import java.io.File
  * - shown: a video or song was on screen for the first time in a list (generation), with its
  *   place and the numbers the ranking used for it ([features]);
  * - opened: it was opened from the list.
- * How long it was then watched comes from the play log (play_events).
+ * How long it was then watched comes from the play log (play_events). The titles and channel
+ * names of what was shown go to a file of their own that stays out of Android's backups
+ * ([titles], [RecTitleLog]); it is written and cleared with this one.
  */
 class RecLog(private val context: Context, private val name: String) {
 
@@ -24,13 +26,21 @@ class RecLog(private val context: Context, private val name: String) {
     private val file: File get() = File(context.filesDir, name)
     private val pending = ArrayList<String>()
 
+    /** The titles and channel names of what was shown (no-backup storage). */
+    val titles = RecTitleLog(context, RecTitleLog.fileFor(name))
+
+    /**
+     * A pick on screen for the first time in a list; its [title] and [channel] (or artist) name go
+     * to [titles] only.
+     */
     @Synchronized
-    fun shown(id: String, at: Long, generation: Int, position: Int, features: Map<String, Double>) {
+    fun shown(id: String, at: Long, generation: Int, position: Int, features: Map<String, Double>, title: String = "", channel: String = "") {
         val f = JSONObject()
         features.forEach { (k, v) -> if (v.isFinite()) f.put(k, Math.round(v * 1000) / 1000.0) }
         pending.add(
             JSONObject().put("t", "s").put("id", id).put("at", at).put("g", generation).put("p", position).put("f", f).toString()
         )
+        titles.shown(id, at, title, channel)
     }
 
     /** An opening is rare and worth keeping: written at once (on a background thread). */
@@ -39,8 +49,9 @@ class RecLog(private val context: Context, private val name: String) {
         WRITER.execute { flush() }
     }
 
-    /** Appends what was kept in memory (IO thread). */
+    /** Appends what was kept in memory, titles too (IO thread). */
     fun flush() {
+        titles.flush()
         val lines: List<String>
         synchronized(this) {
             if (pending.isEmpty()) return
@@ -89,9 +100,11 @@ class RecLog(private val context: Context, private val name: String) {
         return shown to opened
     }
 
+    /** Forgets everything (with the watch history), the titles too. */
     fun clear() {
         synchronized(this) { pending.clear() }
         synchronized(LOCK) { file.delete() }
+        titles.clear()
     }
 
     private fun prune(now: Long) {
