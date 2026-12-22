@@ -1,7 +1,12 @@
 package com.example.ai
 
+import android.content.Context
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.test.core.app.ApplicationProvider
+import com.example.engine.AdBlockShieldEngine
+import com.example.ui.components.ASK_SPARKLE_PATH
+import com.example.ui.components.AskSparkleIcon
 import com.example.ui.components.answerText
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -107,6 +112,14 @@ class AskTest {
         assertTrue(other.text.startsWith("Key points"))
         assertTrue(other.text.contains("◦  one example at 2:43"))
         assertFalse(other.text.contains("\n\n"))
+    }
+
+    @Test
+    fun `the app's sparkle is the one the page draws under videos`() {
+        val script = AdBlockShieldEngine.shieldScript(ApplicationProvider.getApplicationContext<Context>())
+        assertTrue(script.contains("var ASK_ICON = '$ASK_SPARKLE_PATH';"))
+        assertEquals(24f, AskSparkleIcon.viewportWidth, 0f)
+        assertEquals(1, AskSparkleIcon.root.size)
     }
 
     @Test

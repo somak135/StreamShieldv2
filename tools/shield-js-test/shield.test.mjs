@@ -1536,6 +1536,76 @@ console.log('A song the app opened is started once it can play');
     await context.close();
 }
 
+// YouTube's action row under the video (like, dislike, share, more), as on m.youtube.com: round
+// icon buttons of `size` px (YouTube's real size was not measured; its own AI disc is 40 dp).
+async function addActionRow(page, size = 40) {
+    await page.evaluate((size) => {
+        const style = document.createElement('style');
+        style.textContent = '.ytCompactifyVideoActionBarViewModelActionButtons { display: flex; color: rgb(15, 15, 15); }\n' +
+            '.ytCompactifyVideoActionBarViewModelActionButtons button { width: ' + size + 'px; height: ' + size + 'px; padding: 0; ' +
+            'border: 0; border-radius: 50%; background: none; color: inherit; display: inline-flex; align-items: center; ' +
+            'justify-content: center; vertical-align: top; }\n' +
+            '.ytCompactifyVideoActionBarViewModelActionButtons svg { width: 24px; height: 24px; display: block; }';
+        document.head.appendChild(style);
+        const row = document.createElement('div');
+        row.className = 'ytCompactifyVideoActionBarViewModelActionButtons';
+        row.innerHTML = '<like-button-view-model><button aria-label="like this video"></button></like-button-view-model>' +
+            '<dislike-button-view-model><button aria-label="Dislike this video"></button></dislike-button-view-model>' +
+            '<button-view-model id="shareModel"><button aria-label="Share"><div><svg viewBox="0 0 24 24"><path d="M1 1"></path></svg></div></button></button-view-model>' +
+            '<yt-overflow-menu-button-view-model><button aria-label="More actions"></button></yt-overflow-menu-button-view-model>';
+        document.body.appendChild(row);
+        window.__rowClicks = 0;
+        row.addEventListener('click', () => { window.__rowClicks++; });
+    }, size);
+}
+
+// How the ✦ looks: its entrance classes, the star's fill and gradient stops, the disc behind it,
+// and its box next to the Share button's.
+const askLook = (page) => page.evaluate(() => {
+    const b = document.getElementById('ss-ask-button');
+    if (!b) return null;
+    const svg = b.querySelector('svg');
+    const path = b.querySelector('path');
+    const share = b.parentNode.querySelector('button[aria-label="Share"]');
+    const disc = getComputedStyle(b, '::before');
+    const star = getComputedStyle(svg);
+    const box = b.getBoundingClientRect();
+    const shareBox = share.getBoundingClientRect();
+    const stops = Array.from(b.querySelectorAll('#ss-ask-flare stop'));
+    return {
+        classes: Array.from(b.classList).filter((c) => /^ss-ask-/.test(c)),
+        fill: getComputedStyle(path).fill,
+        fillAttr: path.getAttribute('fill'),
+        stops: stops.map((s) => getComputedStyle(s).stopColor),
+        stopAttrs: stops.map((s) => s.getAttribute('stop-color')),
+        offsets: stops.map((s) => s.getAttribute('offset')),
+        disc: { width: disc.width, height: disc.height, radius: disc.borderRadius, opacity: disc.opacity, z: disc.zIndex,
+            animation: disc.animationName, content: disc.content },
+        star: { opacity: star.opacity, animation: star.animationName, transform: star.transform },
+        box: [box.width, box.height],
+        shareBox: [shareBox.width, shareBox.height],
+        intro: window.__streamShield.internals.askIntro()
+    };
+});
+const LIGHT_FLARE = ['rgb(162, 107, 18)', 'rgb(180, 90, 30)', 'rgb(200, 71, 58)', 'rgb(192, 58, 112)', 'rgb(155, 77, 181)'];
+const DARK_FLARE = ['rgb(255, 218, 140)', 'rgb(255, 178, 118)', 'rgb(255, 136, 111)', 'rgb(241, 108, 158)', 'rgb(215, 123, 230)'];
+const sameList = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// Waits for the ✦'s entrance and returns what it looked like as it started.
+const awaitIntro = (page, timeout = 5000) => page.waitForFunction(() => {
+    const b = document.getElementById('ss-ask-button');
+    if (!b || !b.classList.contains('ss-ask-intro')) return false;
+    return { afterFrame: Date.now() - window.__streamShield.internals.askIntro().frameAt,
+        star: getComputedStyle(b.querySelector('svg')).animationName,
+        disc: getComputedStyle(b, '::before').animationName };
+}, null, { timeout, polling: 20 }).then((h) => h.jsonValue()).catch(() => null);
+// The page's video starts again (a new video in the same page: 'playing', then its first frame).
+const replay = (page) => page.evaluate(async () => {
+    const v = document.querySelector('video');
+    v.pause();
+    v.currentTime = 0;
+    await v.play();
+});
+
 // ---------------------------------------------------------------------------------------------
 console.log('Ask about this video: the ✦ button');
 {
@@ -1548,19 +1618,8 @@ console.log('Ask about this video: the ✦ button');
             set(v) { if (window.__trustedTypes && typeof v === 'string') throw new TypeError("This document requires 'TrustedHTML' assignment."); desc.set.call(this, v); }
         });
     });
-    // YouTube's action row under the video (like, dislike, share, more), as on m.youtube.com.
-    await page.evaluate(() => {
-        const row = document.createElement('div');
-        row.className = 'ytCompactifyVideoActionBarViewModelActionButtons';
-        row.innerHTML = '<like-button-view-model><button aria-label="like this video"></button></like-button-view-model>' +
-            '<dislike-button-view-model><button aria-label="Dislike this video"></button></dislike-button-view-model>' +
-            '<button-view-model id="shareModel"><button aria-label="Share"><div><svg viewBox="0 0 24 24"><path d="M1 1"></path></svg></div></button></button-view-model>' +
-            '<yt-overflow-menu-button-view-model><button aria-label="More actions"></button></yt-overflow-menu-button-view-model>';
-        document.body.appendChild(row);
-        window.__rowClicks = 0;
-        row.addEventListener('click', () => { window.__rowClicks++; });
-        window.__trustedTypes = true;
-    });
+    await addActionRow(page);
+    await page.evaluate(() => { window.__trustedTypes = true; });
     const askButton = () => page.evaluate(() => {
         const b = document.getElementById('ss-ask-button');
         if (!b) return null;
@@ -1570,11 +1629,62 @@ console.log('Ask about this video: the ✦ button');
     });
     await page.evaluate(() => window.__streamShield.setConfig({}));
     check('Ask off (the default): no button', (await askButton()) === null);
+    check('Ask off: no ✦ stylesheet', await page.evaluate(() => !document.getElementById('streamshield-ask')));
     await page.evaluate(() => window.__streamShield.setConfig({ ask: true }));
     const shown = await askButton();
     check('Ask on: an "Ask" button right after Share, with the app\'s sparkle; the row keeps YouTube\'s 4 items', shown &&
         JSON.stringify(shown.order) === JSON.stringify(['like this video', 'Dislike this video', 'Share', 'Ask', 'More actions']) &&
         shown.items === 4 && /^M12 2Q13 11/.test(shown.icon), shown);
+    const look = await askLook(page);
+    check('the ✦ waits hidden for its entrance (no first frame yet)', sameList(look.classes, ['ss-ask-pending']) &&
+        look.star.opacity === '0' && look.disc.opacity === '0' && look.intro.how === '', look);
+    check('the star is filled with the logo\'s gradient, the text colour as its fallback',
+        /^url\("?#ss-ask-flare"?\) rgb\(15, 15, 15\)$/.test(look.fill) && look.fillAttr === 'url(#ss-ask-flare) currentColor', look.fill);
+    check('the gradient runs gold to orchid in the deepened colours on the cream (the default)', sameList(look.stops, LIGHT_FLARE) &&
+        sameList(look.offsets, ['0', '0.25', '0.5', '0.75', '1']), look.stops);
+    check('a disc behind the star: 40 px round on a 40 px button, under the icon', look.disc.width === '40px' &&
+        look.disc.height === '40px' && look.disc.radius === '50%' && look.disc.z === '-1' && look.disc.content === '""', look.disc);
+    check('the ✦ keeps the Share button\'s exact box', Math.abs(look.box[0] - look.shareBox[0]) < 0.5 &&
+        Math.abs(look.box[1] - look.shareBox[1]) < 0.5 && look.box[0] > 0, { box: look.box, share: look.shareBox });
+    const layout = await page.evaluate(() => {
+        const row = document.querySelector('.ytCompactifyVideoActionBarViewModelActionButtons');
+        const measure = () => Array.from(row.querySelectorAll('button')).map((x) => {
+            const r = x.getBoundingClientRect();
+            return [r.left, r.top, r.width, r.height].map((n) => Math.round(n * 10) / 10).join(',');
+        }).join(' ') + ' row ' + row.getBoundingClientRect().width;
+        const sheet = document.getElementById('streamshield-ask').sheet;
+        const styled = measure();
+        sheet.disabled = true;
+        const plain = measure();
+        const stops = Array.from(document.querySelectorAll('#ss-ask-flare stop')).map((s) => getComputedStyle(s).stopColor);
+        const fill = getComputedStyle(document.querySelector('#ss-ask-button path')).fill;
+        sheet.disabled = false;
+        return { styled, plain, stops, fill };
+    });
+    check('the look moves nothing in the row (same boxes without its stylesheet)', layout.styled === layout.plain, layout);
+    check('without its stylesheet the star is the text colour (it never disappears)',
+        layout.stops.every((c) => c === 'rgb(15, 15, 15)') && /rgb\(15, 15, 15\)$/.test(layout.fill), layout);
+    const themes = await page.evaluate(() => {
+        const stops = () => Array.from(document.querySelectorAll('#ss-ask-flare stop')).map((s) => getComputedStyle(s).stopColor);
+        const root = document.documentElement;
+        root.classList.add('ss-black');
+        const black = stops();
+        root.classList.remove('ss-black');
+        return { black };
+    });
+    check('on a black page (html.ss-black) the logo\'s own colours', sameList(themes.black, DARK_FLARE), themes);
+    await page.emulateMedia({ colorScheme: 'dark' });
+    const unmarked = await page.evaluate(() => {
+        const stops = () => Array.from(document.querySelectorAll('#ss-ask-flare stop')).map((s) => getComputedStyle(s).stopColor);
+        const dark = stops();
+        document.documentElement.classList.add('ss-cream');
+        const cream = stops();
+        document.documentElement.classList.remove('ss-cream');
+        return { dark, cream };
+    });
+    await page.emulateMedia({ colorScheme: 'light' });
+    check('a dark page not marked yet follows prefers-color-scheme; a cream page stays deepened',
+        sameList(unmarked.dark, DARK_FLARE) && sameList(unmarked.cream, LIGHT_FLARE), unmarked);
     await page.evaluate(() => { window.__bridgeLog.length = 0; document.getElementById('ss-ask-button').click(); });
     const log = await page.evaluate(() => ({ asks: window.__bridgeLog.filter((e) => e[0] === 'ask'), rowClicks: window.__rowClicks }));
     check('a tap opens Ask for this video, and YouTube does not see it', log.asks.length === 1 && log.asks[0][1] === 'abc123def45' && log.rowClicks === 0, log);
@@ -1605,9 +1715,134 @@ console.log('Ask about this video: the ✦ button');
     });
     check('a row YouTube keeps hiding: the ✦ steps aside for this video', !gaveUp.ask, gaveUp);
     await page.evaluate(() => window.__streamShield.setConfig({ ask: false }));
-    check('Ask turned off: the button is gone at once', (await askButton()) === null);
+    check('Ask turned off: the button and its stylesheet are gone at once', (await askButton()) === null &&
+        await page.evaluate(() => !document.getElementById('streamshield-ask')));
     await page.evaluate(() => { window.__streamShield.setConfig({ ask: true }); history.pushState({}, '', '/shorts/short123456'); window.__streamShield.setConfig({ ask: true }); });
     check('not on Shorts', (await askButton()) === null);
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log("Ask about this video: the ✦'s entrance and press");
+{
+    const { context, page } = await openWatchPage({ ask: true });
+    await addActionRow(page);
+    await page.evaluate(() => window.__streamShield.setConfig({}));
+    check('put in before the video shows: waiting, hidden', sameList((await askLook(page)).classes, ['ss-ask-pending']));
+    await page.evaluate(() => document.querySelector('video').play());
+    const first = await awaitIntro(page);
+    check('the entrance plays once the first frame is reported and the placeholder is gone (650 ms)',
+        first && first.afterFrame >= 600 && first.afterFrame < 1500, first);
+    check('the star twinkles and the disc grows in', first && first.star === 'ss-ask-twinkle' && first.disc === 'ss-ask-wash', first);
+    await sleep(800);
+    const rest = await askLook(page);
+    check('then it rests: no classes left, the star shown, the wash 20% on the cream', sameList(rest.classes, []) &&
+        rest.star.opacity === '1' && rest.star.animation === 'none' && rest.disc.opacity === '0.2' && rest.intro.how === 'twinkle', rest);
+    await page.hover('#ss-ask-button');
+    await page.mouse.down();
+    await sleep(250);
+    const pressed = await askLook(page);
+    await page.mouse.up();
+    await sleep(250);
+    const released = await askLook(page);
+    check('a press shows: the wash doubles and the star shrinks a little', pressed.disc.opacity === '0.4' &&
+        /^matrix\(0\.88, 0, 0, 0\.88/.test(pressed.star.transform), pressed);
+    check('and goes back when released', released.disc.opacity === '0.2' && released.star.transform === 'none', released);
+    const dark = await page.evaluate(async () => {
+        document.documentElement.classList.add('ss-black');
+        await new Promise((r) => setTimeout(r, 250));    // the wash eases to its new strength
+        const o = getComputedStyle(document.getElementById('ss-ask-button'), '::before').opacity;
+        document.documentElement.classList.remove('ss-black');
+        return o;
+    });
+    check('the wash is 30% on black', dark === '0.3', dark);
+    // A refit (YouTube's row measured again): the ✦ is put in again, without a second entrance.
+    await page.evaluate(() => { document.getElementById('ss-ask-button').remove(); window.__streamShield.setConfig({}); });
+    const refit = await askLook(page);
+    await sleep(900);
+    const refitLater = await askLook(page);
+    check('put in again for the same video: shown at once, no second entrance', refit && sameList(refit.classes, []) &&
+        refit.star.opacity === '1' && sameList(refitLater.classes, []), { refit, refitLater });
+    // The next video in the same page (YouTube keeps the row): waiting again, then its own entrance.
+    await page.evaluate(() => { history.pushState({}, '', '/watch?v=other123456'); window.__streamShield.setConfig({}); });
+    const next = await askLook(page);
+    check('the next video: the ✦ waits for that video\'s first frame', next && sameList(next.classes, ['ss-ask-pending']) &&
+        next.intro.id === 'other123456', next);
+    await replay(page);
+    const nextIntro = await awaitIntro(page);
+    check('and plays the entrance again for it', nextIntro && nextIntro.star === 'ss-ask-twinkle', nextIntro);
+    // The row is still transparent (YouTube measuring it): the entrance waits until it shows.
+    await sleep(800);
+    await page.evaluate(() => {
+        history.pushState({}, '', '/watch?v=thirdVideo1');
+        window.__streamShield.setConfig({});
+        document.querySelector('.ytCompactifyVideoActionBarViewModelActionButtons').style.opacity = '0';
+    });
+    await replay(page);
+    await sleep(1100);
+    const whileHidden = await page.evaluate(() => window.__streamShield.internals.askIntro());
+    await page.evaluate(() => { document.querySelector('.ytCompactifyVideoActionBarViewModelActionButtons').style.opacity = '1'; });
+    const afterShown = await awaitIntro(page);
+    check('a transparent row: no entrance until it shows, then at once', whileHidden.id === 'thirdVideo1' && whileHidden.how === '' &&
+        afterShown && afterShown.star === 'ss-ask-twinkle', { whileHidden, afterShown });
+    // The page is not seen (under the app's tabs): the entrance waits for the user to see it.
+    await sleep(800);
+    await page.evaluate(() => { history.pushState({}, '', '/watch?v=fourthVideo'); window.__streamShield.setConfig({ pageShown: false }); });
+    await replay(page);
+    await sleep(1100);
+    const unseen = await page.evaluate(() => window.__streamShield.internals.askIntro());
+    const seen = await page.evaluate(() => {
+        window.__streamShield.setConfig({ pageShown: true });
+        const b = document.getElementById('ss-ask-button');
+        return { intro: b.classList.contains('ss-ask-intro'), star: getComputedStyle(b.querySelector('svg')).animationName };
+    });
+    check('a page not seen: no entrance, it plays when the page is seen again', unseen.id === 'fourthVideo' && unseen.how === '' &&
+        seen.intro && seen.star === 'ss-ask-twinkle', { unseen, seen });
+    // A video that shows no frame (paused before it started): the ✦ appears without the entrance.
+    await sleep(800);
+    await page.evaluate(() => {
+        window.__streamShield.internals.setAskIntroWait(300);
+        document.querySelector('video').pause();
+        history.pushState({}, '', '/watch?v=fifthVideo1');
+        window.__streamShield.setConfig({});
+    });
+    const waiting = await askLook(page);
+    await sleep(1000);
+    const gaveUp = await askLook(page);
+    check('no first frame: after a while on screen the ✦ simply shows', sameList(waiting.classes, ['ss-ask-pending']) &&
+        sameList(gaveUp.classes, []) && gaveUp.star.opacity === '1' && gaveUp.intro.how === 'no frame', { waiting, gaveUp });
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log('Ask about this video: the ✦ with less motion (prefers-reduced-motion)');
+{
+    const { context, page } = await openWatchPage({ ask: true }, undefined, '', { reducedMotion: 'reduce' });
+    await addActionRow(page, 32);
+    await page.evaluate(() => window.__streamShield.setConfig({}));
+    const look = await askLook(page);
+    check('shown at once, no waiting', look && sameList(look.classes, []) && look.star.opacity === '1' &&
+        look.disc.opacity === '0.2' && look.intro.how === 'less motion', look);
+    check('the disc fits a smaller button (32 px)', look && look.disc.width === '32px' && look.disc.height === '32px', look && look.disc);
+    await page.evaluate(() => document.querySelector('video').play());
+    await sleep(1200);
+    check('no entrance after the first frame', sameList((await askLook(page)).classes, []));
+    const forced = await page.evaluate(() => {
+        const b = document.getElementById('ss-ask-button');
+        b.classList.add('ss-ask-intro', 'ss-ask-pending');
+        const out = { star: getComputedStyle(b.querySelector('svg')).animationName, disc: getComputedStyle(b, '::before').animationName,
+            starOpacity: getComputedStyle(b.querySelector('svg')).opacity };
+        b.classList.remove('ss-ask-intro', 'ss-ask-pending');
+        return out;
+    });
+    check('the stylesheet itself plays no entrance and hides nothing', forced.star === 'none' && forced.disc === 'none' &&
+        forced.starOpacity === '1', forced);
+    await page.hover('#ss-ask-button');
+    await page.mouse.down();
+    await sleep(250);
+    const pressed = await askLook(page);
+    await page.mouse.up();
+    check('a press still shows (the wash), without movement', pressed.disc.opacity === '0.4' && pressed.star.transform === 'none', pressed);
     await context.close();
 }
 
