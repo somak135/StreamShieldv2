@@ -149,6 +149,7 @@ function bridgeInit(config) {
       onLikeTap: function (j) { window.__bridgeLog.push(['likeTap', JSON.parse(j)]); },
       onMusicQueue: function (j) { window.__bridgeLog.push(['musicQueue', JSON.parse(j)]); },
       onRelatedList: function (j) { window.__bridgeLog.push(['related', JSON.parse(j)]); },
+      onUprightFullscreen: function () { window.__bridgeLog.push(['upright']); },
       onMusicUpcoming: function (j) { window.__bridgeLog.push(['musicUpcoming', JSON.parse(j)]); },
       onVideoTopics: function (j) { window.__bridgeLog.push(['topics', JSON.parse(j)]); },
       onChannelAvatars: function (j) { window.__bridgeLog.push(['avatars', JSON.parse(j)]); },
@@ -1959,7 +1960,7 @@ console.log('Like / Dislike buttons');
 
 // ---------------------------------------------------------------------------------------------
 console.log('Pull-down gesture');
-async function drag(page, selector, dx, dy, steps = 8) {
+async function drag(page, selector, dx, dy, steps = 8, keep = false) {
     await page.evaluate(({ selector, dx, dy, steps }) => {
         const el = document.querySelector(selector);
         const r = el.getBoundingClientRect();
@@ -1974,11 +1975,11 @@ async function drag(page, selector, dx, dy, steps = 8) {
         el.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [], changedTouches: [touch(x0 + dx, y0 + dy)] }));
     }, { selector, dx, dy, steps });
     await sleep(80);
-    return page.evaluate(() => {
+    return page.evaluate((keep) => {
         const ends = window.__bridgeLog.filter((e) => e[0] === 'pullEnd').map((e) => e[1]);
-        window.__bridgeLog.length = 0;
+        if (!keep) window.__bridgeLog.length = 0;
         return ends;
-    });
+    }, keep);
 }
 {
     const { context, page } = await openWatchPage({ pull: 'refresh' });
@@ -2011,13 +2012,34 @@ async function drag(page, selector, dx, dy, steps = 8) {
 }
 {
     // The app takes pulls on the video natively (PlayerDragLayout): the page reports none of
-    // those, but still reports a pull from the top of the page below the video.
+    // those. A pull from the top of the page below the video opens it full screen, upright: the
+    // page tells the app, then presses YouTube's own full-screen button.
     const { context, page } = await openWatchPage({ pull: 'minimize', nativePull: true });
     let ends = await drag(page, 'video', 0, 200);
     check('native pull: a pull on the video is left to the app', ends.length === 0, ends);
-    ends = await drag(page, '.slim-video-information-title', 0, 200);
-    check('native pull: a pull from the top of the page below the video is still reported',
-        ends.length === 1 && ends[0].mode === 'minimize', ends);
+    await page.evaluate(() => {
+        const b = document.createElement('button');
+        b.className = 'icon-button fullscreen-icon';
+        b.addEventListener('click', () => window.__bridgeLog.push(['fullscreenClick']));
+        document.body.appendChild(b);
+    });
+    const log = () => page.evaluate(() => {
+        const l = window.__bridgeLog.map((e) => e[0]).filter((k) => k === 'upright' || k === 'fullscreenClick' || k === 'pullEnd');
+        window.__bridgeLog.length = 0;
+        return l;
+    });
+    await drag(page, '.slim-video-information-title', 0, 200, 8, true);
+    let l = await log();
+    check('below the video: upright full screen asked for, then YouTube\'s button pressed',
+        l.join() === 'upright,fullscreenClick', l);
+    await drag(page, '.slim-video-information-title', 0, 40, 8, true);
+    l = await log();
+    check('below the video: a short pull does nothing', l.length === 0, l);
+    await page.evaluate(() => history.pushState({}, '', '/results?search_query=x'));
+    await sleep(50);
+    ends = await drag(page, '.slim-video-information-title', 0, 200, 8, true);
+    l = await log();
+    check('not a video page: a pull below is still a minimize pull', ends.length === 1 && ends[0].mode === 'minimize' && !l.includes('upright'), [ends, l]);
     await context.close();
 }
 

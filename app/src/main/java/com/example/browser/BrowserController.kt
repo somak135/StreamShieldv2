@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -109,7 +110,12 @@ class BrowserController(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val usesDocumentStartScript = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
     private var fullscreenView: View? = null
+    /** Holds [fullscreenView] and takes a downward swipe on it (leaves full screen). */
+    private var fullscreenHolder: FullscreenDragLayout? = null
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
+    /** When the page asked for upright full screen (a pull below the video; uptime ms). */
+    @Volatile
+    private var uprightFullscreenAt = 0L
     private val fullscreenBackCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() = exitFullscreen()
     }
@@ -583,6 +589,15 @@ class BrowserController(
         @JavascriptInterface
         fun resumeAt(videoId: String?): Int = viewModel.resumeAtFor(videoId.orEmpty())
 
+        /**
+         * A pull below the video asks for full screen upright (the page presses YouTube's own
+         * full-screen button right after): kept here, read when the full-screen view arrives.
+         */
+        @JavascriptInterface
+        fun onUprightFullscreen(data: String?) {
+            uprightFullscreenAt = SystemClock.uptimeMillis()
+        }
+
         /** YouTube's related list for a video this page opened (Home's For you); parsed on this thread. */
         @JavascriptInterface
         fun onRelatedList(json: String?) {
@@ -749,8 +764,15 @@ class BrowserController(
         fullscreenView = view
         fullscreenCallback = callback
         view.setBackgroundColor(Color.BLACK)
+        // A downward swipe on the video leaves full screen, as in the YouTube app.
+        val holder = FullscreenDragLayout(activity).apply {
+            setBackgroundColor(Color.BLACK)
+            onExit = { exitFullscreen() }
+            addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+        fullscreenHolder = holder
         decor.addView(
-            view,
+            holder,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
 
@@ -760,7 +782,10 @@ class BrowserController(
         }
         val video = viewModel.videoState.value
         val portraitVideo = video.videoWidth in 1 until video.videoHeight
-        activity.requestedOrientation = if (portraitVideo) {
+        // Upright full screen (a pull below the video): the screen stays as the phone is held.
+        val upright = SystemClock.uptimeMillis() - uprightFullscreenAt < UPRIGHT_WINDOW_MS
+        uprightFullscreenAt = 0L
+        activity.requestedOrientation = if (portraitVideo || upright) {
             ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         } else {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -776,6 +801,8 @@ class BrowserController(
         fullscreenView = null
         fullscreenCallback = null
         (view.parent as? ViewGroup)?.removeView(view)
+        fullscreenHolder?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        fullscreenHolder = null
 
         WindowCompat.getInsetsController(activity.window, activity.window.decorView)
             .show(WindowInsetsCompat.Type.systemBars())
@@ -786,6 +813,9 @@ class BrowserController(
 
     companion object {
         private const val BRIDGE_NAME = "StreamShieldBridge"
+
+        /** [showFullscreenView]: a full-screen view this soon after the page's upright request is upright. */
+        private const val UPRIGHT_WINDOW_MS = 2_000L
 
         /** [open]: an in-page open whose address has not changed by then is loaded instead. */
         private const val IN_PAGE_FALLBACK_MS = 1_500L

@@ -230,10 +230,22 @@ installs on a phone over USB.
   stay the page's. Use raw (screen) coordinates: the layout slides down with the drag, and its
   own coordinates halved the distance. The release decision counts distance and speed from the
   touch-down (a fast flick can be taken over on its last move). The page script leaves such
-  pulls alone (`config.nativePull`) but still reports pulls that start below the video at the
-  top of the page. On the emulator `input swipe` flicks often pause before the finger lifts,
+  pulls alone (`config.nativePull`); a pull that starts below the video on a video page (page at
+  its top) opens the video full screen upright instead, as the YouTube app does (see below).
+  Elsewhere it still reports pulls from the top of the page. On the emulator `input swipe` flicks often pause before the finger lifts,
   and Android then reports no speed (by design): test flicks on a phone, or check the logged
   speed.
+- **Upright full screen and leaving full screen by swiping down** (YouTube app behaviour, checked
+  on the emulator 21 Dec 2026: down on the video minimizes, up on the video goes sideways full
+  screen, down below the video goes full screen upright with the video in the middle of black,
+  down on the video in full screen leaves it). A pull of 60+ CSS px below the video makes
+  `shield.js` call `onUprightFullscreen` (the app notes the time) and press YouTube's own
+  `button.fullscreen-icon` inside the touch (full screen needs the user's gesture); a
+  full-screen view arriving within 2 s keeps the screen as the phone is held. m.youtube has its
+  own upright full-screen controls (`enable-fullscreen-controls-for-portrait`). The full-screen
+  view sits in `FullscreenDragLayout`, which takes a downward swipe on the video (not in the top
+  12 % or bottom 20 %, where the controls are) and leaves full screen past 100 dp or a flick.
+  YouTube's "cinematic" glow is hidden in full screen (pure black, as the app).
 - **Opening a video without a reload (tier 2).** `BrowserController.open` asks the loaded
   m.youtube.com page to open a video itself (`window.__streamShield.openInPage`: a click on a
   temporary `/watch?v=…` link, which YouTube's router handles like a tapped related video).

@@ -7,6 +7,11 @@ Releases are published from version tags: <https://github.com/streamshield-app/S
 In [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) after `c6f91f2` (the fork
 keeps its application id `com.aistudio.streamshield.vytkzp`):
 
+- **Swipe down below the video for full screen, upright, as in the YouTube app.** The video
+  then plays in the middle of a black screen with YouTube's full-screen controls; swiping down
+  on the video leaves full screen (also the sideways full screen from YouTube's button). A swipe
+  down on the video itself still makes it small. Full screen is pure black around the video
+  (YouTube's coloured glow is hidden there).
 - **Recommendations, part 3: learning from you.** Home and Quick picks now learn, on the phone,
   which kinds of picks you actually open and watch (or listen to) most of the way, and which you
   skip, leave at once or mark "Not interested", and weigh their reasons accordingly. Until about

@@ -994,7 +994,12 @@
         'input, textarea, [contenteditable="true"], [contenteditable="plaintext-only"],',
         'ytm-expandable-video-description-body-renderer,',
         'ytm-expandable-video-description-body-renderer * {',
-        '  -webkit-touch-callout: default; -webkit-user-select: text; user-select: text; }'
+        '  -webkit-touch-callout: default; -webkit-user-select: text; user-select: text; }',
+        // Full screen is pure black around the video, as in the YouTube app: no "cinematic" glow
+        // (canvases tinted from the video) behind it. Separate rules: an unknown selector would
+        // drop a whole list.
+        ':fullscreen .player-cinematics, :fullscreen ytm-cinematic-container-renderer { display: none !important; }',
+        ':-webkit-full-screen .player-cinematics, :-webkit-full-screen ytm-cinematic-container-renderer { display: none !important; }'
     ].join('\n');
 
     // Video pages in the player page look like the YouTube app's: the video at the very top, not
@@ -2491,10 +2496,28 @@
         return !fixed || !!(fixed.matches && fixed.matches(PULL_TOP_BARS));
     }
 
+    // A pull that starts below the video on a video page (page at its top) opens the video full
+    // screen, upright: as in the YouTube app, the video sits in the middle of a black screen. The
+    // app keeps the screen upright for it (onUprightFullscreen). YouTube's own full-screen button
+    // is pressed inside the touch, so the page may go full screen.
+    var FULLSCREEN_PULL = 60;
+    function enterUprightFullscreen() {
+        if (document.fullscreenElement || document.webkitFullscreenElement) return;
+        report('onUprightFullscreen', '');
+        var button = document.querySelector('button.fullscreen-icon');
+        if (button) { button.click(); return; }
+        var el = document.getElementById('player-container-id') || document.getElementById('movie_player');
+        try { if (el && el.requestFullscreen) el.requestFullscreen(); } catch (e) {}
+    }
+
     function endPull(cancelled) {
         var p = pull;
         pull = null;
         if (!p || !p.active) return;
+        if (p.kind === 'fullscreen') {
+            if (!cancelled && p.distance >= FULLSCREEN_PULL) enterUprightFullscreen();
+            return;
+        }
         report('onPullEnd', JSON.stringify({
             mode: p.mode,
             distance: Math.round(p.distance || 0),
@@ -2509,8 +2532,10 @@
         if (mode === 'off' || !e.touches || e.touches.length !== 1) return;
         if (!pullStartsAt(e.target, mode)) return;
         var t = e.touches[0];
-        pull = { mode: mode, x0: t.clientX, y0: t.clientY, startY: 0, active: false, distance: 0,
-            lastY: t.clientY, lastT: Date.now(), vy: 0 };
+        var belowVideo = mode === 'minimize' && !isMusicSite() && !(e.target.closest && e.target.closest(PULL_VIDEO_AREA)) &&
+            document.documentElement.classList.contains('ss-watch');
+        pull = { mode: mode, kind: belowVideo ? 'fullscreen' : mode, x0: t.clientX, y0: t.clientY, startY: 0, active: false,
+            distance: 0, lastY: t.clientY, lastT: Date.now(), vy: 0 };
     }, { capture: true, passive: true });
 
     window.addEventListener('touchmove', function (e) {
@@ -2537,7 +2562,7 @@
         if (!pullFrame) {
             pullFrame = requestAnimationFrame(function () {
                 pullFrame = 0;
-                if (pull && pull.active) report('onPull', pull.mode + ':' + Math.round(pull.distance));
+                if (pull && pull.active && pull.kind !== 'fullscreen') report('onPull', pull.mode + ':' + Math.round(pull.distance));
             });
         }
     }, { capture: true, passive: true });
