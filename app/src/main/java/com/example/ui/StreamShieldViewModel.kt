@@ -701,6 +701,19 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     // ---- downloaded songs when the connection is gone (FallbackRule) and the up-next cache ----
     private val network = NetworkMonitor(application)
+
+    // ---- Ask about this video (optional, the user's own Gemini key; ai/AskController) ----
+    private val geminiKeys = com.example.ai.GeminiKeyStore(application)
+    private val _askTranscriptRequests = MutableSharedFlow<String>(extraBufferCapacity = 2)
+    /** The player page is asked for a video's captions (BrowserController.askTranscript). */
+    val askTranscriptRequests: SharedFlow<String> = _askTranscriptRequests
+    private val _seekRequests = MutableSharedFlow<Int>(extraBufferCapacity = 4)
+    /** A time in an Ask answer was tapped (BrowserController.seekTo). */
+    val seekRequests: SharedFlow<Int> = _seekRequests
+    private val askController = com.example.ai.AskController(viewModelScope, geminiKeys) { _askTranscriptRequests.tryEmit(it) }
+    val ask: StateFlow<com.example.ai.AskUiState> = askController.state
+    val geminiHasKey: StateFlow<Boolean> = geminiKeys.hasKey
+    val geminiKeyStatus: StateFlow<String> = askController.keyStatus
     /** Android has a working internet connection (the default network, validated). */
     val networkOnline: StateFlow<Boolean> get() = network.online
     private val upNext = UpNextCache(application, viewModelScope)
@@ -891,6 +904,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             }
         }
         viewModelScope.launch { network.online.collect { online -> if (online) refreshUpNext() } }
+        // Ask: another video closes the sheet of the previous one (its conversation is kept).
+        viewModelScope.launch {
+            _videoState.map { it.videoId }.distinctUntilChanged().collect { askController.onVideoChanged(it) }
+        }
         viewModelScope.launch {
             preferences.map { it.upNextCacheEnabled }.distinctUntilChanged().collect { on ->
                 if (on) refreshUpNext() else if (!fallbackActive) upNext.clear()
@@ -1460,6 +1477,40 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     fun toggleShowStartTime(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setShowStartTime(enabled) }
     }
+
+    /** "Ask about videos": off removes the ✦ button from the page (config) and every conversation. */
+    fun toggleAsk(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setAskEnabled(enabled) }
+        if (!enabled) askController.clear()
+    }
+
+    fun setGeminiKey(key: String) = askController.setKey(key)
+
+    fun checkGeminiKey() = askController.checkKey()
+
+    /** The ✦ button under the video was tapped. */
+    fun openAsk(videoId: String) {
+        if (!preferences.value.askEnabled) return
+        val video = _videoState.value
+        val known = video.videoId == videoId
+        askController.open(videoId, if (known) video.title else "", if (known) video.channel else "")
+    }
+
+    fun closeAsk() = askController.close()
+
+    /** A typed question, a follow-up or a video-specific suggestion. */
+    fun askQuestion(text: String, fromSuggestion: Boolean = false) = askController.ask(text, fromSuggestion = fromSuggestion)
+
+    /** One of YouTube's three fixed suggestions (Summarize, Quiz me, Flashcards). */
+    fun askFixed(fixed: com.example.ai.AskPrompts.Fixed) = askController.ask(fixed.label, fixed)
+
+    /** A time in an answer: jump the video there. */
+    fun askSeek(seconds: Int) {
+        _seekRequests.tryEmit(seconds)
+    }
+
+    /** The page's captions and details for Ask (WebView's bridge thread). */
+    fun onAskTranscript(json: String) = askController.onPageVideo(json)
 
     fun toggleAutoplay(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setAutoplay(enabled) }

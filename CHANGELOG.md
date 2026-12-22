@@ -7,6 +7,11 @@ Releases are published from version tags: <https://github.com/streamshield-app/S
 In [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) after `c6f91f2` (the fork
 keeps its application id `com.aistudio.streamshield.vytkzp`):
 
+- **Ask about this video (optional).** As YouTube's Premium "Ask": a ✦ button under videos opens
+  a panel that summarizes the video, quizzes you, makes flashcards or answers anything you ask,
+  with times you can tap to jump there and follow-up questions. It uses Google's Gemini with your
+  own free key (Settings → Ask (AI), off by default; the button is not there while it is off).
+  The key stays on the phone and out of backups.
 - **Songs switch without reloading YouTube Music.** A song tapped while YouTube Music is open now
   opens inside it, as its own links do, instead of reloading the whole site: it plays after about
   1.2 s instead of 2.3 s on Wi-Fi, with fewer steps to fail on a weak connection. A song that

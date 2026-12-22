@@ -47,7 +47,7 @@
     // and slows down; playback state is still reported for the notification and autoplay).
     // pull: what a pull-down from the top of the page does in the app: 'refresh', 'minimize'
     // (the video page shrinks to the mini-player) or 'off'.
-    var config = { adBlock: true, bgPlay: true, speed: 1.0, pip: false, sponsorSkip: true, autoplay: true, role: 'player', appVisible: true, pull: 'off', hold: false };
+    var config = { adBlock: true, bgPlay: true, speed: 1.0, pip: false, sponsorSkip: true, autoplay: true, role: 'player', appVisible: true, pull: 'off', hold: false, ask: false };
     try {
         if (bridge && bridge.getConfig) {
             var initial = JSON.parse(String(bridge.getConfig()));
@@ -416,7 +416,10 @@
             lengthSeconds: parseInt(vd.lengthSeconds, 10) || 0,
             viewCount: parseInt(vd.viewCount, 10) || 0,
             category: mf && mf.category ? String(mf.category) : '',
-            keywords: Array.isArray(vd.keywords) ? vd.keywords.slice(0, TOPIC_KEYWORDS_MAX).map(String) : []
+            keywords: Array.isArray(vd.keywords) ? vd.keywords.slice(0, TOPIC_KEYWORDS_MAX).map(String) : [],
+            // For the app's Ask (no Ask on a stream that is live now).
+            description: String(vd.shortDescription || '').slice(0, 3000),
+            isLive: !!vd.isLive
         };
     }
 
@@ -698,10 +701,21 @@
     internals.diag = function () { return diag; };
     internals.flushAvatars = flushAvatars;
 
+    // Captions YouTube's player read (json3, marked wireMagic "pb3"), for the app's Ask
+    // (fetchTranscript): the newest one and when it came.
+    var lastCaptions = null;
+    function noteCaptions(obj) {
+        if (obj && Array.isArray(obj.events)) lastCaptions = { at: Date.now(), obj: obj };
+    }
+    // The player's caption address is also read back from the resource timings (fallback): keep
+    // more of them than the default 250 on a long-running page.
+    try { if (performance.setResourceTimingBufferSize) performance.setResourceTimingBufferSize(1500); } catch (e) {}
+
     (function installJsonHooks() {
         var nativeParse = JSON.parse;
         JSON.parse = function (text, reviver) {
             var result = nativeParse.apply(this, arguments);
+            if (result && typeof result === 'object' && result.wireMagic === 'pb3') noteCaptions(result);
             if (result && typeof result === 'object' && typeof text === 'string' &&
                 text.length > 64 && text.indexOf('responseContext') !== -1) {
                 try { noteDetails(result); } catch (e) {}
@@ -717,6 +731,7 @@
             var nativeJson = Response.prototype.json;
             Response.prototype.json = function () {
                 return nativeJson.apply(this, arguments).then(function (data) {
+                    if (data && data.wireMagic === 'pb3') noteCaptions(data);
                     try { noteDetails(data); } catch (e) {}
                     try { pruneResponse(data); } catch (e) {}
                     return data;
@@ -2503,6 +2518,7 @@
             dismissAppUpsell();
             markSubscribeButtons();
             markLikeButtons();
+            try { markAskButton(); } catch (e) {}
         } else if (inForeground()) {
             // Styles stay applied (the PiP layout among them); a prompt could hold playback.
             applyStyles();
@@ -2917,6 +2933,176 @@
         return value;
     }
 
+    // ---- Ask about this video (the app's optional AI feature: config.ask) --------------------
+    // As in the YouTube app (December 2026): an icon-only ✦ in the row under the video, right
+    // after Share. It is a copy of the page's Share button (so it looks like its neighbours)
+    // with the app's own four-point sparkle, on regular video pages only (not Shorts, not a stream
+    // that is live now, not YouTube Music), and only while the feature is on: off, it is removed.
+    // A tap opens the app's Ask sheet (onAsk).
+    var ASK_ID = 'ss-ask-button';
+    var ASK_ICON = 'M12 2Q13 11 22 12Q13 13 12 22Q11 13 2 12Q11 11 12 2Z';
+    function askWanted() {
+        if (!config.ask || !isMobileYouTube || isBrowsePage() || location.pathname !== '/watch') return false;
+        var id = currentVideoId();
+        return !!id && !(details && details.videoId === id && details.isLive);
+    }
+    // YouTube fits this row to the space ("compactify"): it keeps the row transparent (its
+    // "Unmeasured" class) until it has measured each of its own items, and a sixth item it does
+    // not know left the row transparent for good (seen 2026-12-22). So the ✦ goes inside the Share
+    // item, right after the Share button: the row keeps YouTube's own items. Should the row still
+    // stay hidden with the ✦ in it (two checks in a row, not YouTube's brief measuring), the ✦ is
+    // taken out and put back (YouTube measures again), at most ASK_REFITS times per video, then
+    // it steps aside so YouTube's own buttons always show.
+    var ASK_REFITS = 3;
+    var askRefits = { id: '', count: 0, hiddenTicks: 0 };
+    function markAskButton() {
+        var existing = document.getElementById(ASK_ID);
+        if (!askWanted()) {
+            if (existing) existing.remove();
+            return;
+        }
+        var id = currentVideoId();
+        if (askRefits.id !== id) askRefits = { id: id, count: 0, hiddenTicks: 0 };
+        if (askRefits.count > ASK_REFITS) {
+            if (existing) existing.remove();
+            return;
+        }
+        var row = document.querySelector('.ytCompactifyVideoActionBarViewModelActionButtons');
+        if (!row) return;
+        var shareItem = null;
+        var shareButton = null;
+        for (var i = 0; i < row.children.length; i++) {
+            var b = row.children[i].querySelector && row.children[i].querySelector('button:not(#' + ASK_ID + ')');
+            if (b && /share/i.test(b.getAttribute('aria-label') || '')) { shareItem = row.children[i]; shareButton = b; break; }
+        }
+        if (!shareItem) return;
+        if (existing && existing.parentNode === shareItem) {
+            if (getComputedStyle(row).opacity !== '0') { askRefits.hiddenTicks = 0; return; }
+            if (++askRefits.hiddenTicks < 2) return;
+            askRefits.hiddenTicks = 0;
+            existing.remove();
+            ++askRefits.count;
+            return;   // put back at the next check, once YouTube has measured its own items
+        }
+        if (existing) existing.remove();
+        var ask = shareButton.cloneNode(true);
+        ask.id = ASK_ID;
+        ask.setAttribute('aria-label', 'Ask');
+        ask.setAttribute('title', '');
+        // The row's items overlap by 7 px (YouTube's margin); the ✦ sits as one of them.
+        ask.style.marginInlineStart = '-7px';
+        var svg = ask.querySelector('svg');
+        if (svg) {
+            // YouTube's pages require Trusted Types: no innerHTML, the icon is built node by node.
+            while (svg.firstChild) svg.removeChild(svg.firstChild);
+            svg.setAttribute('viewBox', '0 0 24 24');
+            var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+            path.setAttribute('d', ASK_ICON);
+            svg.appendChild(path);
+        }
+        ask.addEventListener('click', function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            report('onAsk', currentVideoId());
+        }, true);
+        shareButton.parentNode.insertBefore(ask, shareButton.nextSibling);
+    }
+
+    // The video's captions for the app's Ask (onAskTranscript: {videoId, lang, lines: [[ms, text]]},
+    // lines empty if there are none). Fetching YouTube's caption address directly now returns an
+    // empty answer (found 2026-12-22: the player adds a token to its own requests), so the
+    // player loads them: the track is chosen through its API (captions kept hidden meanwhile and
+    // set back as the user had them), and the captions are taken as the player reads them
+    // (noteCaptions), or else read again from the address it used.
+    var transcriptCache = {};
+    function pickCaptionTrack(tracks) {
+        // The spoken language is the auto-generated track's; a hand-made track in it is better.
+        var asr = tracks.filter(function (t) { return t.kind === 'asr'; })[0];
+        var spoken = asr ? asr.languageCode : '';
+        var manual = spoken ? tracks.filter(function (t) { return t.kind !== 'asr' && t.languageCode === spoken; })[0] : null;
+        return manual || asr || tracks.filter(function (t) { return /^en/.test(t.languageCode); })[0] || tracks[0];
+    }
+    function timedtextAddress(id, lang) {
+        var entries = performance.getEntriesByType ? performance.getEntriesByType('resource') : [];
+        for (var i = entries.length - 1; i >= 0; i--) {
+            var n = entries[i].name;
+            if (n.indexOf('/api/timedtext') < 0 || n.indexOf('pot=') < 0) continue;
+            try {
+                var u = new URL(n);
+                if (u.searchParams.get('v') === id && (!lang || u.searchParams.get('lang') === lang)) return n;
+            } catch (e) {}
+        }
+        return '';
+    }
+    function captionLines(obj) {
+        var lines = [];
+        (obj && obj.events || []).forEach(function (ev) {
+            if (!ev || !ev.segs) return;
+            var text = ev.segs.map(function (s) { return s.utf8 || ''; }).join('').replace(/\s+/g, ' ').trim();
+            if (text) lines.push([ev.tStartMs || 0, text]);
+        });
+        return lines;
+    }
+    function fetchTranscript(id) {
+        function done(lang, lines) {
+            var d = details && details.videoId === id ? details : null;
+            var out = JSON.stringify({
+                videoId: id, lang: lang || '', lines: lines || [],
+                title: d ? d.title : '', channel: d ? d.author : '', description: d ? d.description : ''
+            });
+            if (lines && lines.length) transcriptCache[id] = out;
+            report('onAskTranscript', out);
+        }
+        if (!id) return;
+        if (transcriptCache[id]) { report('onAskTranscript', transcriptCache[id]); return; }
+        var p = hookedPlayer || findPlayer();
+        var resp = null;
+        try { resp = p && typeof p.getPlayerResponse === 'function' ? p.getPlayerResponse() : null; } catch (e) {}
+        if (!resp || !resp.videoDetails || resp.videoDetails.videoId !== id) {
+            var initial = window.ytInitialPlayerResponse;
+            resp = initial && initial.videoDetails && initial.videoDetails.videoId === id ? initial : null;
+        }
+        var list = resp && resp.captions && resp.captions.playerCaptionsTracklistRenderer;
+        var tracks = list && list.captionTracks || [];
+        if (!tracks.length || !p || typeof p.setOption !== 'function') { done('', []); return; }
+        var track = pickCaptionTrack(tracks);
+        var lang = track.languageCode || '';
+        var started = Date.now();
+        var known = timedtextAddress(id, lang);
+        var before = null;
+        var hide = null;
+        if (!known) {
+            try { before = p.getOption('captions', 'track'); } catch (e) {}
+            hide = document.createElement('style');
+            hide.textContent = '.caption-window,.ytp-caption-window-container,.captions-text,.ytp-caption-segment{visibility:hidden!important}';
+            (document.head || document.documentElement).appendChild(hide);
+            try { p.loadModule('captions'); } catch (e) {}
+            try { p.setOption('captions', 'track', { languageCode: lang, kind: track.kind }); } catch (e) {}
+        }
+        var tries = 0;
+        (function wait() {
+            var caught = lastCaptions && lastCaptions.at >= started ? lastCaptions.obj : null;
+            var address = known || timedtextAddress(id, lang);
+            if (!caught && !address && ++tries < 32) { setTimeout(wait, 250); return; }
+            if (hide) {
+                try { p.setOption('captions', 'track', before && before.languageCode ? before : {}); } catch (e) {}
+                var style = hide;
+                setTimeout(function () { style.remove(); }, 400);
+            }
+            if (caught && captionLines(caught).length) { done(lang, captionLines(caught)); return; }
+            if (!address) { done(lang, []); return; }
+            var url = new URL(address, location.href);
+            url.searchParams.set('fmt', 'json3');
+            fetch(url.toString(), { credentials: 'include' })
+                .then(function (r) { return r.text(); })
+                .then(function (t) {
+                    var obj = null;
+                    try { obj = JSON.parse(t); } catch (e) {}
+                    done(lang, captionLines(obj));
+                }, function () { done(lang, []); });
+        })();
+    }
+
     function markLikeButtons() {
         if (!document.body || !isMobileYouTube || isBrowsePage()) return;
         var id = currentVideoId();
@@ -3075,6 +3261,8 @@
                 if (held && !held.paused) pauseVideo(held);
             }
             applyStyles();
+            // The Ask setting turned on or off: the button comes or goes at once.
+            if (document.body) try { markAskButton(); } catch (e) {}
             // Seen again (back on screen, uncovered, out of PiP): tidy the page now rather than at
             // the next heartbeat.
             if (!wasSeen && pageSeen() && document.body) tick();
@@ -3151,6 +3339,20 @@
         refreshSubscribeButtons: function () {
             subCache = {};
             markSubscribeButtons();
+        },
+        // The app's Ask sheet wants the video's captions (reported through onAskTranscript).
+        askTranscript: function (videoId) {
+            fetchTranscript(String(videoId || ''));
+        },
+        // A time in an Ask answer was tapped: jump the video there.
+        seekTo: function (seconds) {
+            var s = Math.max(0, Number(seconds) || 0);
+            var p = hookedPlayer || findPlayer();
+            if (p && typeof p.seekTo === 'function') {
+                try { p.seekTo(s, true); return; } catch (e) {}
+            }
+            var v = findVideo();
+            if (v) v.currentTime = s;
         },
         // The app's likes / dislikes changed: show the new state on the page's buttons.
         refreshLikeButtons: function () {

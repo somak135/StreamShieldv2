@@ -375,6 +375,12 @@ class BrowserController(
 
     fun pause() = runPageCommand("pause()")
 
+    /** Ask: the page loads the video's captions and reports them (onAskTranscript). */
+    fun askTranscript(videoId: String) = runPageCommand("askTranscript(${JSONObject.quote(videoId)})")
+
+    /** Ask: a time in an answer was tapped. */
+    fun seekTo(seconds: Int) = runPageCommand("seekTo($seconds)")
+
     fun togglePlay() = runPageCommand("togglePlay()")
 
     /** Next / previous track, through the page's own queue, autoplay or playlist. */
@@ -572,7 +578,7 @@ class BrowserController(
                 combine(
                     viewModel.preferences, viewModel.isInPipMode, viewModel.appVisible, viewModel.playerPullMode, viewModel.playerPageCovered
                 ) { prefs, pip, visible, pull, covered ->
-                    { hold: Boolean -> AdBlockShieldEngine.configJson(prefs, pip, appVisible = visible, pull = pull, pageShown = !covered, hold = hold) }
+                    { hold: Boolean -> AdBlockShieldEngine.configJson(prefs, pip, appVisible = visible, pull = pull, pageShown = !covered, hold = hold, ask = prefs.askEnabled) }
                 },
                 // Downloaded songs playing in the page's place: the page stays silent (see shield.js).
                 viewModel.playbackSource
@@ -614,7 +620,8 @@ class BrowserController(
             appVisible = viewModel.appVisible.value,
             pull = viewModel.playerPullMode.value,
             pageShown = !viewModel.playerPageCovered.value,
-            hold = viewModel.playbackSource.value == PlaybackSource.OFFLINE
+            hold = viewModel.playbackSource.value == PlaybackSource.OFFLINE,
+            ask = viewModel.preferences.value.askEnabled
         )
 
     private fun pushConfig(json: String = currentConfigJson()) {
@@ -763,6 +770,19 @@ class BrowserController(
         @JavascriptInterface
         fun onRelatedList(json: String?) {
             viewModel.onRelatedList(json ?: return)
+        }
+
+        /** The ✦ (Ask) button under a video was tapped (Ask on in Settings). */
+        @JavascriptInterface
+        fun onAsk(videoId: String?) {
+            val id = videoId?.trim().orEmpty()
+            if (id.isNotEmpty()) mainHandler.post { viewModel.openAsk(id) }
+        }
+
+        /** The video's captions for Ask ({videoId, lang, lines}); parsed on this thread. */
+        @JavascriptInterface
+        fun onAskTranscript(json: String?) {
+            viewModel.onAskTranscript(json ?: return)
         }
 
         /** YouTube Music's queue for a song (for the Music tab's For you); parsed on this thread. */

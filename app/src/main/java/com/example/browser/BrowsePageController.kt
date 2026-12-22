@@ -270,6 +270,12 @@ class BrowsePageController(
         @JavascriptInterface
         fun onRelatedList(json: String?) = Unit
 
+        @JavascriptInterface
+        fun onAsk(videoId: String?) = Unit
+
+        @JavascriptInterface
+        fun onAskTranscript(json: String?) = Unit
+
         /** Videos play in the player page only. */
         @JavascriptInterface
         fun onUprightFullscreen(data: String?) = Unit

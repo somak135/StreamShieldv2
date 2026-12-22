@@ -47,6 +47,8 @@ data class ShieldPreferencesState(
     val lastAutoBackupAt: Long = 0L,
     /** Diagnostics: a short note with the start time each time a video starts. */
     val showStartTime: Boolean = true,
+    /** "Ask about this video" (Gemini, the user's own key): the ✦ button and its sheet. Off by default. */
+    val askEnabled: Boolean = false,
     /** Smart downloads (music only) size in MB; 0 = off. */
     val smartSizeMb: Int = 1024,
     /** Keep the next songs of YouTube Music's queue downloaded while music plays (up-next cache). */
@@ -86,6 +88,7 @@ class UserPreferencesRepository(private val context: Context) {
         val AUTO_BACKUP_FOLDER = stringPreferencesKey("auto_backup_folder")
         val LAST_AUTO_BACKUP = longPreferencesKey("last_auto_backup")
         val SHOW_START_TIME = booleanPreferencesKey("show_start_time")
+        val ASK_ENABLED = booleanPreferencesKey("ask_enabled")
         val SMART_SIZE_MB = intPreferencesKey("smart_size_mb")
         val UP_NEXT_CACHE = booleanPreferencesKey("up_next_cache")
         val STILL_WATCHING_MIN = intPreferencesKey("still_watching_min")
@@ -116,6 +119,7 @@ class UserPreferencesRepository(private val context: Context) {
             autoBackupFolder = prefs[Keys.AUTO_BACKUP_FOLDER] ?: "",
             lastAutoBackupAt = prefs[Keys.LAST_AUTO_BACKUP] ?: 0L,
             showStartTime = prefs[Keys.SHOW_START_TIME] ?: true,
+            askEnabled = prefs[Keys.ASK_ENABLED] ?: false,
             smartSizeMb = prefs[Keys.SMART_SIZE_MB] ?: 1024,
             upNextCacheEnabled = prefs[Keys.UP_NEXT_CACHE] ?: true,
             stillWatchingMinutes = (prefs[Keys.STILL_WATCHING_MIN] ?: 45).coerceAtLeast(0),
@@ -185,6 +189,7 @@ class UserPreferencesRepository(private val context: Context) {
         .put("historyPaused", p.historyPaused)
         .put("autoplayEnabled", p.autoplayEnabled)
         .put("showStartTime", p.showStartTime)
+        .put("askEnabled", p.askEnabled)
         .put("smartSizeMb", p.smartSizeMb)
         .put("upNextCacheEnabled", p.upNextCacheEnabled)
         .put("stillWatchingMinutes", p.stillWatchingMinutes)
@@ -211,6 +216,7 @@ class UserPreferencesRepository(private val context: Context) {
             bool("historyPaused", Keys.HISTORY_PAUSED)
             bool("autoplayEnabled", Keys.AUTOPLAY)
             bool("showStartTime", Keys.SHOW_START_TIME)
+            bool("askEnabled", Keys.ASK_ENABLED)
             bool("upNextCacheEnabled", Keys.UP_NEXT_CACHE)
             fun int(name: String, key: Preferences.Key<Int>) {
                 if (json.has(name)) prefs[key] = json.optInt(name)
@@ -265,6 +271,10 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setShowStartTime(enabled: Boolean) {
         context.dataStore.edit { it[Keys.SHOW_START_TIME] = enabled }
+    }
+
+    suspend fun setAskEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.ASK_ENABLED] = enabled }
     }
 
     suspend fun setHistoryPaused(paused: Boolean) {

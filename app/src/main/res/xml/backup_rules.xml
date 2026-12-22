@@ -6,6 +6,8 @@
    See https://developer.android.com/about/versions/12/backup-restore
 -->
 <full-backup-content>
+    <!-- The user's Gemini API key stays on this phone (ai/GeminiKeyStore). -->
+    <exclude domain="sharedpref" path="gemini_key.xml" />
     <!--
    <include domain="sharedpref" path="."/>
    <exclude domain="sharedpref" path="device.xml"/>

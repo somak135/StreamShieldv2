@@ -1,0 +1,178 @@
+package com.example.ai
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.LinkAnnotation
+import com.example.ui.components.answerText
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** "Ask about this video": prompts, answers, timestamps and the Gemini client (a pretend server). */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class AskTest {
+
+    private val transcript = VideoTranscript(
+        "en",
+        listOf(4_220L to "This is a 3.", 6_060L to "It's sloppily written", 21_000L to "Your brain sees it.", 3_725_000L to "The end.")
+    )
+
+    @Test
+    fun `transcript is timed lines joined into pieces`() {
+        assertEquals(
+            "[0:04] This is a 3. It's sloppily written\n[0:21] Your brain sees it.\n[1:02:05] The end.\n",
+            AskPrompts.transcriptText(transcript)
+        )
+    }
+
+    @Test
+    fun `rules carry the video, the transcript and the follow-up marker`() {
+        val text = AskPrompts.systemText("Neural networks", "3Blue1Brown", "About layers", transcript)
+        assertTrue(text.contains("Title: Neural networks"))
+        assertTrue(text.contains("Channel: 3Blue1Brown"))
+        assertTrue(text.contains("[0:04] This is a 3."))
+        assertTrue(text.contains(AskPrompts.FOLLOW_UPS_MARKER))
+        assertTrue(AskPrompts.systemText("T", "", "", null).contains("There is no transcript"))
+    }
+
+    @Test
+    fun `follow-ups are split off, also a marker still arriving`() {
+        val (answer, followUps) = AskPrompts.splitFollowUps("Summary (0:04-2:42).\n<<<FOLLOWUPS>>>\n- What is a neuron?\n2. Why layers?\n")
+        assertEquals("Summary (0:04-2:42).", answer)
+        assertEquals(listOf("What is a neuron?", "Why layers?"), followUps)
+        assertEquals("Almost done." to emptyList<String>(), AskPrompts.splitFollowUps("Almost done.\n<<<FOLL"))
+    }
+
+    @Test
+    fun `suggestions are three clean questions`() {
+        assertEquals(
+            listOf("What is a neural network?", "Why use layers?", "How does it learn?"),
+            AskPrompts.parseSuggestions("1. What is a neural network?\n- \"Why use layers?\"\n\nHow does it learn?\nOne more?")
+        )
+    }
+
+    @Test
+    fun `clock times to seconds`() {
+        assertEquals(163, AskPrompts.seconds("2:43"))
+        assertEquals(3730, AskPrompts.seconds("1:02:10"))
+        assertNull(AskPrompts.seconds("2:73"))
+        assertNull(AskPrompts.seconds("abc"))
+    }
+
+    @Test
+    fun `the page's report is read`() {
+        val page = AskPrompts.parsePageVideo(
+            JSONObject().put("videoId", "abc").put("lang", "en").put("title", "T").put("channel", "C")
+                .put("lines", org.json.JSONArray().put(org.json.JSONArray().put(1000).put("Hi")).put(org.json.JSONArray().put(2000).put(" ")))
+                .toString()
+        )!!
+        assertEquals("abc", page.videoId)
+        assertEquals("T", page.title)
+        assertEquals(listOf(1000L to "Hi"), page.transcript!!.lines)
+        assertNull(AskPrompts.parsePageVideo("{\"videoId\":\"x\",\"lines\":[]}")!!.transcript)
+    }
+
+    @Test
+    fun `answer text has bold, bullets and times that jump the video`() {
+        val seeks = ArrayList<Int>()
+        val text = answerText("Intro (0:04-2:42).\n\n- **Layers:** stack up (2:43-5:31)", Color.Blue) { seeks += it }
+        assertTrue(text.text.contains("•  Layers: stack up (2:43-5:31)"))
+        assertFalse(text.text.contains("**"))
+        val links = text.getLinkAnnotations(0, text.length).map { it.item }
+        assertEquals(2, links.size)
+        (links[1] as LinkAnnotation.Clickable).linkInteractionListener!!.onClick(links[1])
+        assertEquals(listOf(163), seeks)
+    }
+
+    @Test
+    fun `models are picked from the key's list`() {
+        val names = listOf(
+            "gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.8-flash-preview-09-2026",
+            "gemini-3.8-flash-image", "gemini-2.5-flash-lite", "gemini-flash-latest", "gemini-3-pro"
+        )
+        assertEquals("gemini-3.8-flash" to "gemini-3.5-flash-lite", GeminiClient.pickModels(names))
+        assertEquals(GeminiClient.DEFAULT_MODEL to GeminiClient.DEFAULT_LITE_MODEL, GeminiClient.pickModels(emptyList()))
+    }
+
+    @Test
+    fun `errors become words for the user`() {
+        assertEquals(GeminiClient.Kind.BAD_KEY, GeminiClient.errorFor(400, "{\"error\":{\"status\":\"INVALID_ARGUMENT\",\"details\":[{\"reason\":\"API_KEY_INVALID\"}]}}").kind)
+        assertEquals(GeminiClient.Kind.LIMIT, GeminiClient.errorFor(429, "{\"error\":{\"status\":\"RESOURCE_EXHAUSTED\"}}").kind)
+        assertEquals(GeminiClient.Kind.MODEL_GONE, GeminiClient.errorFor(404, "").kind)
+        assertEquals(GeminiClient.Kind.NOT_ALLOWED, GeminiClient.errorFor(403, "").kind)
+        assertEquals(GeminiClient.Kind.OTHER, GeminiClient.errorFor(500, "").kind)
+    }
+
+    @Test
+    fun `a streamed answer arrives piece by piece, the key in a header`() {
+        var seenKey = ""
+        var seenUrl = ""
+        var seenBody = ""
+        val client = GeminiClient(fake { request ->
+            seenKey = request.header("x-goog-api-key").orEmpty()
+            seenUrl = request.url.toString()
+            seenBody = Buffer().also { request.body!!.writeTo(it) }.readUtf8()
+            200 to "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hello \"}]}}]}\n\n" +
+                "data: {\"candidates\":[{\"content\":{\"parts\":[{\"thought\":true,\"text\":\"(thinking)\"},{\"text\":\"world\"}]}}]}\n\n"
+        })
+        val pieces = ArrayList<String>()
+        val answer = client.stream("KEY123", "gemini-x-flash", "rules", listOf(GeminiClient.Turn(true, "Hi")), "https://www.youtube.com/watch?v=abc") { pieces += it }
+        assertEquals("Hello world", answer)
+        assertEquals(listOf("Hello ", "Hello world"), pieces)
+        assertEquals("KEY123", seenKey)
+        assertFalse(seenUrl.contains("KEY123"))
+        assertTrue(seenUrl.endsWith("/models/gemini-x-flash:streamGenerateContent?alt=sse"))
+        val body = JSONObject(seenBody)
+        assertEquals("https://www.youtube.com/watch?v=abc",
+            body.getJSONArray("contents").getJSONObject(0).getJSONArray("parts").getJSONObject(0).getJSONObject("fileData").getString("fileUri"))
+        assertEquals("MEDIA_RESOLUTION_LOW", body.getJSONObject("generationConfig").getString("mediaResolution"))
+    }
+
+    @Test
+    fun `a used-up free limit is reported as such`() {
+        val client = GeminiClient(fake { 429 to "{\"error\":{\"code\":429,\"status\":\"RESOURCE_EXHAUSTED\"}}" })
+        try {
+            client.stream("KEY", "m", "rules", listOf(GeminiClient.Turn(true, "Hi"))) {}
+            fail("expected an error")
+        } catch (e: GeminiClient.GeminiException) {
+            assertEquals(GeminiClient.Kind.LIMIT, e.kind)
+            assertEquals(GeminiClient.LIMIT_TEXT, e.message)
+        }
+    }
+
+    @Test
+    fun `the key's models come from its list`() {
+        val client = GeminiClient(fake {
+            200 to "{\"models\":[{\"name\":\"models/gemini-3.8-flash\",\"supportedGenerationMethods\":[\"generateContent\"]}," +
+                "{\"name\":\"models/text-embedding\",\"supportedGenerationMethods\":[\"embedContent\"]}]}"
+        })
+        assertEquals(listOf("gemini-3.8-flash"), client.listModels("KEY"))
+    }
+
+    /** An OkHttp client whose every request is answered by [answer] (HTTP code to body). */
+    private fun fake(answer: (okhttp3.Request) -> Pair<Int, String>): OkHttpClient =
+        OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+            val (code, body) = answer(chain.request())
+            Response.Builder()
+                .request(chain.request())
+                .protocol(Protocol.HTTP_1_1)
+                .code(code)
+                .message("x")
+                .body(body.toResponseBody("text/event-stream".toMediaType()))
+                .build()
+        }).build()
+}

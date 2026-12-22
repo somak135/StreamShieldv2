@@ -464,6 +464,33 @@ installs on a phone over USB.
   the player holds the new video, so a seek at that moment lands on the old one; `pendingSeek`
   with `afterLoad` waits for `loadedmetadata` after the URL change (or a matching length). Only
   the video whose link was tapped resumes, so autoplay and mixes start at 0:00.
+- **Ask about this video** (optional, off by default; `ai/`, `ui/components/AskSheet.kt`, December
+  2026). The owner's own Gemini key (Google AI Studio, free tier) answers questions about a video
+  as YouTube's Premium "Ask" does; the design copies YouTube's panel as seen on the emulator
+  (icon-only ✦ after Share; "Ask about this video" sheet below the playing video; Summarize /
+  Quiz me / Learn with flashcards plus three questions about the video; the question on the
+  right, "Selected" for a suggestion; the answer under a ✦ with bold, bullets and times that jump
+  the video; follow-ups to scroll sideways; "AI can make mistakes"). No answer thumbs: YouTube's
+  rate its AI for Google (the owner's choice). Off, the page has no ✦ (`config.ask`) and nothing
+  is sent. Things learned:
+  - Captions: YouTube's caption address fetched directly now answers 200 with an empty body
+    (the player adds a token, `pot`, to its own requests), and InnerTube `get_transcript`
+    answers "Precondition check failed". So the page has YouTube's player load the track
+    (`setOption('captions','track',…)`, captions hidden meanwhile, set back after) and takes the
+    json3 as the player parses it (`wireMagic: "pb3"` in the JSON hooks), else reads the
+    player's own address again from the resource timings. No captions: Gemini watches the
+    video from its YouTube address (`fileData`, low media resolution).
+  - The ✦ is a copy of the Share button built with DOM calls: YouTube's pages enforce Trusted
+    Types (`innerHTML` throws; the tests enforce it too). It sits *inside* the Share item: the
+    action row is YouTube's "compactify" bar, transparent (`…Unmeasured`) until it has measured
+    its own items, and a fifth item it did not know left it transparent for good.
+  - Gemini: REST with the key in the `x-goog-api-key` header, streamed (`alt=sse`); no model
+    name is fixed (they change often): "Check key" picks the newest stable Flash and Flash-Lite
+    from the key's own list (Flash-Lite when the free limit is reached), else the `-latest`
+    aliases. The key is kept in `gemini_key.xml`, left out of Android's backups and transfers
+    and of the app's backup file; never logged.
+  - The sheet lies over the page below the 16:9 video and takes every touch; Back closes it
+    first (the video page's predictive Back is off while it shows).
 - **A page load that fails on the network is tried again** (`browser/PageLoadRetry.kt`,
   2026-12-22). Wi-Fi dropping a second after a song was opened aborted the page
   (`net::ERR_CONNECTION_ABORTED`) and WebView kept "Webpage not available" for good; the YouTube

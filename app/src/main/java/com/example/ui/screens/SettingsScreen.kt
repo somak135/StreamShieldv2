@@ -38,6 +38,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -67,6 +71,8 @@ import androidx.compose.material.icons.filled.Timer
 import com.example.ui.StartDiagnostics
 import com.example.download.SmartDownloads
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import java.util.Locale
 import com.example.ui.components.FlareSwitch
 import com.example.ui.components.flareBackground
@@ -115,6 +121,12 @@ fun SettingsScreen(
     onShowHiddenChannels: () -> Unit = {},
     /** Home's and the Music tab's last week and what their rankings learned (null: being read). */
     recStats: Pair<RecStats, RecStats>? = null,
+    /** Ask about videos (Gemini): a key is saved, and the last key check's result. */
+    geminiHasKey: Boolean = false,
+    geminiKeyStatus: String = "",
+    onToggleAsk: (Boolean) -> Unit = {},
+    onSaveGeminiKey: (String) -> Unit = {},
+    onCheckGeminiKey: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onClose)
@@ -335,6 +347,17 @@ fun SettingsScreen(
                         onRefreshSmart = onRefreshSmart,
                         onResetDownloadQuality = onResetDownloadQuality,
                         onToggleUpNextCache = onToggleUpNextCache
+                    )
+                }
+
+                item {
+                    AskSettingsCard(
+                        enabled = preferences.askEnabled,
+                        hasKey = geminiHasKey,
+                        keyStatus = geminiKeyStatus,
+                        onToggle = onToggleAsk,
+                        onSaveKey = onSaveGeminiKey,
+                        onCheckKey = onCheckGeminiKey
                     )
                 }
 
@@ -704,6 +727,91 @@ private fun DiagnosticLine(label: String, value: String) {
             modifier = Modifier.weight(1f)
         )
         Text(text = value, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+    }
+}
+
+/**
+ * Ask about videos (optional, off by default): the switch, and while it is on the user's own
+ * Gemini key (masked; kept on this phone, see GeminiKeyStore), a check, the page where a free key
+ * is made, and what the free tier means for privacy and limits.
+ */
+@Composable
+private fun AskSettingsCard(
+    enabled: Boolean,
+    hasKey: Boolean,
+    keyStatus: String,
+    onToggle: (Boolean) -> Unit,
+    onSaveKey: (String) -> Unit,
+    onCheckKey: () -> Unit
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    SettingsSectionCard(title = "Ask (AI)") {
+        SettingToggleRow(
+            icon = Icons.Default.AutoAwesome,
+            title = "Ask about videos",
+            subtitle = "A ✦ button under videos answers questions about them (summaries, quizzes, anything you ask) " +
+                "with Google's Gemini, using your own free key",
+            checked = enabled,
+            onCheckedChange = onToggle,
+            testTag = "setting_ask_switch"
+        )
+        if (!enabled) return@SettingsSectionCard
+        HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+        var key by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+        var show by remember { mutableStateOf(false) }
+        androidx.compose.material3.OutlinedTextField(
+            value = key,
+            onValueChange = { key = it },
+            singleLine = true,
+            label = { Text(if (hasKey) "Gemini key (saved)" else "Gemini API key") },
+            placeholder = { Text(if (hasKey) "Paste a new key to replace it" else "Paste your key") },
+            visualTransformation = if (show) androidx.compose.ui.text.input.VisualTransformation.None
+            else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Password
+            ),
+            trailingIcon = {
+                IconButton(onClick = { show = !show }) {
+                    Icon(
+                        if (show) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                        contentDescription = if (show) "Hide key" else "Show key"
+                    )
+                }
+            },
+            modifier = Modifier.fillMaxWidth().testTag("gemini_key_input")
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(
+                onClick = {
+                    onSaveKey(key)
+                    key = ""
+                    show = false
+                },
+                enabled = key.isNotBlank(),
+                modifier = Modifier.testTag("gemini_key_save")
+            ) { Text("Save key", modifier = if (key.isNotBlank()) Modifier.flareTint() else Modifier) }
+            if (hasKey) TextButton(onClick = onCheckKey) { Text("Check key", modifier = Modifier.flareTint()) }
+            TextButton(onClick = {
+                context.startActivity(
+                    android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://aistudio.google.com/apikey"))
+                )
+            }) { Text("Get a free key", modifier = Modifier.flareTint()) }
+        }
+        if (keyStatus.isNotBlank()) {
+            Text(keyStatus, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 6.dp))
+        }
+        Text(
+            "Your key stays on this phone (not in backups). On Gemini's free tier, Google may use what you send " +
+                "(your questions, the video's captions and link) to improve its products. The free tier allows a limited " +
+                "number of questions a day, and Gemini can watch up to 8 hours of video a day for videos without captions.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (hasKey) {
+            TextButton(onClick = { onSaveKey("") }, contentPadding = PaddingValues(0.dp)) {
+                Text("Remove key", color = MaterialTheme.colorScheme.error)
+            }
+        }
     }
 }
 

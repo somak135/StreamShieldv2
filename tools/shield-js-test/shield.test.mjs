@@ -156,6 +156,8 @@ function bridgeInit(config) {
       onVideoTopics: function (j) { window.__bridgeLog.push(['topics', JSON.parse(j)]); },
       onChannelAvatars: function (j) { window.__bridgeLog.push(['avatars', JSON.parse(j)]); },
       onShareLink: function (u) { window.__bridgeLog.push(['share', u]); },
+      onAsk: function (id) { window.__bridgeLog.push(['ask', id]); },
+      onAskTranscript: function (j) { window.__bridgeLog.push(['askTranscript', JSON.parse(j)]); },
       likeState: function (id) { return (window.__likeStates && window.__likeStates[id]) || ''; },
       resumeAt: function (id) { return (window.__resumeAt && window.__resumeAt[id]) || 0; }
     };`;
@@ -1531,6 +1533,133 @@ console.log('A song the app opened is started once it can play');
     await page.evaluate(() => window.__streamShield.startWhenReady('other123456'));
     await sleep(600);
     check('another song than the one opened: left alone', !(await playing(page)));
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log('Ask about this video: the ✦ button');
+{
+    const { context, page } = await openWatchPage();
+    // As on YouTube's pages: Trusted Types (no innerHTML from strings).
+    await page.evaluate(() => {
+        const desc = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+        Object.defineProperty(Element.prototype, 'innerHTML', {
+            configurable: true, get: desc.get,
+            set(v) { if (window.__trustedTypes && typeof v === 'string') throw new TypeError("This document requires 'TrustedHTML' assignment."); desc.set.call(this, v); }
+        });
+    });
+    // YouTube's action row under the video (like, dislike, share, more), as on m.youtube.com.
+    await page.evaluate(() => {
+        const row = document.createElement('div');
+        row.className = 'ytCompactifyVideoActionBarViewModelActionButtons';
+        row.innerHTML = '<like-button-view-model><button aria-label="like this video"></button></like-button-view-model>' +
+            '<dislike-button-view-model><button aria-label="Dislike this video"></button></dislike-button-view-model>' +
+            '<button-view-model id="shareModel"><button aria-label="Share"><div><svg viewBox="0 0 24 24"><path d="M1 1"></path></svg></div></button></button-view-model>' +
+            '<yt-overflow-menu-button-view-model><button aria-label="More actions"></button></yt-overflow-menu-button-view-model>';
+        document.body.appendChild(row);
+        window.__rowClicks = 0;
+        row.addEventListener('click', () => { window.__rowClicks++; });
+        window.__trustedTypes = true;
+    });
+    const askButton = () => page.evaluate(() => {
+        const b = document.getElementById('ss-ask-button');
+        if (!b) return null;
+        const row = document.querySelector('.ytCompactifyVideoActionBarViewModelActionButtons');
+        const order = Array.from(row.querySelectorAll('button')).map((x) => x.getAttribute('aria-label'));
+        return { order, items: row.children.length, icon: b.querySelector('path') && b.querySelector('path').getAttribute('d') };
+    });
+    await page.evaluate(() => window.__streamShield.setConfig({}));
+    check('Ask off (the default): no button', (await askButton()) === null);
+    await page.evaluate(() => window.__streamShield.setConfig({ ask: true }));
+    const shown = await askButton();
+    check('Ask on: an "Ask" button right after Share, with the app\'s sparkle; the row keeps YouTube\'s 4 items', shown &&
+        JSON.stringify(shown.order) === JSON.stringify(['like this video', 'Dislike this video', 'Share', 'Ask', 'More actions']) &&
+        shown.items === 4 && /^M12 2Q13 11/.test(shown.icon), shown);
+    await page.evaluate(() => { window.__bridgeLog.length = 0; document.getElementById('ss-ask-button').click(); });
+    const log = await page.evaluate(() => ({ asks: window.__bridgeLog.filter((e) => e[0] === 'ask'), rowClicks: window.__rowClicks }));
+    check('a tap opens Ask for this video, and YouTube does not see it', log.asks.length === 1 && log.asks[0][1] === 'abc123def45' && log.rowClicks === 0, log);
+    // YouTube's compactify hid the row while laying it out with the ✦ in it; a new insertion
+    // makes it measure again (here: it shows the row again when its children change).
+    const refit = await page.evaluate(async () => {
+        const row = document.querySelector('.ytCompactifyVideoActionBarViewModelActionButtons');
+        const observer = new MutationObserver(() => { row.style.opacity = '1'; });
+        observer.observe(row, { childList: true, subtree: true });
+        row.style.opacity = '0';
+        // Two checks with the row hidden, then out; the next check puts it back.
+        for (let i = 0; i < 3; i++) {
+            window.__streamShield.setConfig({});
+            await new Promise((r) => setTimeout(r, 20));
+        }
+        observer.disconnect();
+        return { opacity: getComputedStyle(row).opacity, ask: !!document.getElementById('ss-ask-button') };
+    });
+    check('YouTube hid the row with the ✦ in it: the ✦ goes in again and the row shows', refit.opacity === '1' && refit.ask, refit);
+    const gaveUp = await page.evaluate(async () => {
+        const row = document.querySelector('.ytCompactifyVideoActionBarViewModelActionButtons');
+        for (let i = 0; i < 16; i++) {
+            row.style.opacity = document.getElementById('ss-ask-button') ? '0' : '1';
+            window.__streamShield.setConfig({});
+            await new Promise((r) => setTimeout(r, 20));
+        }
+        return { ask: !!document.getElementById('ss-ask-button') };
+    });
+    check('a row YouTube keeps hiding: the ✦ steps aside for this video', !gaveUp.ask, gaveUp);
+    await page.evaluate(() => window.__streamShield.setConfig({ ask: false }));
+    check('Ask turned off: the button is gone at once', (await askButton()) === null);
+    await page.evaluate(() => { window.__streamShield.setConfig({ ask: true }); history.pushState({}, '', '/shorts/short123456'); window.__streamShield.setConfig({ ask: true }); });
+    check('not on Shorts', (await askButton()) === null);
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log("Ask about this video: the video's captions");
+{
+    // YouTube's player: a list of caption tracks; choosing one makes it load and read them
+    // (JSON.parse of the json3 captions, as the real player does).
+    const setup = (page, tracks) => page.evaluate((tracks) => {
+        const p = document.getElementById('movie_player');
+        p.getPlayerResponse = () => ({ videoDetails: { videoId: 'abc123def45' }, captions: { playerCaptionsTracklistRenderer: { captionTracks: tracks } } });
+        window.__chosen = [];
+        p.loadModule = () => {};
+        p.getOption = () => ({});
+        p.setOption = (module, option, value) => {
+            window.__chosen.push(value);
+            if (!value || !value.languageCode) return;
+            setTimeout(() => JSON.parse(JSON.stringify({ wireMagic: 'pb3', events: [
+                { tStartMs: 4220, segs: [{ utf8: 'This is a ' }, { utf8: '3.' }] },
+                { tStartMs: 6060, segs: [{ utf8: '\n' }] },
+                { tStartMs: 10713, segs: [{ utf8: 'Your brain sees a 3.' }] }
+            ] })), 100);
+        };
+    }, tracks);
+    const transcript = (page) => page.evaluate(async () => {
+        window.__bridgeLog.length = 0;
+        window.__streamShield.askTranscript('abc123def45');
+        for (let i = 0; i < 40; i++) {
+            const r = window.__bridgeLog.find((e) => e[0] === 'askTranscript');
+            if (r) return { report: r[1], chosen: window.__chosen };
+            await new Promise((ok) => setTimeout(ok, 100));
+        }
+        return null;
+    });
+    let { context, page } = await openWatchPage();
+    await setup(page, [
+        { languageCode: 'ar', kind: '' },
+        { languageCode: 'en', kind: 'asr' },
+        { languageCode: 'en', kind: '' }
+    ]);
+    const got = await transcript(page);
+    check('the spoken language\'s hand-made track is chosen, and set back afterwards', got &&
+        got.chosen[0].languageCode === 'en' && got.chosen[0].kind === '' && got.chosen[got.chosen.length - 1] &&
+        !got.chosen[got.chosen.length - 1].languageCode, got && got.chosen);
+    check('the captions are reported with their times', got && got.report.videoId === 'abc123def45' && got.report.lang === 'en' &&
+        JSON.stringify(got.report.lines) === JSON.stringify([[4220, 'This is a 3.'], [10713, 'Your brain sees a 3.']]), got && got.report);
+    await context.close();
+
+    ({ context, page } = await openWatchPage());
+    await setup(page, []);
+    const none = await transcript(page);
+    check('no captions: reported empty (Gemini then watches the video)', none && none.report.lines.length === 0, none && none.report);
     await context.close();
 }
 

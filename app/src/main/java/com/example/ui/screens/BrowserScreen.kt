@@ -87,13 +87,18 @@ fun BrowserScreen(
     pull: WebPull? = null,
     refreshing: Boolean = false,
     /** Replaces the player controls (the Music tab shows the app's bottom navigation here). */
-    bottomBar: (@Composable () -> Unit)? = null
+    bottomBar: (@Composable () -> Unit)? = null,
+    /** "Ask about this video": shown below the video, over the rest of the page and the controls. */
+    askSheet: (@Composable () -> Unit)? = null
 ) {
     // Only while the page is shown full screen; with the tabs on top, Back belongs to them.
     BackHandler(enabled = backEnabled && !isInPipMode, onBack = onBack)
     val density = LocalDensity.current.density
 
-    Column(modifier = modifier.fillMaxSize()) {
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+    // The video is the top 16:9 of the page (below the 2 dp loading slot); Ask lies under it.
+    val videoBottom = 2.dp + maxWidth * 9f / 16f
+    Column(modifier = Modifier.fillMaxSize()) {
         if (!isInPipMode) {
             // Fixed-height slot so the page does not jump when loading starts/stops.
             Box(modifier = Modifier.fillMaxWidth().height(2.dp)) {
@@ -152,6 +157,10 @@ fun BrowserScreen(
                 onDownload = onDownload
             )
         }
+    }
+    if (!isInPipMode && askSheet != null) {
+        Box(modifier = Modifier.fillMaxSize().padding(top = videoBottom)) { askSheet() }
+    }
     }
 }
 

@@ -228,6 +228,9 @@ class MainActivity : ComponentActivity() {
         // Native screens ask for pages through the view model; the WebView lives here.
         // Videos open inside the loaded YouTube page when possible (no reload), else load.
         lifecycleScope.launch { viewModel.openUrlRequests.collect { url -> browser.open(url) } }
+        // Ask: the page loads a video's captions; a time in an answer jumps the video.
+        lifecycleScope.launch { viewModel.askTranscriptRequests.collect { id -> browser.askTranscript(id) } }
+        lifecycleScope.launch { viewModel.seekRequests.collect { seconds -> browser.seekTo(seconds) } }
         lifecycleScope.launch { viewModel.musicPageRequests.collect { url -> browser.loadKeepingMusic(url) } }
         lifecycleScope.launch { viewModel.browseRequests.collect { url -> browsePage.load(url) } }
         // Pull-to-refresh on a web page.
@@ -664,6 +667,9 @@ fun StreamShieldApp(
     // Like the YouTube app: a video fills the screen with the player controls; Back or
     // Minimize shrinks it to the mini-player over whatever was open (tab or browse page).
     val videoPage = playerExpanded && isYouTubeVideoPage(webPageUrl)
+    // "Ask about this video" (optional): its sheet lies under the open video.
+    val ask by viewModel.ask.collectAsStateWithLifecycle()
+    val askShown = ask.open && preferences.askEnabled && videoPage && !isInPipMode && ask.videoId == videoState.videoId
     // A YouTube video (not a song, download, Short or a closed one) minimizes into the live
     // floating card; everything else to the mini-player bar.
     val canFloat = playbackSource == PlaybackSource.WEB && FloatingPlayer.isWatchPage(webPageUrl) &&
@@ -886,12 +892,32 @@ fun StreamShieldApp(
                 onOpenActions = viewModel::openActionsSheet,
                 onOpenSpeedSheet = viewModel::openSpeedSheet,
                 onOpenSettings = viewModel::openSettings,
-                onDownload = viewModel::downloadCurrent
+                onDownload = viewModel::downloadCurrent,
+                askSheet = {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = askShown,
+                        enter = androidx.compose.animation.slideInVertically(tween(Motion.PLAYER_MIN_MAX_MS.toInt(), easing = DecelerateEasing)) { it },
+                        exit = androidx.compose.animation.slideOutVertically(tween(220)) { it }
+                    ) {
+                        com.example.ui.components.AskSheet(
+                            state = ask,
+                            onClose = viewModel::closeAsk,
+                            onFixed = viewModel::askFixed,
+                            onQuestion = viewModel::askQuestion,
+                            onSeek = viewModel::askSeek,
+                            onOpenSettings = {
+                                viewModel.closeAsk()
+                                viewModel.openSettings()
+                            }
+                        )
+                    }
+                }
             )
 
             // Back on a video page (Android 14+ shows it as you swipe): the player follows the
             // gesture down, then minimizes. Registered after the player's own handler, so it wins.
-            PredictiveBackHandler(enabled = videoPage && !isInPipMode) { progress ->
+            // Not while Ask is open: Back closes its sheet first, as in the YouTube app.
+            PredictiveBackHandler(enabled = videoPage && !isInPipMode && !askShown) { progress ->
                 val toCard = canFloat
                 val track = if (toCard) floatProgress else playerSlide
                 try {
@@ -1201,6 +1227,8 @@ fun StreamShieldApp(
                 val autoplayDiagnostics by viewModel.autoplayDiagnostics.collectAsStateWithLifecycle()
                 val upNextStats by viewModel.upNextStats.collectAsStateWithLifecycle()
                 val fallbackDiagnostics by viewModel.fallbackDiagnostics.collectAsStateWithLifecycle()
+                val geminiHasKey by viewModel.geminiHasKey.collectAsStateWithLifecycle()
+                val geminiKeyStatus by viewModel.geminiKeyStatus.collectAsStateWithLifecycle()
                 val hiddenChannels by viewModel.hiddenChannelCount.collectAsStateWithLifecycle()
                 val recStats by viewModel.recStats.collectAsStateWithLifecycle()
                 LaunchedEffect(Unit) { viewModel.loadRecStats() }
@@ -1227,6 +1255,11 @@ fun StreamShieldApp(
                     onResetCounts = viewModel::resetBlockCounts,
                     onToggleAutoplay = viewModel::toggleAutoplay,
                     onToggleShowStartTime = viewModel::toggleShowStartTime,
+                    geminiHasKey = geminiHasKey,
+                    geminiKeyStatus = geminiKeyStatus,
+                    onToggleAsk = viewModel::toggleAsk,
+                    onSaveGeminiKey = viewModel::setGeminiKey,
+                    onCheckGeminiKey = viewModel::checkGeminiKey,
                     onSetSmartSize = viewModel::setSmartSize,
                     onToggleUpNextCache = viewModel::toggleUpNextCache,
                     sleepLabel = sleepLabel,

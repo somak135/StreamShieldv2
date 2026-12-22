@@ -55,7 +55,9 @@ object AdBlockShieldEngine {
         /** The page can be seen (not under the app's tabs): the page script tidies it only then. */
         pageShown: Boolean = true,
         /** Downloaded songs play in place of the page: it must stay silent (see shield.js). */
-        hold: Boolean = false
+        hold: Boolean = false,
+        /** "Ask about this video" is on: the page shows the ✦ button under videos. */
+        ask: Boolean = false
     ): String {
         val browse = role == "browse"
         return JSONObject()
@@ -72,6 +74,7 @@ object AdBlockShieldEngine {
             .put("sponsorSkip", prefs.sponsorSkipEnabled)
             .put("autoplay", prefs.autoplayEnabled)
             .put("hold", hold && !browse)
+            .put("ask", ask && !browse)
             .toString()
     }
 }
