@@ -873,6 +873,17 @@ class BrowserController(
     }
 
     private inner class ShieldChromeClient : WebChromeClient() {
+        /**
+         * YouTube Music sometimes asks to stay on the page ("Changes you made may not be saved")
+         * when the app opens another song. WebView then shows its own dialog and the page waits
+         * for an answer: in the background nobody sees it and the song never starts (found
+         * 2026-12-22 on mobile data). The app always moves on, as the YouTube apps do.
+         */
+        override fun onJsBeforeUnload(view: WebView?, url: String?, message: String?, result: android.webkit.JsResult?): Boolean {
+            result?.confirm()
+            return true
+        }
+
         override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
             if (view == null) return
             if (fullscreenView != null) {

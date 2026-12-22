@@ -448,6 +448,11 @@ installs on a phone over USB.
   the player holds the new video, so a seek at that moment lands on the old one; `pendingSeek`
   with `afterLoad` waits for `loadedmetadata` after the URL change (or a matching length). Only
   the video whose link was tapped resumes, so autoplay and mixes start at 0:00.
+- **No "Leave this page?" dialog.** YouTube Music sets a `beforeunload` handler when it has
+  unsaved work (more often on a slow network), and once the page has had a tap, WebView then
+  shows its own "Confirm Navigation" dialog when the app loads another song, and the page waits
+  for an answer: in the background the song never starts (caught on the emulator on mobile data,
+  2026-12-22). Both controllers' `onJsBeforeUnload` confirm at once.
 - **The page is held silent while downloaded songs stand in** (`config.hold`, found 2026-12-22
   from a phone report). The YouTube Music page holds Android's audio focus while it plays; when
   the offline player takes over, Chromium gets the loss and lets go. If the page then starts

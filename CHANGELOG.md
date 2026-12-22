@@ -7,6 +7,10 @@ Releases are published from version tags: <https://github.com/streamshield-app/S
 In [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) after `c6f91f2` (the fork
 keeps its application id `com.aistudio.streamshield.vytkzp`):
 
+- **No more "Confirm Navigation" dialog stopping a song.** YouTube Music's page sometimes asked
+  whether to leave it when another song was opened ("Changes you made may not be saved"); the
+  song then waited for an answer, unseen if the app was in the background. The app now always
+  moves on.
 - **Downloaded songs no longer go silent after taking over.** When a YouTube Music song stopped
   loading in the background and downloaded songs took over, the YouTube Music page could start
   again and take the sound, leaving both silent; Play in the app then started a downloaded

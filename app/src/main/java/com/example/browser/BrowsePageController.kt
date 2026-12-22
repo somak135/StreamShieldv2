@@ -135,6 +135,12 @@ class BrowsePageController(
         webView.webViewClient = Client()
         webView.webChromeClient = object : WebChromeClient() {
             override fun getDefaultVideoPoster(): Bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+
+            // Never a "leave this page?" dialog that holds the page (see BrowserController).
+            override fun onJsBeforeUnload(view: WebView?, url: String?, message: String?, result: android.webkit.JsResult?): Boolean {
+                result?.confirm()
+                return true
+            }
         }
     }
 
