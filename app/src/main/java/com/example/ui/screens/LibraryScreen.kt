@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.BuiltInPlaylist
 import com.example.data.PlaylistSummary
 import com.example.data.PlaylistVideo
@@ -216,9 +217,7 @@ private fun LibraryRoot(
         }
 
         item {
-            SectionHeader("History") {
-                TextButton(onClick = { onNavigate(LibraryRoute.History) }) { Text("View all") }
-            }
+            SectionHeader("History", onClick = { onNavigate(LibraryRoute.History) })
         }
         if (history.isEmpty()) {
             item {
@@ -335,7 +334,7 @@ private fun PlaylistCard(playlist: PlaylistSummary, onClick: () -> Unit) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
-                    .background(tile, RoundedCornerShape(10.dp)),
+                    .background(tile, RoundedCornerShape(8.dp)),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
@@ -343,18 +342,19 @@ private fun PlaylistCard(playlist: PlaylistSummary, onClick: () -> Unit) {
                 Text("${playlist.itemCount}", style = MaterialTheme.typography.labelLarge, color = Color.White)
             }
         }
+        // As the YouTube app's You tab: the name in 16 sp regular, the count in 12 sp below.
         Text(
             playlist.name,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
+            style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 20.sp),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 6.dp)
+            modifier = Modifier.padding(top = 10.dp)
         )
         Text(
             "${playlist.itemCount} video${if (playlist.itemCount == 1) "" else "s"}",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 2.dp)
         )
     }
 }

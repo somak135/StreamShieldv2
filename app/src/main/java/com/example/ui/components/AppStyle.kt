@@ -2,7 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -62,6 +62,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.offset
 import coil.compose.AsyncImage
 import coil.compose.rememberAsyncImagePainter
 import com.example.R
@@ -148,8 +150,9 @@ fun ChipRow(
     modifier: Modifier = Modifier,
     leading: (@Composable () -> Unit)? = null,
     /**
-     * YouTube Music's chips (9.10, values and screenshots): 40 dp tall, 16 sp text, a 1 dp
-     * outline, 16 dp from the edge. YouTube's own are 32 dp, 14 sp, no outline.
+     * YouTube Music's home chips (9.10, measured on the live app in December 2026): 32 dp tall,
+     * 14 sp, 10 dp inside, no outline, 20 dp from the edge. YouTube's own are 32 dp, 14 sp, 12 dp
+     * inside. (An earlier reading of 40 dp / 16 sp with an outline did not match the live home.)
      */
     musicStyle: Boolean = false
 ) {
@@ -167,7 +170,7 @@ fun ChipRow(
     LazyRow(
         state = state,
         modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = if (musicStyle) 16.dp else 12.dp, vertical = 6.dp),
+        contentPadding = PaddingValues(start = if (musicStyle) 20.dp else 12.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -177,16 +180,13 @@ fun ChipRow(
             val shape = RoundedCornerShape(8.dp)
             Text(
                 title,
-                style = if (musicStyle) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelLarge,
                 color = if (on) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
                     .background(if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceVariant, shape)
-                    .then(
-                        if (musicStyle && !on) Modifier.border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f), shape)
-                        else Modifier
-                    )
+                    .clip(shape)
                     .clickable { onSelect(i) }
-                    .padding(horizontal = if (musicStyle) 16.dp else 12.dp, vertical = if (musicStyle) 8.dp else 7.dp)
+                    .padding(horizontal = if (musicStyle) 10.dp else 12.dp, vertical = if (musicStyle) 6.dp else 7.dp)
             )
         }
     }
@@ -218,7 +218,8 @@ fun FeedVideoCard(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(bottom = 14.dp)
+            // The YouTube app leaves about 33 dp under each card's text (measured, December 2026).
+            .padding(bottom = 32.dp)
     ) {
         Box(
             modifier = Modifier
@@ -252,7 +253,7 @@ fun FeedVideoCard(
             }
         }
         Row(
-            modifier = Modifier.padding(start = 12.dp, top = 10.dp),
+            modifier = Modifier.padding(start = 12.dp, top = 13.5.dp),
             verticalAlignment = Alignment.Top
         ) {
             Box(modifier = if (onChannelClick != null) Modifier.clickable(onClick = onChannelClick) else Modifier) {
@@ -264,10 +265,11 @@ fun FeedVideoCard(
             }
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
+                // As in the YouTube app: regular weight, lines 20 sp apart, the channel line
+                // about 8 dp below.
                 Text(
                     text = title.ifBlank { "YouTube video" },
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
+                    style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 20.sp),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -278,7 +280,7 @@ fun FeedVideoCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 2.dp)
+                        modifier = Modifier.padding(top = 6.dp)
                     )
                 }
             }
@@ -288,7 +290,9 @@ fun FeedVideoCard(
                 OverflowMenu(
                     menu,
                     video = com.example.ui.DownloadTarget(videoId, title, channelName, channelId, durationSec),
-                    canDownload = badge.isBlank()
+                    canDownload = badge.isBlank(),
+                    // Level with the title's first line and in from the edge, as YouTube's.
+                    modifier = Modifier.padding(end = 8.dp).offset(y = (-8).dp)
                 )
             } else {
                 Spacer(modifier = Modifier.width(12.dp))

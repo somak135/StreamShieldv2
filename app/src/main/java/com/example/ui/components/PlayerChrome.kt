@@ -188,7 +188,7 @@ fun sleepText(label: String, music: Boolean): String = when {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SleepTimerSheet(label: String, music: Boolean, onSelect: (minutes: Int) -> Unit, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(onDismissRequest = onDismiss, shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)) {
         Column(modifier = Modifier.padding(bottom = 24.dp)) {
             Text(
                 "Sleep timer",
@@ -242,7 +242,7 @@ fun VideoActionsSheet(
     onDownload: () -> Unit
 ) {
     var creating by remember { mutableStateOf(false) }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(onDismissRequest = onDismiss, shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)) {
         LazyColumn(modifier = Modifier.padding(bottom = 24.dp)) {
             item {
                 Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {

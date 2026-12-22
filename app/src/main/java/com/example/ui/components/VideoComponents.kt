@@ -17,7 +17,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -39,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.formatDuration
 import com.example.data.thumbnailUrl
@@ -58,7 +61,8 @@ fun VideoThumbnail(
     Box(
         modifier = modifier
             .aspectRatio(16f / 9f)
-            .clip(RoundedCornerShape(10.dp))
+            // 8 dp, as the YouTube app's small thumbnails (You tab, lists).
+            .clip(RoundedCornerShape(8.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
     ) {
         AsyncImage(
@@ -160,27 +164,29 @@ fun VideoCard(
     Column(
         modifier = modifier
             .width(width)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
     ) {
         VideoThumbnail(videoId = videoId, durationSec = durationSec, progress = progress, modifier = Modifier.fillMaxWidth())
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.Top) {
+            // The YouTube app's You tab cards: a 16 sp title in regular weight, lines 20 sp apart,
+            // the channel in 12 sp a little below (measured, December 2026).
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title.ifBlank { "YouTube video" },
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium,
+                    style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 20.sp),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (subtitle.isNotBlank()) {
                     Text(
                         text = subtitle,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 4.dp)
                     )
                 }
             }
@@ -190,29 +196,63 @@ fun VideoCard(
 }
 
 /**
- * The ⋮ button: opens [ItemMenuSheet], a sheet from the bottom as in the YouTube app (it was a
- * small drop-down). For a [video] the sheet also has its standard actions.
+ * The "more" button: opens [ItemMenuSheet], a sheet from the bottom as in the YouTube app (it was
+ * a small drop-down). For a [video] the sheet also has its standard actions. Three dots side by
+ * side as in the YouTube app; [vertical] for YouTube Music's rows, whose dots are stacked.
  */
 @Composable
-fun OverflowMenu(actions: List<MenuAction>, video: com.example.ui.DownloadTarget? = null, canDownload: Boolean = true) {
+fun OverflowMenu(
+    actions: List<MenuAction>,
+    video: com.example.ui.DownloadTarget? = null,
+    canDownload: Boolean = true,
+    modifier: Modifier = Modifier,
+    vertical: Boolean = false
+) {
     var open by remember { mutableStateOf(false) }
-    IconButton(onClick = { open = true }, modifier = Modifier.size(36.dp)) {
-        Icon(Icons.Default.MoreVert, contentDescription = "More", modifier = Modifier.size(18.dp))
+    IconButton(onClick = { open = true }, modifier = modifier.size(36.dp)) {
+        if (vertical) Icon(Icons.Default.MoreVert, contentDescription = "More", modifier = Modifier.size(18.dp))
+        else Icon(Icons.Default.MoreHoriz, contentDescription = "More", modifier = Modifier.size(22.dp))
     }
     if (open) {
         ItemMenuSheet(actions = actions, onDismiss = { open = false }, video = video, canDownload = canDownload)
     }
 }
 
+/**
+ * A section's title, 18 sp bold as on the YouTube app's You tab. With [onClick] the title opens
+ * the whole section and carries an arrow ("History ›"), as there.
+ */
 @Composable
-fun SectionHeader(title: String, modifier: Modifier = Modifier, trailing: @Composable (() -> Unit)? = null) {
+fun SectionHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    trailing: @Composable (() -> Unit)? = null
+) {
     Row(
         modifier = modifier
             .fillMaxWidth()
             .padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = if (onClick != null) Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick) else Modifier,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                if (onClick != null) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        modifier = Modifier.padding(start = 2.dp).size(26.dp)
+                    )
+                }
+            }
+        }
         trailing?.invoke()
     }
 }

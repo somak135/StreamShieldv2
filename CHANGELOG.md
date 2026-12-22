@@ -7,6 +7,13 @@ Releases are published from version tags: <https://github.com/streamshield-app/S
 In [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) after `c6f91f2` (the fork
 keeps its application id `com.aistudio.streamshield.vytkzp`):
 
+- **Closer to the YouTube and YouTube Music apps, measured side by side.** Home and
+  Subscriptions cards space their text as YouTube does (regular-weight titles, more room under
+  each video); the "more" button is three dots side by side; Library's cards and playlists use
+  YouTube's larger titles, its sections have YouTube's headings and "History ›" opens the full
+  history; small thumbnails and all menus from the bottom have YouTube's corners. The Music tab's
+  chips, song rows (bigger pictures, taller rows), song columns and shelf titles now have
+  YouTube Music's sizes.
 - **No freeze when the app closes.** Saving the "ads blocked" counters as the app closed held
   up the screen until the write finished (once long enough for Android's "isn't responding",
   after an app update); it now happens in the background, and a save cut off halfway can no

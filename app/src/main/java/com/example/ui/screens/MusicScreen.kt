@@ -366,7 +366,8 @@ private fun ShelfHeader(title: String, strapline: String = "", trailing: String 
             Text(strapline.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            // 20 sp bold, as YouTube Music's shelf titles (measured on 9.10, December 2026).
+            Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             if (trailing.isNotBlank()) Text(trailing, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (onMore != null) {
                 // YouTube Music's "More": an arrow after the title.
@@ -510,7 +511,8 @@ private fun SongColumns(
             }
     }
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val columnWidth = maxWidth * 0.86f
+        // As YouTube Music's: the next column shows only its pictures' first 16 dp.
+        val columnWidth = maxWidth - 32.dp
         LazyRow(state = state, contentPadding = PaddingValues(horizontal = 8.dp)) {
             items(columns.size) { c ->
                 Column(modifier = Modifier.width(columnWidth)) {
@@ -527,7 +529,9 @@ private fun SongRow(r: SongRowData) {
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = r.onClick)
-            .padding(start = 8.dp, top = 6.dp, bottom = 6.dp),
+            // YouTube Music's rows (9.10, measured): 72 dp, a 56 dp picture with 2 dp corners,
+            // the text 16 dp after it, title and artist both 14 sp.
+            .padding(start = 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (r.rank.isNotBlank()) {
@@ -540,21 +544,22 @@ private fun SongRow(r: SongRowData) {
                 modifier = Modifier.width(40.dp).padding(end = 8.dp)
             )
         }
-        Cover(r.image, 50.dp, if (r.round) CircleShape else RoundedCornerShape(4.dp), r.zoom)
-        Spacer(modifier = Modifier.width(12.dp))
+        Cover(r.image, 56.dp, if (r.round) CircleShape else RoundedCornerShape(2.dp), r.zoom)
+        Spacer(modifier = Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(r.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(r.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (r.subtitle.isNotBlank()) {
                 Text(
                     r.subtitle,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 5.dp)
                 )
             }
         }
-        if (r.menu.isNotEmpty()) OverflowMenu(r.menu)
+        if (r.menu.isNotEmpty()) OverflowMenu(r.menu, vertical = true, modifier = Modifier.padding(end = 8.dp))
     }
 }
 

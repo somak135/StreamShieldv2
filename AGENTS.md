@@ -287,6 +287,17 @@ installs on a phone over USB.
 - **Motion values** (`ui/components/Motion.kt`) are the YouTube app's durations and curves; use
   them for new transitions of the player and pages rather than ad-hoc numbers. After a drag,
   animate only the remaining part (`remainingMs`), decelerating.
+- **Sizes measured from the apps** (emulator, YouTube 21.x and YouTube Music 9.10.52, December
+  2026; screenshots compared row by row, not by eye). YouTube's phone feed: thumbnails edge to
+  edge with square corners, title 16 sp regular with lines 20 sp apart, the channel line about
+  8.5 dp below, about 33 dp of space under each card, the "more" button three dots side by side
+  (`OverflowMenu`; YouTube Music's rows keep stacked dots, `vertical = true`). You tab: section
+  titles 18 sp bold, "History ›" opens the list, card titles 16 sp regular, thumbnails 8 dp
+  corners, sheets 12 dp corners. YouTube Music's home: chips 32 dp, 14 sp, 10 dp inside, no
+  outline; song rows 72 dp with a 56 dp picture (2 dp corners), title and artist both 14 sp,
+  baselines 21 dp apart; columns leave the next one 16 dp; shelf titles 20 sp bold. Much of
+  both apps' layout comes from their servers, so the decompiled values alone can mislead (the
+  home chips' 40 dp / 16 sp values there are not what the live home shows).
 - **Tab lists keep their place** (`ui/components/TabScroll.kt`). Each tab's own screen is
   wrapped in a `SaveableStateProvider` from a holder in `MainActivity` that lives outside the
   tabs (they leave the composition behind an open video), so a tab's main list must take its
