@@ -42,7 +42,9 @@ over `gzip(UTF-8 JSON)` of:
 `v` must be 1; a batch with a newer `v` is skipped and the device notes "a newer version of
 StreamShield is syncing; update to keep up" (section 4, "Batches from a newer version", says how
 it reads them once updated). Unknown record types and unknown fields are ignored (forward
-compatibility), and kept when a device re-sends a record.
+compatibility), and kept when a device re-sends a record. Records of unknown types are stored as
+they came and included in the device's snapshots, so a snapshot from an older version never
+drops what a newer one sent.
 
 ## 3. Records
 

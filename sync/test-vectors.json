@@ -567,5 +567,394 @@
     "sub|UCchan"
    ]
   }
- ]
+ ],
+ "roundtrip": {
+  "note": "The storage round trip (SPEC 3 and 4). Apply these records, as one batch, to an EMPTY library of a device whose id is deviceId and whose clock reads now; then read every record back as the device would for a snapshot (\"as they are now\"); each comes back as it came. No record here is the device's own: no d and no key of plays or heard is deviceId.",
+  "deviceId": "H-sQrgA3AeK4ZQgmlILerw",
+  "now": 1798027200000,
+  "records": [
+   {
+    "t": "watch",
+    "k": "kh6jdiSJbYs",
+    "u": 1797893259518,
+    "d": "y08JWa7SF86jZW8D6ruiNw",
+    "x": false,
+    "p": 1337,
+    "n": 2140,
+    "f": 0.7018691588785047,
+    "f0": 1797278711204,
+    "l": 1797893259518,
+    "m": false,
+    "plays": {
+     "y08JWa7SF86jZW8D6ruiNw": 2
+    },
+    "heard": {
+     "y08JWa7SF86jZW8D6ruiNw": 1466
+    },
+    "ti": "How Rivers Carve Mountains",
+    "ci": "UCnx8nUWhbII5lxjeTS9M_oA",
+    "cn": "Terrain Explained"
+   },
+   {
+    "t": "watch",
+    "k": "jt11YkNrjI8",
+    "u": 1797927174031,
+    "d": "Rjj4yXrwie3MpYFCPACqWQ",
+    "x": false,
+    "p": 214,
+    "n": 214,
+    "f": 1,
+    "f0": 1796197269880,
+    "l": 1797927174031,
+    "m": true,
+    "plays": {
+     "Rjj4yXrwie3MpYFCPACqWQ": 9,
+     "y08JWa7SF86jZW8D6ruiNw": 3
+    },
+    "heard": {
+     "Rjj4yXrwie3MpYFCPACqWQ": 1873,
+     "y08JWa7SF86jZW8D6ruiNw": 590
+    },
+    "ti": "Midnight Drive (Official Audio)",
+    "ci": "UCMRe468pqhny406080ahPlA",
+    "cn": "Nova Lane",
+    "zq": [
+     1,
+     "two",
+     true,
+     0.5
+    ]
+   },
+   {
+    "t": "watch",
+    "k": "zFDLuJXLi2g",
+    "u": 1797793353715,
+    "d": "Rjj4yXrwie3MpYFCPACqWQ",
+    "x": true
+   },
+   {
+    "t": "sub",
+    "k": "UCi25gHN2XGSxfOXHND5uXvw",
+    "u": 1796487644002,
+    "d": "y08JWa7SF86jZW8D6ruiNw",
+    "x": false,
+    "name": "Café Rêverie",
+    "at": 1796487644002,
+    "zz": {
+     "a": 1
+    }
+   },
+   {
+    "t": "sub",
+    "k": "UCgzuhArynBy2bcGQvMjibeQ",
+    "u": 1797592167640,
+    "d": "Rjj4yXrwie3MpYFCPACqWQ",
+    "x": true
+   },
+   {
+    "t": "fb",
+    "k": "NOT_INTERESTED:HTe1V-puY4s",
+    "u": 1797456782187,
+    "d": "Rjj4yXrwie3MpYFCPACqWQ",
+    "x": false,
+    "tt": "video",
+    "at": 1797456782187
+   },
+   {
+    "t": "fb",
+    "k": "HIDE_CHANNEL:UCGpzNMzVO4YghAYvwRHIXew",
+    "u": 1796827731326,
+    "d": "y08JWa7SF86jZW8D6ruiNw",
+    "x": false,
+    "tt": "channel",
+    "at": 1796827731326
+   },
+   {
+    "t": "fb",
+    "k": "DISLIKED:65uBhqESaxw",
+    "u": 1797549340909,
+    "d": "y08JWa7SF86jZW8D6ruiNw",
+    "x": false,
+    "tt": "video",
+    "at": 1797549340909
+   },
+   {
+    "t": "fb",
+    "k": "DISLIKED:pF9O1Y_8iak",
+    "u": 1797674238072,
+    "d": "Rjj4yXrwie3MpYFCPACqWQ",
+    "x": true
+   },
+   {
+    "t": "pl",
+    "k": "WATCH_LATER",
+    "u": 1796112000000,
+    "d": "Rjj4yXrwie3MpYFCPACqWQ",
+    "x": false,
+    "name": "Watch later",
+    "kind": "VIDEO",
+    "at": 1796112000000
+   },
+   {
+    "t": "pl",
+    "k": "LIKED",
+    "u": 1796112000001,
+    "d": "Rjj4yXrwie3MpYFCPACqWQ",
+    "x": false,
+    "name": "Liked videos",
+    "kind": "VIDEO",
+    "at": 1796112000000
+   },
+   {
+    "t": "pli",
+    "k": "xi539KxXEf4PntPb9Pof-w|wj-ez4PDvVU",
+    "u": 1797032415377,
+    "d": "Rjj4yXrwie3MpYFCPACqWQ",
+    "x": false,
+    "pos": 1,
+    "at": 1797032415377,
+    "ti": "夜明けのうた",
+    "ci": "UC67o9PgjHP4CtQKCBSNP8Fw",
+    "cn": "Mirei",
+    "n": 247,
+    "m": true
+   },
+   {
+    "t": "pl",
+    "k": "S0KtI6NLPZPhupUAz7b9Aw",
+    "u": 1796551950555,
+    "d": "y08JWa7SF86jZW8D6ruiNw",
+    "x": false,
+    "name": "Road trip",
+    "kind": "VIDEO",
+    "at": 1796551950555
+   },
+   {
+    "t": "pl",
+    "k": "xi539KxXEf4PntPb9Pof-w",
+    "u": 1797032282914,
+    "d": "Rjj4yXrwie3MpYFCPACqWQ",
+    "x": false,
+    "name": "Late night",
+    "kind": "MUSIC",
+    "at": 1797032282914
+   },
+   {
+    "t": "pl",
+    "k": "r3Psr7WD_d8bfTv8MSvE_w",
+    "u": 1797355609093,
+    "d": "y08JWa7SF86jZW8D6ruiNw",
+    "x": true
+   },
+   {
+    "t": "pli",
+    "k": "WATCH_LATER|kh6jdiSJbYs",
+    "u": 1797278317461,
+    "d": "y08JWa7SF86jZW8D6ruiNw",
+    "x": false,
+    "pos": 1,
+    "at": 1797278317461,
+    "ti": "How Rivers Carve Mountains",
+    "ci": "UCnx8nUWhbII5lxjeTS9M_oA",
+    "cn": "Terrain Explained",
+    "n": 2140,
+    "m": false
+   },
+   {
+    "t": "pli",
+    "k": "LIKED|jt11YkNrjI8",
+    "u": 1796197492268,
+    "d": "Rjj4yXrwie3MpYFCPACqWQ",
+    "x": false,
+    "pos": 1,
+    "at": 1796197492268,
+    "ti": "Midnight Drive",
+    "ci": "UCMRe468pqhny406080ahPlA",
+    "cn": "Nova Lane",
+    "n": 214,
+    "m": true
+   },
+   {
+    "t": "pli",
+    "k": "S0KtI6NLPZPhupUAz7b9Aw|2Sy26YIlKbY",
+    "u": 1796551985120,
+    "d": "y08JWa7SF86jZW8D6ruiNw",
+    "x": false,
+    "pos": 1,
+    "at": 1796551985120,
+    "ti": "Why the Pacific Coast Highway Keeps Falling Into the Sea",
+    "ci": "UCnx8nUWhbII5lxjeTS9M_oA",
+    "cn": "Terrain Explained",
+    "n": 1104,
+    "m": false,
+    "zn": {
+     "note": "for the trip",
+     "star": true
+    }
+   },
+   {
+    "t": "pli",
+    "k": "S0KtI6NLPZPhupUAz7b9Aw|2vUwyW_HUCg",
+    "u": 1796552081802,
+    "d": "y08JWa7SF86jZW8D6ruiNw",
+    "x": false,
+    "pos": 2,
+    "at": 1796552081802,
+    "ti": "Rainy Paris Café Ambience",
+    "ci": "UCi25gHN2XGSxfOXHND5uXvw",
+    "cn": "Café Rêverie",
+    "n": 10800,
+    "m": false
+   },
+   {
+    "t": "pli",
+    "k": "S0KtI6NLPZPhupUAz7b9Aw|ltuP7fimhEc",
+    "u": 1796889139664,
+    "d": "Rjj4yXrwie3MpYFCPACqWQ",
+    "x": false,
+    "pos": 1.5,
+    "at": 1796889139664,
+    "ti": "Road Trip Packing Checklist",
+    "ci": "UC3DDBUuU8EENCXgCFsh3FEA",
+    "cn": "Wander Lighter",
+    "n": 545,
+    "m": false
+   },
+   {
+    "t": "pli",
+    "k": "WATCH_LATER|PZYHS6qRn0Q",
+    "u": 1797165068650,
+    "d": "Rjj4yXrwie3MpYFCPACqWQ",
+    "x": true
+   },
+   {
+    "t": "pli",
+    "k": "r3Psr7WD_d8bfTv8MSvE_w|slXPFUeBXTQ",
+    "u": 1796753007336,
+    "d": "y08JWa7SF86jZW8D6ruiNw",
+    "x": false,
+    "pos": 1,
+    "at": 1796753007336,
+    "ti": "Sourdough Starter From Scratch",
+    "ci": "UCH0W7d_2zvKuV0T3Htd4IjQ",
+    "cn": "Bread Lab",
+    "n": 732,
+    "m": false
+   },
+   {
+    "t": "search",
+    "k": "piano cover 夜に駆ける",
+    "u": 1797714845123,
+    "d": "Rjj4yXrwie3MpYFCPACqWQ",
+    "x": false,
+    "at": 1797714845123
+   },
+   {
+    "t": "search",
+    "k": "how to fix a bike chain",
+    "u": 1797064200456,
+    "d": "y08JWa7SF86jZW8D6ruiNw",
+    "x": true
+   },
+   {
+    "t": "search",
+    "k": "paper plane that flies far",
+    "u": 1796235613007,
+    "d": "Rjj4yXrwie3MpYFCPACqWQ",
+    "x": false,
+    "at": 1796235613007
+   },
+   {
+    "t": "clear",
+    "k": "search",
+    "u": 1796288441250,
+    "d": "y08JWa7SF86jZW8D6ruiNw",
+    "x": false
+   },
+   {
+    "t": "future",
+    "k": "kh6jdiSJbYs#754",
+    "u": 1797892272845,
+    "d": "Rjj4yXrwie3MpYFCPACqWQ",
+    "x": false,
+    "s": 754.25,
+    "label": "Glacier part",
+    "tags": [
+     "geology",
+     "later"
+    ],
+    "o": {
+     "a": 1,
+     "b": [
+      true,
+      2.5
+     ]
+    },
+    "at": 1797892272845
+   }
+  ],
+  "expect": {
+   "apply": "Apply records in the order given, as one batch (SPEC 4, \"Apply\"), to an empty library.",
+   "readBack": "Read back every record the device would put in a snapshot (SPEC 4, \"Snapshots\": every record, tombstones and clears included). With the clock at now no tombstone here is older than 365 days, so none is left out for its age.",
+   "equal": "Every record listed in back comes back equal to the record of the same t and k in records: the same t, k, u, d and x, and the same fields with the same values, no field missing and none added. Field order does not matter; numbers compare as numbers (1 equals 1.0), booleans stay booleans (true is not 1), objects compare as maps (key order does not matter), lists compare item by item in order, strings exactly.",
+   "back": [
+    "watch|kh6jdiSJbYs",
+    "watch|jt11YkNrjI8",
+    "watch|zFDLuJXLi2g",
+    "sub|UCi25gHN2XGSxfOXHND5uXvw",
+    "sub|UCgzuhArynBy2bcGQvMjibeQ",
+    "fb|NOT_INTERESTED:HTe1V-puY4s",
+    "fb|HIDE_CHANNEL:UCGpzNMzVO4YghAYvwRHIXew",
+    "fb|DISLIKED:65uBhqESaxw",
+    "fb|DISLIKED:pF9O1Y_8iak",
+    "pl|WATCH_LATER",
+    "pl|LIKED",
+    "pli|xi539KxXEf4PntPb9Pof-w|wj-ez4PDvVU",
+    "pl|S0KtI6NLPZPhupUAz7b9Aw",
+    "pl|xi539KxXEf4PntPb9Pof-w",
+    "pl|r3Psr7WD_d8bfTv8MSvE_w",
+    "pli|WATCH_LATER|kh6jdiSJbYs",
+    "pli|LIKED|jt11YkNrjI8",
+    "pli|S0KtI6NLPZPhupUAz7b9Aw|2Sy26YIlKbY",
+    "pli|S0KtI6NLPZPhupUAz7b9Aw|2vUwyW_HUCg",
+    "pli|S0KtI6NLPZPhupUAz7b9Aw|ltuP7fimhEc",
+    "pli|WATCH_LATER|PZYHS6qRn0Q",
+    "pli|r3Psr7WD_d8bfTv8MSvE_w|slXPFUeBXTQ",
+    "search|piano cover 夜に駆ける",
+    "search|how to fix a bike chain",
+    "clear|search",
+    "future|kh6jdiSJbYs#754"
+   ],
+   "notBack": {
+    "search|paper plane that flies far": "Older than the clear of search in the same batch (SPEC 3, \"clear\"), so it counts as a tombstone even though it arrives live. It must not come back live: either it is left out, or it comes back as a tombstone (x true) whose u is not below the clear's."
+   },
+   "nothingElse": "No record other than those in back (and the one in notBack, as a tombstone) comes back. An empty library adds nothing of its own; built-in playlists a library makes for itself are not records.",
+   "notPending": "Applied records are not changes of this device: nothing is waiting to be sent after the apply, nor after the read-back (SPEC 4, \"Apply\": written without marking them dirty).",
+   "again": "Applying the same batch a second time changes nothing: no record counts as changed, nothing is waiting to be sent, and the read-back is the same.",
+   "why": {
+    "watch|kh6jdiSJbYs": "f is 1502 / 2140 as JavaScript computes it (0.7018691588785047, what the extension sends): it comes back to the last digit, although a 32-bit float column cannot hold it.",
+    "watch|jt11YkNrjI8": "A song: plays and heard of two other devices, f 1 (played to the end) and an unknown field (zq, a list) that comes back (SPEC 2). Its ti differs from the ti of pli|LIKED|jt11YkNrjI8: it was liked as \"Midnight Drive\" and later watched after the uploader renamed it. Each record comes back with its own ti, whichever was applied last; a library that keeps one title per video must still give each record its own, or the two devices would hold different contents for one version.",
+    "pli|WATCH_LATER|kh6jdiSJbYs": "The same video as watch|kh6jdiSJbYs, with the same details: the two records share a video without changing each other.",
+    "watch|zFDLuJXLi2g": "A tombstone (removed from history): it comes back as a tombstone with the same u and d and no fields.",
+    "sub|UCi25gHN2XGSxfOXHND5uXvw": "Unknown field zz (an object) on a known type: it comes back (SPEC 2). The name has letters outside ASCII.",
+    "sub|UCgzuhArynBy2bcGQvMjibeQ": "A tombstone (unsubscribed): it comes back as a tombstone.",
+    "fb|HIDE_CHANNEL:UCGpzNMzVO4YghAYvwRHIXew": "tt is \"channel\"; the other live fb records have tt \"video\".",
+    "fb|DISLIKED:pF9O1Y_8iak": "A tombstone (dislike taken back): it comes back as a tombstone.",
+    "pl|WATCH_LATER": "The built-in list's own record: a library keeps it as it came (there is no playlist row to make it from) and it comes back unchanged.",
+    "pl|LIKED": "As pl|WATCH_LATER.",
+    "pli|xi539KxXEf4PntPb9Pof-w|wj-ez4PDvVU": "Listed before its playlist (batches arrive in any order): kept until pl|xi539KxXEf4PntPb9Pof-w arrives, then shown in it, and it comes back as it came.",
+    "pl|xi539KxXEf4PntPb9Pof-w": "kind MUSIC; it arrives after its item.",
+    "pl|r3Psr7WD_d8bfTv8MSvE_w": "A deleted playlist (tombstone): it comes back as a tombstone.",
+    "pli|r3Psr7WD_d8bfTv8MSvE_w|slXPFUeBXTQ": "An item of the deleted playlist, added before it was deleted: not shown (SPEC 3), but kept as it came so it reappears if the playlist does; it comes back live and unchanged.",
+    "pli|S0KtI6NLPZPhupUAz7b9Aw|2Sy26YIlKbY": "pos 1, with an unknown field (zn, an object) that comes back.",
+    "pli|S0KtI6NLPZPhupUAz7b9Aw|2vUwyW_HUCg": "pos 2.",
+    "pli|S0KtI6NLPZPhupUAz7b9Aw|ltuP7fimhEc": "pos 1.5, put between the other two: it comes back 1.5, and the other two keep 1 and 2 (a library with whole-number positions keeps the exact values).",
+    "pli|WATCH_LATER|PZYHS6qRn0Q": "A tombstone (removed from Watch later): it comes back as a tombstone.",
+    "search|piano cover 夜に駆ける": "Newer than the clear: it stays live and comes back. The key has letters outside ASCII and spaces.",
+    "search|how to fix a bike chain": "A tombstone newer than the clear: it comes back as it came (the clear does not change its u or d).",
+    "clear|search": "Comes back as it came. It arrives after the searches; only the older search is covered by it.",
+    "future|kh6jdiSJbYs#754": "A record of a type this version does not know: kept as it came, with every field, and included in snapshots (SPEC 2), so a snapshot of an older device never erases what a newer one sent."
+   }
+  }
+ }
 }
