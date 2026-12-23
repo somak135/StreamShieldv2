@@ -2,7 +2,7 @@
 // limit on new spaces per IP address.
 import { describe, expect, it } from 'vitest';
 import vectors from '../../test-vectors.json';
-import { SPACE_LIMIT } from '../src/limits.js';
+import { GLOBAL_SPACE_LIMIT, SPACE_LIMIT } from '../src/limits.js';
 import {
     b64url,
     call,
@@ -121,6 +121,71 @@ describe('PUT /v1/spaces/{spaceId}', () => {
         // The next day (UTC) the address may create again.
         setNow(day + DAY + 1);
         expect((await call('PUT', `/v1/spaces/${refusedId}`, { token: randomId(32), ip, body: {} })).status).toBe(201);
+    });
+
+    it('counts a whole IPv6 /64 as one address', async () => {
+        setNow(Date.UTC(2027, 0, 9, 8));
+        const made = [];
+        for (let i = 1; i <= 25; i++) {
+            const res = await call('PUT', `/v1/spaces/${randomId()}`, {
+                token: randomId(32),
+                ip: `2001:db8:1234:5678::${i.toString(16)}`,
+                body: {},
+            });
+            made.push(res.status);
+        }
+        expect(made.filter((s) => s === 201)).toHaveLength(SPACE_LIMIT);
+        expect(made.slice(SPACE_LIMIT).every((s) => s === 429)).toBe(true);
+        // The neighbouring /64 is someone else.
+        const next = await call('PUT', `/v1/spaces/${randomId()}`, { token: randomId(32), ip: '2001:db8:1234:5679::1', body: {} });
+        expect(next.status).toBe(201);
+        const row = await env.DB.prepare('SELECT count FROM rate WHERE ip = ?1').bind('2001:db8:1234:5678::/64').first();
+        expect(row.count).toBe(25);
+    });
+
+    it(`allows ${GLOBAL_SPACE_LIMIT} new spaces on the whole post box in any 24 hours`, async () => {
+        // A time no other test uses, so only this test's spaces are in the window.
+        const t0 = Date.UTC(2033, 3, 3, 12);
+        setNow(t0);
+        const vars = { NEW_SPACES_PER_DAY: undefined }; // the default
+        const put = (spaceId, token, at) => call('PUT', `/v1/spaces/${spaceId}`, { token, body: {}, vars, ip: at });
+        const made = [];
+        for (let i = 0; i < GLOBAL_SPACE_LIMIT; i++) {
+            const spaceId = randomId();
+            const token = randomId(32);
+            setNow(t0 + i * 60_000);
+            expect((await put(spaceId, token)).status).toBe(201); // each from another address
+            made.push({ spaceId, token });
+        }
+        const refused = randomId();
+        await expectError(await put(refused, randomId(32)), 429, 'rate_limited');
+        await expectError(await put(refused, randomId(32)), 429, 'rate_limited');
+        expect(await env.DB.prepare('SELECT id FROM spaces WHERE id = ?1').bind(refused).first()).toBeNull();
+        // An existing space is not a new one.
+        expect((await put(made[0].spaceId, made[0].token)).status).toBe(200);
+        // 24 hours after the first was made, there is room for one again (refused tries used none).
+        setNow(t0 + DAY + 1);
+        expect((await put(refused, randomId(32))).status).toBe(201);
+        await expectError(await put(randomId(), randomId(32)), 429, 'rate_limited');
+    });
+
+    it('checks the post box limit in the statement that makes the space (requests at the same time)', async () => {
+        setNow(Date.UTC(2034, 5, 6, 7));
+        const vars = { NEW_SPACES_PER_DAY: '5' };
+        const results = await Promise.all(
+            Array.from({ length: 12 }, () => call('PUT', `/v1/spaces/${randomId()}`, { token: randomId(32), body: {}, vars })),
+        );
+        const statuses = results.map((r) => r.status).sort();
+        expect(statuses.filter((s) => s === 201)).toHaveLength(5);
+        expect(statuses.filter((s) => s === 429)).toHaveLength(7);
+        // A number from wrangler.toml works too.
+        setNow(Date.UTC(2034, 5, 9));
+        expect((await call('PUT', `/v1/spaces/${randomId()}`, { token: randomId(32), body: {}, vars: { NEW_SPACES_PER_DAY: 1 } })).status).toBe(201);
+        await expectError(
+            await call('PUT', `/v1/spaces/${randomId()}`, { token: randomId(32), body: {}, vars: { NEW_SPACES_PER_DAY: 1 } }),
+            429,
+            'rate_limited',
+        );
     });
 
     it('without CF-Connecting-IP every caller shares the "unknown" counter', async () => {

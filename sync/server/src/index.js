@@ -9,17 +9,21 @@
  * Nothing here logs request headers or bodies: the auth token and blobs never reach a log.
  */
 
+import { addressKey } from './address.js';
 import {
     DAY_MS,
+    GLOBAL_SPACE_LIMIT,
+    INACTIVE_SPACE_MS,
     MAX_BATCH_BODY,
     MAX_BLOB,
     MAX_PARTS,
     MAX_RENDEZVOUS_BODY,
     MAX_SPACE_BYTES,
+    MAX_TOTAL_BYTES,
     PAGE_BUDGET,
     PAGE_DEFAULT,
     PAGE_MAX,
-    PURGE_GROUPS,
+    PURGE_SPACES,
     RENDEZVOUS_LIMIT,
     RENDEZVOUS_TTL_MS,
     RENDEZVOUS_WINDOW_MS,
@@ -52,7 +56,10 @@ const PREFLIGHT_HEADERS = {
     'Access-Control-Max-Age': '86400',
 };
 
-/** Recomputes a space's byte count from what it holds (after deletions or upserts). */
+/**
+ * Recounts a space's bytes from what it holds, after deletions. (Storing a batch adds its size
+ * by itself: trigger batches_added, migrations/0002_totals.sql.)
+ */
 const SET_BYTES =
     'UPDATE spaces SET bytes = (SELECT COALESCE(SUM(size), 0) FROM batches WHERE space = ?1) WHERE id = ?1';
 
@@ -116,7 +123,7 @@ async function route(request, env, now) {
         if (!handler) allow(method, Object.keys(handlers).join(', '));
         const spaceId = p[1];
         if (!ID22.test(spaceId)) throw badRequest();
-        return handler(request, db, spaceId, now);
+        return handler(request, db, spaceId, now, env);
     }
 
     if (p[0] === 'rendezvous' && p.length === 2) {
@@ -185,8 +192,15 @@ async function authenticate(request, db, spaceId) {
     return { device, bytes: row.bytes };
 }
 
+/** Who rate limits count a call under: the IPv4 address, or the IPv6 address's /64. */
 function clientIp(request) {
-    return (request.headers.get('CF-Connecting-IP') || 'unknown').slice(0, 64);
+    return addressKey(request.headers.get('CF-Connecting-IP'));
+}
+
+/** New spaces allowed on the whole post box in any 24 hours (wrangler.toml can change it). */
+function newSpacesPerDay(env) {
+    const raw = env ? env.NEW_SPACES_PER_DAY : undefined;
+    return raw !== undefined && raw !== null && DIGITS.test(String(raw)) ? Number(raw) : GLOBAL_SPACE_LIMIT;
 }
 
 /** Adds one to an IP address's counter for a window; the statement returns the new count. */
@@ -199,8 +213,12 @@ function bumpRate(db, ip, bucket, until) {
         .bind(ip, bucket, until);
 }
 
-/** PUT /v1/spaces/{spaceId}: 201 created, 200 already there with this token, 409 otherwise. */
-async function putSpace(request, db, spaceId, now) {
+/**
+ * PUT /v1/spaces/{spaceId}: 201 created, 200 already there with this token, 409 otherwise.
+ * A new space counts against its caller's address (SPACE_LIMIT a day) and against the whole
+ * post box (newSpacesPerDay in any 24 hours); either refuses with 429.
+ */
+async function putSpace(request, db, spaceId, now, env) {
     const token = bearer(request);
     if (!token) throw new HttpError(401, 'unauthorized');
     const device = request.headers.get('X-Device');
@@ -217,20 +235,25 @@ async function putSpace(request, db, spaceId, now) {
         const bucket = `space:${day}`;
         const [counted, inserted] = await db.batch([
             bumpRate(db, ip, bucket, (day + 1) * DAY_MS),
+            // Both limits are checked in the statement that creates the space, so requests
+            // arriving together cannot all pass. The post box's count is of spaces made in
+            // the last 24 hours (index spaces_created): refused tries do not use it up.
             db
                 .prepare(
                     'INSERT OR IGNORE INTO spaces (id, token_hash, created, bytes) SELECT ?1, ?2, ?3, 0 ' +
-                        'WHERE (SELECT count FROM rate WHERE ip = ?4 AND bucket = ?5) <= ?6',
+                        'WHERE (SELECT count FROM rate WHERE ip = ?4 AND bucket = ?5) <= ?6 ' +
+                        'AND (SELECT COUNT(*) FROM spaces WHERE created > ?7) < ?8',
                 )
-                .bind(spaceId, hash, now, ip, bucket, SPACE_LIMIT),
+                .bind(spaceId, hash, now, ip, bucket, SPACE_LIMIT, now - DAY_MS, newSpacesPerDay(env)),
         ]);
         if (counted.results[0].count > SPACE_LIMIT) throw new HttpError(429, 'rate_limited');
         if (inserted.meta.changes === 1) {
             status = 201;
         } else {
-            // Made by another request in the meantime.
+            // Made by another request in the meantime, or the post box's limit is reached.
             const row = await db.prepare('SELECT token_hash FROM spaces WHERE id = ?1').bind(spaceId).first();
-            status = row && sameHash(hash, row.token_hash) ? 200 : 409;
+            if (!row) throw new HttpError(429, 'rate_limited');
+            status = sameHash(hash, row.token_hash) ? 200 : 409;
         }
     }
     if (status === 409) throw new HttpError(409, 'exists');
@@ -297,6 +320,20 @@ function isCount(n, min, max) {
 // ---------------------------------------------------------------------------------------------
 // Batches
 
+/**
+ * The condition, inside an INSERT into batches, that the new blob (?4 characters) fits: its
+ * space and the whole post box stay within their limits once `freed` characters (what this
+ * batch lets the post box delete) are gone. Part of the storing statement, and the stored size
+ * is added in that statement too (trigger batches_added), so batches arriving at the same time
+ * cannot all pass a check made before any of them was stored.
+ */
+function fitsSql(freed, spaceMax, totalMax) {
+    return (
+        `(SELECT bytes FROM spaces WHERE id = ?1) - ${freed} + ?4 <= ${spaceMax} ` +
+        `AND (SELECT bytes FROM totals WHERE id = 1) - ${freed} + ?4 <= ${totalMax}`
+    );
+}
+
 /** POST /v1/spaces/{spaceId}/batches: a delta or one part of a snapshot. Answers `{id}`. */
 async function postBatch(request, db, spaceId, now) {
     const declared = request.headers.get('Content-Length');
@@ -311,17 +348,20 @@ async function postBatch(request, db, spaceId, now) {
 
     if (kind === 'snapshot') return postSnapshotPart(db, spaceId, auth, body, blob, now);
 
+    // Quick refusal from the count read with the token; the INSERT checks again.
     if (auth.bytes + blob.length > MAX_SPACE_BYTES) throw new HttpError(507, 'space_full');
     const [inserted] = await db.batch([
         db
             .prepare(
-                "INSERT INTO batches (space, device, kind, blob, size, at) VALUES (?1, ?2, 'delta', ?3, ?4, ?5) RETURNING id",
+                "INSERT INTO batches (space, device, kind, blob, size, at) SELECT ?1, ?2, 'delta', ?3, ?4, ?5 " +
+                    `WHERE ${fitsSql(0, '?6', '?7')} RETURNING id`,
             )
-            .bind(spaceId, auth.device, blob, blob.length, now),
-        db.prepare('UPDATE spaces SET bytes = bytes + ?2 WHERE id = ?1').bind(spaceId, blob.length),
+            .bind(spaceId, auth.device, blob, blob.length, now, MAX_SPACE_BYTES, MAX_TOTAL_BYTES),
         touchDevice(db, spaceId, auth.device, now),
     ]);
-    return json(200, { id: inserted.results[0].id });
+    const row = inserted.results[0];
+    if (!row) throw new HttpError(507, 'space_full');
+    return json(200, { id: row.id });
 }
 
 /**
@@ -338,7 +378,8 @@ async function postSnapshotPart(db, spaceId, auth, body, blob, now) {
     if (!isCount(parts, 1, MAX_PARTS) || !isCount(part, 0, parts - 1)) throw badRequest();
     if (!isCount(base, 0, Number.MAX_SAFE_INTEGER)) throw badRequest();
 
-    const [groupRow, partRow, freedRow, topRow] = await db.batch([
+    const [, groupRow, partRow, freedRow, topRow] = await db.batch([
+        touchDevice(db, spaceId, auth.device, now),
         db.prepare('SELECT base, parts FROM snapshots WHERE space = ?1 AND grp = ?2').bind(spaceId, group),
         db.prepare('SELECT id FROM batches WHERE space = ?1 AND grp = ?2 AND part = ?3').bind(spaceId, group, part),
         // What completing this group would delete, so a snapshot can still be stored (and free
@@ -358,42 +399,36 @@ async function postSnapshotPart(db, spaceId, auth, body, blob, now) {
     if (known && (known.base !== base || known.parts !== parts)) throw badRequest();
     if (partRow.results[0]) return json(200, { id: partRow.results[0].id });
     if (base > topRow.results[0].top) throw badRequest();
-    if (auth.bytes - freedRow.results[0].freed + blob.length > MAX_SPACE_BYTES) {
-        throw new HttpError(507, 'space_full');
-    }
+    const freed = freedRow.results[0].freed;
+    if (auth.bytes - freed + blob.length > MAX_SPACE_BYTES) throw new HttpError(507, 'space_full');
 
     const results = await db.batch([
         db
             .prepare(
-                'INSERT INTO snapshots (space, grp, base, parts, complete, created) VALUES (?1, ?2, ?3, ?4, 0, ?5) ' +
-                    'ON CONFLICT (space, grp) DO NOTHING',
-            )
-            .bind(spaceId, group, base, parts, now),
-        db
-            .prepare(
                 'INSERT INTO batches (space, device, kind, blob, size, at, grp, part, parts, base) ' +
-                    "VALUES (?1, ?2, 'snapshot', ?3, ?4, ?5, ?6, ?7, ?8, ?9) " +
+                    "SELECT ?1, ?2, 'snapshot', ?3, ?4, ?5, ?6, ?7, ?8, ?9 " +
+                    `WHERE ${fitsSql('?10', '?11', '?12')} ` +
                     'ON CONFLICT (space, grp, part) WHERE grp IS NOT NULL DO NOTHING RETURNING id',
             )
-            .bind(spaceId, auth.device, blob, blob.length, now, group, part, parts, base),
-        db.prepare(SET_BYTES).bind(spaceId),
-        touchDevice(db, spaceId, auth.device, now),
+            .bind(spaceId, auth.device, blob, blob.length, now, group, part, parts, base, freed, MAX_SPACE_BYTES, MAX_TOTAL_BYTES),
+        // The group's row comes with its first stored part (not with a refused one).
+        db
+            .prepare(
+                'INSERT INTO snapshots (space, grp, base, parts, complete, created) SELECT ?1, ?2, ?3, ?4, 0, ?5 ' +
+                    'WHERE EXISTS (SELECT 1 FROM batches WHERE space = ?1 AND grp = ?2) ON CONFLICT (space, grp) DO NOTHING',
+            )
+            .bind(spaceId, group, base, parts, now),
+        db.prepare('SELECT id FROM batches WHERE space = ?1 AND grp = ?2 AND part = ?3').bind(spaceId, group, part),
         db.prepare('SELECT COUNT(*) AS n FROM batches WHERE space = ?1 AND grp = ?2').bind(spaceId, group),
         db.prepare('SELECT complete FROM snapshots WHERE space = ?1 AND grp = ?2').bind(spaceId, group),
     ]);
-    const inserted = results[1].results[0];
-    if (!inserted) {
-        // The same part arrived twice at once: answer the stored one.
-        const row = await db
-            .prepare('SELECT id FROM batches WHERE space = ?1 AND grp = ?2 AND part = ?3')
-            .bind(spaceId, group, part)
-            .first();
-        return json(200, { id: row ? row.id : null });
-    }
-    const have = results[4].results[0].n;
-    const state = results[5].results[0];
+    // Stored now, or by the same part arriving twice at once; neither: it did not fit.
+    const row = results[2].results[0];
+    if (!row) throw new HttpError(507, 'space_full');
+    const have = results[3].results[0].n;
+    const state = results[4].results[0];
     if (have >= parts && state && state.complete === 0) await completeGroup(db, spaceId, group, base, now);
-    return json(200, { id: inserted.id });
+    return json(200, { id: row.id });
 }
 
 /**
@@ -550,7 +585,9 @@ async function putRendezvous(request, db, rid, now) {
     const { ip, bucket, until } = rendezvousWindow(request, now);
     const [counted, , inserted] = await db.batch([
         bumpRate(db, ip, bucket, until),
-        db.prepare('DELETE FROM rendezvous WHERE rid = ?1 AND expires <= ?2').bind(rid, now),
+        // Every expired body goes (not only this rid's), so the table never holds more than
+        // ten minutes of bodies between the daily clean-ups.
+        db.prepare('DELETE FROM rendezvous WHERE expires <= ?1').bind(now),
         db
             .prepare(
                 'INSERT OR IGNORE INTO rendezvous (rid, body, expires) SELECT ?1, ?2, ?3 ' +
@@ -587,25 +624,36 @@ async function getRendezvous(request, db, rid, now) {
 // Daily clean-up (cron)
 
 /**
- * Deletes expired rendezvous bodies, rate counters of past windows and snapshot groups left
- * unfinished for a day (with their parts), and corrects those spaces' byte counts.
+ * Deletes expired rendezvous bodies, rate counters of past windows, snapshot groups left
+ * unfinished for a day (with their parts) and spaces no device has used for
+ * INACTIVE_SPACE_MS (with everything in them; a device of such a space gets 404 no_space and
+ * can make it again). One transaction of a few set-wide statements.
  */
 async function purge(db, now) {
-    const [, , stale] = await db.batch([
+    const staleGroups = 'SELECT space, grp FROM snapshots WHERE complete = 0 AND created < ?1';
+    // The same first PURGE_SPACES spaces in every statement: deleting their rows does not make
+    // them any less inactive, and the spaces themselves go last.
+    const inactive =
+        'SELECT id FROM spaces s WHERE created < ?1 ' +
+        'AND NOT EXISTS (SELECT 1 FROM devices d WHERE d.space = s.id AND d.last >= ?1) ORDER BY id LIMIT ?2';
+    const stale = now - STALE_GROUP_MS;
+    const idle = now - INACTIVE_SPACE_MS;
+    const results = await db.batch([
         db.prepare('DELETE FROM rendezvous WHERE expires <= ?1').bind(now),
         db.prepare('DELETE FROM rate WHERE until <= ?1').bind(now),
+        db.prepare(`DELETE FROM batches WHERE grp IS NOT NULL AND (space, grp) IN (${staleGroups})`).bind(stale),
         db
-            .prepare('SELECT space, grp FROM snapshots WHERE complete = 0 AND created < ?1 LIMIT ?2')
-            .bind(now - STALE_GROUP_MS, PURGE_GROUPS),
+            .prepare(
+                'UPDATE spaces SET bytes = (SELECT COALESCE(SUM(size), 0) FROM batches WHERE space = spaces.id) ' +
+                    'WHERE id IN (SELECT space FROM snapshots WHERE complete = 0 AND created < ?1)',
+            )
+            .bind(stale),
+        db.prepare('DELETE FROM snapshots WHERE complete = 0 AND created < ?1 RETURNING grp').bind(stale),
+        db.prepare(`DELETE FROM batches WHERE space IN (${inactive})`).bind(idle, PURGE_SPACES),
+        db.prepare(`DELETE FROM snapshots WHERE space IN (${inactive})`).bind(idle, PURGE_SPACES),
+        db.prepare(`DELETE FROM devices WHERE space IN (${inactive})`).bind(idle, PURGE_SPACES),
+        // Trigger spaces_removed takes the space's bytes off the post box's total.
+        db.prepare(`DELETE FROM spaces WHERE id IN (${inactive}) RETURNING id`).bind(idle, PURGE_SPACES),
     ]);
-    const statements = [];
-    for (const { space, grp } of stale.results) {
-        statements.push(
-            db.prepare('DELETE FROM batches WHERE space = ?1 AND grp = ?2').bind(space, grp),
-            db.prepare('DELETE FROM snapshots WHERE space = ?1 AND grp = ?2').bind(space, grp),
-            db.prepare(SET_BYTES).bind(space),
-        );
-    }
-    if (statements.length > 0) await db.batch(statements);
-    return { groups: stale.results.length };
+    return { groups: results[4].results.length, spaces: results[8].results.length };
 }

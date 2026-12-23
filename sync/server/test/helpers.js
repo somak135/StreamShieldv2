@@ -50,9 +50,10 @@ export function freshIp() {
 
 /**
  * Sends a request to the Worker. `body` is JSON-encoded unless it is a string; `token`,
- * `device` and `ip` fill Authorization, X-Device and CF-Connecting-IP.
+ * `device` and `ip` fill Authorization, X-Device and CF-Connecting-IP; `vars` replace
+ * environment values for this call.
  */
-export async function call(method, path, { token, device, ip, body, headers = {} } = {}) {
+export async function call(method, path, { token, device, ip, body, headers = {}, vars } = {}) {
     const h = new Headers(headers);
     if (token !== undefined) h.set('Authorization', `Bearer ${token}`);
     if (device !== undefined) h.set('X-Device', device);
@@ -63,7 +64,8 @@ export async function call(method, path, { token, device, ip, body, headers = {}
         h.set('Content-Type', 'application/json');
     }
     const ctx = createExecutionContext();
-    const res = await worker.fetch(new Request(BASE + path, { method, headers: h, body: payload }), env, ctx);
+    const callEnv = vars ? { ...env, ...vars } : env;
+    const res = await worker.fetch(new Request(BASE + path, { method, headers: h, body: payload }), callEnv, ctx);
     await waitOnExecutionContext(ctx);
     return res;
 }

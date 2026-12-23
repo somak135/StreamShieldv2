@@ -12,7 +12,14 @@ export default defineConfig(async () => {
         plugins: [
             cloudflareTest({
                 wrangler: { configPath: './wrangler.toml' },
-                miniflare: { bindings: { TEST_MIGRATIONS: migrations } },
+                miniflare: {
+                    bindings: {
+                        TEST_MIGRATIONS: migrations,
+                        // The tests make far more spaces in a day than the post box allows; the
+                        // test of that limit passes its own value.
+                        NEW_SPACES_PER_DAY: '1000000',
+                    },
+                },
             }),
         ],
         test: {

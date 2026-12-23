@@ -8,6 +8,11 @@ export const MAX_BLOB = 1_500_000;
 export const MAX_BATCH_BODY = MAX_BLOB + 1_000;
 /** Blob characters a space may hold. */
 export const MAX_SPACE_BYTES = 50_000_000;
+/**
+ * Blob characters the whole post box may hold, kept well under the free plan's 500 MB D1
+ * database (rows, indexes and pairing bodies need room too). Reaching it is 507 space_full.
+ */
+export const MAX_TOTAL_BYTES = 400_000_000;
 /** Most parts a snapshot group may have (keeps a snapshot download under D1's 50 queries). */
 export const MAX_PARTS = 40;
 
@@ -23,11 +28,18 @@ export const RENDEZVOUS_TTL_MS = 10 * 60 * 1000;
 export const RENDEZVOUS_LIMIT = 60;
 export const RENDEZVOUS_WINDOW_MS = 10 * 60 * 1000;
 
-/** New spaces per IP address per day (UTC). */
+/** New spaces per IP address (IPv6: per /64) per day (UTC). */
 export const SPACE_LIMIT = 10;
+/**
+ * New spaces on the whole post box in any 24 hours, so that nobody can make spaces without
+ * end from many addresses. `NEW_SPACES_PER_DAY` in wrangler.toml overrides it.
+ */
+export const GLOBAL_SPACE_LIMIT = 20;
 export const DAY_MS = 86_400_000;
 
 /** A snapshot group still missing parts after this long is dropped by the daily clean-up. */
 export const STALE_GROUP_MS = DAY_MS;
-/** Groups dropped per clean-up run (D1 allows 50 queries per invocation). */
-export const PURGE_GROUPS = 10;
+/** A space no device has used for this long is deleted by the daily clean-up. */
+export const INACTIVE_SPACE_MS = 180 * DAY_MS;
+/** Spaces deleted per clean-up run. */
+export const PURGE_SPACES = 20;

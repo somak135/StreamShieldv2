@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import vectors from '../../test-vectors.json';
 import { MAX_RENDEZVOUS_BODY, RENDEZVOUS_LIMIT, RENDEZVOUS_TTL_MS, RENDEZVOUS_WINDOW_MS } from '../src/limits.js';
+import { addressKey } from '../src/address.js';
 import { call, env, expectError, freshIp, randomId, setNow } from './helpers.js';
 
 const put = (rid, body, opts = {}) => call('PUT', `/v1/rendezvous/${rid}`, { body, ...opts });
@@ -56,6 +57,18 @@ describe('rendezvous', () => {
         const again = someBody();
         expect((await put(late, again)).status).toBe(201);
         expect(await (await get(late)).json()).toEqual(again);
+    });
+
+    it('drops every expired body when a new one is stored', async () => {
+        const t0 = Date.UTC(2027, 5, 2);
+        setNow(t0);
+        const old = [randomId(), randomId()];
+        for (const rid of old) expect((await put(rid, someBody())).status).toBe(201);
+        setNow(t0 + RENDEZVOUS_TTL_MS);
+        expect((await put(randomId(), someBody())).status).toBe(201);
+        for (const rid of old) {
+            expect(await env.DB.prepare('SELECT rid FROM rendezvous WHERE rid = ?1').bind(rid).first()).toBeNull();
+        }
     });
 
     it('takes a body of 4 KB and refuses a larger one (413 too_large)', async () => {
@@ -130,7 +143,7 @@ describe('rendezvous rate limit', () => {
         }
         expect((await put(rid, someBody())).status).toBe(201);
         expect((await get(rid, { ip })).status).toBe(200);
-        const row = await env.DB.prepare('SELECT count FROM rate WHERE ip = ?1').bind(ip).first();
+        const row = await env.DB.prepare('SELECT count FROM rate WHERE ip = ?1').bind(addressKey(ip)).first();
         expect(row.count).toBe(1);
     });
 

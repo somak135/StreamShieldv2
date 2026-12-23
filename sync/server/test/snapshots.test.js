@@ -97,6 +97,37 @@ describe('snapshot groups', () => {
         expect((await getSnapshot(space)).parts.map((p) => p.blob)).toEqual(['part0', 'part1']);
     });
 
+    it('the last part arriving twice at once completes the group once', async () => {
+        const space = await newSpace();
+        const d1 = await space.postDelta('d1');
+        await space.postPart({ blob: 'first', group: 'twice', part: 0, parts: 2, base: d1 });
+        const last = { blob: 'second', group: 'twice', part: 1, parts: 2, base: d1 };
+        const answers = await Promise.all([space.postSnapshot(last), space.postSnapshot(last), space.postSnapshot(last)]);
+        expect(answers.map((r) => r.status)).toEqual([200, 200, 200]);
+        const ids = await Promise.all(answers.map((r) => r.json()));
+        expect(new Set(ids.map((x) => x.id)).size).toBe(1);
+        expect(await groupRows(space, 'twice')).toEqual([0, 1]);
+        const page = await space.batches();
+        expect(page.snapshot).toEqual({ group: 'twice', base: d1, parts: 2 });
+        expect(page.batches).toEqual([]);
+        expect(await space.bytes()).toBe('firstsecond'.length);
+    });
+
+    it('parts arriving at the same time: only what fits is stored, a refused one leaves no group behind', async () => {
+        const space = await newSpace();
+        await env.DB.prepare('UPDATE spaces SET bytes = ?2 WHERE id = ?1').bind(space.spaceId, MAX_SPACE_BYTES - 15).run();
+        const groups = ['g0', 'g1', 'g2'];
+        const answers = await Promise.all(
+            groups.map((group) => space.postSnapshot({ blob: 'S'.repeat(10), group, part: 0, parts: 2, base: 0 })),
+        );
+        const statuses = answers.map((r) => r.status);
+        expect(statuses.filter((s) => s === 200)).toHaveLength(1);
+        expect(statuses.filter((s) => s === 507)).toHaveLength(2);
+        const rows = await env.DB.prepare('SELECT grp FROM snapshots WHERE space = ?1').bind(space.spaceId).all();
+        expect(rows.results.map((r) => r.grp)).toEqual([groups[statuses.indexOf(200)]]);
+        expect(await space.bytes()).toBe(MAX_SPACE_BYTES - 5);
+    });
+
     it('refuses malformed snapshot fields (400 bad_request)', async () => {
         const space = await newSpace();
         const d1 = await space.postDelta('x');

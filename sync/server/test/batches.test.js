@@ -1,7 +1,7 @@
 // Deltas: storing, ids, order, paging, size limits and the space's byte count.
 import { describe, expect, it } from 'vitest';
 import vectors from '../../test-vectors.json';
-import { MAX_BATCH_BODY, MAX_BLOB, MAX_SPACE_BYTES, PAGE_BUDGET, PAGE_DEFAULT, PAGE_MAX } from '../src/limits.js';
+import { MAX_BATCH_BODY, MAX_BLOB, MAX_SPACE_BYTES, MAX_TOTAL_BYTES, PAGE_BUDGET, PAGE_DEFAULT, PAGE_MAX } from '../src/limits.js';
 import { env, expectError, newSpace, randomId, setNow } from './helpers.js';
 
 describe('POST /v1/spaces/{spaceId}/batches (delta)', () => {
@@ -110,7 +110,64 @@ describe('POST /v1/spaces/{spaceId}/batches (delta)', () => {
         const page = await space.batches();
         expect(page.batches.map((b) => b.blob)).toEqual(['AAAA', 'A'.repeat(10)]);
     });
+
+    it('lets only what fits through when deltas arrive at the same time', async () => {
+        const space = await newSpace();
+        const laptop = space.as(randomId());
+        await env.DB.prepare('UPDATE spaces SET bytes = ?2 WHERE id = ?1').bind(space.spaceId, MAX_SPACE_BYTES - 25).run();
+        const sends = [];
+        for (let i = 0; i < 5; i++) {
+            const from = i % 2 ? laptop : space;
+            sends.push(from.call('POST', '/batches', { body: { kind: 'delta', blob: `${i}`.repeat(10) } }));
+        }
+        const statuses = (await Promise.all(sends)).map((r) => r.status);
+        expect(statuses.filter((s) => s === 200)).toHaveLength(2);
+        expect(statuses.filter((s) => s === 507)).toHaveLength(3);
+        expect(await space.bytes()).toBe(MAX_SPACE_BYTES - 5);
+        expect((await space.batches()).batches).toHaveLength(2);
+    });
+
+    it(`refuses a batch that would take the whole post box over ${MAX_TOTAL_BYTES} (507 space_full)`, async () => {
+        const space = await newSpace();
+        await space.postDelta('AAAA');
+        // Stand in for other spaces' batches: the post box is 10 characters short of full.
+        const offset = MAX_TOTAL_BYTES - 10 - (await totalBytes());
+        await env.DB.prepare('UPDATE totals SET bytes = bytes + ?1 WHERE id = 1').bind(offset).run();
+        try {
+            await expectError(await space.call('POST', '/batches', { body: { kind: 'delta', blob: 'B'.repeat(11) } }), 507, 'space_full');
+            await space.postDelta('B'.repeat(10));
+            expect(await totalBytes()).toBe(MAX_TOTAL_BYTES);
+            await expectError(await space.call('POST', '/batches', { body: { kind: 'delta', blob: 'C' } }), 507, 'space_full');
+            // Another space is refused too.
+            const other = await newSpace();
+            await expectError(await other.call('POST', '/batches', { body: { kind: 'delta', blob: 'D' } }), 507, 'space_full');
+            // A snapshot that replaces at least as much as it adds still fits, and makes room.
+            const last = (await space.batches()).batches.at(-1).id;
+            await space.postPart({ blob: 'S'.repeat(12), group: 'room', part: 0, parts: 1, base: last });
+            expect(await totalBytes()).toBe(MAX_TOTAL_BYTES - 2);
+            await space.postDelta('EE');
+            expect((await space.batches()).batches.map((b) => b.blob)).toEqual(['EE']);
+        } finally {
+            await env.DB.prepare('UPDATE totals SET bytes = bytes - ?1 WHERE id = 1').bind(offset).run();
+        }
+    });
+
+    it('keeps the post box total equal to the sum of the spaces', async () => {
+        const a = await newSpace();
+        const b = await newSpace();
+        await a.postDelta('a'.repeat(100));
+        const b1 = await b.postDelta('b'.repeat(50));
+        await b.postPart({ blob: 'snap', group: 'g', part: 0, parts: 1, base: b1 });
+        const sums = await env.DB.prepare('SELECT COALESCE(SUM(bytes), 0) AS n FROM spaces').first();
+        expect(await totalBytes()).toBe(sums.n);
+        expect(await a.bytes()).toBe(100);
+        expect(await b.bytes()).toBe(4);
+    });
 });
+
+async function totalBytes() {
+    return (await env.DB.prepare('SELECT bytes FROM totals WHERE id = 1').first()).bytes;
+}
 
 describe('GET /v1/spaces/{spaceId}/batches', () => {
     it('pages in id order after the cursor', async () => {

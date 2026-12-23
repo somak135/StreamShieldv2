@@ -11,7 +11,13 @@ database_name = "streamshield-sync"
 database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "migrations"
 
-# Once a day: drop expired pairing codes, old rate-limit counters and snapshot uploads that were
-# never finished. Cron triggers are included in the free plan.
+# New spaces the whole post box accepts in any 24 hours (default 20, src/limits.js). Raise it
+# here if many people share this post box:
+# [vars]
+# NEW_SPACES_PER_DAY = "50"
+
+# Once a day: drop expired pairing codes, old rate-limit counters, snapshot uploads that were
+# never finished and spaces no device has used for 180 days. Cron triggers are included in the
+# free plan.
 [triggers]
 crons = ["17 3 * * *"]
