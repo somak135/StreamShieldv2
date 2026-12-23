@@ -157,6 +157,9 @@ import com.example.ui.screens.MusicScreen
 import com.example.ui.screens.PipStats
 import com.example.ui.screens.SubscriptionsScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SyncSettingsActions
+import com.example.sync.SyncController
+import com.example.sync.SyncScanner
 import com.example.ui.theme.BrandAccent
 import com.example.ui.theme.MyApplicationTheme
 import kotlinx.coroutines.flow.combine
@@ -184,6 +187,17 @@ class MainActivity : ComponentActivity() {
                 ACTION_PIP_NEXT -> PlaybackCommands.send(PlaybackCommand.NEXT)
                 ACTION_PIP_PREVIOUS -> PlaybackCommands.send(PlaybackCommand.PREVIOUS)
             }
+        }
+    }
+
+    /**
+     * Test builds only (-PwebviewDebug=true; registered in onCreate, nothing in other builds):
+     * emulators cannot scan, so a sync code arrives as `adb shell am broadcast -a
+     * com.example.sync.TEST_SCAN --es code 'ss-sync:1:...'` and is handled as if scanned.
+     */
+    private val syncTestScanReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            intent?.getStringExtra(SyncController.TEST_SCAN_EXTRA)?.let(viewModel::onSyncCodeScanned)
         }
     }
 
@@ -223,6 +237,14 @@ class MainActivity : ComponentActivity() {
             },
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
+        if (BuildConfig.WEBVIEW_DEBUG) {
+            ContextCompat.registerReceiver(
+                this,
+                syncTestScanReceiver,
+                IntentFilter(SyncController.TEST_SCAN_ACTION),
+                ContextCompat.RECEIVER_EXPORTED
+            )
+        }
         observePlaybackForWindow()
         requestNotificationPermissionOnce()
         // Native screens ask for pages through the view model; the WebView lives here.
@@ -370,6 +392,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         unregisterReceiver(pipActionReceiver)
+        if (BuildConfig.WEBVIEW_DEBUG) unregisterReceiver(syncTestScanReceiver)
         browser.destroy()
         browsePage.destroy()
         offline.release()
@@ -1236,6 +1259,23 @@ fun StreamShieldApp(
                 val geminiKeyStatus by viewModel.geminiKeyStatus.collectAsStateWithLifecycle()
                 val hiddenChannels by viewModel.hiddenChannelCount.collectAsStateWithLifecycle()
                 val recStats by viewModel.recStats.collectAsStateWithLifecycle()
+                val syncState by viewModel.syncState.collectAsStateWithLifecycle()
+                val context = LocalContext.current
+                // Join and Add a computer both scan; the code itself says which it is.
+                val scanSyncCode = { SyncScanner.scan(context, viewModel::onSyncCodeScanned, viewModel::onSyncScanFailed) }
+                val syncActions = remember(viewModel) {
+                    SyncSettingsActions(
+                        onStart = viewModel::startSync,
+                        onJoin = scanSyncCode,
+                        onShowInvite = viewModel::showSyncInvite,
+                        onHideInvite = viewModel::hideSyncInvite,
+                        onAddComputer = scanSyncCode,
+                        onLoadDevices = viewModel::loadSyncDevices,
+                        onSyncNow = viewModel::syncNow,
+                        onStop = viewModel::stopSync,
+                        onSetServerUrl = viewModel::setSyncServerUrl
+                    )
+                }
                 LaunchedEffect(Unit) { viewModel.loadRecStats() }
                 SettingsScreen(
                     hiddenChannels = hiddenChannels,
@@ -1283,7 +1323,9 @@ fun StreamShieldApp(
                     onToggleAutoBackup = viewModel::toggleAutoBackup,
                     onChooseBackupFolder = { backupFolderLauncher.launch(null) },
                     onBackupNow = viewModel::backupNow,
-                    onImportTakeoutHistory = { takeoutHistoryLauncher.launch(arrayOf("application/json", "*/*")) }
+                    onImportTakeoutHistory = { takeoutHistoryLauncher.launch(arrayOf("application/json", "*/*")) },
+                    sync = syncState,
+                    syncActions = syncActions
                 )
             }
 

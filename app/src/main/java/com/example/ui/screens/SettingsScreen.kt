@@ -104,6 +104,7 @@ import com.example.offline.UpNextCache
 import com.example.recommend.DislikeCounts
 import com.example.recommend.RecRanker
 import com.example.recommend.RecStats
+import com.example.sync.SyncUiState
 import com.example.ui.AutoplayDiagnostics
 import com.example.ui.BlockCounts
 import com.example.ui.FallbackDiagnostics
@@ -190,6 +191,9 @@ fun SettingsScreen(
     onToggleUpdateChecks: (Boolean) -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
     onStartUpdate: () -> Unit = {},
+    /** Library sync (sync/SyncController.kt): the Sync card and its Diagnostics lines. */
+    sync: SyncUiState = SyncUiState(),
+    syncActions: SyncSettingsActions = SyncSettingsActions(),
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onClose)
@@ -458,6 +462,15 @@ fun SettingsScreen(
                 }
 
                 item {
+                    SyncSettingsCard(
+                        state = sync,
+                        customServerUrl = preferences.syncServerUrl,
+                        buildServerUrl = BuildConfig.SYNC_URL,
+                        actions = syncActions
+                    )
+                }
+
+                item {
                     DiagnosticsCard(
                         lastStart = lastStart,
                         pipStats = pipStats,
@@ -468,6 +481,7 @@ fun SettingsScreen(
                         recStats = recStats,
                         askTrace = askTrace,
                         recentBlocked = recentBlocked,
+                        sync = sync,
                         showStartTime = preferences.showStartTime,
                         onToggleShowStartTime = onToggleShowStartTime
                     )
@@ -683,7 +697,8 @@ internal fun diagnosticItems(
     fallback: FallbackDiagnostics = FallbackDiagnostics(),
     recStats: Pair<RecStats, RecStats>? = null,
     askTrace: List<String> = emptyList(),
-    recentBlocked: List<String> = emptyList()
+    recentBlocked: List<String> = emptyList(),
+    sync: SyncUiState = SyncUiState()
 ): List<DiagnosticItem> = buildList {
     fun seconds(ms: Int, missing: String = "?") =
         if (ms >= 0) String.format(Locale.US, "%.1f s", ms / 1000.0) else missing
@@ -765,6 +780,16 @@ internal fun diagnosticItems(
         add(DiagnosticItem.Heading("Ask: last answers"))
         askTrace.forEach { add(DiagnosticItem.Line(it)) }
     }
+    if (sync.on) {
+        add(DiagnosticItem.Heading("Library sync"))
+        add(DiagnosticItem.Value("Last synced", if (sync.lastSyncedAt > 0) formatAgo(sync.lastSyncedAt) else "never"))
+        add(DiagnosticItem.Value("Changes waiting to be sent", sync.pending.toString()))
+        add(DiagnosticItem.Value("Other devices heard from", sync.otherDevices.size.toString()))
+        // Batches that could not be opened (damaged, or another library's key): SPEC 7.
+        add(DiagnosticItem.Value("Damaged batches skipped", sync.skippedBatches.toString()))
+        sync.error?.let { add(DiagnosticItem.Value("Last error", it)) }
+        if (sync.newerVersionSeen) add(DiagnosticItem.Line("A newer version of StreamShield is syncing; some changes wait for an update."))
+    }
     if (recentBlocked.isNotEmpty()) {
         add(DiagnosticItem.Heading("Recently blocked"))
         recentBlocked.take(8).forEach { add(DiagnosticItem.Line(it, oneLine = true)) }
@@ -805,6 +830,7 @@ private fun DiagnosticsCard(
     recStats: Pair<RecStats, RecStats>?,
     askTrace: List<String>,
     recentBlocked: List<String>,
+    sync: SyncUiState,
     showStartTime: Boolean,
     onToggleShowStartTime: (Boolean) -> Unit
 ) {
@@ -860,7 +886,7 @@ private fun DiagnosticsCard(
                 )
                 SettingFullDivider()
                 DiagnosticsData(
-                    diagnosticItems(lastStart, pipStats, tapFixes, autoplay, upNext, fallback, recStats, askTrace, recentBlocked)
+                    diagnosticItems(lastStart, pipStats, tapFixes, autoplay, upNext, fallback, recStats, askTrace, recentBlocked, sync)
                 )
             }
         }
@@ -1108,7 +1134,7 @@ private fun StatBlock(value: String, label: String) {
  * a row's ripple spans the card). Without a [title] the first row heads the card.
  */
 @Composable
-private fun SettingsSectionCard(
+internal fun SettingsSectionCard(
     title: String?,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit

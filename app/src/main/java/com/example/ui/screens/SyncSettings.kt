@@ -1,0 +1,469 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.MarkunreadMailbox
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SyncDisabled
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.example.data.formatAgo
+import com.example.sync.SyncCodec
+import com.example.sync.SyncDevice
+import com.example.sync.SyncUiState
+import com.example.sync.syncStatusLine
+import com.example.ui.components.InfoDialog
+import com.example.ui.components.LearnMoreLink
+import com.example.ui.components.QrCodeImage
+import com.example.ui.components.SettingActions
+import com.example.ui.components.SettingBlock
+import com.example.ui.components.SettingDivider
+import com.example.ui.components.SettingNote
+import com.example.ui.components.SettingRow
+import com.example.ui.components.SettingTextAction
+import com.example.ui.components.flareTint
+import java.net.URI
+
+/** What the Sync card's buttons do (the ViewModel's sync actions; the scanner is the activity's). */
+class SyncSettingsActions(
+    /** "Start syncing". */
+    val onStart: () -> Unit = {},
+    /** "Join": scan an invitation shown on another phone or a computer. */
+    val onJoin: () -> Unit = {},
+    /** "Add a device" opened: show the invitation code (for 2 minutes). */
+    val onShowInvite: () -> Unit = {},
+    /** The invitation sheet closed: hide the code. */
+    val onHideInvite: () -> Unit = {},
+    /** "Add a computer": scan the join code a computer shows. */
+    val onAddComputer: () -> Unit = {},
+    /** "Devices" opened: load the list. */
+    val onLoadDevices: () -> Unit = {},
+    val onSyncNow: () -> Unit = {},
+    /** "Stop syncing on this phone", after its confirmation. */
+    val onStop: () -> Unit = {},
+    /** A new post box address; blank = the build's own. */
+    val onSetServerUrl: (String) -> Unit = {}
+)
+
+/** Off: what sync does (the owner's wording). */
+internal const val SYNC_OFF_DESCRIPTION = "History, subscriptions, likes and playlists across your devices, encrypted"
+
+internal const val SYNC_INVITE_HELP = "On the other phone: Settings → Sync → Join, then scan this code"
+
+/** "Learn more" under Post box: what it is and what it can see (SPEC 7). */
+internal const val POST_BOX_INFO_TEXT =
+    "• The post box passes changes between your devices. They are encrypted on your devices with a key only they have, so the post box cannot read your library.\n" +
+        "• It sees random numbers for your library and devices, how much is sent and when, and your IP address.\n" +
+        "• There is no account: a device joins by scanning a code from one that already syncs. Show that code only to your own devices.\n" +
+        "• Change the address only to use a post box of your own. Every code carries it, so joining devices need no setting."
+
+/**
+ * Settings → Sync (library sync, `sync/`): off, "Sync your library" with Start syncing and Join;
+ * on, the status with Sync now, Add a device (the invitation QR code, and scanning a computer's
+ * code), Devices and Stop syncing. The post box row (an address, changed only while off) is
+ * last. Rows only from `SettingRows.kt`; the sheets and dialogs it opens are its own.
+ */
+@Composable
+internal fun SyncSettingsCard(
+    state: SyncUiState,
+    /** The post box set in Settings ("" = the build's own). */
+    customServerUrl: String,
+    /** The build's own post box (BuildConfig.SYNC_URL; "" = none). */
+    buildServerUrl: String,
+    actions: SyncSettingsActions
+) {
+    var inviteSheet by rememberSaveable { mutableStateOf(false) }
+    var devicesSheet by rememberSaveable { mutableStateOf(false) }
+    var confirmStop by rememberSaveable { mutableStateOf(false) }
+    var editPostBox by rememberSaveable { mutableStateOf(false) }
+    var postBoxInfo by rememberSaveable { mutableStateOf(false) }
+    val now = System.currentTimeMillis()
+
+    SettingsSectionCard(title = "Sync") {
+        if (!state.on) {
+            SettingRow(
+                icon = Icons.Default.Sync,
+                title = "Sync your library",
+                subtitle = SYNC_OFF_DESCRIPTION,
+                modifier = Modifier.testTag("setting_sync_row")
+            )
+            SettingBlock {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = actions.onStart,
+                        enabled = !state.busy,
+                        modifier = Modifier.weight(1f).testTag("sync_start")
+                    ) { Text("Start syncing", modifier = if (!state.busy) Modifier.flareTint() else Modifier) }
+                    OutlinedButton(
+                        onClick = actions.onJoin,
+                        enabled = !state.busy,
+                        modifier = Modifier.weight(1f).testTag("sync_join")
+                    ) { Text("Join", modifier = if (!state.busy) Modifier.flareTint() else Modifier) }
+                }
+                (state.working ?: state.message)?.let { line ->
+                    Text(line, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("sync_message"))
+                }
+            }
+        } else {
+            SettingRow(
+                icon = Icons.Default.Sync,
+                title = "Sync your library",
+                subtitle = syncStatusLine(state, now),
+                modifier = Modifier.testTag("setting_sync_row"),
+                trailing = if (!state.busy) {
+                    { SettingTextAction(text = "Sync now", onClick = actions.onSyncNow, modifier = Modifier.testTag("sync_now")) }
+                } else null
+            )
+            // An action's failure that the status line does not already say (a code already used).
+            state.message?.takeIf { !state.busy && it != state.error }?.let { line ->
+                SettingBlock {
+                    Text(line, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("sync_message"))
+                }
+            }
+            SettingDivider()
+            SettingRow(
+                icon = Icons.Default.QrCode2,
+                title = "Add a device",
+                subtitle = "Show a code for another phone, or scan a computer's",
+                modifier = Modifier
+                    .clickable(role = Role.Button) {
+                        actions.onShowInvite()
+                        inviteSheet = true
+                    }
+                    .testTag("sync_add_device")
+            )
+            SettingDivider()
+            SettingRow(
+                icon = Icons.Default.Devices,
+                title = "Devices",
+                subtitle = devicesSummary(state),
+                modifier = Modifier
+                    .clickable(role = Role.Button) {
+                        actions.onLoadDevices()
+                        devicesSheet = true
+                    }
+                    .testTag("sync_devices")
+            )
+            SettingDivider()
+            SettingRow(
+                icon = Icons.Default.SyncDisabled,
+                title = "Stop syncing on this phone",
+                subtitle = "Your library stays here",
+                modifier = Modifier
+                    .clickable(role = Role.Button) { confirmStop = true }
+                    .testTag("sync_stop")
+            )
+        }
+        SettingDivider()
+        SettingRow(
+            icon = Icons.Default.MarkunreadMailbox,
+            title = "Post box",
+            subtitle = postBoxLabel(state.serverUrl),
+            modifier = Modifier.testTag("sync_post_box"),
+            below = { LearnMoreLink(onClick = { postBoxInfo = true }, modifier = Modifier.testTag("sync_post_box_learn_more")) },
+            // Fixed while syncing: the library lives at that post box.
+            trailing = if (!state.on && !editPostBox) {
+                { SettingTextAction(text = "Change", onClick = { editPostBox = true }, modifier = Modifier.testTag("sync_post_box_change")) }
+            } else null
+        )
+        if (editPostBox && !state.on) {
+            PostBoxEditor(
+                current = customServerUrl,
+                buildServerUrl = buildServerUrl,
+                onSave = actions.onSetServerUrl,
+                onClose = { editPostBox = false }
+            )
+        }
+        if (state.newerVersionSeen) {
+            SettingNote("A newer version of StreamShield is syncing. Update this app to keep up.")
+        }
+    }
+
+    if (inviteSheet && state.on) {
+        AddDeviceSheet(
+            invite = state.invite,
+            onShowAgain = actions.onShowInvite,
+            onAddComputer = {
+                inviteSheet = false
+                actions.onAddComputer()
+            },
+            onHide = actions.onHideInvite,
+            onDismiss = { inviteSheet = false }
+        )
+    }
+    if (devicesSheet && state.on) {
+        DevicesSheet(state = state, now = now, onDismiss = { devicesSheet = false })
+    }
+    if (confirmStop) {
+        AlertDialog(
+            onDismissRequest = { confirmStop = false },
+            title = { Text("Stop syncing on this phone?") },
+            text = { Text("Your library stays on this phone, and your other devices keep syncing.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmStop = false
+                        actions.onStop()
+                    },
+                    modifier = Modifier.testTag("sync_stop_confirm")
+                ) { Text("Stop syncing", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmStop = false }) { Text("Cancel") } }
+        )
+    }
+    if (postBoxInfo) {
+        InfoDialog(title = "About the post box", text = POST_BOX_INFO_TEXT, onDismiss = { postBoxInfo = false })
+    }
+}
+
+/** "Devices" row: this phone and the others whose changes arrived. */
+internal fun devicesSummary(state: SyncUiState): String {
+    val others = state.otherDevices
+    return when (others.size) {
+        0 -> "Only this phone so far"
+        1 -> "This phone and ${others[0]}"
+        2 -> "This phone, ${others[0]} and ${others[1]}"
+        else -> "This phone and ${others.size} others"
+    }
+}
+
+/** The post box's address without the scheme ("sync.example.dev", "10.0.2.2:8787"), or "Not set". */
+internal fun postBoxLabel(url: String): String {
+    val u = url.trim()
+    if (u.isEmpty()) return "Not set"
+    return runCatching { URI(u).authority }.getOrNull()?.takeIf { it.isNotBlank() } ?: u
+}
+
+/**
+ * "Add a device": the invitation QR code (it holds the library's secret; hidden after 2 minutes,
+ * when this sheet closes or the app is left), how to use it, and "Add a computer", which scans
+ * the code a computer shows instead.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AddDeviceSheet(
+    invite: String?,
+    onShowAgain: () -> Unit,
+    onAddComputer: () -> Unit,
+    onHide: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val hide by rememberUpdatedState(onHide)
+    DisposableEffect(Unit) { onDispose { hide() } }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 24.dp)
+        ) {
+            Text("Add a device", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Spacer(modifier = Modifier.height(16.dp))
+            if (invite != null) {
+                QrCodeImage(
+                    text = invite,
+                    contentDescription = "Invitation code",
+                    modifier = Modifier.size(240.dp).testTag("sync_invite_qr")
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(SYNC_INVITE_HELP, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+                Text(
+                    "Shown for 2 minutes. Show it only to your own devices.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+            } else {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.size(240.dp)) {
+                    Text(
+                        "The code is hidden.",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                TextButton(onClick = onShowAgain, modifier = Modifier.testTag("sync_invite_again")) {
+                    Text("Show the code again", modifier = Modifier.flareTint())
+                }
+            }
+            Spacer(modifier = Modifier.height(20.dp))
+            OutlinedButton(onClick = onAddComputer, modifier = Modifier.testTag("sync_add_computer")) {
+                Icon(Icons.Default.Computer, contentDescription = null, modifier = Modifier.size(18.dp).flareTint())
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Add a computer", modifier = Modifier.flareTint())
+            }
+            Text(
+                "A computer shows a code instead: scan it with this phone",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
+    }
+}
+
+/** "Devices": the library's devices, this one first, with when each was last seen. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DevicesSheet(state: SyncUiState, now: Long, onDismiss: () -> Unit) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+            Text(
+                "Devices",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
+            val devices = state.devices
+            when {
+                devices.isNullOrEmpty() -> Text(
+                    if (state.devicesLoading || devices == null) "Loading…" else "Couldn't load the list. Check your connection.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp).testTag("sync_devices_status")
+                )
+                else -> devices.forEach { d ->
+                    ListItem(
+                        headlineContent = { Text(d.name) },
+                        supportingContent = { Text(deviceSeenLabel(d, now)) },
+                        leadingContent = {
+                            Icon(
+                                if (!d.isThisDevice && looksLikeComputer(d.name)) Icons.Default.Computer else Icons.Default.PhoneAndroid,
+                                contentDescription = null,
+                                modifier = Modifier.flareTint()
+                            )
+                        },
+                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
+                        modifier = Modifier.testTag("sync_device_${d.id}")
+                    )
+                }
+            }
+            Text(
+                "To remove a device, stop syncing on it.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+            )
+        }
+    }
+}
+
+/** "This phone", or when a device was last seen ("Last seen 5 minutes ago"). */
+internal fun deviceSeenLabel(d: SyncDevice, now: Long): String = when {
+    d.isThisDevice -> "This phone"
+    d.lastSeen <= 0L -> "Not seen yet"
+    else -> "Last seen ${formatAgo(d.lastSeen, now)}"
+}
+
+/** The extension names itself "Chrome on Windows", "Firefox on Linux" ...: a computer icon for those. */
+private fun looksLikeComputer(name: String): Boolean =
+    listOf("Chrome", "Firefox", "Edge", "Opera", "Brave", "Vivaldi", "Windows", "Mac", "Linux", "ChromeOS")
+        .any { name.contains(it, ignoreCase = true) }
+
+/** A post box address that can be saved: an http(s) address, or empty when the build has its own. */
+internal fun postBoxValid(text: String, buildServerUrl: String): Boolean {
+    val t = text.trim()
+    return if (t.isEmpty()) buildServerUrl.isNotEmpty() else SyncCodec.isServerUrl(t)
+}
+
+/**
+ * The post box address, edited in place under its row (as the Ask key): blank uses the build's
+ * own (when it has one), otherwise an http(s) address. Save and Cancel close it.
+ */
+@Composable
+private fun PostBoxEditor(current: String, buildServerUrl: String, onSave: (String) -> Unit, onClose: () -> Unit) {
+    var text by rememberSaveable { mutableStateOf(current) }
+    val trimmed = text.trim()
+    val valid = postBoxValid(trimmed, buildServerUrl)
+    SettingBlock(bottom = 4.dp) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it },
+            singleLine = true,
+            label = { Text("Post box address") },
+            placeholder = { Text(buildServerUrl.ifEmpty { "https://…" }) },
+            isError = trimmed.isNotEmpty() && !valid,
+            supportingText = {
+                Text(
+                    when {
+                        trimmed.isNotEmpty() && !valid -> "Starts with https://"
+                        buildServerUrl.isNotEmpty() -> "Leave empty for the app's own"
+                        else -> "Starts with https://"
+                    }
+                )
+            },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            modifier = Modifier.fillMaxWidth().testTag("sync_post_box_input")
+        )
+    }
+    SettingActions {
+        TextButton(
+            onClick = {
+                onSave(trimmed)
+                onClose()
+            },
+            enabled = valid,
+            modifier = Modifier.testTag("sync_post_box_save")
+        ) { Text("Save", modifier = if (valid) Modifier.flareTint() else Modifier) }
+        TextButton(onClick = onClose, modifier = Modifier.testTag("sync_post_box_cancel")) {
+            Text("Cancel", modifier = Modifier.flareTint())
+        }
+    }
+}

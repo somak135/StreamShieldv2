@@ -1,0 +1,299 @@
+package com.example.ui
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import com.example.data.ShieldPreferencesState
+import com.example.sync.SyncCodec
+import com.example.sync.SyncDevice
+import com.example.sync.SyncUiState
+import com.example.ui.screens.POST_BOX_INFO_TEXT
+import com.example.ui.screens.PipStats
+import com.example.ui.screens.SYNC_INVITE_HELP
+import com.example.ui.screens.SYNC_OFF_DESCRIPTION
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SyncSettingsActions
+import com.example.ui.screens.devicesSummary
+import com.example.ui.screens.diagnosticItems
+import com.example.ui.screens.DiagnosticItem
+import com.example.ui.screens.postBoxLabel
+import com.example.ui.screens.postBoxValid
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.security.SecureRandom
+
+/**
+ * Settings → Sync: off ("Sync your library", Start syncing, Join), on (status with Sync now, Add a
+ * device with its code and Add a computer, Devices, Stop syncing with a confirmation), the post
+ * box row, and its place between the App card and Diagnostics.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w411dp-h891dp")
+class SyncSettingsTest {
+
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val calls = mutableListOf<String>()
+    private var state by mutableStateOf(SyncUiState())
+    private var prefs by mutableStateOf(ShieldPreferencesState())
+
+    private val actions = SyncSettingsActions(
+        onStart = { calls += "start" },
+        onJoin = { calls += "join" },
+        onShowInvite = { calls += "showInvite" },
+        onHideInvite = { calls += "hideInvite" },
+        onAddComputer = { calls += "addComputer" },
+        onLoadDevices = { calls += "loadDevices" },
+        onSyncNow = { calls += "syncNow" },
+        onStop = { calls += "stop" },
+        onSetServerUrl = { calls += "url:$it" }
+    )
+
+    private val invite = SyncCodec.inviteQr("https://sync.example.dev", ByteArray(32).also { SecureRandom().nextBytes(it) })
+
+    private fun show(initial: SyncUiState, preferences: ShieldPreferencesState = ShieldPreferencesState()) {
+        state = initial
+        prefs = preferences
+        compose.setContent {
+            MaterialTheme {
+                SettingsScreen(
+                    preferences = prefs,
+                    blockCounts = BlockCounts(ads = 0, requests = 0),
+                    lastStart = null,
+                    pipStats = PipStats(0, 0, 0),
+                    recentBlocked = emptyList(),
+                    onClose = {}, onToggleAdBlock = {}, onToggleSponsorSkip = {}, onToggleBackgroundPlay = {},
+                    onToggleAutoPip = {}, onOpenSpeedSheet = {}, onSetThemeMode = {}, onResetCounts = {},
+                    onToggleAutoplay = {}, onToggleShowStartTime = {}, onSetSmartSize = {}, onRefreshSmart = {},
+                    onResetDownloadQuality = {}, onExportBackup = {}, onImportBackup = {}, onToggleAutoBackup = {},
+                    onChooseBackupFolder = {}, onBackupNow = {}, onImportTakeoutHistory = {},
+                    sync = state,
+                    syncActions = actions
+                )
+            }
+        }
+        compose.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("setting_sync_row"))
+    }
+
+    private fun scrollTo(tag: String) {
+        compose.onNodeWithTag("settings_list").performScrollToNode(hasTestTag(tag))
+    }
+
+    private val on = SyncUiState(
+        on = true,
+        lastSyncedAt = System.currentTimeMillis() - 150_000,
+        serverUrl = "https://sync.example.dev",
+        deviceName = "Pixel 9 Pro",
+        otherDevices = listOf("Chrome on Windows")
+    )
+
+    @Test
+    fun `the Sync card sits after the App card and before Diagnostics`() {
+        show(SyncUiState())
+        scrollTo("setting_app_version")
+        val app = compose.onNodeWithTag("setting_app_version").getUnclippedBoundsInRoot().top
+        assertTrue(compose.onNodeWithTag("setting_sync_row").getUnclippedBoundsInRoot().top > app)
+        scrollTo("settings_diagnostics_row")
+        val diagnostics = compose.onNodeWithTag("settings_diagnostics_row").getUnclippedBoundsInRoot().top
+        assertTrue(diagnostics > compose.onNodeWithTag("setting_sync_row").getUnclippedBoundsInRoot().top)
+    }
+
+    @Test
+    fun `off - Sync your library, with Start syncing and Join`() {
+        show(SyncUiState(serverUrl = ""))
+        compose.onNodeWithText("Sync your library").assertIsDisplayed()
+        compose.onNodeWithText(SYNC_OFF_DESCRIPTION).assertIsDisplayed()
+        scrollTo("sync_post_box")
+        compose.onNodeWithText("Not set").assertExists()
+        compose.onNodeWithTag("sync_start").assertIsEnabled().performClick()
+        compose.onNodeWithTag("sync_join").performClick()
+        assertEquals(listOf("start", "join"), calls)
+        // Nothing of the on state.
+        listOf("sync_now", "sync_add_device", "sync_devices", "sync_stop").forEach {
+            compose.onAllNodesWithTag(it).assertCountEquals(0)
+        }
+    }
+
+    @Test
+    fun `off - a failed start is said under the buttons, which wait while it works`() {
+        show(SyncUiState(message = "No connection to the sync server."))
+        compose.onNodeWithText("No connection to the sync server.").assertExists()
+        state = SyncUiState(busy = true, working = "Joining…")
+        compose.waitForIdle()
+        compose.onNodeWithText("Joining…").assertExists()
+        compose.onNodeWithTag("sync_start").assertIsNotEnabled()
+        compose.onNodeWithTag("sync_join").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `the post box address is changed only while off, and explained`() {
+        show(SyncUiState(serverUrl = ""))
+        scrollTo("sync_post_box")
+        compose.onNodeWithText("Not set").assertExists()
+        compose.onNodeWithTag("sync_post_box_change").performClick()
+        // Empty, and the build has no post box of its own: nothing to save.
+        compose.onNodeWithTag("sync_post_box_save").assertIsNotEnabled()
+        compose.onNodeWithTag("sync_post_box_input").performTextInput("not an address")
+        compose.onNodeWithTag("sync_post_box_save").assertIsNotEnabled()
+        compose.onNodeWithTag("sync_post_box_input").performTextClearance()
+        compose.onNodeWithTag("sync_post_box_input").performTextInput("https://sync.example.dev ")
+        scrollTo("sync_post_box_save")
+        compose.onNodeWithTag("sync_post_box_save").assertIsEnabled().performClick()
+        assertEquals(listOf("url:https://sync.example.dev"), calls)
+        compose.onAllNodesWithTag("sync_post_box_input").assertCountEquals(0)
+
+        // Cancel leaves it as it was.
+        compose.onNodeWithTag("sync_post_box_change").performClick()
+        scrollTo("sync_post_box_cancel")
+        compose.onNodeWithTag("sync_post_box_cancel").performClick()
+        compose.onAllNodesWithTag("sync_post_box_input").assertCountEquals(0)
+        assertEquals(1, calls.size)
+
+        compose.onNodeWithTag("sync_post_box_learn_more").performClick()
+        compose.onNodeWithText(POST_BOX_INFO_TEXT).assertIsDisplayed()
+        compose.onNodeWithText("OK").performClick()
+
+        state = on
+        compose.waitForIdle()
+        scrollTo("sync_post_box")
+        compose.onNodeWithText("sync.example.dev").assertExists()
+        compose.onAllNodesWithTag("sync_post_box_change").assertCountEquals(0)
+    }
+
+    @Test
+    fun `on - the status, Sync now, and the devices in a line`() {
+        show(on)
+        compose.onNodeWithText("Synced · 2 minutes ago").assertIsDisplayed()
+        compose.onNodeWithTag("sync_now").performClick()
+        assertEquals(listOf("syncNow"), calls)
+        compose.onNodeWithText("This phone and Chrome on Windows").assertExists()
+
+        state = on.copy(error = "No connection to the sync server.")
+        compose.waitForIdle()
+        compose.onNodeWithText("No connection to the sync server.").assertExists()
+
+        // While it syncs, no second Sync now.
+        state = on.copy(busy = true)
+        compose.waitForIdle()
+        compose.onNodeWithText("Syncing…").assertExists()
+        compose.onAllNodesWithTag("sync_now").assertCountEquals(0)
+    }
+
+    @Test
+    fun `Add a device shows the invitation with how to use it, and Add a computer scans`() {
+        show(on.copy(invite = invite))
+        scrollTo("sync_add_device")
+        compose.onNodeWithTag("sync_add_device").performClick()
+        compose.onNodeWithTag("sync_invite_qr").assertExists()
+        compose.onNodeWithText(SYNC_INVITE_HELP).assertExists()
+        assertEquals(listOf("showInvite"), calls)
+
+        // After its 2 minutes the code is gone, and can be shown again.
+        state = on.copy(invite = null)
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("sync_invite_qr").assertCountEquals(0)
+        compose.onNodeWithTag("sync_invite_again").performClick()
+        assertEquals(listOf("showInvite", "showInvite"), calls)
+
+        compose.onNodeWithTag("sync_add_computer").performClick()
+        compose.waitForIdle()
+        // The sheet closes (hiding the code) and the scanner opens.
+        assertTrue(calls.toString(), calls.containsAll(listOf("addComputer", "hideInvite")))
+        compose.onAllNodesWithTag("sync_add_computer").assertCountEquals(0)
+    }
+
+    @Test
+    fun `Devices lists each device with when it was last seen`() {
+        val now = System.currentTimeMillis()
+        show(
+            on.copy(
+                devices = listOf(
+                    SyncDevice("me", "Pixel 9 Pro", now - 86_400_000, now, true),
+                    SyncDevice("pc", "Chrome on Windows", now - 86_400_000, now - 300_000, false)
+                )
+            )
+        )
+        scrollTo("sync_devices")
+        compose.onNodeWithTag("sync_devices").performClick()
+        assertEquals(listOf("loadDevices"), calls)
+        compose.onNodeWithText("Pixel 9 Pro").assertExists()
+        compose.onNodeWithText("This phone").assertExists()
+        compose.onNodeWithText("Chrome on Windows").assertExists()
+        compose.onNodeWithText("Last seen 5 minutes ago").assertExists()
+
+        state = on.copy(devices = emptyList())
+        compose.waitForIdle()
+        compose.onNodeWithText("Couldn't load the list. Check your connection.").assertExists()
+    }
+
+    @Test
+    fun `Stop syncing asks first`() {
+        show(on)
+        scrollTo("sync_stop")
+        compose.onNodeWithText("Stop syncing on this phone").performClick()
+        compose.onNodeWithText("Stop syncing on this phone?").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
+        assertTrue(calls.isEmpty())
+        compose.onNodeWithTag("sync_stop").performClick()
+        compose.onNodeWithTag("sync_stop_confirm").performClick()
+        assertEquals(listOf("stop"), calls)
+    }
+
+    @Test
+    fun `a newer app syncing is noted`() {
+        show(on.copy(newerVersionSeen = true))
+        scrollTo("sync_post_box")
+        compose.onNodeWithText("A newer version of StreamShield is syncing. Update this app to keep up.").assertExists()
+    }
+
+    @Test
+    fun `small texts`() {
+        assertEquals("Only this phone so far", devicesSummary(on.copy(otherDevices = emptyList())))
+        assertEquals("This phone, Laptop and Tablet", devicesSummary(on.copy(otherDevices = listOf("Laptop", "Tablet"))))
+        assertEquals("This phone and 3 others", devicesSummary(on.copy(otherDevices = listOf("A", "B", "C"))))
+        assertEquals("Not set", postBoxLabel(" "))
+        assertEquals("10.0.2.2:8787", postBoxLabel("http://10.0.2.2:8787"))
+        assertEquals("sync.example.dev", postBoxLabel("https://sync.example.dev/"))
+        assertTrue(postBoxValid("https://sync.example.dev ", ""))
+        assertTrue(postBoxValid("http://10.0.2.2:8787", ""))
+        assertFalse(postBoxValid("not an address", ""))
+        assertFalse(postBoxValid("ftp://sync.example.dev", ""))
+        // Empty: the build's own, if it has one.
+        assertFalse(postBoxValid("", ""))
+        assertTrue(postBoxValid(" ", "https://sync.example.dev"))
+    }
+
+    @Test
+    fun `Diagnostics has sync's numbers while it is on`() {
+        val off = diagnosticItems(lastStart = null)
+        assertTrue(off.none { it is DiagnosticItem.Heading && it.text == "Library sync" })
+        val items = diagnosticItems(lastStart = null, sync = on.copy(pending = 3, skippedBatches = 1, error = "Sync failed."))
+        assertTrue(items.contains(DiagnosticItem.Heading("Library sync")))
+        assertTrue(items.contains(DiagnosticItem.Value("Changes waiting to be sent", "3")))
+        assertTrue(items.contains(DiagnosticItem.Value("Damaged batches skipped", "1")))
+        assertTrue(items.contains(DiagnosticItem.Value("Last error", "Sync failed.")))
+    }
+}
