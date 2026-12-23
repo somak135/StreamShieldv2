@@ -4,7 +4,7 @@
 //
 // The tests of this file share one database and run in order: the first needs a post box that
 // has given out no id yet (each test file starts from a fresh database, test/setup.js), and the
-// last turns the id counter back, as a restored copy would.
+// last two turn the id counter back, as a restored copy would.
 import { describe, expect, it } from 'vitest';
 import { DAY_MS, INACTIVE_SPACE_MS, STALE_GROUP_MS } from '../src/limits.js';
 import { call, env, expectError, newSpace, randomId, runCron, setNow } from './helpers.js';
@@ -13,6 +13,16 @@ const one = async (sql, ...args) => (await env.DB.prepare(sql).bind(...args).fir
 /** The largest id still stored in any space (deletions lower it; `last` must not follow). */
 const maxStored = () => one('SELECT COALESCE(MAX(id), 0) AS n FROM batches');
 const spaceExists = async (spaceId) => (await one('SELECT COUNT(*) AS n FROM spaces WHERE id = ?1', spaceId)) > 0;
+
+/**
+ * What a post box restored from an older copy holds: the rows given out after `copied` are
+ * gone and SQLite's counter is where it was when the copy was taken.
+ */
+const restoreCopy = (copied) => env.DB.batch([
+    env.DB.prepare('DELETE FROM batches WHERE id > ?1').bind(copied),
+    env.DB.prepare("UPDATE sqlite_sequence SET seq = ?1 WHERE name = 'batches'").bind(copied),
+    env.DB.prepare('UPDATE spaces SET bytes = (SELECT COALESCE(SUM(size), 0) FROM batches WHERE space = spaces.id)'),
+]);
 
 describe('last in GET /v1/spaces/{spaceId}/batches', () => {
     it('is 0 before the post box has given out any id, and refused batches give none out', async () => {
@@ -141,19 +151,14 @@ describe('last in GET /v1/spaces/{spaceId}/batches', () => {
         expect(page.last).toBe(g3);
     });
 
-    // Turns the id counter back: keep this the last test of the file.
+    // The tests from here on turn the id counter back: keep them the last of the file.
     it('falls below a device\'s cursor when the post box is restored from an older copy', async () => {
         const space = await newSpace();
         const copied = await space.postDelta('in the copy');
         await space.postDelta('lost 1');
         const cursor = await space.postDelta('lost 2'); // a device pulled up to here
 
-        // The older copy: the rows after it are gone and SQLite's counter is where it was then.
-        await env.DB.batch([
-            env.DB.prepare('DELETE FROM batches WHERE id > ?1').bind(copied),
-            env.DB.prepare("UPDATE sqlite_sequence SET seq = ?1 WHERE name = 'batches'").bind(copied),
-            env.DB.prepare('UPDATE spaces SET bytes = (SELECT COALESCE(SUM(size), 0) FROM batches WHERE space = spaces.id)'),
-        ]);
+        await restoreCopy(copied);
 
         let page = await space.batches(`?after=${cursor}`);
         expect(page).toEqual({ batches: [], more: false, oldest: copied, last: copied, snapshot: null });
@@ -169,5 +174,35 @@ describe('last in GET /v1/spaces/{spaceId}/batches', () => {
         page = await space.batches('?after=0');
         expect(page.batches.map((x) => x.blob)).toEqual(['in the copy', 'after the restore']);
         expect(page.last).toBe(next);
+    });
+
+    // What SPEC section 7's cursor check cannot see: every run pulls before it pushes, so the ids
+    // of a device's last push are above its cursor. A copy taken between that pull and that push
+    // loses the push while the cursor stays at or below `last`; only the id the POST was
+    // answered with is above it, and only until the post box gives that id out again.
+    it('falls below the id a lost POST was answered with, though no cursor is above it', async () => {
+        const phone = await newSpace();
+        const laptop = phone.as(randomId());
+        const p1 = await phone.postDelta('phone 1');
+        let page = await laptop.batches('?after=0');
+        expect(page.batches.map((x) => x.id)).toEqual([p1]);
+        const cursor = p1; // the laptop's cursor after its pull; the copy is taken here
+        const pushed = await laptop.postDelta('laptop 1'); // answered, so the laptop marks it clean
+        expect(pushed).toBeGreaterThan(cursor);
+
+        await restoreCopy(p1);
+
+        page = await laptop.batches(`?after=${cursor}`);
+        expect(page).toEqual({ batches: [], more: false, oldest: p1, last: p1, snapshot: null });
+        expect(page.last).toBeGreaterThanOrEqual(cursor); // the cursor shows nothing wrong
+        expect(page.last).toBeLessThan(pushed); // the id of the laptop's own POST does
+
+        // The next POST, in any space, gets the lost id again with other content, and `last`
+        // is no longer below anything the laptop was told.
+        const again = await phone.postDelta('phone 2');
+        expect(again).toBe(pushed);
+        page = await laptop.batches(`?after=${cursor}`);
+        expect(page.batches.map((x) => [x.id, x.blob])).toEqual([[pushed, 'phone 2']]);
+        expect(page.last).toBe(pushed);
     });
 });
