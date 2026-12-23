@@ -131,7 +131,7 @@ abstract class LibraryDao {
         SELECT p.id AS id, p.name AS name, p.kind AS kind, p.builtIn AS builtIn,
                (SELECT COUNT(*) FROM playlist_items i WHERE i.playlistId = p.id) AS itemCount,
                (SELECT i.videoId FROM playlist_items i WHERE i.playlistId = p.id
-                ORDER BY i.position ASC LIMIT 1) AS firstVideoId
+                ORDER BY i.position ASC, i.addedAt ASC LIMIT 1) AS firstVideoId
         FROM playlists p
         ORDER BY (p.builtIn IS NULL) ASC, p.createdAt ASC
         """
@@ -190,7 +190,7 @@ abstract class LibraryDao {
                COALESCE(v.durationSec, 0) AS durationSec
         FROM playlist_items i LEFT JOIN videos v ON v.videoId = i.videoId
         WHERE i.playlistId = :playlistId
-        ORDER BY i.position ASC
+        ORDER BY i.position ASC, i.addedAt ASC
         """
     )
     abstract fun observePlaylistVideos(playlistId: Long): Flow<List<PlaylistVideo>>
@@ -238,7 +238,7 @@ abstract class LibraryDao {
     @Query("SELECT * FROM playlists")
     abstract suspend fun allPlaylists(): List<PlaylistEntity>
 
-    @Query("SELECT * FROM playlist_items ORDER BY playlistId ASC, position ASC")
+    @Query("SELECT * FROM playlist_items ORDER BY playlistId ASC, position ASC, addedAt ASC")
     abstract suspend fun allPlaylistItems(): List<PlaylistItemEntity>
 
     @Query("SELECT * FROM search_history")

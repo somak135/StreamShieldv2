@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
 import androidx.room.withTransaction
+import com.example.sync.SyncRecorder
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
@@ -44,6 +45,19 @@ class BackupManager(
     private val prefs: UserPreferencesRepository,
     private val now: () -> Long = System::currentTimeMillis
 ) {
+    /** Library sync: imports write the tables directly, so it compares the library before and after. */
+    private var sync: SyncRecorder = SyncRecorder.None
+
+    /** With library sync: `BackupManager(db, prefs, engine.recorder)`. */
+    constructor(
+        db: StreamShieldDatabase,
+        prefs: UserPreferencesRepository,
+        sync: SyncRecorder,
+        now: () -> Long = System::currentTimeMillis
+    ) : this(db, prefs, now) {
+        this.sync = sync
+    }
+
     private val dao = db.libraryDao()
     private val library = LibraryRepository(dao, now)
 
@@ -126,7 +140,7 @@ class BackupManager(
         val root = parse(text)
         root.optJSONObject("preferences")?.let { prefs.restoreFromBackup(it) }
         // One transaction: an interrupted import leaves the library as it was, and is much faster.
-        db.withTransaction { importLibrary(root, mode) }
+        sync.recordingAllChanges { db.withTransaction { importLibrary(root, mode) } }
     }
 
     private suspend fun importLibrary(root: JSONObject, mode: ImportMode) {
@@ -243,11 +257,13 @@ class BackupManager(
             if (time in 1 until agg.first) agg.first = time
             if (time > agg.last) agg.last = time
         }
-        db.withTransaction {
-            for ((id, a) in byId) {
-                library.rememberVideo(id, a.title, a.channelId, a.channel, 0, 0, a.music)
-                val incoming = WatchEntryEntity(id, 0, 0, TAKEOUT_FRACTION, a.first, a.last, a.count, a.music)
-                dao.upsertWatchEntry(mergeWatch(dao.getWatchEntry(id), incoming))
+        sync.recordingAllChanges {
+            db.withTransaction {
+                for ((id, a) in byId) {
+                    library.rememberVideo(id, a.title, a.channelId, a.channel, 0, 0, a.music)
+                    val incoming = WatchEntryEntity(id, 0, 0, TAKEOUT_FRACTION, a.first, a.last, a.count, a.music)
+                    dao.upsertWatchEntry(mergeWatch(dao.getWatchEntry(id), incoming))
+                }
             }
         }
         return byId.size

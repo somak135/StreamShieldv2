@@ -1,0 +1,48 @@
+package com.example.sync
+
+/**
+ * What the library tells sync after each change (SPEC 4, "Local changes"). [com.example.data.LibraryRepository]
+ * calls it after every write to a synced table, and [com.example.data.BackupManager] wraps
+ * restores and imports in [recordingAllChanges]. Every method is a no-op by default, so the
+ * library works the same without sync ([None]); [SyncEngine.recorder] is the real one, which
+ * does nothing while sync is off and never throws.
+ */
+interface SyncRecorder {
+    /** A watch entry was written or removed (progress, removal from history). */
+    suspend fun watchChanged(videoId: String) {}
+
+    /** All watch history was cleared (sends one `clear` record). */
+    suspend fun watchCleared() {}
+
+    /** All searches were cleared (sends one `clear` record). */
+    suspend fun searchesCleared() {}
+
+    /** Subscribed, unsubscribed or renamed. */
+    suspend fun subscriptionChanged(channelId: String) {}
+
+    /** Feedback ([com.example.data.FeedbackType] name [type]) given or taken back. */
+    suspend fun feedbackChanged(targetId: String, type: String) {}
+
+    /** A search was recorded or deleted ([query] as stored). */
+    suspend fun searchChanged(query: String) {}
+
+    /** A custom playlist was created or renamed. */
+    suspend fun playlistChanged(localId: Long) {}
+
+    /** Call *before* a custom playlist is deleted: its items are kept for sync, then it is marked deleted. */
+    suspend fun playlistDeleting(localId: Long) {}
+
+    /** Call *before* adding to or reordering a playlist (lets sync renumber it first if needed). */
+    suspend fun playlistItemsChanging(playlistLocalId: Long) {}
+
+    /** An item was added to, removed from or moved in a playlist. */
+    suspend fun playlistItemChanged(playlistLocalId: Long, videoId: String) {}
+
+    /** Runs [block] (a bulk write such as a backup restore) and records whatever it changed. */
+    suspend fun <T> recordingAllChanges(block: suspend () -> T): T = block()
+
+    companion object {
+        /** The recorder of a library that does not sync. */
+        val None: SyncRecorder = object : SyncRecorder {}
+    }
+}

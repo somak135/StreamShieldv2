@@ -1,16 +1,26 @@
 package com.example.data
 
+import com.example.sync.SyncRecorder
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 /**
  * Local library: history, subscriptions, playlists, likes, feedback and searches. All writes are
  * suspend functions; callers run them off the main thread (Room requires it).
+ *
+ * Every write to a synced table is reported to [sync] afterwards (library sync, SPEC 4). The
+ * original constructor keeps a library without sync (its recorder does nothing); the second one
+ * takes the sync engine's recorder: `LibraryRepository(dao, engine.recorder)`.
  */
 class LibraryRepository(
     private val dao: LibraryDao,
     private val now: () -> Long = System::currentTimeMillis
 ) {
+    private var sync: SyncRecorder = SyncRecorder.None
+
+    constructor(dao: LibraryDao, sync: SyncRecorder, now: () -> Long = System::currentTimeMillis) : this(dao, now) {
+        this.sync = sync
+    }
 
     val subscriptions: Flow<List<SubscriptionEntity>> = dao.observeSubscriptions()
     val subscribedIds: Flow<Set<String>> = subscriptions.map { list -> list.mapTo(HashSet()) { it.channelId } }
@@ -75,13 +85,20 @@ class LibraryRepository(
                 isMusic = isMusic || old?.isMusic == true
             )
         )
+        sync.watchChanged(videoId)
     }
 
     suspend fun recentHistory(limit: Int): List<WatchedVideo> = dao.recentHistory(limit)
 
-    suspend fun deleteHistoryEntry(videoId: String) = dao.deleteWatchEntry(videoId)
+    suspend fun deleteHistoryEntry(videoId: String) {
+        dao.deleteWatchEntry(videoId)
+        sync.watchChanged(videoId)
+    }
 
-    suspend fun clearHistory() = dao.clearWatchEntries()
+    suspend fun clearHistory() {
+        dao.clearWatchEntries()
+        sync.watchCleared()
+    }
 
     // ---- subscriptions -----------------------------------------------------------------------
 
@@ -92,18 +109,26 @@ class LibraryRepository(
     /** Returns true if this was a new subscription. */
     suspend fun subscribe(channelId: String, name: String): Boolean {
         if (!CHANNEL_ID.matches(channelId)) return false
-        return dao.insertSubscription(
+        val added = dao.insertSubscription(
             SubscriptionEntity(channelId = channelId, name = name, subscribedAt = now(), lastRefreshedAt = 0L, stale = false)
         ) != -1L
+        if (added) sync.subscriptionChanged(channelId)
+        return added
     }
 
-    suspend fun unsubscribe(channelId: String) = dao.unsubscribe(channelId)
+    suspend fun unsubscribe(channelId: String) {
+        dao.unsubscribe(channelId)
+        sync.subscriptionChanged(channelId)
+    }
 
     suspend fun allSubscriptions(): List<SubscriptionEntity> = dao.allSubscriptions()
 
     suspend fun saveChannelFeed(channelId: String, channelName: String, items: List<FeedItemEntity>) {
+        val oldName = dao.getSubscription(channelId)?.name
         dao.replaceFeedForChannel(channelId, items)
         dao.markRefreshed(channelId, channelName, now(), stale = false)
+        // A renamed channel is a change of the subscription (its name is synced).
+        if (oldName != null && oldName != channelName) sync.subscriptionChanged(channelId)
     }
 
     suspend fun markChannelStale(channelId: String) = dao.markStale(channelId)
@@ -131,33 +156,68 @@ class LibraryRepository(
         val id = builtInPlaylistId(builtIn)
         if (id < 0) return false
         return if (currentlyIn) {
-            dao.removeFromPlaylist(id, videoId)
+            removeFromPlaylist(id, videoId)
             false
         } else {
-            dao.appendToPlaylist(id, videoId, now())
+            addToPlaylist(id, videoId)
             true
         }
     }
 
-    suspend fun createPlaylist(name: String, kind: PlaylistKind = PlaylistKind.VIDEO): Long =
-        dao.insertPlaylist(PlaylistEntity(name = name.trim().take(80), kind = kind.name, builtIn = null, createdAt = now()))
+    suspend fun createPlaylist(name: String, kind: PlaylistKind = PlaylistKind.VIDEO): Long {
+        val id = dao.insertPlaylist(PlaylistEntity(name = name.trim().take(80), kind = kind.name, builtIn = null, createdAt = now()))
+        sync.playlistChanged(id)
+        return id
+    }
 
-    suspend fun renamePlaylist(id: Long, name: String) = dao.renamePlaylist(id, name.trim().take(80))
+    suspend fun renamePlaylist(id: Long, name: String) {
+        dao.renamePlaylist(id, name.trim().take(80))
+        sync.playlistChanged(id)
+    }
 
-    suspend fun deletePlaylist(id: Long) = dao.deletePlaylist(id)
+    suspend fun deletePlaylist(id: Long) {
+        sync.playlistDeleting(id)
+        dao.deletePlaylist(id)
+    }
 
-    suspend fun addToPlaylist(playlistId: Long, videoId: String) = dao.appendToPlaylist(playlistId, videoId, now())
+    suspend fun addToPlaylist(playlistId: Long, videoId: String) {
+        sync.playlistItemsChanging(playlistId)
+        dao.appendToPlaylist(playlistId, videoId, now())
+        sync.playlistItemChanged(playlistId, videoId)
+    }
 
-    suspend fun removeFromPlaylist(playlistId: Long, videoId: String) = dao.removeFromPlaylist(playlistId, videoId)
+    suspend fun removeFromPlaylist(playlistId: Long, videoId: String) {
+        dao.removeFromPlaylist(playlistId, videoId)
+        sync.playlistItemChanged(playlistId, videoId)
+    }
 
-    /** Moves an entry one step up (-1) or down (+1) by swapping positions with its neighbour. */
+    /**
+     * Moves an entry one step up (-1) or down (+1) by swapping positions with its neighbour.
+     * Entries with equal positions (two devices added at the same time) are numbered first, so
+     * the swap always moves something.
+     */
     suspend fun moveInPlaylist(items: List<PlaylistVideo>, index: Int, delta: Int) {
         val other = index + delta
         if (index !in items.indices || other !in items.indices) return
         val a = items[index]
         val b = items[other]
-        dao.setItemPosition(a.playlistId, a.videoId, b.position)
-        dao.setItemPosition(b.playlistId, b.videoId, a.position)
+        sync.playlistItemsChanging(a.playlistId)
+        var posA = a.position
+        var posB = b.position
+        if (posA == posB) {
+            items.forEachIndexed { i, item ->
+                if (item.position != i) {
+                    dao.setItemPosition(item.playlistId, item.videoId, i)
+                    sync.playlistItemChanged(item.playlistId, item.videoId)
+                }
+            }
+            posA = index
+            posB = other
+        }
+        dao.setItemPosition(a.playlistId, a.videoId, posB)
+        dao.setItemPosition(b.playlistId, b.videoId, posA)
+        sync.playlistItemChanged(a.playlistId, a.videoId)
+        sync.playlistItemChanged(b.playlistId, b.videoId)
     }
 
     // ---- feedback & search -------------------------------------------------------------------
@@ -169,16 +229,23 @@ class LibraryRepository(
         } else {
             dao.deleteFeedback(targetId, type.name)
         }
+        sync.feedbackChanged(targetId, type.name)
     }
 
     suspend fun allFeedback(): List<FeedbackEntity> = dao.allFeedback()
 
     suspend fun recordSearch(query: String) {
         val q = query.trim()
-        if (q.isNotEmpty()) dao.upsertSearch(SearchHistoryEntity(q.take(120), now()))
+        if (q.isEmpty()) return
+        val stored = q.take(120)
+        dao.upsertSearch(SearchHistoryEntity(stored, now()))
+        sync.searchChanged(stored)
     }
 
-    suspend fun deleteSearch(query: String) = dao.deleteSearch(query)
+    suspend fun deleteSearch(query: String) {
+        dao.deleteSearch(query)
+        sync.searchChanged(query)
+    }
 
     companion object {
         /** YouTube channel ids: "UC" + 22 characters. */
