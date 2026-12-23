@@ -114,7 +114,11 @@ export async function sealBatch(keys, deviceId, kind, body) {
     return seal(keys.encKey, batchAad(keys.spaceId, deviceId, kind), packed);
 }
 
-/** Opens a batch posted by `deviceId`; throws [SealError] when it cannot be read. */
+/**
+ * Opens a batch posted by `deviceId`: its body, a JSON object. Throws [SealError] when it cannot
+ * be read. The shape inside (`records`) is not checked here: a newer `v` may change it, so the
+ * caller reads `v` first (SPEC 2).
+ */
 export async function openBatch(keys, deviceId, kind, blob) {
     const packed = await open(keys.encKey, batchAad(keys.spaceId, deviceId, kind), blob);
     const text = fromUtf8(await gunzip(packed));
@@ -124,7 +128,7 @@ export async function openBatch(keys, deviceId, kind, blob) {
     } catch (e) {
         throw new SealError('not JSON');
     }
-    if (!body || typeof body !== 'object' || !Array.isArray(body.records)) throw new SealError('no records');
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new SealError('not a batch');
     return body;
 }
 

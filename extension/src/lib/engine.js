@@ -515,10 +515,14 @@ export class SyncEngine {
             if (!(e instanceof SealError)) throw e;
             return { damaged: true };
         }
-        const v = Number(body.v);
-        if (Number.isInteger(v) && v >= 1 && v <= this.version) return { body };
+        // The version first: a newer one may have changed the body (no `records`), and is then
+        // still newer, not damaged, so it is kept and read after an update (SPEC 4). Only a whole
+        // JSON number is a version (as on Android).
+        const v = Number.isInteger(body.v) ? body.v : NaN;
         if (v > this.version) return { newer: true };
-        return { damaged: true };
+        if (!(v >= 1)) return { damaged: true };
+        if (!Array.isArray(body.records)) return { damaged: true };
+        return { body };
     }
 
     /**

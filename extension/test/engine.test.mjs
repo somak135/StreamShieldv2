@@ -372,6 +372,67 @@ test('newer deltas (SPEC 4): skipped, the cursor moves past them, no snapshot de
     assert.equal((await c2.getSync()).skippedFrom, null);
 });
 
+test('a newer delta whose body changed shape (no records) is newer, not damaged: kept and noted', async () => {
+    // A newer v may change the body itself (that is what v is for): v decides before the shape.
+    const w = world();
+    const a = device(w, 'A');
+    const b = device(w, 'B');
+    await a.engine.start(URL_);
+    const inv = parseCode(await a.engine.invite());
+    await b.engine.join(inv.secret, inv.url);
+    const { keys, space } = await spaceOf(w, b);
+    const id = w.box.inject(keys.spaceId, 'future', await sealBatch(keys, 'future', 'delta',
+        { v: 2, device: 'future', name: 'Phone', at: 1, changes: { sub: [{ k: ch('f'), u: w.now() }] } }));
+    // A v1 batch without records is still damaged, and so are a body that is not an object and
+    // a version that is not a whole number (as on Android).
+    w.box.inject(keys.spaceId, 'old', await sealBatch(keys, 'old', 'delta', { v: 1, device: 'old', name: 'Old', at: 1 }));
+    w.box.inject(keys.spaceId, 'list', await sealBatch(keys, 'list', 'delta', [{ v: 2, records: [] }]));
+    w.box.inject(keys.spaceId, 'text', await sealBatch(keys, 'text', 'delta', { v: '2', records: [] }));
+    assert.equal((await b.engine.syncNow()).ok, true);
+    const sync = await b.engine.getSync();
+    assert.equal(sync.skippedFrom, id, 'skippedFrom = its id');
+    assert.ok(sync.cursor > id, 'the cursor moved past it');
+    const st = await b.engine.state();
+    assert.equal(st.newer, true, 'the update note');
+    assert.equal(st.skipped, 3, 'only the v1 batch without records, the list and the text version are damaged');
+
+    // A week later no snapshot of either browser deletes it.
+    w.clock.t += 8 * DAY;
+    for (const d of [b, a, b]) assert.equal((await d.engine.syncNow()).snapshot, false, d.name + ' made no snapshot');
+    assert.ok(space.deltas.some((x) => x.id === id), 'still on the post box');
+});
+
+test('a newer one-part snapshot whose body changed shape (no records): nothing applied, skippedFrom = cursor + 1', async () => {
+    const w = world();
+    const a = device(w, 'A');
+    await a.engine.start(URL_);
+    const inv = parseCode(await a.engine.invite());
+    await a.lib.setSubscribed({ id: ch('s'), name: 'before the snapshot' }, true);
+    await a.engine.syncNow();
+    const { keys, space } = await spaceOf(w, a);
+    const base = Math.max(...space.deltas.map((x) => x.id));
+    const blob = await sealBatch(keys, 'future', 'snapshot', { v: 2, device: 'future', name: 'Phone', at: 1, changes: {} });
+    w.box.postBatch(space, 'future', { kind: 'snapshot', blob, group: 'g-future', part: 0, parts: 1, base });
+    assert.equal(space.snapshot.group, 'g-future');
+    // After it, a v1 change from A.
+    await a.lib.setSubscribed({ id: ch('a'), name: 'after the snapshot' }, true);
+    await a.engine.syncNow();
+
+    // B (v1) joins: fetches the snapshot, cannot read it, and remembers it for after an update.
+    const b = device(w, 'B');
+    assert.equal((await b.engine.join(inv.secret, inv.url)).ok, true);
+    const sync = await b.engine.getSync();
+    assert.equal(sync.skippedFrom, 1, 'cursor 0 + 1');
+    assert.ok(sync.cursor >= base, 'the cursor went to its base and on');
+    const st = await b.engine.state();
+    assert.equal(st.newer, true, 'the update note');
+    assert.equal(st.skipped || 0, 0, 'not counted as damaged');
+    assert.equal(await b.lib.isSubscribed(ch('a')), true, 'the deltas after it were read');
+    w.clock.t += 8 * DAY;
+    assert.equal((await b.engine.syncNow()).snapshot, false, 'the newer snapshot is not replaced');
+    assert.equal(space.snapshot.group, 'g-future');
+});
+
 test('a newer snapshot (SPEC 4): nothing applied, skippedFrom = cursor + 1, cursor = its base, deltas after it read; an update fetches it again', async () => {
     const w = world();
     const a = device(w, 'A');
