@@ -174,7 +174,7 @@ export class PostBox {
         return data.id;
     }
 
-    /** Deltas after `cursor`: `{batches, more, oldest, snapshot}`. */
+    /** Deltas after `cursor`: `{batches, more, oldest, last, snapshot}`. */
     async getBatches(auth, cursor, limit = 100) {
         const { data } = await this.call('GET',
             '/v1/spaces/' + auth.spaceId + '/batches?after=' + encodeURIComponent(cursor) + '&limit=' + limit, { auth });
@@ -183,6 +183,9 @@ export class PostBox {
             batches: data.batches,
             more: !!data.more,
             oldest: typeof data.oldest === 'number' ? data.oldest : null,
+            // The highest batch id the post box ever gave out (SPEC 5); null from a post box
+            // that does not say (older than this field), never taken as 0.
+            last: typeof data.last === 'number' && Number.isFinite(data.last) ? data.last : null,
             snapshot: data.snapshot && typeof data.snapshot === 'object' ? data.snapshot : null
         };
     }

@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { CHANNEL_A, CHANNEL_C, CHANNEL_D, FAKE_BACKGROUND, channelPage, watchPage } from './fixtures/youtube.mjs';
+import { CHANNEL_A, CHANNEL_B, CHANNEL_C, CHANNEL_D, FAKE_BACKGROUND, channelPage, watchPage } from './fixtures/youtube.mjs';
 
 const require = createRequire(import.meta.url);
 let chromium;
@@ -315,6 +315,231 @@ test('signed out: Subscribe, Like and Dislike change the synced library, not You
         // A library change from elsewhere (the background tells the tab) shows too.
         await page.evaluate((id) => { window.__bg.subs[id] = false; window.__onMessage({ type: 'changed' }, {}, () => {}); }, CHANNEL_A);
         await page.waitForFunction(() => document.querySelector('#sub').textContent.trim() === 'Subscribe');
+    } finally {
+        await context.close();
+    }
+});
+
+/** The page's own data now names an ad (YouTube's player during an ad), as `which` says. */
+function showAd(page, which) {
+    return page.evaluate(({ which, zz }) => {
+        const p = document.getElementById('movie_player');
+        window.__player = window.__player || { getPlayerResponse: p.getPlayerResponse, getVideoData: p.getVideoData };
+        p.classList.add('ad-showing');
+        const ad = { videoDetails: { videoId: 'adXXXXXXX01', title: 'An ad', author: 'Advertiser', channelId: zz, lengthSeconds: '15', isLive: false } };
+        p.getVideoData = () => ({ video_id: 'adXXXXXXX01', title: 'An ad', author: 'Advertiser', isLive: false });
+        if (which === 'both') p.getPlayerResponse = () => ad;
+        document.querySelector('video').dispatchEvent(new Event('playing'));
+    }, { which, zz: 'UC' + 'z'.repeat(22) });
+}
+
+/** The ad is over: the player names the page's video again. */
+function endAd(page) {
+    return page.evaluate(() => {
+        const p = document.getElementById('movie_player');
+        p.classList.remove('ad-showing');
+        p.getPlayerResponse = window.__player.getPlayerResponse;
+        p.getVideoData = window.__player.getVideoData;
+    });
+}
+
+const subText = (page) => page.evaluate(() => document.querySelector('#sub').textContent.trim());
+
+test('Subscribed from another device: a press unsubscribes, also right after a Like; a double click toggles once', { skip }, async () => {
+    // The owner's hand test (Firefox, December 2026): the button showed "Subscribed" for a
+    // channel subscribed on the phone, was pressed right before Like, and no change was sent.
+    // One pause for all buttons swallowed a press on one button within 500 ms of another's.
+    const { page, context } = await open('https://www.youtube.com/watch?v=vidAAAAAAA01', {
+        setup: 'window.__bg.subs["' + CHANNEL_A + '"] = true;'
+    });
+    try {
+        await page.waitForFunction(() => document.querySelector('#sub').textContent.trim() === 'Subscribed');
+        await page.click('#like');
+        await page.click('#sub');
+        await page.waitForFunction(() => document.querySelector('#sub').textContent.trim() === 'Subscribe');
+        assert.equal((await sent(page, 'pressLike')).length, 1);
+        assert.deepEqual((await sent(page, 'toggleSub')).map((m) => m.channel.id), [CHANNEL_A]);
+        assert.equal(await page.evaluate((id) => window.__bg.subs[id], CHANNEL_A), false);
+        assert.deepEqual(await page.evaluate(() => window.__prompts), [], 'YouTube never asked to sign in');
+        // Pressed twice in a row (a double click): one change.
+        await page.waitForTimeout(600);
+        await page.dblclick('#sub');
+        await page.waitForFunction(() => document.querySelector('#sub').textContent.trim() === 'Subscribed');
+        await page.waitForTimeout(300);
+        assert.equal((await sent(page, 'toggleSub')).length, 2);
+        assert.equal(await subText(page), 'Subscribed');
+    } finally {
+        await context.close();
+    }
+});
+
+test('an ad playing: Subscribe stays the video\'s channel\'s, whatever the player\'s data names', { skip }, async () => {
+    // During an ad YouTube's player names the ad (getVideoData, maybe its response too). The
+    // channel must not depend on it, or a press falls through to YouTube's sign-in prompt
+    // while Like (which needs only the address) is still taken over.
+    const { page, context } = await open('https://www.youtube.com/watch?v=vidAAAAAAA01', {
+        setup: 'window.__bg.subs["' + CHANNEL_A + '"] = true;'
+    });
+    try {
+        await page.waitForFunction(() => document.querySelector('#sub').textContent.trim() === 'Subscribed');
+        // Only the player's own data is the ad's.
+        await showAd(page, 'videoData');
+        await page.waitForTimeout(400);
+        await page.click('#sub');
+        await page.waitForFunction(() => document.querySelector('#sub').textContent.trim() === 'Subscribe');
+        assert.deepEqual((await sent(page, 'toggleSub')).map((m) => m.channel.id), [CHANNEL_A]);
+        // Its response too.
+        await showAd(page, 'both');
+        await page.waitForTimeout(600);
+        await page.click('#sub');
+        await page.waitForFunction(() => document.querySelector('#sub').textContent.trim() === 'Subscribed');
+        assert.deepEqual((await sent(page, 'toggleSub')).map((m) => m.channel.id), [CHANNEL_A, CHANNEL_A]);
+        assert.deepEqual(await page.evaluate(() => window.__prompts), []);
+
+        // Another video opened in the page (the first page's data stays behind), then an ad:
+        // its own channel, as the page named it before the ad.
+        await endAd(page);
+        await page.evaluate(() => window.__navigate('/watch?v=vidBBBBBBB02'));
+        await page.waitForFunction(() => {
+            const v = window.__ssSyncTest.internals.pageState().video;
+            return v && v.videoId === 'vidBBBBBBB02';
+        });
+        await page.waitForFunction(() => document.querySelector('#sub').textContent.trim() === 'Subscribe');
+        await showAd(page, 'both');
+        await page.waitForTimeout(600);
+        await page.click('#sub');
+        await page.waitForFunction(() => document.querySelector('#sub').textContent.trim() === 'Subscribed');
+        assert.equal((await sent(page, 'toggleSub')).at(-1).channel.id, CHANNEL_B);
+        assert.deepEqual(await page.evaluate(() => window.__prompts), []);
+    } finally {
+        await context.close();
+    }
+});
+
+test('a pre-roll ad from the start: the Subscribe button is marked and taken over during it', { skip }, async () => {
+    const { page, context } = await open('https://www.youtube.com/watch?v=vidAAAAAAA01', {
+        setup: 'window.__bg.subs["' + CHANNEL_A + '"] = true;' +
+            'document.addEventListener("DOMContentLoaded", function () { var p = document.getElementById("movie_player");' +
+            ' p.classList.add("ad-showing");' +
+            ' var ad = { videoDetails: { videoId: "adXXXXXXX01", title: "An ad", author: "Advertiser", channelId: "UC' + 'z'.repeat(22) + '", lengthSeconds: "15" } };' +
+            ' p.getPlayerResponse = function () { return ad; };' +
+            ' p.getVideoData = function () { return { video_id: "adXXXXXXX01", title: "An ad", author: "Advertiser" }; }; });'
+    });
+    try {
+        await page.waitForFunction(() => document.querySelector('#sub').textContent.trim() === 'Subscribed');
+        await page.click('#sub');
+        await page.waitForFunction(() => document.querySelector('#sub').textContent.trim() === 'Subscribe');
+        assert.deepEqual((await sent(page, 'toggleSub')).map((m) => m.channel), [{ id: CHANNEL_A, name: 'Channel A' }]);
+        assert.deepEqual(await page.evaluate(() => window.__prompts), []);
+        assert.equal((await sent(page, 'progress')).length, 0, 'nothing recorded during the ad');
+    } finally {
+        await context.close();
+    }
+});
+
+/**
+ * YouTube opens another video inside the page (Home, search, a related video) and its pre-roll
+ * starts at once, before the page's data named the new video: the player's data and response
+ * are the ad's and the first page's response is the old video's. `bare`: the navigation's
+ * finish event carries no player response either.
+ */
+function openInPageWithAd(page, bare) {
+    return page.evaluate(({ bare, zz }) => {
+        const p = document.getElementById('movie_player');
+        window.__player = window.__player || { getPlayerResponse: p.getPlayerResponse, getVideoData: p.getVideoData };
+        window.__navigate('/watch?v=vidBBBBBBB02', bare);
+        p.classList.add('ad-showing');
+        const ad = { videoDetails: { videoId: 'adXXXXXXX01', title: 'An ad', author: 'Advertiser', channelId: zz, lengthSeconds: '15', isLive: false } };
+        p.getPlayerResponse = () => ad;
+        p.getVideoData = () => ({ video_id: 'adXXXXXXX01', title: 'An ad', author: 'Advertiser', isLive: false });
+        document.querySelector('video').dispatchEvent(new Event('playing'));
+    }, { bare, zz: 'UC' + 'z'.repeat(22) });
+}
+
+test('a video opened inside the page with its pre-roll at once: Subscribe is the new video\'s channel\'s', { skip }, async () => {
+    // Review of the ad fix (December 2026): the previous video's "Subscribed" stayed on
+    // YouTube's reused button and a press opened YouTube's sign-in prompt.
+    const { page, context } = await open('https://www.youtube.com/watch?v=vidAAAAAAA01', {
+        setup: 'window.__bg.subs["' + CHANNEL_A + '"] = true;'
+    });
+    try {
+        await page.waitForFunction(() => document.querySelector('#sub').textContent.trim() === 'Subscribed');
+        await openInPageWithAd(page, false);
+        // The navigation's own player response names Channel B (not subscribed).
+        await page.waitForFunction(() => {
+            const b = document.querySelector('#sub');
+            return b.textContent.trim() === 'Subscribe' && b.getAttribute('data-ss-sub') === '0';
+        }, null, { timeout: 3000 });
+        await page.click('#sub');
+        await page.waitForFunction(() => document.querySelector('#sub').textContent.trim() === 'Subscribed');
+        assert.deepEqual((await sent(page, 'toggleSub')).map((m) => m.channel), [{ id: CHANNEL_B, name: 'Channel B' }]);
+        assert.deepEqual(await page.evaluate(() => window.__prompts), [], 'YouTube never asked to sign in');
+        assert.equal((await sent(page, 'progress')).filter((m) => m.videoId !== 'vidAAAAAAA01').length, 0, 'nothing recorded during the ad');
+    } finally {
+        await context.close();
+    }
+});
+
+test('the channel not known yet (no data names the new video during its ad): the button is YouTube\'s, never the last video\'s', { skip }, async () => {
+    const { page, context } = await open('https://www.youtube.com/watch?v=vidAAAAAAA01', {
+        setup: 'window.__bg.subs["' + CHANNEL_A + '"] = true; window.__bg.subs["' + CHANNEL_B + '"] = true;'
+    });
+    try {
+        await page.waitForFunction(() => document.querySelector('#sub').textContent.trim() === 'Subscribed');
+        await openInPageWithAd(page, true);
+        // Channel A's "Subscribed" goes: shown, it would be a state a press cannot change.
+        await page.waitForFunction(() => {
+            const b = document.querySelector('#sub');
+            return b.textContent.trim() === 'Subscribe' && !b.hasAttribute('data-ss-sub');
+        }, null, { timeout: 3000 });
+        await page.click('#sub');
+        await page.waitForFunction(() => window.__prompts.length === 1);
+        assert.equal((await sent(page, 'toggleSub')).length, 0);
+        // The ad ends; the player names the new video: Channel B's state, taken over again.
+        await endAd(page);
+        await page.evaluate(() => document.querySelector('video').dispatchEvent(new Event('playing')));
+        await page.waitForFunction(() => document.querySelector('#sub').getAttribute('data-ss-sub') === '1');
+        assert.equal(await subText(page), 'Subscribed');
+        await page.click('#sub');
+        await page.waitForFunction(() => document.querySelector('#sub').textContent.trim() === 'Subscribe');
+        assert.deepEqual((await sent(page, 'toggleSub')).map((m) => m.channel.id), [CHANNEL_B]);
+        assert.equal(await page.evaluate(() => window.__prompts.length), 1);
+    } finally {
+        await context.close();
+    }
+});
+
+test('a press is never swallowed silently: the background failing says so; an orphaned script leaves the buttons to YouTube', { skip }, async () => {
+    const { page, context } = await open('https://www.youtube.com/watch?v=vidAAAAAAA01', {
+        setup: 'window.__bg.subs["' + CHANNEL_A + '"] = true;'
+    });
+    try {
+        await page.waitForFunction(() => document.querySelector('#sub').textContent.trim() === 'Subscribed');
+        // The background answers with an error: the press is not lost without a word.
+        await page.evaluate(() => {
+            const real = window.browser.runtime.sendMessage;
+            window.browser.runtime.sendMessage = (m) => (m.type === 'toggleSub' ? Promise.resolve({ error: 'Something went wrong' }) : real(m));
+        });
+        await page.click('#sub');
+        await page.waitForFunction(() => {
+            const t = document.querySelector('streamshield-toast');
+            return t && t.textContent === 'Not saved. Reload the page and try again.';
+        });
+        assert.equal(await subText(page), 'Subscribed', 'the button still shows the library\'s state');
+
+        // The extension reloaded while the page stayed open (Chrome keeps this copy running):
+        // its marks go and presses are YouTube's again, not stopped and lost.
+        await page.evaluate(() => {
+            delete window.browser.runtime.id;
+            window.browser.runtime.sendMessage = () => { throw new Error('Extension context invalidated.'); };
+        });
+        await page.waitForTimeout(600);
+        await page.click('#sub');
+        await page.waitForFunction(() => window.__prompts.length === 1);
+        assert.equal(await subText(page), 'Subscribe', 'YouTube\'s own state again');
+        assert.equal(await page.evaluate(() => document.querySelector('#sub').hasAttribute('data-ss-sub')), false);
+        await page.click('#like');
+        await page.waitForFunction(() => window.__prompts.length === 2);
     } finally {
         await context.close();
     }

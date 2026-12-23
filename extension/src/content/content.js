@@ -35,7 +35,8 @@
     var watchedVideos = typeof WeakSet === 'function' ? new WeakSet() : null;
     var subCache = {};            // channelId -> true / false
     var likeCache = {};           // videoId -> 'like' / 'dislike' / ''
-    var lastTap = 0;
+    var lastTaps = {};            // 'sub:<channel>' / 'like:<video>' / ... -> when it was last pressed
+    var videoChannel = null;      // {videoId, id, name}: the watch page's channel, once the page's data named it
 
     // ---- Messages ---------------------------------------------------------------------------------
 
@@ -601,14 +602,22 @@
         return el;
     }
 
-    /** The channel a Subscribe button is for: the video's on a watch page, the page's on a channel page. */
+    /**
+     * The channel a Subscribe button is for: the video's on a watch page, the page's on a channel
+     * page. A video's channel is remembered once the page's data named it: during an ad the
+     * player's data names the ad, and the button (perhaps already showing "Subscribed") must
+     * still be the video's channel's, or a press would fall through to YouTube's sign-in prompt.
+     * The page's data gives the channel only from the same player response as the video id, so
+     * it needs no check against the player's own data (`consistent`).
+     */
     function channelForButton() {
-        if (watchIdFromUrl()) {
+        var vid = watchIdFromUrl();
+        if (vid) {
             var v = pageState.video;
-            if (v && v.videoId === watchIdFromUrl() && v.consistent !== false && /^UC[A-Za-z0-9_-]{22}$/.test(v.channelId)) {
-                return { id: v.channelId, name: v.channelName || '' };
+            if (v && v.videoId === vid && /^UC[A-Za-z0-9_-]{22}$/.test(v.channelId)) {
+                videoChannel = { videoId: vid, id: v.channelId, name: v.channelName || '' };
             }
-            return null;
+            return videoChannel && videoChannel.videoId === vid ? { id: videoChannel.id, name: videoChannel.name } : null;
         }
         if (isChannelPage()) {
             var c = pageState.channel;
@@ -720,23 +729,60 @@
         }
     }
 
+    /**
+     * The extension was reloaded, updated or removed while this page stayed open: this copy of
+     * the script can no longer reach the library (Chrome keeps it running in the page).
+     */
+    function orphaned() {
+        try {
+            return !api || !api.runtime || !api.runtime.id;
+        } catch (e) {
+            return true;
+        }
+    }
+
+    /** Gives YouTube's Subscribe buttons back as YouTube showed them (signed out: not subscribed). */
+    function releaseSubscribe() {
+        var marked = document.querySelectorAll('[data-ss-sub]');
+        for (var i = 0; i < marked.length; i++) {
+            showSubscribed(marked[i], false);
+            marked[i].removeAttribute('data-ss-sub');
+        }
+    }
+
+    /** Gives YouTube's buttons back as YouTube showed them (signed out: not subscribed, not liked). */
+    function releaseButtons() {
+        releaseSubscribe();
+        var liked = document.querySelectorAll('[data-ss-like]');
+        for (var i = 0; i < liked.length; i++) {
+            showLiked(liked[i], false);
+            liked[i].removeAttribute('data-ss-like');
+        }
+    }
+
     /** Shows the library's state on YouTube's buttons (they are re-rendered often). */
     function markButtons() {
-        if (!api || !api.runtime || !api.runtime.id) {
-            // The extension was reloaded or removed: this copy of the script stops.
+        if (orphaned()) {
+            // This copy of the script stops, and no button keeps a state it can no longer change.
             clearInterval(markTimer);
+            releaseButtons();
             return;
         }
         if (!watchIdFromUrl() && !isChannelPage()) return;
         if (!document.body || document.visibilityState === 'hidden' || !signedOut()) return;
         var ch = channelForButton();
-        if (ch && typeof subCache[ch.id] === 'boolean') {
+        if (!ch) {
+            // Not known (yet): a video opened inside the page whose ad started before any data
+            // named it. YouTube reuses the button, and the last video's mark would show a state
+            // that a press (then YouTube's own: it asks to sign in) does not change.
+            releaseSubscribe();
+        } else if (typeof subCache[ch.id] === 'boolean') {
             var subs = document.querySelectorAll(SUB_SCAN);
             for (var i = 0; i < subs.length && i < 8; i++) {
                 var b = subscribeButtonFor(subs[i]);
                 if (b) showSubscribed(b, subCache[ch.id]);
             }
-        } else if (ch && !(ch.id in subCache)) {
+        } else if (!(ch.id in subCache)) {
             refreshStates();
         }
         var vid = watchIdFromUrl();
@@ -753,12 +799,20 @@
 
     var markTimer = setInterval(markButtons, MARK_MS);
 
+    /** A press the library did not take (the extension's background failed): never silent. */
+    var NOT_SAVED = 'Not saved. Reload the page and try again.';
+
     function onButtonEvent(e) {
         if (!e.isTrusted && !(TEST && TEST.allowSynthetic)) return;
         var sub = subscribeButtonFor(e.target);
         var like = sub ? null : likeButtonFor(e.target);
         if (!sub && !like) return;
         if (!signedOut()) return;
+        if (orphaned()) {
+            // Taken over, the press would be stopped and then go nowhere: YouTube's own.
+            releaseButtons();
+            return;
+        }
         var channel = sub ? channelForButton() : null;
         var videoId = like ? watchIdFromUrl() : '';
         if (sub && !channel) return;           // unknown channel: leave YouTube's own behaviour
@@ -767,11 +821,14 @@
         e.stopImmediatePropagation();
         if (e.type !== 'click') return;
         e.preventDefault();
-        if (Date.now() - lastTap < 500) return;
-        lastTap = Date.now();
+        // A double click on one button changes it once. Per button: one pause for all of them
+        // swallowed a press on Subscribe right after one on Like, with nothing recorded.
+        var control = sub ? 'sub:' + channel.id : like.kind + ':' + videoId;
+        if (Date.now() - (lastTaps[control] || 0) < 500) return;
+        lastTaps[control] = Date.now();
         if (sub) {
             send({ type: 'toggleSub', channel: channel }).then(function (r) {
-                if (!r || typeof r.subscribed !== 'boolean') return;
+                if (!r || typeof r.subscribed !== 'boolean') return showToast(NOT_SAVED);
                 subCache[channel.id] = r.subscribed;
                 showSubscribed(sub, r.subscribed);
                 markButtons();
@@ -779,7 +836,7 @@
             });
         } else {
             send({ type: 'pressLike', kind: like.kind, video: currentVideoMeta() }).then(function (r) {
-                if (!r || typeof r.like !== 'string') return;
+                if (!r || typeof r.like !== 'string') return showToast(NOT_SAVED);
                 likeCache[videoId] = r.like;
                 var all = document.querySelectorAll(LIKE_SCAN);
                 for (var i = 0; i < all.length && i < 8; i++) {
