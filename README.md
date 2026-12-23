@@ -209,10 +209,11 @@ download link above points to.
 
 ## Contributing and documentation
 
-Pull requests are welcome; every pull request is built and unit-tested by GitHub Actions. When
-something doesn't work, **Settings** → **Diagnostics** (at the bottom) → **Copy** gives the numbers
-that help find out why (it includes the title of the last video you played; remove it if you
-like).
+Found a problem? [Open an issue](https://github.com/somak135/StreamShieldv2/issues/new): say what
+you did and what happened, and paste **Settings** → **Diagnostics** (at the bottom) → **Copy**,
+which gives the numbers that help find out why (it includes the title of the last video you
+played; remove it if you like). Pull requests are welcome too; every pull request is built and
+unit-tested by GitHub Actions.
 
 - [CHANGELOG.md](CHANGELOG.md): what changed.
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): building, testing, releases and signing.
