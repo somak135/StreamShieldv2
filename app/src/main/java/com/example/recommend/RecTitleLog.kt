@@ -93,6 +93,27 @@ class RecTitleLog(private val context: Context, private val name: String) {
         }
     }
 
+    /** Forgets the picks shown before [time] (ms): another device cleared the history then (IO thread). */
+    fun clearBefore(time: Long) {
+        flush()
+        synchronized(LOCK) {
+            try {
+                val f = file
+                if (!f.exists()) return
+                val kept = f.readLines().filter { line -> parse(line)?.let { it.at >= time } == true }
+                val tmp = File(context.noBackupFilesDir, "$name.tmp")
+                tmp.writeText(if (kept.isEmpty()) "" else kept.joinToString("\n", postfix = "\n"))
+                if (!tmp.renameTo(f)) {
+                    f.writeText(tmp.readText())
+                    tmp.delete()
+                }
+                baseSize = f.length()
+                oldestAt = kept.firstNotNullOfOrNull { parse(it)?.at } ?: Long.MAX_VALUE
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     private fun rewrite(f: File, now: Long) {
         val kept = compact(f.readLines(), now)
         val tmp = File(context.noBackupFilesDir, "$name.tmp")

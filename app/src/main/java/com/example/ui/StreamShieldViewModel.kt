@@ -1558,6 +1558,17 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    /**
+     * Another device cleared the watch history (sync, before [before] ms): sync removed the
+     * library's history and this device's plays from before it; what [clearWatchHistory] also
+     * forgets goes here, for the same time (IO thread).
+     */
+    private fun forgetHistoryBefore(before: Long) {
+        homeTopics.removeBefore(before)
+        forYou.clearLogBefore(before)
+        musicForYou.clearLogBefore(before)
+    }
+
     fun deleteHistoryEntry(videoId: String) {
         viewModelScope.launch(Dispatchers.IO) {
             library.deleteHistoryEntry(videoId)
@@ -2809,7 +2820,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         // Emulators cannot scan: test builds (-PwebviewDebug=true) log each code shown, so a test
         // can hand it to another emulator (MainActivity's TEST_SCAN broadcast). Never otherwise:
         // an invitation holds the library's secret.
-        codeShown = { code -> if (BuildConfig.WEBVIEW_DEBUG) Log.i("StreamShield", "Sync test code: $code") }
+        codeShown = { code -> if (BuildConfig.WEBVIEW_DEBUG) Log.i("StreamShield", "Sync test code: $code") },
+        historyCleared = { before -> viewModelScope.launch(Dispatchers.IO) { forgetHistoryBefore(before) } }
     )
     val syncState: StateFlow<SyncUiState> = sync.state
 

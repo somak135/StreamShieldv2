@@ -116,6 +116,30 @@ class SyncRoundTripTest {
             }
             assertEquals("$name: again", 0, lib.apply(records))
             assertEquals("$name: nothing to send", 0, lib.pendingCount())
+            // The library shows the song's newest details (its watch), not those of the older like.
+            assertEquals(name, "Midnight Drive (Official Audio)", db.libraryDao().getVideo("jt11YkNrjI8")!!.title)
+        }
+    }
+
+    @Test
+    fun `the library shows a video's newest details whatever order its records arrive in`() = runBlocking {
+        fun rec(json: String) = SyncRecord.fromJson(SyncJson.parse(json))!!
+        val item = rec("""{"t":"pli","k":"WATCH_LATER|vid00000001","u":10,"d":"B","x":false,"pos":0,"at":10,"ti":"Old","ci":"UCa","cn":"A","n":100,"m":false}""")
+        val watch = rec("""{"t":"watch","k":"vid00000001","u":20,"d":"C","x":false,"p":5,"n":120,"f":0.5,"f0":20,"l":20,"m":false,"plays":{"C":1},"heard":{"C":60},"ti":"New","ci":"UCa","cn":"A"}""")
+        // Newer, but with the page title shown before the real one is known.
+        val placeholder = rec("""{"t":"pli","k":"LIKED|vid00000001","u":30,"d":"B","x":false,"pos":0,"at":30,"ti":"YouTube","ci":"UCa","cn":"A","n":0,"m":false}""")
+        val orders = listOf(listOf(item, watch, placeholder), listOf(watch, item, placeholder), listOf(placeholder, item, watch), listOf(placeholder, watch, item))
+        for (order in orders) {
+            db.clearAllTables()
+            val lib = library()
+            for (r in order) lib.apply(listOf(r))
+            val video = db.libraryDao().getVideo("vid00000001")!!
+            val name = order.joinToString { it.id }
+            assertEquals(name, "New", video.title)
+            assertEquals(name, 120, video.durationSec)
+            // Each record still keeps its own details.
+            val got = readBack(lib)
+            for (r in order) assertSameJson("$name: ${r.id}", r.toJson(), got[r.id])
         }
     }
 

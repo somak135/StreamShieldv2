@@ -126,6 +126,15 @@ class SyncState(private val store: SyncStateStore, private val defaultName: Stri
         get() = store.getLong(TOO_LARGE_AT, 0L)
         set(value) = store.putLong(TOO_LARGE_AT, value)
 
+    /**
+     * The newest Clear watch history from another device that the app has not yet been told
+     * about (its time, ms since 1970; 0: none); see [SyncEngine.onHistoryCleared]. Kept when sync
+     * stops: the clear happened.
+     */
+    var historyClearedBefore: Long
+        get() = store.getLong(HISTORY_CLEARED, 0L)
+        set(value) = store.putLong(HISTORY_CLEARED, value)
+
     /** Names of the devices whose batches arrived (device id → name), as JSON. */
     var deviceNames: Map<String, String>
         get() = store.getString(DEVICE_NAMES)?.let { text ->
@@ -184,5 +193,6 @@ class SyncState(private val store: SyncStateStore, private val defaultName: Stri
         const val NEWER_BY = "newer_skipped_by"
         const val DEVICE_NAMES = "device_names"
         const val TOO_LARGE_AT = "snapshot_too_large_at"
+        const val HISTORY_CLEARED = "history_cleared_before"
     }
 }

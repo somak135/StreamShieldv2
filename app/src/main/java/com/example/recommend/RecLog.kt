@@ -107,8 +107,22 @@ class RecLog(private val context: Context, private val name: String) {
         titles.clear()
     }
 
-    private fun prune(now: Long) {
-        val cutoff = now - KEEP_DAYS * DAY_MS
+    /** Forgets what happened before [time] (ms): another device cleared the history then; the titles too (IO thread). */
+    fun clearBefore(time: Long) {
+        flush()
+        synchronized(LOCK) {
+            try {
+                if (file.exists()) keepSince(time)
+            } catch (_: Exception) {
+            }
+        }
+        titles.clearBefore(time)
+    }
+
+    private fun prune(now: Long) = keepSince(now - KEEP_DAYS * DAY_MS)
+
+    /** Rewrites the file with the events at or after [cutoff] (at most [MAX_LINES]); under [LOCK]. */
+    private fun keepSince(cutoff: Long) {
         val kept = file.readLines().filter { line ->
             try {
                 JSONObject(line).optLong("at") >= cutoff

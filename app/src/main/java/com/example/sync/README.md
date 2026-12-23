@@ -44,7 +44,8 @@ val engine = SyncEngine.getInstance(context)            // one per process (View
 val library = LibraryRepository(db.libraryDao(), engine.recorder)
 val backup = BackupManager(db, prefs, engine.recorder)
 val sync = SyncController(engine, viewModelScope, serverUrl, scheduleBackground = { SyncWorker.schedule(app, it) },
-    notify = ::showBanner, codeShown = { /* test builds log it */ })
+    notify = ::showBanner, codeShown = { /* test builds log it */ },
+    historyCleared = { before -> /* forget the For you and Music logs and Home's topics before it */ })
 sync.onAppVisible(true / false)                          // from setAppVisible (onStart / onStop)
 sync.start(); sync.onScanned(text); sync.showInvite(); sync.loadDevices(); sync.syncNow(); sync.stop()
 sync.state                                               // SyncUiState for Settings → Sync
@@ -135,13 +136,27 @@ off and on, its sheets and dialog, its place between App and Diagnostics) and `S
   the next occasion (7 days or 2,000 batches later, not every sync). Sealing stops at the
   fifth part, so the check costs little.
 - **A lost library** (404 `no_space`, SPEC 7) is made again within the same sync: `PUT` the
-  space, cursor 0, the whole library marked as when joining (`markAllForJoin`), pull and push
-  once more (once only). What a newer app had sent went with it, so `skippedFrom` is forgotten.
+  space, cursor 0, every record this device holds marked to be sent again with the version it
+  has (`markAllForSpaceAgain`: the same space, so tombstones, `clear` records and records no
+  table holds go too, and an unchanged version changes nothing on the other devices), pull and
+  push once more (once only). What a newer app had sent went with it, so `skippedFrom` is
+  forgotten.
+- **A full space** (507 `space_full` at the push) is compacted once per sync: a snapshot (the
+  post box takes one that frees as much as it adds), then the batch again. Not while
+  `skippedFrom` is set. A snapshot the post box refuses is tried again at the next occasion
+  (7 days or 2,000 batches), not at every sync; a network failure is tried at the next sync.
+- **Request bodies** are written with `SyncJson`, not org.json: Android's org.json writes `/`
+  as `\/`, which made the body of a blob near 1,500,000 characters (standard base64) longer
+  than the post box's 1,501,000-byte body limit.
 - **Clears.** A clear made here gets `u = max(now, previous clear + 1, newest record of the
   type + 1)`, so it covers everything this device knows. A watch or search made after a clear
   gets a `u` above the clear's, so a slow clock cannot clear it away. Covered records are
   deleted together with their `sync_records` rows: the clear record stands for their
-  tombstones (and keeps snapshots small).
+  tombstones (and keeps snapshots small). A watch clear from another device does what this
+  phone's own Clear history does, for the time before it: this device's plays (`play_events`)
+  and the old `watch_history` rows from before it go in the same transaction, and the app is
+  told (`SyncEngine.onHistoryCleared`, kept in the sync state until the app is there) to drop
+  the For you and Music logs and Home's topics from before it.
 - **Merge ties and order.** Equal `(u, d)` is broken by content (sorted-key JSON), so devices
   agree even on a damaged state. SPEC 3's watch rules are not fully associative: (1) a live
   watch that beats a removal is "taken as it is", so with a removal between two watches the
@@ -179,10 +194,27 @@ off and on, its sheets and dialog, its place between App and Diagnostics) and `S
   Equal positions are ordered by `addedAt`; moving among equal positions numbers the list first.
 - **Heard seconds.** `heard` of this device is its play log total for the video; other devices'
   go to `sync_heard`, which `OfflineDao.listenedTotals` adds (so "For you" learns from them).
+  A watch removed from history (here or elsewhere) forgets the other devices' `sync_heard` and
+  keeps this device's total so far in its row (`~heardBefore`, never sent): a later watch's
+  `heard` counts only what was played since (SPEC 3). The play log itself stays, as this
+  phone's own removal from history leaves it.
+- **Shown details.** The `videos` row shows a video's newest details: its `updatedAt` is the
+  time (`u`) of the record whose title it shows, and an older record, or one without a title
+  ("YouTube" / "YouTube Music" are page titles, as in `LibraryRepository.rememberVideo`), only
+  fills what is missing. So History shows the same title whatever order records arrive in.
+- **Channels hidden by name.** For you hides a channel it has no id for by its lower-case name;
+  SPEC 3's `fb` key is `<TYPE>:<target id>`, so such a HIDE_CHANNEL stays on this phone
+  (`SyncLibrary.syncsFeedback`). One that already has a version keeps syncing.
 - **Stopping** forgets the secret, cursor, counters and dirty marks, but keeps the versions in
   `sync_records`, so joining again does not count other devices' plays as this device's. A
-  later join gives every record a new version of this device (`u = max(own time, old u + 1)`);
-  what was deleted while sync was off becomes a tombstone.
+  later join or start first forgets the old space's removals (tombstones and `clear` records):
+  kept, they hid another space's records on this phone alone; sent, they would remove that
+  space's records (an old clear its whole older history). Rejoining the same space brings them
+  back with the pull. It then gives every record a new version of this device
+  (`u = max(own time, old u + 1)`: the recorder records nothing while sync is off, so a change
+  made meanwhile must win over the space's copy of the old version); what was deleted while
+  sync was off becomes a tombstone. Records no table holds are sent as they are, except items of
+  a playlist that is not on this phone.
 - **Channel renames** seen by the feed refresh are recorded (the subscription's name is synced).
 - **Unrecorded writes** (a table row appearing or vanishing without the recorder) are versioned
   at the next push or snapshot.

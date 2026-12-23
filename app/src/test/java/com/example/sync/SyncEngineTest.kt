@@ -758,6 +758,233 @@ class SyncEngineTest {
         assertSameLibrary(a, b, c)
     }
 
+    /** Every record in the deltas of [owner]'s space, opened with its key. */
+    private fun recordsOnBox(owner: Phone): List<SyncRecord> {
+        val keys = SyncCrypto.deriveKeys((SyncCodec.parseQr(owner.engine.inviteQr()!!) as SyncCodec.Qr.Invite).secret)
+        return box.deltas(keys.spaceId).flatMap { SyncCodec.openBatch(keys, it.device, it.kind, it.blob).records }
+    }
+
+    private suspend fun play(p: Phone, videoId: String, sec: Int) {
+        p.db.offlineDao().insertPlay(PlayEventEntity(videoId = videoId, startedAt = clock, listenedSec = sec, durationSec = 600, completed = false, isMusic = false))
+    }
+
+    @Test
+    fun `a space full of deltas is compacted by a snapshot, and the push goes on`() = runBlocking {
+        val (a, b) = space("Phone A", "Laptop B")
+        for (i in 1..6) {
+            tick()
+            a.watch("vid0000000$i", i * 10)
+            a.sync()
+            b.sync()
+        }
+        val space = spaceOf(a)
+        // Full: what is stored now, and not a character more.
+        box.spaceLimit = box.spaces.getValue(space).batches.sumOf { it.blob.length.toLong() }
+        tick()
+        a.repo.subscribe(chan1, "Channel one")
+        val result = a.engine.syncNow()
+        assertTrue(result.message, result.ok)
+        val snapshot = box.spaces.getValue(space).batches.filter { it.kind == "snapshot" }
+        assertTrue(snapshot.isNotEmpty())
+        assertTrue(box.deltas(space).all { it.id > snapshot.first().base })
+        assertEquals(0, a.engine.refreshStatus().pending)
+        b.sync()
+        assertTrue(b.repo.isSubscribed(chan1))
+        assertSameLibrary(a, b)
+    }
+
+    @Test
+    fun `a full space is not compacted while batches from a newer app wait unread`() = runBlocking {
+        val (a) = space("Phone A")
+        postAs(a, "newerLaptop", newerBatch)
+        a.sync()
+        val space = spaceOf(a)
+        box.spaceLimit = box.spaces.getValue(space).batches.sumOf { it.blob.length.toLong() }
+        tick()
+        a.repo.subscribe(chan1, "Channel one")
+        val result = a.engine.syncNow()
+        assertFalse(result.ok)
+        assertEquals("The post box is full. Sync tries again later.", result.message)
+        assertTrue(box.spaces.getValue(space).batches.none { it.kind == "snapshot" })
+        assertTrue(box.deltas(space).any { it.device == "newerLaptop" })
+    }
+
+    @Test
+    fun `a snapshot the post box refuses is tried again at the next occasion, not at every sync`() = runBlocking {
+        val a = Phone("Phone A", SyncEngine.Config(snapshotEveryMs = 5_000))
+        assertTrue(a.engine.startNew(url).ok)
+        a.watch("vid00000001", 10)
+        a.sync()
+        box.spaceLimit = 10 // nothing fits
+        tick(6_000) // a snapshot is due
+        val refused = a.engine.syncNow()
+        assertFalse(refused.ok)
+        assertEquals("The post box is full. Sync tries again later.", refused.message)
+        // Each try seals the whole library: not again at the next sync.
+        val again = a.engine.syncNow()
+        assertTrue(again.message, again.ok)
+        assertTrue(box.spaces.getValue(spaceOf(a)).batches.none { it.kind == "snapshot" })
+    }
+
+    @Test
+    fun `joining another library forgets the old one's removals, and both devices agree`() = runBlocking {
+        // The computer's library, from before: subscribed to channel one, a video watched.
+        val computer = Phone("Computer")
+        computer.repo.subscribe(chan1, "Channel one")
+        computer.watch("vid00000001", 30)
+        tick()
+        // The phone synced with another library, unsubscribed there later and cleared its history.
+        val (phone) = space("Phone")
+        phone.repo.subscribe(chan1, "Channel one")
+        phone.watch("vid00000002", 40)
+        phone.sync()
+        tick()
+        phone.repo.unsubscribe(chan1)
+        phone.repo.clearHistory()
+        phone.sync()
+        assertTrue(phone.engine.stop().ok)
+        // It joins the computer's library.
+        assertTrue(computer.engine.startNew(url).ok)
+        assertTrue(phone.engine.joinFromInvite(computer.engine.inviteQr()!!).ok)
+        syncAll(computer, phone)
+        assertTrue(phone.repo.isSubscribed(chan1))
+        assertEquals(listOf("vid00000001"), phone.db.libraryDao().recentHistory(10).map { it.videoId })
+        assertSameLibrary(computer, phone)
+        assertTrue(recordsOnBox(computer).none { it.x || it.t == SyncTypes.CLEAR })
+    }
+
+    @Test
+    fun `rejoining the same library after stopping keeps its removals`() = runBlocking {
+        val (a, b) = space("Phone A", "Laptop B")
+        a.repo.subscribe(chan1, "Channel one")
+        a.watch("vid00000001", 10)
+        syncAll(a, b)
+        tick()
+        a.repo.unsubscribe(chan1)
+        a.repo.clearHistory()
+        syncAll(a, b)
+        assertTrue(a.engine.stop().ok)
+        tick()
+        assertTrue(a.engine.joinFromInvite(b.engine.inviteQr()!!).ok)
+        syncAll(a, b)
+        assertFalse(a.repo.isSubscribed(chan1) || b.repo.isSubscribed(chan1))
+        assertTrue(a.db.libraryDao().recentHistory(10).isEmpty())
+        assertSameLibrary(a, b)
+    }
+
+    @Test
+    fun `a library made again gets every version as it was, removals included`() = runBlocking {
+        val (a, b) = space("Phone A", "Laptop B")
+        // A tablet with its own older subscription, which joins later.
+        val c = Phone("Tablet C")
+        c.repo.subscribe(chan2, "Channel two")
+        tick()
+        b.repo.subscribe(chan1, "Channel one")
+        a.repo.subscribe(chan2, "Channel two")
+        a.watch("vid00000001", 10)
+        syncAll(a, b)
+        tick()
+        a.repo.unsubscribe(chan2)
+        a.repo.clearHistory()
+        syncAll(a, b)
+        val versions = a.db.syncDao().all().associate { "${it.type}|${it.key}" to (it.u to it.d) }
+        box.spaces.remove(spaceOf(a))
+        tick()
+        a.sync() // made again
+        // The same versions, not new ones of this phone: other devices change nothing.
+        assertEquals(versions, recordsOnBox(a).associate { it.id to (it.u to it.d) })
+        b.sync()
+        assertTrue(c.engine.joinFromInvite(a.engine.inviteQr()!!).ok)
+        syncAll(a, b, c)
+        assertFalse(c.repo.isSubscribed(chan2)) // the removal reached the new space
+        assertTrue(c.repo.isSubscribed(chan1))
+        assertSameLibrary(a, b, c)
+    }
+
+    @Test
+    fun `a clear from another device also forgets this device's listening before it`() = runBlocking {
+        val (a, b) = space("Phone A", "Laptop B")
+        val cleared = java.util.Collections.synchronizedList(ArrayList<Long>())
+        b.engine.onHistoryCleared = { cleared += it }
+        play(b, "vid00000001", 100)
+        b.watch("vid00000001", 100)
+        syncAll(b, a)
+        tick()
+        val clearedAt = clock
+        a.repo.clearHistory()
+        a.sync()
+        b.sync()
+        assertTrue(b.db.libraryDao().recentHistory(10).isEmpty())
+        assertTrue(b.db.offlineDao().listenedTotals().isEmpty())
+        assertEquals(listOf(clearedAt), cleared)
+        // Watched again on B: its listening counts from the clear, on every device.
+        tick()
+        play(b, "vid00000001", 50)
+        b.watch("vid00000001", 50)
+        syncAll(b, a)
+        assertEquals(50, a.db.offlineDao().listenedTotals().single().listenedSec)
+        assertSameLibrary(a, b)
+        // A clear applied while nobody listens (a background sync) waits for the app.
+        b.engine.onHistoryCleared = null
+        tick()
+        a.repo.clearHistory()
+        a.sync()
+        b.sync()
+        val waiting = ArrayList<Long>()
+        b.engine.onHistoryCleared = { waiting += it }
+        b.engine.deliverHistoryCleared()
+        b.engine.deliverHistoryCleared()
+        assertEquals(listOf(clock), waiting)
+    }
+
+    @Test
+    fun `a video removed from history and watched again counts its listening from then`() = runBlocking {
+        val (a, b) = space("Phone A", "Laptop B")
+        play(a, "vid00000001", 100)
+        a.watch("vid00000001", 100)
+        syncAll(a, b)
+        tick()
+        play(b, "vid00000001", 40)
+        b.watch("vid00000001", 140)
+        syncAll(b, a)
+        assertEquals(140, a.db.offlineDao().listenedTotals().single().listenedSec)
+        tick()
+        a.repo.deleteHistoryEntry("vid00000001")
+        syncAll(a, b)
+        assertNull(b.entry("vid00000001"))
+        // Watched again on A: only what was played since goes out; no device's earlier counts come back.
+        tick()
+        play(a, "vid00000001", 30)
+        a.watch("vid00000001", 30)
+        syncAll(a, b)
+        assertEquals(listOf(SyncHeardEntity("vid00000001", a.engine.deviceId, 30, 600)), b.db.syncDao().heardFor("vid00000001"))
+        assertTrue(a.db.syncDao().heardFor("vid00000001").isEmpty())
+        val sent = recordsOnBox(a).last { it.id == "watch|vid00000001" }
+        assertEquals(mapOf(a.engine.deviceId to 30L), sent.counts("heard"))
+        // This device's own play log stays, as its own removal from history leaves it.
+        assertEquals(130, a.db.offlineDao().listenedTotals().single().listenedSec)
+    }
+
+    @Test
+    fun `a channel hidden by its name stays on this device`() = runBlocking {
+        val (a, b) = space("Phone A", "Laptop B")
+        // For you hides a channel it has no id for by its lower-case name.
+        a.repo.setFeedback("some channel", FeedbackType.HIDE_CHANNEL, true)
+        a.repo.setFeedback(chan2, FeedbackType.HIDE_CHANNEL, true)
+        syncAll(a, b)
+        assertEquals(listOf(chan2), b.repo.allFeedback().map { it.targetId })
+        assertEquals(0, a.engine.refreshStatus().pending)
+        assertTrue(recordsOnBox(a).none { it.k.contains("some channel") })
+        // Nor in a snapshot or a new device's library; still hidden here.
+        assertTrue(a.engine.snapshotNow().ok)
+        val c = Phone("Tablet C")
+        assertTrue(c.engine.joinFromInvite(a.engine.inviteQr()!!).ok)
+        assertEquals(listOf(chan2), c.repo.allFeedback().map { it.targetId })
+        assertEquals(setOf("some channel", chan2), a.repo.allFeedback().map { it.targetId }.toSet())
+        a.repo.setFeedback("some channel", FeedbackType.HIDE_CHANNEL, false)
+        assertEquals(0, a.engine.refreshStatus().pending)
+    }
+
     @Test
     fun `when every device lost the library, the first to sync makes it again`() = runBlocking {
         val (a, b) = space("Phone A", "Laptop B")

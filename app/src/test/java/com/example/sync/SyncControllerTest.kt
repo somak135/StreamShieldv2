@@ -58,9 +58,11 @@ class SyncControllerTest {
         val scheduled: MutableList<Boolean> = Collections.synchronizedList(ArrayList())
         val notes: MutableList<String> = Collections.synchronizedList(ArrayList())
         val shown: MutableList<String> = Collections.synchronizedList(ArrayList())
+        /** Times another device cleared the history before, as the app was told. */
+        val cleared: MutableList<Long> = Collections.synchronizedList(ArrayList())
         val url = MutableStateFlow(serverUrl)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scopes += it }
-        val sync = SyncController(engine, scope, this.url, { scheduled += it }, { notes += it }, { shown += it }, timing)
+        val sync = SyncController(engine, scope, this.url, { scheduled += it }, { notes += it }, { shown += it }, timing, historyCleared = { cleared += it })
 
         fun spaceId(): String = SyncCrypto.deriveKeys((SyncCodec.parseQr(engine.inviteQr()!!) as SyncCodec.Qr.Invite).secret).spaceId
         fun deltas(): Int = box.deltas(spaceId()).size
@@ -378,8 +380,33 @@ class SyncControllerTest {
     fun `close lets go of the engine`() {
         val p = Phone("Phone A")
         assertNotNull(p.engine.onLocalChange)
+        assertNotNull(p.engine.onHistoryCleared)
         p.sync.close()
         assertNull(p.engine.onLocalChange)
+        assertNull(p.engine.onHistoryCleared)
+    }
+
+    @Test
+    fun `history cleared on another device reaches the app, also after a sync in the background`() = runBlocking {
+        val a = started()
+        val b = Phone("Phone B")
+        b.sync.onScanned(a.engine.inviteQr()!!)
+        await("B joined") { b.sync.state.value.on && !b.sync.state.value.busy }
+        a.repo.clearHistory()
+        assertTrue(a.engine.syncNow().ok)
+        b.sync.syncNow()
+        await("told") { b.cleared.size == 1 }
+        // The background job syncs while the app is gone: the app is told when it is back.
+        b.sync.close()
+        delay(5)
+        a.repo.clearHistory()
+        assertTrue(a.engine.syncNow().ok)
+        assertTrue(b.engine.syncNow().ok)
+        assertEquals(1, b.cleared.size)
+        val later: MutableList<Long> = Collections.synchronizedList(ArrayList())
+        SyncController(b.engine, b.scope, b.url, {}, historyCleared = { later += it })
+        await("told at start") { later.size == 1 }
+        assertTrue(later.single() > b.cleared.single())
     }
 
     @Test

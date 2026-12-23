@@ -67,7 +67,8 @@ fun syncStatusLine(s: SyncUiState, now: Long = System.currentTimeMillis()): Stri
  * Library sync as the app uses it: when to sync ([SyncScheduleRule]), what Settings shows
  * ([state]) and the actions behind Settings → Sync. The ViewModel makes one around the app's one
  * [SyncEngine] and passes the activity's visibility ([onAppVisible]); the engine reports local
- * changes through [SyncEngine.onLocalChange], which this sets (and [close] clears).
+ * changes through [SyncEngine.onLocalChange] and history cleared on another device through
+ * [SyncEngine.onHistoryCleared], which this sets (and [close] clears).
  *
  * Every method may be called from any thread. Actions report their result through [notify] (the
  * app's banner); automatic syncs are silent, their failures show in the status line.
@@ -84,7 +85,13 @@ class SyncController(
     /** Each QR code text put on screen; test builds log it (emulators cannot scan), others ignore it. */
     private val codeShown: (String) -> Unit = {},
     private val timing: SyncScheduleRule.Timing = SyncScheduleRule.Timing(),
-    private val now: () -> Long = System::currentTimeMillis
+    private val now: () -> Long = System::currentTimeMillis,
+    /**
+     * Another device cleared the watch history before this time (ms since 1970): forget what this
+     * device's own Clear history forgets outside the library ([SyncEngine.onHistoryCleared]).
+     * Called on any thread; launch the work.
+     */
+    private val historyCleared: (Long) -> Unit = {}
 ) {
     private data class Local(
         val working: String? = null,
@@ -139,16 +146,23 @@ class SyncController(
     private var inviteJob: Job? = null
 
     private val localChange: () -> Unit = { onLocalChange() }
+    private val clearedElsewhere: (Long) -> Unit = { before -> historyCleared(before) }
 
     init {
         engine.onLocalChange = localChange
+        engine.onHistoryCleared = clearedElsewhere
         scheduleBackground(engine.isOn)
-        scope.launch { engine.refreshStatus() }
+        scope.launch {
+            engine.refreshStatus()
+            // A clear a background sync applied while the app was not running.
+            engine.deliverHistoryCleared()
+        }
     }
 
     /** The ViewModel is going away: the engine (one per process) must not call into it any more. */
     fun close() {
         if (engine.onLocalChange === localChange) engine.onLocalChange = null
+        if (engine.onHistoryCleared === clearedElsewhere) engine.onHistoryCleared = null
         synchronized(lock) { pushJob?.cancel() }
     }
 

@@ -71,6 +71,29 @@ class RecTitleLogTest {
     }
 
     @Test
+    fun `history cleared on another device clears what was logged before it`() {
+        val log = RecLog(context, "rec_test.jsonl")
+        log.shown("relatedVid1", now - 2 * day, 1, 0, emptyMap(), "Old title", "Old channel")
+        log.opened("relatedVid1", now - 2 * day + 1)
+        log.shown("relatedVid2", now, 2, 0, emptyMap(), "New title", "New channel")
+        log.flush()
+        log.shown("relatedVid3", now - day, 2, 1, emptyMap(), "Not yet written", "C")
+        log.clearBefore(now - day / 2)
+        val (shown, opened) = RecLog(context, "rec_test.jsonl").read()
+        assertEquals(listOf("relatedVid2"), shown.map { it.id })
+        assertTrue(opened.isEmpty())
+        assertEquals(setOf("relatedVid2"), RecLog(context, "rec_test.jsonl").titles.read().keys)
+        // Home's topics too.
+        val topics = HomeTopics(context)
+        topics.clear()
+        topics.record(TopicVideo("oldVideo01", "UCa", "A", "Music", emptyList(), now - 2 * day))
+        topics.record(TopicVideo("newVideo01", "UCb", "B", "Music", emptyList(), now))
+        topics.removeBefore(now - day / 2)
+        assertEquals(listOf("newVideo01"), HomeTopics(context).all().map { it.videoId })
+        topics.clear()
+    }
+
+    @Test
     fun `a pick without a title or channel is not logged, long text is cut`() {
         val titles = RecTitleLog(context, "rec_test_titles.jsonl")
         titles.shown("relatedVid1", now, "", "")

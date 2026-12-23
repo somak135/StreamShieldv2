@@ -26,12 +26,17 @@ import java.util.TreeMap
  * values the tables cannot hold (a fraction of a second, a title the table keeps from before);
  * a local change drops them and makes a new version. A row whose table row appeared or vanished
  * without a new version (a write that was not recorded) gets one at the next push or snapshot.
+ *
+ * [onWatchCleared] hears, after the transaction, that a `clear` of the watch history from
+ * another device was applied (its `u`): the app then forgets what its own Clear history also
+ * forgets outside the library (the For you and Music logs, Home's topics).
  */
 internal class SyncLibrary(
     private val db: StreamShieldDatabase,
     private val selfId: () -> String,
     private val now: () -> Long,
-    private val random: SecureRandom
+    private val random: SecureRandom,
+    private val onWatchCleared: (before: Long) -> Unit = {}
 ) {
     private val lib = db.libraryDao()
     private val sync = db.syncDao()
@@ -120,6 +125,8 @@ internal class SyncLibrary(
     inner class Session(val src: Source) {
         private val clears = HashMap<String, Long>()
         val touchedPlaylists = HashSet<Long>()
+        /** `u` of the newest watch `clear` applied in this session, or Long.MIN_VALUE. */
+        var watchClearedBefore = Long.MIN_VALUE
 
         /** `u` of the live `clear` record of [type], or Long.MIN_VALUE. */
         suspend fun clearU(type: String): Long = clears.getOrPut(type) { clearRowU(type) }
@@ -155,7 +162,8 @@ internal class SyncLibrary(
         when (t) {
             SyncTypes.WATCH -> {
                 val w = src.watchEntry(k) ?: return null
-                table = watchFields(w, src.video(k), src.heard(k), src.ownHeard(k), counts(extra["plays"]))
+                val heardBefore = SyncJson.long(extra[HEARD_BEFORE]) ?: 0L
+                table = watchFields(w, src.video(k), src.heard(k), src.ownHeard(k) - heardBefore, counts(extra["plays"]))
                 own = w.lastWatchedAt
             }
             SyncTypes.SUB -> {
@@ -196,17 +204,18 @@ internal class SyncLibrary(
         }
         val known = SyncTypes.FIELDS[t].orEmpty()
         val body = LinkedHashMap<String, Any?>()
-        for ((key, value) in extra) if (key !in known && key != EXACT) body[key] = value
+        for ((key, value) in extra) if (key !in known && key !in LOCAL_KEYS) body[key] = value
         body.putAll(table)
         (extra[EXACT] as? Map<*, *>)?.forEach { (key, value) -> if (key is String && key in known) body[key] = value }
         return Live(body, own)
     }
 
+    /** A watch's fields from the tables; [ownHeard] is this device's listening since the video was last removed. */
     private fun watchFields(
         w: WatchEntryEntity,
         v: VideoEntity?,
         heard: List<SyncHeardEntity>,
-        ownHeard: Int,
+        ownHeard: Long,
         otherPlays: Map<String, Long>
     ): Map<String, Any?> {
         val self = selfId()
@@ -216,7 +225,7 @@ internal class SyncLibrary(
         if (ownPlays > 0) plays[self] = ownPlays
         val heardMap = TreeMap<String, Long>()
         for (h in heard) if (h.deviceId != self) heardMap[h.deviceId] = h.sec.toLong()
-        if (ownHeard > 0) heardMap[self] = ownHeard.toLong()
+        if (ownHeard > 0) heardMap[self] = ownHeard
         return mapOf(
             "p" to w.positionSec.toLong(), "n" to w.durationSec.toLong(),
             // Float → its shortest text → Double: 0.6f reads back as 0.6, not 0.6000000238.
@@ -232,12 +241,12 @@ internal class SyncLibrary(
         val extra = parseExtra(row?.extra)
         if (isDetached(t, k, src)) {
             row ?: return null
-            return SyncRecord(t, k, row.u, row.d, row.x, extra)
+            return SyncRecord(t, k, row.u, row.d, row.x, sendable(extra))
         }
         val live = liveBody(t, k, extra, src)
         if (live == null) {
             row ?: return null
-            return SyncRecord(t, k, row.u, row.d, true, if (row.x) extra else emptyMap())
+            return SyncRecord(t, k, row.u, row.d, true, if (row.x) sendable(extra) else emptyMap())
         }
         return SyncRecord(t, k, row?.u ?: live.ownTime, row?.d ?: selfId(), false, live.body)
     }
@@ -245,13 +254,19 @@ internal class SyncLibrary(
     // ---- applying merged records --------------------------------------------------------------
 
     /** Merges [records] (from one batch or snapshot part) into the library; returns how many changed it. */
-    suspend fun apply(records: List<SyncRecord>): Int = db.withTransaction {
-        ensureBuiltIns()
-        val s = Session(DbSource())
-        var changed = 0
-        for (r in records) if (applyOne(r, s)) changed++
-        for (playlist in s.touchedPlaylists) normalizeOrder(playlist)
-        changed
+    suspend fun apply(records: List<SyncRecord>): Int {
+        var cleared = Long.MIN_VALUE
+        val changed = db.withTransaction {
+            ensureBuiltIns()
+            val s = Session(DbSource())
+            var changed = 0
+            for (r in records) if (applyOne(r, s)) changed++
+            for (playlist in s.touchedPlaylists) normalizeOrder(playlist)
+            cleared = s.watchClearedBefore
+            changed
+        }
+        if (cleared != Long.MIN_VALUE) onWatchCleared(cleared)
+        return changed
     }
 
     private suspend fun applyOne(raw: SyncRecord, s: Session): Boolean {
@@ -287,7 +302,13 @@ internal class SyncLibrary(
         return true
     }
 
-    /** Removes every record of [type] older than a clear at [clearU] (SPEC 3, `clear`). */
+    /**
+     * Removes every record of [type] older than a clear at [clearU] (SPEC 3, `clear`). A watch
+     * clear from another device does here what this device's own Clear history does, for the
+     * time before it: this device's plays (so a later watch's `heard` counts from the clear, not
+     * from before it, SPEC 3) and the old history table go too, and [onWatchCleared] tells the
+     * app to forget its logs.
+     */
     private suspend fun cover(type: String, clearU: Long, s: Session) {
         val rows = sync.ofType(type)
         val versioned = rows.mapTo(HashSet()) { it.key }
@@ -298,11 +319,16 @@ internal class SyncLibrary(
         }
         // Rows never versioned count with their own time.
         when (type) {
-            SyncTypes.WATCH -> lib.allWatchEntries().forEach {
-                if (it.videoId !in versioned && it.lastWatchedAt < clearU) {
-                    lib.deleteWatchEntry(it.videoId)
-                    sync.deleteHeard(it.videoId)
+            SyncTypes.WATCH -> {
+                lib.allWatchEntries().forEach {
+                    if (it.videoId !in versioned && it.lastWatchedAt < clearU) {
+                        lib.deleteWatchEntry(it.videoId)
+                        sync.deleteHeard(it.videoId)
+                    }
                 }
+                sync.deletePlaysBefore(clearU)
+                sync.deleteOldHistoryBefore(clearU)
+                s.watchClearedBefore = maxOf(s.watchClearedBefore, clearU)
             }
             SyncTypes.SEARCH -> lib.allSearches().forEach {
                 if (it.query !in versioned && it.lastUsedAt < clearU) lib.deleteSearch(it.query)
@@ -316,7 +342,7 @@ internal class SyncLibrary(
             isDetached(rec.t, rec.k, s.src) -> rec.body
             rec.x -> {
                 removeLive(rec, s)
-                rec.body
+                if (rec.t == SyncTypes.WATCH) withHeardBefore(rec.body, s.src.ownHeard(rec.k).toLong()) else rec.body
             }
             else -> {
                 writeLive(rec, s)
@@ -330,10 +356,14 @@ internal class SyncLibrary(
     /** What the row keeps besides the tables: unknown fields, others' plays, exact values (see [SyncRecordEntity]). */
     private suspend fun extraFor(rec: SyncRecord, s: Session): Map<String, Any?> {
         val base = LinkedHashMap<String, Any?>(rec.unknownFields())
+        // This device's own keys are never taken from another device.
+        LOCAL_KEYS.forEach { base.remove(it) }
         if (rec.t == SyncTypes.WATCH) {
             val self = selfId()
             val others = rec.counts("plays").filterKeys { it != self }
             if (others.isNotEmpty()) base["plays"] = TreeMap(others)
+            // Listening from before the video was last removed stays left out of `heard` (SPEC 3).
+            sync.get(rec.t, rec.k)?.let { parseExtra(it.extra)[HEARD_BEFORE] }?.let { base[HEARD_BEFORE] = it }
         }
         val back = liveBody(rec.t, rec.k, base, s.src)?.body ?: return base
         val exact = TreeMap<String, Any?>()
@@ -347,7 +377,7 @@ internal class SyncLibrary(
     private suspend fun writeLive(rec: SyncRecord, s: Session) {
         when (rec.t) {
             SyncTypes.WATCH -> {
-                rememberVideo(rec.k, rec.str("ti"), rec.str("ci"), rec.str("cn"), int(rec.long("n")), rec.bool("m"), rec.id, s)
+                rememberVideo(rec.k, rec.str("ti"), rec.str("ci"), rec.str("cn"), int(rec.long("n")), rec.bool("m"), rec.u, rec.id, s)
                 val plays = rec.counts("plays")
                 lib.upsertWatchEntry(
                     WatchEntryEntity(
@@ -394,7 +424,7 @@ internal class SyncLibrary(
             SyncTypes.PLI -> {
                 val (playlistId, videoId) = SyncRecord.splitPliKey(rec.k) ?: return
                 val local = resolvePlaylist(playlistId, s.src) ?: return
-                rememberVideo(videoId, rec.str("ti"), rec.str("ci"), rec.str("cn"), int(rec.long("n")), rec.bool("m"), rec.id, s)
+                rememberVideo(videoId, rec.str("ti"), rec.str("ci"), rec.str("cn"), int(rec.long("n")), rec.bool("m"), rec.u, rec.id, s)
                 val pos = rec.double("pos")
                 // A whole number is the position itself; anything else is ordered by normalizeOrder.
                 val position = if (pos == Math.rint(pos) && pos >= Int.MIN_VALUE && pos <= Int.MAX_VALUE) pos.toInt() else 0
@@ -484,6 +514,13 @@ internal class SyncLibrary(
      * record keeps its own version's content (a song liked as "Midnight Drive" and watched later
      * as "Midnight Drive (Official Audio)" keeps one title in its `pli` and the other in its
      * `watch`), and no version's content changes without a new `u`.
+     *
+     * What the library shows (History, playlists read this row) is the newest details: the row's
+     * `updatedAt` is the time of the title it shows, and a record made at [madeAt] (its `u`)
+     * before it, or without a title, only fills what the row lacks. So the title shown does not
+     * depend on the order records arrive in. "YouTube" / "YouTube Music" are page titles from
+     * before the real one is known, as for this device's own
+     * [com.example.data.LibraryRepository.rememberVideo]: no title.
      */
     private suspend fun rememberVideo(
         videoId: String,
@@ -492,25 +529,30 @@ internal class SyncLibrary(
         channelName: String,
         durationSec: Int,
         isMusic: Boolean,
+        madeAt: Long,
         except: String,
         s: Session
     ) {
         if (videoId.isBlank()) return
         val old = lib.getVideo(videoId)
+        val cleanTitle = title.takeUnless { it == "YouTube" || it == "YouTube Music" }.orEmpty()
+        val newer = cleanTitle.isNotBlank() && (old == null || madeAt >= old.updatedAt)
+        fun pick(value: String, kept: String?): String = if (value.isNotBlank() && (newer || kept.isNullOrBlank())) value else kept.orEmpty()
+        val oldDuration = old?.durationSec ?: 0
         val new = VideoEntity(
             videoId = videoId,
-            title = title.ifBlank { old?.title.orEmpty() },
-            channelId = channelId.ifBlank { old?.channelId.orEmpty() },
-            channelName = channelName.ifBlank { old?.channelName.orEmpty() },
-            durationSec = if (durationSec > 0) durationSec else old?.durationSec ?: 0,
+            title = pick(cleanTitle, old?.title),
+            channelId = pick(channelId, old?.channelId),
+            channelName = pick(channelName, old?.channelName),
+            durationSec = if (durationSec > 0 && (newer || oldDuration <= 0)) durationSec else oldDuration,
             viewCount = old?.viewCount ?: 0L,
             isMusic = isMusic || old?.isMusic == true,
-            updatedAt = old?.updatedAt ?: now()
+            updatedAt = if (newer) madeAt else old?.updatedAt ?: 0L
         )
         if (new == old) return
         // Without a row nothing reads it yet (records write the video before their own row).
         val shown = if (old != null && showsDifferently(old, new)) recordsShowing(videoId, except, s) else emptyList()
-        lib.upsertVideo(new.copy(updatedAt = now()))
+        lib.upsertVideo(new)
         for ((row, before) in shown) keepShown(row, before, s)
     }
 
@@ -577,17 +619,51 @@ internal class SyncLibrary(
     /**
      * A local change of `(t, k)`: a new version `u = max(now, previous u + 1)` (and after the
      * type's `clear`, so the change is not cleared away), made by this device, to be sent.
+     *
+     * A watch removed from history keeps this device's listening so far ([HEARD_BEFORE]) and
+     * forgets the other devices' (`sync_heard`): a later watch of the video starts its `heard`
+     * again, as a live version that wins over a removal is taken as it is (SPEC 3). The play
+     * log itself stays, as this device's own removal leaves it.
      */
     suspend fun recordLocal(t: String, k: String, deleted: Boolean? = null): Unit = db.withTransaction {
         val row = sync.get(t, k)
         var u = maxOf(now(), (row?.u ?: Long.MIN_VALUE) + 1)
         if (t in SyncTypes.CLEARABLE) clearRowU(t).takeIf { it != Long.MIN_VALUE }?.let { u = maxOf(u, it + 1) }
         val x = deleted ?: !exists(t, k)
-        val extra = if (x || row == null || row.x) "" else encodeExtra(localExtra(t, parseExtra(row.extra)))
-        sync.upsert(SyncRecordEntity(t, k, u, selfId(), x, true, extra))
+        val old = parseExtra(row?.extra)
+        val extra: Map<String, Any?> = when {
+            t == SyncTypes.WATCH && x -> {
+                sync.deleteHeard(k)
+                if (row?.x == true) keptLocal(old) else withHeardBefore(emptyMap(), DbSource().ownHeard(k).toLong())
+            }
+            x || row == null -> emptyMap()
+            row.x -> keptLocal(old)
+            else -> localExtra(t, old)
+        }
+        sync.upsert(SyncRecordEntity(t, k, u, selfId(), x, true, encodeExtra(extra)))
     }
 
-    /** After a local change the tables are the truth: keep only unknown fields and others' plays. */
+    /** Only this device's own keys of [extra] (a tombstone's or a removed watch's): no exact values. */
+    private fun keptLocal(extra: Map<String, Any?>): Map<String, Any?> = extra.filterKeys { it == HEARD_BEFORE }
+
+    /**
+     * The `extra` of a tombstone this device makes for a table row that vanished without being
+     * recorded; for a watch as in [recordLocal] (its listening so far kept, others' forgotten).
+     */
+    private suspend fun removalExtra(t: String, k: String, src: Source): String {
+        if (t != SyncTypes.WATCH) return ""
+        sync.deleteHeard(k)
+        return encodeExtra(withHeardBefore(emptyMap(), src.ownHeard(k).toLong()))
+    }
+
+    /** Feedback given or taken back here; a channel hidden by its name stays on this device ([syncsFeedback]). */
+    suspend fun recordFeedback(type: String, targetId: String) {
+        val k = SyncRecord.fbKey(type, targetId)
+        if (!syncsFeedback(type, targetId) && sync.get(SyncTypes.FB, k) == null) return
+        recordLocal(SyncTypes.FB, k)
+    }
+
+    /** After a local change the tables are the truth: keep only unknown fields, others' plays and [HEARD_BEFORE]. */
     private fun localExtra(t: String, extra: Map<String, Any?>): Map<String, Any?> {
         val known = SyncTypes.FIELDS[t].orEmpty()
         val out = LinkedHashMap<String, Any?>()
@@ -674,7 +750,11 @@ internal class SyncLibrary(
         }
         for (k in src.watch.keys) emit(SyncTypes.WATCH, k)
         for (k in src.subs.keys) emit(SyncTypes.SUB, k)
-        for (k in src.feedbacks.keys) if (SyncRecord.splitFbKey(k)?.first in FEEDBACK_TYPES) emit(SyncTypes.FB, k)
+        for (k in src.feedbacks.keys) {
+            val (type, target) = SyncRecord.splitFbKey(k) ?: continue
+            // A channel hidden by its name stays on this device (unless it already has a version).
+            if (type in FEEDBACK_TYPES && (syncsFeedback(type, target) || id(SyncTypes.FB, k) in rows)) emit(SyncTypes.FB, k)
+        }
         val syncIds = HashMap<Long, String>()
         src.ids.forEach { (syncId, localId) -> syncIds[localId] = syncId }
         for (p in src.playlists.values) {
@@ -704,11 +784,24 @@ internal class SyncLibrary(
     }
 
     /**
-     * Joining (SPEC 4, "Joining with an existing library"): every local record gets a version of
-     * this device with `u` = its own time, to be sent; records deleted while sync was off become
-     * tombstones. Returns how many records were marked.
+     * Joining or starting (SPEC 4, "Joining with an existing library"): every local record gets a
+     * version of this device with `u` = its own time, to be sent; records deleted while sync was
+     * off become tombstones. Returns how many records were marked.
+     *
+     * The removals of a space this device synced with before (tombstones and `clear` records,
+     * kept after Stop syncing) are forgotten first. Kept but not sent they hid another space's
+     * records on this device alone; sent, they would remove that space's records, and an old
+     * `clear` its whole older history. Rejoining the same space brings them back with the pull.
+     * Removals made while sync was off are still found (a version whose table row is gone).
+     *
+     * A record already versioned gets `u` = its version + 1 rather than its own time: the
+     * recorder records nothing while sync is off, so a change made meanwhile (a rename, a moved
+     * item) must win over the space's copy of that version. Records no table holds (unknown
+     * types, the built-in lists' own records) are sent as they are; items of a playlist that is
+     * not on this device are not sent.
      */
     suspend fun markAllForJoin(): Int = db.withTransaction {
+        sync.forgetRemovals()
         ensureBuiltIns()
         val src = bulkSource()
         val rows = sync.all().associateBy { id(it.type, it.key) }
@@ -720,10 +813,37 @@ internal class SyncLibrary(
             sync.upsert(SyncRecordEntity(t, k, firstU(t, live.ownTime, row), self, false, true, extra))
         }
         for (row in rows.values) {
-            if (row.x || id(row.type, row.key) in seen || isDetached(row.type, row.key, src)) continue
-            sync.upsert(row.copy(u = row.u + 1, d = self, x = true, dirty = true, extra = ""))
+            if (id(row.type, row.key) in seen) continue
+            if (isDetached(row.type, row.key, src)) {
+                if (row.type != SyncTypes.PLI && !row.dirty) sync.upsert(row.copy(dirty = true))
+                continue
+            }
+            sync.upsert(row.copy(u = row.u + 1, d = self, x = true, dirty = true, extra = removalExtra(row.type, row.key, src)))
         }
         seen.size
+    }
+
+    /**
+     * The post box lost this device's space, which was made again (SPEC 7): everything this
+     * device holds is sent again with the version it has (the same space: tombstones, `clear`
+     * records and records no table holds included). An unchanged version changes nothing on the
+     * space's other devices. Table rows without a version get their first; a table row that
+     * appeared or vanished without being recorded gets a new version at the push. Returns how
+     * many records were marked.
+     */
+    suspend fun markAllForSpaceAgain(): Int = db.withTransaction {
+        ensureBuiltIns()
+        val src = bulkSource()
+        val rows = sync.all().associateBy { id(it.type, it.key) }
+        val self = selfId()
+        var first = 0
+        forEachLive(src, rows) { t, k, live, row ->
+            if (row != null) return@forEachLive
+            sync.upsert(SyncRecordEntity(t, k, firstU(t, live.ownTime, null), self, false, true, ""))
+            first++
+        }
+        sync.markAllDirty()
+        rows.size + first
     }
 
     /**
@@ -751,14 +871,14 @@ internal class SyncLibrary(
         }
         for (row in rows.values) {
             if (id(row.type, row.key) in seen) continue
-            val extra = parseExtra(row.extra)
+            val extra = sendable(parseExtra(row.extra))
             when {
                 isDetached(row.type, row.key, src) -> out += SyncRecord(row.type, row.key, row.u, row.d, row.x, extra)
                 row.x -> out += SyncRecord(row.type, row.key, row.u, row.d, true, extra)
                 else -> {
                     // Its table row vanished without being recorded: a tombstone of this device.
                     val u = maxOf(now(), row.u + 1)
-                    sync.upsert(row.copy(u = u, d = self, x = true, dirty = true, extra = ""))
+                    sync.upsert(row.copy(u = u, d = self, x = true, dirty = true, extra = removalExtra(row.type, row.key, src)))
                     out += SyncRecord.tombstone(row.type, row.key, u, self)
                 }
             }
@@ -819,9 +939,35 @@ internal class SyncLibrary(
         /** Key in `extra` of the exact values of known fields the tables cannot give back. */
         const val EXACT = "~exact"
 
+        /**
+         * Key in a watch row's `extra`: this device's seconds of the video (its play log) up to
+         * when it was last removed from history. Its `heard` counts only what came after (SPEC 3:
+         * counts from before a removal are not brought back); the play log itself stays, as this
+         * device's own removal from history leaves it. Never sent.
+         */
+        const val HEARD_BEFORE = "~heardBefore"
+
+        /** Keys in `extra` that are this device's own and never part of a record. */
+        private val LOCAL_KEYS = setOf(EXACT, HEARD_BEFORE)
+
         private val FEEDBACK_TYPES = FeedbackType.values().map { it.name }.toSet()
 
+        /**
+         * Whether feedback of [type] on [targetId] is synced. A HIDE_CHANNEL target must be a
+         * channel id (UC…): For you hides a channel it has no id for by its lower-case name,
+         * which is not the `<TYPE>:<target id>` key SPEC 3 defines, so that hide stays here.
+         */
+        fun syncsFeedback(type: String, targetId: String): Boolean =
+            type != FeedbackType.HIDE_CHANNEL.name || targetId.startsWith("UC")
+
         private fun id(t: String, k: String) = "$t|$k"
+
+        /** [extra] without this device's own keys: what a tombstone or detached record sends. */
+        private fun sendable(extra: Map<String, Any?>): Map<String, Any?> =
+            if (LOCAL_KEYS.none { it in extra }) extra else extra.filterKeys { it !in LOCAL_KEYS }
+
+        private fun withHeardBefore(extra: Map<String, Any?>, sec: Long): Map<String, Any?> =
+            if (sec <= 0) extra.filterKeys { it != HEARD_BEFORE } else extra + (HEARD_BEFORE to sec)
 
         fun parseExtra(text: String?): Map<String, Any?> =
             if (text.isNullOrEmpty()) emptyMap() else runCatching { SyncJson.parseObject(text) }.getOrDefault(emptyMap())

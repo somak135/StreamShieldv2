@@ -23,7 +23,8 @@ import com.example.data.SearchHistoryEntity
  * version, whether it still has to be sent ([dirty]), and [extra]: a JSON object (or empty) with
  * what the library tables cannot hold. That is a record's unknown fields (kept and sent on), the
  * other devices' play counts of a `watch` (`plays`), a playlist item's exact `pos` when the local
- * whole-number position cannot be it, and the whole body of records with no table to live in
+ * whole-number position cannot be it, this device's listening of a video up to its last removal
+ * from history (never sent, [SyncLibrary.HEARD_BEFORE]), and the whole body of records with no table to live in
  * ("detached": `clear` records, unknown types, the built-in playlists' own records, and items of
  * a playlist that is not on this device).
  */
@@ -79,6 +80,13 @@ interface SyncDao {
 
     @Query("UPDATE sync_records SET dirty = 0")
     suspend fun markAllClean()
+
+    @Query("UPDATE sync_records SET dirty = 1")
+    suspend fun markAllDirty()
+
+    /** Every tombstone and `clear` record: the removals of a space this device synced with before. */
+    @Query("DELETE FROM sync_records WHERE x = 1 OR `type` = 'clear'")
+    suspend fun forgetRemovals()
 
     @Query("SELECT * FROM sync_records WHERE `type` = :type")
     suspend fun ofType(type: String): List<SyncRecordEntity>
@@ -139,6 +147,14 @@ interface SyncDao {
     /** This device's own listening per video (the play log only, without other devices). */
     @Query("SELECT videoId, SUM(listenedSec) AS listenedSec, MAX(durationSec) AS durationSec FROM play_events GROUP BY videoId")
     suspend fun ownListenedTotals(): List<ListenedTotal>
+
+    /** This device's plays started before [before] (another device cleared the history then). */
+    @Query("DELETE FROM play_events WHERE startedAt < :before")
+    suspend fun deletePlaysBefore(before: Long)
+
+    /** The old history table's rows from before [before] (cleared with the history, as on this device). */
+    @Query("DELETE FROM watch_history WHERE visitedAt < :before")
+    suspend fun deleteOldHistoryBefore(before: Long)
 
     // ---- library rows LibraryDao has no query for ---------------------------------------------
 

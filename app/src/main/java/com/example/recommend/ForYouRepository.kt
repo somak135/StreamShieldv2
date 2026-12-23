@@ -294,6 +294,15 @@ class ForYouRepository(private val context: Context) {
     }
 
     /**
+     * Another device cleared the history before [time] (ms): the log from before it goes, and
+     * what was learned is fitted again from what is left (IO thread).
+     */
+    fun clearLogBefore(time: Long) {
+        log.clearBefore(time)
+        learner.clear()
+    }
+
+    /**
      * The last week of For you, what its ranking learned and how dislikes acted on the last list,
      * for Settings (IO thread).
      */

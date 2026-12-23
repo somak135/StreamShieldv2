@@ -37,6 +37,13 @@ class HomeTopics(private val context: Context) {
         if (entries.removeAll { it.videoId == videoId }) save()
     }
 
+    /** Forgets the videos watched before [time] (ms): another device cleared the history then. */
+    @Synchronized
+    fun removeBefore(time: Long) {
+        load()
+        if (entries.removeAll { it.at < time }) save()
+    }
+
     @Synchronized
     fun clear() {
         entries.clear()

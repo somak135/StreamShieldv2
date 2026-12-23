@@ -91,7 +91,9 @@ class SyncEngine(
     )
 
     private val state = SyncState(store, defaultDeviceName, random)
-    private val library = SyncLibrary(db, { state.deviceId }, now, random)
+    private val library = SyncLibrary(db, { state.deviceId }, now, random) { before ->
+        synchronized(state) { state.historyClearedBefore = maxOf(state.historyClearedBefore, before) }
+    }
     private val mutex = Mutex()
 
     private val _status = MutableStateFlow(readStatus(pending = 0, busy = false))
@@ -100,6 +102,26 @@ class SyncEngine(
     /** Called (on the writing thread) after each recorded local change while sync is on. */
     @Volatile
     var onLocalChange: (() -> Unit)? = null
+
+    /**
+     * Called after an operation that applied another device's Clear watch history, with its time
+     * (ms since 1970), on the thread that called the operation (keep it short: launch the work).
+     * The library and this device's plays from before it are gone already; the app forgets what
+     * its own Clear history also forgets (the For you and Music logs, Home's topics). A clear
+     * applied while nobody listens (a background sync without the app) is kept in the sync state
+     * until [deliverHistoryCleared].
+     */
+    @Volatile
+    var onHistoryCleared: ((before: Long) -> Unit)? = null
+
+    /** Hands a waiting history clear (see [onHistoryCleared]) to the listener, if there is one. */
+    fun deliverHistoryCleared() {
+        val listener = onHistoryCleared ?: return
+        val before = synchronized(state) {
+            state.historyClearedBefore.also { if (it != 0L) state.historyClearedBefore = 0L }
+        }
+        if (before != 0L) listener(before)
+    }
 
     /** Give this to [com.example.data.LibraryRepository] and [com.example.data.BackupManager]. */
     val recorder: SyncRecorder = Recorder()
@@ -332,7 +354,8 @@ class SyncEngine(
         // What a newer app sent went with the space; nothing is left to read again.
         state.newerBatchId = 0L
         state.newerSkippedBy = 0L
-        library.markAllForJoin()
+        // The same space: every version goes again as it is, removals included.
+        library.markAllForSpaceAgain()
     }
 
     /** Fetches and applies everything after the cursor (SPEC 4, "Pull"); returns records that changed the library. */
@@ -414,13 +437,29 @@ class SyncEngine(
         state.newerSkippedBy = SyncCodec.VERSION.toLong()
     }
 
-    /** Sends dirty records in batches of at most 500 (SPEC 4, "Push"); returns how many were sent. */
+    /**
+     * Sends dirty records in batches of at most 500 (SPEC 4, "Push"); returns how many were sent.
+     * A full space (507 `space_full`) is compacted once per push: a snapshot replaces the deltas
+     * it holds (the post box takes one that frees as much as it adds, SPEC 5), then the batch is
+     * sent again. Without that a space filled by deltas stayed full for good, as every sync
+     * failed at the push before its snapshot was tried.
+     */
     private suspend fun push(client: SyncClient, auth: SyncClient.Auth, keys: SyncKeys): Int {
         var sent = 0
+        var compacted = false
         repeat(config.maxBatchesPerSync) {
             val records = library.preparePush(config.recordsPerBatch)
             if (records.isEmpty()) return sent
-            sendDelta(client, auth, keys, records)
+            try {
+                sendDelta(client, auth, keys, records)
+            } catch (e: SyncHttpException) {
+                // Not while batches from a newer app wait unread: the snapshot would delete them.
+                if (e.status != 507 || compacted || state.newerBatchId != 0L) throw e
+                compacted = true
+                if (!uploadSnapshot(client, auth, keys)) throw e
+                // Half of a split batch may be stored already; storing it twice does no harm.
+                sendDelta(client, auth, keys, records)
+            }
             library.markSent(records)
             sent += records.size
         }
@@ -442,6 +481,9 @@ class SyncEngine(
      * 1.5 MB sealed, `base` = the cursor. A state that needs more parts is not sent (SPEC 4): it
      * is noted for Diagnostics and tried again at the next occasion (7 days or 2,000 batches
      * later, not at every sync). Returns whether it was sent.
+     *
+     * One the post box refuses (the error is thrown) is also tried again at the next occasion,
+     * not at every sync: each try seals the whole library, megabytes for a large one.
      */
     private suspend fun uploadSnapshot(client: SyncClient, auth: SyncClient.Auth, keys: SyncKeys): Boolean {
         val records = library.snapshotRecords(now() - config.tombstoneKeepMs)
@@ -454,7 +496,13 @@ class SyncEngine(
         }
         val group = SyncBase64.encodeUrl(SyncCrypto.randomBytes(16, random))
         val base = state.cursor
-        parts.forEachIndexed { i, blob -> client.postSnapshotPart(auth, blob, group, i, parts.size, base) }
+        try {
+            parts.forEachIndexed { i, blob -> client.postSnapshotPart(auth, blob, group, i, parts.size, base) }
+        } catch (e: SyncHttpException) {
+            state.lastSnapshotAt = now()
+            state.deltasSinceSnapshot = 0
+            throw e
+        }
         state.snapshotGroup = group
         state.lastSnapshotAt = now()
         state.deltasSinceSnapshot = 0
@@ -536,6 +584,7 @@ class SyncEngine(
         }
         val pending = withContext(Dispatchers.IO) { runCatching { library.pendingCount() }.getOrDefault(0) }
         _status.value = readStatus(pending, busy = false)
+        deliverHistoryCleared()
         result
     }
 
@@ -581,8 +630,7 @@ class SyncEngine(
         override suspend fun watchCleared() = guard { library.recordClear(SyncTypes.WATCH) }
         override suspend fun searchesCleared() = guard { library.recordClear(SyncTypes.SEARCH) }
         override suspend fun subscriptionChanged(channelId: String) = guard { library.recordLocal(SyncTypes.SUB, channelId) }
-        override suspend fun feedbackChanged(targetId: String, type: String) =
-            guard { library.recordLocal(SyncTypes.FB, SyncRecord.fbKey(type, targetId)) }
+        override suspend fun feedbackChanged(targetId: String, type: String) = guard { library.recordFeedback(type, targetId) }
         override suspend fun searchChanged(query: String) = guard { library.recordLocal(SyncTypes.SEARCH, query) }
         override suspend fun playlistChanged(localId: Long) = guard { library.recordPlaylist(localId) }
         override suspend fun playlistDeleting(localId: Long) = guard { library.recordPlaylistDeleting(localId) }
