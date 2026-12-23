@@ -1,0 +1,17 @@
+{
+  "name": "streamshield-sync-extension",
+  "version": "1.0.0",
+  "private": true,
+  "description": "StreamShield Sync: the browser extension that keeps desktop YouTube in step with the StreamShield app's library.",
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test --test-concurrency=1 \"test/*.test.mjs\"",
+    "test:unit": "node --test test/vectors.test.mjs test/engine.test.mjs test/resume.test.mjs test/feeds.test.mjs test/qr.test.mjs test/zip.test.mjs",
+    "lint:firefox": "npx --yes web-ext@10.1.0 lint --source-dir dist/firefox"
+  }
+}
