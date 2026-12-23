@@ -63,3 +63,30 @@ test('round trip (test-vectors.json): IndexedDB in Chromium', { skip }, async ()
         await context.close();
     }
 });
+
+test('IndexedDB store: removeMany deletes the records named, nothing else (starting or joining drops old clears)', { skip }, async () => {
+    const context = await browser.newContext();
+    try {
+        await context.route('https://roundtrip.test/**', (route) => {
+            const u = new URL(route.request().url());
+            if (u.pathname === '/') return route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>store</title>' });
+            const file = path.resolve(root, '.' + decodeURIComponent(u.pathname));
+            if (!file.startsWith(root + path.sep) || !TYPES[path.extname(file)]) return route.fulfill({ status: 404, body: '' });
+            return route.fulfill({ status: 200, contentType: TYPES[path.extname(file)], body: readFileSync(file) });
+        });
+        const page = await context.newPage();
+        await page.goto('https://roundtrip.test/');
+        const left = await page.evaluate(async () => {
+            const { IdbStore, openDatabase } = await import('/src/lib/store.js');
+            const store = new IdbStore(openDatabase('remove'));
+            const entry = (t, k) => ({ id: t + '|' + k, t, k, rec: { t, k, u: 1, d: 'd', x: false }, dirty: 0 });
+            await store.putMany([entry('clear', 'watch'), entry('watch', 'a'), entry('watch', 'b')]);
+            await store.removeMany(['clear|watch', 'watch|a', 'watch|missing']);
+            await store.removeMany([]);
+            return (await store.listAll()).map((e) => e.id);
+        });
+        assert.deepEqual(left, ['watch|b']);
+    } finally {
+        await context.close();
+    }
+});

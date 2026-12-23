@@ -3,7 +3,7 @@
 
 import { toBase64Url } from '../lib/b64.js';
 import { joinCode, newJoinKeys, openJoinAnswer, randomId } from '../lib/crypto.js';
-import { PostBox, PostBoxError, describeError, normalizeUrl } from '../lib/postbox.js';
+import { JOIN_POLL_MS, PostBox, PostBoxError, describeError, joinPollDelay, normalizeUrl } from '../lib/postbox.js';
 import { encodeQr } from '../vendor/qr.js';
 import {
     api, ask, channelUrl, formatTime, h, icon, qrSvg, statusLine, thumb, timeAgo, watchUrl
@@ -313,16 +313,6 @@ async function renderSubscriptions() {
 const INVITE_SHOWN_MS = 2 * 60 * 1000;
 const JOIN_WAIT_MS = 10 * 60 * 1000;
 
-/**
- * How often to ask the post box for the phone's answer: every 2 s at first, then less often,
- * so the whole wait stays under the post box's 60 calls per 10 minutes (sync/SPEC.md 5, 6).
- */
-function joinPollDelay(elapsedMs) {
-    if (elapsedMs < 30000) return 2000;
-    if (elapsedMs < 180000) return 6000;
-    return 30000;
-}
-
 function message(el, text, tone) {
     el.className = 'msg' + (tone ? ' ' + tone : '');
     el.textContent = text || '';
@@ -506,12 +496,14 @@ async function showJoin(box, st, button, note = '') {
             return;
         }
         let answer = null;
-        let delay = joinPollDelay(Date.now() - started);
+        let delay = joinPollDelay();
         try {
             answer = await box_.getRendezvous(rid);
         } catch (e) {
-            if (e instanceof PostBoxError && e.code === 'rate_limited') delay = 30000;
-            else message(status, describeError(e) + '. Still trying…', 'error');
+            // Every 2 s for the whole wait (SPEC 6); 30 s after the post box's 429. A stalled
+            // poll ends after the post box timeouts (postbox.js) and polling goes on.
+            delay = joinPollDelay(e);
+            if (!(e instanceof PostBoxError && e.code === 'rate_limited')) message(status, describeError(e) + '. Still trying…', 'error');
         }
         if (stopped) return;
         if (!answer) {
@@ -529,7 +521,7 @@ async function showJoin(box, st, button, note = '') {
         stop();
         confirmJoin(box, st, button, opened, url);
     };
-    timer = setTimeout(poll, 2000);
+    timer = setTimeout(poll, JOIN_POLL_MS);
 }
 
 /**

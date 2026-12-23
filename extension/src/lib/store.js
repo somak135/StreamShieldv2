@@ -70,6 +70,10 @@ export class MemoryStore {
         for (const e of entries) this.records.set(e.id, clone(e));
     }
 
+    async removeMany(ids) {
+        for (const id of ids) this.records.delete(id);
+    }
+
     async listType(t) {
         return [...this.records.values()].filter((e) => e.t === t).map(clone);
     }
@@ -184,6 +188,15 @@ export class IdbStore {
         const tx = await this.tx('records', 'readwrite');
         const s = tx.objectStore('records');
         for (const e of entries) s.put(e);
+        await done(tx);
+    }
+
+    /** Deletes records (one transaction: all or none). */
+    async removeMany(ids) {
+        if (!ids.length) return;
+        const tx = await this.tx('records', 'readwrite');
+        const s = tx.objectStore('records');
+        for (const id of ids) s.delete(id);
         await done(tx);
     }
 

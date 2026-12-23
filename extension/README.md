@@ -77,8 +77,9 @@ FFmpeg (to make a test clip). Without Playwright they are skipped.
 | File | What it checks |
 |---|---|
 | `test/vectors.test.mjs` | the shared cases of `sync/test-vectors.json`: keys, seal, batch, join and its check code (`752 218`), merge (both orders, idempotent), clears |
-| `test/roundtrip.test.mjs`, `test/roundtrip-idb.test.mjs` | the shared storage round trip (`roundtrip` in `sync/test-vectors.json`) on the in-memory store and on IndexedDB in Chromium: every record comes back for a snapshot as it came (unknown fields and types included), nothing pending, idempotent, also after sealing; re-sent as it came after joining |
-| `test/engine.test.mjs` | three browsers converge through an in-memory post box (start, invite, a join code answered once, both sides' check codes); dirty marks; paging; snapshots (folding, old tombstones, each delta counted once, parts filled by sealed size, at most four, a larger state noted and tried 7 days later); catching up from a snapshot (only when its base is above the cursor, once per group per sync, never by `oldest`); damaged batches; newer-version deltas and snapshots per SPEC 4, also with a changed body (no `records`) (`skippedFrom` / `skippedBy`, no snapshot meanwhile, read again by a newer build); a space the post box lost (404 `no_space`, made again once per sync); starting / joining when the first sync fails; the post box fixed while syncing; offline; wrong codes; clearing history; stop; likes; progress counting |
+| `test/roundtrip.test.mjs`, `test/roundtrip-idb.test.mjs` | the shared storage round trip (`roundtrip` in `sync/test-vectors.json`) on the in-memory store and on IndexedDB in Chromium: every record comes back for a snapshot as it came (unknown fields and types included), nothing pending, idempotent, also after sealing; re-sent as it came after joining (tombstones and clears unchanged); `removeMany` on IndexedDB |
+| `test/engine.test.mjs` | three browsers converge through an in-memory post box (start, invite, a join code answered once, both sides' check codes); dirty marks; paging; snapshots (folding, old tombstones, each delta counted once, parts filled by sealed size, at most four, a larger state noted and tried 7 days later); catching up from a snapshot (only when its base is above the cursor, once per group per sync, never by `oldest`); damaged batches; newer-version deltas and snapshots per SPEC 4, also with a changed body (no `records`) (`skippedFrom` / `skippedBy`, no snapshot meanwhile, read again by a newer build); a space the post box lost (404 `no_space`, made again once per sync, its clears sent again); a full space (507: compacted by a snapshot, then pushed; not again for 6 h when that did not help; none while newer batches wait); a stalled call ends the run; starting / joining when the first sync fails; the post box fixed while syncing; offline; wrong codes; clearing history (also with clocks that differ: changes above a known clear, a clear above every watch); a browser that cleared its history before syncing, starting or joining, loses nothing of the other device's; pulled versions that win over a waiting change are not sent back; stop; likes; progress counting |
+| `test/postbox.test.mjs` | post box call timeouts (no answer, an answer that stops, a slow but steady answer, time to send a large request), errors read as before; the join page's 2 s polling (30 s after a 429) |
 | `test/resume.test.mjs` | the resume rule, the phone's cases |
 | `test/feeds.test.mjs`, `test/qr.test.mjs`, `test/build.test.mjs` | channel feeds; the QR encoder decoded by jsQR at all sizes; manifests and packages |
 | `test/content.test.mjs` | the content scripts on fixture pages imitating desktop YouTube: progress, ads, resume and its note (also in a tab opened in the background, never writing 0:00 first), autoplay / Next / `t=`, Subscribe and Like only when signed out, channel pages and in-page navigation |
@@ -132,11 +133,12 @@ cookies. Nothing about the library leaves the browser unencrypted.
 
 Choices made where the spec was silent, ambiguous or in conflict, and known limits:
 
-1. **Rendezvous polling.** SPEC 6 says to ask every 2 s for up to 10 minutes, but SPEC 5 allows
-   60 rendezvous calls per IP address per 10 minutes (300 calls would be refused after 2
-   minutes, and the phone on the same network shares the budget). The page asks every 2 s for
-   the first 30 s, every 6 s until 3 minutes, then every 30 s (54 calls in 10 minutes), and waits
-   30 s after a 429.
+1. **Rendezvous polling.** The page asks every 2 s for the whole 10 minutes (SPEC 6) and waits
+   30 s after a 429. SPEC 5's "60 rendezvous calls per IP address per 10 minutes" reads as if
+   that were too many, but the post box counts only a `PUT` and a `GET` that hands an answer
+   over, not a `GET` that finds nothing (its README, "Rendezvous rate limit"; the reviewers'
+   proposed SPEC 5 wording). An earlier version slowed down to every 30 s, so the computer could
+   show the check code up to 30 s after the phone.
 2. **Batches from a newer version** (SPEC 4): a skipped delta moves the cursor past it and sets
    `skippedFrom` (the smallest such id) and `skippedBy` (the batch version this code reads,
    `BATCH_VERSION` in `engine.js`); a fetched snapshot with any part from a newer version is not
@@ -157,13 +159,26 @@ Choices made where the spec was silent, ambiguous or in conflict, and known limi
    the part size is measured from the last part sealed). A state that needs more is not sent; the
    Sync page's Advanced section says so, and it is tried again at the next occasion, which this
    browser takes to be 7 days or 2,000 deltas later, as the phone does (sealing megabytes at every
-   sync would waste the computer's time).
+   sync would waste the computer's time). **A full space** (507 `space_full` on a push): the run
+   sends a snapshot at once, due or not (SPEC 5 accepts one that frees as much as it adds, "so a
+   full space can be compacted"), then pushes again; not while `skippedFrom` is set. If that did
+   not help (the snapshot refused, or still no room: the whole post box is full), it is not tried
+   again for 6 hours, and the status line says "The sync space is full".
 4. **Joining with an existing library**: the browser's own records are re-made at their own time
    (`l` / `at`) by this device and marked dirty just before the first pull rather than after it,
-   so records that only arrive in that pull are not re-sent as this browser's. Nothing is lost on
-   either side.
+   so records that only arrive in that pull are not re-sent as this browser's. Tombstones and
+   clears have no own time and go as they are (same `u` and `d`). Before starting or joining,
+   the browser's own `clear` records ("Clear all history" from before it synced) are deleted and
+   not sent, with the tombstones they cover: sent, they would also remove the other devices'
+   older history. SPEC 4 does not say this yet (reported as a contract gap; Android keeps its
+   own old clear to itself). Nothing is lost on either side. A record pulled whose version wins
+   over (or equals) a change still waiting here is no longer sent back (as on Android).
 5. **Clears**: a record turned into a tombstone by a `clear` takes the clear's `(u, d)`, so the
-   result is the same whichever arrived first.
+   result is the same whichever arrived first. A local change of a watch (or search) gets a `u`
+   above its type's clear, and "Clear all history" gets a `u` above every watch this browser
+   knows (max(now, previous clear + 1, newest watch + 1)), as on Android, so clocks that differ
+   between devices neither hide a new watch on the other devices nor leave watches after a clear.
+   SPEC 3 states only `u = max(now, previous u + 1)` (reported as a contract gap).
 6. **Watch counts** (`plays`, `heard`) can differ slightly with arrival order when a removal or
    clear is involved: two live versions combine their counts, but a live version that wins over a
    tombstone keeps only its own (as the spec says). This follows from the spec's rules.
@@ -222,8 +237,14 @@ Choices made where the spec was silent, ambiguous or in conflict, and known limi
     (it is drawn when shown).
 21. **A space the post box lost** (404 `no_space`, SPEC 7): the sync run makes it again with the
     same secret (`PUT`), sets the cursor to 0, forgets `skippedFrom` (what a newer version sent
-    went with the space), marks the whole library as when starting and pulls and pushes again;
+    went with the space), marks the whole library as when starting (its clears included: unlike
+    at the start, they belong to the space) and pulls and pushes again;
     once per run, so a post box that keeps answering `no_space` gives the status line "Could not
     sync: this sync space no longer exists on the post box. It will try again." Joining a space
     that is gone still fails ("This sync space no longer exists on the post box"): the joining
     browser does not make it again.
+22. **Post box calls time out** (`DEFAULT_TIMEOUTS` in `postbox.js`): 30 s until the answer
+    starts (plus time to send a large request, at about 25,000 characters a second) and 30 s
+    without any data while reading it, however long the whole answer takes. Then the call counts
+    as no connection: the sync run ends ("No connection to the post box") and the next one starts
+    afresh; a join page goes on polling.

@@ -8,7 +8,8 @@
 //            skippedFrom, skippedBy}
 //           (s = the secret, base64url; absent when not syncing. skippedFrom / skippedBy: set
 //           while batches from a newer version wait to be read after an update, SPEC 4)
-//   syncStatus: {lastOk, lastError, lastErrorAt, skipped, running, snapshotTooLargeAt}
+//   syncStatus: {lastOk, lastError, lastErrorAt, skipped, running, snapshotTooLargeAt,
+//                compactFailedAt}
 //   postBoxUrl: the address chosen in the advanced setting (else the build's default)
 
 import { fromBase64Url, toBase64Url } from './b64.js';
@@ -16,7 +17,7 @@ import {
     SealError, answerJoin, deriveSpaceKeys, inviteCode, newSecret, openBatch, sealBatch, randomId
 } from './crypto.js';
 import { PostBox, PostBoxError, describeError, normalizeUrl } from './postbox.js';
-import { applyClear, isLive, merge, ownTime, recordId, sameRecord } from './records.js';
+import { CLEARABLE, applyClear, isLive, merge, ownTime, recordId, sameRecord } from './records.js';
 import { nextDirtyMark } from './store.js';
 
 /** The batch format version this code reads and writes (SPEC 2: `v`). */
@@ -51,6 +52,18 @@ function isNoSpace(e) {
     return e instanceof PostBoxError && e.status === 404 && e.code === 'no_space';
 }
 
+/** The space, or the whole post box, is full (507, SPEC 5). */
+function isSpaceFull(e) {
+    return e instanceof PostBoxError && e.code === 'space_full';
+}
+
+/**
+ * After compacting a full space did not help (the snapshot refused with 507, or still no room
+ * after it), it is tried again no sooner than this: sealing the whole library at every sync
+ * would waste the computer's time while nothing changes.
+ */
+export const COMPACT_RETRY_MS = 6 * 3600 * 1000;
+
 function validRecord(r) {
     return r && typeof r === 'object' && typeof r.t === 'string' && r.t &&
         typeof r.k === 'string' && r.k && Number.isFinite(Number(r.u)) && typeof r.d === 'string';
@@ -75,10 +88,11 @@ export class SyncEngine {
      * @param onApplied called with the set of record types that changed after a pull
      * @param version the batch version this code understands (tests: a newer build)
      * @param limits [DEFAULT_LIMITS] (tests: smaller)
+     * @param timeouts for post box calls, see [DEFAULT_TIMEOUTS] in postbox.js (tests: shorter)
      */
     constructor({ store, settings, device, fetch = globalThis.fetch.bind(globalThis), now = Date.now,
         defaultUrl = 'http://localhost:8787', onApplied = () => {}, onStatus = () => {},
-        version = BATCH_VERSION, limits = {} }) {
+        version = BATCH_VERSION, limits = {}, timeouts = {} }) {
         this.store = store;
         this.settings = settings;
         this.device = device;
@@ -89,6 +103,7 @@ export class SyncEngine {
         this.onStatus = onStatus;
         this.version = version;
         this.limits = { ...DEFAULT_LIMITS, ...limits };
+        this.timeouts = timeouts;
         this.keysFor = null;    // {s, keys}
         this.running = null;
         this.again = false;
@@ -169,7 +184,7 @@ export class SyncEngine {
     }
 
     postBox(url) {
-        return new PostBox(url, this.fetch);
+        return new PostBox(url, this.fetch, this.timeouts);
     }
 
     /** What the status line and the Sync page show. Never includes the secret. */
@@ -213,7 +228,8 @@ export class SyncEngine {
             s, url: address, cursor: 0, snapGroup: null, snapSeenAt: this.now(),
             deltasSinceSnap: 0, names: {}, joinedAt: this.now(), joinedFrom: '', skippedFrom: null, skippedBy: null
         });
-        await this.saveStatus({ lastError: '', lastErrorAt: 0, skipped: 0, snapshotTooLargeAt: 0 });
+        await this.saveStatus({ lastError: '', lastErrorAt: 0, skipped: 0, snapshotTooLargeAt: 0, compactFailedAt: 0 });
+        await this.dropLocalClears();
         await this.markLocalLibrary();
         return this.firstRun();
     }
@@ -240,27 +256,56 @@ export class SyncEngine {
             s, url: address, cursor: 0, snapGroup: null, snapSeenAt: this.now(), deltasSinceSnap: 0,
             names: {}, joinedAt: this.now(), joinedFrom: String(from || '').slice(0, 80), skippedFrom: null, skippedBy: null
         });
-        await this.saveStatus({ lastError: '', lastErrorAt: 0, skipped: 0, snapshotTooLargeAt: 0 });
+        await this.saveStatus({ lastError: '', lastErrorAt: 0, skipped: 0, snapshotTooLargeAt: 0, compactFailedAt: 0 });
+        await this.dropLocalClears();
         await this.markLocalLibrary();
         return this.firstRun();
     }
 
     /**
-     * Every record this browser has is re-made by this device at its own time (`l`, `at`) and
-     * marked dirty (SPEC section 4: joining with an existing library loses nothing).
+     * Before starting or joining a space: this browser's `clear` records ("Clear all history"
+     * from before it synced, or from a space it left) are deleted, not sent, and so are the
+     * tombstones they cover (their own type, `u` not above the clear's). Their effect on this
+     * browser's library is done; sent, the clear would also remove the other devices' older
+     * history, and those tombstones the other devices' versions of the same videos (SPEC 4,
+     * joining loses nothing on either side). The space's own clears arrive with the pull.
+     * Not on 404 `no_space`: there the clears belong to the space and are sent again.
+     */
+    async dropLocalClears() {
+        await this.store.lock.run(async () => {
+            const all = await this.store.listAll();
+            const clears = new Map(all.filter((e) => e.t === 'clear' && isLive(e.rec)).map((e) => [e.k, Number(e.rec.u) || 0]));
+            const ids = all.filter((e) => e.t === 'clear' ||
+                (!isLive(e.rec) && clears.has(e.t) && (Number(e.rec.u) || 0) <= clears.get(e.t))).map((e) => e.id);
+            await this.store.removeMany(ids);
+        });
+    }
+
+    /**
+     * Marks every record this browser has to be sent (SPEC section 4: joining with an existing
+     * library loses nothing). A live record is re-made by this device at its own time (`l`,
+     * `at`), and above its type's `clear` where this browser knows one (after 404 `no_space`;
+     * as on Android). Tombstones and clears have no own time: they are sent as they are, so no
+     * second version with the same `u` is made.
      */
     async markLocalLibrary() {
         const all = await this.store.listAll();
         const ids = all.map((e) => e.id);
-        await this.store.modify(ids, async (current) => ({
-            put: [...current.values()].map((e) => {
-                const own = ownTime(e.rec);
-                const rec = isLive(e.rec)
-                    ? { ...e.rec, u: own || e.rec.u, d: this.device.id }
-                    : { ...e.rec, d: this.device.id };
-                return { ...e, rec, dirty: nextDirtyMark() };
-            })
-        }));
+        await this.store.modify(ids, async (current) => {
+            const clears = {};
+            for (const e of current.values()) if (e.t === 'clear' && isLive(e.rec)) clears[e.k] = Number(e.rec.u) || 0;
+            return {
+                put: [...current.values()].map((e) => {
+                    let rec = e.rec;
+                    if (isLive(e.rec) && e.t !== 'clear') {
+                        let u = ownTime(e.rec) || e.rec.u;
+                        if (CLEARABLE.includes(e.t) && e.t in clears) u = Math.max(u, clears[e.t] + 1);
+                        rec = { ...e.rec, u, d: this.device.id };
+                    }
+                    return { ...e, rec, dirty: nextDirtyMark() };
+                })
+            };
+        });
     }
 
     /** "Stop syncing on this browser": forget the secret, the cursor and the dirty marks. */
@@ -315,8 +360,9 @@ export class SyncEngine {
     // ---- A sync run ---------------------------------------------------------------------------
 
     /**
-     * Pull, then push, then a snapshot when one is due. One run at a time; a call during a run
-     * makes one more run after it. Never throws: the outcome goes to the status.
+     * Pull, then push, then a snapshot when one is due (or before the push is tried again when
+     * the space is full, [pushOrCompact]). One run at a time; a call during a run makes one more
+     * run after it. Never throws: the outcome goes to the status.
      */
     syncNow() {
         if (this.running) {
@@ -344,10 +390,10 @@ export class SyncEngine {
             // Snapshot groups fetched in this run: each at most once (SPEC 4).
             const fetched = new Set();
             let pulled;
-            let pushed;
+            let push;
             try {
                 pulled = await this.pull(fetched);
-                pushed = await this.push();
+                push = await this.pushOrCompact();
             } catch (e) {
                 if (!isNoSpace(e)) throw e;
                 // The post box deleted the space (unused for 180 days) or lost it: made again
@@ -355,11 +401,11 @@ export class SyncEngine {
                 // run: a second no_space fails like any other error.
                 await this.recreateSpace();
                 pulled = await this.pull(fetched);
-                pushed = await this.push();
+                push = await this.pushOrCompact();
             }
-            const snapshot = await this.maybeSnapshot();
+            const snapshot = push.compacted || await this.maybeSnapshot();
             await this.saveStatus({ running: false, lastOk: this.now(), lastError: '', lastErrorAt: 0 });
-            return { ok: true, pulled, pushed, snapshot };
+            return { ok: true, pulled, pushed: push.sent, snapshot };
         } catch (e) {
             if (!(e instanceof PostBoxError) && !(e instanceof SealError)) {
                 // A bug, not the network: keep it visible in the extension's own console.
@@ -562,6 +608,7 @@ export class SyncEngine {
         const raised = [];
         const changed = await this.store.modify([...new Set([...ids, ...clearIds])], async (current) => {
             const put = new Map();
+            const changedIds = new Set();
             const clears = {};
             for (const t of clearTypes) {
                 const e = current.get(recordId('clear', t));
@@ -573,15 +620,23 @@ export class SyncEngine {
                 const local = entry ? entry.rec : null;
                 const r = incoming.t === 'clear' ? incoming : applyClear(incoming, clears[incoming.t]);
                 const merged = merge(local, r);
-                if (local && sameRecord(merged, local)) continue;
-                put.set(id, { id, t: incoming.t, k: incoming.k, rec: merged, dirty: entry ? entry.dirty : 0 });
+                // The post box has `r`: a local change still to be sent that `r` replaced (or
+                // equals) need not go again, or this browser would send another device's
+                // version once more (as on Android). A combined watch is still sent.
+                const dirty = entry && entry.dirty && !sameRecord(merged, r) ? entry.dirty : 0;
+                if (local && sameRecord(merged, local)) {
+                    if (entry.dirty && !dirty) put.set(id, { ...entry, dirty: 0 });
+                    continue;
+                }
+                put.set(id, { id, t: incoming.t, k: incoming.k, rec: merged, dirty });
+                changedIds.add(id);
                 types.add(incoming.t);
                 if (incoming.t === 'clear' && isLive(merged)) {
                     clears[incoming.k] = merged;
                     raised.push(merged);
                 }
             }
-            return { put: [...put.values()], result: put.size };
+            return { put: [...put.values()], result: changedIds.size };
         });
         // A newer clear: everything of its type made before it counts as removed.
         let more = 0;
@@ -598,10 +653,52 @@ export class SyncEngine {
             const put = [];
             for (const e of current.values()) {
                 const rec = applyClear(e.rec, clear);
-                if (rec !== e.rec && !sameRecord(rec, e.rec)) put.push({ ...e, rec });
+                // Every device makes the same tombstone from the clear the post box has: a local
+                // change it covers is not sent.
+                if (rec !== e.rec && !sameRecord(rec, e.rec)) put.push({ ...e, rec, dirty: 0 });
             }
             return { put, result: put.length };
         });
+    }
+
+    /**
+     * [push]; when the space (or the whole post box) is full, a snapshot first, then the push
+     * once more. The post box accepts a snapshot that frees at least as much as it adds, "so a
+     * full space can be compacted" (SPEC 5): it deletes the deltas up to this browser's cursor
+     * and already holds the records still to be sent (they go as deltas too, for devices whose
+     * cursor is past this one's). Without it the push would fail at every run and the snapshot
+     * step after it would never be reached. Not while batches from a newer version wait unread
+     * (SPEC 4). When it did not help (the snapshot refused as too big, or still no room after
+     * it: the whole post box is full), not again for [COMPACT_RETRY_MS]; the run then reports
+     * the push's `space_full`, as before. Returns `{sent, compacted}`.
+     */
+    async pushOrCompact() {
+        try {
+            return { sent: await this.push(), compacted: false };
+        } catch (e) {
+            if (!isSpaceFull(e)) throw e;
+            const sync = await this.getSync();
+            if (!sync || sync.skippedFrom != null) throw e;
+            const failedAt = (await this.getStatus()).compactFailedAt || 0;
+            if (failedAt && this.now() - failedAt < COMPACT_RETRY_MS) throw e;
+            let snap;
+            try {
+                snap = await this.uploadSnapshot(sync);
+            } catch (e2) {
+                if (isSpaceFull(e2)) await this.saveStatus({ compactFailedAt: this.now() });
+                throw isSpaceFull(e2) ? e : e2;
+            }
+            if (!snap) throw e;   // too large for four parts (noted by uploadSnapshot)
+            let sent;
+            try {
+                sent = await this.push();
+            } catch (e3) {
+                if (isSpaceFull(e3)) await this.saveStatus({ compactFailedAt: this.now() });
+                throw e3;
+            }
+            if (failedAt) await this.saveStatus({ compactFailedAt: 0 });
+            return { sent, compacted: true };
+        }
     }
 
     /** Sends dirty records in delta batches; marks them clean once stored. Returns the count. */

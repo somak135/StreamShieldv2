@@ -112,5 +112,17 @@ export function ownTime(r) {
     return v > 0 ? v : 0;
 }
 
+/**
+ * The `u` for a new local version of a record of a type that can be cleared: also above the
+ * type's live `clear` (`clear` may be null), else the other devices would count the change as
+ * cleared when the clear's `u` is ahead of this browser's clock (Android does the same).
+ */
+export function nextUAfterClear(previous, now, clear) {
+    const u = nextU(previous, now);
+    return clear && isLive(clear) ? Math.max(u, (Number(clear.u) || 0) + 1) : u;
+}
+
 export const BUILT_IN_LISTS = ['WATCH_LATER', 'LIKED'];
 export const RECORD_TYPES = ['watch', 'sub', 'fb', 'pl', 'pli', 'search', 'clear'];
+/** The types a `clear` record can clear (SPEC 3). */
+export const CLEARABLE = ['watch', 'search'];

@@ -24,20 +24,25 @@ function world() {
     return { clock, now, box };
 }
 
-/** A browser; `version` / `limits` as for [SyncEngine] (a newer build, small snapshot parts). */
+/**
+ * A browser; `version` / `limits` / `timeouts` as for [SyncEngine] (a newer build, small
+ * snapshot parts, short timeouts); `skew`: how far its clock is ahead (ms; negative: behind).
+ */
 function device(w, name, options = {}) {
     const store = new MemoryStore();
     const settings = new MemorySettings();
     const dev = { id: randomId(), name };
-    const lib = new Library({ store, deviceId: dev.id, now: w.now });
-    const d = { store, settings, dev, lib, name };
+    const skew = options.skew || 0;
+    const now = skew ? () => w.now() + skew : w.now;
+    const lib = new Library({ store, deviceId: dev.id, now });
+    const d = { store, settings, dev, lib, name, now };
     d.engine = engineFor(w, d, options);
     return d;
 }
 
 /** Another engine on the same browser's store and settings: the extension after an update. */
-function engineFor(w, d, { version, limits } = {}) {
-    return new SyncEngine({ store: d.store, settings: d.settings, device: d.dev, fetch: w.box.fetch, now: w.now, defaultUrl: URL_, version, limits });
+function engineFor(w, d, { version, limits, timeouts } = {}) {
+    return new SyncEngine({ store: d.store, settings: d.settings, device: d.dev, fetch: w.box.fetch, now: d.now || w.now, defaultUrl: URL_, version, limits, timeouts });
 }
 
 /** The pathnames a device asks for, from now on. */
@@ -853,4 +858,313 @@ test('progress: plays per session, heard seconds, furthest point and resume', as
     await a.lib.recordProgress({ ...video('song0000001', { music: true }), position: 100, newSession: true });
     assert.equal(await a.lib.resumeFor('song0000001'), 0, 'music starts over');
     assert.deepEqual((await a.lib.continueWatching()).map((x) => x.k), ['vid00000001']);
+});
+
+// ---- Fixes after the cross-implementation review (December 2026) --------------------------------
+
+/** POSTs a device makes from now on, as "kind status" ("delta 507", "snapshot 200"). */
+function logPosts(d, fetchImpl) {
+    const log = [];
+    d.engine.fetch = async (u, init = {}) => {
+        const r = await fetchImpl(u, init);
+        if ((init.method || 'GET') === 'POST') log.push(JSON.parse(init.body).kind + ' ' + r.status);
+        return r;
+    };
+    return log;
+}
+
+test('a full space (507 space_full, SPEC 5) is compacted: a snapshot, then the push again', async () => {
+    const w = world();
+    const a = device(w, 'A');
+    const b = device(w, 'B');
+    await a.engine.start(URL_);
+    const inv = parseCode(await a.engine.invite());
+    await b.engine.join(inv.secret, inv.url);
+    const { space } = await spaceOf(w, a);
+    // A re-records the same 20 videos every round, so every delta holds them all again.
+    const round = async (n) => {
+        for (let i = 0; i < 20; i++) {
+            await a.lib.recordProgress({ ...video('v' + String(i).padStart(10, '0')), position: 10 + n, heard: 1, newSession: n === 0 });
+        }
+        w.clock.t += 1000;
+        return a.engine.syncNow();
+    };
+    for (let n = 0; n < 5; n++) assert.equal((await round(n)).ok, true);
+    assert.equal((await b.engine.syncNow()).ok, true);
+    // Nothing more fits.
+    w.box.maxSpaceChars = w.box.spaceChars(space) + 100;
+    const log = logPosts(a, w.box.fetch);
+    const r = await round(5);
+    assert.deepEqual(log, ['delta 507', 'snapshot 200', 'delta 200'], 'refused, compacted, sent');
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(r.snapshot, true);
+    assert.equal(r.pushed, 20);
+    assert.ok(space.snapshot, 'a snapshot replaced the deltas');
+    assert.equal(space.deltas.length, 1, 'only the delta sent after it');
+    const st = await a.engine.state();
+    assert.equal(st.lastError, '');
+    assert.equal(st.pending, 0);
+    // No snapshot again at the next sync: its counters started again.
+    log.length = 0;
+    assert.equal((await round(6)).snapshot, false);
+    assert.deepEqual(log, ['delta 200']);
+    // B, which had read the deltas the snapshot replaced, keeps up.
+    await settle(a, b);
+    assert.deepEqual(await view(b), await view(a));
+    assert.equal((await b.lib.watchRecord('v0000000000')).p, 16);
+});
+
+test('a full space: a refused snapshot is tried again 6 h later, not at every sync; none while newer batches wait unread', async () => {
+    const w = world();
+    const a = device(w, 'A');
+    await a.engine.start(URL_);
+    // A post box whose space is full until a snapshot is accepted.
+    let full = true;
+    let refuseSnapshots = true;
+    const box = async (u, init = {}) => {
+        if ((init.method || 'GET') === 'POST') {
+            const kind = JSON.parse(init.body).kind;
+            if ((kind === 'delta' && full) || (kind === 'snapshot' && refuseSnapshots)) {
+                return new Response(JSON.stringify({ error: 'space_full' }), { status: 507 });
+            }
+            if (kind === 'snapshot') full = false;
+        }
+        return w.box.fetch(u, init);
+    };
+    const log = logPosts(a, box);
+    await a.lib.setSubscribed({ id: ch('a'), name: 'a' }, true);
+    assert.deepEqual(await a.engine.syncNow(), { ok: false, error: 'space_full' });
+    assert.deepEqual(log, ['delta 507', 'snapshot 507']);
+    let st = await a.engine.state();
+    assert.equal(st.lastError, 'The sync space is full');
+    assert.equal(st.pending, 1, 'still to be sent');
+    // An hour later: the push is tried, the snapshot is not sealed again.
+    w.clock.t += 3600 * 1000;
+    log.length = 0;
+    assert.equal((await a.engine.syncNow()).error, 'space_full');
+    assert.deepEqual(log, ['delta 507']);
+    // 6 h after the refusal: tried again; now it fits, and the push goes through.
+    w.clock.t += 5 * 3600 * 1000;
+    refuseSnapshots = false;
+    log.length = 0;
+    const r = await a.engine.syncNow();
+    assert.equal(r.ok, true);
+    assert.equal(r.snapshot, true);
+    assert.deepEqual(log, ['delta 507', 'snapshot 200', 'delta 200']);
+    st = await a.engine.state();
+    assert.equal(st.pending, 0);
+    assert.equal((await a.engine.getStatus()).compactFailedAt, 0);
+
+    // While batches from a newer version wait unread (SPEC 4) no snapshot is sent, full or not.
+    full = true;
+    await a.engine.saveSync({ skippedFrom: 1, skippedBy: 1 });
+    await a.lib.setSubscribed({ id: ch('b'), name: 'b' }, true);
+    log.length = 0;
+    assert.equal((await a.engine.syncNow()).error, 'space_full');
+    assert.deepEqual(log, ['delta 507']);
+});
+
+test('a full post box: a compaction that leaves no room for the push is not repeated at every sync', async () => {
+    const w = world();
+    const a = device(w, 'A');
+    await a.engine.start(URL_);
+    // Every delta is refused (the whole post box is full); snapshots, which free as much as they
+    // add, are stored.
+    const box = async (u, init = {}) => {
+        if ((init.method || 'GET') === 'POST' && JSON.parse(init.body).kind === 'delta') {
+            return new Response(JSON.stringify({ error: 'space_full' }), { status: 507 });
+        }
+        return w.box.fetch(u, init);
+    };
+    const log = logPosts(a, box);
+    await a.lib.setSubscribed({ id: ch('a'), name: 'a' }, true);
+    assert.deepEqual(await a.engine.syncNow(), { ok: false, error: 'space_full' });
+    assert.deepEqual(log, ['delta 507', 'snapshot 200', 'delta 507']);
+    assert.equal((await a.engine.getStatus()).compactFailedAt, w.now());
+    w.clock.t += 3600 * 1000;
+    log.length = 0;
+    assert.equal((await a.engine.syncNow()).error, 'space_full');
+    assert.deepEqual(log, ['delta 507'], 'not sealed again an hour later');
+    assert.equal((await a.engine.state()).pending, 1);
+});
+
+test('a stalled post box call ends as "no connection" after its timeout; the next sync asks again', async () => {
+    const w = world();
+    const a = device(w, 'A', { timeouts: { answerMs: 100, idleMs: 100 } });
+    await a.engine.start(URL_);
+    await a.lib.setSubscribed({ id: ch('a'), name: 'a' }, true);
+    let hang = true;
+    let calls = 0;
+    a.engine.fetch = (u, init = {}) => {
+        calls++;
+        // Never answers (and does not even listen to the abort signal).
+        return hang ? new Promise(() => {}) : w.box.fetch(u, init);
+    };
+    const started = Date.now();
+    assert.deepEqual(await a.engine.syncNow(), { ok: false, error: 'network' });
+    assert.ok(Date.now() - started < 5000);
+    assert.equal(a.engine.running, null, 'the run is over');
+    const st = await a.engine.state();
+    assert.equal(st.lastError, 'No connection to the post box');
+    assert.equal(st.pending, 1);
+    hang = false;
+    const r = await a.engine.syncNow();
+    assert.equal(r.ok, true);
+    assert.equal(r.pushed, 1);
+    assert.ok(calls >= 2);
+});
+
+test('a change is made newer than a known clear, and a clear newer than every watch it knows, whatever the clocks (as on Android)', async () => {
+    const w = world();
+    const phone = device(w, 'Phone', { skew: 2 * 60 * 1000 });   // its clock 2 minutes ahead
+    const pc = device(w, 'PC');
+    await phone.engine.start(URL_);
+    const inv = parseCode(await phone.engine.invite());
+    await pc.engine.join(inv.secret, inv.url);
+    await phone.lib.recordProgress({ ...video('old00000001'), position: 50, newSession: true });
+    await settle(phone, pc);
+
+    // The phone clears its history; the computer, whose clock is behind, then watches a video.
+    w.clock.t += 1000;
+    const clear = await phone.lib.clearHistory();
+    await settle(phone, pc);
+    w.clock.t += 1000;
+    await pc.lib.recordProgress({ ...video('newOnPc0001'), position: 30, newSession: true });
+    assert.ok((await pc.lib.watchRecord('newOnPc0001')).u > clear.u, 'u above the clear\'s');
+    await settle(phone, pc);
+    for (const d of [phone, pc]) assert.deepEqual((await d.lib.history()).map((r) => r.k), ['newOnPc0001'], d.name);
+
+    // The phone watches a video (u ahead of the computer's clock); the computer clears its history.
+    w.clock.t += 1000;
+    await phone.lib.recordProgress({ ...video('onPhone0001'), position: 30, newSession: true });
+    await settle(phone, pc);
+    const ahead = (await pc.lib.watchRecord('onPhone0001')).u;
+    assert.ok(ahead > w.now(), 'made by a clock ahead of the computer\'s');
+    const pcClear = await pc.lib.clearHistory();
+    assert.ok(pcClear.u > ahead, 'the clear is newer than every watch the computer knows');
+    await settle(phone, pc);
+    for (const d of [phone, pc]) assert.deepEqual((await d.lib.history()).map((r) => r.k), [], d.name);
+});
+
+/**
+ * The phone watched A 60 days ago and B 40 days ago. The computer, not syncing yet, watched A and
+ * X 50 days ago, cleared its history 30 days ago and watched C 10 days ago. Then `first` starts
+ * syncing and `second` joins.
+ */
+async function clearedBeforeSyncing(order) {
+    const w = world();
+    const t0 = w.now();
+    const phone = device(w, 'Phone');
+    const pc = device(w, 'PC');
+    const at = async (daysAgo, fn) => {
+        w.clock.t = t0 - daysAgo * DAY;
+        await fn();
+    };
+    await at(60, () => phone.lib.recordProgress({ ...video('vidA0000000'), position: 30, newSession: true }));
+    await at(50, () => pc.lib.recordProgress({ ...video('vidA0000000'), position: 40, newSession: true }));
+    await at(50, () => pc.lib.recordProgress({ ...video('vidX0000000'), position: 40, newSession: true }));
+    await at(40, () => phone.lib.recordProgress({ ...video('vidB0000000'), position: 30, newSession: true }));
+    await at(30, () => pc.lib.clearHistory());
+    await at(10, () => pc.lib.recordProgress({ ...video('vidC0000000'), position: 30, newSession: true }));
+    w.clock.t = t0;
+    const [first, second] = order === 'phone first' ? [phone, pc] : [pc, phone];
+    await first.engine.start(URL_);
+    const inv = parseCode(await first.engine.invite());
+    await second.engine.join(inv.secret, inv.url);
+    await settle(phone, pc);
+    return { phone, pc };
+}
+
+for (const order of ['phone first', 'computer first']) {
+    test('a browser that cleared its history before syncing does not clear the other device\'s older history (SPEC 4; ' + order + ')', async () => {
+        const { phone, pc } = await clearedBeforeSyncing(order);
+        for (const d of [phone, pc]) {
+            assert.deepEqual((await d.lib.history()).map((r) => r.k), ['vidC0000000', 'vidB0000000', 'vidA0000000'], d.name);
+        }
+        assert.equal(await phone.store.get('clear|watch'), null, 'the computer\'s old clear was not sent');
+        assert.equal(await pc.store.get('clear|watch'), null, 'and is forgotten on the computer');
+        assert.equal(await phone.store.get('watch|vidX0000000'), null, 'nor the tombstones it made');
+        assert.equal(await pc.store.get('watch|vidX0000000'), null);
+        assert.equal((await pc.lib.watchRecord('vidA0000000')).p, 30, 'the phone\'s A, which the clear on the computer never covered');
+    });
+}
+
+test('a clear made while syncing still clears everywhere, and is sent again when the space is made again (404 no_space)', async () => {
+    const w = world();
+    const a = device(w, 'A');
+    const b = device(w, 'B');
+    await a.engine.start(URL_);
+    const inv = parseCode(await a.engine.invite());
+    await b.engine.join(inv.secret, inv.url);
+    await b.lib.recordProgress({ ...video('old00000001'), position: 50, newSession: true });
+    await settle(a, b);
+    w.clock.t += 1000;
+    const clear = await a.lib.clearHistory();
+    w.clock.t += 1000;
+    await a.lib.recordProgress({ ...video('new00000001'), position: 50, newSession: true });
+    await settle(a, b);
+    for (const d of [a, b]) assert.deepEqual((await d.lib.history()).map((r) => r.k), ['new00000001'], d.name);
+    // The post box loses the space; A makes it again and sends everything, its clear included.
+    w.box.deleteSpace((await spaceOf(w, a)).keys.spaceId);
+    assert.equal((await a.engine.syncNow()).ok, true);
+    const c = device(w, 'C');
+    await c.engine.join(inv.secret, inv.url);
+    assert.deepEqual((await c.store.get('clear|watch')).rec, clear, 'the clear as it was made');
+    assert.deepEqual((await c.lib.history()).map((r) => r.k), ['new00000001']);
+});
+
+test('a waiting local change that an incoming version replaces (or equals) is not sent again (as on Android); a combined watch still is', async () => {
+    const w = world();
+    const a = device(w, 'A');
+    const other = 'AND' + 'x'.repeat(19);
+    // Replaced by a newer version from another device.
+    await a.lib.setSubscribed({ id: ch('s'), name: 'Local' }, true);
+    assert.ok((await a.store.get('sub|' + ch('s'))).dirty > 0);
+    assert.equal((await a.engine.applyRecords([{ t: 'sub', k: ch('s'), u: w.now() + 5000, d: other, x: false, name: 'Remote', at: 1 }])).changed, 1);
+    let e = await a.store.get('sub|' + ch('s'));
+    assert.equal(e.rec.name, 'Remote');
+    assert.equal(e.dirty, 0, 'the post box has it');
+    // The same version arriving: nothing changes, nothing to send.
+    await a.lib.setSubscribed({ id: ch('t'), name: 'Mine' }, true);
+    e = await a.store.get('sub|' + ch('t'));
+    assert.equal((await a.engine.applyRecords([structuredClone(e.rec)])).changed, 0);
+    assert.equal((await a.store.get('sub|' + ch('t'))).dirty, 0);
+    // An older version loses: the local change is still to be sent.
+    await a.lib.setSubscribed({ id: ch('u'), name: 'Newer here' }, true);
+    await a.engine.applyRecords([{ t: 'sub', k: ch('u'), u: 1, d: other, x: false, name: 'Old', at: 1 }]);
+    assert.ok((await a.store.get('sub|' + ch('u'))).dirty > 0);
+    // A newer watching from another device, combined with this browser's own seconds: sent.
+    await a.lib.recordProgress({ ...video('vid00000001'), position: 30, newSession: true, heard: 30 });
+    await a.engine.applyRecords([{
+        t: 'watch', k: 'vid00000001', u: w.now() + 5000, d: other, x: false, p: 100, n: 600, f: 0.2, f0: 1,
+        l: w.now() + 5000, m: false, plays: { [other]: 1 }, heard: { [other]: 100 }, ti: 'T', ci: '', cn: ''
+    }]);
+    e = await a.store.get('watch|vid00000001');
+    assert.equal(e.rec.p, 100);
+    assert.equal(e.rec.heard[a.dev.id], 30, 'this browser\'s seconds kept');
+    assert.ok(e.dirty > 0, 'the combined version is still to be sent');
+    // A clear from another device covering a waiting watch: every device makes the same tombstone.
+    await a.engine.applyRecords([{ t: 'clear', k: 'watch', u: w.now() + 60000, d: other, x: false }]);
+    e = await a.store.get('watch|vid00000001');
+    assert.equal(e.rec.x, true);
+    assert.equal(e.dirty, 0);
+    assert.equal((await a.store.listDirty()).map((x) => x.id).join(), 'sub|' + ch('u'));
+});
+
+test('joining: records the space already has in a newer version are not sent back', async () => {
+    const w = world();
+    const a = device(w, 'A');
+    const b = device(w, 'B');
+    // B subscribed long ago; A renamed the same channel's entry later and syncs.
+    await b.lib.setSubscribed({ id: ch('s'), name: 'Old name' }, true);
+    w.clock.t += DAY;
+    await a.lib.setSubscribed({ id: ch('s'), name: 'New name' }, true);
+    await a.engine.start(URL_);
+    const inv = parseCode(await a.engine.invite());
+    w.clock.t += DAY;
+    await b.engine.join(inv.secret, inv.url);
+    const { space } = await spaceOf(w, a);
+    assert.equal(space.deltas.filter((x) => x.device === b.dev.id).length, 0, 'B sent nothing: it had nothing the space lacks');
+    assert.equal((await b.engine.state()).pending, 0);
+    assert.equal((await b.lib.subscriptions())[0].name, 'New name');
 });

@@ -17,14 +17,98 @@ export function normalizeUrl(url) {
     return (u.origin + u.pathname).replace(/\/+$/, '');
 }
 
+/**
+ * The timer of one call: `arm(ms)` (re)starts it; when it fires, `signal` (given to fetch)
+ * aborts, and `race(p)` rejects even if `p` does not listen to the signal.
+ */
+class Deadline {
+    constructor() {
+        this.controller = new AbortController();
+        this.signal = this.controller.signal;
+        this.timer = null;
+        this.fired = new Promise((resolve, reject) => {
+            this.signal.addEventListener('abort', () => reject(new Error('timeout')), { once: true });
+        });
+        this.fired.catch(() => {});
+    }
+
+    arm(ms) {
+        clearTimeout(this.timer);
+        this.timer = setTimeout(() => this.controller.abort(), ms);
+    }
+
+    race(p) {
+        return Promise.race([p, this.fired]);
+    }
+
+    clear() {
+        clearTimeout(this.timer);
+        this.timer = null;
+    }
+}
+
+/** The answer's text, read as it arrives: each piece gives the deadline `idleMs` more. */
+async function readText(res, deadline, idleMs) {
+    const body = res.body;
+    if (!body || typeof body.getReader !== 'function') return deadline.race(res.text());
+    const reader = body.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    try {
+        for (;;) {
+            const { done, value } = await deadline.race(reader.read());
+            if (done) break;
+            deadline.arm(idleMs);
+            text += decoder.decode(value, { stream: true });
+        }
+    } catch (e) {
+        reader.cancel().catch(() => {});
+        throw e;
+    }
+    return text + decoder.decode();
+}
+
+/**
+ * How long a post box call may take before it counts as no connection (`network`). Without a
+ * limit one stalled connection kept every later sync waiting behind it (one run at a time), and
+ * stopped a join page's polling. Android's client has connect 15 s and read 30 s timeouts.
+ */
+export const DEFAULT_TIMEOUTS = Object.freeze({
+    // Until the answer starts: connecting, sending the request, the post box's work.
+    answerMs: 30_000,
+    // Sending a large request takes longer: this many characters a second are allowed on top
+    // (about 200 kbit/s; a 1.5 MB snapshot part gets 60 s more).
+    uploadCharsPerSecond: 25_000,
+    // Reading the answer: at most this long without any data arriving, however long the whole
+    // answer takes (a pull page or a snapshot can be several megabytes on a slow connection).
+    idleMs: 30_000
+});
+
+/** How often a joining device asks for the answer to its code (SPEC 6: every 2 s). */
+export const JOIN_POLL_MS = 2000;
+/** After the post box's 429 `rate_limited`, the wait before asking again. */
+export const RATE_LIMITED_WAIT_MS = 30_000;
+
+/**
+ * The wait before the next rendezvous poll, after `error` (null when the poll found nothing).
+ * Every 2 s for the whole 10 minutes: the post box counts only a GET that hands an answer over
+ * (and the PUT) toward its 60 rendezvous calls per 10 minutes, not one that finds nothing, so
+ * polling less often protects nothing and only shows the check code later than the phone does.
+ */
+export function joinPollDelay(error = null) {
+    return error && error.code === 'rate_limited' ? RATE_LIMITED_WAIT_MS : JOIN_POLL_MS;
+}
+
 export class PostBox {
     /**
      * @param url the post box address
      * @param fetchImpl `fetch` (tests pass a fake post box)
+     * @param timeouts [DEFAULT_TIMEOUTS], each may be replaced (tests: shorter)
      */
-    constructor(url, fetchImpl = globalThis.fetch.bind(globalThis)) {
+    constructor(url, fetchImpl = globalThis.fetch.bind(globalThis), timeouts = {}) {
         this.url = normalizeUrl(url);
         this.fetch = fetchImpl;
+        this.timeouts = { ...DEFAULT_TIMEOUTS, ...timeouts };
     }
 
     async call(method, path, { auth = null, body = undefined, okStatuses = [200] } = {}) {
@@ -34,30 +118,47 @@ export class PostBox {
             headers.Authorization = 'Bearer ' + auth.authToken;
             headers['X-Device'] = auth.deviceId;
         }
-        let res;
+        const text = body === undefined ? undefined : JSON.stringify(body);
+        const { answerMs, uploadCharsPerSecond, idleMs } = this.timeouts;
+        const deadline = new Deadline();
         try {
-            res = await this.fetch(this.url + path, {
-                method,
-                headers,
-                body: body === undefined ? undefined : JSON.stringify(body),
-                credentials: 'omit',
-                cache: 'no-store'
-            });
-        } catch (e) {
-            throw new PostBoxError('network');
+            deadline.arm(answerMs + (text ? Math.ceil(text.length * 1000 / uploadCharsPerSecond) : 0));
+            let res;
+            try {
+                res = await deadline.race(this.fetch(this.url + path, {
+                    method,
+                    headers,
+                    body: text,
+                    credentials: 'omit',
+                    cache: 'no-store',
+                    signal: deadline.signal
+                }));
+            } catch (e) {
+                throw new PostBoxError('network');
+            }
+            deadline.arm(idleMs);
+            let raw;
+            try {
+                raw = await readText(res, deadline, idleMs);
+            } catch (e) {
+                // The answer stopped part way (connection lost, or no data for idleMs).
+                throw new PostBoxError('network', res.status);
+            }
+            let data = null;
+            try {
+                data = raw ? JSON.parse(raw) : null;
+            } catch (e) {
+                data = null;
+            }
+            if (!okStatuses.includes(res.status)) {
+                const code = data && typeof data.error === 'string' ? data.error : 'http_' + res.status;
+                throw new PostBoxError(code, res.status);
+            }
+            if (!data || typeof data !== 'object') throw new PostBoxError('bad_answer', res.status);
+            return { status: res.status, data };
+        } finally {
+            deadline.clear();
         }
-        let data = null;
-        try {
-            data = await res.json();
-        } catch (e) {
-            data = null;
-        }
-        if (!okStatuses.includes(res.status)) {
-            const code = data && typeof data.error === 'string' ? data.error : 'http_' + res.status;
-            throw new PostBoxError(code, res.status);
-        }
-        if (!data || typeof data !== 'object') throw new PostBoxError('bad_answer', res.status);
-        return { status: res.status, data };
     }
 
     /** Creates the space (201) or finds it with the same token (200). */

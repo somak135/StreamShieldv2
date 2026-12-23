@@ -19,15 +19,22 @@ test('round trip (test-vectors.json): in-memory store', async () => {
 });
 
 test('round trip (test-vectors.json): the records are re-sent as they came, unknown type included', async () => {
-    // Pushed again after joining (every record marked dirty, SPEC 4): only u and d change.
+    // Pushed again after joining (every record marked dirty, SPEC 4): only a live record's u and
+    // d change; tombstones and clears have no own time and go exactly as they are (no second
+    // version with the same u).
     const store = new MemoryStore();
     const engine = new SyncEngine({ store, settings: new MemorySettings(), device: { id: RT.deviceId, name: 'x' }, now: () => RT.now, fetch: () => Promise.reject(new Error('offline')) });
     await engine.applyRecords(structuredClone(RT.records));
     await engine.markLocalLibrary();
     const dirty = byId((await store.listDirty()).map((e) => e.rec));
     for (const id of RT.expect.back) {
+        const sent = byId(RT.records).get(id);
+        if (sent.x === true || sent.t === 'clear') {
+            assert.deepStrictEqual(dirty.get(id), sent, id);
+            continue;
+        }
         const { u, d, ...rest } = dirty.get(id);
-        const { u: u0, d: d0, ...sentRest } = byId(RT.records).get(id);
+        const { u: u0, d: d0, ...sentRest } = sent;
         assert.deepStrictEqual(rest, sentRest, id);
         assert.equal(d, RT.deviceId);
     }
