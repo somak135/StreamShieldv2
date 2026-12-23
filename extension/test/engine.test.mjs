@@ -1,5 +1,6 @@
 // Engine scenarios against an in-memory post box: browsers that start, join (invite and
-// rendezvous), change things and converge; snapshots; damaged and newer batches; going offline.
+// rendezvous with its check code), change things and converge; snapshots (catching up, at most
+// four parts); damaged and newer batches; a space the post box lost; going offline.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -23,14 +24,39 @@ function world() {
     return { clock, now, box };
 }
 
-function device(w, name) {
+/** A browser; `version` / `limits` as for [SyncEngine] (a newer build, small snapshot parts). */
+function device(w, name, options = {}) {
     const store = new MemoryStore();
     const settings = new MemorySettings();
     const dev = { id: randomId(), name };
     const lib = new Library({ store, deviceId: dev.id, now: w.now });
-    const engine = new SyncEngine({ store, settings, device: dev, fetch: w.box.fetch, now: w.now, defaultUrl: URL_ });
-    return { store, settings, dev, lib, engine, name };
+    const d = { store, settings, dev, lib, name };
+    d.engine = engineFor(w, d, options);
+    return d;
 }
+
+/** Another engine on the same browser's store and settings: the extension after an update. */
+function engineFor(w, d, { version, limits } = {}) {
+    return new SyncEngine({ store: d.store, settings: d.settings, device: d.dev, fetch: w.box.fetch, now: w.now, defaultUrl: URL_, version, limits });
+}
+
+/** The pathnames a device asks for, from now on. */
+function logRequests(w, d) {
+    const log = [];
+    d.engine.fetch = async (u, init = {}) => {
+        log.push((init.method || 'GET') + ' ' + new URL(u).pathname);
+        return w.box.fetch(u, init);
+    };
+    return log;
+}
+
+async function spaceOf(w, d) {
+    const keys = await deriveSpaceKeys(fromBase64Url((await d.engine.getSync()).s));
+    return { keys, space: w.box.space(keys.spaceId) };
+}
+
+const DAY = 24 * 3600 * 1000;
+const ch = (c) => 'UC' + c.repeat(22);
 
 /** The live library of a device, comparable across devices. */
 async function view(d) {
@@ -91,12 +117,14 @@ test('three browsers converge: start, invite, rendezvous, changes everywhere', a
     const rid = randomId();
     const code = joinCode(URL_, rid, keys.publicRaw);
     assert.equal(await c.engine.postBox(URL_).getRendezvous(rid), null, 'nothing before the answer');
-    assert.equal(await a.engine.answerJoinCode(parseCode(code)), true);
+    const answered = await a.engine.answerJoinCode(parseCode(code));
+    assert.match(answered.check, /^\d{3} \d{3}$/, 'the check code to show, "752 218"');
     await assert.rejects(a.engine.answerJoinCode(parseCode(code)), (e) => e.code === 'exists', 'a code is answered once');
     const got = await c.engine.postBox(URL_).getRendezvous(rid);
     assert.equal(await c.engine.postBox(URL_).getRendezvous(rid), null, 'a rendezvous answer is given once');
     const opened = await openJoinAnswer(keys.privateKey, rid, got);
     assert.equal(opened.from, 'Chrome on Windows');
+    assert.equal(opened.check, answered.check, 'both sides show the same check code (SPEC 6)');
     assert.equal((await c.engine.join(opened.secret, opened.url, opened.from)).ok, true);
     assert.equal((await c.engine.state()).joinedFrom, 'Chrome on Windows');
 
@@ -276,68 +304,319 @@ test('a damaged batch is skipped and counted; a newer version is noted', async (
     assert.equal(await b.lib.isSubscribed('UC' + 'f'.repeat(22)), false);
 });
 
-test('a newer version\'s batch stays on the post box: no snapshot deletes it, an update reads it again', async () => {
+test('newer deltas (SPEC 4): skipped, the cursor moves past them, no snapshot deletes them; an update reads them again', async () => {
     const w = world();
     const a = device(w, 'A');
     const b = device(w, 'B');
     await a.engine.start(URL_);
     const inv = parseCode(await a.engine.invite());
     await b.engine.join(inv.secret, inv.url);
-    const keys = await deriveSpaceKeys(inv.secret);
-    const space = w.box.space(keys.spaceId);
-    const newerId = w.box.inject(keys.spaceId, 'future', await sealBatch(keys, 'future', 'delta',
-        { v: 2, device: 'future', name: 'Phone', at: 1, records: [{ t: 'sub', k: 'UC' + 'f'.repeat(22), u: 1, d: 'future', x: false }] }));
-    await b.lib.setSubscribed({ id: 'UC' + 'g'.repeat(22), name: 'good' }, true);
+    const { keys, space } = await spaceOf(w, b);
+    const future = (k) => sealBatch(keys, 'future', 'delta',
+        { v: 2, device: 'future', name: 'Phone', at: 1, records: [{ t: 'sub', k, u: w.now(), d: 'future', x: false, name: 'new', at: 1 }] });
+    const first = w.box.inject(keys.spaceId, 'future', await future(ch('f')));
+    const second = w.box.inject(keys.spaceId, 'future', await future(ch('e')));
+    await b.lib.setSubscribed({ id: ch('g'), name: 'good' }, true);
     await b.engine.syncNow();
-    assert.equal((await b.engine.state()).newer, true);
-    assert.ok((await b.engine.getSync()).cursor >= newerId, 'the cursor moved past it');
+    let sync = await b.engine.getSync();
+    assert.equal(sync.skippedFrom, first, 'skippedFrom = the smallest id skipped');
+    assert.equal(sync.skippedBy, 1, 'skippedBy = the newest v understood then');
+    assert.ok(sync.cursor >= second, 'the cursor moved past them');
+    assert.equal((await b.engine.state()).newer, true, 'the update note');
+    assert.equal(await b.lib.isSubscribed(ch('f')), false);
 
-    // A week later both would take a snapshot; neither deletes the newer batch.
-    w.clock.t += 8 * 24 * 3600 * 1000;
+    // A week later neither browser sends a snapshot (both skipped them); deltas still go.
+    w.clock.t += 8 * DAY;
     for (const d of [b, a, b]) {
         const r = await d.engine.syncNow();
         assert.equal(r.ok, true);
         assert.equal(r.snapshot, false, d.name + ' made no snapshot');
     }
-    assert.ok(space.deltas.some((x) => x.id === newerId), 'the newer batch is still on the post box');
+    await b.lib.setSubscribed({ id: ch('h'), name: 'still pushed' }, true);
+    assert.equal((await b.engine.syncNow()).pushed, 1, 'deltas are still pushed');
+    assert.ok(space.deltas.some((x) => x.id === first) && space.deltas.some((x) => x.id === second), 'still on the post box');
     assert.equal(space.snapshot, null);
 
-    // After an update the cursor goes back before it (this test's engine still reads v1 only,
-    // so it is noted again and stays).
-    assert.equal(await b.engine.afterUpdate(), true);
-    assert.equal((await b.engine.getSync()).cursor, newerId - 1);
-    assert.equal((await b.engine.state()).newer, false);
-    assert.equal(await b.engine.afterUpdate(), false, 'only once');
-    await b.engine.syncNow();
-    assert.equal((await b.engine.state()).newer, true);
-    assert.ok(space.deltas.some((x) => x.id === newerId));
-    assert.equal(await b.lib.isSubscribed('UC' + 'g'.repeat(22)), true);
+    // The same version starting again changes nothing: it understands no newer v than skippedBy.
+    assert.equal(await b.engine.afterUpdate(), false);
+    assert.equal((await b.engine.getSync()).skippedFrom, first);
 
-    // A browser that never met a newer batch still takes its snapshots.
+    // Updated to a build that reads v2: cursor = min(cursor, skippedFrom - 1), skippedFrom forgotten.
+    const before = (await b.engine.getSync()).cursor;
+    const updated = engineFor(w, b, { version: 2 });
+    assert.equal(await updated.afterUpdate(), true);
+    sync = await updated.getSync();
+    assert.equal(sync.cursor, Math.min(before, first - 1));
+    assert.equal(sync.skippedFrom, null);
+    assert.equal(sync.skippedBy, null);
+    assert.equal((await updated.state()).newer, false);
+    assert.equal((await updated.syncNow()).ok, true);
+    assert.equal(await b.lib.isSubscribed(ch('f')), true, 'read after the update');
+    assert.equal(await b.lib.isSubscribed(ch('e')), true);
+    assert.equal(await b.lib.isSubscribed(ch('g')), true);
+    w.clock.t += 8 * DAY;
+    assert.equal((await updated.syncNow()).snapshot, true, 'snapshots again');
+
+    // Without the separate update call the next pull does the same (a v2 build starting).
     const w2 = world();
     const c = device(w2, 'C');
     await c.engine.start(URL_);
-    w2.clock.t += 8 * 24 * 3600 * 1000;
-    assert.equal((await c.engine.syncNow()).snapshot, true);
+    const k2 = (await spaceOf(w2, c)).keys;
+    const id = w2.box.inject(k2.spaceId, 'future', await sealBatch(k2, 'future', 'delta',
+        { v: 2, device: 'future', name: 'Phone', at: 1, records: [{ t: 'sub', k: ch('q'), u: w2.now(), d: 'future', x: false, name: 'q', at: 1 }] }));
+    await c.engine.syncNow();
+    assert.equal((await c.engine.getSync()).skippedFrom, id);
+    const c2 = engineFor(w2, c, { version: 2 });
+    await c2.syncNow();
+    assert.equal(await c.lib.isSubscribed(ch('q')), true);
+    assert.equal((await c2.getSync()).skippedFrom, null);
 });
 
-test('a snapshot from a newer version is noted and read again after an update', async () => {
+test('a newer snapshot (SPEC 4): nothing applied, skippedFrom = cursor + 1, cursor = its base, deltas after it read; an update fetches it again', async () => {
+    const w = world();
+    const a = device(w, 'A');
+    await a.engine.start(URL_);
+    const inv = parseCode(await a.engine.invite());
+    // N, a newer build (v2), joins with a library and sends a v2 snapshot.
+    const n = device(w, 'N', { version: 2 });
+    await n.lib.setSubscribed({ id: ch('n'), name: 'from the newer build' }, true);
+    await n.engine.join(inv.secret, inv.url);
+    await n.engine.syncNow();
+    assert.ok(await n.engine.uploadSnapshot(await n.engine.getSync()));
+    const { space } = await spaceOf(w, n);
+    const base = space.snapshot.base;
+    assert.ok(base > 0);
+    // After it, a v1 change from A.
+    await a.lib.setSubscribed({ id: ch('a'), name: 'after the snapshot' }, true);
+    await a.engine.syncNow();
+
+    // B (v1) joins: fetches the snapshot, cannot read it, applies nothing of it.
+    const b = device(w, 'B');
+    await b.engine.join(inv.secret, inv.url);
+    const sync = await b.engine.getSync();
+    assert.equal(sync.skippedFrom, 1, 'cursor 0 + 1');
+    assert.equal(sync.skippedBy, 1);
+    assert.ok(sync.cursor >= base, 'the cursor went to its base and on');
+    assert.equal(await b.lib.isSubscribed(ch('n')), false, 'nothing of the newer snapshot');
+    assert.equal(await b.lib.isSubscribed(ch('a')), true, 'the deltas after it were read');
+    assert.equal((await b.engine.state()).newer, true);
+    w.clock.t += 8 * DAY;
+    assert.equal((await b.engine.syncNow()).snapshot, false, 'the newer snapshot is not replaced');
+    assert.equal(space.snapshot.base, base);
+
+    // Updated: back to cursor 0 (skippedFrom - 1); the snapshot is fetched again and read.
+    const updated = engineFor(w, b, { version: 2 });
+    assert.equal(await updated.afterUpdate(), true);
+    assert.equal((await updated.getSync()).cursor, 0);
+    const log = [];
+    updated.fetch = async (u, init = {}) => {
+        log.push(new URL(u).pathname);
+        return w.box.fetch(u, init);
+    };
+    assert.equal((await updated.syncNow()).ok, true);
+    assert.equal(log.filter((x) => x.endsWith('/snapshot')).length, 1);
+    assert.equal(await b.lib.isSubscribed(ch('n')), true);
+    assert.equal(await b.lib.isSubscribed(ch('a')), true);
+});
+
+test('catching up from a snapshot (SPEC 4): only when its base is above the cursor, once per group per sync; oldest is never used', async () => {
     const w = world();
     const a = device(w, 'A');
     const b = device(w, 'B');
     await a.engine.start(URL_);
     const inv = parseCode(await a.engine.invite());
-    const keys = await deriveSpaceKeys(inv.secret);
-    const auth = { spaceId: keys.spaceId, authToken: keys.authToken, deviceId: 'future' };
-    const blob = await sealBatch(keys, 'future', 'snapshot', { v: 2, device: 'future', name: 'Phone', at: 1, records: [] });
-    await a.engine.postBox(URL_).postBatch(auth, { kind: 'snapshot', blob, group: 'g1', part: 0, parts: 1, base: 1 });
     await b.engine.join(inv.secret, inv.url);
-    assert.equal((await b.engine.state()).newer, true);
-    assert.equal((await b.engine.getSync()).rewindTo, 0);
-    w.clock.t += 8 * 24 * 3600 * 1000;
-    assert.equal((await b.engine.syncNow()).snapshot, false, 'the newer snapshot is not replaced');
-    assert.equal(await b.engine.afterUpdate(), true);
-    assert.equal((await b.engine.getSync()).cursor, 0, 'the snapshot is fetched again');
+    await settle(a, b);
+    const { space } = await spaceOf(w, a);
+
+    // A compacts while B is level with it: B's cursor equals the base, so B does not fetch it,
+    // although other spaces took ids meanwhile and the oldest delta is far above B's cursor.
+    await a.engine.uploadSnapshot(await a.engine.getSync());
+    assert.equal(space.snapshot.base, (await b.engine.getSync()).cursor);
+    w.box.nextId += 50;
+    await a.lib.setSubscribed({ id: ch('x'), name: 'x' }, true);
+    await a.engine.syncNow();
+    const page = await b.engine.postBox(URL_).getBatches(await b.engine.auth(await b.engine.getSync()), (await b.engine.getSync()).cursor, 10);
+    assert.ok(page.oldest > (await b.engine.getSync()).cursor + 1, 'the oldest delta is above the cursor');
+    let log = logRequests(w, b);
+    await b.engine.syncNow();
+    assert.equal(log.filter((x) => x.endsWith('/snapshot')).length, 0, 'not fetched');
+    assert.equal(await b.lib.isSubscribed(ch('x')), true);
+
+    // B is away while A changes things and compacts them away: B fetches the snapshot once,
+    // moves to its base and reads the delta after it.
+    for (let i = 0; i < 5; i++) {
+        await a.lib.setSubscribed({ id: ch(String(i)), name: 'c' + i }, true);
+        await a.engine.syncNow();
+    }
+    await a.engine.uploadSnapshot(await a.engine.getSync());
+    await a.lib.setSubscribed({ id: ch('y'), name: 'after' }, true);
+    await a.engine.syncNow();
+    const base = space.snapshot.base;
+    assert.ok(base > (await b.engine.getSync()).cursor);
+    log = logRequests(w, b);
+    await b.engine.syncNow();
+    assert.equal(log.filter((x) => x.endsWith('/snapshot')).length, 1);
+    assert.ok((await b.engine.getSync()).cursor > base);
+    assert.equal((await b.engine.getSync()).snapGroup, space.snapshot.group);
+    assert.deepEqual(await view(b), await view(a));
+
+    // A post box that keeps naming a snapshot above the cursor (another device compacting all
+    // the time) is answered with one fetch per group per sync, not a loop.
+    const real = w.box.fetch;
+    let fetches = 0;
+    b.engine.fetch = async (u, init = {}) => {
+        const path = new URL(u).pathname;
+        if (path.endsWith('/snapshot')) fetches++;
+        const r = await real(u, init);
+        if (!path.endsWith('/batches') || (init.method || 'GET') !== 'GET') return r;
+        const body = await r.json();
+        body.snapshot = { ...body.snapshot, base: Number(new URL(u).searchParams.get('after')) + 1000 };
+        return new Response(JSON.stringify(body), { status: 200 });
+    };
+    assert.equal((await b.engine.syncNow()).ok, true);
+    assert.equal(fetches, 1, 'once in this sync');
+    assert.equal((await b.engine.syncNow()).ok, true);
+    assert.equal(fetches, 2, 'once again in the next sync');
+
+    // Announced but gone meanwhile (404 no_snapshot): no loop, the deltas are read.
+    b.engine.fetch = async (u, init = {}) => {
+        const path = new URL(u).pathname;
+        if (path.endsWith('/snapshot')) {
+            fetches++;
+            return new Response(JSON.stringify({ error: 'no_snapshot' }), { status: 404 });
+        }
+        const r = await real(u, init);
+        if (!path.endsWith('/batches') || (init.method || 'GET') !== 'GET') return r;
+        const body = await r.json();
+        body.snapshot = { group: 'gone', base: 1e9, parts: 1 };
+        return new Response(JSON.stringify(body), { status: 200 });
+    };
+    await a.lib.setSubscribed({ id: ch('z'), name: 'z' }, true);
+    await a.engine.syncNow();
+    assert.equal((await b.engine.syncNow()).ok, true);
+    assert.equal(fetches, 3);
+    assert.equal(await b.lib.isSubscribed(ch('z')), true);
+});
+
+test('snapshots (SPEC 4): parts filled by sealed size, at most four; a larger state is not sent, noted and tried at the next occasion', async () => {
+    const w = world();
+    const limits = { maxBlobChars: 40000, snapshotPartChars: 400000 };
+    const a = device(w, 'A', { limits });
+    await a.engine.start(URL_);
+    // Records that do not compress: a field from a newer version holding 2,000 random characters.
+    const add = async (from, to) => {
+        for (let i = from; i < to; i++) {
+            const id = 'n' + String(i).padStart(10, '0');
+            await a.lib.recordProgress({ ...video(id), position: 20, newSession: true });
+            const e = await a.store.get('watch|' + id);
+            e.rec.junk = toBase64Url(crypto.getRandomValues(new Uint8Array(1500)));
+            await a.store.putMany([e]);
+        }
+    };
+    await add(0, 50);
+    await a.engine.syncNow();
+    const res = await a.engine.uploadSnapshot(await a.engine.getSync());
+    assert.ok(res && res.parts >= 2 && res.parts <= 4, res && res.parts + ' parts');
+    const { keys, space } = await spaceOf(w, a);
+    const { openBatch } = await import('../src/lib/crypto.js');
+    let count = 0;
+    space.snapshot.parts.forEach((p, i) => {
+        assert.ok(p.blob.length <= limits.maxBlobChars, 'part ' + i + ' fits');
+        if (i < space.snapshot.parts.length - 1) assert.ok(p.blob.length >= 0.75 * limits.maxBlobChars, 'part ' + i + ' is filled: ' + p.blob.length);
+    });
+    for (const p of space.snapshot.parts) count += (await openBatch(keys, p.device, 'snapshot', p.blob)).records.length;
+    assert.equal(count, 50, 'every record');
+
+    // Twice as much does not fit in four parts: nothing is sent, the status notes it.
+    await add(50, 200);
+    await a.engine.syncNow();
+    const group = space.snapshot.group;
+    const log = logRequests(w, a);
+    w.clock.t += 8 * DAY;
+    const r = await a.engine.syncNow();
+    assert.equal(r.ok, true);
+    assert.equal(r.snapshot, false);
+    assert.equal(space.snapshot.group, group, 'the old snapshot stays');
+    assert.equal(log.filter((x) => x.startsWith('POST') && x.endsWith('/batches')).length, 0, 'no part was sent');
+    const st = await a.engine.state();
+    assert.equal(st.snapshotTooLargeAt, w.now());
+    assert.equal(st.lastError, '', 'syncing goes on');
+    // Not at every sync: at the next occasion (7 days later).
+    w.clock.t += DAY;
+    assert.equal((await a.engine.syncNow()).snapshot, false);
+    assert.equal((await a.engine.state()).snapshotTooLargeAt, w.now() - DAY);
+    // A larger part size (an update, a smaller library) lets it through and clears the note.
+    a.engine.limits = { ...a.engine.limits, maxBlobChars: 1_500_000 };
+    w.clock.t += 7 * DAY;
+    assert.equal((await a.engine.syncNow()).snapshot, true);
+    assert.equal((await a.engine.state()).snapshotTooLargeAt, 0);
+    assert.notEqual(space.snapshot.group, group);
+});
+
+test('the post box lost the space (404 no_space, SPEC 7): made again with the same secret, everything sent; once per sync', async () => {
+    const w = world();
+    const a = device(w, 'A');
+    const b = device(w, 'B');
+    await a.lib.setSubscribed({ id: ch('a'), name: 'a' }, true);
+    await a.engine.start(URL_);
+    const inv = parseCode(await a.engine.invite());
+    await b.lib.recordProgress({ ...video('vidB0000001'), position: 50, newSession: true });
+    await b.engine.join(inv.secret, inv.url);
+    await settle(a, b);
+    const { keys } = await spaceOf(w, a);
+    const firstNew = w.box.nextId;
+    w.box.deleteSpace(keys.spaceId);
+
+    await a.lib.setSubscribed({ id: ch('c'), name: 'c' }, true);
+    const log = logRequests(w, a);
+    const r = await a.engine.syncNow();
+    assert.equal(r.ok, true);
+    assert.equal(log.filter((x) => x === 'PUT /v1/spaces/' + keys.spaceId).length, 1, 'made again once');
+    const space = w.box.space(keys.spaceId);
+    assert.ok(space, 'the same space id');
+    assert.ok(space.deltas.length >= 1 && space.deltas.every((x) => x.id >= firstNew), 'new ids only');
+    assert.equal((await a.engine.state()).pending, 0, 'the whole library was sent');
+    assert.equal((await a.engine.getSync()).skippedFrom, null);
+    // B, whose cursor is below the new ids, picks them up as usual.
+    assert.ok((await b.engine.getSync()).cursor < firstNew);
+    assert.equal((await b.engine.syncNow()).ok, true);
+    assert.equal(await b.lib.isSubscribed(ch('c')), true);
+    await settle(a, b);
+    assert.deepEqual(await view(b), await view(a));
+
+    // A post box that keeps answering no_space: one try to make it again per sync, then an error.
+    const real = w.box.fetch;
+    let puts = 0;
+    a.engine.fetch = async (u, init = {}) => {
+        if ((init.method || 'GET') === 'PUT') {
+            puts++;
+            return real(u, init);
+        }
+        return new Response(JSON.stringify({ error: 'no_space' }), { status: 404 });
+    };
+    const failed = await a.engine.syncNow();
+    assert.equal(failed.ok, false);
+    assert.equal(failed.error, 'no_space');
+    assert.equal(puts, 1);
+    assert.match((await a.engine.state()).lastError, /no longer exists/);
+    a.engine.fetch = real;
+    assert.equal((await a.engine.syncNow()).ok, true);
+});
+
+test('settings saved by the first version (rewindTo) read as skippedFrom', async () => {
+    const w = world();
+    const a = device(w, 'A');
+    await a.engine.start(URL_);
+    const sync = (await a.settings.get('sync')).sync;
+    await a.settings.set({ sync: { ...sync, cursor: 40, rewindTo: 11 } });
+    const got = await a.engine.getSync();
+    assert.equal(got.skippedFrom, 12);
+    assert.equal(got.skippedBy, 1);
+    assert.equal('rewindTo' in got, false);
+    assert.equal((await a.engine.state()).newer, true);
+    assert.equal(await engineFor(w, a, { version: 2 }).afterUpdate(), true);
+    assert.equal((await a.engine.getSync()).cursor, 11);
 });
 
 test('each delta counts once toward the next snapshot, this browser\'s own included', async () => {

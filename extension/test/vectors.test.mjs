@@ -1,4 +1,5 @@
-// The shared cases of sync/test-vectors.json (keys, seal, batch, join, merge, clears): every
+// The shared cases of sync/test-vectors.json (keys, seal, batch, join and its check code, merge,
+// clears; the storage round trip is in roundtrip.test.mjs): every
 // implementation passes them, so the phone, the post box and the extension provably agree.
 
 import test from 'node:test';
@@ -9,8 +10,9 @@ import { fileURLToPath } from 'node:url';
 
 import { fromBase64, fromBase64Url, fromHex, fromUtf8, toBase64Url, toHex, utf8 } from '../src/lib/b64.js';
 import {
-    answerJoin, deriveSpaceKeys, gunzip, importAesKey, importJoinPrivateKey, inviteCode, joinCode,
-    joinKeyBytes, open, openBatch, openJoinAnswer, parseCode, seal, sealBatch, sha256Hex, sharedSecret, SealError
+    answerJoin, checkCode, deriveSpaceKeys, gunzip, importAesKey, importJoinPrivateKey, inviteCode, joinCode,
+    joinKeyBytes, open, openBatch, openJoinAnswer, parseCode, seal, sealBatch, sha256Hex, sharedSecret,
+    showCheckCode, SealError
 } from '../src/lib/crypto.js';
 import { applyClear, merge, recordId } from '../src/lib/records.js';
 
@@ -83,6 +85,13 @@ test('join: shared secret, key, the scanner\'s answer and both codes', async () 
     assert.equal(opened.url, payload.url);
     assert.equal(opened.from, payload.from);
 
+    // The check code both sides show (SPEC 6): "752218", shown as "752 218".
+    assert.equal(J.checkInfo, 'ss-join-check');
+    assert.equal(await checkCode(fromHex(J.sharedSecretHex), J.rid), J.checkCode);
+    assert.equal(showCheckCode(J.checkCode), J.checkShown);
+    assert.equal(J.checkShown, '752 218');
+    assert.equal(opened.check, J.checkShown, 'the joining side shows it after opening the answer');
+
     assert.equal(joinCode(payload.url, J.rid, joinerPublic), J.joinQr);
     assert.equal(inviteCode(payload.url, fromBase64Url(payload.s)), J.inviteQr);
     const pj = parseCode(J.joinQr);
@@ -102,6 +111,7 @@ test('join: shared secret, key, the scanner\'s answer and both codes', async () 
         { privateKey: scanner, publicRaw: scannerPublic });
     assert.equal(answer.rid, J.rid);
     assert.equal(answer.body.pub, J.scannerPublicB64u);
+    assert.equal(answer.check, J.checkShown, 'the answering side shows the same code');
     const back = await openJoinAnswer(joiner, J.rid, answer.body);
     assert.equal(toBase64Url(back.secret), payload.s);
     assert.equal(back.from, 'Scanner');

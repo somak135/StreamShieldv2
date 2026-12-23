@@ -195,7 +195,29 @@ export async function sharedSecret(privateKey, peerPublicRaw) {
 
 /** `k = HKDF(ikm = Z, salt = rid, info = "ss-join", 32)`. */
 export async function joinKeyBytes(privateKey, peerPublicRaw, rid) {
-    return hkdf(await sharedSecret(privateKey, peerPublicRaw), utf8(rid), 'ss-join', 32);
+    return joinKeyFromShared(await sharedSecret(privateKey, peerPublicRaw), rid);
+}
+
+function joinKeyFromShared(z, rid) {
+    return hkdf(z, utf8(rid), 'ss-join', 32);
+}
+
+/**
+ * The check code both devices show when joining with a code (section 6): six digits from
+ * `HKDF(ikm = Z, salt = rid, info = "ss-join-check", 4)` read as an unsigned big-endian number
+ * mod 1,000,000. Someone else who answered the join code first would have given the joining
+ * device another one.
+ */
+export async function checkCode(z, rid) {
+    const c = await hkdf(z, utf8(rid), 'ss-join-check', 4);
+    const n = ((c[0] << 24) >>> 0) + (c[1] << 16) + (c[2] << 8) + c[3];
+    return String(n % 1000000).padStart(6, '0');
+}
+
+/** A check code as shown: "752 218". */
+export function showCheckCode(code) {
+    const s = String(code || '');
+    return s.length === 6 ? s.slice(0, 3) + ' ' + s.slice(3) : s;
 }
 
 export function joinAad(rid) {
@@ -204,7 +226,8 @@ export function joinAad(rid) {
 
 /**
  * The joining side: opens the rendezvous answer `{pub, blob}` with its own private key.
- * Returns `{secret, url, from}`; throws [SealError] when it cannot be read.
+ * Returns `{secret, url, from, check}` (`check`: the check code as shown, "752 218"; join only
+ * once the person saw the same on the other device); throws [SealError] when it cannot be read.
  */
 export async function openJoinAnswer(privateKey, rid, answer) {
     let peer;
@@ -213,7 +236,13 @@ export async function openJoinAnswer(privateKey, rid, answer) {
     } catch (e) {
         throw new SealError('bad public key');
     }
-    const key = await joinKeyBytes(privateKey, peer, rid);
+    let z;
+    try {
+        z = await sharedSecret(privateKey, peer);
+    } catch (e) {
+        throw new SealError('bad public key');
+    }
+    const key = await joinKeyFromShared(z, rid);
     const text = fromUtf8(await open(key, joinAad(rid), answer.blob));
     let payload;
     try {
@@ -223,21 +252,30 @@ export async function openJoinAnswer(privateKey, rid, answer) {
     }
     const secret = fromBase64Url(payload.s || '');
     if (secret.length !== 32) throw new SealError('bad secret');
-    return { secret, url: String(payload.url || ''), from: String(payload.from || '') };
+    return {
+        secret, url: String(payload.url || ''), from: String(payload.from || ''),
+        check: showCheckCode(await checkCode(z, rid))
+    };
 }
 
 /**
- * The scanning side (a phone does this; the extension uses it only in tests and to pair two
- * browsers by hand): the body to `PUT /v1/rendezvous/{rid}` for a join code.
+ * The scanning side (a phone does this; the extension uses it to pair two browsers by hand, and
+ * in tests): the body to `PUT /v1/rendezvous/{rid}` for a join code, and the check code the
+ * joining device will show (`check`, "752 218"), to be shown once the `PUT` succeeded.
  */
 export async function answerJoin(code, secret, url, from, keys = null) {
     const parsed = typeof code === 'string' ? parseCode(code) : code;
     if (!parsed || parsed.kind !== 'join') throw new Error('not a join code');
     const own = keys || await newJoinKeys();
-    const key = await joinKeyBytes(own.privateKey, parsed.publicRaw, parsed.rid);
+    const z = await sharedSecret(own.privateKey, parsed.publicRaw);
+    const key = await joinKeyFromShared(z, parsed.rid);
     const payload = JSON.stringify({ s: toBase64Url(secret), url, from });
     const blob = await seal(key, joinAad(parsed.rid), utf8(payload));
-    return { rid: parsed.rid, body: { pub: toBase64Url(own.publicRaw), blob } };
+    return {
+        rid: parsed.rid,
+        body: { pub: toBase64Url(own.publicRaw), blob },
+        check: showCheckCode(await checkCode(z, parsed.rid))
+    };
 }
 
 export { randomId };
