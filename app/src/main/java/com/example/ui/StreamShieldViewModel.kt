@@ -92,6 +92,12 @@ import kotlinx.coroutines.channels.Channel
 import com.example.service.BackgroundPlaybackService
 import com.example.service.PlaybackCommand
 import com.example.service.PlaybackCommands
+import com.example.sync.SyncController
+import com.example.sync.SyncEngine
+import com.example.sync.SyncUiState
+import com.example.sync.SyncWorker
+import com.example.BuildConfig
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -373,9 +379,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     private val database = StreamShieldDatabase.getInstance(application)
     private val prefsRepo = UserPreferencesRepository(application)
     private val sponsorBlock = SponsorBlockClient()
-    private val library = LibraryRepository(database.libraryDao())
+    /** Library sync (sync/): one engine per process, shared with SyncWorker; it hears every library change. */
+    private val syncEngine = SyncEngine.getInstance(application)
+    private val library = LibraryRepository(database.libraryDao(), syncEngine.recorder)
     private val refresher = SubscriptionRefresher(library)
-    private val backup = BackupManager(database, prefsRepo)
+    private val backup = BackupManager(database, prefsRepo, syncEngine.recorder)
     private val offlineDao = database.offlineDao()
 
     // Eager: the page script reads the current config synchronously at document start.
@@ -534,6 +542,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     fun setAppVisible(visible: Boolean) {
         _appVisible.value = visible
+        // Library sync: pull and push on coming to the front, push what waits on leaving.
+        sync.onAppVisible(visible)
         // Back from Android's "Install unknown apps" page: the update goes on.
         if (visible) updater.onAppShown()
         // A video opened in the first seconds otherwise waits ~0.5-1 s for the connection
@@ -2780,6 +2790,43 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch { prefsRepo.setUpdateChecks(enabled) }
     }
 
+    // -------------------------------------------------------------------------------------------
+    // Library sync (sync/): history, subscriptions, likes and playlists across the person's
+    // devices, encrypted, through a post box. When it syncs: SyncScheduleRule.
+    // -------------------------------------------------------------------------------------------
+
+    /** The post box "Start syncing" uses: the one set in Settings, else the build's own (read live). */
+    private val syncServerUrl: StateFlow<String> = preferences
+        .map { it.syncServerUrl.ifBlank { BuildConfig.SYNC_URL } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, BuildConfig.SYNC_URL)
+
+    private val sync = SyncController(
+        engine = syncEngine,
+        scope = viewModelScope,
+        serverUrl = syncServerUrl,
+        scheduleBackground = { on -> viewModelScope.launch(Dispatchers.IO) { SyncWorker.schedule(getApplication(), on) } },
+        notify = { message -> showBanner(message) },
+        // Emulators cannot scan: test builds (-PwebviewDebug=true) log each code shown, so a test
+        // can hand it to another emulator (MainActivity's TEST_SCAN broadcast). Never otherwise:
+        // an invitation holds the library's secret.
+        codeShown = { code -> if (BuildConfig.WEBVIEW_DEBUG) Log.i("StreamShield", "Sync test code: $code") }
+    )
+    val syncState: StateFlow<SyncUiState> = sync.state
+
+    fun startSync() = sync.start()
+    /** A code from the scanner ("Join", "Add a computer") or, in test builds, the TEST_SCAN broadcast. */
+    fun onSyncCodeScanned(text: String) = sync.onScanned(text)
+    fun onSyncScanFailed(message: String) = sync.onScanFailed(message)
+    fun showSyncInvite() = sync.showInvite()
+    fun hideSyncInvite() = sync.hideInvite()
+    fun loadSyncDevices() = sync.loadDevices()
+    fun syncNow() = sync.syncNow()
+    fun stopSync() = sync.stop()
+
+    fun setSyncServerUrl(url: String) {
+        viewModelScope.launch { prefsRepo.setSyncServerUrl(url) }
+    }
+
     // ---------------------------------------------------------------------------------------
     // YouTube's Like / Dislike buttons on a video page (kept in the app; no Google account)
     // ---------------------------------------------------------------------------------------
@@ -3459,6 +3506,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     }
 
     override fun onCleared() {
+        sync.close()
         network.stop()
         upNext.stopFetching()
         // Best effort: persist counts that have not been flushed yet, off the main thread. This

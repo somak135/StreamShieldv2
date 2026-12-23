@@ -1,0 +1,362 @@
+package com.example.sync
+
+import com.example.data.formatAgo
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** What Settings → Sync shows. Times are ms since 1970; 0 = never. */
+data class SyncUiState(
+    val on: Boolean = false,
+    /** A sync or another operation runs (the buttons wait). */
+    val busy: Boolean = false,
+    /** What an action started from Settings is doing, in plain words ("Joining…"). */
+    val working: String? = null,
+    val lastSyncedAt: Long = 0L,
+    /** The last failed sync in plain words; null after a successful one. */
+    val error: String? = null,
+    /** The last action's failure in plain words (a start, a join, a scan), until one succeeds. */
+    val message: String? = null,
+    /** The post box in use (on), or the one "Start syncing" would use (off; "" = none set). */
+    val serverUrl: String = "",
+    /** This device's name, as the others see it. */
+    val deviceName: String = "",
+    /** Names of the other devices whose changes arrived here. */
+    val otherDevices: List<String> = emptyList(),
+    /** The space's devices from the post box; null until loaded, empty when they could not be. */
+    val devices: List<SyncDevice>? = null,
+    val devicesLoading: Boolean = false,
+    /** The invitation QR code's text while it is shown (it holds the secret), and when it hides. */
+    val invite: String? = null,
+    val inviteUntil: Long = 0L,
+    /** Changes waiting to be sent (as of the last operation). */
+    val pending: Int = 0,
+    /** Batches that could not be opened (Diagnostics). */
+    val skippedBatches: Long = 0L,
+    val newerVersionSeen: Boolean = false
+)
+
+/** The status line of Settings → Sync: "Synced · 2 minutes ago", what runs, or the last error. */
+fun syncStatusLine(s: SyncUiState, now: Long = System.currentTimeMillis()): String = when {
+    !s.on -> s.working ?: "Off"
+    s.working != null -> s.working
+    s.busy -> "Syncing…"
+    s.error != null -> s.error
+    s.lastSyncedAt > 0L -> "Synced · ${formatAgo(s.lastSyncedAt, now)}"
+    else -> "Not synced yet"
+}
+
+/**
+ * Library sync as the app uses it: when to sync ([SyncScheduleRule]), what Settings shows
+ * ([state]) and the actions behind Settings → Sync. The ViewModel makes one around the app's one
+ * [SyncEngine] and passes the activity's visibility ([onAppVisible]); the engine reports local
+ * changes through [SyncEngine.onLocalChange], which this sets (and [close] clears).
+ *
+ * Every method may be called from any thread. Actions report their result through [notify] (the
+ * app's banner); automatic syncs are silent, their failures show in the status line.
+ */
+class SyncController(
+    private val engine: SyncEngine,
+    private val scope: CoroutineScope,
+    /** The post box to start with, read when "Start syncing" is pressed (Settings may change it). */
+    private val serverUrl: StateFlow<String>,
+    /** Turns the hourly background job ([SyncWorker]) on or off. */
+    private val scheduleBackground: (Boolean) -> Unit,
+    /** A short result for the screen. */
+    private val notify: (String) -> Unit = {},
+    /** Each QR code text put on screen; test builds log it (emulators cannot scan), others ignore it. */
+    private val codeShown: (String) -> Unit = {},
+    private val timing: SyncScheduleRule.Timing = SyncScheduleRule.Timing(),
+    private val now: () -> Long = System::currentTimeMillis
+) {
+    private data class Local(
+        val working: String? = null,
+        val message: String? = null,
+        val devices: List<SyncDevice>? = null,
+        val devicesLoading: Boolean = false,
+        val invite: String? = null,
+        val inviteUntil: Long = 0L
+    )
+
+    private val local = MutableStateFlow(Local())
+
+    val state: StateFlow<SyncUiState> = combine(engine.status, local, serverUrl) { status, l, url ->
+        SyncUiState(
+            on = status.on,
+            busy = status.busy || l.working != null,
+            working = l.working,
+            lastSyncedAt = status.lastSuccessAt,
+            error = status.lastError,
+            message = l.message,
+            serverUrl = if (status.on) status.serverUrl.orEmpty() else url.trim(),
+            deviceName = status.deviceName,
+            otherDevices = status.otherDevices.values.distinct().sorted(),
+            devices = l.devices,
+            devicesLoading = l.devicesLoading,
+            invite = if (status.on) l.invite else null,
+            inviteUntil = l.inviteUntil,
+            pending = status.pending,
+            skippedBatches = status.skippedBatches,
+            newerVersionSeen = status.newerVersionSeen
+        )
+    }.stateIn(scope, SharingStarted.Eagerly, SyncUiState(on = engine.isOn))
+
+    private val lock = Any()
+    private var visible = true
+    private var shownBefore = false
+    private var startJob: Job? = null
+    /** A local change not yet in a sync that started after it. */
+    private var changed = false
+    private var firstChangeAt = 0L
+    private var lastChangeAt = 0L
+    /** When the last automatic or manual sync started. */
+    private var lastSyncAt = 0L
+    private var pushJob: Job? = null
+    private var syncJob: Job? = null
+    private var syncAgain = false
+    private var inviteJob: Job? = null
+
+    private val localChange: () -> Unit = { onLocalChange() }
+
+    init {
+        engine.onLocalChange = localChange
+        scheduleBackground(engine.isOn)
+        scope.launch { engine.refreshStatus() }
+    }
+
+    /** The ViewModel is going away: the engine (one per process) must not call into it any more. */
+    fun close() {
+        if (engine.onLocalChange === localChange) engine.onLocalChange = null
+        synchronized(lock) { pushJob?.cancel() }
+    }
+
+    // ---- when to sync ----------------------------------------------------------------------------
+
+    /** The app came to the front (true) or went to the background (false). */
+    fun onAppVisible(visible: Boolean) {
+        val first = synchronized(lock) {
+            this.visible = visible
+            (visible && !shownBefore).also { if (visible) shownBefore = true }
+        }
+        if (!visible) {
+            // The invitation is hidden when the screen is left (SPEC 6).
+            hideInvite()
+            synchronized(lock) {
+                pushJob?.cancel()
+                startJob?.cancel()
+            }
+        }
+        if (!engine.isOn) return
+        if (visible) {
+            val due = synchronized(lock) { SyncScheduleRule.syncOnShow(lastSyncAt, now(), timing) }
+            when {
+                // The first sync after the app starts waits a few seconds: a video opened at
+                // once gets the connection first (as the update check does).
+                due && first -> synchronized(lock) {
+                    startJob?.cancel()
+                    startJob = scope.launch {
+                        delay(timing.startDelayMs)
+                        autoSync()
+                    }
+                }
+                due -> autoSync()
+                // Changes made while hidden (playback in the background) get their own timer.
+                synchronized(lock) { changed } -> schedulePush()
+            }
+        } else if (SyncScheduleRule.pushOnHide(synchronized(lock) { changed }, engine.status.value.pending)) {
+            autoSync()
+        }
+    }
+
+    /** The library changed here (called by the engine, on the writing thread). */
+    fun onLocalChange() {
+        val t = now()
+        synchronized(lock) {
+            changed = true
+            if (firstChangeAt == 0L) firstChangeAt = t
+            lastChangeAt = t
+            if (!visible) return
+        }
+        schedulePush()
+    }
+
+    private fun schedulePush() {
+        synchronized(lock) {
+            val wait = SyncScheduleRule.pushDelay(firstChangeAt, lastChangeAt, now(), timing)
+            pushJob?.cancel()
+            pushJob = scope.launch {
+                delay(wait)
+                autoSync()
+            }
+        }
+    }
+
+    /**
+     * Syncs in the background (no banner). One at a time: asked again while one runs, it runs
+     * once more afterwards. Not tied to [pushJob], so a later change cannot cancel a sync halfway.
+     */
+    private fun autoSync() {
+        synchronized(lock) {
+            if (!engine.isOn) return
+            if (syncJob?.isActive == true) {
+                syncAgain = true
+                return
+            }
+            startedSync()
+            val job = scope.launch {
+                val result = engine.syncNow()
+                if (!result.ok) synchronized(lock) { changed = true }
+            }
+            syncJob = job
+            job.invokeOnCompletion {
+                val again = synchronized(lock) { syncAgain.also { syncAgain = false } }
+                if (again) autoSync()
+            }
+        }
+    }
+
+    /** Called under [lock] when a sync starts: what changed so far goes with it. */
+    private fun startedSync() {
+        lastSyncAt = now()
+        changed = false
+        firstChangeAt = 0L
+        pushJob?.cancel()
+    }
+
+    // ---- Settings → Sync -------------------------------------------------------------------------
+
+    /** "Start syncing": a new library space at the post box set in Settings (or the build's). */
+    fun start() {
+        val url = serverUrl.value.trim()
+        if (url.isEmpty()) {
+            say(NO_POST_BOX)
+            return
+        }
+        act("Starting…") {
+            synchronized(lock) { startedSync() }
+            engine.startNew(url).also { if (it.ok) scheduleBackground(true) }
+        }
+    }
+
+    /**
+     * A scanned code ("Join" or "Add a computer", or the test builds' broadcast): an invitation
+     * joins that library; a computer's join code gets this library's secret through the post box.
+     */
+    fun onScanned(text: String) {
+        when (SyncCodec.parseQr(text)) {
+            is SyncCodec.Qr.Invite -> act("Joining…") {
+                synchronized(lock) { startedSync() }
+                engine.joinFromInvite(text).also { if (it.ok) scheduleBackground(true) }
+            }
+            is SyncCodec.Qr.Join ->
+                if (!engine.isOn) say(JOIN_CODE_WHILE_OFF)
+                else act("Sending…") { engine.sendToJoiner(text) }
+            null -> say(NOT_A_CODE)
+        }
+    }
+
+    /** The scanner could not be used (its plain-words reason). */
+    fun onScanFailed(message: String) = say(message)
+
+    /** "Sync now". */
+    fun syncNow() {
+        act("Syncing…") {
+            synchronized(lock) { startedSync() }
+            engine.syncNow().also { if (!it.ok) synchronized(lock) { changed = true } }
+        }
+    }
+
+    /** "Stop syncing on this phone" (after its confirmation): the library stays. */
+    fun stop() {
+        hideInvite()
+        synchronized(lock) {
+            pushJob?.cancel()
+            changed = false
+            firstChangeAt = 0L
+        }
+        act("Stopping…") {
+            engine.stop().also {
+                scheduleBackground(false)
+                local.update { l -> l.copy(devices = null) }
+            }
+        }
+    }
+
+    /** "Add a device": shows the invitation QR code for 2 minutes. */
+    fun showInvite() {
+        val qr = engine.inviteQr() ?: return
+        synchronized(lock) {
+            inviteJob?.cancel()
+            local.update { it.copy(invite = qr, inviteUntil = now() + timing.inviteShownMs) }
+            inviteJob = scope.launch {
+                delay(timing.inviteShownMs)
+                local.update { it.copy(invite = null, inviteUntil = 0L) }
+            }
+        }
+        codeShown(qr)
+    }
+
+    /** The invitation sheet was closed (or the screen left): the code goes. */
+    fun hideInvite() {
+        synchronized(lock) { inviteJob?.cancel() }
+        if (local.value.invite != null) local.update { it.copy(invite = null, inviteUntil = 0L) }
+    }
+
+    /** "Devices": the space's devices with when each was last seen. */
+    fun loadDevices() {
+        if (!engine.isOn) return
+        local.update { it.copy(devicesLoading = true) }
+        scope.launch {
+            val list = try {
+                engine.devices()
+            } finally {
+                local.update { it.copy(devicesLoading = false) }
+            }
+            // This device first, then the most recently seen.
+            val sorted = list.sortedWith(compareByDescending<SyncDevice> { d -> d.isThisDevice }.thenByDescending { d -> d.lastSeen })
+            local.update { it.copy(devices = sorted) }
+        }
+    }
+
+    /** Runs a Settings action (one at a time), shows "working" meanwhile and reports its result. */
+    private fun act(working: String, block: suspend () -> SyncResult) {
+        synchronized(lock) {
+            if (local.value.working != null) return
+            local.update { it.copy(working = working) }
+        }
+        scope.launch {
+            var result: SyncResult? = null
+            try {
+                result = block()
+            } finally {
+                // One update: the screen never shows "done" with the old message.
+                val r = result
+                local.update { it.copy(working = null, message = if (r == null) it.message else if (r.ok) null else r.message) }
+            }
+            result?.let { notify(it.message) }
+        }
+    }
+
+    private fun say(message: String) {
+        local.update { it.copy(message = message) }
+        notify(message)
+    }
+
+    companion object {
+        /** Test builds only (-PwebviewDebug=true): a "scanned" code by broadcast, string extra [TEST_SCAN_EXTRA]. */
+        const val TEST_SCAN_ACTION = "com.example.sync.TEST_SCAN"
+        const val TEST_SCAN_EXTRA = "code"
+
+        const val NO_POST_BOX = "Set the post box address first (Post box, below)."
+        const val NOT_A_CODE = "This is not a StreamShield sync code."
+        const val JOIN_CODE_WHILE_OFF =
+            "That code adds a computer to a library that syncs. Start syncing here first, or scan an invitation."
+    }
+}
