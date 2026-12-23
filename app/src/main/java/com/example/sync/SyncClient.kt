@@ -14,6 +14,10 @@ class SyncHttpException(val status: Int, val code: String) : IOException("post b
 /**
  * The post box HTTP API (SPEC 5). Blocking calls: run them off the main thread. Network
  * failures throw [IOException], error answers [SyncHttpException]. Nothing secret is logged.
+ *
+ * Request bodies are written with [SyncJson], not org.json: Android's org.json writes '/' as
+ * '\/', and a sealed blob (standard base64) has about one '/' in 64 characters, so a blob near
+ * the 1,500,000-character limit made a body over the post box's 1,501,000-byte limit (413).
  */
 class SyncClient(serverUrl: String, private val http: OkHttpClient) {
     private val base = serverUrl.trimEnd('/')
@@ -34,17 +38,16 @@ class SyncClient(serverUrl: String, private val http: OkHttpClient) {
     fun health(): Boolean = runCatching { JSONObject(call("GET", "/v1/health", null, null).second).optBoolean("ok") }.getOrDefault(false)
 
     /** Creates the space; true if it was new (201), false if it existed with this token (200). */
-    fun createSpace(auth: Auth): Boolean = call("PUT", "/v1/spaces/${auth.spaceId}", auth, JSONObject()).first == 201
+    fun createSpace(auth: Auth): Boolean = call("PUT", "/v1/spaces/${auth.spaceId}", auth, emptyMap()).first == 201
 
     /** Stores a delta batch; returns its id. */
     fun postDelta(auth: Auth, blob: String): Long =
-        JSONObject(call("POST", "/v1/spaces/${auth.spaceId}/batches", auth, JSONObject().put("kind", SyncCodec.KIND_DELTA).put("blob", blob)).second)
+        JSONObject(call("POST", "/v1/spaces/${auth.spaceId}/batches", auth, linkedMapOf("kind" to SyncCodec.KIND_DELTA, "blob" to blob)).second)
             .getLong("id")
 
     /** Stores one part of a snapshot group; returns its id. */
     fun postSnapshotPart(auth: Auth, blob: String, group: String, part: Int, parts: Int, base: Long): Long {
-        val body = JSONObject().put("kind", SyncCodec.KIND_SNAPSHOT).put("blob", blob).put("group", group)
-            .put("part", part).put("parts", parts).put("base", base)
+        val body = linkedMapOf("kind" to SyncCodec.KIND_SNAPSHOT, "blob" to blob, "group" to group, "part" to part, "parts" to parts, "base" to base)
         return JSONObject(call("POST", "/v1/spaces/${auth.spaceId}/batches", auth, body).second).getLong("id")
     }
 
@@ -86,7 +89,7 @@ class SyncClient(serverUrl: String, private val http: OkHttpClient) {
     }
 
     fun putRendezvous(rid: String, pub: String, blob: String) {
-        call("PUT", "/v1/rendezvous/$rid", null, JSONObject().put("pub", pub).put("blob", blob))
+        call("PUT", "/v1/rendezvous/$rid", null, linkedMapOf("pub" to pub, "blob" to blob))
     }
 
     /** The rendezvous body once it is there, else null (404 `not_found`). */
@@ -102,13 +105,13 @@ class SyncClient(serverUrl: String, private val http: OkHttpClient) {
     }
 
     /** One request; returns (status, body) for 2xx, throws otherwise. */
-    private fun call(method: String, path: String, auth: Auth?, body: JSONObject?): Pair<Int, String> {
+    private fun call(method: String, path: String, auth: Auth?, body: Map<String, Any?>?): Pair<Int, String> {
         val builder = Request.Builder().url(base + path)
         if (auth != null) {
             builder.header("Authorization", "Bearer ${auth.authToken}")
             builder.header("X-Device", auth.deviceId)
         }
-        val requestBody = body?.toString()?.toRequestBody(JSON)
+        val requestBody = body?.let { SyncJson.write(it) }?.toRequestBody(JSON)
         builder.method(method, requestBody ?: if (method == "PUT" || method == "POST") ByteArray(0).toRequestBody(JSON) else null)
         http.newCall(builder.build()).execute().use { response ->
             val text = response.body?.string().orEmpty()

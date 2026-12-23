@@ -38,6 +38,8 @@ class FakePostBox(private val clock: () -> Long) {
     }
 
     val spaces = HashMap<String, Space>()
+    /** Blob characters a space may hold (the real post box: 50 MB); tests make it small to fill it. */
+    var spaceLimit = 50_000_000L
     /** One counter for the whole post box: ids are never reused, even when a space is made again (SPEC 5). */
     private var nextId = 1L
     private val rendezvous = HashMap<String, String>()
@@ -116,6 +118,10 @@ class FakePostBox(private val clock: () -> Long) {
             if (space.tokenHash != hash) return error(request, 401, "unauthorized")
             touch(space, device)
             val what = segments.getOrNull(3)
+            // As the real post box (limits.js MAX_BATCH_BODY): the request body, in bytes, before it is read.
+            if (what == "batches" && method == "POST" && body.toByteArray(Charsets.UTF_8).size > MAX_BATCH_BODY) {
+                return error(request, 413, "too_large")
+            }
             return when {
                 what == "batches" && method == "POST" -> postBatch(request, space, device, JSONObject(body))
                 what == "batches" && method == "GET" -> listBatches(request, space)
@@ -142,7 +148,14 @@ class FakePostBox(private val clock: () -> Long) {
         if (blob.isEmpty() || (kind != "delta" && kind != "snapshot")) return error(request, 400, "bad_request")
         if (blob.length > 1_500_000) return error(request, 413, "too_large")
         if (kind == "snapshot" && o.optInt("parts") > 4) return error(request, 413, "too_large")
-        if (space.batches.sumOf { it.blob.length.toLong() } + blob.length > 50_000_000L) return error(request, 507, "space_full")
+        // A snapshot part counts what completing its group would delete (deltas up to its base,
+        // other groups), so a full space can still be compacted (SPEC 5).
+        val freed = if (kind != "snapshot") 0L else {
+            val base = o.getLong("base")
+            val group = o.getString("group")
+            space.batches.filter { (it.kind == "delta" && it.id <= base) || (it.kind == "snapshot" && it.group != group) }.sumOf { it.blob.length.toLong() }
+        }
+        if (space.batches.sumOf { it.blob.length.toLong() } - freed + blob.length > spaceLimit) return error(request, 507, "space_full")
         val id = nextId++
         if (kind == "delta") {
             space.batches += Batch(id, device, kind, blob, clock())
@@ -202,4 +215,10 @@ class FakePostBox(private val clock: () -> Long) {
             .build()
 
     private fun error(request: Request, code: Int, error: String) = answer(request, code, JSONObject().put("error", error))
+
+    companion object {
+        /** The longest blob (SPEC 5) and the longest batch request body (the blob plus 1,000). */
+        const val MAX_BLOB = 1_500_000
+        const val MAX_BATCH_BODY = MAX_BLOB + 1_000
+    }
 }
