@@ -5,8 +5,9 @@ batches a person's devices exchange (see [../SPEC.md](../SPEC.md), sections 4 an
 sees the sync secret or the library: only space and device ids, sizes, times and IP addresses.
 
 Files: `src/index.js` (the Worker, plain JavaScript, no framework), `src/limits.js` (sizes and
-rate limits), `migrations/0001_init.sql` (tables), `wrangler.toml`, `test/` (Vitest in the
-Workers runtime).
+rate limits), `src/address.js` (the address rate limits count by), `migrations/` (tables:
+`0001_init.sql`; `0002_totals.sql` adds byte counting by the database and the post box's
+total), `wrangler.toml`, `test/` (Vitest in the Workers runtime).
 
 ## Run it on this computer
 
@@ -74,9 +75,30 @@ fix `Date.now()` with Vitest's fake timers.
 
 Later changes: if a new file appeared in `migrations/`, run `npm run db:migrate:remote` first,
 then `npm run deploy`. The daily clean-up (`[triggers]` in `wrangler.toml`) is set up by the
-deploy. On the free plan nothing is ever charged; if a free daily limit were reached, requests
-fail until the next day and the devices try again (check Cloudflare's current Workers and D1
-free limits; one person's devices use a tiny part of them).
+deploy. On the free plan nothing is ever charged; if a free daily limit (requests, rows read or
+written) were reached, requests fail until the next day and the devices try again. One
+person's devices use a tiny part of those limits.
+
+The post box address is in every copy of the app, so anyone could find it. So that nobody can
+fill the free database (500 MB), the post box limits itself:
+
+- it holds at most 400 MB of encrypted batches in all, and one space (one person's devices) at
+  most 50 MB; past that, devices get "full" and keep their changes until there is room;
+- at most 20 new spaces in any 24 hours (10 per internet address a day; for IPv6, per /64
+  network); raise it with `NEW_SPACES_PER_DAY` in `wrangler.toml` if many people share it;
+- a space that no device has used for 180 days is deleted by the daily clean-up (its devices
+  keep their libraries and can start syncing again).
+
+A full post box does **not** empty itself until spaces are unused for 180 days. If the app ever
+says the post box is full and you know why (for example a stranger's spaces), see which spaces
+are biggest, then delete one (replace `SPACE` with its id from the first command):
+
+```sh
+npx wrangler d1 execute streamshield-sync --remote --command "SELECT s.id, s.bytes, datetime(MAX(d.last) / 1000, 'unixepoch') AS last_used, COUNT(d.device) AS devices FROM spaces s LEFT JOIN devices d ON d.space = s.id GROUP BY s.id ORDER BY s.bytes DESC LIMIT 20"
+npx wrangler d1 execute streamshield-sync --remote --command "DELETE FROM batches WHERE space = 'SPACE'; DELETE FROM snapshots WHERE space = 'SPACE'; DELETE FROM devices WHERE space = 'SPACE'; DELETE FROM spaces WHERE id = 'SPACE'"
+```
+
+Your own space is the one whose `last_used` and number of devices match yours.
 
 ## API
 
@@ -86,8 +108,8 @@ As in SPEC section 5. All answers are JSON with `Access-Control-Allow-Origin: *`
 | Call | Answer |
 |---|---|
 | `GET /v1/health` | `{"ok":true,"v":1}` |
-| `PUT /v1/spaces/{spaceId}` | 201 / 200 `{"ok":true}`, 409 `exists`, 429 `rate_limited` (10 new spaces per IP per UTC day) |
-| `POST /v1/spaces/{spaceId}/batches` | 200 `{"id":n}`, 413 `too_large` (blob over 1,500,000 chars), 507 `space_full` (50,000,000 chars) |
+| `PUT /v1/spaces/{spaceId}` | 201 / 200 `{"ok":true}`, 409 `exists`, 429 `rate_limited` (10 new spaces per IP address, IPv6 per /64, per UTC day; 20 on the whole post box in any 24 hours) |
+| `POST /v1/spaces/{spaceId}/batches` | 200 `{"id":n}`, 413 `too_large` (blob over 1,500,000 chars, or a snapshot of more than 4 parts), 507 `space_full` (space over 50,000,000 chars, or the post box over 400,000,000) |
 | `GET /v1/spaces/{spaceId}/batches?after=&limit=` | `{"batches":[…],"more":…,"oldest":…,"snapshot":…}` |
 | `GET /v1/spaces/{spaceId}/snapshot` | `{"group","base","parts":[{"part","device","blob"}]}`, 404 `no_snapshot` |
 | `GET /v1/spaces/{spaceId}/devices` | `{"devices":[{"device","first","last"}]}` |
@@ -111,6 +133,17 @@ Decisions where SPEC leaves room, or where this differs from the original task:
   nothing yet are not counted; a `PUT` and a `GET` that hands a body over are. Once an address
   has used its 60, every rendezvous call from it gets 429 until the window ends (a poll then
   does not take the body). Windows are fixed (10-minute and UTC-day blocks), not sliding.
+  Storing a body also deletes every expired one, so the table holds at most ten minutes of them.
+- **Counted addresses.** Rate limits count an IPv4 address as it is and an IPv6 address by its
+  /64 (one subscriber usually has a whole /64); `::ffff:a.b.c.d` counts as `a.b.c.d`.
+- **Limits beyond SPEC** (so that the free database cannot be filled from outside): at most 20
+  new spaces on the whole post box in any 24 hours (`NEW_SPACES_PER_DAY`; 429
+  `rate_limited`, like the per-address limit; refused tries do not use it up), at most
+  400,000,000 blob characters in all spaces together (507 `space_full`, like a full space), and
+  spaces no device has called for 180 days are deleted by the daily clean-up (with their
+  batches, snapshots and devices; a later call gets 404 `no_space`). Someone who makes 20
+  spaces a day can still keep others from starting to sync that day, but cannot stop spaces that
+  exist.
 - **Extra error codes:** 400 `bad_request` (malformed ids, bodies or parameters, `limit` outside
   1..200), 404 `not_found` (unknown path), 405 `method_not_allowed`, 500 `server_error`. An
   invalid space id is 400, not 404.
@@ -122,21 +155,35 @@ Decisions where SPEC leaves room, or where this differs from the original task:
   not consecutive.
 - **Paging.** An answer carries at most `limit` deltas and about 4,000,000 characters of blobs
   (always at least one delta), with `more: true` when there are more. Keep asking while `more`.
-- **When to fetch the snapshot.** Use `snapshot.base`: a device whose cursor is below it fetches
-  the snapshot (deltas up to `base` may be gone). `oldest` is the smallest delta id still kept
-  (with no compaction yet it is simply the first delta, usually above the cursor).
-  `oldest` and `snapshot` are read in the same transaction as the batches sent.
+- **When to fetch the snapshot.** When an answer's `snapshot.base` is greater than the `after`
+  the device sent, deltas up to `base` may be gone: the device ignores that page, fetches the
+  snapshot, applies it, sets its cursor to `base` and asks for deltas after it. Compare with the
+  `after` that was sent, not with a cursor already moved by the page. SPEC section 4 says
+  "cursor below `oldest`" instead, which does not work: `oldest` is null when compaction
+  left no delta (a device asking `after` an id below `base` then gets `batches: []`,
+  `oldest: null` and would miss everything up to `base`), and since ids are not consecutive
+  a fresh cursor is nearly always below `oldest`. `oldest` (smallest delta id kept, null
+  when none) is informational. `oldest` and `snapshot` are read in the same transaction as
+  the batches sent.
 - **Snapshot groups.** A group's `parts` and `base` are fixed by its first part (later parts that
-  differ: 400). A part sent again answers the id stored the first time. `base` may not exceed the
-  largest batch id ever given out (400), and a group has at most 40 parts (so a snapshot
-  download stays under D1's 50 queries per request). When a group completes:
+  differ: 400). A part sent again answers the id stored the first time, and completes the group
+  if all its parts are there but completing failed earlier (the first try got an error).
+  `base` may not exceed the largest batch id ever given out (400). A group has at most 4 parts
+  (6 MB sealed; more: 413 `too_large`): `GET /snapshot` sends every part in one answer, at
+  about 1.5 ms of CPU per part, and the free plan allows 10 ms of CPU per request. A library
+  of tens of thousands of videos fits. After deploying, `npx wrangler tail` shows each
+  request's real CPU time. When a group completes:
   if another complete group has a larger `base` it is out of date and deleted (the other already
   covers more); otherwise it becomes the snapshot, and deltas with id <= `base`, the other complete
   groups and unfinished groups with a smaller `base` are deleted. Groups still unfinished a day
   after their first part are deleted by the daily clean-up.
-- **Space limit and snapshots.** For a snapshot part the 50 MB check subtracts what completing
-  the group will delete, so a space filled by deltas can still be compacted. While a snapshot is
-  being uploaded, a space may hold a little more than 50 MB.
+- **Space limit and snapshots.** For a snapshot part the 50 MB (and 400 MB) check subtracts what
+  completing the group will delete, so a space filled by deltas, or a full post box, can still be
+  compacted. While a snapshot is being uploaded, a space may hold a little more than 50 MB.
+- **Byte counts** are kept by the database (`migrations/0002_totals.sql`): storing a batch adds
+  its size to its space, and a space's change to the one-row `totals` table, in the statement
+  that stores it. The size checks are part of that statement, so batches arriving at the same
+  time cannot together go over a limit. Deletions recount the space (one statement).
 - **Snapshot download** is sent part by part (never the whole snapshot in memory). If a newer
   snapshot replaces it during the download, the answer is cut off (not valid JSON): ask again.
 - **Sizes** are counted in characters of the base64 blobs (equal to bytes stored); rendezvous
@@ -146,3 +193,18 @@ Decisions where SPEC leaves room, or where this differs from the original task:
   Only `SHA-256(authToken)` is stored.
 - Wrangler 4.177 prints a banner recommending Cloudflare's newer `cf` command; the wrangler
   commands above work as they are and `cf` is not used.
+
+Points for SPEC that the post box cannot settle (it cannot read the batches); not changed here:
+
+- **When to fetch the snapshot**: see above; SPEC section 4 should use `snapshot.base > after`.
+- **Batches of a newer version.** SPEC section 2 keeps a batch with a newer `v` on the post box,
+  but a version 1 device that skipped it still sends snapshots with `base` = its cursor, and the
+  post box then deletes it with the other deltas. Suggested rule: such a device sends
+  `base` = min(cursor, id of the first skipped batch - 1), or no snapshot until it is updated.
+- **Join with a code.** The first `PUT` to a `rid` wins, so someone who sees the QR code could
+  hand the new device their own secret, and it would push its library to them. Suggested: both
+  devices show a 6-digit check code from `HKDF-SHA256(ikm=Z, salt=UTF-8 rid,
+  info="ss-join-check", L=4)` (unsigned, mod 10^6, zero-padded), and the new device joins only
+  after the user confirms they match.
+- **Snapshot size.** SPEC sets no limit on parts; this post box takes at most 4 (see above). For
+  larger libraries SPEC could add `GET /snapshot?part=N` (one part per request).
