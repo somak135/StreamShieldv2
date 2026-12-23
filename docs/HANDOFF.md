@@ -70,6 +70,14 @@ Details in [CHANGELOG.md](../CHANGELOG.md) ("Unreleased"), which also lists the 
 work (⋮ → Share, search suggestions, sleep timer, resume, Home chips, offline fallback). Newest
 first:
 
+0. **Library sync and the browser extension** (2026-12-23, branch `feat/sync`): an encrypted,
+   account-free sync of the library between phones and computers through a small post box on
+   Cloudflare (`sync/SPEC.md` is the contract; `sync/server/`, `app/.../sync/`, `extension/`).
+   Tested on two emulators, an Android user that joined later, and throwaway Chrome, Brave, Edge
+   and Firefox profiles (the owner checked Chrome and Firefox by hand): pairing with the check
+   code, history and resume both ways, Subscribe/Like on signed-out desktop YouTube, removals,
+   snapshots for new devices, a device that stops and joins again, and a post box that lost its
+   newest batches. Unit tests: 345 app, 111 extension, 74 post box.
 1. **Ask about this video** (optional, with the owner's own free Gemini key): the model is
    chosen automatically from Google's price list; captions are read without switching them on
    for every video, and from the original sound on auto-dubbed videos; Settings → Ask →

@@ -689,6 +689,24 @@ installs on a phone over USB.
     `app/build.gradle.kts` lifts it, or lint stops the fast build.
   - Robolectric: an `OutlinedTextField` inside an `AlertDialog` never let the test clock settle
     (the test ran out of memory); Settings edits text in place (as the Ask key and the post box).
+  - **Three implementations, one contract.** The app (`sync/`), the post box (`sync/server/`) and
+    the extension (`extension/`) each have a README with their own notes; a rule that changes in
+    one changes in SPEC and the other two. Rules that are easy to break: joining only adds (own
+    tombstones and clears forgotten, then the device's own batches are read until a pull reaches
+    the end), marking before saving `S` or resetting the cursor, no_space and a lost post box
+    re-send every record *as it is*, and the restore check compares both the cursor and the
+    highest id the device's own uploads got with `last`.
+  - **Never restore the post box's database from an older copy** without every device stopping
+    and joining again (post box README): ids are given out again, and the `last` check sees that
+    only for a while.
+  - **Testing in browsers** (December 2026): Edge and Brave load an unpacked extension from
+    `--load-extension`, Chrome 137+ ignores it (use Puppeteer's `installExtension`); Edge needs
+    Developer mode turned on with its own toggle (its Preferences are signed). Firefox under
+    WebDriver BiDi cannot open `moz-extension://` or `about:debugging` pages, so the Firefox build
+    was tested by hand. YouTube refuses to seek in a browser driven by automation
+    (`navigator.webdriver`): every seek stalls, then "Something went wrong"; resume was checked in
+    a normal Edge profile and by hand. The extension ignores synthetic (untrusted) clicks on
+    YouTube's buttons by design: use the driver's real click.
 
 ## Verifying changes
 

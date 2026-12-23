@@ -26,17 +26,27 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
   and downloaded songs take over when the connection drops.
 - A sleep timer, a choosable "Still watching?", search suggestions, and videos that continue where
   you stopped wherever you open them.
+- Your library on all your phones and computers, without an account: encrypted sync, and a
+  browser extension for YouTube on a computer.
 
 **All changes**, newest first:
 
+- **StreamShield Sync, a browser extension** for Chrome, Brave, Edge (and other Chromium
+  browsers) and Firefox: desktop YouTube with the phone's library. Videos continue where you
+  stopped on any device, what you watch joins the history, and when nobody is signed in to
+  YouTube its own Subscribe and Like buttons save to the library instead of asking you to sign
+  in. It has its own pages for history, Watch later, likes, playlists and subscriptions (with
+  their new uploads). To join, the computer shows a code that the phone scans (or another
+  browser pastes), and both show the same six digits before it joins.
 - **Sync your library across your devices** (Settings → Sync, off until you start it): history and
   where you stopped, subscriptions, likes, Watch later, playlists, "Not interested" and searches,
-  on every phone (and, with the coming browser extension, computer) that joins. Still no account:
+  on every phone and computer that joins. Still no account:
   **Start syncing** on one phone, then **Add a device** shows a code that another phone scans with
   **Join**; a computer shows a code that the phone scans instead, and both then show the same six
   digits so you can check it is your computer that joins. Everything is encrypted on the
   phone before it goes to the post box that passes it on, which cannot read it. It syncs when the
-  app opens or closes, shortly after a change, and about hourly in the background.
+  app opens or closes, shortly after a change, and about hourly in the background. Joining never
+  removes anything from the library you join; a phone that joins brings its own history along.
 - **A gold dot on You** when a newer version is waiting (it goes with the update card).
 - **Update from inside the app.** Once a day the app looks for a newer version on GitHub (Settings
   → App → Check for updates, on by default); the You tab then shows **Update available**, and

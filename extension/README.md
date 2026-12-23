@@ -93,7 +93,10 @@ Opera: `opera://extensions`), turn on **Developer mode**, click **Load unpacked*
 
 **Firefox**: open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…** and
 choose `extension/dist/firefox/manifest.json`. It stays until Firefox closes. If Firefox did not
-grant access to YouTube at install, the library page shows "Allow on YouTube".
+grant access to YouTube at install, the library page shows "Allow on YouTube". To keep it
+installed, the add-on must be signed by Mozilla: an unlisted add-on on addons.mozilla.org (free,
+no public listing; `npx web-ext sign --channel=unlisted` with an AMO API key), then install the
+signed `.xpi`.
 
 Then open the library (toolbar button → Open library) → Sync:
 - first device: **Start syncing**;

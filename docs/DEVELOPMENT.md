@@ -135,6 +135,27 @@ build will not install over it.
 
 On a fork, GitHub keeps Actions off until you open the **Actions** tab and enable them.
 
+### Library sync: the post box and the browser extension
+
+Two more workflows run only when their part changes (the APK build skips `extension/**` and
+`sync/server/**`, so they never offer phones a new build):
+
+- `.github/workflows/sync-server.yml` (**Sync post box**): tests the post box (`sync/server`, a
+  Cloudflare Worker with a D1 database) in the Workers runtime and builds its bundle without
+  deploying. Deploying is done by hand from a PC: `sync/server/README.md`, "Put it on the
+  internet".
+- `.github/workflows/extension.yml` (**Browser extension**): builds and tests the extension
+  (Playwright with Chromium, ffmpeg) and runs Mozilla's checks for Firefox. On `main` it replaces
+  the pre-release **"StreamShield Sync browser extension (latest build)"** (tag
+  `extension-latest`) with the two zips, Chrome and Firefox.
+
+The post box's address goes into both the app and the extension from the repository variable
+**`SYNC_URL`** (Settings → Secrets and variables → Actions → Variables; it is an address, not a
+secret). Without it, builds have none: the app then asks for it in Settings → Sync → Post box,
+and the extension uses `http://localhost:8787`. Phones that joined with a code take the address
+from the code. Unsigned extensions stay in Firefox only until it closes; keeping it needs
+Mozilla's signature (an unlisted add-on on addons.mozilla.org, free).
+
 ## Signing
 
 Android installs an update only if it is signed with the same key as the installed app. If the
