@@ -683,6 +683,12 @@
 
     /** Shows the library's state on YouTube's buttons (they are re-rendered often). */
     function markButtons() {
+        if (!api || !api.runtime || !api.runtime.id) {
+            // The extension was reloaded or removed: this copy of the script stops.
+            clearInterval(markTimer);
+            return;
+        }
+        if (!watchIdFromUrl() && !isChannelPage()) return;
         if (!document.body || document.visibilityState === 'hidden' || !signedOut()) return;
         var ch = channelForButton();
         if (ch && typeof subCache[ch.id] === 'boolean') {
@@ -706,7 +712,7 @@
         }
     }
 
-    setInterval(markButtons, MARK_MS);
+    var markTimer = setInterval(markButtons, MARK_MS);
 
     function onButtonEvent(e) {
         if (!e.isTrusted && !(TEST && TEST.allowSynthetic)) return;

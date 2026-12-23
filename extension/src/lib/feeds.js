@@ -66,9 +66,10 @@ export function feedUrl(channelId) {
  * at most once every 10 minutes). Returns the number fetched.
  */
 export async function refreshFeeds(store, channelIds, { force = false, now = Date.now, fetch = globalThis.fetch.bind(globalThis) } = {}) {
+    const known = new Map((await store.listFeeds()).map((x) => [x.channelId, x]));
     const due = [];
     for (const id of channelIds) {
-        const f = await store.getFeed(id);
+        const f = known.get(id);
         const age = f ? now() - (f.fetchedAt || 0) : Infinity;
         if (age >= FEED_TTL_MS || (force && age >= 10 * 60 * 1000)) due.push(id);
     }
@@ -92,11 +93,21 @@ export async function refreshFeeds(store, channelIds, { force = false, now = Dat
     return fetched;
 }
 
+/** Whether any subscribed channel's feed is older than the TTL (or missing). */
+export async function feedsStale(store, subscriptions, now = Date.now) {
+    const known = new Map((await store.listFeeds()).map((x) => [x.channelId, x]));
+    return subscriptions.some((s) => {
+        const f = known.get(s.k);
+        return !f || now() - (f.fetchedAt || 0) >= FEED_TTL_MS;
+    });
+}
+
 /** New uploads of the subscribed channels, newest first (Shorts left out). */
 export async function homeFeed(store, subscriptions, limit = 60) {
+    const known = new Map((await store.listFeeds()).map((x) => [x.channelId, x]));
     const items = [];
     for (const sub of subscriptions) {
-        const f = await store.getFeed(sub.k);
+        const f = known.get(sub.k);
         if (!f) continue;
         for (const it of f.items || []) {
             if (it.short) continue;

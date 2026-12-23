@@ -8,7 +8,7 @@ import { DEFAULT_SYNC_URL } from './config.js';
 import { fromBase64Url, randomId } from './lib/b64.js';
 import { parseCode } from './lib/crypto.js';
 import { SyncEngine, deviceNameFrom } from './lib/engine.js';
-import { homeFeed, refreshFeeds, FEED_TTL_MS } from './lib/feeds.js';
+import { feedsStale, homeFeed, refreshFeeds } from './lib/feeds.js';
 import { LIKED, Library, WATCH_LATER } from './lib/library.js';
 import { PostBox, PostBoxError, describeError, normalizeUrl } from './lib/postbox.js';
 import { ExtensionSettings, IdbStore } from './lib/store.js';
@@ -139,14 +139,7 @@ function isList(id) {
 async function home(library, { refresh = false, force = false } = {}) {
     const subs = await library.subscriptions();
     if (refresh) await refreshFeeds(store, subs.map((s) => s.k), { force });
-    let stale = false;
-    for (const s of subs) {
-        const f = await store.getFeed(s.k);
-        if (!f || Date.now() - (f.fetchedAt || 0) >= FEED_TTL_MS) {
-            stale = true;
-            break;
-        }
-    }
+    const stale = await feedsStale(store, subs);
     return {
         continueWatching: await library.continueWatching(12),
         uploads: await homeFeed(store, subs, 60),

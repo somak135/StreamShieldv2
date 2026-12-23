@@ -156,6 +156,7 @@ window.__ssSyncTest = { progressMs: 400, markMs: 100, noteMs: 1500 };
 window.__sent = [];
 window.__bg = { resumeAt: {}, subs: {}, likes: {} };
 window.browser = { runtime: {
+    id: 'test-extension',
     sendMessage: function (msg) {
         window.__sent.push(JSON.parse(JSON.stringify(msg)));
         var bg = window.__bg;
