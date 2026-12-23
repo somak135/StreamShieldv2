@@ -60,6 +60,12 @@ class FakePostBox(private val clock: () -> Long) {
     var lastOverride: Long? = null
     /** Set: this device's batch lists get 503 (a pull that fails after the space was made). */
     var refuseListsFrom: String? = null
+    /**
+     * True (as the real post box): a snapshot whose `base` is above every batch id stored, in any
+     * space, is refused (400 `bad_request`; a base is a device's cursor). False: stored whatever
+     * its base, as a post box that does not check it (SPEC 5 does not yet say it must).
+     */
+    var checksSnapshotBase = true
     private val rendezvous = HashMap<String, String>()
     var requests = 0
         private set
@@ -184,6 +190,10 @@ class FakePostBox(private val clock: () -> Long) {
         if (blob.isEmpty() || (kind != "delta" && kind != "snapshot")) return error(request, 400, "bad_request")
         if (blob.length > 1_500_000) return error(request, 413, "too_large")
         if (kind == "snapshot" && o.optInt("parts") > 4) return error(request, 413, "too_large")
+        // As sync/server's postSnapshotPart: never above the largest batch id stored (MAX(id) FROM batches).
+        if (kind == "snapshot" && checksSnapshotBase && o.getLong("base") > spaces.values.maxOf { s -> s.batches.maxOfOrNull { it.id } ?: 0L }) {
+            return error(request, 400, "bad_request")
+        }
         // A snapshot part counts what completing its group would delete (deltas up to its base,
         // other groups), so a full space can still be compacted (SPEC 5).
         val freed = if (kind != "snapshot") 0L else {

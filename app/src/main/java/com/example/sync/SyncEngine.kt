@@ -355,14 +355,20 @@ class SyncEngine(
         var startedAgain = false
     }
 
-    /** The space is gone from the post box (404 `no_space`): the same space again, everything to send (SPEC 7). */
+    /**
+     * The space is gone from the post box (404 `no_space`): the same space again, everything to
+     * send (SPEC 7). Marked before the space is made: if this is cut short (the job cancelled,
+     * the process ended), the next sync finds no space again and does it all again; made first,
+     * an empty space would be found and the library never sent to it.
+     */
     private suspend fun recreateSpace(client: SyncClient, auth: SyncClient.Auth) {
+        library.markAllForSpaceAgain()
         client.createSpace(auth)
         state.snapshotGroup = null
         state.deltasSinceSnapshot = 0L
         state.lastSnapshotAt = now()
         // What a newer app sent went with the space; nothing is left to read again.
-        startAgain()
+        readFromStart()
     }
 
     /**
@@ -371,13 +377,23 @@ class SyncEngine(
      * device's own batches too, [SyncState.readOwnBatches]) marks those records clean again, so
      * only what it lost is sent. Batches from a newer app that are still there are noted again
      * as they are read.
+     *
+     * Marked first (one transaction), then the cursor reset: if the marking is cut short, the
+     * cursor is still above `last` and the next sync starts again. The other way round, a cursor
+     * of 0 with nothing marked would never start again, and what the post box lost was not sent.
      */
     private suspend fun startAgain() {
-        state.cursor = 0L
+        library.markAllForSpaceAgain()
+        readFromStart()
+    }
+
+    /** The cursor back to 0, reading this device's own batches too; what was skipped or uploaded before is forgotten. */
+    private fun readFromStart() {
+        state.readOwnBatches = true
         state.newerBatchId = 0L
         state.newerSkippedBy = 0L
-        state.readOwnBatches = true
-        library.markAllForSpaceAgain()
+        state.highestOwnId = 0L
+        state.cursor = 0L
     }
 
     /** Fetches and applies everything after the cursor (SPEC 4, "Pull"); returns records that changed the library. */
@@ -395,10 +411,13 @@ class SyncEngine(
             // A post box that lost its database, or was restored from an older copy, gives out
             // ids again from a lower number: with the cursor above the highest it ever gave out,
             // every new batch would be skipped and what it lost never sent again. Start again
-            // from 0 (SPEC 7; the space is there, so it is not made again). Once per sync, so a
-            // post box that keeps answering a low `last` cannot keep this device busy.
+            // from 0 (SPEC 7; the space is there, so it is not made again). The same when an id
+            // it gave this device's own uploads is above it: the cursor is still below this
+            // device's last push (the pull comes first), and that push is gone, its records
+            // marked clean. Once per sync, so a post box that keeps answering a low `last`
+            // cannot keep this device busy.
             val last = page.last
-            if (last != null && state.cursor > last && !pass.startedAgain) {
+            if (last != null && maxOf(state.cursor, state.highestOwnId) > last && !pass.startedAgain) {
                 pass.startedAgain = true
                 startAgain()
                 readOwn = true
@@ -436,10 +455,13 @@ class SyncEngine(
 
     /**
      * Applies the latest snapshot and moves the cursor to its `base`. Not past [last] (the
-     * highest id the post box had given out, if it said): a base above it was sent by a device
-     * that had not yet noticed the post box lost batches, and with the cursor there this device
-     * would skip the batches given those ids again (and start again at every sync). Then the
-     * cursor stays and the deltas after it are read as usual.
+     * highest id the post box had given out, if it said). The post box refuses a snapshot whose
+     * base is above every batch id it holds (sync/server's `postSnapshotPart`), so a stored one
+     * is always below `last`; this is a defence against a post box that does not check (SPEC 5
+     * does not say it must). There, a base above `last` came from a device that had not yet
+     * noticed the post box lost batches, and with the cursor there this device would skip the
+     * batches given those ids again (and start again at every sync); the cursor stays instead
+     * and the deltas after it are read as usual.
      */
     private suspend fun applySnapshot(client: SyncClient, auth: SyncClient.Auth, keys: SyncKeys, last: Long?): Int {
         val snapshot = client.snapshot(auth) ?: return 0
@@ -518,8 +540,13 @@ class SyncEngine(
             sendDelta(client, auth, keys, records.subList(0, records.size / 2))
             sendDelta(client, auth, keys, records.subList(records.size / 2, records.size))
         } else {
-            client.postDelta(auth, blob)
+            noteOwnId(client.postDelta(auth, blob))
         }
+    }
+
+    /** The post box stored one of this device's uploads under [id] ([SyncState.highestOwnId]). */
+    private fun noteOwnId(id: Long) {
+        if (id > state.highestOwnId) state.highestOwnId = id
     }
 
     /**
@@ -543,7 +570,7 @@ class SyncEngine(
         val group = SyncBase64.encodeUrl(SyncCrypto.randomBytes(16, random))
         val base = state.cursor
         try {
-            parts.forEachIndexed { i, blob -> client.postSnapshotPart(auth, blob, group, i, parts.size, base) }
+            parts.forEachIndexed { i, blob -> noteOwnId(client.postSnapshotPart(auth, blob, group, i, parts.size, base)) }
         } catch (e: SyncHttpException) {
             state.lastSnapshotAt = now()
             state.deltasSinceSnapshot = 0

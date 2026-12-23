@@ -211,6 +211,27 @@ class SyncStorageTest {
     }
 
     @Test
+    fun `joining again keeps an unchanged record's version as it is, whoever made it`() = runBlocking {
+        // "me" sorts after "B": with a version of its own, a tie of `u` would go to this device.
+        val lib = library("me")
+        val watch = rec("""{"t":"watch","k":"vid1","u":$clock,"d":"B","x":false,"p":12.5,"n":600,"f":0.5,"f0":$clock,"l":$clock,"m":false,"plays":{"B":1},"heard":{"B":12},"ti":"T","ci":"UCc","cn":"C"}""")
+        val sub = rec("""{"t":"sub","k":"UCaaaaaaaaaaaaaaaaaaaaaa","u":$clock,"d":"B","x":false,"name":"Chan","at":$clock}""")
+        // Its own time is older than its version (a rename): marked with its own time, as before.
+        val search = rec("""{"t":"search","k":"lofi","u":${clock + 5},"d":"B","x":false,"at":$clock}""")
+        lib.apply(listOf(watch, sub, search))
+        lib.markStopped()
+        clock += 60_000
+        lib.markAllForJoin()
+        val dao = db.syncDao()
+        // Own time = the version's `u`: that version, its maker and exact position included, to
+        // be sent in case the space lacks it; the space's copy then changes nothing anywhere.
+        assertSnapshotIs(listOf(watch, sub, search.with(u = clock - 60_000, d = "me")), lib)
+        assertTrue(dao.all().all { it.dirty && !it.extra.contains(SyncLibrary.AT_STOP) })
+        assertEquals(0, lib.apply(listOf(watch, sub)))
+        assertFalse(dao.get("watch", "vid1")!!.dirty || dao.get("sub", "UCaaaaaaaaaaaaaaaaaaaaaa")!!.dirty)
+    }
+
+    @Test
     fun `applied records reach the tables and read back exactly`() = runBlocking {
         val lib = library()
         val dao = db.syncDao()

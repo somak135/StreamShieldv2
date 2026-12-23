@@ -80,6 +80,16 @@ class SyncState(private val store: SyncStateStore, private val defaultName: Stri
         get() = store.getLong(CURSOR, 0L)
         set(value) = store.putLong(CURSOR, value)
 
+    /**
+     * The highest id the post box gave this device's own uploads (deltas and snapshot parts)
+     * since it began or last started again (0: none). The pull comes before the push, so the
+     * cursor stays below this device's last push until its next pull; a post box restored to a
+     * copy from in between has lost that push, which only this id shows (`last` below it, SPEC 7).
+     */
+    var highestOwnId: Long
+        get() = store.getLong(HIGHEST_OWN_ID, 0L)
+        set(value) = store.putLong(HIGHEST_OWN_ID, value)
+
     var deltasSinceSnapshot: Long
         get() = store.getLong(DELTAS, 0L)
         set(value) = store.putLong(DELTAS, value)
@@ -164,6 +174,7 @@ class SyncState(private val store: SyncStateStore, private val defaultName: Stri
         this.secret = secret
         serverUrl = url
         cursor = 0L
+        highestOwnId = 0L
         deltasSinceSnapshot = 0L
         lastSnapshotAt = now
         snapshotGroup = null
@@ -180,6 +191,7 @@ class SyncState(private val store: SyncStateStore, private val defaultName: Stri
     fun end() {
         secret = null
         cursor = 0L
+        highestOwnId = 0L
         deltasSinceSnapshot = 0L
         lastSnapshotAt = 0L
         snapshotGroup = null
@@ -201,6 +213,7 @@ class SyncState(private val store: SyncStateStore, private val defaultName: Stri
         const val DEVICE_NAME = "device_name"
         const val SERVER_URL = "server_url"
         const val CURSOR = "cursor"
+        const val HIGHEST_OWN_ID = "highest_own_id"
         const val DELTAS = "deltas_since_snapshot"
         const val SNAPSHOT_AT = "last_snapshot_at"
         const val SNAPSHOT_GROUP = "snapshot_group"

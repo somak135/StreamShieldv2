@@ -807,6 +807,10 @@ internal class SyncLibrary(
      * to be sent. Nothing is removed from the space: this device's removals are forgotten, not
      * sent. Returns how many records were marked.
      *
+     * One exception to "this device": a record unchanged since sync stopped whose own time is
+     * the `u` of the version it has keeps that version whole (maker and exact values), so it
+     * meets the space's copy as the same version and is not sent again.
+     *
      * Forgotten first: the tombstones and `clear` records this device kept after Stop syncing
      * (the removals of a space it synced with before). Sent, they would remove that space's
      * records, and an old `clear` its whole older history; kept but not sent they hid them on
@@ -827,8 +831,18 @@ internal class SyncLibrary(
         val self = selfId()
         forEachLive(src, rows) { t, k, live, row ->
             seen += id(t, k)
+            val u = joinU(live, row)
+            if (row != null && !row.x && u == row.u) {
+                // Unchanged since sync stopped, and its own time is its version's `u` (made from
+                // one clock reading, as most are): that version as it is, its maker and exact
+                // values kept. With this device as maker the tie with the space's copy went by
+                // device id, and a larger id sent again every unchanged record another device
+                // made; with the exact values dropped one version had two contents.
+                sync.upsert(row.copy(dirty = true, extra = encodeExtra(parseExtra(row.extra) - AT_STOP)))
+                return@forEachLive
+            }
             val extra = if (row == null || row.x) "" else encodeExtra(localExtra(t, parseExtra(row.extra)))
-            sync.upsert(SyncRecordEntity(t, k, joinU(live, row), self, false, true, extra))
+            sync.upsert(SyncRecordEntity(t, k, u, self, false, true, extra))
         }
         // The rest: records no table holds, and versions whose table row went while sync was off.
         val left = rows.values.filter { id(it.type, it.key) !in seen }

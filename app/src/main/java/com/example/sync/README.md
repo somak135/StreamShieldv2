@@ -106,8 +106,9 @@ every record back as it came, in any order and batching, and again changes nothi
 changes that send unknown fields on; `SyncScannerTest` checks that ML Kit's start-up provider is
 gone and a scan sets ML Kit up (a second set-up does nothing); `SyncEngineTest` runs two or
 three devices, each with its own Room database (and, where it matters, its own clock), against
-`FakePostBox` (SPEC 5 in memory behind an OkHttp interceptor; it answers `last` and can be put
-back to an older copy of itself, as a post box whose database was restored). Stage 2:
+`FakePostBox` (SPEC 5 in memory behind an OkHttp interceptor; it answers `last`, refuses a
+snapshot `base` above every batch id it holds as `sync/server` does, and can be put back to an
+older copy of itself, as a post box whose database was restored). Stage 2:
 `SyncControllerTest` (the app's side with real engines and `FakePostBox`: start, scanned codes by
 kind, the invitation's time, debounce and cap, pushing on leaving, pulling on coming back, the
 start delay, devices, stop, errors), `SyncScheduleRuleTest`, `SyncWorkerTest` (the hourly job and
@@ -136,12 +137,14 @@ off and on, its sheets and dialog, its place between App and Diagnostics) and `S
   still succeeds, Diagnostics shows "Library too big for a snapshot" and the next try is at
   the next occasion (7 days or 2,000 batches later, not every sync). Sealing stops at the
   fifth part, so the check costs little.
-- **A lost library** (404 `no_space`, SPEC 7) is made again within the same sync: `PUT` the
-  space, cursor 0, every record this device holds marked to be sent again with the version it
-  has (`markAllForSpaceAgain`: the same space, so tombstones, `clear` records and records no
-  table holds go too, and an unchanged version changes nothing on the other devices), pull and
-  push once more (once only). What a newer app had sent went with it, so `skippedFrom` is
-  forgotten.
+- **A lost library** (404 `no_space`, SPEC 7) is made again within the same sync: every record
+  this device holds marked to be sent again with the version it has (`markAllForSpaceAgain`:
+  the same space, so tombstones, `clear` records and records no table holds go too, and an
+  unchanged version changes nothing on the other devices), `PUT` the space, cursor 0, pull and
+  push once more (once only). Marked before the `PUT`: a marking cut short (the job cancelled,
+  the process ended) leaves no space, so the next sync does it all again; the other way round,
+  it found an empty space and never sent the library. What a newer app had sent went with it,
+  so `skippedFrom` is forgotten.
 - **A full space** (507 `space_full` at the push) is compacted once per sync: a snapshot (the
   post box takes one that frees as much as it adds), then the batch again. Not while
   `skippedFrom` is set. A snapshot the post box refuses is tried again at the next occasion
@@ -214,29 +217,41 @@ off and on, its sheets and dialog, its place between App and Diagnostics) and `S
   (tombstones and `clear` records; sent, they would remove the space's records, an old clear
   its whole older history) and the versions whose table row went while sync was off (with a
   playlist, its items' versions). Nothing is removed from the space. Then every live record
-  gets a version of this device with its own time. The exception: a record that changed while
+  gets a version of this device with its own time. Two exceptions. A record that changed while
   sync was off (its `~atStop` differs, or it has none: not yet sent when sync stopped, or
   stopped by an older app) gets `max(own time, old u + 1)`. The recorder records nothing while
   sync is off, and with its own time a rename or a move (whose own times, created and added,
-  stay) would lose to the space's copy of the old version. Records no table holds are sent as
-  they are, except items of a playlist that is not on this phone.
+  stay) would lose to the space's copy of the old version. And an unchanged record whose own
+  time is its version's `u` (most are: both come from one clock reading) keeps that version
+  whole, its maker (`d`) and exact values included: with this device as maker, the tie with
+  the space's copy went by device id, and a device with a larger id sent again every unchanged
+  record the others had made. Records no table holds are sent as they are, except items of a
+  playlist that is not on this phone.
 - **Own batches after joining.** SPEC 4 skips a device's own batches; the first pull after a
   join (and after starting again from 0, below) reads them too, to the end
   (`read_own_batches` in the sync state, so a first sync that fails keeps it). A device keeps
   its id when it stops, so rejoining a space it synced with before needs them: what it removed
   while off comes back from its own versions, and its earlier removals win again over older
   versions from other devices (without them, another device's older subscription came back on
-  this phone alone). An unchanged record then meets the space's copy of its version and is not
-  sent again.
+  this phone alone). An unchanged record that kept its version (see "Joining only adds") then
+  meets the space's copy of it and is not sent again.
 - **A post box that lost batches** (a database restored from an older copy, SPEC 7). When the
-  cursor is above `last` in a batches answer, the device starts again from 0 within the same
-  sync, once per sync: every version it holds is marked to be sent as it is
-  (`markAllForSpaceAgain`, as for `no_space` but without the `PUT`), then everything is pulled
-  again, its own batches included, so records the post box still has are marked clean and only
-  what it lost is sent. A post box that leaves `last` out (built before it) is never taken for
-  one that lost batches. A snapshot whose `base` is above `last` (sent by a device that had not
-  noticed) is applied, but the cursor is not moved past `last`, so the batches given those ids
-  again are still read and the device does not start again at every sync.
+  cursor, or the highest id the post box gave this device's own uploads (`highest_own_id` in
+  the sync state), is above `last` in a batches answer, the device starts again from 0 within
+  the same sync, once per sync: every version it holds is marked to be sent as it is
+  (`markAllForSpaceAgain`, as for `no_space` but without the `PUT`), then the cursor goes to 0
+  and everything is pulled again, its own batches included, so records the post box still has
+  are marked clean and only what it lost is sent. The upload ids matter because the pull comes
+  before the push: the cursor stays below the device's last push until its next pull, and a
+  copy from in between has lost that push, whose records are already clean (a laptop closed
+  right after it synced). Marked before the cursor is reset, so a marking cut short starts
+  again at the next sync. A post box that leaves `last` out (built before it) is never taken
+  for one that lost batches. Not caught: other devices pushing after the restore until `last`
+  is back above this device's cursor and ids before it pulls (SPEC 7 has no signal for that).
+  The post box refuses a snapshot whose `base` is above every batch id it holds, so a stored
+  one is below `last`; should a post box not check, such a snapshot is applied but the cursor
+  is not moved past `last`, so the batches given those ids again are still read and the device
+  does not start again at every sync.
 - **Device names.** Each snapshot part carries `names`, every name this device knows (its own
   included). A device keeps the names it reads from a batch's `names` and then its `name` (the
   sender's own wins), never one for itself; the devices list and Diagnostics use them.
