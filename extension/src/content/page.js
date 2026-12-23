@@ -17,14 +17,35 @@
         return document.getElementById('movie_player') || document.querySelector('.html5-video-player');
     }
 
+    /** The video the address names (`/watch?v=`), or ''. */
+    function addressVideo() {
+        if (location.pathname !== '/watch') return '';
+        try {
+            return new URL(location.href).searchParams.get('v') || '';
+        } catch (e) {
+            return '';
+        }
+    }
+
+    /**
+     * The player's response, else the page's first one; of the two, the one for the video the
+     * address names when they differ. During an ad the player's response can be the ad's while
+     * the first one (on a page loaded at this address) is still the video's.
+     */
     function playerResponse() {
         var p = player();
+        var list = [];
         try {
             var r = p && typeof p.getPlayerResponse === 'function' ? p.getPlayerResponse() : null;
-            if (r && r.videoDetails) return r;
+            if (r && r.videoDetails) list.push(r);
         } catch (e) {}
         var w = window.ytInitialPlayerResponse;
-        return w && w.videoDetails ? w : null;
+        if (w && w.videoDetails) list.push(w);
+        var want = addressVideo();
+        for (var i = 0; i < list.length; i++) {
+            if (want && list[i].videoDetails.videoId === want) return list[i];
+        }
+        return list[0] || null;
     }
 
     function videoInfo() {
@@ -37,13 +58,17 @@
         var id = d.videoId || (vd && vd.video_id) || '';
         if (!id) return null;
         // Details and the microformat belong to the response's video; the player's own data
-        // can already be the next one.
+        // can already be the next one, or an ad.
         var sameAsResponse = !vd || !vd.video_id || vd.video_id === d.videoId;
+        // The player's own data describes the video reported (not an ad, not the next one).
+        var vdSame = !!vd && (!vd.video_id || vd.video_id === id);
         return {
             videoId: String(id),
             title: String(d.title || (vd && vd.title) || ''),
-            channelId: String(d.channelId || micro.externalChannelId || ''),
-            channelName: String(d.author || (vd && vd.author) || micro.ownerChannelName || ''),
+            // Only from the response of this video id (never the player's own data), so the
+            // channel is right whenever the video id is.
+            channelId: d.videoId ? String(d.channelId || micro.externalChannelId || '') : '',
+            channelName: String(d.author || micro.ownerChannelName || (vdSame && vd.author) || ''),
             duration: Number(d.lengthSeconds) || 0,
             live: !!(d.isLive || (vd && vd.isLive) ||
                 (micro.liveBroadcastDetails && micro.liveBroadcastDetails.isLiveNow)),

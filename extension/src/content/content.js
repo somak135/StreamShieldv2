@@ -35,7 +35,8 @@
     var watchedVideos = typeof WeakSet === 'function' ? new WeakSet() : null;
     var subCache = {};            // channelId -> true / false
     var likeCache = {};           // videoId -> 'like' / 'dislike' / ''
-    var lastTap = 0;
+    var lastTaps = {};            // 'sub:<channel>' / 'like:<video>' / ... -> when it was last pressed
+    var videoChannel = null;      // {videoId, id, name}: the watch page's channel, once the page's data named it
 
     // ---- Messages ---------------------------------------------------------------------------------
 
@@ -601,14 +602,22 @@
         return el;
     }
 
-    /** The channel a Subscribe button is for: the video's on a watch page, the page's on a channel page. */
+    /**
+     * The channel a Subscribe button is for: the video's on a watch page, the page's on a channel
+     * page. A video's channel is remembered once the page's data named it: during an ad the
+     * player's data names the ad, and the button (perhaps already showing "Subscribed") must
+     * still be the video's channel's, or a press would fall through to YouTube's sign-in prompt.
+     * The page's data gives the channel only from the same player response as the video id, so
+     * it needs no check against the player's own data (`consistent`).
+     */
     function channelForButton() {
-        if (watchIdFromUrl()) {
+        var vid = watchIdFromUrl();
+        if (vid) {
             var v = pageState.video;
-            if (v && v.videoId === watchIdFromUrl() && v.consistent !== false && /^UC[A-Za-z0-9_-]{22}$/.test(v.channelId)) {
-                return { id: v.channelId, name: v.channelName || '' };
+            if (v && v.videoId === vid && /^UC[A-Za-z0-9_-]{22}$/.test(v.channelId)) {
+                videoChannel = { videoId: vid, id: v.channelId, name: v.channelName || '' };
             }
-            return null;
+            return videoChannel && videoChannel.videoId === vid ? { id: videoChannel.id, name: videoChannel.name } : null;
         }
         if (isChannelPage()) {
             var c = pageState.channel;
@@ -767,8 +776,11 @@
         e.stopImmediatePropagation();
         if (e.type !== 'click') return;
         e.preventDefault();
-        if (Date.now() - lastTap < 500) return;
-        lastTap = Date.now();
+        // A double click on one button changes it once. Per button: one pause for all of them
+        // swallowed a press on Subscribe right after one on Like, with nothing recorded.
+        var control = sub ? 'sub:' + channel.id : like.kind + ':' + videoId;
+        if (Date.now() - (lastTaps[control] || 0) < 500) return;
+        lastTaps[control] = Date.now();
         if (sub) {
             send({ type: 'toggleSub', channel: channel }).then(function (r) {
                 if (!r || typeof r.subscribed !== 'boolean') return;

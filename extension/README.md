@@ -77,13 +77,13 @@ FFmpeg (to make a test clip). Without Playwright they are skipped.
 | File | What it checks |
 |---|---|
 | `test/vectors.test.mjs` | the shared cases of `sync/test-vectors.json`: keys, seal, batch, join and its check code (`752 218`), merge (both orders, idempotent), clears |
-| `test/roundtrip.test.mjs`, `test/roundtrip-idb.test.mjs` | the shared storage round trip (`roundtrip` in `sync/test-vectors.json`) on the in-memory store and on IndexedDB in Chromium: every record comes back for a snapshot as it came (unknown fields and types included), nothing pending, idempotent, also after sealing; re-sent as it came after joining (tombstones and clears unchanged); `removeMany` on IndexedDB |
-| `test/engine.test.mjs` | three browsers converge through an in-memory post box (start, invite, a join code answered once, both sides' check codes); dirty marks; paging; snapshots (folding, old tombstones, each delta counted once, parts filled by sealed size, at most four, a larger state noted and tried 7 days later); catching up from a snapshot (only when its base is above the cursor, once per group per sync, never by `oldest`); damaged batches; newer-version deltas and snapshots per SPEC 4, also with a changed body (no `records`) (`skippedFrom` / `skippedBy`, no snapshot meanwhile, read again by a newer build); a space the post box lost (404 `no_space`, made again once per sync, its clears sent again); a full space (507: compacted by a snapshot, then pushed; not again for 6 h when that did not help; none while newer batches wait); a stalled call ends the run; starting / joining when the first sync fails; the post box fixed while syncing; offline; wrong codes; clearing history (also with clocks that differ: changes above a known clear, a clear above every watch); a browser that cleared its history before syncing, starting or joining, loses nothing of the other device's; pulled versions that win over a waiting change are not sent back; stop; likes; progress counting |
+| `test/roundtrip.test.mjs`, `test/roundtrip-idb.test.mjs` | the shared storage round trip (`roundtrip` in `sync/test-vectors.json`) on the in-memory store and on IndexedDB in Chromium: every record comes back for a snapshot as it came (unknown fields and types included), nothing pending, idempotent, also after sealing; re-sent after joining another space (live records at their own time, tombstones and clears forgotten) and after the space was lost or forgotten (every record exactly as it came); `removeMany` on IndexedDB |
+| `test/engine.test.mjs` | three browsers converge through an in-memory post box (start, invite, a join code answered once, both sides' check codes); dirty marks; paging; snapshots (folding, old tombstones, each delta counted once, parts filled by sealed size, at most four, a larger state noted and tried 7 days later); catching up from a snapshot (only when its base is above the cursor, once per group per sync, never by `oldest`); damaged batches; newer-version deltas and snapshots per SPEC 4, also with a changed body (no `records`) (`skippedFrom` / `skippedBy`, no snapshot meanwhile, read again by a newer build); a space the post box lost (404 `no_space`, made again once per sync, its clears sent again); a post box that forgot batches (`last` below the cursor: read from 0, everything sent again as it is, once per sync; no `last` is never taken for it); device names carried in snapshot parts (`names`) and kept for the devices list; a full space (507: compacted by a snapshot, then pushed; not again for 6 h when that did not help; none while newer batches wait); a stalled call ends the run; starting / joining when the first sync fails; the post box fixed while syncing; offline; wrong codes; clearing history (also with clocks that differ: changes above a known clear, a clear above every watch); a browser that cleared its history before syncing, starting or joining, loses nothing of the other device's; joining only adds (starting or joining, none of the browser's earlier removals is sent, its live records go at their own time, the space's clear still applies to its older history); SPEC 3's clear rule for watches and searches, tombstones included; a subscription made on another device and pressed off here is sent and reaches it; pulled versions that win over a waiting change are not sent back; stop; likes; progress counting |
 | `test/postbox.test.mjs` | post box call timeouts (no answer, an answer that stops, a slow but steady answer, time to send a large request), errors read as before; the join page's 2 s polling (30 s after a 429) |
 | `test/resume.test.mjs` | the resume rule, the phone's cases |
 | `test/feeds.test.mjs`, `test/qr.test.mjs`, `test/build.test.mjs` | channel feeds; the QR encoder decoded by jsQR at all sizes; manifests and packages |
-| `test/content.test.mjs` | the content scripts on fixture pages imitating desktop YouTube: progress, ads, resume and its note (also in a tab opened in the background, never writing 0:00 first), autoplay / Next / `t=`, Subscribe and Like only when signed out, channel pages and in-page navigation |
-| `test/extension.test.mjs` | the built extension (host permission for YouTube only: the post box through CORS) in three Chromium profiles syncing through a local fake post box, with the real content scripts: start, the phone invite as a QR code only, a browser joining another by its pasted join code (the check code on both sides: No does not join and shows a new code, Yes joins; a code someone answered first is refused), cross-device resume, likes, joining with the QR code answered at the rendezvous (No, then Yes; "your phone" when the phone sends no name), devices, stop, storage closed to the content script's world, the library page not redrawn while hidden or for every progress write. With `SS_SCREENSHOTS=<folder>` it saves the check code views in light and dark |
+| `test/content.test.mjs` | the content scripts on fixture pages imitating desktop YouTube: progress, ads, resume and its note (also in a tab opened in the background, never writing 0:00 first), autoplay / Next / `t=`, Subscribe and Like only when signed out (a "Subscribed" from another device pressed right after Like, a double click changing a button once, an ad or a pre-roll naming another video in the player's data), channel pages and in-page navigation |
+| `test/extension.test.mjs` | the built extension (host permission for YouTube only: the post box through CORS) in three Chromium profiles syncing through a local fake post box, with the real content scripts: start, the phone invite as a QR code only, a browser joining another by its pasted join code (the check code on both sides: No does not join and shows a new code, Yes joins; a code someone answered first is refused), cross-device resume, likes, a subscription from another browser pressed off and on again (right after Like; the change is in the batch sent), joining with the QR code answered at the rendezvous (No, then Yes; "your phone" when the phone sends no name), devices, stop, storage closed to the content script's world, the library page not redrawn while hidden or for every progress write. With `SS_SCREENSHOTS=<folder>` it saves the check code views in light and dark |
 
 ## Install for testing
 
@@ -164,21 +164,23 @@ Choices made where the spec was silent, ambiguous or in conflict, and known limi
    full space can be compacted"), then pushes again; not while `skippedFrom` is set. If that did
    not help (the snapshot refused, or still no room: the whole post box is full), it is not tried
    again for 6 hours, and the status line says "The sync space is full".
-4. **Joining with an existing library**: the browser's own records are re-made at their own time
-   (`l` / `at`) by this device and marked dirty just before the first pull rather than after it,
-   so records that only arrive in that pull are not re-sent as this browser's. Tombstones and
-   clears have no own time and go as they are (same `u` and `d`). Before starting or joining,
-   the browser's own `clear` records ("Clear all history" from before it synced) are deleted and
-   not sent, with the tombstones they cover: sent, they would also remove the other devices'
-   older history. SPEC 4 does not say this yet (reported as a contract gap; Android keeps its
-   own old clear to itself). Nothing is lost on either side. A record pulled whose version wins
-   over (or equals) a change still waiting here is no longer sent back (as on Android).
+4. **Joining only adds** (SPEC 4 and 6): when starting or joining, the browser first forgets its
+   own removals from before (every tombstone and `clear` record: "Clear all history", a video
+   removed from history, an unsubscribe, a like taken back, made here or kept from a space it
+   left) and never sends them, since they would remove the space's records on every device. Its
+   live records are then re-made at their own time (`l` / `at`) by this device and marked dirty,
+   in one step and before the first pull, so records that only arrive in that pull are not
+   re-sent as this browser's. The space's own clears do apply to that history: what is older
+   than a "Clear history" made in the space stays out. Live items of a playlist deleted before
+   joining are sent too (not shown anywhere unless the space has that playlist; Android leaves
+   them out). A record pulled whose version wins over (or equals) a change still waiting here
+   is not sent back (as on Android).
 5. **Clears**: a record turned into a tombstone by a `clear` takes the clear's `(u, d)`, so the
    result is the same whichever arrived first. A local change of a watch (or search) gets a `u`
    above its type's clear, and "Clear all history" gets a `u` above every watch this browser
-   knows (max(now, previous clear + 1, newest watch + 1)), as on Android, so clocks that differ
-   between devices neither hide a new watch on the other devices nor leave watches after a clear.
-   SPEC 3 states only `u = max(now, previous u + 1)` (reported as a contract gap).
+   knows, tombstones included (max(now, previous clear + 1, newest watch + 1)), as SPEC 3 says
+   and as on Android, so clocks that differ between devices neither hide a new watch on the
+   other devices nor leave watches after a clear.
 6. **Watch counts** (`plays`, `heard`) can differ slightly with arrival order when a removal or
    clear is involved: two live versions combine their counts, but a live version that wins over a
    tombstone keeps only its own (as the spec says). This follows from the spec's rules.
@@ -190,11 +192,19 @@ Choices made where the spec was silent, ambiguous or in conflict, and known limi
    search results) and only when the page clearly has nobody signed in (`ytcfg.LOGGED_IN`, else
    the masthead's Sign in button). The Subscribe button is recognised by YouTube's own component,
    so other page languages work (its label then stays YouTube's). YouTube's markup changes; the
-   selectors have fallbacks, and anything not found leaves the page as it is. They were tested on
-   fixture pages, not yet on the live site.
+   selectors have fallbacks, and anything not found leaves the page as it is. The video's
+   channel is taken from the player response of the video the address names (the page's first
+   response when the player's is an ad's) and remembered for that video, so during an ad, whose
+   data the player then shows, Subscribe still acts on the video's channel. A double click
+   changes a button once; each button has its own pause (one pause for all of them swallowed a
+   press on Subscribe right after one on Like). Either of these would explain the owner's
+   Firefox test in December 2026 ("Subscribed" pressed, Like sent, no subscription change
+   sent). Tested on fixture pages; on the live site only by the owner's hand tests, not during
+   ads.
 10. **Firefox**: `npx web-ext lint` gives 0 errors and 2 warnings: `data_collection_permissions`
     (required by addons.mozilla.org) is newer than the minimum version 128; older versions ignore
-    it. Not yet run in a real Firefox here (only Chromium in tests).
+    it. The owner ran it as a temporary add-on in Firefox 162 (December 2026); the tests here run
+    in Chromium only.
 11. **Device names** come from the user agent; Brave is told apart by `navigator.userAgentData`
     brands. The name can be changed under Sync → Advanced.
 12. **Icons** have the round launcher icon's look but are drawn from the logo's 1024 px PNG
@@ -237,14 +247,28 @@ Choices made where the spec was silent, ambiguous or in conflict, and known limi
     (it is drawn when shown).
 21. **A space the post box lost** (404 `no_space`, SPEC 7): the sync run makes it again with the
     same secret (`PUT`), sets the cursor to 0, forgets `skippedFrom` (what a newer version sent
-    went with the space), marks the whole library as when starting (its clears included: unlike
-    at the start, they belong to the space) and pulls and pushes again;
-    once per run, so a post box that keeps answering `no_space` gives the status line "Could not
-    sync: this sync space no longer exists on the post box. It will try again." Joining a space
-    that is gone still fails ("This sync space no longer exists on the post box"): the joining
-    browser does not make it again.
+    went with the space), marks every record it holds to be sent again exactly as it is (same
+    `u` and `d`; tombstones and clears included, as they belong to the space; as Android's
+    `markAllForSpaceAgain`) and pulls and pushes again; once per run, so a post box that keeps
+    answering `no_space` gives the status line "Could not sync: this sync space no longer exists
+    on the post box. It will try again." Joining a space that is gone still fails ("This sync
+    space no longer exists on the post box"): the joining browser does not make it again.
+    SPEC 7 says "as when it started syncing", which since "joining only adds" would also forget
+    the removals; reported as a contract gap.
 22. **Post box calls time out** (`DEFAULT_TIMEOUTS` in `postbox.js`): 30 s until the answer
     starts (plus time to send a large request, at about 25,000 characters a second) and 30 s
     without any data while reading it, however long the whole answer takes. Then the call counts
     as no connection: the sync run ends ("No connection to the post box") and the next one starts
     afresh; a join page goes on polling.
+23. **A post box that forgot batches** (SPEC 5 `last`, SPEC 7): when a pull answer's `last` (the
+    highest batch id the post box ever gave out) is below the cursor, the post box lost its
+    database or was restored from an older copy. The browser marks every record it holds to be
+    sent again as it is (as for `no_space`), sets its cursor to 0 (after marking, so stopping in
+    between cannot leave a cursor of 0 with nothing marked), forgets `skippedFrom` and reads
+    everything again, a snapshot first if there is one; once per sync run. Only a number counts:
+    a post box that sends no `last` (built before it) is never taken for one that forgot.
+24. **Device names in snapshots** (SPEC 2): every snapshot part carries `names`, the names of
+    every device this browser knows (its own included). Names are kept from a delta's or part's
+    `name` and from a part's `names` for the devices list; a part's own `name` wins over what
+    another device's `names` says, this browser's own entry is never taken from others, and
+    entries that are not text (or not a device id) are skipped.

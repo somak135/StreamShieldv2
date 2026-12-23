@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { build } from '../scripts/build.mjs';
-import { answerJoin, joinCode as makeJoinCode, newJoinKeys, parseCode, randomId } from '../src/lib/crypto.js';
+import { answerJoin, deriveSpaceKeys, joinCode as makeJoinCode, newJoinKeys, openBatch, parseCode, randomId } from '../src/lib/crypto.js';
 import { FakePostBox } from './fake-postbox.mjs';
 import { CHANNEL_A, watchPage } from './fixtures/youtube.mjs';
 
@@ -275,6 +275,37 @@ test('three browsers sync through the post box', { skip, timeout: 240000 }, asyn
     const liked = await a.msg({ type: 'list', list: 'LIKED' });
     assert.deepEqual(liked.items.map((r) => r.videoId), ['vidCCCCCCC03']);
     assert.equal(liked.items[0].ti, 'Third video');
+
+    // The subscription B got from A: "Subscribed" pressed on B (right after Like there, as in
+    // the owner's Firefox test) unsubscribes, B sends it and A hears of it; pressed again, A has
+    // it back.
+    const keys = await deriveSpaceKeys(parseCode(invite).secret);
+    const subsSentBy = async (who) => {
+        const out = [];
+        for (const d of box.space(keys.spaceId).deltas.filter((x) => x.device === who)) {
+            out.push(...(await openBatch(keys, who, 'delta', d.blob)).records.filter((r) => r.t === 'sub'));
+        }
+        return out;
+    };
+    const bId = (await b.msg({ type: 'syncState' })).deviceId;
+    await ytb.waitForTimeout(600);
+    await ytb.click('#like');
+    await ytb.click('#sub');
+    await ytb.waitForFunction(() => document.querySelector('#sub').textContent.trim() === 'Subscribe');
+    assert.deepEqual(await ytb.evaluate(() => window.__prompts), [], 'YouTube never asked to sign in');
+    await b.msg({ type: 'syncNow' });
+    assert.deepEqual((await subsSentBy(bId)).map((r) => [r.k, r.x]), [[CHANNEL_A, true]], 'B sent the change');
+    await a.msg({ type: 'syncNow' });
+    assert.deepEqual((await a.msg({ type: 'subscriptions' })).items, [], 'unsubscribed on A');
+    await ytb.waitForTimeout(600);
+    await ytb.click('#like');
+    await ytb.click('#sub');
+    await ytb.waitForFunction(() => document.querySelector('#sub').textContent.trim() === 'Subscribed');
+    await ytb.waitForFunction(() => document.querySelector('#like').getAttribute('aria-pressed') === 'true');
+    await b.msg({ type: 'syncNow' });
+    await a.msg({ type: 'syncNow' });
+    assert.deepEqual((await a.msg({ type: 'subscriptions' })).items.map((s) => s.k), [CHANNEL_A], 'subscribed again on A');
+    assert.deepEqual((await a.msg({ type: 'list', list: 'LIKED' })).items.map((r) => r.videoId), ['vidCCCCCCC03']);
 
     // C: joins by showing a code that a phone scans and answers at the rendezvous. The phone
     // shows the check code once its PUT succeeded; C asks whether it matches.
