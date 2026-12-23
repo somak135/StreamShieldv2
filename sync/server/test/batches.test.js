@@ -31,6 +31,7 @@ describe('POST /v1/spaces/{spaceId}/batches (delta)', () => {
             ],
             more: false,
             oldest: id1,
+            last: id3,
             snapshot: null,
         });
         expect(await space.bytes()).toBe(vectors.batch.sealedBase64.length + vectors.seal.sealedBase64.length + 4);
@@ -185,15 +186,16 @@ describe('GET /v1/spaces/{spaceId}/batches', () => {
         expect(page.batches.map((b) => b.id)).toEqual([ids[4]]);
         expect(page.more).toBe(false);
         page = await space.batches(`?after=${ids[4]}`);
-        expect(page).toEqual({ batches: [], more: false, oldest: ids[0], snapshot: null });
+        expect(page).toEqual({ batches: [], more: false, oldest: ids[0], last: ids[4], snapshot: null });
         // A cursor between ids works too.
         page = await space.batches(`?after=${ids[2] - 1}&limit=1`);
         expect(page.batches.map((b) => b.id)).toEqual([ids[2]]);
     });
 
-    it('an empty space has no oldest delta', async () => {
+    it('an empty space has no oldest delta, and its last counts other spaces', async () => {
+        const elsewhere = await (await newSpace()).postDelta('elsewhere');
         const space = await newSpace();
-        expect(await space.batches()).toEqual({ batches: [], more: false, oldest: null, snapshot: null });
+        expect(await space.batches()).toEqual({ batches: [], more: false, oldest: null, last: elsewhere, snapshot: null });
     });
 
     it('sends 100 by default and at most 200', async () => {

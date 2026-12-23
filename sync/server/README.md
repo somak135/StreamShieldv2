@@ -110,7 +110,7 @@ As in SPEC section 5. All answers are JSON with `Access-Control-Allow-Origin: *`
 | `GET /v1/health` | `{"ok":true,"v":1}` |
 | `PUT /v1/spaces/{spaceId}` | 201 / 200 `{"ok":true}`, 409 `exists`, 429 `rate_limited` (10 new spaces per IP address, IPv6 per /64, per UTC day; 20 on the whole post box in any 24 hours) |
 | `POST /v1/spaces/{spaceId}/batches` | 200 `{"id":n}`, 413 `too_large` (blob over 1,500,000 chars, or a snapshot of more than 4 parts), 507 `space_full` (space over 50,000,000 chars, or the post box over 400,000,000) |
-| `GET /v1/spaces/{spaceId}/batches?after=&limit=` | `{"batches":[…],"more":…,"oldest":…,"snapshot":…}` |
+| `GET /v1/spaces/{spaceId}/batches?after=&limit=` | `{"batches":[…],"more":…,"oldest":…,"last":…,"snapshot":…}` (`last`: the highest batch id ever given out, in any space; 0 before the first) |
 | `GET /v1/spaces/{spaceId}/snapshot` | `{"group","base","parts":[{"part","device","blob"}]}`, 404 `no_snapshot` |
 | `GET /v1/spaces/{spaceId}/devices` | `{"devices":[{"device","first","last"}]}` |
 | `PUT /v1/rendezvous/{rid}` | 201 `{"ok":true}`, 409 `exists`, 413 `too_large` (over 4096 bytes), 429 |
@@ -122,22 +122,21 @@ and `X-Device: <deviceId>`: 401 `unauthorized` (missing, malformed or wrong toke
 
 ## Notes
 
-Decisions where SPEC leaves room, or where this differs from the original task:
+How this post box does what SPEC asks, and decisions where SPEC leaves room:
 
 - **Test package.** `@cloudflare/vitest-pool-workers` is deprecated on npm ("renamed to
   `@cloudflare/vitest-plugin`… will not receive future updates", last release October 2026, only
   for Vitest 4). The tests use its successor `@cloudflare/vitest-plugin` 1.13.2 with Vitest 5.1.2
   and wrangler 4.177.0 (pinned exactly).
-- **Rendezvous rate limit.** SPEC section 6 has the joining device poll every 2 s for up to 10
-  minutes (300 calls), more than the 60 calls per 10 minutes of section 5. So polls that find
-  nothing yet are not counted; a `PUT` and a `GET` that hands a body over are. Once an address
-  has used its 60, every rendezvous call from it gets 429 until the window ends (a poll then
-  does not take the body). Windows are fixed (10-minute and UTC-day blocks), not sliding.
-  Storing a body also deletes every expired one, so the table holds at most ten minutes of them.
+- **Rendezvous rate limit.** As SPEC section 5 says, polls that find nothing yet are not
+  counted (a joining device polls every 2 s for up to 10 minutes, 300 calls); a `PUT` and a
+  `GET` that hands a body over are. Windows are fixed (10-minute and UTC-day blocks), not
+  sliding. Storing a body also deletes every expired one, so the table holds at most ten
+  minutes of them.
 - **Counted addresses.** Rate limits count an IPv4 address as it is and an IPv6 address by its
   /64 (one subscriber usually has a whole /64); `::ffff:a.b.c.d` counts as `a.b.c.d`.
-- **Limits beyond SPEC** (so that the free database cannot be filled from outside): at most 20
-  new spaces on the whole post box in any 24 hours (`NEW_SPACES_PER_DAY`; 429
+- **Limits for the whole post box** (SPEC section 5; they keep the free database from being
+  filled from outside): at most 20 new spaces in any 24 hours (`NEW_SPACES_PER_DAY`; 429
   `rate_limited`, like the per-address limit; refused tries do not use it up), at most
   400,000,000 blob characters in all spaces together (507 `space_full`, like a full space), and
   spaces no device has called for 180 days are deleted by the daily clean-up (with their
@@ -153,18 +152,22 @@ Decisions where SPEC leaves room, or where this differs from the original task:
   object with base64url `pub` and a non-empty string `blob`).
 - **Batch ids** come from one counter for the whole database: they grow within a space but are
   not consecutive.
+- **`last`** in a batches answer is that counter: the highest batch id the post box has ever
+  given out, in any space (deltas and snapshot parts). It is SQLite's own record for the
+  `AUTOINCREMENT` column (`sqlite_sequence`, a table of two rows), read in the same transaction
+  as the page, so it is at least every id sent and the snapshot's `base`. Deleting rows
+  (compaction, a dropped snapshot, a deleted space, also one deleted by hand as shown above)
+  never lowers it; it is 0 before the first batch and never null. It goes down only when the
+  database is lost or restored from an older copy, and that is what it is for: a device whose
+  cursor is above it starts again from 0 and sends its library again (SPEC section 7).
 - **Paging.** An answer carries at most `limit` deltas and about 4,000,000 characters of blobs
   (always at least one delta), with `more: true` when there are more. Keep asking while `more`.
 - **When to fetch the snapshot.** When an answer's `snapshot.base` is greater than the `after`
   the device sent, deltas up to `base` may be gone: the device ignores that page, fetches the
   snapshot, applies it, sets its cursor to `base` and asks for deltas after it. Compare with the
-  `after` that was sent, not with a cursor already moved by the page. SPEC section 4 says
-  "cursor below `oldest`" instead, which does not work: `oldest` is null when compaction
-  left no delta (a device asking `after` an id below `base` then gets `batches: []`,
-  `oldest: null` and would miss everything up to `base`), and since ids are not consecutive
-  a fresh cursor is nearly always below `oldest`. `oldest` (smallest delta id kept, null
-  when none) is informational. `oldest` and `snapshot` are read in the same transaction as
-  the batches sent.
+  `after` that was sent, not with a cursor already moved by the page. As SPEC section 4 says,
+  `oldest` (smallest delta id kept, null when none) is for information only. `oldest` and
+  `snapshot` are read in the same transaction as the batches sent.
 - **Snapshot groups.** A group's `parts` and `base` are fixed by its first part (later parts that
   differ: 400). A part sent again answers the id stored the first time, and completes the group
   if all its parts are there but completing failed earlier (the first try got an error).
@@ -196,15 +199,6 @@ Decisions where SPEC leaves room, or where this differs from the original task:
 
 Points for SPEC that the post box cannot settle (it cannot read the batches); not changed here:
 
-- **When to fetch the snapshot**: see above; SPEC section 4 should use `snapshot.base > after`.
-- **Batches of a newer version.** SPEC section 2 keeps a batch with a newer `v` on the post box,
-  but a version 1 device that skipped it still sends snapshots with `base` = its cursor, and the
-  post box then deletes it with the other deltas. Suggested rule: such a device sends
-  `base` = min(cursor, id of the first skipped batch - 1), or no snapshot until it is updated.
-- **Join with a code.** The first `PUT` to a `rid` wins, so someone who sees the QR code could
-  hand the new device their own secret, and it would push its library to them. Suggested: both
-  devices show a 6-digit check code from `HKDF-SHA256(ikm=Z, salt=UTF-8 rid,
-  info="ss-join-check", L=4)` (unsigned, mod 10^6, zero-padded), and the new device joins only
-  after the user confirms they match.
-- **Snapshot size.** SPEC sets no limit on parts; this post box takes at most 4 (see above). For
-  larger libraries SPEC could add `GET /snapshot?part=N` (one part per request).
+- **Snapshot size.** SPEC allows at most 4 parts (6 MB sealed), which one `GET /snapshot` sends
+  within the free plan's CPU time (see above). For larger libraries SPEC could add
+  `GET /snapshot?part=N` (one part per request).
