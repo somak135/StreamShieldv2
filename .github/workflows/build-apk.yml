@@ -4,12 +4,16 @@
 # "StreamShield-apk" artifact and (pushes to main) published as the "latest" pre-release, whose
 # download link needs no GitHub account when the repository is public. Pushing a version tag
 # (v1.0.0, v1.1.0, ...) publishes a permanent release named after the tag instead.
+# The "latest" release also carries version.json, which the app's update check reads
+# (update/UpdateRule.kt); pushes that only change documentation build nothing, so phones are not
+# offered an "update" with the same app.
 name: Build APK
 
 on:
   push:
     branches: [main]
     tags: ['v*']
+    paths-ignore: ['*.md', '**/*.md', 'docs/**']
   pull_request:
   workflow_dispatch:
 
@@ -67,6 +71,20 @@ jobs:
           mkdir -p dist
           cp app/build/outputs/apk/fast/app-fast.apk dist/StreamShield.apk
 
+      # For the app's update check: the build number (= versionCode), the commit and its first
+      # line, and the APK's size and SHA-256, which the app checks before installing.
+      - name: Describe the build
+        run: |
+          jq -n --argjson versionCode ${{ github.run_number }} \
+            --arg commit "${GITHUB_SHA::7}" \
+            --arg builtAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg notes "$(git log -1 --format=%s)" \
+            --argjson size "$(stat -c%s dist/StreamShield.apk)" \
+            --arg sha256 "$(sha256sum dist/StreamShield.apk | cut -d' ' -f1)" \
+            '{versionCode: $versionCode, commit: $commit, builtAt: $builtAt, notes: $notes, size: $size, sha256: $sha256}' \
+            > dist/version.json
+          cat dist/version.json
+
       - name: Upload APK
         uses: actions/upload-artifact@v5
         with:
@@ -82,7 +100,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
-          gh release create latest dist/StreamShield.apk \
+          gh release create latest dist/StreamShield.apk dist/version.json \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --prerelease \

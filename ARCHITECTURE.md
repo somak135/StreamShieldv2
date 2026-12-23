@@ -484,6 +484,15 @@ video.
 - `UpNextCache.kt`: the up-next cache (`cacheDir/upnext`): the next songs of YouTube Music's queue,
   fetched one at a time while music plays (NewPipe → `StreamChoice.audioPlan` → `RangeFetcher`).
 
+### `update/`
+- `UpdateRule.kt`: when the app looks for a newer build (once a day, only builds from GitHub,
+  versionCode > 1), whether it offers one, and the `version.json` the "Build APK" workflow
+  publishes on the "latest" release (pure Kotlin).
+- `AppUpdater.kt`: the check, the download (size and SHA-256 checked) and the install through
+  `PackageInstaller` (no confirmation on Android 12+ once "Install unknown apps" is allowed);
+  `UpdateInstallReceiver` (Android's answer) and `PackageReplacedReceiver` ("StreamShield
+  updated"). Shown by the You tab's card (`UpdateCard` in `LibraryScreen`) and Settings → App.
+
 ## Key flows
 
 **Downloads.** A Download button (player controls, Save sheet, every ⋮ menu, the strip above the

@@ -177,6 +177,19 @@ class ExampleRobolectricTest {
     }
 
     @Test
+    fun `update checks are on at first and their switch survives a backup`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = UserPreferencesRepository(context)
+        assertTrue(repo.preferencesFlow.first().updateChecks)
+        repo.setUpdateChecks(false)
+        val backup = repo.toBackupJson(repo.preferencesFlow.first())
+        assertFalse(backup.getBoolean("updateChecks"))
+        repo.setUpdateChecks(true)
+        repo.restoreFromBackup(backup)
+        assertFalse(repo.preferencesFlow.first().updateChecks)
+    }
+
+    @Test
     fun `still watching time survives a backup and odd restored times are clamped`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val repo = UserPreferencesRepository(context)

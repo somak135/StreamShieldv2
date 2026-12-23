@@ -534,6 +534,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     fun setAppVisible(visible: Boolean) {
         _appVisible.value = visible
+        // Back from Android's "Install unknown apps" page: the update goes on.
+        if (visible) updater.onAppShown()
         // A video opened in the first seconds otherwise waits ~0.5-1 s for the connection
         // (BrowserController.preconnect); the player page ignores this once it holds a page.
         if (visible) _preconnectRequests.tryEmit(Unit)
@@ -2747,6 +2749,37 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch { prefsRepo.setAskLanguage(name) }
     }
 
+    // -------------------------------------------------------------------------------------------
+    // App updates (update/AppUpdater.kt): GitHub's newest build, downloaded and installed here.
+    // -------------------------------------------------------------------------------------------
+
+    private val updater = com.example.update.AppUpdater(getApplication(), viewModelScope)
+    val updateState: StateFlow<com.example.update.UpdateUiState> = updater.state
+
+    init {
+        // Once a day: first 10 s after start (not to slow the first video), then looked at hourly.
+        viewModelScope.launch {
+            delay(UPDATE_FIRST_CHECK_MS)
+            while (true) {
+                if (_appVisible.value) updater.checkIfDue(preferences.value.updateChecks)
+                delay(UPDATE_LOOK_EVERY_MS)
+            }
+        }
+    }
+
+    /** The You tab's card or Settings: download and install the newer build. */
+    fun startUpdate() = updater.update()
+
+    /** "Later": the card goes until an even newer build comes. */
+    fun updateLater() = updater.later()
+
+    /** Settings → "Check now". */
+    fun checkForUpdates() = updater.check()
+
+    fun toggleUpdateChecks(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setUpdateChecks(enabled) }
+    }
+
     // ---------------------------------------------------------------------------------------
     // YouTube's Like / Dislike buttons on a video page (kept in the app; no Google account)
     // ---------------------------------------------------------------------------------------
@@ -3440,6 +3473,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     }
 
     private companion object {
+        /** The first update check this long after start (not to slow the first video), then hourly looks. */
+        const val UPDATE_FIRST_CHECK_MS = 10_000L
+        const val UPDATE_LOOK_EVERY_MS = 60 * 60_000L
         /** Outlives the ViewModel (its own scope is cancelled before [onCleared]). */
         val finalFlushScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
     }

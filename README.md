@@ -43,10 +43,14 @@ Needs Android 7.0 or newer.
    Store. Choose to install anyway if you trust this page.
 4. Open StreamShield. There is nothing to sign in to.
 
-**Updating:** download the same link again and install it over the app you have; your library
-stays. The app doesn't check for updates itself. The
-[latest build](https://github.com/somak135/StreamShieldv2/releases/tag/latest) page shows when the
-current file was made.
+**Updating:** once a day the app looks for a newer version, and the You tab then shows
+**Update available**. Tap **Update**: it downloads the new version and installs it over the app
+you have, keeping your library. The first time, Android asks you to allow StreamShield to
+install apps (a switch in Android's settings); after that, updates install with that one tap
+(on Android 11 and older, Android asks you to confirm each one). The app closes while it
+updates, and a notification opens the new version. You can also install by hand: download the
+link above again and open it. Versions installed before this feature (December 2026) need that
+once.
 
 ### Had StreamShield before?
 
@@ -133,6 +137,7 @@ playlists, liked videos and Watch later are not imported; the app keeps its own.
 - **Copes with a bad connection:** a page that failed because the network dropped loads again by
   itself when the connection comes back within two minutes.
 - **Opens shared links:** share a YouTube or YouTube Music link from any app to StreamShield.
+- **Updates itself:** a newer version shows on the You tab; **Update** downloads and installs it.
 - **Light, dark or match the phone:** a soft cream light theme and a pure-black dark theme,
   applied to YouTube's pages too.
 
@@ -157,6 +162,9 @@ playlists, liked videos and Watch later are not imported; the app keeps its own.
     ready;
   - the SponsorBlock API (`sponsor.ajay.app`), which receives the ID of each video you open, while
     SponsorBlock is on;
+  - this project's GitHub page (`github.com`), once a day while **Check for updates** is on
+    (Settings → App), to see whether a newer version exists, and to download it when you tap
+    **Update**;
   - only if you turn on Ask (off by default): Google's Gemini API
     (`generativelanguage.googleapis.com`), with your own key. For each video you open Ask on, it
     receives the video's title, channel, description and captions (or its link, when it has none,

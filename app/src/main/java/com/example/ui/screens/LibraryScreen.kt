@@ -46,6 +46,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import com.example.ui.components.FlareSwitch
+import com.example.ui.components.flareTint
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -105,6 +107,10 @@ fun LibraryScreen(
     onOpenSettings: () -> Unit,
     downloadsSummary: String,
     onDownload: (DownloadTarget) -> Unit,
+    /** A newer StreamShield on GitHub (update/AppUpdater.kt): the card at the top. */
+    update: com.example.update.UpdateUiState = com.example.update.UpdateUiState(),
+    onUpdate: () -> Unit = {},
+    onUpdateLater: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     when (route) {
@@ -117,6 +123,9 @@ fun LibraryScreen(
             onOpenVideo = onOpenVideo,
             onCreatePlaylist = onCreatePlaylist,
             onOpenSettings = onOpenSettings,
+            update = update,
+            onUpdate = onUpdate,
+            onUpdateLater = onUpdateLater,
             modifier = modifier
         )
         // Shown by the activity (DownloadsScreen); nothing to draw here.
@@ -161,6 +170,9 @@ private fun LibraryRoot(
     onOpenVideo: (String, Int) -> Unit,
     onCreatePlaylist: (String) -> Unit,
     onOpenSettings: () -> Unit,
+    update: com.example.update.UpdateUiState,
+    onUpdate: () -> Unit,
+    onUpdateLater: () -> Unit,
     modifier: Modifier
 ) {
     var creating by remember { mutableStateOf(false) }
@@ -179,6 +191,10 @@ private fun LibraryRoot(
                     Icon(Icons.Outlined.Settings, contentDescription = "Settings")
                 }
             }
+        }
+
+        if (update.showCard) {
+            item(key = "update_card") { UpdateCard(update, onUpdate = onUpdate, onLater = onUpdateLater) }
         }
 
         item {
@@ -539,4 +555,77 @@ fun NameDialog(title: String, initial: String, confirmLabel: String, onConfirm: 
         confirmButton = { TextButton(onClick = { onConfirm(name) }, enabled = name.isNotBlank()) { Text(confirmLabel) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
+}
+
+/**
+ * "Update available" at the top of the You tab: the newer build on GitHub, what changed (its
+ * commit line), and Update / Later. While it downloads and installs, the card shows how far it is;
+ * Android then closes the app to replace it (update/AppUpdater.kt).
+ */
+@Composable
+internal fun UpdateCard(state: com.example.update.UpdateUiState, onUpdate: () -> Unit, onLater: () -> Unit) {
+    val latest = state.latest ?: return
+    androidx.compose.material3.Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .testTag("update_card")
+    ) {
+        Column(modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 8.dp)) {
+                Icon(
+                    androidx.compose.material.icons.Icons.Default.SystemUpdate,
+                    contentDescription = null,
+                    modifier = Modifier.flareTint()
+                )
+                Spacer(modifier = Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Update available", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    val day = com.example.update.UpdateRule.builtDay(latest.builtAt)
+                    Text(
+                        "Version ${latest.versionCode}" + (if (day.isNotEmpty()) " · $day" else ""),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            val note = when {
+                state.progress >= 0f -> "Downloading… ${(state.progress * 100).toInt()}%"
+                state.installing -> "Installing… StreamShield closes and updates in a moment."
+                state.needsPermission -> "In Android's settings, allow StreamShield to install apps, then come back."
+                state.error.isNotEmpty() -> state.error
+                else -> latest.notes
+            }
+            if (note.isNotBlank()) {
+                Text(
+                    note,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (state.error.isNotEmpty() && !state.busy) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 38.dp, top = 8.dp, end = 8.dp).testTag("update_note")
+                )
+            }
+            if (state.progress >= 0f) {
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { state.progress },
+                    modifier = Modifier.fillMaxWidth().padding(start = 38.dp, top = 10.dp, end = 8.dp, bottom = 10.dp)
+                )
+            } else if (state.installing) {
+                androidx.compose.material3.LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().padding(start = 38.dp, top = 10.dp, end = 8.dp, bottom = 10.dp)
+                )
+            } else {
+                Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                    TextButton(onClick = onLater, modifier = Modifier.testTag("update_later")) { Text("Later") }
+                    TextButton(onClick = onUpdate, modifier = Modifier.testTag("update_now")) {
+                        Text(if (state.error.isNotEmpty()) "Try again" else "Update", fontWeight = FontWeight.Bold, modifier = Modifier.flareTint())
+                    }
+                }
+            }
+        }
+    }
 }

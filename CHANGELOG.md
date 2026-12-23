@@ -29,6 +29,11 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **Update from inside the app.** Once a day the app looks for a newer version on GitHub (Settings
+  → App → Check for updates, on by default); the You tab then shows **Update available**, and
+  **Update** downloads it, checks it and installs it (the first time, Android asks to allow
+  StreamShield to install apps). GitHub no longer makes a new build when only documents change.
+
 - **Upright full screen stays.** Swiping down below a video went full screen for a moment and
   slid back (the newer Android WebView refused the request the way the app made it); it now
   stays, at any time after the video starts.

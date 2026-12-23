@@ -669,6 +669,7 @@ fun StreamShieldApp(
     val videoPage = playerExpanded && isYouTubeVideoPage(webPageUrl)
     // "Ask about this video" (optional): its sheet lies under the open video.
     val ask by viewModel.ask.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val askShown = ask.open && preferences.askEnabled && videoPage && !isInPipMode && ask.videoId == videoState.videoId
     // A YouTube video (not a song, download, Short or a closed one) minimizes into the live
     // floating card; everything else to the mini-player bar.
@@ -1181,6 +1182,9 @@ fun StreamShieldApp(
                                             onOpenSettings = viewModel::openSettings,
                                             downloadsSummary = downloadsSummary(offlineItems),
                                             onDownload = viewModel::requestDownload,
+                                            update = updateState,
+                                            onUpdate = viewModel::startUpdate,
+                                            onUpdateLater = viewModel::updateLater,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     }
@@ -1267,6 +1271,10 @@ fun StreamShieldApp(
                     onOpenSleepTimer = viewModel::openSleepSheet,
                     onSetStillWatching = viewModel::setStillWatchingMinutes,
                     onSetAskLanguage = viewModel::setAskLanguage,
+                    updateState = updateState,
+                    onToggleUpdateChecks = viewModel::toggleUpdateChecks,
+                    onCheckForUpdates = viewModel::checkForUpdates,
+                    onStartUpdate = viewModel::startUpdate,
                     onRefreshSmart = viewModel::refreshSmartNow,
                     onResetDownloadQuality = viewModel::resetDownloadQuality,
                     onExportBackup = { exportBackupLauncher.launch(BackupManager.defaultFileName()) },

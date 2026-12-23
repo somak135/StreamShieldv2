@@ -3,6 +3,8 @@ package com.example.ui
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -269,6 +271,51 @@ class SettingsScreenTest {
         show()
         scrollTo("setting_ask_switch")
         compose.onAllNodesWithTag("setting_ask_language_row").assertCountEquals(0)
+    }
+
+    @Test
+    fun `the App card shows the version, Check now, and Update when there is one`() {
+        var checks = 0
+        var updates = 0
+        val newer = com.example.update.UpdateRule.parse(
+            """{"versionCode":42,"builtAt":"2026-12-23T03:21:22Z","notes":"x","size":10,"sha256":"${"ab".repeat(32)}"}"""
+        )
+        var state by androidx.compose.runtime.mutableStateOf(com.example.update.UpdateUiState(installedCode = 40))
+        compose.setContent {
+            MaterialTheme {
+                SettingsScreen(
+                    preferences = ShieldPreferencesState(),
+                    blockCounts = BlockCounts(ads = 0, requests = 0),
+                    lastStart = null,
+                    pipStats = PipStats(0, 0, 0),
+                    recentBlocked = emptyList(),
+                    onClose = {}, onToggleAdBlock = {}, onToggleSponsorSkip = {}, onToggleBackgroundPlay = {},
+                    onToggleAutoPip = {}, onOpenSpeedSheet = {}, onSetThemeMode = {}, onResetCounts = {},
+                    onToggleAutoplay = {}, onToggleShowStartTime = {}, onSetSmartSize = {}, onRefreshSmart = {},
+                    onResetDownloadQuality = {}, onExportBackup = {}, onImportBackup = {}, onToggleAutoBackup = {},
+                    onChooseBackupFolder = {}, onBackupNow = {}, onImportTakeoutHistory = {},
+                    updateState = state,
+                    onCheckForUpdates = { checks++ },
+                    onStartUpdate = { updates++ }
+                )
+            }
+        }
+        scrollTo("setting_app_version")
+        compose.onNodeWithText("Version 40").assertExists()
+        compose.onNodeWithText("Not checked yet").assertExists()
+        compose.onNodeWithTag("setting_update_action").performClick()
+        assertEquals(1, checks)
+        state = com.example.update.UpdateUiState(installedCode = 40, latest = newer, lastCheckAt = System.currentTimeMillis())
+        compose.waitForIdle()
+        compose.onNodeWithText("Version 42 is available").assertExists()
+        compose.onNodeWithTag("setting_update_action").performClick()
+        assertEquals(1, updates)
+        scrollTo("setting_update_checks")
+        // Built outside GitHub (a PC build): nothing to check against.
+        state = com.example.update.UpdateUiState(installedCode = 1)
+        compose.waitForIdle()
+        compose.onNodeWithText("Built outside GitHub: no updates from here").assertExists()
+        compose.onAllNodesWithTag("setting_update_checks").assertCountEquals(0)
     }
 
     @Test

@@ -1,0 +1,356 @@
+package com.example.update
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.app.NotificationCompat
+import androidx.core.content.IntentCompat
+import com.example.BuildConfig
+import com.example.MainActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.io.IOException
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+
+/** What the You tab's card and Settings show about updates. */
+data class UpdateUiState(
+    val installedCode: Int = 0,
+    val installedName: String = "",
+    val latest: LatestBuild? = null,
+    val dismissedCode: Int = 0,
+    val lastCheckAt: Long = 0L,
+    val checking: Boolean = false,
+    /** Downloading: 0..1; -1 when not downloading. */
+    val progress: Float = -1f,
+    val installing: Boolean = false,
+    /** Android's "Install unknown apps" is off for StreamShield (asked once). */
+    val needsPermission: Boolean = false,
+    val error: String = ""
+) {
+    val available: Boolean get() = UpdateRule.isNewer(latest, installedCode)
+    val busy: Boolean get() = progress >= 0f || installing
+    /** The You tab's card: an update not set aside, or one being fetched or installed. */
+    val showCard: Boolean get() =
+        UpdateRule.showCard(latest, installedCode, dismissedCode) || busy || (available && (needsPermission || error.isNotEmpty()))
+}
+
+/**
+ * Looks for a newer build on GitHub, downloads it and installs it (Settings → "Check for updates"
+ * and the You tab's card; [UpdateRule] says when). The download must match the published size
+ * and SHA-256, and Android itself only installs it over this app if it is signed with the same
+ * key. The install goes through Android's [PackageInstaller]: once StreamShield may install apps
+ * (Android's "Install unknown apps", asked the first time), Android 12+ installs its own update
+ * without asking again ([PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED] with the
+ * UPDATE_PACKAGES_WITHOUT_USER_ACTION permission); older versions show their own confirmation.
+ * Android then stops the app; [PackageReplacedReceiver] posts "StreamShield updated".
+ *
+ * Main thread, except the network and file work (on [Dispatchers.IO]).
+ */
+class AppUpdater(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val http: OkHttpClient = DEFAULT_HTTP,
+    private val installedCode: Int = BuildConfig.VERSION_CODE,
+    private val installedName: String = BuildConfig.VERSION_NAME
+) {
+    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    private val _state = MutableStateFlow(
+        UpdateUiState(
+            installedCode = installedCode,
+            installedName = installedName,
+            latest = prefs.getString(KEY_LATEST, null)?.let(UpdateRule::parse),
+            dismissedCode = prefs.getInt(KEY_DISMISSED, 0),
+            lastCheckAt = prefs.getLong(KEY_LAST_CHECK, 0L)
+        )
+    )
+    val state: StateFlow<UpdateUiState> = _state.asStateFlow()
+
+    private var job: Job? = null
+
+    init {
+        // An install that Android turned down (reported by UpdateInstallReceiver).
+        scope.launch {
+            installFailures.collect { message ->
+                if (message != null) {
+                    installFailures.value = null
+                    _state.update { it.copy(installing = false, progress = -1f, error = message) }
+                }
+            }
+        }
+    }
+
+    /** Looks once a day (while [enabled]); also call when the app comes back to the front. */
+    fun checkIfDue(enabled: Boolean, now: Long = System.currentTimeMillis()) {
+        if (UpdateRule.shouldCheck(now, _state.value.lastCheckAt, enabled, installedCode)) check()
+    }
+
+    /** Looks now ("Check now" in Settings, or when due). */
+    fun check() {
+        if (_state.value.checking || _state.value.busy || !UpdateRule.looksForUpdates(installedCode)) return
+        _state.update { it.copy(checking = true) }
+        scope.launch {
+            val latest = runCatching { withContext(Dispatchers.IO) { fetchLatest() } }
+                .onFailure { android.util.Log.w("StreamShield", "Update check failed: ${it.javaClass.simpleName}: ${it.message?.take(120)}") }
+                .getOrNull()
+            val now = System.currentTimeMillis()
+            prefs.edit().putLong(KEY_LAST_CHECK, now).apply()
+            if (latest != null) {
+                prefs.edit().putString(KEY_LATEST, latestJson(latest)).apply()
+                android.util.Log.i("StreamShield", "Update check: newest ${latest.versionCode}, this is $installedCode")
+            }
+            _state.update { it.copy(checking = false, lastCheckAt = now, latest = latest ?: it.latest) }
+        }
+    }
+
+    /** "Later": the card goes until a newer build comes. */
+    fun later() {
+        val code = _state.value.latest?.versionCode ?: return
+        prefs.edit().putInt(KEY_DISMISSED, code).apply()
+        _state.update { it.copy(dismissedCode = code, error = "", needsPermission = false) }
+    }
+
+    /**
+     * "Update": downloads and installs. The first time Android asks to allow installing apps
+     * (its own settings page); coming back with it allowed goes on by itself ([onAppShown]).
+     */
+    fun update() {
+        val latest = _state.value.latest ?: return
+        if (_state.value.busy || !UpdateRule.isNewer(latest, installedCode)) return
+        if (!canInstall()) {
+            _state.update { it.copy(needsPermission = true, error = "") }
+            try {
+                context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } catch (_: Exception) {
+                _state.update { it.copy(error = "Allow StreamShield to install apps in Android's settings, then tap Update.") }
+            }
+            return
+        }
+        _state.update { it.copy(needsPermission = false, error = "", progress = 0f) }
+        job = scope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    val apk = download(latest) { p -> _state.update { s -> s.copy(progress = p) } }
+                    _state.update { it.copy(progress = -1f, installing = true) }
+                    install(apk)
+                }
+            }
+            result.onFailure { e ->
+                android.util.Log.w("StreamShield", "Update failed: ${e.javaClass.simpleName}: ${e.message?.take(160)}")
+                val message = (e as? UpdateException)?.message ?: "The update couldn't be downloaded. Check the connection and try again."
+                _state.update { it.copy(progress = -1f, installing = false, error = message) }
+                // A newer build may have replaced the one this was looking for.
+                if (e is UpdateException && e.recheck) check()
+            }
+        }
+    }
+
+    /** The app is in front again: after Android's "Install unknown apps" page, go on. */
+    fun onAppShown() {
+        if (_state.value.needsPermission && canInstall()) {
+            _state.update { it.copy(needsPermission = false) }
+            update()
+        }
+    }
+
+    private fun canInstall(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
+
+    private fun fetchLatest(): LatestBuild? {
+        val request = Request.Builder().url(UpdateRule.VERSION_URL).header("Cache-Control", "no-cache").build()
+        http.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+            val body = response.body?.string().orEmpty()
+            return UpdateRule.parse(body)
+        }
+    }
+
+    /** Downloads the published APK into the cache; it must match [latest]'s size and SHA-256. */
+    private fun download(latest: LatestBuild, onProgress: (Float) -> Unit): File {
+        val dir = File(context.cacheDir, "update").apply { mkdirs() }
+        dir.listFiles()?.forEach { it.delete() }
+        val file = File(dir, "StreamShield-${latest.versionCode}.apk")
+        val request = Request.Builder().url(UpdateRule.APK_URL).build()
+        http.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+            val body = response.body ?: throw IOException("no body")
+            val digest = MessageDigest.getInstance("SHA-256")
+            var read = 0L
+            var shown = -1
+            body.byteStream().use { input ->
+                file.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        output.write(buffer, 0, n)
+                        digest.update(buffer, 0, n)
+                        read += n
+                        if (read > UpdateRule.MAX_APK_BYTES) throw UpdateException(MISMATCH, recheck = true)
+                        val percent = (read * 100 / latest.size).toInt().coerceIn(0, 100)
+                        if (percent != shown) {
+                            shown = percent
+                            onProgress(percent / 100f)
+                        }
+                    }
+                }
+            }
+            val hash = digest.digest().joinToString("") { "%02x".format(it) }
+            if (read != latest.size || hash != latest.sha256) {
+                file.delete()
+                throw UpdateException(MISMATCH, recheck = true)
+            }
+        }
+        return file
+    }
+
+    /** Hands the APK to Android's installer; the result comes to [UpdateInstallReceiver]. */
+    private fun install(apk: File) {
+        val installer = context.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            setAppPackageName(context.packageName)
+            setSize(apk.length())
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) setInstallReason(PackageManager.INSTALL_REASON_USER)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            }
+        }
+        val sessionId = installer.createSession(params)
+        try {
+            installer.openSession(sessionId).use { session ->
+                session.openWrite("StreamShield.apk", 0, apk.length()).use { out ->
+                    apk.inputStream().use { it.copyTo(out) }
+                    session.fsync(out)
+                }
+                // For "StreamShield updated" after Android restarts the app.
+                prefs.edit().putLong(KEY_STARTED_AT, System.currentTimeMillis()).commit()
+                val intent = Intent(context, UpdateInstallReceiver::class.java).setAction(ACTION_INSTALL_STATUS)
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
+                session.commit(PendingIntent.getBroadcast(context, sessionId, intent, flags).intentSender)
+            }
+        } catch (e: Exception) {
+            runCatching { installer.abandonSession(sessionId) }
+            throw e
+        }
+    }
+
+    private class UpdateException(message: String, val recheck: Boolean = false) : IOException(message)
+
+    companion object {
+        private const val PREFS = "app_update"
+        private const val KEY_LATEST = "latest"
+        private const val KEY_DISMISSED = "dismissed_code"
+        private const val KEY_LAST_CHECK = "last_check_at"
+        private const val KEY_STARTED_AT = "install_started_at"
+        const val ACTION_INSTALL_STATUS = "com.example.update.INSTALL_STATUS"
+        private const val MISMATCH = "The download didn't match the published update. Try again."
+        private const val CHANNEL_ID = "app_updates"
+        private const val NOTIFICATION_ID = 7301
+        /** "StreamShield updated" only shortly after an install started from the app. */
+        private const val UPDATED_NOTICE_WINDOW_MS = 15 * 60 * 1000L
+
+        /** Failures Android reported for an install (UpdateInstallReceiver → the updater). */
+        internal val installFailures = MutableStateFlow<String?>(null)
+
+        private val DEFAULT_HTTP: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .build()
+        }
+
+        private fun latestJson(b: LatestBuild): String = org.json.JSONObject()
+            .put("versionCode", b.versionCode).put("commit", b.commit).put("builtAt", b.builtAt)
+            .put("notes", b.notes).put("size", b.size).put("sha256", b.sha256).toString()
+
+        /** After an update this app started: a notification to open the new version. */
+        internal fun onPackageReplaced(context: Context) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val started = prefs.getLong(KEY_STARTED_AT, 0L)
+            prefs.edit().remove(KEY_STARTED_AT).remove(KEY_DISMISSED).apply()
+            File(context.cacheDir, "update").listFiles()?.forEach { it.delete() }
+            if (started <= 0L || System.currentTimeMillis() - started > UPDATED_NOTICE_WINDOW_MS) return
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.getNotificationChannel(CHANNEL_ID) == null) {
+                manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "App updates", NotificationManager.IMPORTANCE_DEFAULT))
+            }
+            val open = PendingIntent.getActivity(
+                context, 0,
+                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle("StreamShield updated")
+                .setContentText("Tap to open the new version (${BuildConfig.VERSION_CODE}).")
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build()
+            try {
+                manager.notify(NOTIFICATION_ID, notification)
+            } catch (_: SecurityException) {
+                // Notifications not allowed: the app is simply there when opened.
+            }
+        }
+    }
+}
+
+/**
+ * Android's answer to an install: it may first need the user's confirmation (older Android, or
+ * when it does not allow an update without one), which is shown at once; a failure goes to the
+ * You tab's card. Success needs nothing here: Android stops the app to replace it.
+ */
+class UpdateInstallReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                val confirm = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java) ?: return
+                try {
+                    context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (_: Exception) {
+                    AppUpdater.installFailures.value = "Android didn't show its install screen. Try again."
+                }
+            }
+            PackageInstaller.STATUS_SUCCESS -> Unit
+            PackageInstaller.STATUS_FAILURE_ABORTED ->
+                AppUpdater.installFailures.value = "The update was cancelled."
+            else -> {
+                val detail = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
+                android.util.Log.w("StreamShield", "Update install failed: $detail")
+                AppUpdater.installFailures.value = "Android couldn't install the update" +
+                    (if (detail.isNotBlank()) " ($detail)." else ".")
+            }
+        }
+    }
+}
+
+/** This app was replaced by a newer version (MY_PACKAGE_REPLACED). */
+class PackageReplacedReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) AppUpdater.onPackageReplaced(context)
+    }
+}

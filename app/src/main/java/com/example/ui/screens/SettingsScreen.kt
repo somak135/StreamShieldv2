@@ -51,6 +51,8 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Update
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Card
@@ -183,6 +185,11 @@ fun SettingsScreen(
     onCheckGeminiKey: () -> Unit = {},
     /** The language Ask writes in (an English name from AskPrompts.LANGUAGES). */
     onSetAskLanguage: (String) -> Unit = {},
+    /** App updates (update/AppUpdater.kt): this version, the daily check, Check now / Update. */
+    updateState: com.example.update.UpdateUiState = com.example.update.UpdateUiState(),
+    onToggleUpdateChecks: (Boolean) -> Unit = {},
+    onCheckForUpdates: () -> Unit = {},
+    onStartUpdate: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onClose)
@@ -438,6 +445,16 @@ fun SettingsScreen(
                                 .testTag("setting_import_history_row")
                         )
                     }
+                }
+
+                item {
+                    AppUpdateCard(
+                        state = updateState,
+                        checksOn = preferences.updateChecks,
+                        onToggleChecks = onToggleUpdateChecks,
+                        onCheckNow = onCheckForUpdates,
+                        onUpdate = onStartUpdate
+                    )
                 }
 
                 item {
@@ -1023,6 +1040,58 @@ private fun AskSettingsCard(
         }
     }
     if (info) InfoDialog(title = "About Ask and your key", text = ASK_INFO_TEXT, onDismiss = { info = false })
+}
+
+/**
+ * Settings' "App" card: this version, "Check for updates" (once a day, from GitHub) and Check now /
+ * Update. Builds made elsewhere than GitHub (versionCode 1) do not look for updates.
+ */
+@Composable
+private fun AppUpdateCard(
+    state: com.example.update.UpdateUiState,
+    checksOn: Boolean,
+    onToggleChecks: (Boolean) -> Unit,
+    onCheckNow: () -> Unit,
+    onUpdate: () -> Unit
+) {
+    val looks = com.example.update.UpdateRule.looksForUpdates(state.installedCode)
+    SettingsSectionCard(title = "App") {
+        val status = when {
+            !looks -> "Built outside GitHub: no updates from here"
+            state.progress >= 0f -> "Downloading the update… ${(state.progress * 100).toInt()}%"
+            state.installing -> "Installing the update…"
+            state.checking -> "Checking…"
+            state.available -> "Version ${state.latest?.versionCode} is available"
+            state.lastCheckAt > 0L -> "Up to date · checked ${formatAgo(state.lastCheckAt)}"
+            else -> "Not checked yet"
+        }
+        SettingRow(
+            icon = Icons.Default.SystemUpdate,
+            title = "Version ${state.installedCode}",
+            subtitle = status,
+            modifier = Modifier.testTag("setting_app_version"),
+            trailing = if (looks && !state.busy) {
+                {
+                    SettingTextAction(
+                        text = if (state.available) "Update" else "Check now",
+                        onClick = if (state.available) onUpdate else onCheckNow,
+                        modifier = Modifier.testTag("setting_update_action")
+                    )
+                }
+            } else null
+        )
+        if (looks) {
+            SettingDivider()
+            SettingSwitchRow(
+                icon = Icons.Default.Update,
+                title = "Check for updates",
+                subtitle = "Once a day, on this app's GitHub page",
+                checked = checksOn,
+                onCheckedChange = onToggleChecks,
+                testTag = "setting_update_checks"
+            )
+        }
+    }
 }
 
 @Composable

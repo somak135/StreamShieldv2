@@ -487,6 +487,20 @@ installs on a phone over USB.
   `touchcancel` and YouTube stayed at 2x; the page then reported 2x as the user's speed and the
   app kept it for every video (found 2026-12-23). `shield.js` (`holdTouch`) does not adopt a rate
   change while a finger is on the player, and a cancelled touch there puts `config.speed` back.
+- **In-app updates** (`update/`, December 2026, owner's request: an Update button that downloads
+  and installs). The "Build APK" workflow publishes `version.json` next to StreamShield.apk on the
+  "latest" release (run number = versionCode, commit, its first line, APK size and SHA-256), and
+  skips pushes that only change `*.md` / `docs/`, so a phone is never offered the same app.
+  `UpdateRule` looks once a day (Settings → App → Check for updates) and only in builds from
+  GitHub (versionCode > 1; PC and AI Studio builds are 1). `AppUpdater` downloads to
+  `cacheDir/update`, checks size and SHA-256, and installs through `PackageInstaller` with
+  `USER_ACTION_NOT_REQUIRED` (+ `UPDATE_PACKAGES_WITHOUT_USER_ACTION`): Android 12+ installs an
+  app's own update without asking, once "Install unknown apps" is allowed for it (asked the
+  first time; coming back from that page goes on, `onAppShown`). Android only installs it over
+  the app when it is signed with the same key. `UpdateInstallReceiver` shows Android's own
+  confirmation when it asks for one and reports failures to the card;
+  `PackageReplacedReceiver` posts "StreamShield updated" after an update started from the app.
+  To test on the emulator, install a PC build made with `-PversionCode=<lower than GitHub's>`.
 - **Like / Dislike buttons** follow the Subscribe pattern (capture-phase stop, sync state call).
   Comments have Like buttons too ("Like this comment …"); they must stay YouTube's.
 - **Fast start warm-up.** `BrowserController.warmUp` must only load while the player page is
