@@ -1,17 +1,19 @@
 # Handoff: state of the fork, December 2026
 
 Where the fork [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) stands on
-2026-12-20, written at the end of the Google AI Studio sessions (October–December 2026) for the
-next phase on a Windows PC with Android Studio. Read [ARCHITECTURE.md](../ARCHITECTURE.md) and
-[AGENTS.md](../AGENTS.md) for how the app works; this file is about status, open problems and how
-to continue. The plan for a smoother, more app-like experience is in [ROADMAP.md](ROADMAP.md); the
-prompt for the PC session is in [PC_SESSION_PROMPT.md](PC_SESSION_PROMPT.md).
+2026-12-22, after the first PC phase (Claude Code on a Windows PC with Android Studio and an
+emulator, 2026-12-20 to 12-22; before that, Google AI Studio, October–December 2026). Read
+[ARCHITECTURE.md](../ARCHITECTURE.md) and [AGENTS.md](../AGENTS.md) for how the app works; this
+file is about status, keys, open problems and how to continue. What could come next, and what
+was decided against, is in [ROADMAP.md](ROADMAP.md); what changed, in
+[CHANGELOG.md](../CHANGELOG.md).
 
 ## 1. Identity, keys and install channels
 
 | | |
 |---|---|
-| Fork | `somak135/StreamShieldv2` (branch `main`), forked from the roommate's StreamShield |
+| Fork | `somak135/StreamShieldv2` (branch `main`), forked from [streamshield-app/StreamShield](https://github.com/streamshield-app/StreamShield) |
+| Restore point | tag `before-youtube-feel` = `main` before the PC phase (`f9aedca`) |
 | Application id | `com.aistudio.streamshield.vytkzp` (keep it; `app/build.gradle.kts`) |
 | Kotlin namespace | `com.example` |
 | minSdk / targetSdk | 24 / 36 (compileSdk 36.1) |
@@ -20,191 +22,126 @@ prompt for the PC session is in [PC_SESSION_PROMPT.md](PC_SESSION_PROMPT.md).
 **Signing keys.** Android installs an update only over an app signed with the same key. There are
 two keys in play:
 
-1. **AI Studio's own key.** Every install on the owner's phone so far came from AI Studio over USB
-   and is signed with it. As far as we found, AI Studio does not export this key (not in its zip
-   export), so nothing built elsewhere installs over the phone's current app.
+1. **AI Studio's own key.** AI Studio signs its installs with a key it does not export (not in
+   its zip export). The owner's phone ran such a build until 2026-12-21 and no longer does.
 2. **The shared debug key** `debug.keystore` (alias `androiddebugkey`, passwords `android`),
    created 2026-10-24, certificate SHA-256
    `CA:5B:D1:DC:4C:F8:05:F1:1F:A4:C1:6A:E1:F9:8A:07:E8:4B:9C:EF:AE:B7:94:14:F1:4F:33:C6:83:B6:C0:86`.
    The owner has the file (and its base64 text, `DEBUG_KEYSTORE_BASE64.txt`). The GitHub secret
-   `DEBUG_KEYSTORE_BASE64` was set from it, so GitHub's APKs are signed with it (CI run #7 printed
-   no "secret not set" warning; check a release APK with `apksigner verify --print-certs` to be
-   sure). Never commit it; it is git-ignored.
+   `DEBUG_KEYSTORE_BASE64` was set from it, so GitHub's APKs are signed with it (checked
+   2026-12-21: the `latest` APK carries the certificate above). The PC's `debug.keystore` is the
+   same key. Never commit it; it is git-ignored.
 
 `signingConfigs` in `app/build.gradle.kts` must stay as they are (AI Studio needs them).
 
-Consequences for the PC:
+Consequences:
 
-- Builds from Android Studio signed with the shared key install over GitHub builds, **not** over
-  the phone's AI Studio install.
-- To move the phone to PC/GitHub builds: Settings → export a backup, uninstall, install the new
-  build, import the backup. After that, AI Studio installs no longer install over it.
-- While iterating, a side-by-side debug build with its own id (for example an
-  `applicationIdSuffix ".dev"` on a separate build type) would avoid touching the phone's main
-  install. That is a build-configuration change: ask the owner first.
+- The owner's phone runs GitHub's `latest` build since 2026-12-21. The AI Studio copy had to be
+  uninstalled first (different key); the route given was Settings → export a backup, uninstall,
+  install the GitHub build, import the backup. Updates install over it from the download link
+  and keep the library.
+- AI Studio installs no longer install over the phone's app (different key): don't use AI
+  Studio's **Install** on that phone.
+- PC builds have `versionCode 1` (CI sets the workflow run number, e.g. 36 for `eba6773`), so Android
+  refuses them over a GitHub build as a downgrade. Changes reach the phone through a push to
+  `main`; the owner then installs the new `latest`. PC builds go on the emulator.
 
 **Install channels.**
 
-| Channel | How | Key |
-|---|---|---|
-| AI Studio | upload changed files as a zip in the code view, Save (it rebuilds), **Install** over USB | AI Studio's |
-| GitHub | owner replaces the files from the zip and pushes; Actions builds, runs unit tests and replaces the `latest` pre-release | shared |
-| PC (new) | Android Studio / Gradle `installDebug`, `adb` | shared (if restored) or a new one |
+| Channel | How | Key | For |
+|---|---|---|---|
+| GitHub | push to `main`; Actions builds the optimized `fast` APK, runs the unit tests and replaces the `latest` pre-release | shared | the owner's phone and everyone the app is shared with |
+| PC | Android Studio / Gradle (`installDebug`, `assembleFast`), `adb` | shared | the emulator (`versionCode 1`: not over a GitHub build) |
+| AI Studio | upload changed files as a zip in the code view, Save (it rebuilds), **Install** over USB | AI Studio's | not used since 2026-12-20; its project is behind `main` |
 
-**GitHub today.** `main` is at `3b17899` ("resume logic"): the "videos continue where you stopped"
-update, plus a stray old `MERGING.md` (harmless; it survives because files are replaced, not
-deleted). Actions run #7 passed and the `latest` release was built from it. Everything below in
-section 2 since that update is in this push.
+**GitHub today (2026-12-22).** The newest code on `main` is `eba6773` (Ask's Language setting);
+Actions run #36 built it and published it as `latest` (`StreamShield.apk`, 4.4 MB). Later
+commits that day change only documentation and the release notes' text (each push still
+rebuilds `latest` from the same code). `main` is the only branch: the
+PC work was merged into it, and the tag `before-youtube-feel` marks `main` before it (`f9aedca`).
+The fork has no version tag yet.
 
-**The owner's phone** runs an AI Studio build from around 2026-11-17/23 (search suggestions, sleep
-timer). The ⋮-menu fix and the new diagnostics are not on it yet.
+**The owner's phone** (Pixel 9 Pro, WebView 159) runs the `eba6773` build from GitHub, installed
+2026-12-22.
 
-## 2. What changed in the last AI Studio sessions
+## 2. What changed in the PC phase (2026-12-20 to 12-22)
 
-Details in [CHANGELOG.md](../CHANGELOG.md). Newest first:
+Details in [CHANGELOG.md](../CHANGELOG.md) ("Unreleased"), which also lists the earlier AI Studio
+work (⋮ → Share, search suggestions, sleep timer, resume, Home chips, offline fallback). Newest
+first:
 
-1. **Diagnostics for slow video pages** (2026-12-20): Settings → Diagnostics shows when YouTube's
-   page was ready after a video page load (section 4.1).
-2. **YouTube's top-right ⋮ menu** (2026-12-20): it closed as soon as it opened, because the rule that
-   closes YouTube's "use the app" prompts took it for one (it has an "Open App" item). It now stays
-   open and its "Open App" item is **Share**: Android's share sheet with the page's link as
-   `https://www.youtube.com/…` (only `v`, `list`, `search_query`, `sp` kept;
-   `data/ShareLinkRule.kt`). The menu is closed by going back (m.youtube.com opens menus as a
-   `#…` history entry) or Escape, then its backdrop.
-3. **Search suggestions** (YouTube's; YouTube Music's own in the Music tab), **faster first open**
-   (YouTube Music shelves kept in `ytm_home.json`, first thumbnails downloaded ahead, the player
-   page warmed up 4 s after start), **sleep timer** and **"Still watching?"** (45 min without a
-   touch while playing; `data/SleepRule.kt`).
-4. **Resume everywhere** (`data/ResumeRule.kt`), **Home chips and Explore**
-   (`recommend/HomeChipRule.kt`, `YouTubeDestinations.kt`), **offline fallback and up-next cache**
-   for YouTube Music (`offline/FallbackRule.kt`, `UpNextCache.kt`).
+1. **Ask about this video** (optional, with the owner's own free Gemini key): the model is
+   chosen automatically from Google's price list; captions are read without switching them on
+   for every video, and from the original sound on auto-dubbed videos; Settings → Ask →
+   Language (English by default).
+2. **You tab and Settings:** the Library tab is "You", Settings is its gear; one row layout,
+   shorter wording, Diagnostics folded at the bottom with Copy; "Still watching?" after Off, 30,
+   45, 60, 90 or 120 min; a ✦ in the logo's colours.
+3. **Recommendations** (`ForYouRule` version 6, `MusicForYouRule` version 5): light related lists,
+   relevance over what YouTube relates, interests, channels new to you, learned ranking on the
+   phone, softer dislikes, a local log of shown titles.
+4. **Closer to the YouTube apps:** the optimized `fast` build, videos and songs opened inside the
+   loaded page (no reload), native pull-down, a live floating mini-player, upright full screen by
+   swiping below the video, sizes and motion measured from the apps, lists that keep their place,
+   the new logo and its colours, a Theme setting, native Explore in the Music tab, ⋮ menus as
+   sheets.
+5. **Fixes:** the slow video page (4.1); "paused" over a playing video after PiP; closing the PiP
+   window pauses on Android 17; page loads tried again after a network drop; no "Confirm
+   Navigation" dialog; the YouTube Music page kept silent while downloaded songs play; no freeze
+   when the app closes.
 
 ## 3. Verified vs untested
 
-Verified in AI Studio's emulator (its network always gets YouTube's "confirm you're not a bot"
-check, so nothing there can actually play):
+Tests (2026-12-22): 325 `shield.js` checks (`tools/shield-js-test/shield.test.mjs`) and 203
+JVM/Robolectric unit tests pass. GitHub Actions runs the unit tests on every push to `main` and
+every pull request, and publishes nothing if they fail.
 
-- Builds compile; the app starts.
-- ⋮ → Share on a channel page (`https://www.youtube.com/@veritasium`) and a search page
-  (`…/results?search_query=veritasium`). The menu opens again afterwards.
-- Search suggestions (Home: "lofi"; Music: "tayl").
-- Sleep timer banner from Settings; the warm-up loading `m.youtube.com/feed/library` after 4 s.
-- Home chips, Explore pages, topic chips.
-- Diagnostics: "YouTube's scripts ready", "Player controls built", "Title / list under the video",
-  "From the tap to the page's start", "App open for" filled in for a video opened from search.
+The PC's emulator (Google Play image, Android 17) plays YouTube, unlike AI Studio's; changes
+were checked there as they were made (measurements in AGENTS and the CHANGELOG). It shows Doze
+only when forced (AGENTS, "Autoplay while hidden"), its slowed networks are not a reliable
+stand-in for a weak signal, and it is not a phone's real speed (AGENTS, "Measuring on the
+emulator").
 
-Tests:
+**Confirmed on the phone:**
 
-- 209 `shield.js` tests pass (`tools/shield-js-test/shield.test.mjs`; 202 before the idle-callback
-  cap, 2026-12-20).
-- 83 JVM/Robolectric unit tests in `app/src/test`: all passed on the PC on 2026-12-20
-  (`gradlew testDebugUnitTest`), including `ShareLinkRuleTest`.
+- the GitHub `fast` build installs and works (2026-12-21);
+- the `e4df743` build, which opens songs inside YouTube Music, in daily use ("works for now"; the
+  in-page switch itself was not checked separately);
+- Ask with a real key: captions read (`be0de9c`; a summary in 5.3 s, a follow-up in 7.1 s); with
+  `eba6773` its suggestions come in English (they had come in Arabic).
 
-**Not tested on a phone yet:**
+**On the phone, not specifically checked yet:**
 
-- Playback-dependent features: resume positions, sleep timer at the end of a video, the
-  "Still watching?" prompt after 45 min, the offline switch for YouTube Music, fast start's real
-  effect, YouTube Music shelves restored after a restart.
-- ⋮ → Share on playlist pages and on the video page's own top bar.
-- Whether m.youtube.com shows its own "Continue watching?" prompt inside the app.
+- the slow-video-page fix: Settings → Diagnostics → "Title and list" for a video opened from
+  Home within about 4 s of a cold start, before the warm-up page loads (about 2 s expected, not
+  5 s or more). Videos opened later go inside the loaded page, and Diagnostics then shows no
+  "Title and list" line;
+- after PiP, a lock and an unlock, the expanded video shows "pause", not "play"; closing the PiP
+  window pauses;
+- swiping below the video for upright full screen, the first time after start (fixed from the
+  owner's recording; checked frame by frame on the emulator only);
+- patchy networks: a song opened as Wi-Fi drops; downloaded songs taking over and handing back
+  (needs real use away from home);
+- the learned ranking: it starts once about 30 picks can be judged; Settings → Diagnostics shows
+  each list's last 7 days;
+- older items never checked on a phone: resume positions, the sleep timer at the end of a video,
+  "Still watching?", YouTube Music shelves after a restart, ⋮ → Share on playlist pages, and
+  whether m.youtube.com shows its own "Continue watching?" prompt inside the app.
 
 ## 4. Open problems
 
-### 4.1 Slow start of a video page opened from the app (main issue)
+### 4.1 Slow start of a video page opened from the app (fixed 2026-12-21)
 
-**Symptom (owner, 2026-12-20).** A video opened from the app's own lists (Home, Subs, search,
-History), most often right after starting the app, plays at the top with picture and sound. For
-about 5 s there are no controls, tapping the video pauses it, and nothing shows below it. Videos
-tapped inside the player page (the list under a video) never do this.
-
-**Status (2026-12-20, PC): cause found, fixed in `shield.js`; verified on the emulator, not yet on
-the phone.**
-
-- **Cause.** YouTube's page scheduler (`scheduler.js`) finishes a loaded watch page (player
-  controls, title, the list under the video) through `requestIdleCallback` with a 3000 ms
-  timeout. In the app's WebView a YouTube page whose loading spinner (`ytm-app > div.spinner`,
-  an infinite CSS animation) is turning gets **no idle time**: in a DevTools trace every
-  `FireIdleCallback` had `allotted 0`, `timedOut`. Two of those steps run one after the other, so
-  the video played alone for 2 × 3 s. During the wait the renderer's main thread was mostly idle
-  (76–286 ms of work per second) and nothing was downloading.
-- **Not the cause:** the ad shield (equally slow with Ad blocking off), the network, the app's
-  start-up work (a warm open with nothing else running was the slowest case), the app's cover.
-- **Controls.** Desktop Chromium with Pixel 7 emulation, same network, with and without
-  `shield.js`: title and list ~0.1 s after playback starts. A trivial page in the same WebView,
-  even with a CSS or rAF animation, gets idle time; on the YouTube page, cancelling its two
-  running animations brought idle time back. Why the YouTube page starves completely is not
-  known (somewhere in Chromium's scheduler); the fix does not depend on it.
-- **Fix.** `shield.js` caps explicit idle-callback timeouts at 200 ms (callbacks without a
-  timeout are left alone); tests stand in for the starved WebView.
-- **Numbers** (emulator, Android 17, WebView 145, video opened from Library → History; seconds
-  after the tap):
-
-  | | playing | title + list | controls |
-  |---|---|---|---|
-  | cold start, before | 4.37 | 6.09 | 6.29 |
-  | cold start, fixed | 2.53 | 3.30 | 3.44 |
-  | app running, before | 1.16 | 7.58 | 7.74 |
-  | app running, fixed | 1.57 / 1.62 | 2.27 / 2.16 | 2.50 / 2.28 |
-
-  Settings → Diagnostics: "Title / list under the video" 7.6 s before, 2.1 s after. The page
-  download itself varies (first byte 0.1–1.2 s, the HTML up to 3 s on a cold start); in-page
-  navigation (ROADMAP tier 2) would still save that part.
-- **Checked with the fix:** autoplay to the next video with the screen off, background play,
-  PiP, YouTube Music playback. The cap fires ~0.4 times a second during playback.
-- **Still to do:** confirm on the phone (Diagnostics after a slow open).
-
-**What is known (from the code).**
-
-- Every video opened from the app's lists is a full page load:
-  `StreamShieldViewModel.openInPlayer` → `openUrlRequests` → `BrowserController.load` →
-  `webView.loadUrl`. A video tapped inside the page is YouTube's own in-page navigation, with no
-  reload.
-- The app's own cover over a video being opened (`VideoPlaceholder` in `BrowserScreen.kt`,
-  thumbnail + spinner, at most `PENDING_MAX_MS` = 5 s) is **not** the cause. The owner sees the
-  real video moving.
-- Right after start, the app also refreshes For you and Subs, loads YouTube Music's home, downloads
-  about 36 thumbnails ahead, and loads `feed/library` into the player page 4 s after start
-  (warm-up).
-
-**Hypotheses (before the PC measurements; see Status above: 1 is closest, 2 was ruled out, 3 in
-a different form: YouTube waits for idle time, not for a refused request).**
-
-1. YouTube's core player is already running while the rest of its web app (controls overlay,
-   watch-next list) is still starting. A tap that pauses instead of showing controls fits this.
-   It is worse when nothing is warm yet.
-2. The app's start-up work competes with the page for network and CPU.
-3. YouTube waits for something (a refused request, an ad module) before drawing the rest.
-
-**Diagnostics added (not yet run on the phone).** Settings → Diagnostics, for a video page loaded
-from the app. Times are from the page's start, like "Video data" and "Playing" (the shorter
-labels of the December 2026 Settings pass; the measurements below quote the old ones):
-
-| Line | Meaning |
-|---|---|
-| Scripts ready (was "YouTube's scripts ready") | `DOMContentLoaded` of the page |
-| Controls ready (was "Player controls built") | first time a play/pause button exists in the player (may be before it is visible) |
-| Title and list (was "Title / list under the video") | first time the title, metadata or watch-next list is drawn (Shorts: "not seen") |
-| Tap to page start (was "From the tap to the page's start") | the app's own delay (tap → `onPageStarted`) |
-| App open (at tap) (was "App open for (at the tap)") | how long the app had been running |
-
-Diagnostics keep only the last video, so read them right after the slow one. How to read them:
-
-- Title and list ≈ 5 s while Playing is much earlier: YouTube's page is slow (hypothesis 1).
-- Scripts ready also late: its code is still loading.
-- A large tap → page time: the app's side.
-
-**Next steps on the PC** (as planned before the measurements).
-
-- Reproduce on the phone and on an emulator that can play. *Emulator: done (Status above).
-  Phone: still to do.*
-- Record the page load with Chrome DevTools (desktop Chrome → `chrome://inspect`; debug builds
-  enable WebView debugging, see `BrowserController`). *Done over raw CDP (`Tracing`); the same
-  trace opens in DevTools → Performance → Load profile.*
-- Then pick between the fixes in [ROADMAP.md](ROADMAP.md) (tier 1 start-up calm, tier 2 in-page
-  navigation). *Neither was needed for the ~5 s; tier 2 would still save the page download.
-  Tier 1 was then done on the emulator (2026-12-21, branch `perf/tier1`; ROADMAP, Tier 1
-  status): the `fast` build, the page-feel changes and an early connection instead of the calm
-  start-up. Still to do: install the `fast` build on the phone and check there.*
+A video opened from the app's lists played alone for about 5 s: no controls, nothing under it,
+a tap paused it. Cause: in the app's WebView a YouTube page whose loading spinner turns gets no
+idle time, so YouTube's `scheduler.js` finished the page only when its two 3 s
+`requestIdleCallback` timeouts ran out. Not the ad shield, the network or the app's start-up
+work. `shield.js` caps explicit idle-callback timeouts at 200 ms (`aadb1e9`; AGENTS, "Idle
+callbacks get no idle time"). Emulator, video opened from History: title and list 2.2–3.3 s
+after the tap instead of 6.1–7.6 s. Videos opened while a YouTube page is loaded no longer
+reload it at all (ROADMAP tier 2). Why the page gets no idle time is not known (somewhere in
+Chromium's scheduler); the fix does not depend on it. Still to do: one Diagnostics reading on
+the phone of a video opened within ~4 s of start (section 3; Diagnostics keep only the last video, so read them right after it).
 
 ### 4.2 Videos playing at 2x while the setting said 1x (2026-11-23, worked around)
 
@@ -225,28 +162,76 @@ rounds to two decimals), or opening the sheet or Settings caused a resend.
 **Possible hardening (not done).** Have the page compare the playing video's rate with the app's
 setting at each heartbeat and log/correct a mismatch it did not adopt itself.
 
-### 4.3 Smaller items
+**Status (2026-12-22):** unchanged; the hardening is not done (also listed in ROADMAP, smaller
+ideas).
 
-- While searching, the app's bottom bar shows above the keyboard and covers the last suggestions
-  (pre-existing; owner was offered to hide it).
+### 4.3 Very slow mobile data
+
+On EDGE-speed data the YouTube Music website took about 75 s to load and the player had not
+fetched the song after 2.5 minutes (the YouTube Music app needed 45 s), because a song opened
+with no YouTube Music page loaded loads the whole website. Songs opened while the page is loaded
+now switch inside it (2026-12-22), and failed loads are tried again (AGENTS, "A page load that
+fails on the network is tried again", which also lists how the YouTube apps cope). A native
+music player (ROADMAP tier 4) would avoid loading the website; for now the owner chose the
+in-page switch instead (2026-12-22). The emulator's slowed networks are not reliable for
+measuring this.
+
+### 4.4 Battery with a video on screen (emulator only)
+
+Measured on the emulator 2026-12-21: a video playing on screen used about 75% of a CPU core in
+the app and 13–14% in the YouTube app (the app's own player, for downloads, 7%). Idle was about
+the same (~3.6%, the app using about 70 MB more memory), a song under the tabs ~5%, a video with
+the screen off ~11%. The emulator decodes video in software, which may exaggerate the gap; not
+yet measured on a phone. The owner's soft goal is RAM and battery close to the YouTube app's.
+
+### 4.5 Smaller items
+
 - ⋮ → Share keeps YouTube's "Open App" icon; only the text changes. Menus whose items are not
   buttons or `role="menuitem"` are not recognized (they would close as before).
-- A screenshot of YouTube Music's "open app" popup was requested in an earlier session and never
-  arrived.
-- `MERGING.md` on GitHub is stale; delete it there if wanted.
+- Leaving full screen holds a still for about 0.4 s on the emulator before the page slides back
+  (it waits for the page's layout).
+- Ask: once on the emulator, the first tap on Summarize right after the sheet opened was lost;
+  not reproduced since.
 
 ## 5. Working with the owner
 
-- Make code changes directly, narrate what you do and any errors, and **ask before important
-  changes**. Agree on a plan before building larger things, and show previews (screenshots)
-  regularly.
-- Keep the application id and the `signingConfigs` unchanged. Never commit `debug.keystore` or
-  other secrets. Never enter passwords or credentials. Never delete user data permanently; leave
-  that to the owner.
-- Ask before committing or pushing to GitHub.
-- Answers should be technically precise, with uncertainty flagged explicitly.
+- The owner is not a developer. Report in plain words: what changed for them, what was checked
+  and what is still untested; code names only when needed. Say when something is unverified.
+- Decide engineering questions yourself, with measurements. Ask the owner only what they can
+  answer: what they see or use, and matters of taste. Harmless changes towards the YouTube
+  apps' feel need no asking; for bigger or sensitive ones agree the plan first, build and test
+  on the emulator, and put them on the phone at the end.
+- Every change must leave the app no worse. Soft goal: RAM and battery close to the YouTube
+  app's; measure and compare.
+- Commit and push to `main` when a change is ready (allowed by the owner, 2026-12-21); use a
+  branch for risky work. Every push replaces the `latest` APK that people install.
+- When the owner has to do something in GitHub or Android Studio, give numbered, click-by-click
+  steps.
+- The owner's phone is read-only over USB: `logcat`, `dumpsys`, `getprop`. Never install, clear
+  data, force-stop or uninstall there; the owner installs GitHub builds. On the PC, use only
+  your own emulator (`adb -s <serial>`); the owner may run one of their own.
+- Never restart the PC. Keep the application id and the `signingConfigs`. Never commit
+  `debug.keystore` or other secrets, and never type passwords or API keys (the owner pastes
+  their Gemini key). Never delete user data permanently.
+- `SmartRule`, `ForYouRule` and `MusicForYouRule` change only with the owner's agreement.
+
+**Decided already (don't ask again):**
+
+- No iPhone version (2026-12-21). No app-own player for now (2026-12-21; ROADMAP tier 4). AI
+  recommendations shelved (2026-12-22): keep `RecTitleLog`, start nothing more unless the owner
+  brings it up (ROADMAP).
+- Ask: no rating buttons on answers; the model is chosen automatically (no setting); answers in
+  the Settings language (English by default), another only when asked in the chat.
+- Look: Settings in the logo's gradient; the light theme a faint cream (`#FCFAF4`); dark always
+  pure black; the Music tab follows the theme; no hint texts such as "Long-press to star".
+- The bar under videos keeps Minimize, Save, Download and the speed (Pop out and Settings were
+  removed with the owner's OK); the "Started in…" note is off by default and stays a setting.
+- Home's For you: 1 in 4 places for channels new to you.
 
 ## 6. AI Studio notes (if it is used again)
+
+AI Studio has not been used since 2026-12-20; its project is behind `main` (upload the current
+files before building there), and its installs cannot go on the owner's phone (different key).
 
 - After a session restart, the emulator and **Install** serve an old placeholder APK (a black
   "StreamShieldv2" screen) until a rebuild finishes (about 4–5 min). If the emulator still shows
@@ -259,3 +244,16 @@ setting at each heartbeat and log/correct a mismatch it did not adopt itself.
 - Saves sometimes add `.build-outputs/app-debug.apk` and `debug.keystore.base64` to the project;
   they are not part of the repository.
 - Don't use AI Studio's "Fix" button; it hands the problem to Gemini.
+
+## 7. The PC
+
+- Android Studio 2026.2.3 and its bundled JDK (set `JAVA_HOME` to its `jbr` folder to run
+  `gradlew` from a shell); SDK platforms 36.1 and 37.0. `gradlew` was generated and is
+  git-ignored. Emulator: a Google Play x86_64 image, Android 17; YouTube plays there.
+- Android Studio's sync leaves `gradle/gradle-daemon-jvm.properties` (it asks for a JDK 25
+  toolchain; CI uses 17), an `org.gradle.tooling.parallel=true` line in `gradle.properties` and
+  `.idea/`. Don't commit them.
+- The local tag `latest` is an old copy (CI recreates it on GitHub with every push); don't push
+  tags with `--tags`.
+- Screenshots go to `captures/` (git-ignored).
+- Restoring the shared key, also on Windows: [DEVELOPMENT.md](DEVELOPMENT.md), Signing.

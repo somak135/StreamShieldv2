@@ -1,11 +1,33 @@
 # Changelog
 
-Releases are published from version tags: <https://github.com/streamshield-app/StreamShield/releases>.
+This fork publishes every change to `main` as the
+[latest build](https://github.com/somak135/StreamShieldv2/releases/tag/latest); it has no version
+releases yet. Versions 1.0.0 and 1.0.1 were released by the original project:
+<https://github.com/streamshield-app/StreamShield/releases>.
 
 ## Unreleased
 
 In [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) after `c6f91f2` (the fork
-keeps its application id `com.aistudio.streamshield.vytkzp`):
+keeps its application id `com.aistudio.streamshield.vytkzp`).
+
+**Highlights:**
+
+- Looks, moves and feels more like the YouTube and YouTube Music apps: a live floating
+  mini-player, a video you pull down with your finger, upright full screen by swiping below the
+  video, Home's chip row, a You tab with Settings behind its gear, Explore in the Music tab, and
+  the new logo's colours with a Match device / Light / Dark theme.
+- Faster: an optimized build, videos and songs that open inside the page already loaded, and no
+  more ~5 s wait for a video page's controls.
+- Recommendations that learn on the phone from what you open, watch and skip, and find channels
+  and artists new to you; dislikes now lower a channel gently.
+- Ask about this video (optional): summaries, quizzes, flashcards and answers from Google's Gemini
+  with your own free key, in the language you choose.
+- Sturdier on a bad connection: pages load again by themselves, the next songs can be kept ready,
+  and downloaded songs take over when the connection drops.
+- A sleep timer, a choosable "Still watching?", search suggestions, and videos that continue where
+  you stopped wherever you open them.
+
+**All changes**, newest first:
 
 - **Ask answers in your language.** On YouTube's auto-dubbed videos Ask read a dub's captions
   (Arabic, say) and wrote its suggested questions, and sometimes its answers, in that language.
@@ -27,7 +49,10 @@ keeps its application id `com.aistudio.streamshield.vytkzp`):
   Ask panel and Settings use the same ✦.
 - **Softer dislikes.** A thumbs-down or "Not interested" now lowers that channel a little (fading
   over about 3 months) instead of burying it; a channel or artist stops being suggested only
-  after two dislikes.
+  after two dislikes. Settings → Diagnostics shows how many channels (in Music, artists) dislikes
+  lowered or left out at the last update. The titles and channel names of what Home and Quick
+  picks show are now also kept on the phone (90 days, not in backups, deleted with the watch
+  history), so later improvements can be tested on them; nothing uses them yet.
 - **Ask about this video (optional).** As YouTube's Premium "Ask": a ✦ button under videos opens
   a panel that summarizes the video, quizzes you, makes flashcards or answers anything you ask,
   with times you can tap to jump there and follow-up questions. It uses Google's Gemini with your
@@ -72,7 +97,7 @@ keeps its application id `com.aistudio.streamshield.vytkzp`):
   colours on the light theme so text stays easy to read.
 - **Closer to the YouTube and YouTube Music apps, measured side by side.** Home and
   Subscriptions cards space their text as YouTube does (regular-weight titles, more room under
-  each video); the "more" button is three dots side by side; Library's cards and playlists use
+  each video); the "more" button is three dots side by side; the You tab's cards and playlists use
   YouTube's larger titles, its sections have YouTube's headings and "History ›" opens the full
   history; small thumbnails and all menus from the bottom have YouTube's corners. The Music tab's
   chips, song rows (bigger pictures, taller rows), song columns and shelf titles now have
@@ -87,7 +112,7 @@ keeps its application id `com.aistudio.streamshield.vytkzp`):
   settles in the middle at the finger's speed, and full screen takes over without a flash;
   leaving full screen slides it back up the same way, without the jump at the start.
 - **No "Pop out" button under the video.** It did what going Home does (the video carries on in
-  a small window, with "Picture-in-picture on Home" on, as it is by default), and the YouTube
+  a small window, with "Picture-in-picture" on in Settings, as it is by default), and the YouTube
   app has no such button. The downloads player keeps its own (Home does not pop out a
   downloaded video).
 - **Swipe down below the video for full screen, upright, as in the YouTube app.** The video
@@ -100,7 +125,7 @@ keeps its application id `com.aistudio.streamshield.vytkzp`):
   skip, leave at once or mark "Not interested", and weigh their reasons accordingly. Until about
   30 picks can be judged they follow the agreed rule exactly, and they move away from it only as
   your own choices show; each new list tries a little (picks the app is unsure about get a
-  chance now and then). Settings → Recommendations shows, for each list, the last week (shown,
+  chance now and then). Settings → Diagnostics shows, for each list, the last week (shown,
   opened, watched most of the way, from channels new to you, left at once, share of your
   watching that started there) and what it has learned from.
 - **Recommendations, part 2: finding new things that fit.** Home now also follows "neighbour"
@@ -139,24 +164,13 @@ keeps its application id `com.aistudio.streamshield.vytkzp`):
   the play button. Videos are now marked as allowed to play in the background, so YouTube does
   not pause them at all (also less work while in PiP). Closing the PiP window now pauses through
   the app itself; on Android 17 the app's own pause never ran and YouTube's pause had done it.
-- **⋮ menus are sheets from the bottom, as in the YouTube app.** On a video card they offer Save
-  to Watch later (or remove it), Save to playlist (with "New playlist"), Download video and
-  Share for that video, above the card's own entries ("Not interested"). The Subscriptions tab
-  shows full-width cards like Home's (it had small rows).
-- **Theme setting: Match device (the default), Light or Dark.** The app used to be dark unless
-  switched off. YouTube's pages in the app follow it too (a video already open keeps its colours
-  until the next one). The light theme is a very faint cream (`#FCFAF4`) with greys darkened
-  from it as YouTube's are from white (it was bluish, with pink bars); YouTube's light pages in
-  the app get the same cream. Dark is always pure black (the separate "Pure black" switch is
-  gone), YouTube's dark pages too. On a video page the status bar is black as intended (it never
-  was). Home's pull-to-refresh circle comes out from under the chips, as in the YouTube app.
 - **GitHub's download is the optimized build.** The automatic build (`build-apk.yml`) makes the
   `fast` build (R8; started in 0.7–1.0 s instead of 1.3–1.5 s and used ~165 MB instead of ~270 MB
   with a video playing, on the emulator) instead of the debug build. Same signing key, so it
   installs over earlier GitHub builds; the artifact is now named `StreamShield-apk`.
 - **A playing song's mini-player shows its square cover** (48 dp), as in YouTube Music, instead of
   a wide video picture.
-- **Library's playlists are a row of cards** like the YouTube app's You tab (the first video's
+- **The You tab's playlists are a row of cards**, as in the YouTube app (the first video's
   picture under a "stack" edge, or a dark tile with the Watch later or Like icon and the count).
 - **Closing the mini-player stops everything**, as in the YouTube app: the playback notification
   goes and YouTube's page is no longer kept running in the background for the closed video
@@ -167,21 +181,31 @@ keeps its application id `com.aistudio.streamshield.vytkzp`):
   download progress is saved every 2 s instead of every 0.75 s; the start-up check after a video
   page loads polls 4 times a second instead of 10 and not while hidden; prefetched pictures are
   no longer decoded at full size; Settings-only numbers (blocked requests, diagnostics) no longer
-  redraw the whole app when they change; each playback report is parsed once instead of twice.
-- **Music tab closer to YouTube Music:** its chips stay pinned at the top while the page scrolls
-  and have YouTube Music's size and outline (40 dp, 16 sp), and the "A video is playing…" note
-  under the title is gone.
+  redraw the whole app when they change; each playback report is parsed once instead of twice;
+  and a song or video playing under the app's tabs no longer has its hidden page redrawn about 25
+  times a second (emulator, a YouTube Music song while Home shows: 5% of a core instead of 37%).
+- **Music tab closer to YouTube Music:** its chips stay pinned at the top while the page scrolls,
+  and the "A video is playing…" note under the title is gone.
 - **Tidier pages:** Subscriptions no longer shows a "Long-press a channel to star it" hint (the
   star is still in the long-press menu), and the "Choices for families" promo under children's
   videos is hidden like the YouTube Kids one.
+- **⋮ menus are sheets from the bottom, as in the YouTube app.** On a video card they offer Save
+  to Watch later (or remove it), Save to playlist (with "New playlist"), Download video and
+  Share for that video, above the card's own entries ("Not interested"). The Subscriptions tab
+  shows full-width cards like Home's (it had small rows).
+- **Theme setting: Match device (the default), Light or Dark.** The app used to be dark unless
+  switched off. YouTube's pages in the app follow it too (a video already open keeps its colours
+  until the next one). The light theme is a very faint cream (`#FCFAF4`) with greys darkened
+  from it as YouTube's are from white (it was bluish, with pink bars); YouTube's light pages in
+  the app get the same cream. Dark is always pure black (the separate "Pure black" switch is
+  gone), YouTube's dark pages too. The pull-to-refresh circle is a neutral spinner on a grey disc
+  (dark in the light theme, light in the dark one), as in the YouTube app (it was a coral ring), on the app's lists and YouTube's pages alike; on
+  Home it comes out from under the title bar and chips.
 - **New logo** ("Sonic Flow, Solar Flare": a gradient play symbol between sound bars on a
   near-black square) for the app icon, the themed icon and the logo in the top bars, drawn as
   vectors from the SVG in `tools/icons`.
 - **Search hides the bottom tabs** while it is open, as in the YouTube app; a minimized video
   stays above the keyboard.
-- **Lists keep your place.** Home, Music, Subscriptions and Library used to jump back to the top
-  after another tab, a video or a channel page; like the YouTube app they now stay where you
-  were. Tapping the tab you are on takes its list back to the top.
 - **Home's top bar slides away while you scroll down** and comes back as soon as you scroll up,
   title and chips together, as in the YouTube app (more room for the videos).
 - **Channel pictures on the cards.** Home's cards and the Subscriptions row show a channel's real
@@ -191,14 +215,9 @@ keeps its application id `com.aistudio.streamshield.vytkzp`):
   YouTube's pages download anyway (saved in `channel_avatars.json`).
 - **No "Try YouTube Kids" advert** under made-for-kids videos; their "Comments are turned off"
   note stays.
-- **Looks and moves more like the YouTube app.** The video page shows the video at the very top
-  (no website header above it) and no longer flashes "Tap to unmute". Minimising, the pull-down,
-  opening the player and moving between pages use the YouTube app's timings (410 ms to the
-  mini-player, only the rest of the way after a pull; 150 ms page fades with a slight zoom), and
-  the video page fades as it slides down. The dark theme uses YouTube's neutral greys (the same
-  as its pages inside the app, so there is no colour seam), Android's standard font replaces the
-  three bundled fonts, the bottom bar is 56 dp like YouTube's instead of 80 dp, the mini-player
-  is a floating card, and the status bar is black on a video page.
+- **Lists keep your place.** Home, Music, Subscriptions and You used to jump back to the top
+  after another tab, a video or a channel page; like the YouTube app they now stay where you
+  were. Tapping the tab you are on takes its list back to the top.
 - **Faster: videos open without reloading YouTube.** When a YouTube page is already loaded, a
   video tapped in the app's lists (or opened from a link) opens inside it, the way a related
   video does: it plays about 0.4 s sooner and its title shows about 1 s sooner (emulator: 0.7–1.0
@@ -206,9 +225,9 @@ keeps its application id `com.aistudio.streamshield.vytkzp`):
   loads the page.
 - **Live floating mini-player, like the YouTube app's.** A minimized video keeps playing in a
   small rounded card at the bottom right, over whatever tab is open: tap it to expand, pause or
-  close it with its buttons or by swiping it away (down or sideways), or pull the video down and it shrinks into the card under your
-  finger. Songs, downloads and Shorts keep the mini-player bar. The header logo is the shield
-  alone (it sat on a navy square).
+  close it with its buttons or by swiping it away (down or sideways), or pull the video down and
+  it shrinks into the card under your finger. Songs, downloads and Shorts keep the mini-player
+  bar.
 - **Pull the video down natively.** Dragging the video down to minimize is handled by the app
   itself, like in the YouTube app, instead of by the web page reporting the finger to the app:
   the page follows the finger directly (it used to trail it, more so while YouTube was busy).
@@ -217,19 +236,27 @@ keeps its application id `com.aistudio.streamshield.vytkzp`):
   first frame is on screen (it used to go when playback was reported, a moment before the first
   frame), and it also covers reopening the same video after closing the mini-player, which
   showed about 1.5 s of black. Home's title reads "YouTube".
-- **Faster: an optimized build for the phone** (ROADMAP tier 1). The new `fast` build type is the
-  debug build without debugging and with R8 code optimization, signed with the same key, so it
-  installs over debug and GitHub builds and keeps the data. Emulator: cold start 0.73–1.0 s
-  instead of 1.3–1.5 s, memory with a video playing 164 MB instead of 273 MB, APK 4.5 MB instead
-  of 26 MB, slightly fewer janky frames on the app's own lists. Downloads, smart downloads, For
-  you, YouTube Music, backups, PiP and background autoplay were checked on it.
-- **Less like a browser.** YouTube's pages no longer flash grey on a tap, select text or show a
-  copy bar on long-press, drag links or show scrollbars, and Android's overscroll glow is gone.
-  Search fields and the video description stay selectable.
+- **Looks and moves more like the YouTube app.** The video page shows the video at the very top
+  (no website header above it) and no longer flashes "Tap to unmute". Minimising, the pull-down,
+  opening the player and moving between pages use the YouTube app's timings (410 ms to the
+  mini-player, only the rest of the way after a pull; 150 ms page fades with a slight zoom), and
+  the video page fades as it slides down. The dark theme's greys are YouTube's neutral ones
+  instead of navy, Android's standard font replaces the three bundled fonts, the bottom bar is
+  56 dp like YouTube's instead of 80 dp, the mini-player is a floating card, and the status bar
+  is black on a video page.
 - **Faster: videos opened right after start.** The app now opens YouTube's connections from the
   empty player page as soon as it shows, so the first video does not wait 0.5–1 s for the secure
   connection. Emulator, a video opened ~4 s after start: YouTube's first answer after 0.08–0.15 s
   instead of 0.63–0.81 s, playing after 1.5 s instead of 2.0 s (medians of 4).
+- **Less like a browser.** YouTube's pages no longer flash grey on a tap, select text or show a
+  copy bar on long-press, drag links or show scrollbars, and Android's overscroll glow is gone.
+  Search fields and the video description stay selectable.
+- **Faster: an optimized build for the phone** (ROADMAP tier 1). The new `fast` build type is the
+  debug build without debugging and with R8 code optimization, signed with the same key; it is
+  what GitHub publishes (see above). Emulator: cold start 0.73–1.0 s instead of 1.3–1.5 s, memory
+  with a video playing 164 MB instead of 273 MB, APK 4.5 MB instead of 26 MB, slightly fewer
+  janky frames on the app's own lists. Downloads, smart downloads, For you, YouTube Music,
+  backups, PiP and background autoplay were checked on it.
 - **Fixed: a video opened from the app's lists played alone for ~5 s** (no controls, nothing
   under it, a tap paused it; HANDOFF 4.1). Found on the PC with the new diagnostics and a
   DevTools trace: YouTube's page scheduler finishes a loaded video page (controls, title, the list
@@ -237,13 +264,14 @@ keeps its application id `com.aistudio.streamshield.vytkzp`):
   page whose loading spinner is turning never gets idle time, so two of those steps each waited
   the full 3 s. Not the ad shield (the same with Ad blocking off), not the network or the app's
   start-up work. `shield.js` now caps idle-callback timeouts at 200 ms (callbacks without a
-  timeout are left alone). Emulator, video opened from History: title and list 2.1–3.3 s after
-  the tap instead of 6.1–7.8 s; Settings → Diagnostics "Title / list under the video" 2.1 s
+  timeout are left alone). Emulator, video opened from History: title and list 2.2–3.3 s after
+  the tap instead of 6.1–7.6 s; Settings → Diagnostics "Title / list under the video" 2.1 s
   instead of 7.6 s.
 - **Docs for the next phase** (on a PC with Android Studio): `docs/HANDOFF.md` (status, signing
   keys and install channels, what is verified, open problems with what is known), `docs/ROADMAP.md`
   (four tiers towards the YouTube app's fluid feel, with risks and how to measure) and
-  `docs/PC_SESSION_PROMPT.md` (the prompt to start Claude Code there).
+  `docs/PC_SESSION_PROMPT.md` (the prompt to start Claude Code there; removed on 2026-12-22, once
+  the PC was set up).
 - **Diagnostics for slow video pages** (agreed: measure first). Reported: a video opened from the
   app's lists plays at the top for ~5 s with no controls and nothing under it (videos tapped
   inside the player page are fine). Settings → Diagnostics now shows, for a video page loaded
@@ -272,8 +300,9 @@ keeps its application id `com.aistudio.streamshield.vytkzp`):
 - **Sleep protection** (`data/SleepRule.kt`, agreed): a sleep timer (15 / 30 / 45 / 60 min or the
   end of the current video / song) in the YouTube Music strip, the player's Speed sheet, the
   downloaded-song player and Settings, with the time left in the mini-player; and "Still
-  watching?" (Settings → Playback, on, 45 min): after 45 min of playback without a touch or key in
-  the app (media buttons count), the app asks and pauses if nobody answers within a minute.
+  watching?" (Settings → Playback; 45 min unless you choose another time, see above): after that
+  much playback without a touch or key in the app (media buttons count), the app asks and pauses
+  if nobody answers within a minute.
 - **Videos continue where you stopped, wherever you open them** (`data/ResumeRule.kt`, agreed
   rule), as in the YouTube app: from search results, Home and its chips, Subs, channel and
   playlist pages, shared links, and related videos tapped in the player page, not only from
@@ -320,7 +349,7 @@ keeps its application id `com.aistudio.streamshield.vytkzp`):
   cards (720p thumbnail, channel letter, title, "channel · views · age", menu). Home is For you;
   Subs the subscriptions' uploads; Recently uploaded For you and subscription videos of the last
   7 days, newest first; New to you For you without channels already watched or subscribed.
-  Continue watching moved to Library (Recently watched was already there as History).
+  Continue watching moved to the You tab (Recently watched was already there as History).
 - **Music tab home like the YouTube Music app:** it opens on the app's own screen: a top bar with
   search and YouTube Music, YouTube Music's mood chips, then the app's shelves from the songs
   played here (Speed dial: 3 x 3 tiles of top songs and artists; Quick picks: the music For you;
@@ -342,10 +371,8 @@ keeps its application id `com.aistudio.streamshield.vytkzp`):
   "Open YouTube Music", dialogs whose text is about the app) with their own Not now / No thanks /
   Close; while the app is hidden they are closed too if one could hold playback (autoplay just
   moved on, or the page paused the song).
-- Tests: `MusicForYouRuleTest`, `MusicShelvesTest`, `FallbackRuleTest`, `HomeChipRuleTest`,
-  `YouTubeDestinationsTest`, `ResumeRuleTest`, `SleepRuleTest`; shield.js tests for the
-  new prompts, YouTube Music queues, the upcoming songs, waiting for data and starting a page the
-  app opened.
+- Tests: 203 unit tests (every agreed rule, the database migrations and the new Settings / You
+  screens) and 325 shield.js tests; GitHub runs the unit tests on every change.
 
 Merged from [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) (commit `c6f91f2`).
 

@@ -1,10 +1,30 @@
 # Roadmap: closer to the YouTube app's fluid feel
 
 Written 2026-12-20 after the owner described the app as "very browser-like, rough, stuttering"
-next to the YouTube Android app. These are proposals, ordered by cost, not decisions. Each larger
-step needs the owner's go-ahead. Current state and open problems: [HANDOFF.md](HANDOFF.md).
+next to the YouTube Android app; status updated 2026-12-22. Each larger step needs the owner's
+go-ahead. Current state and open problems: [HANDOFF.md](HANDOFF.md).
+
+## Status (2026-12-22)
+
+| Step | Status |
+|---|---|
+| Tier 1: optimized build, page feel, early connection | Done 2026-12-21. GitHub builds the optimized `fast` APK and the phone runs it. Baseline Profile not done. |
+| Tier 2: open videos inside the loaded page | Done: YouTube videos (2026-12-21), YouTube Music songs (2026-12-22). Shorts, and a YouTube video while YouTube Music is loaded (or the reverse), still load the page. |
+| Tier 3: the app's own browse screens | Not started for YouTube. The Music tab's Explore is native (2026-12-21). |
+| Tier 4: the app's own player | Not now (owner, 2026-12-21 and 12-22). |
+| AI for recommendations | Shelved by the owner, 2026-12-22 (below). |
+| iPhone version | Decided against, 2026-12-21 (below). |
+
+Beyond the tiers, the same push brought the native pull-down, a live floating mini-player,
+upright full screen by swiping below the video, sizes and motion measured from the YouTube apps,
+⋮ menus as sheets and a Theme setting ([CHANGELOG.md](../CHANGELOG.md)).
 
 ## Why it feels like a browser
+
+Background from 2026-12-20. Points 2–4 have been dealt with: a video opened while a YouTube
+page is loaded opens inside it instead of reloading (tier 2), GitHub builds the optimized APK
+(tier 1), and the start-up work turned out not to be in the way (tier 1, step 3). Point 1 stands:
+search, channel and playlist pages (tier 3) and the player (tier 4) are still YouTube's website.
 
 1. The search results, channel and playlist pages, and the player are YouTube's mobile website
    (`m.youtube.com`) in WebViews. Scrolling, layout shifts, tap handling and page swaps are the
@@ -21,15 +41,18 @@ step needs the owner's go-ahead. Current state and open problems: [HANDOFF.md](H
    home, about 36 thumbnails downloaded ahead, the player page warm-up) while the first video's
    page loads.
 
-## How to measure (do this first on the PC)
+## How to measure
 
-Measure on the owner's phone, before and after each change:
+Measure on the emulator, before and after each change (cold-boot it first: AGENTS, "Measuring
+on the emulator"). The owner's phone takes read-only commands only (no `am force-stop`, no
+installs), so there the tool is Settings → Diagnostics. `chrome://inspect` works on a `debug`
+build or a `fast` build made with `-PwebviewDebug=true` (both `versionCode 1`, so emulator only).
 
 | What | How |
 |---|---|
 | Janky frames while scrolling Home / Music | `adb shell dumpsys gfxinfo com.aistudio.streamshield.vytkzp reset`, scroll for 10 s, `adb shell dumpsys gfxinfo com.aistudio.streamshield.vytkzp` (janky frames %, 90th/99th percentile) |
 | Cold start to Home drawn | `adb shell am start -W -n com.aistudio.streamshield.vytkzp/com.example.MainActivity` (TotalTime), after `adb shell am force-stop …` |
-| Tap → video plays, controls, list | Settings → Diagnostics (see HANDOFF 4.1) |
+| Tap → video plays, controls, list | Settings → Diagnostics: "Video data", "Playing", and for a page loaded from scratch (not a video opened inside the loaded page) "Scripts ready", "Controls ready", "Title and list", "Tap to page start" |
 | Where the page's time goes | Chrome → `chrome://inspect` → the app's WebView → Performance panel recording of a video page load |
 | Whole-system view | Android Studio Profiler or a Perfetto trace |
 
@@ -37,7 +60,8 @@ Confirm the activity class name with `adb shell cmd package resolve-activity` be
 
 ## Tier 1: cheap, low risk (days)
 
-**Status (2026-12-21, emulator; the phone is still to do).** Done on branch `perf/tier1`:
+**Status: done** (2026-12-21, measured on the emulator; merged into `main`, and the phone has run
+the `fast` build from GitHub since that evening):
 
 - Step 1, optimized build: the `fast` build type (see [DEVELOPMENT.md](DEVELOPMENT.md), Build
   types). Cold start 0.73–1.0 s instead of 1.3–1.5 s, memory with a video playing 164 MB instead
@@ -61,62 +85,26 @@ Confirm the activity class name with `adb shell cmd package resolve-activity` be
 - Step 4, finger-down: dropped (under 0.1 s for a tap; a press that starts a scroll would load
   videos). The warm-up stays at 4 s: the preconnect covers the connection, which was the cost.
 
-1. **Optimized build without changing the key.**
-   - Add a build type (for example `fast`, via `initWith(debug)`) with `isDebuggable = false` and
-     R8 (`isMinifyEnabled = true`), signed with the same debug signing config. It installs over
-     builds signed with the same key.
-   - Leave the `debug` build type (and AI Studio's build) as it is. Keep `signingConfigs`
-     unchanged.
-   - Risks:
-     - R8 can strip classes used by reflection: NewPipe Extractor (Rhino, jsoup), Room,
-       WorkManager, Media3. That needs keep rules and a full test pass.
-     - WebView debugging is tied to `BuildConfig.DEBUG`, so `chrome://inspect` won't work on this
-       build.
-   - Later: an app-specific **Baseline Profile** (Macrobenchmark module). Per Google's guidance,
-     it precompiles the code of the main user journeys; Compose ships a default one, and an
-     app-specific one is recommended.
-2. **Make YouTube's pages feel less like a browser.**
-   - CSS: no tap highlight (`-webkit-tap-highlight-color`), no text selection or long-press
-     callouts (`user-select`, `-webkit-touch-callout`), hidden scrollbars, no pinch zoom (viewport
-     / `touch-action`).
-   - WebView settings: no overscroll glow (`overScrollMode`).
-   - For the player WebView, consider `WebSettings.setOffscreenPreRaster(true)` (less blank area
-     while scrolling, more memory) and `WebView.setRendererPriorityPolicy(...)`. Check both against
-     the current Android documentation before relying on them.
-3. **Calm start-up.** While a video page is loading, hold the app's own refreshes and thumbnail
-   prefetch: until "Playback started" plus a few seconds, or at most about 8 s.
-4. **Start sooner.** Begin loading on finger-down instead of on tap release. That gains roughly
-   0.1–0.2 s per tap (an estimate). Consider starting the player-page warm-up right at launch
-   instead of after 4 s, if the measurements show it helps.
+The proposals these steps came from are in this file's history (before 2026-12-22).
 
 ## Tier 2: open videos inside the already-loaded YouTube page (medium)
 
-**Status (2026-12-21, emulator): done** (branch `feel/youtube-like`, AGENTS "Opening a video
-without a reload"). Mechanism: a click on a temporary `/watch?v=…` link in the page, which
-YouTube's router handles; fallback to a load after 1.5 s. Video opened by link while a video page
-is loaded: playing 0.71–0.97 s after the tap instead of 1.08–1.37 s, title 0.84–0.90 s instead
-of 1.74–2.17 s, no reload. Checked: resume (`&t=` honoured), the same video again (expands, no
-reload), Back, autoplay with the screen off, the placeholder hand-over (no black frames). Not
-in place: the first video when the warm-up loaded YouTube Music, Shorts, YouTube Music.
-
-When the player WebView already holds a running m.youtube.com page, open the next video through
-YouTube's own in-page navigation instead of `loadUrl`, as a tapped related video does. Fall back to
-`loadUrl` otherwise.
-
-- **Mechanism.** It has to be verified on the live site with `chrome://inspect`. Candidates:
-  clicking a synthetic `<a href="/watch?v=…">` that YouTube's router intercepts, or YouTube's
-  internal navigation. Neither is checked yet.
-- **Touches:**
-  - resume (`t=` from `ResumeRule`);
-  - Back (`BrowserController.sessionStartIndex`);
-  - the opening cover (`pendingVideo`);
-  - autoplay and the music queue;
-  - the diagnostics' page-load timing (`diag.fresh` in `shield.js`);
-  - muted autoplay handling.
-- **Expected gain.** It removes the reload that HANDOFF 4.1 points at. The size of the gain is
-  unknown until measured.
+**Status: done** for YouTube (2026-12-21, `d32371f`; AGENTS, "Opening a video without a reload")
+and for YouTube Music (2026-12-22, `e4df743`; AGENTS, "YouTube Music songs open inside the loaded
+page too"). Mechanism: a click on a temporary `/watch?v=…` link (YouTube) or YouTube Music's own
+`yt-navigate` event, with a fallback to a load after 1.5 s. YouTube, a video opened while a video
+page is loaded: playing 0.71–0.97 s after the tap instead of 1.08–1.37 s, title 0.84–0.90 s
+instead of 1.74–2.17 s. YouTube Music on Wi-Fi: playing after 1.1–1.3 s instead of 2.1–2.5 s.
+Checked on the emulator: resume (`&t=` honoured), the same video again (expands, no reload),
+Back, autoplay with the screen off, the placeholder hand-over (no black frames). Not in place:
+Shorts, a page without YouTube's app loaded yet (the first seconds after start), the first video
+after a theme change, and a YouTube video while YouTube Music is loaded (or the reverse).
 
 ## Tier 3: the app's own browse screens (larger)
+
+**Status (2026-12-22): not started for YouTube, and not scheduled.** The Music tab's Explore
+pages are native (2026-12-21; AGENTS, "Music tab Explore"), read from YouTube Music's own data
+rather than NewPipe.
 
 Draw search results, channel pages (tabs: videos, shorts, playlists) and playlists as Compose
 screens from NewPipe Extractor. The app already uses NewPipe for search suggestions, the Home chips
@@ -137,16 +125,25 @@ and "For you". The player stays YouTube's page.
 
 ## Tier 4: the app's own player (largest, risky)
 
+**Status: not now** (owner, 2026-12-21). On 2026-12-22, for weak mobile data (HANDOFF 4.3), the
+owner chose song switching inside the loaded page over a native music player. Downsides discussed
+then: NewPipe breaking when YouTube changes, rebuilding the queue, lyrics and related lists,
+loudness normalisation, expiring stream addresses, two players to keep in step, and testing
+that only a phone can do. Gains: battery (HANDOFF 4.4: on the emulator the app's own player used
+7% of a core for a downloaded video, the web player about 75%) and very slow networks.
+
 Play videos with Media3 ExoPlayer from NewPipe's stream URLs, as downloads already do, with
 YouTube's page as the fallback when extraction fails.
 
 - **Gains.** This is the closest to the real app:
   - instant start, with stream data fetched ahead for the visible list;
-  - double-tap seek;
-  - dragging the player down into the mini-player;
   - native picture-in-picture and background play (the media session already exists);
   - title, description and related videos drawn by the app;
-  - no ads to remove.
+  - no ads to remove;
+  - less battery and CPU with a video on screen (HANDOFF 4.4).
+
+  Dragging the player down into the mini-player is native already (2026-12-21), and YouTube's
+  player has double-tap seek.
 - **YouTube Music.** The same path could take over: the offline player and the up-next cache
   already play songs natively.
 - **Risk: YouTube's new streaming method and its verification tokens ("SABR", "PO tokens").**
@@ -162,11 +159,46 @@ YouTube's page as the fallback when extraction fails.
   - Only 360p, or the download fails: wait for NewPipe to catch up.
 - **Shape.** Native first, with the web player as fallback, behind a setting while it matures.
 
-## Suggested order
+## What next
 
-1. Measure the baseline, then tier 1, steps 1–3.
-2. Use the slow-start diagnostics to choose between tier 2 and tier 3.
-3. Run tier 4 as an experiment behind a setting, after the feasibility test.
+Nothing is scheduled (2026-12-22: the owner finds the app in a good spot). Open checks on the
+phone are in HANDOFF section 3. Candidates, for the owner to pick: the smaller ideas below,
+tier 3 for search, channel and playlist pages, and tier 4 later, after the feasibility test.
+
+## AI for recommendations (shelved 2026-12-22)
+
+Planned 2026-12-22 and shelved by the owner the same day ("we may pick that idea up later"). Do
+not start it unless the owner brings it up.
+
+- Step 0, done and kept (owner's choice): `RecTitleLog` keeps the title and channel or artist of
+  each pick the lists showed, on the phone only (`noBackupFilesDir`, 90 days, cleared with the
+  watch history), so a later step can be tested on past outcomes. Nothing reads it.
+- Step 1: a word-match signal from those titles, run in shadow (logged, not used) against what
+  was actually watched.
+- Step 2: an on-phone embedding model (about 165 MB, EmbeddingGemma-sized, behind its own
+  switch), also tested in shadow before it may change the order.
+- Perhaps later: occasional Gemini queries. Nothing from the viewing goes to Gemini today.
+
+Softer dislikes came out of the same study; they are a rule change, not AI, and stay.
+
+## Decided against
+
+- **An iPhone version** (2026-12-21): outside the EU an iPhone installs apps only from the App
+  Store, through TestFlight, or with a developer's own signing that runs out (after 7 days with
+  a free Apple account, a year with a paid one); none suits a personal app.
+
+## Smaller ideas, not done
+
+- YouTube hides its bottom bar while scrolling down (Home's top bar already does); the
+  Subscriptions tab's top bar could hide too.
+- YouTube Music's "Play all" on shelves; YouTube's short dates ("16y ago"); several channel
+  pictures on collaboration videos.
+- An app-specific Baseline Profile (needs a Macrobenchmark module; tier 1).
+- The speed check of HANDOFF 4.2.
+- For bad networks, what the YouTube apps do (AGENTS, "A page load that fails on the network is
+  tried again"): a media cache, the next song fetched ahead.
+- A first version tag (for example `v2.0.0`) for a permanent release next to `latest`
+  ([DEVELOPMENT.md](DEVELOPMENT.md), "Continuous integration and releases").
 
 ## Sources
 

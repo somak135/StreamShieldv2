@@ -18,10 +18,11 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/player.jpg" width="200" alt="A video playing, its description open, with the app's bar below">
-  <img src="docs/screenshots/download.jpg" width="200" alt="Choosing a download quality, in the dark theme">
-  <img src="docs/screenshots/floating.jpg" width="200" alt="A video playing in the floating mini-player over search results">
-  <img src="docs/screenshots/settings.jpg" width="200" alt="Playback and theme settings, in the light theme">
+  <img src="docs/screenshots/player.jpg" width="160" alt="A video playing, its description open, with the app's bar below">
+  <img src="docs/screenshots/ask.jpg" width="160" alt="Ask about this video: a summary of the film with times to tap">
+  <img src="docs/screenshots/floating.jpg" width="160" alt="A video playing in the floating mini-player over search results, in the dark theme">
+  <img src="docs/screenshots/download.jpg" width="160" alt="Choosing a download quality, in the dark theme">
+  <img src="docs/screenshots/settings.jpg" width="160" alt="Ad shield and playback settings, in the light theme">
 </p>
 
 StreamShield shows YouTube's mobile website and YouTube Music inside the app and builds native
@@ -67,7 +68,8 @@ current file was made.
   here (step 4), then uninstall the original if you like.
 
 Backups hold your subscriptions, playlists, likes, history, searches and settings. Downloaded
-videos and songs are not in them; download those again.
+videos and songs are not in them, and neither is your Gemini key (for Ask): download those
+again and paste the key again.
 
 ## Bring your YouTube subscriptions and history
 
@@ -87,9 +89,10 @@ differ slightly.
    `Takeout/YouTube and YouTube Music/` are the two files you need:
    `subscriptions/subscriptions.csv` and `history/watch-history.json`.
 7. In StreamShield:
-   - **Subscriptions** tab → the upload icon at the top right → choose `subscriptions.csv`.
-   - **Settings** (the gear on the You tab) → **Import YouTube history** → choose
-     `watch-history.json`.
+   - **Subscriptions** tab → the upload icon at the top, next to Refresh (on an empty list:
+     **Import subscriptions.csv**) → choose `subscriptions.csv`.
+   - **Settings** (the gear at the top right of the You tab) → **Backup & restore** →
+     **Import YouTube history** → choose `watch-history.json`.
 
 Your history then shapes "For you" on Home and Quick picks in the Music tab. Your YouTube
 playlists, liked videos and Watch later are not imported; the app keeps its own.
@@ -100,33 +103,67 @@ playlists, liked videos and Watch later are not imported; the app keeps its own.
   promotions are hidden, and requests to ad and tracking servers are refused.
   [SponsorBlock](https://sponsor.ajay.app) skips sponsor segments (can be turned off).
 - **Feels like the YouTube app:** Home with topic chips and channel pictures, a top bar that
-  slides away as you scroll, pull a video down to shrink it into a floating mini-player, menus
-  with Watch later, playlists, download and share, and the YouTube app's timings and colours.
+  slides away as you scroll, menus with Watch later, playlists, download and share, and the
+  YouTube app's sizes and timings. Pull a video down and it keeps playing in a small floating
+  window over the app; swipe down below the video for full screen held upright, and swipe down
+  on the full-screen video to leave it.
 - **A Music tab like YouTube Music:** speed dial, quick picks, mixes, radios and YouTube Music's
-  own home shelves. Songs play in YouTube Music, whose radio carries on after them.
+  own home shelves, and the compass opens Explore (new releases, charts, moods and genres,
+  podcasts). Songs play in YouTube Music, whose radio carries on after them.
+- **Picks worked out on your phone:** "For you" on Home and Quick picks in the Music tab start
+  from what you watch and play here, mix in new uploads from your subscriptions and channels new
+  to you, and learn which picks you actually watch. **⋮ → Not interested** or **Don't recommend
+  channel** takes things out; a thumbs-down lowers a channel a little.
+- **Ask about a video (optional):** a ✦ under the video summarizes it, quizzes you, makes
+  flashcards or answers your questions, with times you can tap to jump there. It uses Google's
+  Gemini with your own free key (**Settings** → **Ask**; off until you turn it on). Answers are in
+  English unless you pick another language there, or ask for one in the chat.
 - **Background play** with notification and lock-screen controls, **picture-in-picture**,
-  fullscreen, playback speed from 0.25× to 3×, a **sleep timer**, and autoplay that keeps going
-  with the screen off.
-- **A library without an account:** subscriptions (YouTube's Subscribe buttons work), history
-  with resume, Watch later, liked videos and your own playlists, plus backups to a file or a
-  daily backup to a folder of your choice.
-- **Downloads:** any video in the quality you pick, or audio only, to play offline. **Smart
-  downloads** keep songs you like ready offline (1 GB by default), and when the connection drops
-  in the Music tab, downloaded songs take over.
+  fullscreen, playback speed from 0.25× to 3×, a **sleep timer**, a **"Still watching?"** check
+  after a time you choose (30 min to 2 hr, or never), and autoplay that keeps going with the
+  screen off.
+- **The You tab, without an account:** history with resume, Watch later, liked videos, your own
+  playlists and your downloads; **Settings** is the gear at its top right. Subscriptions work with
+  YouTube's own Subscribe buttons. Back up to a file, or daily to a folder of your choice.
+- **Downloads:** any video in the quality you pick, or audio only, to play offline (on Android 10
+  and newer they are saved in Movies/StreamShield and Music/StreamShield). **Smart downloads**
+  keep songs you like ready offline (1 GB by default), and the next few songs are saved as you
+  listen (also on mobile data; can be turned off), so when the connection drops in the Music tab,
+  downloaded songs take over.
+- **Copes with a bad connection:** a page that failed because the network dropped loads again by
+  itself when the connection comes back within two minutes.
+- **Opens shared links:** share a YouTube or YouTube Music link from any app to StreamShield.
 - **Light, dark or match the phone:** a soft cream light theme and a pure-black dark theme,
   applied to YouTube's pages too.
 
 ## Privacy
 
 - No account and no sign-in. History, subscriptions, playlists, likes and settings are stored
-  only on the phone, and leave it only in backups you make.
+  only on the phone. They leave it only in copies: the backup file or daily backup you make in
+  Settings, and Android's own backup to your Google account or its transfer to a new phone, if
+  you use them. Your Gemini key is in none of these. To build "For you" and Quick picks, the
+  app asks YouTube about some of them, signed out (see below).
 - No analytics or crash reporting. The app connects to:
-  - YouTube and Google's video servers, as any browser showing YouTube does (YouTube sees your IP
-    address and the videos you watch, but no account);
-  - each subscribed channel's RSS feed on `youtube.com`, to list new uploads;
-  - YouTube, through NewPipe Extractor, for downloads, smart downloads and "For you";
+  - YouTube, YouTube Music and Google's video and picture servers, as any browser showing
+    YouTube does (YouTube sees your IP address and the videos you watch, but no account);
+  - YouTube and YouTube Music again, signed out, for the app's own lists and searches: "For
+    you" and Quick picks ask for the related videos and radios of what you watched, liked or
+    saved (imported history included), your two most recent searches and your strongest topics;
+    also Home's topic chips, the Music tab's home and Explore, and search suggestions (partly
+    through NewPipe Extractor);
+  - the RSS feeds on `youtube.com` of channels and artists you subscribe to, watch or listen to
+    often, or that "For you" suggests, to list new uploads;
+  - YouTube, through NewPipe Extractor, for downloads, smart downloads and the next songs kept
+    ready;
   - the SponsorBlock API (`sponsor.ajay.app`), which receives the ID of each video you open, while
-    SponsorBlock is on.
+    SponsorBlock is on;
+  - only if you turn on Ask (off by default): Google's Gemini API
+    (`generativelanguage.googleapis.com`), with your own key. For each video you open Ask on, it
+    receives the video's title, channel, description and captions (or its link, when it has none,
+    so Gemini can watch it) and your questions; on the free tier Google may use them to improve
+    its products. To pick a free model, the app also reads Google's public Gemini price list
+    (`ai.google.dev`), without your key: when you save or check a key, and when you use Ask and
+    the last reading is over a week old. Nothing from your history or library is sent to Gemini.
 
 ## Limitations
 
@@ -136,11 +173,19 @@ playlists, liked videos and Watch later are not imported; the app keeps its own.
   for this check; playback and downloads don't work while it does.
 - **Nothing is synced to YouTube.** Likes, subscriptions and history stay in the app; your
   YouTube account and its recommendations don't see them.
-- **Recommendations are simple.** "For you" and smart downloads only know what you did in the app
-  and any history you imported.
+- **Recommendations only know this phone.** "For you", Quick picks and smart downloads learn from
+  what you play in the app and any history you imported, not from your YouTube account; they get
+  better as you watch and listen.
+- **Ask needs a free Gemini key** from [Google AI Studio](https://aistudio.google.com/apikey),
+  which needs a Google account (the app itself still has no sign-in). The free tier has daily
+  limits and is often busy, so an answer can take a while (the app then asks another model), and
+  AI can make mistakes.
 - **Videos with a pre-roll ad start a few seconds later.** When YouTube had scheduled an ad, its
   servers hold back the first video data for about 4 s even though the ad is removed; other videos
   start in about a second ([measurements](docs/test-reports/2026-10-24.md)).
+- **Very slow mobile data.** The first song loads YouTube Music's whole website, so on a very weak
+  signal it can take a minute or more to start, or not start at all. Downloaded songs, and the
+  next songs kept ready, play without a connection.
 - **Terms of service.** Blocking ads and downloading videos may be against YouTube's Terms of
   Service. Download only what you have the right to keep.
 
@@ -150,9 +195,13 @@ The YouTube pages run in Android WebViews. A script injected before YouTube's ow
 (`app/src/main/assets/shield.js`) removes ads from the data, hides ad slots, keeps playback going
 in the background and in picture-in-picture, and reports playback state to the app, which drives
 the notification, the mini-player and the library. Requests to ad and tracking hosts are refused
-by the app before they leave the phone. Downloads, smart downloads and "For you" use
-[NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor); offline playback uses
-Media3 ExoPlayer. The full design is in [ARCHITECTURE.md](ARCHITECTURE.md).
+by the app before they leave the phone. "For you" and Quick picks are worked out on the phone
+from YouTube's and YouTube Music's own related videos, radios, searches and RSS feeds; the Music
+tab's home and Explore show YouTube Music's own pages. Downloads, smart downloads and some of
+those searches use [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor); offline
+playback uses Media3 ExoPlayer. Ask sends the video's title, description and the captions
+YouTube's player loads (or the video's link) to Google's Gemini with your key. The full design is
+in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 Every change to `main` is built, tested and published automatically as the
 [latest build](https://github.com/somak135/StreamShieldv2/releases/tag/latest), the file the
@@ -160,8 +209,10 @@ download link above points to.
 
 ## Contributing and documentation
 
-Issues and pull requests are welcome. Every pull request is built and unit-tested by GitHub
-Actions.
+Pull requests are welcome; every pull request is built and unit-tested by GitHub Actions. When
+something doesn't work, **Settings** → **Diagnostics** (at the bottom) → **Copy** gives the numbers
+that help find out why (it includes the title of the last video you played; remove it if you
+like).
 
 - [CHANGELOG.md](CHANGELOG.md): what changed.
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): building, testing, releases and signing.
@@ -170,16 +221,21 @@ Actions.
 - [docs/LOCAL_TESTING.md](docs/LOCAL_TESTING.md): the Docker dev environment and the on-device
   test plan.
 - Fork status: [docs/HANDOFF.md](docs/HANDOFF.md) (state, keys, open problems) and
-  [docs/ROADMAP.md](docs/ROADMAP.md) (towards the YouTube app's feel). This is a fork of
+  [docs/ROADMAP.md](docs/ROADMAP.md) (what is done and what may come). This is a fork of
   [streamshield-app/StreamShield](https://github.com/streamshield-app/StreamShield).
 
 ## Credits
 
+- [StreamShield](https://github.com/streamshield-app/StreamShield), the original app this one
+  builds on.
 - [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor) for stream extraction.
 - [SponsorBlock](https://sponsor.ajay.app) for crowd-sourced skip segments.
-- The screenshots show the Blender Foundation's open movies (*Big Buck Bunny*, *Spring* and
-  others), released under Creative Commons licences; *Big Buck Bunny* is © Blender Foundation,
-  [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+- The screenshots show the Blender Foundation's open movies (*Big Buck Bunny*, *Tears of Steel*,
+  *Spring*, *Singularity* and others), © Blender Foundation, released under Creative Commons
+  licences: *Big Buck Bunny* and *Tears of Steel* under
+  [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), *Spring* under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+  The summary in the Ask screenshot was written by Gemini.
 
 YouTube and YouTube Music are trademarks of Google LLC. StreamShield is not affiliated with or
 endorsed by Google.

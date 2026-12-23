@@ -22,8 +22,9 @@ first for the component map; this file covers commands, conventions and pitfalls
 
 On the fork `somak135/StreamShieldv2`, read [docs/HANDOFF.md](docs/HANDOFF.md) first: what was
 done, what is verified, the signing keys (AI Studio installs and builds signed with the shared
-key don't install over each other), the open problems (the slow video page start, 4.1) and how the
-owner wants to work. Planned improvements are in [docs/ROADMAP.md](docs/ROADMAP.md).
+key don't install over each other), the open problems (section 4; the slow video page start, 4.1,
+is fixed and waits for one reading on the phone) and how the owner wants to work. Planned
+improvements are in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Local environment
 

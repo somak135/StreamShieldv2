@@ -13,22 +13,37 @@ Building, testing, releasing and signing StreamShield. For how the app works, re
 ## Set up a checkout
 
 ```sh
-git clone git@github.com:streamshield-app/StreamShield.git
-cd StreamShield
+git clone https://github.com/somak135/StreamShieldv2.git
+cd StreamShieldv2
 # Restore the shared signing key first if you have it (see "Signing" below), then:
 tools/dev-setup.sh
 ```
 
 The repository has `gradle/wrapper/gradle-wrapper.properties` but no `gradlew` script.
-`tools/dev-setup.sh` generates `gradlew`, `local.properties` (from `ANDROID_HOME`) and, if none
-exists, a new `debug.keystore`. All three are git-ignored. Android Studio also works without the
-script.
+`tools/dev-setup.sh` generates `gradlew` (with `gradlew.bat` and the wrapper jar),
+`local.properties` (from `ANDROID_HOME`, if it is set) and, if none exists, a new
+`debug.keystore`. All of them are git-ignored. It needs `keytool` (from the JDK) on the `PATH`
+when it creates a key, and Gradle 9.3.1 as `gradle` on the `PATH` for the wrapper.
+
+On Windows, open the project once in Android Studio first: it writes `local.properties` and
+downloads Gradle 9.3.1. Then, in Git Bash, put Android Studio's own JDK and that Gradle on the path
+and run the script:
+
+```sh
+export JAVA_HOME="/c/Program Files/Android/Android Studio/jbr"
+export PATH="$JAVA_HOME/bin:$(ls -d ~/.gradle/wrapper/dists/gradle-9.3.1-bin/*/gradle-9.3.1)/bin:$PATH"
+tools/dev-setup.sh
+```
+
+(Do not let the script write `local.properties` from an `ANDROID_HOME` with backslashes: Java
+reads them as escapes. Android Studio's own file is fine.) Then use `./gradlew` in Git Bash, or
+`.\gradlew.bat` in PowerShell with `JAVA_HOME` set. Android Studio also builds without the script.
 
 ## Build and test
 
 ```sh
 ./gradlew assembleDebug            # APK in app/build/outputs/apk/debug/
-./gradlew installDebug             # install on a connected device
+./gradlew installDebug             # install on a connected device (not over a GitHub build, see below)
 ./gradlew assembleFast             # optimized APK for daily use, in app/build/outputs/apk/fast/
 ./gradlew testDebugUnitTest        # JVM/Robolectric unit tests
 NODE_PATH=$(npm root -g) node tools/shield-js-test/shield.test.mjs   # shield.js in headless Chromium
@@ -38,8 +53,8 @@ NODE_PATH=$(npm root -g) node tools/shield-js-test/shield.test.mjs   # shield.js
 
 | Type | Used by | What it is |
 |---|---|---|
-| `debug` | AI Studio, CI (GitHub's APK), unit tests, development | debuggable, not optimized; WebView inspection on |
-| `fast` | the phone, daily use | debug's twin (same application id and debug key, so it installs over debug and GitHub builds, keeping the data), but not debuggable and optimized by R8 |
+| `debug` | AI Studio, unit tests (also in CI), development | debuggable, not optimized; WebView inspection on |
+| `fast` | GitHub's APK (CI), the phone, daily use | debug's twin (same application id and debug key, so it and debug builds install over each other, keeping the data), but not debuggable and optimized by R8; WebView inspection only with `-PwebviewDebug=true` |
 | `release` | nothing yet | signed with the upload key from the environment; R8 off |
 
 The `fast` build makes the app's own screens faster (Compose is slow in debuggable builds): on the
@@ -48,8 +63,9 @@ emulator, cold start 0.73–1.0 s instead of 1.3–1.5 s, memory with a video pl
 kept, so crash logs stay readable). After changing code that NewPipe, Room, WorkManager or Media3
 reach by reflection, or a page → native bridge method, test the `fast` build, not only `debug`:
 R8 removes what it thinks is unused. `chrome://inspect` works on it only when built with
-`-PwebviewDebug=true` (measuring on the emulator); the manifest's `<profileable>` lets Perfetto and
-Android Studio's profiler measure it.
+`-PwebviewDebug=true` (measuring on the emulator); GitHub's APK is built without it, so the
+phone's copy cannot be inspected. The manifest's `<profileable>` lets Perfetto and Android
+Studio's profiler measure it.
 
 A `fast` APK installed with adb or from a file runs with the JIT only (compiler filter `verify`)
 until Android compiles it with its startup profile in the background (idle and charging); on the
@@ -77,13 +93,19 @@ and what to test.
 ## Continuous integration and releases
 
 `.github/workflows/build-apk.yml` runs on every push to `main`, on pull requests, on version
-tags and on demand (**Actions → Build APK → Run workflow**). Each run builds the optimized APK (the
-`fast` build type, R8, same signing key as debug builds; since 2026-12-21, was the debug APK), runs
-the unit tests, and uploads the APK as the run's artifact **StreamShield-apk** (downloading
-artifacts needs a GitHub login). Nothing is published if the tests fail.
+tags and on demand (**Actions → Build APK → Run workflow**). Each run builds the optimized APK
+(the `fast` build type: R8, not debuggable, same signing key as debug builds; until 2026-12-21
+it was the debug APK) with JDK 17 and Gradle 9.3.1, runs the JVM unit tests (`testDebugUnitTest`;
+the `shield.js` browser tests are not run in CI, so run them before pushing), and uploads the APK
+as the run's artifact **StreamShield-apk** (downloading artifacts needs a GitHub login). Nothing
+is published if the build or the tests fail. A run takes about 5–8 minutes.
 
-- **Push to `main`:** replaces the pre-release **"StreamShield (latest build)"** (tag `latest`)
-  with the new `StreamShield.apk`.
+- **Push to `main`** (or **Run workflow** on `main`): replaces the pre-release **"StreamShield
+  (latest build)"** (tag `latest`) with the new `StreamShield.apk`. The README's download link,
+  `https://github.com/somak135/StreamShieldv2/releases/download/latest/StreamShield.apk`,
+  always serves it.
+- **Pull requests:** build and test only. A pull request from another fork gets no repository
+  secrets, so its APK is signed with a throwaway key and does not install over the app.
 - **Version tag:** publishes a permanent release.
 
   ```sh
@@ -92,12 +114,24 @@ artifacts needs a GitHub login). Nothing is published if the tests fail.
 
   The release **StreamShield v1.1.0** gets `StreamShield-v1.1.0.apk` and `StreamShield.apk`, and is
   marked as the repository's latest release, so
-  `https://github.com/streamshield-app/StreamShield/releases/latest/download/StreamShield.apk`
-  always serves the newest version.
+  `https://github.com/somak135/StreamShieldv2/releases/latest/download/StreamShield.apk` serves
+  the newest version (it does not work until this fork has its first version tag: GitHub's
+  "latest release" skips pre-releases). The release text is GitHub's generated notes (merged pull
+  requests and a comparison link), not the changelog: before tagging, move "Unreleased" in
+  CHANGELOG.md under the new version, and afterwards paste its highlights into the release
+  (**Edit release**).
+- **Other tags** (such as `before-youtube-feel`, a restore point at `main` as it was on
+  2026-12-20) start no build.
 
 CI sets `versionCode` to the workflow run number, so every build installs over the previous one,
 and `versionName` to the tag without its `v` (or `dev-<commit>` for other builds). Local builds use
-`versionCode 1` and `versionName "1.0"`.
+`versionCode 1` and `versionName "1.0"`, so they do not install over a GitHub build (Android
+refuses a lower `versionCode`, and uninstalling first erases the library): try them on the
+emulator, or ship them through GitHub. To try a local build on a test device that has a GitHub
+build, give it the installed build's number, read with
+`adb shell dumpsys package com.aistudio.streamshield.vytkzp | grep versionCode`:
+`./gradlew assembleFast -PversionCode=<n>`. Use that number, not a higher one, or the next GitHub
+build will not install over it.
 
 On a fork, GitHub keeps Actions off until you open the **Actions** tab and enable them.
 
@@ -107,10 +141,10 @@ Android installs an update only if it is signed with the same key as the install
 key is lost, every user has to uninstall (losing their library unless they exported a backup)
 and install again.
 
-- Debug builds, including the released APKs, are signed with `./debug.keystore` (git-ignored;
-  alias `androiddebugkey`, store and key password `android`). The password protects nothing, so
-  the file itself is the secret: anyone who has it can sign an APK that installs as an update of
-  this app. Never commit it.
+- Debug and `fast` builds, including the released APKs, are signed with `./debug.keystore`
+  (git-ignored; alias `androiddebugkey`, store and key password `android`). The password protects
+  nothing, so the file itself is the secret: anyone who has it can sign an APK that installs as an
+  update of this app. Never commit it.
 - CI takes the key from the repository secret `DEBUG_KEYSTORE_BASE64` (**Settings → Secrets and
   variables → Actions**). Without the secret, every CI build gets a new key and the workflow
   prints a warning.
@@ -118,7 +152,7 @@ and install again.
   password manager (the base64 text as a secure note, or the file as an attachment), plus an
   offline copy.
 
-To check a key or an APK against the release key:
+To check a key or an APK against the shared key (the one GitHub's builds are signed with):
 
 ```sh
 keytool -list -keystore debug.keystore -storepass android | grep SHA-256
@@ -129,6 +163,13 @@ To restore the key on a new machine, before running `tools/dev-setup.sh`:
 
 ```sh
 base64 -d > debug.keystore      # paste the base64 text, then Enter and Ctrl-D
+```
+
+On Windows, in PowerShell, from the base64 text saved as `DEBUG_KEYSTORE_BASE64.txt` in the
+repository folder (git-ignored):
+
+```powershell
+[IO.File]::WriteAllBytes("$PWD\debug.keystore", [Convert]::FromBase64String((Get-Content DEBUG_KEYSTORE_BASE64.txt -Raw)))
 ```
 
 To create a key for a new project (only once; it can never be changed for existing installs):
@@ -153,11 +194,35 @@ other: export a backup in Settings, uninstall, install the other build and impor
 
 ## Application id
 
-The application id is `com.aistudio.streamshield.vqxkpl`, the original StreamShield's, so a build
-signed with the shared key updates an install of the original in place; the Room migrations keep
-its watch history. The Kotlin namespace is `com.example`.
+The application id is `com.aistudio.streamshield.vytkzp` (this fork's Google AI Studio project's),
+so phones with the fork update in place; the Kotlin namespace is `com.example`. The original
+StreamShield ([streamshield-app/StreamShield](https://github.com/streamshield-app/StreamShield))
+uses `com.aistudio.streamshield.vqxkpl`, so the two install side by side, and a backup moves a
+library from one to the other (README, "Had StreamShield before?"). Keep the `applicationId` line
+in `app/build.gradle.kts` when merging between the two repositories.
 
-The fork [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) keeps its own id,
-`com.aistudio.streamshield.vytkzp` (its Google AI Studio project's), so phones with the fork
-update in place. Keep that line in `app/build.gradle.kts` when merging between the two
-repositories.
+## The original StreamShield
+
+This repository is a fork of
+[streamshield-app/StreamShield](https://github.com/streamshield-app/StreamShield) (an earlier
+address of that repository now redirects there), started from its commit `574d020` ("Stop PiP
+stutter", 2026-10-24). The earlier merges are done: the original merged this fork twice (28 and
+29 October 2026, up to `c6f91f2`, now the last shared commit) and has not changed since, and on
+30 October this fork took in the original's final `main` by copying its files (`7867c9a`). That
+is why GitHub still counts the original's 13 commits as "behind" although their content is here.
+A pull request to the original would conflict wherever this fork later rewrote the same code;
+this fork's side is the newer one. Keep this fork's application id (above) in any merge.
+
+To clear the "behind" count, so that a later pull request to the original is a fast-forward
+(optional; it changes no file):
+
+```sh
+git remote add upstream https://github.com/streamshield-app/StreamShield.git
+git fetch upstream
+git diff c6f91f2 upstream/main --stat     # what the original changed after the shared commit
+git merge -s ours upstream/main           # records the original's history, keeps every file
+```
+
+A check on 2026-12-22 found everything the original changed after `c6f91f2` already in this fork,
+except its application id and its own wording of the README, CHANGELOG, ARCHITECTURE and
+DEVELOPMENT documents.

@@ -8,7 +8,7 @@ CDP over a WebSocket with Node 22's built-in `WebSocket`. No npm packages needed
 Forward the DevTools socket first:
 
 ```sh
-adb forward tcp:9222 localabstract:webview_devtools_remote_$(adb shell pidof com.aistudio.streamshield.vqxkpl)
+adb forward tcp:9222 localabstract:webview_devtools_remote_$(adb shell pidof com.aistudio.streamshield.vytkzp)
 ```
 
 | Script | What it does |

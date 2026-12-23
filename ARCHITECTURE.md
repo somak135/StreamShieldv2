@@ -11,37 +11,48 @@ YouTube Music) and the *browse page* (`BrowsePageController`: search results, ch
 playlists; nothing plays there, a tapped video is handed to the player page). Downloads play in a
 third, native player (Media3 ExoPlayer, `offline/OfflinePlayerController`). Around them the app
 draws native Compose screens in the YouTube app's layout: Home, Music, Subscriptions, You,
-Settings, a mini-player and the player controls. Features are added in three layers:
+Settings, the mini-player (a live floating video card for YouTube videos), the player controls
+and the optional "Ask about this video" sheet. Features are added in three layers:
 
 1. **Page layer:** a JavaScript file, `app/src/main/assets/shield.js`, injected into every YouTube
    page *before YouTube's own scripts run*. It removes ads from YouTube's data, keeps playback
-   going in the background, controls speed and SponsorBlock skipping, reports playback state,
-   routes taps between the two pages, reports pull-down gestures and handles Subscribe buttons.
+   going in the background and in PiP, controls speed and SponsorBlock skipping, reports playback
+   state and the lists the page already has (related videos, YouTube Music queues), routes taps
+   between the two pages, opens videos inside the loaded page, reports pull-down gestures,
+   handles Subscribe and Like buttons and, when Ask is on, adds the ✦ button and reads the
+   video's captions.
 2. **Network layer:** `WebViewClient.shouldInterceptRequest` refuses ad and tracker requests.
 3. **Android layer:** Compose UI, a ViewModel holding app state, a local library (Room), a
    foreground service with a MediaSession for background play, WorkManager jobs for downloads and
    backups, picture-in-picture and fullscreen.
 
 There is no Google account. Subscriptions, history, likes, playlists and feedback are stored in
-the app; new uploads come from each channel's public RSS feed; "For you", smart downloads and
-downloads use NewPipe Extractor (JitPack) to read YouTube's related lists and streams.
+the app; new uploads come from each channel's public RSS feed. "For you" reads YouTube's related
+lists with the same light InnerTube request m.youtube.com makes (`recommend/RelatedLists`) and
+YouTube Music's radios (`YouTubeMusicHome.radio`), and the player page hands over the lists of
+what it plays; NewPipe Extractor (JitPack) is the fallback there and does searches, downloads and
+smart downloads. The only other services are SponsorBlock (it gets the video ID only) and, if
+the user turns on "Ask about this video", Google's Gemini API with the user's own key and
+Google's public Gemini price page (`ai/`).
 
 ```
  ┌───────────────────────────────── MainActivity ──────────────────────────────────┐
  │  Compose: StreamShieldApp ── TabsScaffold (Home, Music, Subscriptions, You,      │
- │           browse page) · BrowserScreen (player page) · OfflinePlayerScreen ·     │
- │           SettingsScreen · sheets and dialogs                                    │
+ │           browse page) · BrowserScreen (player page, also the floating card) ·   │
+ │           OfflinePlayerScreen · SettingsScreen · AskSheet · sheets and dialogs   │
  │        │ reads StateFlows / calls actions                                        │
  │        ▼                                                                         │
  │  StreamShieldViewModel ──► DataStore prefs · Room (library, downloads, plays)    │
- │        ▲     │        ──► ForYouRepository · SubscriptionRefresher (RSS)         │
+ │        ▲     │        ──► ForYouRepository · MusicForYouRepository (RecLearner)  │
+ │        │     │        ──► SubscriptionRefresher (RSS) · UpNextCache              │
  │        │     │        ──► DownloadWorker / SmartDownloadWorker (WorkManager)     │
+ │        │     │        ──► AskController ─► GeminiClient (optional, own key)      │
  │        │     └──► BackgroundPlaybackService (MediaSession, notification)         │
  │        │ onVideoState / onWebPull / onPageSubscribeTap / …                       │
- │  BrowserController ─► KeepAliveWebView (player page) ─┐                          │
- │  BrowsePageController ─► WebView (browse page) ───────┤ shield.js in each page   │
- │        ▲  evaluateJavascript(window.__streamShield.*) │                          │
- │        └──────────── StreamShieldBridge (@JavascriptInterface) ◄─┘               │
+ │  BrowserController ─► PlayerDragLayout ─► KeepAliveWebView (player page) ─┐      │
+ │  BrowsePageController ─► WebView (browse page) ───────────────────────────┤      │
+ │        ▲  evaluateJavascript(window.__streamShield.*)  shield.js per page │      │
+ │        └──────────── StreamShieldBridge (@JavascriptInterface) ◄──────────┘      │
  │  OfflinePlayerController ─► ExoPlayer (downloads)    PlaybackCommands (media     │
  │                                                      buttons) ─► active player   │
  └──────────────────────────────────────────────────────────────────────────────────┘
@@ -50,7 +61,7 @@ downloads use NewPipe Extractor (JitPack) to read YouTube's related lists and st
 ## Code map
 
 All Kotlin lives under `app/src/main/java/com/example/` (the namespace is `com.example`; the
-application id is `com.aistudio.streamshield.vqxkpl`; the fork somak135/StreamShieldv2 builds as
+original StreamShield's application id is `com.aistudio.streamshield.vqxkpl`, this fork builds as
 `com.aistudio.streamshield.vytkzp`, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#application-id)).
 
 ### `MainActivity.kt`
@@ -61,6 +72,11 @@ tree (`StreamShieldApp`) and owns window-level behaviour:
   `onUserLeaveHint` before that;
 - keep-screen-on while a video (not a song) plays;
 - notification permission on Android 13+;
+- theme: on Android 12+ `UiModeManager.setApplicationNightMode` follows the Theme setting, so the
+  window and the pages' `prefers-color-scheme` match; `YouTubePageTheme` sets m.youtube.com's own
+  light/dark cookie bit;
+- closing the PiP window pauses: Android 17 stops the activity before PiP ends, so PiP ending
+  while the lifecycle is `CREATED` means the window was closed;
 - links: `youtube.com` / `youtu.be` / `music.youtube.com` links opened with the app or shared to
   it;
 - `StreamShieldApp`: the player page is always composed (so playback continues); the tabs are
@@ -69,7 +85,10 @@ tree (`StreamShieldApp`) and owns window-level behaviour:
   (`FloatingPlayer`, scaled and clipped to the video), other playback minimizes to the
   mini-player bar;
   the tab area is an `AnimatedContent` keyed by `TabScreen`; pull-to-refresh wrappers; the
-  predictive-back handler for the player; the unsubscribe and backup-import dialogs;
+  predictive-back handler for the player (off while the Ask sheet shows; Back closes the sheet
+  first); each tab's screen in a `SaveableStateProvider`, so its list keeps its place behind an
+  open video; the Ask sheet (`AskSheet`) below the playing video; the unsubscribe, backup-import
+  and "Still watching?" dialogs;
 - Back at the root page: moves the task to the background if something is playing with
   background play on, otherwise finishes.
 
@@ -85,20 +104,39 @@ is not recreated in those cases, so the WebViews keep playing.
   feature it falls back to `evaluateJavascript` in page callbacks.
 - **Network filter:** `shouldInterceptRequest` calls `RequestFilter`; main-frame navigations are
   never blocked.
-- **Fullscreen:** `onShowCustomView` adds the view to the decor view, hides the system bars, locks
-  landscape for landscape videos and registers a Back callback.
+- **Fullscreen:** `onShowCustomView` puts the view in a `FullscreenDragLayout` (a downward swipe
+  on the video leaves full screen) on the decor view, hides the system bars, locks landscape for
+  landscape videos (not for portrait videos or upright full screen) and registers a Back
+  callback. Upright full screen (a swipe down below the video, see Key flows) is started by the
+  controller: it arms the page (`armUprightFullscreen`) and sends it a tap. For upright full
+  screen, a still of the video (PixelCopy) covers the first full-screen frames (`StillCover`) and
+  the move back (drawn by `UprightTransition`).
 - **Bridge and commands:** the `StreamShieldBridge` JavaScript interface receives page events. The
   controller forwards `PlaybackCommands` (notification, lock screen, PiP buttons) to the page as
   `window.__streamShield.play()/pause()/togglePlay()/next()/previous()` while the web player is the
   active player.
-- **Config push:** observes preferences, PiP state, app visibility and the pull-down mode and calls
-  `window.__streamShield.setConfig(...)` when they change. The page echoes its PiP flag in each
-  state report; if it differs from the app's, the config is sent again.
-- **Start:** the player page loads nothing until the first video or YouTube Music. (On YouTube's
-  home page, which nobody sees there, YouTube played a feed item as a background preview.)
+- **Config push:** observes preferences, PiP state, app visibility, the pull-down mode, whether
+  the tabs cover the player page (`pageShown`), whether downloaded songs stand in for it (`hold`)
+  and the Ask switch (`ask`), and calls `window.__streamShield.setConfig(...)` when they change.
+  The page echoes its PiP flag in each state report; if it differs from the app's, the config is
+  sent again.
+- **Start:** the player page loads nothing until the first video or YouTube Music, apart from the
+  fast-start warm-up (a page without a video, only while it is still empty). (On YouTube's home
+  page, which nobody sees there, YouTube played a feed item as a background preview.)
 - **Visits:** every page the app opens with `load()` starts a *visit*; Back walks the WebView
   history only inside it. `refreshPage()` reloads (pull-to-refresh) and restarts a YouTube Music
   song that was playing.
+- **Opening inside the page:** `open()` asks a loaded m.youtube.com page to open a video itself,
+  and a loaded YouTube Music page a song (`window.__streamShield.openInPage`), instead of
+  reloading the site. `'same'` (already showing) only plays; `'no'`, or an address that has not
+  changed after 1.5 s, falls back to `load()`. Songs the app opens are started if YouTube Music
+  leaves them unstarted (`startWhenReady`).
+- **Ask:** `askTranscript(videoId)` asks the page for a video's captions, and `seekTo(seconds)`
+  follows a time tapped in an answer.
+- **Failed loads** (both controllers): a YouTube page whose main-frame load failed on a network
+  error is loaded again (`PageLoadRetry`): at once when Android reports a working connection
+  again (`NetworkMonitor`), else after 1, 2, 4 ... 30 s, for 2 minutes. `onJsBeforeUnload`
+  confirms at once, so a "Leave this page?" dialog never holds the page.
 
 `BrowsePageController` is the same for the browse page (role `browse`): nothing plays, video
 taps and video URLs go to the player page (`openVideoUrl`), the WebView is paused while the app is
@@ -112,8 +150,24 @@ true, so Chromium keeps decoding media. `keepAlive` is true in PiP, and with bac
 only while the web player has a video or song loaded (and is the active player); an idle page is
 left to Chromium's normal background throttling.
 
+### Other files in `browser/`
+- `PlayerDragLayout.kt`: the player WebView's parent (`BrowserController.playerHost`). It takes a
+  downward drag that starts on the video (the top 16:9, minus the seek-bar strip) once it passes
+  the touch slop and reports it as `onWebPull` / `onWebPullEnd`. Once the page has approved the
+  touch, a downward drag below the video starts upright full screen.
+- `UprightTransition.kt`: the move into and out of upright full screen (the page slides down on a
+  black curtain and the video settles in the middle; clocked by frames drawn), and `StillCover`,
+  the still of the video shown over the first full-screen frames.
+- `FullscreenDragLayout.kt`: holds the full-screen view and leaves full screen on a downward
+  swipe on the video (not in the top and bottom bands, where the controls are).
+- `PageLoadRetry.kt`: loads a YouTube page again after its loading failed on a network error
+  (see the controllers).
+- `YouTubePageTheme.kt`: sets the light/dark bit in YouTube's `PREF` cookie (`f6`, 0x40000000),
+  from which m.youtube.com's server draws its pages, when the app's theme is known or changes.
+
 ### `assets/shield.js`
-The page script. It is idempotent: it returns early if `window.__streamShield` exists. Sections:
+The page script. It is idempotent: it returns early if `window.__streamShield` exists. Its main
+parts (the file numbers its own sections in another order):
 1. **JSON ad pruning:** wraps `JSON.parse`, `Response.prototype.json` and the
    `XMLHttpRequest.prototype.response` getter (for `responseType = 'json'`), and puts setters on
    `window.ytInitialPlayerResponse` / `ytInitialData`. It deletes `adPlacements`, `adSlots`,
@@ -128,6 +182,8 @@ The page script. It is idempotent: it returns early if `window.__streamShield` e
    per step to finish a loaded video page.
 2. **Background play:** overrides `document.hidden` / `visibilityState`, and stops page-level
    `visibilitychange`/`blur`/`pagehide`/`freeze` events with capture listeners registered first.
+   Every player response is marked backgroundable (`allowBackgroundPlay`, also with the ad
+   shield off): YouTube's player otherwise pauses itself in PiP for anyone without Premium.
 3. **Cosmetic CSS** for leftover ad slots, plus a PiP layout stylesheet. `hideOpenAppButton()`
    (run from `tick()`) hides YouTube's "Open App" / "Sign in" buttons, matched by label inside the
    top bar. m.youtube's own bottom bar (`ytm-pivot-bar-renderer`) is hidden because the app shows
@@ -152,6 +208,12 @@ The page script. It is idempotent: it returns early if `window.__streamShield` e
    (`html.ss-watch`, set from the address) hide m.youtube's header so the video sits at the top,
    as in the YouTube app, and YouTube's "Tap to unmute" button is hidden while the app unmutes a
    muted start itself (shown again if the user muted or unmuting did not work).
+   Light m.youtube pages get the app's cream background (`html.ss-cream`, `CREAM`, the same colour
+   as `DaylightBg`) and dark ones pure black (`html.ss-black`). The heartbeat tidies the page
+   (labels, "Open app" buttons, prompts, Subscribe/Like marks) only when it is seen (`pageSeen()`:
+   the app visible, the player page not under the tabs (`config.pageShown`), not PiP); otherwise
+   it keeps its styles applied and closes only prompts that could hold playback
+   (`playbackMayBeHeld`).
 4. **Player hooks:**
    - a `MutationObserver` on the player's `class` attribute only; when `ad-showing` appears, it
      mutes the ad, presses skip and seeks to the end, then restores sound and speed;
@@ -175,11 +237,21 @@ The page script. It is idempotent: it returns early if `window.__streamShield` e
      shortened), sent with the state report, shown in Settings → Diagnostics and, when turned
      on there ("Show start time", off by default), as a short note when a video starts. For
      in-page navigation, timing starts at the user's last tap (the URL only changes, via
-     `history.pushState`, once the data has arrived).
+     `history.pushState`, once the data has arrived);
+   - the first video frame drawn (`frame`, from `requestVideoFrameCallback`), so the app's
+     opening placeholder stays until the video is on screen;
+   - lists the page already has, reported so the app needs no requests: each video's related
+     list (`onRelatedList`), YouTube Music's queues (`onMusicQueue`) and upcoming songs
+     (`onMusicUpcoming`; the state report adds `stallAt` when the media waits for data), a
+     video's category and keywords (`onVideoTopics`) and channel pictures (`onChannelAvatars`);
+   - songs the app opened are started once they can play if YouTube Music leaves them unstarted
+     (`startWhenReady`); while downloaded songs stand in (`config.hold`) the page refuses
+     `play()` unless the user tapped it.
 5. **Native → page API:** `window.__streamShield.setConfig`, `setSponsorSegments`, `play`, `pause`,
-   `togglePlay`, `next`, `previous`, `exitFullscreen`, `nudgeLayout`, `refreshSubscribeButtons`,
-   `refreshLikeButtons`, `resumeMusic`, `seekWhenReady`. `getConfig`, `reportState` and `internals` are for tests and
-   CDP debugging.
+   `togglePlay`, `next`, `previous`, `seekTo`, `exitFullscreen`, `armUprightFullscreen`,
+   `nudgeLayout`, `openInPage`, `refreshSubscribeButtons`, `refreshLikeButtons`, `resumeMusic`,
+   `seekWhenReady`, `startWhenReady`, `autoStart`, `askTranscript`. `getConfig`, `reportState`
+   and `internals` are for tests and CDP debugging.
 6. **Play/pause taps:** a tap on a visible play/pause control in the player that has not changed
    playback 400 ms later is applied by the app (`pauseVideo` / `resumeVideo`). Each fix is counted
    with the element that was on top at the tapped point (`tapFix`, `tapTop` in the state report;
@@ -193,7 +265,12 @@ The page script. It is idempotent: it returns early if `window.__streamShield` e
    On the player page a pull that starts on the video is not the page's: `config.nativePull`
    leaves it to `PlayerDragLayout` (the WebView's parent in `BrowserController.playerHost`), which
    takes a downward drag on the top 16:9 of the page after the touch slop, natively, and reports it
-   through the same `onWebPull` / `onWebPullEnd`.
+   through the same `onWebPull` / `onWebPullEnd`. On a video page at its top, a pull that starts
+   below the video asks for upright full screen instead: under `config.nativePull` the page
+   approves the touch (`onUprightCandidate`) and `PlayerDragLayout` takes the swipe (see
+   Upright full screen in Key flows); the page's own 60 px pull (`onUprightFullscreen`) is the fallback.
+   Once armed (`armUprightFullscreen`), the page swallows the app's tap and presses YouTube's own
+   full-screen button.
 8. **Subscribe buttons:** taps on YouTube's Subscribe buttons are stopped in the capture phase
    (YouTube's sign-in prompt never opens) and sent as `onSubscribeTap {id, path, name}`: the video
    page's channel (player response), a channel row's link, or the channel page (its
@@ -206,13 +283,20 @@ The page script. It is idempotent: it returns early if `window.__streamShield` e
    video page, so its bridge answers these calls with no-ops.
 10. **Browse page fade:** while YouTube swaps pages in the browse page, `html.ss-nav` dims the body
    briefly.
+11. **Ask about this video** (only with `config.ask`): the ✦ button after Share on m.youtube.com
+   video pages (`onAsk`), and the video's captions for `askTranscript` (`pickCaptionTrack`,
+   `fetchTranscript`, reported through `onAskTranscript`); see Key flows.
 
-Page → native calls go through `window.StreamShieldBridge`: `getConfig()` and `isSubscribed(json)`
-(both synchronous), `onAdBlocked(kind)`, `onState(json)`, `onSpeedChanged(rate)`,
-`onSponsorSkipped(seconds)`, `onHomeLogo(url)`, `onShareLink(url)`, `onOpenVideo(url)` (browse page),
-`onOpenBrowse(url)` (player page), `onPull(mode:distance)`, `onPullEnd(json)`,
-`onSubscribeTap(json)` and `onResumeResult(result)`. Both controllers implement the same surface.
-Bridge methods run on a background thread; the controllers post to the main thread.
+Page → native calls go through `window.StreamShieldBridge`: `getConfig()`, `isSubscribed(json)`,
+`likeState(videoId)` and `resumeAt(videoId)` (synchronous), `onAdBlocked(kind)`, `onState(json)`,
+`onSpeedChanged(rate)`, `onSponsorSkipped(seconds)`, `onHomeLogo(url)`, `onShareLink(url)`,
+`onOpenVideo(url)` (browse page), `onOpenBrowse(url)` (player page), `onPull(mode:distance)`,
+`onPullEnd(json)`, `onSubscribeTap(json)`, `onLikeTap(json)`, `onResumeResult(result)`,
+`onUprightCandidate`, `onUprightFullscreen`, `onFullscreenLaidOut`, `onRelatedList(json)`,
+`onMusicQueue(json)`, `onMusicUpcoming(json)`, `onVideoTopics(json)`, `onChannelAvatars(json)`,
+`onAsk(videoId)` and `onAskTranscript(json)`. Both controllers implement the same surface
+(`BrowserController.PageBridge`, `BrowsePageController.Bridge`; no-ops where a call does not
+apply). Bridge methods run on a background thread; the controllers post to the main thread.
 
 ### `engine/`
 - `RequestFilter.kt`: pure Kotlin. Matches the host (walking up parent domains in hash sets) and,
@@ -225,33 +309,79 @@ Bridge methods run on a background thread; the controllers post to the main thre
 - `SponsorBlockClient.kt`: fetches skip segments from `sponsor.ajay.app` and parses them. It sends
   only the video ID.
 
+### `ai/` (optional "Ask about this video")
+Off by default (Settings → Ask). While it is off, the page shows no ✦ (`config.ask`) and nothing
+is sent.
+- `AskController.kt`: one conversation per video, kept in memory for the 5 most recent videos
+  (`MAX_SESSIONS`; conversations are never written to disk, only the answer trace is). It asks
+  the player page for the video's captions (`BrowserController.askTranscript` → shield.js →
+  `onAskTranscript`; waits up to 12 s), has the lightest model write three suggested questions,
+  and streams answers with follow-up questions, asking the next model when one is busy or
+  refuses (`answerWithFallbacks`). The answer language is read at each request (Settings → Ask →
+  Language, English by default). Each answer's trace (captions used or why not, models tried,
+  timings) is kept for Settings → Diagnostics.
+- `AskPrompts.kt`: what is sent (the captions as timed lines, the rules, YouTube's three fixed
+  suggestions, the chosen language) and how answers are read (follow-ups after a marker, times
+  that jump the video).
+- `GeminiClient.kt`: Google's Gemini REST API with the user's own key in the `x-goog-api-key`
+  header (no SDK): streamed answers (`alt=sse`), the key's model list, and Google's public pricing
+  page (no key sent). Without captions Gemini watches the video from its YouTube address (low
+  resolution, at most 300 frames).
+- `ModelCatalog.kt`: which free model answers, chosen automatically: the free general chat models
+  the key offers, dearest (strongest) first by Google's price, moved down for a while when mostly
+  busy or refusing (`Stats`); the lightest writes the suggestions.
+- `GeminiKeyStore.kt`: the key, the chosen models, their stats and the last answers' trace, in
+  `gemini_key.xml`, which is left out of Android's backups and device transfers (`res/xml` rules)
+  and out of the app's backup file. The key is never logged.
+
+The sheet is `ui/components/AskSheet.kt` (YouTube's Ask panel: suggestions, conversation,
+follow-ups, "AI can make mistakes"); `MainActivity` draws it over the page below the playing
+video.
+
 ### `ui/`
 - `StreamShieldViewModel.kt`: the single source of app state (StateFlows): preferences, page and
-  video state, tabs and navigation (`currentTab`, `playerExpanded`, `browseTab`, `libraryRoute`),
-  the library flows, downloads, playback source (web or offline), pull-down and refresh state, the
-  opening-video placeholder, For you, and diagnostics. It records history and the listening log
-  from `onVideoState`, fetches SponsorBlock segments, keeps the background service in sync, and
+  video state, tabs and navigation (`currentTab`, `playerExpanded`, `browseTab`, `libraryRoute`,
+  the Music tab's Explore pages `musicBrowse`), the library flows, downloads, playback source
+  (web or offline) and the switch to downloaded songs, pull-down and refresh state, the
+  opening-video placeholder, For you and Quick picks, the sleep timer and "Still watching?", Ask
+  (`AskController`) and diagnostics. It records history and the listening log from
+  `onVideoState`, fetches SponsorBlock segments, keeps the background service in sync, and
   batches counters (flushed to DataStore at most every 5 s and on `onStop`).
-- `screens/`: `HomeScreen` (the YouTube app's layout: top bar with search, tabs Home · Subs ·
-  Recently uploaded · New to you, full-width cards), `MusicScreen` (the YouTube Music app's
-  layout: mood chips, Speed dial, Quick picks, Mixed for you, Forgotten favorites, New releases,
-  then YouTube Music's own shelves),
-  `SubscriptionsScreen` (channels with stars, feed),
-  `LibraryScreen` (the You tab: history, playlists, the Settings gear),
-  `DownloadsScreen`, `BrowserScreen` (player page: the WebView, the opening-video placeholder, the
-  pull indicator and the player control bar), `BrowsePageScreen`, `OfflinePlayerScreen` and
-  `SettingsScreen` (slides over everything; the WebViews stay alive underneath).
-- `components/`: `TabsScaffold` and `AppNavigationBar`, `VideoComponents` (cards, rows, menus),
-  `PlayerChrome` (mini-player, Save sheet), `DownloadComponents` (quality sheet),
-  `PlaybackSpeedSheet`, `SettingRows` (the rows every Settings card uses: one set of columns,
-  switch rows that toggle from anywhere, "Learn more" dialogs), `PullRefresh`
-  (`PullToRefreshContainer` for native lists and `PullIndicator`, shared with the web pages) and
-  `Motion` (the YouTube app's durations and curves for the player slide and page transitions).
-  `AppNavigationBar` is a compact 56 dp bar like the YouTube app's; the mini-player is a
-  floating card.
-- `theme/`: colours, typography and the `MyApplicationTheme` light/dark/AMOLED schemes. The dark
-  scheme uses the YouTube app's neutral greys (#0F0F0F base, the same as YouTube's pages in the
-  app); the type is Android's standard font.
+- `screens/`: `HomeScreen` (the YouTube app's layout: a top bar with search that slides away
+  while scrolling, a chip row (Explore, All, Subs, YouTube's topic pages, your topics, Recently
+  uploaded, Watched, New to you; `HomeChipRule`) and full-width cards), `MusicScreen` (the
+  YouTube Music app's layout: mood chips, Speed dial, Quick picks, Mixed for you, Forgotten
+  favorites, New releases, then YouTube Music's own shelves; the compass opens Explore, drawn
+  over the home), `SubscriptionsScreen` (channels with stars, feed), `LibraryScreen` (the You
+  tab: downloads, continue watching, history, Watch later, Liked, playlists; the gear at the top
+  right opens Settings), `DownloadsScreen`, `BrowserScreen` (player page: the WebView, the
+  opening-video placeholder, the pull indicator and the player control bar: minimize, save,
+  download, speed), `BrowsePageScreen`, `OfflinePlayerScreen` and `SettingsScreen` (cards of
+  `SettingRows`: Ad shield, Playback, Appearance, Downloads, Ask, Recommendations, Backup &
+  restore, then Diagnostics folded into one row with a Copy button; reached from the You tab's
+  gear, the Downloads gear and the Ask sheet; it slides over everything and the WebViews stay
+  alive underneath).
+- `components/`: `TabsScaffold` and `AppNavigationBar` (with `TabsCover` /
+  `HideTabsWhileShown`: the search hides the tabs), `AppStyle` (top bar, top tabs, chip row, feed
+  card, `SearchScreen`), `VideoComponents` (cards, rows, the ⋮ button) and `ItemMenuSheet` (the
+  ⋮ menu as a YouTube-style sheet: Watch later, a playlist, download, share), `PlayerChrome`
+  (mini-player, the Save sheet `VideoActionsSheet`, and the sleep timer, "Still watching?" and
+  Ask language sheets), `FloatingPlayer` (the live floating card's geometry, clip shape and
+  controls), `AskSheet` (the Ask panel), `DownloadComponents` (quality sheet, the download strip
+  above the tabs), `PlaybackSpeedSheet`, `SettingRows` (the rows every Settings card uses: one
+  set of columns, switch rows that toggle from anywhere, "Learn more" dialogs), `FlareStyle` (the
+  logo's gradient: `flareTint`, `flareBackground`, `FlareSwitch`) and `Sparkle` (the ✦, the same
+  path as shield.js's), `PullRefresh` (`PullToRefreshContainer` for native lists and
+  `PullIndicator`, shared with the web pages), `HideOnScroll` (Home's top bar that slides away),
+  `TabScroll` (`rememberTabListState`: tab lists keep their place; tapping the shown tab scrolls
+  to the top) and `Motion` (the YouTube app's durations and curves for the player slide and page
+  transitions). `AppNavigationBar` is a compact 56 dp bar like the YouTube app's; the
+  mini-player for songs and downloads is a floating card above it.
+- `theme/`: colours, typography and `MyApplicationTheme` with two schemes, chosen by the Theme
+  setting (match the device (default), light, dark; `isAppInDarkTheme`). Dark is pure black, with
+  YouTube's dark greys for raised surfaces; light is a faint cream (`#FCFAF4`, also in `shield.js`
+  and `res/values/colors_window.xml`). Accents are the logo's colours (`Flare.*`, deepened on the
+  cream); the type is Android's standard font.
 
 ### `service/`
 - `BackgroundPlaybackService.kt`: a foreground service (`mediaPlayback` type) with a
@@ -267,8 +397,10 @@ Bridge methods run on a background thread; the controllers post to the main thre
 
 ### `data/`
 - `UserPreferencesRepository.kt`: DataStore preferences (`ShieldPreferencesState`), including
-  download qualities, smart-download size and starred channels. Counter keys carry a `_v2` suffix
-  because the v1 values were seeded with fake numbers.
+  the theme (`ThemeMode`), download qualities, smart-download size, starred channels, the "Still
+  watching?" time and the Ask switch and language. Counter keys carry a `_v2` suffix because the
+  v1 values were seeded with fake numbers. Settings that were removed are deleted once at start
+  (`dropRemovedSettings`).
 - `AppDatabase.kt`: Room database `streamshield_offline.db`, version 4, with migrations 1→2
   (library), 2→3 (downloads, listening log) and 3→4 (Shorts flag on feed items). The original
   tables `bookmarks`, `watch_history` and `downloads` are kept so the schema stays compatible:
@@ -285,6 +417,10 @@ Bridge methods run on a background thread; the controllers post to the main thre
 - `BackupManager.kt`, `AutoBackupWorker.kt`: export/import of the library and settings as one JSON
   file, the daily automatic backup into a folder the user picked, and Takeout history import.
 - `StreamModels.kt`: `WebVideoState`, speed presets, URL and format helpers.
+- `ResumeRule.kt` (where an opened video continues), `SleepRule.kt` (the sleep timer, which pauses after
+  the chosen minutes or at the end of the video or song, and "Still watching?": off, 30, 45
+  (default), 60, 90 or 120 min) and `ShareLinkRule.kt` (the link shared
+  from YouTube's menu): small agreed rules, pure Kotlin, unit-tested.
 
 ### `download/`
 - `NewPipeSupport.kt`: NewPipe Extractor setup on OkHttp, stream and related-video lists, channel
@@ -297,16 +433,44 @@ Bridge methods run on a background thread; the controllers post to the main thre
   daily job that applies it).
 
 ### `recommend/`
-- `ForYouRule.kt` (the reviewed "For you" rule, pure Kotlin) and `ForYouRepository.kt` (reads
-  the library, fetches related / related-of-related / search lists and watched channels' RSS
-  feeds within a budget, caches them, tracks what was shown, saves it all in `for_you.json`).
+- `ForYouRule.kt` (the agreed "For you" rule, version 6, pure Kotlin) and `ForYouRepository.kt`
+  (reads the library, keeps the related lists the player page hands over, fetches related /
+  related-of-related lists, this week's videos for the strongest topics, searches and the RSS
+  feeds of watched and neighbour channels within a budget, caches them, logs what was shown
+  (`RecLog`), ranks with `RecLearner` and saves it all in `for_you.json`).
 - `HomeChipRule.kt` (Home's agreed chip row: topic pages, topics from watched videos' keywords
   and searches, a topic's list, Watched; pure Kotlin), `YouTubeDestinations.kt` (YouTube's topic
   pages, InnerTube WEB browse without cookies, parsed by hand) and `HomeTopics.kt` (watched
   videos' category and keywords from `onVideoTopics`, `home_topics.json`).
-- `MusicForYouRule.kt` (the Music tab's agreed "For you" rule for songs, pure Kotlin) and
+- `MusicForYouRule.kt` (the Music tab's agreed rule for Quick picks, version 5, pure Kotlin) and
   `MusicForYouRepository.kt` (keeps YouTube Music's queues reported by the page, fetches a few
-  related lists and followed artists' RSS feeds, saves it all in `music_for_you.json`).
+  YouTube Music radios and songs' "Related" pages and the RSS feeds of followed and similar
+  artists, logs and learns as Home does, saves it all in `music_for_you.json`).
+- `RelatedLists.kt`: YouTube's related videos for a video, with the one light InnerTube `next`
+  request m.youtube.com makes (client MWEB, ~30 KB), or read from the player page's own report
+  when it played the video (`onRelatedList`); also this week's search results for a topic
+  (`searchThisWeek`).
+- `RecGraph.kt`: the graph of what YouTube relates (seed and listed video, video and channel) and
+  its personalized PageRank walk; interests (seeds grouped by channel or shared listings);
+  `RecOrder`, which fills a list's places in the agreed pattern (O = the best of an interest, S =
+  a subscription upload, N = a channel or artist new to you).
+- `RecRanker.kt` and `RecLearner.kt`: the learned ranking, a Bayesian logistic regression per list
+  whose prior is the rule, fitted again every 6 h (`rec_model_home.json` /
+  `rec_model_music.json`) and used with Thompson sampling once 30 shown picks can be judged;
+  `RecLearner.stats` and `DislikeCounts` feed Settings → Diagnostics.
+- `RecLog.kt`: what each list showed (place and score parts) and what was opened from it
+  (`rec_home.jsonl` / `rec_music.jsonl`), batched and cleared with the watch history.
+  `RecTitleLog.kt`: the titles and channel names of shown picks, in `noBackupFilesDir` (out of
+  Android's backups and the app's backup file), cleared with the history and never logged;
+  nothing reads it yet.
+- `ChannelAvatars.kt`: channel pictures seen in YouTube's lists, by channel id, so cards can show
+  them (`channel_avatars.json`).
+- `MusicShelves.kt`: the music home's own shelves from the history: Speed dial, Mixed for you,
+  Forgotten favorites (pure Kotlin).
+- `YouTubeMusicHome.kt`: YouTube Music's own signed-out pages through InnerTube (client
+  WEB_REMIX): the home shelves and mood chips, Explore and the pages under it, a song's radio
+  (`radio`) and "Related" page, playlist songs and search suggestions; `save` / `restore` turn
+  the first shelves into the text the view model keeps in `ytm_home.json`.
 
 ### `offline/`
 - `OfflinePlayerController.kt`: ExoPlayer for downloads; reports its state in the same shape as the
@@ -314,7 +478,9 @@ Bridge methods run on a background thread; the controllers post to the main thre
   the song (`offlinePauseAtEnd`) and start mid-song (`OfflinePlayRequest.startMs`).
 - `FallbackRule.kt`: the agreed rule for playing downloaded songs when the connection is gone
   (when to switch, the order of the songs, when and where YouTube Music continues; pure Kotlin).
-- `NetworkMonitor.kt`: Android's default network, usable when it has internet and was validated.
+- `NetworkMonitor.kt`: Android's default network, usable when it has internet and was validated
+  (`StreamShieldViewModel.networkOnline`); used by the switch to downloaded songs and by
+  `PageLoadRetry`.
 - `UpNextCache.kt`: the up-next cache (`cacheDir/upnext`): the next songs of YouTube Music's queue,
   fetched one at a time while music plays (NewPipe → `StreamChoice.audioPlan` → `RangeFetcher`).
 
@@ -326,7 +492,7 @@ remembered quality enqueues at once, otherwise `DownloadQualitySheet` lists what
 `DownloadCatalog` found. `DownloadWorker` (WorkManager, foreground notification) runs
 `OfflineDownloader`: `NewPipeSupport` → `StreamChoice` (H.264+AAC → MP4, VP9+Opus → WebM, or a
 stream with sound built in) → `RangeFetcher` → `MediaRemuxer` → `OfflineStorage`. Rows live in
-`offline_items` (database v3).
+`offline_items` (added in database version 3).
 
 **Smart downloads (music only).** `SmartDownloadWorker` runs daily on Wi-Fi while charging (and
 on "Update now" / size changes) and applies `SmartRule` (see its KDoc for the reviewed rule) to
@@ -343,7 +509,10 @@ freezes the cache. Once `FallbackRule.mayReturn`, the offline player stops at th
 and `returnToYouTubeMusic` opens the queue's next song (`webStartRequests` →
 `BrowserController.loadAndStart`, which calls `autoStart()` once the page is there). While the
 switch lasts, YouTube Music starting by itself is paused again (`webPauseRequests`) unless its page
-is on screen; anything the user opens on YouTube ends the switch (`switchToWebPlayback`).
+is on screen; anything the user opens on YouTube ends the switch (`switchToWebPlayback`). While
+downloaded songs stand in, the page is held silent (`config.hold`): it refuses `play()` unless
+the user taps it, because a page that starts again takes Android's audio focus back and stops the
+offline player for good.
 
 **Search suggestions.** `SearchScreen` reports each change (`onQueryChange`); the view model
 asks after a 200 ms pause (`onSearchQuery`): `NewPipeSupport.searchSuggestions` (YouTube) or
@@ -361,7 +530,9 @@ first page loaded later reuses those connections instead of spending 0.5–1 s o
 and certificate check.
 
 **Sleep protection** (`data/SleepRule.kt`). The view model's 1 s loop runs `sleepTick` and
-`stillWatchingTick`; `sleepAtEnd` checks each player state for an end-of-video timer. Pausing
+`stillWatchingTick`; `sleepAtEnd` checks each player state for an end-of-video timer. "Still
+watching?" asks after a chosen time without a touch (off, 30, 45 (default), 60, 90 or 120 min;
+Settings → Playback, `StillWatchingSheet`) and pauses if nobody answers within a minute. Pausing
 goes through `PlaybackCommands` (both players). Activity is `MainActivity.onUserInteraction` and
 any `PlaybackCommands` command.
 
@@ -386,20 +557,30 @@ screen is shown; `webPageUrl` is the page shown or being opened. Every page the 
 visit, and at its first page returns to the native tab. Back on a video page goes to the results /
 channel page it was opened from (same visit), otherwise minimizes to the mini-player.
 
-**Opening a video.** YouTube navigates within its single-page app. The document-start script has
-already hooked `JSON.parse`/`fetch`, so the player response arrives without ad placements. The
-script hooks the `<video>` element and reports `onState`. The ViewModel then fetches SponsorBlock
-segments, which the controller pushes into the page, and records history.
+**Opening a video.** `StreamShieldViewModel.openInPlayer` (with the resume time) calls
+`BrowserController.open`. If m.youtube.com is already loaded, the page opens the video itself
+(`openInPage`: a click on a temporary `/watch?v=…` link, which YouTube's router handles like a
+tapped related video), without reloading the site; YouTube Music songs open the same way in a
+loaded YouTube Music page (its own `yt-navigate` event). Otherwise, or if the address has not
+changed after 1.5 s, the page is loaded. The document-start script has already hooked
+`JSON.parse`/`fetch`, so the player response arrives without ad placements. The script hooks the
+`<video>` element and reports `onState`. The ViewModel then fetches SponsorBlock segments, which
+the controller pushes into the page, and records history.
 
 **Transitions.** The player page is always composed under the tabs. Opening a video raises it
 above the tabs (`zIndex`) and slides it up from the bottom (`playerSlide`, an `Animatable`);
 minimizing slides it down and puts it back underneath. Back on a video page uses
 `PredictiveBackHandler` (the player follows the gesture on Android 14+; the manifest enables
 `enableOnBackInvokedCallback`), and the page script's pull-down drives the same slide. While a
-video loads, `pendingVideo` (thumbnail and title) covers the page until it plays, 1.2 s after the
-new video's page first reports its state, 2.5 s after the page loaded, or 5 s at most, whichever
-comes first. The tab area is an `AnimatedContent` keyed by `TabScreen`: deeper
-screens (browse page, the You tab's sub-screens) slide in from the right, other tabs cross-fade.
+video loads, `pendingVideo` (thumbnail and title) covers the page until the page reports the
+video's first frame drawn, plus 350 ms for it to reach the screen. Fallbacks: 1.5 s after it
+reports playing without a frame, 1.8 s after the new video's page first reports itself, 2.5 s
+after the page loaded, or 5 s at most. Minimizing a YouTube video (a /watch or /live page; not a
+song, download or Short) shrinks the player page into the live floating card instead
+(`floatProgress`, `FloatingPlayer`): it is scaled and clipped to the video, keeps playing above
+the tabs, expands on a tap and closes on a swipe down or sideways. The tab area is an
+`AnimatedContent` keyed by `TabScreen`: deeper screens (browse page, the You tab's sub-screens)
+slide in from the right, other tabs cross-fade.
 
 **Pull-to-refresh.** Native screens use `PullToRefreshContainer` (nested scrolling, no
 experimental Material API): Home refreshes subscriptions and rebuilds "For you", Subscriptions
@@ -417,15 +598,23 @@ YouTube Music's page (in the player page) fills the tab instead. A song, a searc
 "YouTube Music" button shows the page; Back at the first page of that visit, or tapping the Music
 tab, returns to the music home, with the song in the mini-player (tapping it shows the page
 again). YouTube Music is loaded only from there, so opening the tab does not replace a paused
-video.
+video. The compass opens Explore: YouTube Music's own Explore page and the pages under it (New
+releases, Charts, Moods & genres; `YouTubeMusicHome.page`, signed out, kept in memory 30 min),
+drawn natively over the music home as a page stack (`musicBrowse`); the home keeps its place
+underneath.
 
-**For you (Music).** `recommend/MusicForYouRule` (agreed rule, KDoc; unit-tested) and
-`MusicForYouRepository`, built like Home's. Seeds are songs played in the app (play count
-counts). Candidates: YouTube Music's queue after a seed song, reported by the page script
-(`onMusicQueue`, from the watch-next response: radio, album or playlist; kept 30 days, no extra
-requests), YouTube's related lists (up to 4 per refresh, NewPipe) and RSS uploads of the 5 artists
-played most. Artists are matched by name ("- Topic" removed). Songs played in the last 14 days
-are left out (they are in Speed dial).
+**For you (Music)** (Quick picks). `recommend/MusicForYouRule` (agreed rule, version 5, KDoc;
+unit-tested) and `MusicForYouRepository`, built like Home's. Seeds are songs played in the app in
+the last 60 days for at least half their length, liked or saved (play count counts); a new
+listener (fewer than 3 seeds) starts from YouTube Music's own home songs. Candidates: YouTube
+Music's queue after a seed song, reported by the page script (`onMusicQueue`, from the
+watch-next response: radio, album or playlist; no extra requests), YouTube Music radios of seed
+songs (`YouTubeMusicHome.radio`, one light request each, up to 8 per refresh; NewPipe as the
+fallback), the "You might also like" songs of the strongest seeds' "Related" pages, and RSS
+uploads of the 5 artists played most and of up to 6 similar artists. Relevance is the same walk
+as Home's (`RecGraph`); places follow `OOON` (1 in 4 an artist new to you), and the learned
+ranking works as Home's. Artists are matched by name ("- Topic" removed). Songs played for at
+least half their length in the last 14 days are left out (they are in Speed dial).
 
 **Music home shelves.** `recommend/MusicShelves` (pure Kotlin, unit-tested) makes Speed dial,
 Mixed for you (radios: `watch?v=X&list=RDAMVMX`) and Forgotten favorites from the history.
@@ -435,24 +624,36 @@ YouTube Music cookies): the first page has the mood chips and a few shelves; fur
 the `visitorData` of the first response as `X-Goog-Visitor-Id` (without it the continuation
 returns an empty page). A chip is the same request with the chip's `params`.
 
-**For you (Home).** `recommend/ForYouRule` (pure Kotlin, unit-tested; its KDoc is the reviewed
-rule) and `ForYouRepository`. Candidates: new uploads from subscriptions (RSS), YouTube's related
-lists for a rotating sample of up to 30 seed videos (recent watches count double), related lists
-of the best related videos, uploads of often-watched channels without a subscription (RSS) and
-results of recent searches (NewPipe Extractor; each list cached a day, a few fetched per refresh).
-Each gets a score (source terms, popularity, channel score minus dislikes); videos shown on
-screen in earlier lists without being opened are discounted (x 0.6 per list, 3 days). A refresh
-pins fresh subscription uploads, then draws the rest in a random order weighted by
-e^(score / 0.35) (Gumbel trick), every third a subscription upload, at most 2 per channel in 20.
-Home shows 30, then 20 more as you scroll, and asks the repository for more lists at the end.
-Rebuilt when Home opens and the list is older than 4 h, or on pull-down. Starred channels are a
-preference (`starredChannels`, long-press in the Subscriptions tab).
+**For you (Home).** `recommend/ForYouRule` (pure Kotlin, unit-tested; its KDoc is the agreed
+rule, version 6) and `ForYouRepository`. Seeds are non-music videos of the last 90 days watched
+at least half (or 20 minutes), liked or saved, weighted by how much was played and how recently.
+Candidates: new uploads from subscriptions (RSS); the seeds' related lists (the player page hands
+over the list of every video it plays; each refresh fetches at most 12 more with `RelatedLists`,
+one light InnerTube request each, NewPipe as the fallback); related lists of the 4 best related
+videos; uploads of often-watched channels without a subscription and of "neighbour" channels (in
+2 or more seeds' lists, never watched; RSS); results of the 2 latest searches; and this week's
+videos for the 2 strongest topics (`RelatedLists.searchThisWeek`). Relevance is a personalized
+PageRank walk over what YouTube relates (`RecGraph`); the score adds the sources' terms,
+popularity and the channel's score minus its (softened) dislikes, and videos shown in earlier
+lists without being opened are discounted (x 0.6 per list, 3 days). Up to 4 subscription uploads
+of the last 48 hours come first. Seeds are grouped into interests, each with a share of the
+places, and `RecOrder` fills the places in the pattern `OOSNOSNOSNOS` (every third a
+subscription upload, 1 in 4 a channel new to you), within a kind in a random order weighted by
+e^(score / 0.35), at most 2 per channel in 20. Once 30 shown picks can be judged, the order comes
+from a Bayesian logistic regression learned from what was opened and watched (`RecRanker`,
+`RecLearner`; the rule is its prior, Thompson sampling), using what `RecLog` recorded. Home shows
+30, then 20 more as you scroll, and asks the repository for more lists at the end. A new list is
+made when Home shows and the list is older than 4 h, or older than 45 min with a video watched
+halfway since, or on pull-down. Starred channels are a preference (`starredChannels`, long-press
+in the Subscriptions tab).
 
 **Background play.**
 1. A state of `playing=true` makes the ViewModel call `BackgroundPlaybackService.update(...)`
    (`startForegroundService` the first time).
 2. When the app is hidden, `KeepAliveWebView` and the visibility overrides in `shield.js` keep
-   playback going.
+   playback going; player responses are marked backgroundable, so YouTube's player does not pause
+   itself in PiP. Between two videos of autoplay the notification stays "playing" for up to 30 s
+   (`holdThroughAutoplayGap`), so Android keeps the service in the foreground.
 3. Notification and lock-screen buttons go to the service, then to `PlaybackCommands`, then to
    `BrowserController`, then to `__streamShield.play()/pause()`.
 4. The page reports the new state, which updates the notification.
@@ -463,11 +664,39 @@ preference (`starredChannels`, long-press in the Subscriptions tab).
    full-window player CSS.
 3. On exit, the CSS is removed and `nudgeLayout()` fires several `resize` events so YouTube
    re-sizes the player. This fixes a cropped player after PiP.
-4. Closing the PiP window (rather than expanding it) pauses the video.
+4. Closing the PiP window (rather than expanding it) pauses the video: Android 17 stops the
+   activity before PiP ends, so `MainActivity` takes "PiP ended while the lifecycle is
+   `CREATED`" as a closed window (the `onStop` path stays for the other order).
 
 **Fullscreen.** YouTube's fullscreen button calls `requestFullscreen`. WebView then calls
-`onShowCustomView`, and the controller shows that view over everything. Back, or YouTube's exit
-button, calls `onHideCustomView`.
+`onShowCustomView`, and the controller shows that view over everything in a
+`FullscreenDragLayout`; landscape videos turn the screen sideways. Back, YouTube's exit button or
+a swipe down on the video leaves full screen (`onHideCustomView`).
+
+**Upright full screen** (as in the YouTube app: a swipe down that starts below the video): the
+page approves the touch (`onUprightCandidate`), `PlayerDragLayout` takes the swipe, and
+`UprightTransition` slides the page down on a black curtain; past 30 % or on a flick the video
+settles in the middle. Full screen needs a tap's user activation, so the app arms the page
+(`armUprightFullscreen`) and sends it a tap, on which the page presses YouTube's own full-screen
+button. The screen stays as the phone is held. A still of the video (`StillCover`, PixelCopy)
+covers the first full-screen frames until the page reports `onFullscreenLaidOut`; leaving plays
+the move backwards from a still. These moves are clocked by frames drawn, not by time.
+
+**Ask about this video** (optional, off by default). With Settings → Ask on, the page shows a ✦
+after Share on regular m.youtube.com video pages (not Shorts, streams that are live now, or
+YouTube Music). A tap (`onAsk`) opens `AskSheet` below the playing video and calls
+`AskController.open`; without a saved key the sheet points to Settings → Ask. The player page is
+asked for the captions (`askTranscript` → `onAskTranscript`): it uses captions the player already
+loaded, or has YouTube's player load the track in the original sound's language
+(`pickCaptionTrack`; auto-dubbed videos have one automatic track per dub), and puts YouTube's
+saved caption choice back as it was. The lightest free model writes three questions about the
+video. Each question is answered by the strongest free model that is not busy (`ModelCatalog`;
+the next model is asked on a busy answer or a refusal), streamed, with the captions as timed
+lines or, without captions, Gemini watching the video from its YouTube address. Times in answers
+jump the video (`seekRequests` → `BrowserController.seekTo`). Answers are in the Settings language
+(English by default) unless the user asks for another in the chat. Conversations stay in memory;
+only the key, the chosen models and their recent results, and the last answers' trace are stored
+(`GeminiKeyStore`).
 
 ## Architectural invariants
 
@@ -486,22 +715,43 @@ button, calls `onHideCustomView`.
   `shield.js` that runs per mutation, per request or per `timeupdate`. Do not add document-wide
   `MutationObserver`s or fast `setInterval`s, and do not write to disk per event.
 - Counters count events once: one ad prevented, or one request blocked.
+- Ask sends nothing while it is off. The Gemini key goes only in a request header, never in an
+  address, a log or a backup (`gemini_key.xml` is excluded in `res/xml/backup_rules.xml` and
+  `data_extraction_rules.xml`).
+- Titles of what the lists showed (`RecTitleLog`) stay in `noBackupFilesDir`, out of logcat and
+  out of the app's backup file.
 
 ## Testing
 
 - `app/src/test/.../ExampleRobolectricTest.kt` covers the request filter, SponsorBlock parsing,
-  config JSON, URL/format helpers, the user-agent rewrite and PiP aspect-ratio clamping.
+  config JSON, URL/format helpers, the user-agent rewrite, PiP aspect-ratio clamping, and Ask's
+  language and the still-watching time in backups.
 - `app/src/test/.../data/LibraryTest.kt` covers the database migrations, library round trips, the
   RSS and Takeout parsers and page classification; `download/SmartRuleTest.kt` and
   `recommend/ForYouRuleTest.kt` cover the two reviewed rules, `recommend/MusicForYouRuleTest.kt`
   the music rule, `offline/FallbackRuleTest.kt` the switch to downloaded songs,
   `recommend/HomeChipRuleTest.kt` Home's chips and `recommend/YouTubeDestinationsTest.kt` reading
-  YouTube's topic pages, `data/ResumeRuleTest.kt` where opened videos continue, `data/SleepRuleTest.kt` the sleep timer and
-  "Still watching?".
+  YouTube's topic pages, `data/ResumeRuleTest.kt` where opened videos continue,
+  `data/SleepRuleTest.kt` the sleep timer and "Still watching?", `data/ShareLinkRuleTest.kt`
+  shared links.
+- Recommendations: `recommend/RecGraphTest.kt` (the walk, interests, the order of places),
+  `RecRankerTest.kt` (the learned ranking), `RelatedListsTest.kt` (light related lists, radios,
+  Related pages, the shown/opened log), `RecTitleLogTest.kt`, `DislikeCountsTest.kt`,
+  `MusicShelvesTest.kt`, `YouTubeMusicHomeTest.kt` (Explore pages) and `ChannelAvatarsTest.kt`.
+- `ai/AskTest.kt` (prompts, language, follow-ups, suggestions, answer times, the ✦ path equal to
+  shield.js's, streaming with the key in a header) and `ai/ModelCatalogTest.kt` (reading the
+  pricing page, model order); `browser/PageLoadRetryTest.kt` and
+  `browser/YouTubePageThemeTest.kt`; `ui/SettingsScreenTest.kt` and `ui/YouTabTest.kt` (Compose
+  under Robolectric: Settings rows and Diagnostics, the You tab and its gear).
 - `tools/shield-js-test/shield.test.mjs` runs `shield.js` in headless Chromium against mock
-  YouTube pages. It covers pruning, the ad fallback, the 17 s timer rule, the idle-callback cap
-  (against a stand-in for the WebView's missing idle time), background-play events, speed, SponsorBlock,
-  PiP layout, page routing, the heartbeat, play/pause tap fixes, Subscribe and Like / Dislike
-  buttons, feed previews left muted, pull-down
-  gestures, the browse-page fade, resuming after a reload and parse overhead. It cannot catch
-  YouTube changing its markup or JSON shape, so verify on a device after YouTube updates.
+  YouTube pages. It covers pruning and the backgroundable mark, the ad fallback, the 17 s timer
+  rule, the idle-callback cap (against a stand-in for the WebView's missing idle time),
+  background-play events, speed, SponsorBlock, PiP layout, page routing, the heartbeat and page
+  tidying only when seen, the cream/black page backgrounds and the native-feel stylesheet,
+  play/pause tap fixes, Subscribe and Like / Dislike buttons, feed previews left muted, muted
+  starts, autoplay while hidden, opening videos and songs inside the loaded page,
+  `startWhenReady`, the reported related lists and YouTube Music queues, the first-frame report,
+  pull-down gestures and the upright full-screen swipe, the browse-page fade, holding the page
+  silent, resuming after a reload, the Ask button and caption reading, and parse overhead. It
+  cannot catch YouTube changing its markup or JSON shape, so verify on a device after YouTube
+  updates.

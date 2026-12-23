@@ -87,7 +87,7 @@ jobs:
             --target "$GITHUB_SHA" \
             --prerelease \
             --title "StreamShield (latest build)" \
-            --notes "Optimized build from ${GITHUB_SHA::7} (${GITHUB_REF_NAME}). On the phone: download StreamShield.apk, open it, and allow installing from this source. It installs over an earlier build only if both were signed with the same key (see README, Signing)."
+            --notes "Optimized build from ${GITHUB_SHA::7} (${GITHUB_REF_NAME}). On the phone: download StreamShield.apk, open it, and allow installing from this source. It installs over an earlier build from this page and keeps your library. For a copy installed another way, see \"Had StreamShield before?\" in the README: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY#had-streamshield-before"
 
       # A version tag: a permanent release, marked as the repository's latest release, so
       # .../releases/latest leads to it.
