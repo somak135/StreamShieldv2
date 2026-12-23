@@ -39,9 +39,10 @@ over `gzip(UTF-8 JSON)` of:
 {"v":1,"device":"<deviceId>","name":"<device name>","at":<ms>,"records":[ ...records ]}
 ```
 
-`v` must be 1; a batch with a newer `v` is skipped (kept on the server) and the device notes
-"a newer version of StreamShield is syncing; update to keep up". Unknown record types and
-unknown fields are ignored (forward compatibility), and kept when a device re-sends a record.
+`v` must be 1; a batch with a newer `v` is skipped and the device notes "a newer version of
+StreamShield is syncing; update to keep up" (section 4, "Batches from a newer version", says how
+it reads them once updated). Unknown record types and unknown fields are ignored (forward
+compatibility), and kept when a device re-sends a record.
 
 ## 3. Records
 
@@ -113,12 +114,28 @@ make its own new change lose to its own old one.
 - **Joining with an existing library**: every local record is marked dirty with `u` = its own
   time (`l`, `at`, ...) and `d` = this device, then pushed; nothing is lost on either side.
 - **Snapshots**: every 7 days, or after 2,000 deltas since the last snapshot, a device uploads
-  its whole state (every record, tombstones and clears included) as a snapshot: one or more
+  its whole state (every record, tombstones and clears included) as a snapshot: one to four
   parts, each at most 1.5 MB sealed, sent with `base` = its cursor after its last pull and
-  push. The post box then deletes deltas with id ≤ `base`. A device whose cursor is below the
-  oldest delta the post box still has (it reports `oldest`) fetches the latest complete
-  snapshot, applies it, sets its cursor to that snapshot's `base`, then fetches deltas after it.
+  push. The post box then deletes deltas with id ≤ `base`. A state that does not fit in four
+  parts is not sent (the device notes it in Diagnostics and tries again at the next occasion).
   Tombstones older than 365 days are left out of snapshots.
+- **Catching up from a snapshot**: every pull answer names the latest complete snapshot. When
+  its `base` is greater than the `after` the device sent (its cursor), deltas the device has not
+  seen may have been deleted, so it fetches that snapshot, applies it like any batch, sets its
+  cursor to the snapshot's `base`, and goes on pulling deltas after it. A new device (cursor 0)
+  therefore starts from the snapshot. A device's own snapshot has `base` = its cursor and is
+  never fetched back. (`oldest` in the answer is for information only: batch ids are not
+  consecutive, so comparing a cursor with it says nothing.)
+- **Batches from a newer version** (section 2): a device that skips a delta because its `v` is
+  newer still moves its cursor past it, but remembers `skippedFrom` = the smallest id it skipped
+  that way and `skippedBy` = the newest `v` it understood then. A snapshot it fetched and cannot
+  read for the same reason: it applies nothing from it, sets `skippedFrom` = min(`skippedFrom`,
+  cursor + 1), sets its cursor to the snapshot's `base` and goes on with the deltas after it.
+  While `skippedFrom` is set the device sends no snapshot (its own would delete batches it never
+  read, or replace a newer device's snapshot with a poorer one) and shows the update note; it
+  goes on pushing deltas. When it starts with code that understands a newer `v` than
+  `skippedBy`, it sets its cursor to min(cursor, `skippedFrom` − 1) and forgets `skippedFrom`, so
+  it reads those batches (or the snapshot that replaced them) again; merging is idempotent.
 
 ## 5. Post box HTTP API
 
@@ -130,19 +147,24 @@ All bodies are JSON (`Content-Type: application/json`), UTF-8. Errors are
 
 - `PUT /v1/spaces/{spaceId}`: create the space (body `{}`; the token is taken from the
   `Authorization` header and its hash stored). 201 when created, 200 when it exists with the
-  same token hash, 409 `exists` otherwise. At most 10 new spaces per IP address per day
-  (429 `rate_limited`).
+  same token hash, 409 `exists` otherwise. At most 10 new spaces per IP address (IPv6: per
+  /64) per day, and at most 20 on the whole post box in any 24 hours (`NEW_SPACES_PER_DAY` can
+  raise it): 429 `rate_limited`. A space no device has used for 180 days is deleted with
+  everything in it (its devices then get 404 `no_space`; section 7).
 - `POST /v1/spaces/{spaceId}/batches`: store a batch. Body
   `{"kind":"delta","blob":"<sealed>"}` or
   `{"kind":"snapshot","blob":"<sealed>","group":"<random id>","part":0,"parts":3,"base":1234}`.
-  `blob` at most 1,500,000 characters (413 `too_large`). A space holds at most 50 MB of blobs
-  (507 `space_full`). Answer `{"id": <batch id>}`; ids grow strictly within a space. When the
+  `blob` at most 1,500,000 characters, a snapshot at most 4 parts (413 `too_large`). A space
+  holds at most 50 MB of blobs and the whole post box 400 MB (507 `space_full`; a snapshot that
+  frees at least as much as it adds is still accepted, so a full space can be compacted). Answer `{"id": <batch id>}`; ids grow strictly and are never reused, even after a space was deleted
+  and made again (one counter for the whole post box). When the
   last part of a snapshot group arrives, the group becomes the space's latest complete snapshot
   and the post box deletes deltas with id ≤ `base` and older snapshot groups.
 - `GET /v1/spaces/{spaceId}/batches?after={cursor}&limit={n}` (`n` ≤ 200, default 100): deltas
   with id > cursor in id order: `{"batches":[{"id":..,"device":"..","kind":"delta","blob":"..",
   "at":<ms>}], "more": true|false, "oldest": <smallest delta id kept, or null>,
-  "snapshot": {"group":"..","base":..,"parts":..} | null}`.
+  "snapshot": {"group":"..","base":..,"parts":..} | null}`. An answer holds at most about
+  4,000,000 blob characters (a single larger batch is still sent alone); `more` says to ask again.
 - `GET /v1/spaces/{spaceId}/snapshot`: the latest complete snapshot,
   `{"group":"..","base":..,"parts":[{"part":0,"device":"..","blob":".."}, ...]}` or 404
   `no_snapshot`.
@@ -174,7 +196,16 @@ build setting) and can be changed in an advanced setting; every QR code carries 
   `k = HKDF-SHA256(ikm=Z, salt=UTF-8 rid, info="ss-join", L=32)` and
   `PUT /v1/rendezvous/{rid}` `{"pub": base64url(its public key), "blob": seal(k, aad=UTF-8
   "ss1-join|" + rid, UTF-8 JSON {"s": base64url(S), "url": "<post box URL>", "from": "<its
-  name>"})}`. The new device derives the same `k`, opens the blob and joins.
+  name>"})}`. The new device derives the same `k` and opens the blob.
+- **Check code** (join with a code only): both devices derive
+  `c = HKDF-SHA256(ikm=Z, salt=UTF-8 rid, info="ss-join-check", L=4)` and show
+  `uint32_big_endian(c) mod 1,000,000` as six digits with a space in the middle (`752 218`). The
+  scanning device shows it once its `PUT` succeeded ("Check that the computer shows 752 218").
+  The new device shows its own after opening the blob and joins only when the user confirms that
+  the two match; if they say no, it forgets what it received. Someone else who saw the join QR
+  and answered first would have given the new device another code (the phone's `PUT` then gets
+  409 `exists`, shown as "This code was already used. Make a new one on the computer.").
+  An invite QR holds `S` itself, so whoever scans it joins; it needs no check code.
 - After joining: pull everything (snapshot first if there is one), then mark the local library
   dirty (section 4) and push.
 - **Stop syncing on this device**: forget `S`, cursor and dirty marks; the library stays.
@@ -185,5 +216,10 @@ build setting) and can be changed in an advanced setting; every QR code carries 
   and keeps its dirty marks; it tries again at the next occasion. The status shows the last
   successful sync and the last error in plain words.
 - A batch that cannot be opened (wrong key, damaged) is skipped and counted in Diagnostics.
+- 404 `no_space` (the post box deleted a space unused for 180 days, or lost it): the device
+  creates it again with the same `S` (`PUT`, same id and token), sets its cursor to 0, marks its
+  whole library dirty and pushes, as when it started syncing. Batch ids are never reused (not
+  even across spaces), so the space's other devices, whose cursors are below the new ids, pick
+  the new batches up as usual.
 - Nothing about the library is ever sent unencrypted. The post box sees space ids, device ids,
   sizes, times and IP addresses.
