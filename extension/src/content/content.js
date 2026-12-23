@@ -730,10 +730,39 @@
     }
 
     /** Shows the library's state on YouTube's buttons (they are re-rendered often). */
+    /**
+     * The extension was reloaded, updated or removed while this page stayed open: this copy of
+     * the script can no longer reach the library (Chrome keeps it running in the page).
+     */
+    function orphaned() {
+        try {
+            return !api || !api.runtime || !api.runtime.id;
+        } catch (e) {
+            return true;
+        }
+    }
+
+    /** Gives YouTube's buttons back as YouTube showed them (signed out: not subscribed, not liked). */
+    function releaseButtons() {
+        var marked = document.querySelectorAll('[data-ss-sub], [data-ss-like]');
+        for (var i = 0; i < marked.length; i++) {
+            var b = marked[i];
+            if (b.hasAttribute('data-ss-sub')) {
+                showSubscribed(b, false);
+                b.removeAttribute('data-ss-sub');
+            }
+            if (b.hasAttribute('data-ss-like')) {
+                showLiked(b, false);
+                b.removeAttribute('data-ss-like');
+            }
+        }
+    }
+
     function markButtons() {
-        if (!api || !api.runtime || !api.runtime.id) {
-            // The extension was reloaded or removed: this copy of the script stops.
+        if (orphaned()) {
+            // This copy of the script stops, and no button keeps a state it can no longer change.
             clearInterval(markTimer);
+            releaseButtons();
             return;
         }
         if (!watchIdFromUrl() && !isChannelPage()) return;
@@ -762,12 +791,20 @@
 
     var markTimer = setInterval(markButtons, MARK_MS);
 
+    /** A press the library did not take (the extension's background failed): never silent. */
+    var NOT_SAVED = 'Not saved. Reload the page and try again.';
+
     function onButtonEvent(e) {
         if (!e.isTrusted && !(TEST && TEST.allowSynthetic)) return;
         var sub = subscribeButtonFor(e.target);
         var like = sub ? null : likeButtonFor(e.target);
         if (!sub && !like) return;
         if (!signedOut()) return;
+        if (orphaned()) {
+            // Taken over, the press would be stopped and then go nowhere: YouTube's own.
+            releaseButtons();
+            return;
+        }
         var channel = sub ? channelForButton() : null;
         var videoId = like ? watchIdFromUrl() : '';
         if (sub && !channel) return;           // unknown channel: leave YouTube's own behaviour
@@ -783,7 +820,7 @@
         lastTaps[control] = Date.now();
         if (sub) {
             send({ type: 'toggleSub', channel: channel }).then(function (r) {
-                if (!r || typeof r.subscribed !== 'boolean') return;
+                if (!r || typeof r.subscribed !== 'boolean') return showToast(NOT_SAVED);
                 subCache[channel.id] = r.subscribed;
                 showSubscribed(sub, r.subscribed);
                 markButtons();
@@ -791,7 +828,7 @@
             });
         } else {
             send({ type: 'pressLike', kind: like.kind, video: currentVideoMeta() }).then(function (r) {
-                if (!r || typeof r.like !== 'string') return;
+                if (!r || typeof r.like !== 'string') return showToast(NOT_SAVED);
                 likeCache[videoId] = r.like;
                 var all = document.querySelectorAll(LIKE_SCAN);
                 for (var i = 0; i < all.length && i < 8; i++) {

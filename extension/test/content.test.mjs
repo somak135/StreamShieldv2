@@ -437,6 +437,42 @@ test('a pre-roll ad from the start: the Subscribe button is marked and taken ove
     }
 });
 
+test('a press is never swallowed silently: the background failing says so; an orphaned script leaves the buttons to YouTube', { skip }, async () => {
+    const { page, context } = await open('https://www.youtube.com/watch?v=vidAAAAAAA01', {
+        setup: 'window.__bg.subs["' + CHANNEL_A + '"] = true;'
+    });
+    try {
+        await page.waitForFunction(() => document.querySelector('#sub').textContent.trim() === 'Subscribed');
+        // The background answers with an error: the press is not lost without a word.
+        await page.evaluate(() => {
+            const real = window.browser.runtime.sendMessage;
+            window.browser.runtime.sendMessage = (m) => (m.type === 'toggleSub' ? Promise.resolve({ error: 'Something went wrong' }) : real(m));
+        });
+        await page.click('#sub');
+        await page.waitForFunction(() => {
+            const t = document.querySelector('streamshield-toast');
+            return t && t.textContent === 'Not saved. Reload the page and try again.';
+        });
+        assert.equal(await subText(page), 'Subscribed', 'the button still shows the library\'s state');
+
+        // The extension reloaded while the page stayed open (Chrome keeps this copy running):
+        // its marks go and presses are YouTube's again, not stopped and lost.
+        await page.evaluate(() => {
+            delete window.browser.runtime.id;
+            window.browser.runtime.sendMessage = () => { throw new Error('Extension context invalidated.'); };
+        });
+        await page.waitForTimeout(600);
+        await page.click('#sub');
+        await page.waitForFunction(() => window.__prompts.length === 1);
+        assert.equal(await subText(page), 'Subscribe', 'YouTube\'s own state again');
+        assert.equal(await page.evaluate(() => document.querySelector('#sub').hasAttribute('data-ss-sub')), false);
+        await page.click('#like');
+        await page.waitForFunction(() => window.__prompts.length === 2);
+    } finally {
+        await context.close();
+    }
+});
+
 test('signed out, YouTube in another language: its Subscribe button still works', { skip }, async () => {
     const { page, context } = await open('https://www.youtube.com/watch?v=vidAAAAAAA01', {
         setup: 'document.addEventListener("DOMContentLoaded", function () { var b = document.getElementById("sub");' +

@@ -82,7 +82,7 @@ FFmpeg (to make a test clip). Without Playwright they are skipped.
 | `test/postbox.test.mjs` | post box call timeouts (no answer, an answer that stops, a slow but steady answer, time to send a large request), errors read as before; the join page's 2 s polling (30 s after a 429) |
 | `test/resume.test.mjs` | the resume rule, the phone's cases |
 | `test/feeds.test.mjs`, `test/qr.test.mjs`, `test/build.test.mjs` | channel feeds; the QR encoder decoded by jsQR at all sizes; manifests and packages |
-| `test/content.test.mjs` | the content scripts on fixture pages imitating desktop YouTube: progress, ads, resume and its note (also in a tab opened in the background, never writing 0:00 first), autoplay / Next / `t=`, Subscribe and Like only when signed out (a "Subscribed" from another device pressed right after Like, a double click changing a button once, an ad or a pre-roll naming another video in the player's data), channel pages and in-page navigation |
+| `test/content.test.mjs` | the content scripts on fixture pages imitating desktop YouTube: progress, ads, resume and its note (also in a tab opened in the background, never writing 0:00 first), autoplay / Next / `t=`, Subscribe and Like only when signed out (a "Subscribed" from another device pressed right after Like, a double click changing a button once, an ad or a pre-roll naming another video in the player's data, a failed press said, an orphaned script leaving the buttons to YouTube), channel pages and in-page navigation |
 | `test/extension.test.mjs` | the built extension (host permission for YouTube only: the post box through CORS) in three Chromium profiles syncing through a local fake post box, with the real content scripts: start, the phone invite as a QR code only, a browser joining another by its pasted join code (the check code on both sides: No does not join and shows a new code, Yes joins; a code someone answered first is refused), cross-device resume, likes, a subscription from another browser pressed off and on again (right after Like; the change is in the batch sent), joining with the QR code answered at the rendezvous (No, then Yes; "your phone" when the phone sends no name), devices, stop, storage closed to the content script's world, the library page not redrawn while hidden or for every progress write. With `SS_SCREENSHOTS=<folder>` it saves the check code views in light and dark |
 
 ## Install for testing
@@ -199,7 +199,10 @@ Choices made where the spec was silent, ambiguous or in conflict, and known limi
    changes a button once; each button has its own pause (one pause for all of them swallowed a
    press on Subscribe right after one on Like). Either of these would explain the owner's
    Firefox test in December 2026 ("Subscribed" pressed, Like sent, no subscription change
-   sent). Tested on fixture pages; on the live site only by the owner's hand tests, not during
+   sent). A press the background did not take says "Not saved. Reload the page and try again."
+   A page left open while the extension was reloaded, updated or removed keeps the old script in
+   Chrome; it gives the buttons back to YouTube (its marks removed) instead of stopping presses
+   it can no longer save. Tested on fixture pages; on the live site only by the owner's hand tests, not during
    ads.
 10. **Firefox**: `npx web-ext lint` gives 0 errors and 2 warnings: `data_collection_permissions`
     (required by addons.mozilla.org) is newer than the minimum version 128; older versions ignore
