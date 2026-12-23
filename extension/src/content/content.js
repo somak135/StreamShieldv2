@@ -23,6 +23,8 @@
     var PROGRESS_MS = (TEST && TEST.progressMs) || 15000;
     var MARK_MS = (TEST && TEST.markMs) || 1500;
     var NOTE_MS = (TEST && TEST.noteMs) || 6000;
+    var RESUME_FAST_MS = (TEST && TEST.resumeWaitMs) || 120000;   // a resume looks often this long
+    var RESUME_SLOW_MS = 2000;                                     // ... then this often
     var SRC = 'streamshield-sync';
 
     var pageState = { url: '', video: null, channel: null, loggedIn: null };
@@ -286,6 +288,7 @@
         var cur = current;
         cur.ended = false;
         if (cur.lastPos === null) cur.lastPos = video.currentTime;
+        resumeWaiting(cur);
         if (!cur.sessionCounted) writeProgress(cur, 'start');
         startTimer(cur);
     }
@@ -342,6 +345,7 @@
         if (document.visibilityState === 'hidden') {
             if (current) writeProgress(current, 'hidden');
         } else {
+            resumeWaiting(current);
             subCache = {};
             likeCache = {};
             refreshStates();
@@ -410,7 +414,12 @@
         return h > 0 ? h + ':' + String(m).padStart(2, '0') + ':' + r : m + ':' + r;
     }
 
-    /** Waits until the player shows `cur`'s video (ads over), then continues from `at`. */
+    /**
+     * Continues `cur` from `at` once the player shows its video (ads over). Until then nothing
+     * about it is written, so a start at 0:00 can never replace the synced place: the wait has no
+     * end. A tab opened in the background may not load its video until it is shown, so a hidden
+     * tab is not polled; showing the tab or the video playing looks again.
+     */
     function applyResume(cur, at) {
         if (cur !== current) return;
         if (!at) {
@@ -419,37 +428,58 @@
             if (v && !v.paused && !adShowing()) writeProgress(cur, 'start');
             return;
         }
-        var deadline = Date.now() + 120000;
+        cur.resumeAt = at;
+        waitToResume(cur);
+    }
+
+    /** Looks every 250 ms for a while (visible time), then every 2 s, never while hidden. */
+    function waitToResume(cur) {
+        if (cur.resumeTimer) clearTimeout(cur.resumeTimer);
+        cur.resumeTimer = null;
+        var fastUntil = Date.now() + RESUME_FAST_MS;
         var tick = function () {
-            if (cur !== current) return;
-            var video = videoEl();
-            var ready = video && video.readyState >= 1 && isFinite(video.duration) && video.duration > 0 &&
-                watchIdFromUrl() === cur.videoId && playerShows(cur, video);
-            if (!ready) {
-                if (Date.now() < deadline) setTimeout(tick, 250);
-                else cur.resumeSettled = true;
-                return;
-            }
-            // Writes wait until the seek has landed, so the first one is from the resumed place.
-            var settle = function () {
-                if (cur.resumeSettled) return;
-                cur.resumeSettled = true;
-                var v = videoEl();
-                if (v && cur === current) {
-                    cur.lastPos = v.currentTime;
-                    if (!v.paused && !adShowing()) writeProgress(cur, 'start');
-                }
-            };
-            if (cur.userSeeked || Math.abs(video.currentTime - at) <= 3) {
-                settle();
-                return;
-            }
-            video.addEventListener('seeked', settle, { once: true });
-            setTimeout(settle, 2000);
-            toPage('seek', { t: at });
-            showResumeNote(at);
+            cur.resumeTimer = null;
+            if (cur !== current || tryResume(cur)) return;
+            if (document.visibilityState === 'hidden') return;
+            cur.resumeTimer = setTimeout(tick, Date.now() < fastUntil ? 250 : RESUME_SLOW_MS);
         };
         tick();
+    }
+
+    /** A resume still waiting for the player: look now (the tab was shown, the video plays). */
+    function resumeWaiting(cur) {
+        if (cur && cur === current && !cur.resumeSettled && cur.resumeAt && !cur.resumeTimer) waitToResume(cur);
+    }
+
+    /** Seeks to the resume point when the player shows `cur`'s video now; true once handled. */
+    function tryResume(cur) {
+        if (cur.resumeSettled || cur.resumeSeeking) return true;
+        var at = cur.resumeAt;
+        if (!at) return false;
+        var video = videoEl();
+        var ready = video && video.readyState >= 1 && isFinite(video.duration) && video.duration > 0 &&
+            watchIdFromUrl() === cur.videoId && playerShows(cur, video);
+        if (!ready) return false;
+        cur.resumeSeeking = true;
+        // Writes wait until the seek has landed, so the first one is from the resumed place.
+        var settle = function () {
+            if (cur.resumeSettled) return;
+            cur.resumeSettled = true;
+            var v = videoEl();
+            if (v && cur === current) {
+                cur.lastPos = v.currentTime;
+                if (!v.paused && !adShowing()) writeProgress(cur, 'start');
+            }
+        };
+        if (cur.userSeeked || Math.abs(video.currentTime - at) <= 3) {
+            settle();
+            return true;
+        }
+        video.addEventListener('seeked', settle, { once: true });
+        setTimeout(settle, 2000);
+        toPage('seek', { t: at });
+        showResumeNote(at);
+        return true;
     }
 
     var note = null;

@@ -189,6 +189,73 @@ test('resume: an opened video continues, with the note; Start over goes back', {
     }
 });
 
+// A tab opened in the background (middle-click): Chrome does not load its video until the tab is
+// shown. Here the page reports itself hidden and the video's source is held back until released.
+const BACKGROUND_TAB = `
+window.__ssSyncTest.resumeWaitMs = 300;
+window.__bg.resumeAt = { vidAAAAAAA01: 14 };
+window.__vis = 'hidden';
+Object.defineProperty(document, 'visibilityState', { configurable: true, get: function () { return window.__vis; } });
+Object.defineProperty(document, 'hidden', { configurable: true, get: function () { return window.__vis === 'hidden'; } });
+(function () {
+    var desc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
+    var held = [];
+    window.__mediaHeld = true;
+    Object.defineProperty(HTMLMediaElement.prototype, 'src', { configurable: true, get: desc.get, set: function (v) {
+        if (window.__mediaHeld) held.push([this, v]); else desc.set.call(this, v);
+    } });
+    window.__releaseMedia = function () {
+        window.__mediaHeld = false;
+        held.forEach(function (p) { desc.set.call(p[0], p[1]); p[0].play().catch(function () {}); });
+        held = [];
+    };
+    window.__show = function () {
+        window.__vis = 'visible';
+        document.dispatchEvent(new Event('visibilitychange'));
+    };
+})();
+`;
+
+test('resume: a tab opened in the background resumes when shown, long after; never 0:00 first', { skip }, async () => {
+    const { page, context } = await open('https://www.youtube.com/watch?v=vidAAAAAAA01', { setup: BACKGROUND_TAB });
+    try {
+        await page.waitForFunction(() => window.__sent.some((m) => m.type === 'resumeFor'));
+        // Hidden for longer than the resume's quick wait: nothing seeks, nothing is written.
+        await page.waitForTimeout(1200);
+        assert.deepEqual(await page.evaluate(() => window.__seeks), []);
+        assert.equal((await sent(page, 'progress')).length, 0);
+        // Shown, but the video takes its time (longer than the quick wait again).
+        await page.evaluate(() => window.__show());
+        await page.waitForTimeout(1200);
+        assert.deepEqual(await page.evaluate(() => window.__seeks), []);
+        assert.equal((await sent(page, 'progress')).length, 0);
+        // The video loads and plays: it continues where it stopped, with the note.
+        await page.evaluate(() => window.__releaseMedia());
+        await page.waitForFunction(() => window.__seeks.includes(14), null, { timeout: 5000 });
+        await page.locator('streamshield-note').waitFor();
+        await waitSent(page, 'window.__sent.some(m => m.type === "progress" && m.newSession)');
+        const written = await sent(page, 'progress');
+        assert.ok(written.every((m) => m.position >= 14), 'no write before the resume: ' + written.map((m) => m.position));
+    } finally {
+        await context.close();
+    }
+});
+
+test('resume: a video that starts playing in a hidden tab resumes at once', { skip }, async () => {
+    const { page, context } = await open('https://www.youtube.com/watch?v=vidAAAAAAA01', { setup: BACKGROUND_TAB });
+    try {
+        await page.waitForFunction(() => window.__sent.some((m) => m.type === 'resumeFor'));
+        await page.waitForTimeout(600);
+        await page.evaluate(() => window.__releaseMedia());
+        await page.waitForFunction(() => window.__seeks.includes(14), null, { timeout: 5000 });
+        assert.equal(await page.evaluate(() => document.visibilityState), 'hidden');
+        await waitSent(page, 'window.__sent.some(m => m.type === "progress" && m.newSession)');
+        assert.ok((await sent(page, 'progress')).every((m) => m.position >= 14));
+    } finally {
+        await context.close();
+    }
+});
+
 test('resume: the playlist\'s Next button and a link with a time start as YouTube does', { skip }, async () => {
     const { page, context } = await open('https://www.youtube.com/watch?v=vidAAAAAAA01&t=5s', {
         setup: 'window.__bg.resumeAt = { vidAAAAAAA01: 14, vidBBBBBBB02: 9 };'
