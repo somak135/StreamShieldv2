@@ -195,7 +195,8 @@ class SyncSettingsTest {
 
         state = on.copy(error = "No connection to the post box.")
         compose.waitForIdle()
-        compose.onNodeWithText("No connection to the post box.").assertExists()
+        // The error says how old the library is (SPEC 7: the last success and the last error).
+        compose.onNodeWithText("No connection to the post box. Last synced 2 minutes ago.").assertExists()
 
         // While it syncs, no second Sync now.
         state = on.copy(busy = true)

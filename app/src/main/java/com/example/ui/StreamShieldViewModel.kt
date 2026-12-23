@@ -2821,7 +2821,14 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         // can hand it to another emulator (MainActivity's TEST_SCAN broadcast). Never otherwise:
         // an invitation holds the library's secret.
         codeShown = { code -> if (BuildConfig.WEBVIEW_DEBUG) Log.i("StreamShield", "Sync test code: $code") },
-        historyCleared = { before -> viewModelScope.launch(Dispatchers.IO) { forgetHistoryBefore(before) } }
+        historyCleared = { before -> viewModelScope.launch(Dispatchers.IO) { forgetHistoryBefore(before) } },
+        // A phone that just joined had built Home and Quick picks from its own (often empty)
+        // library: build them again from the one that arrived (found on the emulator: a new
+        // phone showed "Nothing here yet" until pulled down).
+        libraryArrived = {
+            refreshHome()
+            refreshMusicForYou(force = true)
+        }
     )
     val syncState: StateFlow<SyncUiState> = sync.state
 
@@ -2833,6 +2840,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     fun hideSyncInvite() = sync.hideInvite()
     fun loadSyncDevices() = sync.loadDevices()
     fun syncNow() = sync.syncNow()
+    /** Test builds only (MainActivity's TEST_SNAPSHOT broadcast). */
+    fun syncSnapshotNow() = sync.snapshotNow()
     fun stopSync() = sync.stop()
     fun dismissSyncCheckCode() = sync.dismissCheckCode()
 

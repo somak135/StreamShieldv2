@@ -60,9 +60,12 @@ class SyncControllerTest {
         val shown: MutableList<String> = Collections.synchronizedList(ArrayList())
         /** Times another device cleared the history before, as the app was told. */
         val cleared: MutableList<Long> = Collections.synchronizedList(ArrayList())
+        /** Times the controller said a joined library arrived (Home and Quick picks rebuilt). */
+        val arrived = java.util.concurrent.atomic.AtomicInteger()
         val url = MutableStateFlow(serverUrl)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scopes += it }
-        val sync = SyncController(engine, scope, this.url, { scheduled += it }, { notes += it }, { shown += it }, timing, historyCleared = { cleared += it })
+        val sync = SyncController(engine, scope, this.url, { scheduled += it }, { notes += it }, { shown += it }, timing,
+            historyCleared = { cleared += it }, libraryArrived = { arrived.incrementAndGet() })
 
         fun spaceId(): String = SyncCrypto.deriveKeys((SyncCodec.parseQr(engine.inviteQr()!!) as SyncCodec.Qr.Invite).secret).spaceId
         fun deltas(): Int = box.deltas(spaceId()).size
@@ -112,6 +115,25 @@ class SyncControllerTest {
         assertEquals(url, s.serverUrl)
         assertEquals(listOf(false, true), p.scheduled)
         await("note") { p.notes.lastOrNull() == "Syncing is on." }
+    }
+
+    @Test
+    fun `joining a library with records rebuilds the lists made from the old one, once`() = runBlocking {
+        val a = started()
+        a.repo.subscribe("UCaaaaaaaaaaaaaaaaaaaaaa", "Channel")
+        a.sync.syncNow()
+        await("A sent") { a.deltas() > 0 && !a.sync.state.value.busy }
+
+        val b = Phone("Phone B")
+        b.sync.onScanned(a.engine.inviteQr()!!)
+        await("B joined") { b.sync.state.value.on && !b.sync.state.value.busy }
+        await("arrived") { b.arrived.get() == 1 }
+        // Later syncs do not rebuild them again (Home has its own rules for that).
+        b.sync.syncNow()
+        await("B idle") { !b.sync.state.value.busy }
+        assertEquals(1, b.arrived.get())
+        // Starting a library of one's own brings nothing in.
+        assertEquals(0, a.arrived.get())
     }
 
     @Test
@@ -345,7 +367,7 @@ class SyncControllerTest {
         a.sync.syncNow()
         await("failed") { a.sync.state.value.error != null && !a.sync.state.value.busy }
         val s = a.sync.state.value
-        assertEquals("The post box did not accept this device. Stop syncing, then join again.", syncStatusLine(s))
+        assertTrue(syncStatusLine(s).startsWith("The post box did not accept this device. Stop syncing, then join again. Last synced "))
         assertEquals(s.error, s.message)
     }
 
@@ -417,7 +439,8 @@ class SyncControllerTest {
         val on = SyncUiState(on = true, lastSyncedAt = now - 150_000)
         assertEquals("Synced · 2 minutes ago", syncStatusLine(on, now))
         assertEquals("Syncing…", syncStatusLine(on.copy(busy = true), now))
-        assertEquals("No connection to the post box.", syncStatusLine(on.copy(error = "No connection to the post box."), now))
+        assertEquals("No connection to the post box. Last synced 2 minutes ago.", syncStatusLine(on.copy(error = "No connection to the post box."), now))
+        assertEquals("No connection to the post box.", syncStatusLine(SyncUiState(on = true, error = "No connection to the post box."), now))
         assertEquals("Not synced yet", syncStatusLine(SyncUiState(on = true), now))
     }
 }

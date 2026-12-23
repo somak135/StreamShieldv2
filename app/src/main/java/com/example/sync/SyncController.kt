@@ -53,11 +53,16 @@ data class SyncUiState(
     val checkCode: String? = null
 )
 
-/** The status line of Settings → Sync: "Synced · 2 minutes ago", what runs, or the last error. */
+/**
+ * The status line of Settings → Sync: "Synced · 2 minutes ago", what runs, or the last error
+ * with when the last sync worked (SPEC 7: "No connection to the post box. Last synced 2 hours
+ * ago."), so a phone that has been offline for a while says how old its library is.
+ */
 fun syncStatusLine(s: SyncUiState, now: Long = System.currentTimeMillis()): String = when {
     !s.on -> s.working ?: "Off"
     s.working != null -> s.working
     s.busy -> "Syncing…"
+    s.error != null && s.lastSyncedAt > 0L -> "${s.error} Last synced ${formatAgo(s.lastSyncedAt, now)}."
     s.error != null -> s.error
     s.lastSyncedAt > 0L -> "Synced · ${formatAgo(s.lastSyncedAt, now)}"
     else -> "Not synced yet"
@@ -91,7 +96,12 @@ class SyncController(
      * device's own Clear history forgets outside the library ([SyncEngine.onHistoryCleared]).
      * Called on any thread; launch the work.
      */
-    private val historyCleared: (Long) -> Unit = {}
+    private val historyCleared: (Long) -> Unit = {},
+    /**
+     * This device joined a library and its first sync brought records in: lists built from the
+     * library before (Home's For you, Quick picks) are out of date at once.
+     */
+    private val libraryArrived: () -> Unit = {}
 ) {
     private data class Local(
         val working: String? = null,
@@ -282,7 +292,10 @@ class SyncController(
         when (SyncCodec.parseQr(text)) {
             is SyncCodec.Qr.Invite -> act("Joining…") {
                 synchronized(lock) { startedSync() }
-                engine.joinFromInvite(text).also { if (it.ok) scheduleBackground(true) }
+                engine.joinFromInvite(text).also {
+                    if (it.ok) scheduleBackground(true)
+                    if (it.ok && it.received > 0) libraryArrived()
+                }
             }
             is SyncCodec.Qr.Join ->
                 if (!engine.isOn) say(JOIN_CODE_WHILE_OFF)
@@ -308,6 +321,11 @@ class SyncController(
             synchronized(lock) { startedSync() }
             engine.syncNow().also { if (!it.ok) synchronized(lock) { changed = true } }
         }
+    }
+
+    /** Test builds only (the TEST_SNAPSHOT broadcast): a snapshot now, not after 7 days or 2,000 batches. */
+    fun snapshotNow() {
+        act("Saving a snapshot…") { engine.snapshotNow() }
     }
 
     /** "Stop syncing on this phone" (after its confirmation): the library stays. */
@@ -396,6 +414,8 @@ class SyncController(
         /** Test builds only (-PwebviewDebug=true): a "scanned" code by broadcast, string extra [TEST_SCAN_EXTRA]. */
         const val TEST_SCAN_ACTION = "com.example.sync.TEST_SCAN"
         const val TEST_SCAN_EXTRA = "code"
+        /** Test builds only: upload a snapshot now ([snapshotNow]), to test catching up from one. */
+        const val TEST_SNAPSHOT_ACTION = "com.example.sync.TEST_SNAPSHOT"
 
         const val NO_POST_BOX = "Set the post box address first (Post box, below)."
         const val NOT_A_CODE = "This is not a StreamShield sync code."

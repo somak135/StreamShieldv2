@@ -1,0 +1,35 @@
+# Tests the library sync post box (sync/server: a Cloudflare Worker with a D1 database) in the
+# Workers runtime with a local D1, whenever it, the sync specification or the shared test cases
+# change. Deploying stays a manual step (sync/server/README.md: `npm run deploy`).
+name: Sync post box
+
+on:
+  push:
+    branches: [main]
+    paths: ['sync/server/**', 'sync/SPEC.md', 'sync/test-vectors.json', '.github/workflows/sync-server.yml']
+  pull_request:
+    paths: ['sync/server/**', 'sync/SPEC.md', 'sync/test-vectors.json', '.github/workflows/sync-server.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: sync-server-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: sync/server
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: sync/server/package-lock.json
+      - run: npm ci
+      - run: npm test
+      # The bundle Cloudflare would get, built without deploying anything.
+      - run: npx wrangler deploy --dry-run --outdir=dist
