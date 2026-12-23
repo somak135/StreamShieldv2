@@ -1539,3 +1539,152 @@ test('a subscription made on another device, pressed off here, is sent and reach
     await settle(pc, phone);
     assert.equal(await phone.lib.isSubscribed(blender), true);
 });
+
+// ---- Cross-implementation check, December 2026: where the extension disagreed with Android ------
+
+test('rejoining the same space: its own removals made there win again over older versions from others, also after a failed first sync (as on Android)', async () => {
+    const w = world();
+    const phone = device(w, 'Phone');
+    const pc = device(w, 'PC');
+    await phone.lib.setSubscribed({ id: ch('x'), name: 'X' }, true);
+    await phone.lib.setInList(WATCH_LATER, video('vidW0000001'), true);
+    await phone.engine.start(URL_);
+    const inv = parseCode(await phone.engine.invite());
+    await pc.engine.join(inv.secret, inv.url);
+    await settle(phone, pc);
+    assert.equal((await pc.engine.getSync()).readOwn, false, 'read to the end once: its own batches are skipped again');
+    // Removed on the computer while it synced with this space.
+    w.clock.t += 60_000;
+    await pc.lib.setSubscribed({ id: ch('x') }, false);
+    await pc.lib.setInList(WATCH_LATER, video('vidW0000001'), false);
+    await settle(pc, phone);
+    assert.equal(await phone.lib.isSubscribed(ch('x')), false);
+
+    // Stopped, then joined again with the same device id; the first sync after the join check
+    // finds no connection.
+    w.clock.t += 60_000;
+    await pc.engine.stop();
+    const real = w.box.fetch;
+    let calls = 0;
+    pc.engine.fetch = async (u, init = {}) => {
+        if (++calls > 1) throw new TypeError('Failed to fetch');
+        return real(u, init);
+    };
+    assert.equal((await pc.engine.join(inv.secret, inv.url)).firstSync, false);
+    assert.equal((await pc.engine.getSync()).readOwn, true, 'kept for the next sync');
+    pc.engine.fetch = real;
+    assert.equal((await pc.engine.syncNow()).ok, true);
+    assert.equal((await pc.engine.getSync()).readOwn, false);
+    await settle(pc, phone);
+    for (const d of [phone, pc]) {
+        assert.equal(await d.lib.isSubscribed(ch('x')), false, d.name + ': X stays unsubscribed');
+        assert.equal(await d.lib.inList(WATCH_LATER, 'vidW0000001'), false, d.name + ': stays out of Watch later');
+    }
+    assert.equal((await pc.engine.state()).pending, 0);
+
+    // Its snapshot does not bring them back to a device that starts from it.
+    assert.equal(await pc.engine.maybeSnapshot(true), true);
+    const { space } = await spaceOf(w, pc);
+    assert.equal(space.deltas.length, 0, 'the deltas, its removals among them, are gone');
+    const c = device(w, 'C');
+    await c.engine.join(inv.secret, inv.url);
+    await settle(phone, pc, c);
+    assert.equal(await c.lib.isSubscribed(ch('x')), false);
+    assert.deepEqual(await view(c), await view(phone));
+});
+
+test('a post box restored to a copy taken between this browser\'s pull and its push: the push is sent again (SPEC 7, highest own id, as on Android)', async () => {
+    const w = world();
+    const a = device(w, 'A');
+    const b = device(w, 'B');
+    await a.engine.start(URL_);
+    const inv = parseCode(await a.engine.invite());
+    await b.lib.setSubscribed({ id: ch('b'), name: 'b' }, true);
+    await b.engine.join(inv.secret, inv.url);
+    await settle(a, b);
+    // Between two syncs the highest id of its own uploads is above its cursor; a normal next
+    // sync is not taken for a post box that forgot.
+    w.clock.t += 60_000;
+    await a.lib.setSubscribed({ id: ch('q'), name: 'Q' }, true);
+    await a.engine.syncNow();
+    let sync = await a.engine.getSync();
+    assert.ok(sync.highestOwnId > sync.cursor);
+    const quiet = logRequests(w, a);
+    assert.equal((await a.engine.syncNow()).ok, true);
+    assert.equal(quiet.filter((x) => x.startsWith('POST')).length, 0, 'nothing sent again');
+    assert.equal((await a.engine.getSync()).cursor, sync.highestOwnId, 'the next pull passed its push');
+
+    w.clock.t += 60_000;
+    const firstNew = w.box.nextId;
+    await a.lib.setSubscribed({ id: ch('y'), name: 'Y' }, true);
+    a.engine.fetch = w.box.fetch;
+    await a.engine.syncNow();   // the pull finds nothing new; the push is stored as firstNew
+    sync = await a.engine.getSync();
+    assert.ok(sync.cursor < firstNew, 'the cursor stays below its own push until the next pull');
+    assert.equal(sync.highestOwnId, firstNew);
+
+    // Restored to a copy from just before that push: `last` is not below the cursor, only below
+    // the id of its push, whose records are marked as sent.
+    w.box.forget({ keepBelow: firstNew });
+    a.engine.fetch = w.box.fetch;
+    sync = await a.engine.getSync();
+    assert.ok(w.box.nextId - 1 >= sync.cursor, 'last is not below the cursor');
+    assert.equal((await a.engine.state()).pending, 0);
+    const log = logRequests(w, a);
+    assert.equal((await a.engine.syncNow()).ok, true);
+    assert.ok(log.filter((x) => x.startsWith('GET') && x.endsWith('/batches')).length >= 2, 'read again from 0');
+    assert.ok((await sentBy(w, a)).some((r) => r.t === 'sub' && r.k === ch('y')), 'Y is in the space again');
+    await settle(a, b);
+    assert.equal(await b.lib.isSubscribed(ch('y')), true, 'and reaches the other device');
+    assert.deepEqual(await view(b), await view(a));
+    assert.equal((await a.engine.state()).pending, 0);
+
+    // Snapshot parts count as its uploads too; the next restore below them starts again.
+    assert.equal(await a.engine.maybeSnapshot(true), true);
+    sync = await a.engine.getSync();
+    assert.equal(sync.highestOwnId, w.box.nextId - 1, 'the snapshot part\'s id');
+    w.box.forget({ keepBelow: sync.highestOwnId });
+    const log2 = logRequests(w, a);
+    assert.equal((await a.engine.syncNow()).ok, true);
+    assert.ok(log2.filter((x) => x.startsWith('POST')).length > 0, 'its library sent again');
+    await settle(a, b);
+    assert.deepEqual(await view(b), await view(a));
+});
+
+test('rejoining after a change made while not syncing (a renamed channel): the change wins everywhere, one version never has two contents (as Android\'s joinU)', async () => {
+    const w = world();
+    const pc = device(w, 'PC');
+    const phone = device(w, 'Phone');
+    await phone.lib.setSubscribed({ id: ch('p'), name: 'Phone\'s channel' }, true);
+    await phone.engine.start(URL_);
+    const inv = parseCode(await phone.engine.invite());
+    await pc.engine.join(inv.secret, inv.url);
+    w.clock.t += 1000;
+    await pc.lib.setSubscribed({ id: ch('x'), name: 'Old name' }, true);
+    await pc.lib.setSubscribed({ id: ch('z'), name: 'Unchanged' }, true);
+    await settle(pc, phone);
+    const zBefore = await held(phone, 'sub', ch('z'));
+    await pc.engine.stop();
+
+    // An hour later, not syncing: the channel's name changes here (its `at` stays).
+    w.clock.t += 3600 * 1000;
+    await pc.lib.setSubscribed({ id: ch('x'), name: 'New name' }, true);
+    const renamed = await held(pc, 'sub', ch('x'));
+    assert.ok(renamed.u > renamed.at);
+    w.clock.t += 1000;
+    await pc.engine.join(inv.secret, inv.url);
+    await settle(pc, phone);
+    for (const d of [phone, pc]) {
+        const x = await held(d, 'sub', ch('x'));
+        assert.equal(x.name, 'New name', d.name);
+        assert.equal(x.u, renamed.u, d.name + ': the version made with the change');
+        assert.equal(x.d, pc.dev.id);
+        assert.deepEqual(await held(d, 'sub', ch('z')), zBefore, d.name + ': an unchanged one keeps the version the space has');
+    }
+    // A record another device made still goes at its own time, made by this browser (SPEC 4),
+    // and loses to the space's own version of it.
+    const p = (await sentBy(w, pc)).find((r) => r.t === 'sub' && r.k === ch('p'));
+    assert.ok(!p || (p.u === p.at && p.d === pc.dev.id));
+    assert.deepEqual(await view(pc), await view(phone));
+    assert.equal((await pc.engine.state()).pending, 0);
+});

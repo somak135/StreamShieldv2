@@ -78,7 +78,7 @@ FFmpeg (to make a test clip). Without Playwright they are skipped.
 |---|---|
 | `test/vectors.test.mjs` | the shared cases of `sync/test-vectors.json`: keys, seal, batch, join and its check code (`752 218`), merge (both orders, idempotent), clears |
 | `test/roundtrip.test.mjs`, `test/roundtrip-idb.test.mjs` | the shared storage round trip (`roundtrip` in `sync/test-vectors.json`) on the in-memory store and on IndexedDB in Chromium: every record comes back for a snapshot as it came (unknown fields and types included), nothing pending, idempotent, also after sealing; re-sent after joining another space (live records at their own time, tombstones and clears forgotten) and after the space was lost or forgotten (every record exactly as it came); `removeMany` on IndexedDB |
-| `test/engine.test.mjs` | three browsers converge through an in-memory post box (start, invite, a join code answered once, both sides' check codes); dirty marks; paging; snapshots (folding, old tombstones, each delta counted once, parts filled by sealed size, at most four, a larger state noted and tried 7 days later); catching up from a snapshot (only when its base is above the cursor, once per group per sync, never by `oldest`); damaged batches; newer-version deltas and snapshots per SPEC 4, also with a changed body (no `records`) (`skippedFrom` / `skippedBy`, no snapshot meanwhile, read again by a newer build); a space the post box lost (404 `no_space`, made again once per sync, its clears sent again); a post box that forgot batches (`last` below the cursor: read from 0, everything sent again as it is, once per sync; no `last` is never taken for it); device names carried in snapshot parts (`names`) and kept for the devices list; a full space (507: compacted by a snapshot, then pushed; not again for 6 h when that did not help; none while newer batches wait); a stalled call ends the run; starting / joining when the first sync fails; the post box fixed while syncing; offline; wrong codes; clearing history (also with clocks that differ: changes above a known clear, a clear above every watch); a browser that cleared its history before syncing, starting or joining, loses nothing of the other device's; joining only adds (starting or joining, none of the browser's earlier removals is sent, its live records go at their own time, the space's clear still applies to its older history); SPEC 3's clear rule for watches and searches, tombstones included; a subscription made on another device and pressed off here is sent and reaches it; pulled versions that win over a waiting change are not sent back; stop; likes; progress counting |
+| `test/engine.test.mjs` | three browsers converge through an in-memory post box (start, invite, a join code answered once, both sides' check codes); dirty marks; paging; snapshots (folding, old tombstones, each delta counted once, parts filled by sealed size, at most four, a larger state noted and tried 7 days later); catching up from a snapshot (only when its base is above the cursor, once per group per sync, never by `oldest`); damaged batches; newer-version deltas and snapshots per SPEC 4, also with a changed body (no `records`) (`skippedFrom` / `skippedBy`, no snapshot meanwhile, read again by a newer build); a space the post box lost (404 `no_space`, made again once per sync, its clears sent again); a post box that forgot batches (`last` below the cursor: read from 0, everything sent again as it is, once per sync; no `last` is never taken for it), also one restored to a copy taken between this browser's pull and its push (`last` below its own push's id, snapshot parts included); device names carried in snapshot parts (`names`) and kept for the devices list; a full space (507: compacted by a snapshot, then pushed; not again for 6 h when that did not help; none while newer batches wait); a stalled call ends the run; starting / joining when the first sync fails; the post box fixed while syncing; offline; wrong codes; clearing history (also with clocks that differ: changes above a known clear, a clear above every watch); a browser that cleared its history before syncing, starting or joining, loses nothing of the other device's; joining only adds (starting or joining, none of the browser's earlier removals is sent, its live records go at their own time, the space's clear still applies to its older history); joining the same space again (its own removals made there win again, also after a failed first sync, and stay out of its next snapshot; a channel renamed while not syncing wins everywhere with one version, an unchanged one keeps the space's version); SPEC 3's clear rule for watches and searches, tombstones included; a subscription made on another device and pressed off here is sent and reaches it; pulled versions that win over a waiting change are not sent back; stop; likes; progress counting |
 | `test/postbox.test.mjs` | post box call timeouts (no answer, an answer that stops, a slow but steady answer, time to send a large request), errors read as before; the join page's 2 s polling (30 s after a 429) |
 | `test/resume.test.mjs` | the resume rule, the phone's cases |
 | `test/feeds.test.mjs`, `test/qr.test.mjs`, `test/build.test.mjs` | channel feeds; the QR encoder decoded by jsQR at all sizes; manifests and packages |
@@ -170,11 +170,21 @@ Choices made where the spec was silent, ambiguous or in conflict, and known limi
    left) and never sends them, since they would remove the space's records on every device. Its
    live records are then re-made at their own time (`l` / `at`) by this device and marked dirty,
    in one step and before the first pull, so records that only arrive in that pull are not
-   re-sent as this browser's. The space's own clears do apply to that history: what is older
-   than a "Clear history" made in the space stays out. Live items of a playlist deleted before
-   joining are sent too (not shown anywhere unless the space has that playlist; Android leaves
-   them out). A record pulled whose version wins over (or equals) a change still waiting here
-   is not sent back (as on Android).
+   re-sent as this browser's. One exception, as Android's `joinU`: a version this browser made
+   itself whose `u` is above its own time (changed after it, like a channel renamed while this
+   browser was not syncing; `at` stays) keeps that `u`. Re-made at the own time, it would have
+   had the same `(u, d)` as the version this browser sent to the space before, with other
+   content, and the devices kept different names. The space's own clears do apply to that
+   history: what is older than a "Clear history" made in the space stays out. Live items of a
+   playlist deleted before joining are sent too (not shown anywhere unless the space has that
+   playlist; Android leaves them out). A record pulled whose version wins over (or equals) a
+   change still waiting here is not sent back (as on Android). **Joining a space again** (the
+   device id stays when this browser stops syncing): until a pull has read to the end, this
+   browser's own batches are read too (`readOwn`, kept in the settings so a first sync that fails
+   goes on next time), as on Android. Its removals made in that space were forgotten with the
+   rest and are only in its own batches; skipped, another device's older version brought the
+   record back on this computer alone, and into its next snapshot. SPEC 4 says "a device skips
+   its own batches" and "u = its own time" without these exceptions; reported as contract gaps.
 5. **Clears**: a record turned into a tombstone by a `clear` takes the clear's `(u, d)`, so the
    result is the same whichever arrived first. A local change of a watch (or search) gets a `u`
    above its type's clear, and "Clear all history" gets a `u` above every watch this browser
@@ -264,12 +274,20 @@ Choices made where the spec was silent, ambiguous or in conflict, and known limi
     as no connection: the sync run ends ("No connection to the post box") and the next one starts
     afresh; a join page goes on polling.
 23. **A post box that forgot batches** (SPEC 5 `last`, SPEC 7): when a pull answer's `last` (the
-    highest batch id the post box ever gave out) is below the cursor, the post box lost its
-    database or was restored from an older copy. The browser marks every record it holds to be
-    sent again as it is (as for `no_space`), sets its cursor to 0 (after marking, so stopping in
-    between cannot leave a cursor of 0 with nothing marked), forgets `skippedFrom` and reads
-    everything again, a snapshot first if there is one; once per sync run. Only a number counts:
-    a post box that sends no `last` (built before it) is never taken for one that forgot.
+    highest batch id the post box ever gave out) is below the cursor, or below the highest id the
+    post box gave this browser's own uploads (`highestOwnId`: deltas and snapshot parts, noted
+    before the records are marked sent), the post box lost its database or was restored from an
+    older copy. The second matters because the pull comes before the push: until the next pull
+    (up to 15 minutes in the background) the cursor is below this browser's last push, and a copy
+    taken in between has lost that push while its records are marked sent (as on Android, whose
+    `highest_own_id` this is; SPEC 7 names only the cursor, reported as a contract gap). The
+    browser marks every record it holds to be sent again as it is (as for `no_space`), sets its
+    cursor to 0 and `highestOwnId` to 0 (after marking, so stopping in between cannot leave a
+    cursor of 0 with nothing marked), forgets `skippedFrom` and reads everything again, a
+    snapshot first if there is one, its own batches included (`readOwn`, as on Android: each
+    marks clean what the post box still has, so mostly what it lost is sent); once per sync run.
+    Only a number counts: a post box that sends no `last` (built before it) is never taken for
+    one that forgot.
 24. **Device names in snapshots** (SPEC 2): every snapshot part carries `names`, the names of
     every device this browser knows (its own included). Names are kept from a delta's or part's
     `name` and from a part's `names` for the devices list; a part's own `name` wins over what
