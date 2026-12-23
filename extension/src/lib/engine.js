@@ -245,7 +245,10 @@ export class SyncEngine {
     /**
      * "Start syncing": a new space with this browser's library in it. Once the space exists and
      * the secret is saved, this browser is syncing whatever its first run brings (that outcome
-     * goes to the status line): `{ok: true, firstSync}`.
+     * goes to the status line): `{ok: true, firstSync}`. The library is marked before the secret
+     * is saved: stopped in between (the browser closed), this browser is not syncing and the
+     * next start marks it again; the other way round it would sync with its old removals marked
+     * to be sent.
      */
     async start(url) {
         const address = normalizeUrl(url || await this.postBoxUrl());
@@ -253,12 +256,12 @@ export class SyncEngine {
         const s = toBase64Url(secret);
         const auth = await this.auth({ s });
         await this.postBox(address).createSpace(auth);
+        await this.markForJoining();
         await this.saveSync({
             s, url: address, cursor: 0, snapGroup: null, snapSeenAt: this.now(),
             deltasSinceSnap: 0, names: {}, joinedAt: this.now(), joinedFrom: '', skippedFrom: null, skippedBy: null
         });
         await this.saveStatus({ lastError: '', lastErrorAt: 0, skipped: 0, snapshotTooLargeAt: 0, compactFailedAt: 0 });
-        await this.markForJoining();
         return this.firstRun();
     }
 
@@ -271,21 +274,22 @@ export class SyncEngine {
      * Joins the space of `secret` (from an invite, or from an answer to this browser's join code
      * once the person confirmed the check code, SPEC 6): checks the sync code, marks this
      * browser's own library ([markForJoining]), then pulls everything and pushes. Like [start],
-     * it has succeeded once the secret is saved: `{ok: true, firstSync}`.
+     * it has succeeded once the secret is saved (`{ok: true, firstSync}`), and the library is
+     * marked before that.
      */
     async join(secret, url, from = '') {
         const address = normalizeUrl(url || await this.postBoxUrl());
         const s = toBase64Url(secret);
         const auth = await this.auth({ s });
-        // Throws for a wrong code or a space that is gone; nothing is saved then.
+        // Throws for a wrong code or a space that is gone; nothing is changed then.
         await this.postBox(address).getBatches(auth, 0, 1);
         if (this.running) await this.running.catch(() => {});
+        await this.markForJoining();
         await this.saveSync({
             s, url: address, cursor: 0, snapGroup: null, snapSeenAt: this.now(), deltasSinceSnap: 0,
             names: {}, joinedAt: this.now(), joinedFrom: String(from || '').slice(0, 80), skippedFrom: null, skippedBy: null
         });
         await this.saveStatus({ lastError: '', lastErrorAt: 0, skipped: 0, snapshotTooLargeAt: 0, compactFailedAt: 0 });
-        await this.markForJoining();
         return this.firstRun();
     }
 
@@ -296,8 +300,9 @@ export class SyncEngine {
      * they would remove the space's records on every device. Every live record is re-made by
      * this device at its own time (`l`, `at`; its `u` when it has none) and marked to be sent;
      * the space's own clears, which arrive with the pull, then apply to it like to any other
-     * history. One step under the store's lock, so no change slips in between. Returns the
-     * number of records marked.
+     * history. One step under the store's lock, so no change slips in between. It runs before
+     * the secret is saved, so stopping part way (its two writes) leaves this browser not
+     * syncing, and starting or joining again marks again. Returns the number of records marked.
      */
     async markForJoining() {
         return this.store.lock.run(async () => {
@@ -443,13 +448,16 @@ export class SyncEngine {
     /**
      * 404 `no_space` (SPEC 7): the same space again (same id and token), cursor 0, the whole
      * library marked to be sent ([markWholeLibrary]). Batch ids are never reused, so the other
-     * devices pick up the new batches with their cursors as they are.
+     * devices pick up the new batches with their cursors as they are. Marked and read from 0
+     * before the space is made: stopped right after the `PUT`, the next run would otherwise find
+     * the space there, a cursor that `last` does not contradict and nothing to send. Stopped
+     * before it, the next run gets `no_space` again and comes here.
      */
     async recreateSpace() {
         const sync = await this.getSync();
         if (!sync) return;
-        await this.postBox(sync.url).createSpace(await this.auth(sync));
         await this.startOver();
+        await this.postBox(sync.url).createSpace(await this.auth(sync));
     }
 
     /**

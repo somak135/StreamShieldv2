@@ -1283,6 +1283,95 @@ test('joining only adds, but the space\'s clear applies to a joining computer\'s
     assert.equal(sent.some((r) => r.x === true || r.t === 'clear'), false);
 });
 
+/**
+ * The browser closes (or the extension's background is stopped) right after `d` saved a sync
+ * secret: nothing after that save runs. The engine is then made anew, as at the next start.
+ */
+function stopAfterSecretSaved(d) {
+    const real = d.settings.set.bind(d.settings);
+    let stopped = false;
+    d.settings.set = async (obj) => {
+        await real(obj);
+        if (!stopped && obj.sync && obj.sync.s) {
+            stopped = true;
+            throw new Error('the background stopped');
+        }
+    };
+}
+
+for (const how of ['joins', 'starts']) {
+    test('joining only adds, also when the background stops right after the secret is saved (a computer that ' + how + ')', async () => {
+        // Review, December 2026: the secret was saved before the removals were forgotten, so
+        // stopping in between left a syncing browser whose next run sent them.
+        const w = world();
+        const t0 = w.now();
+        const phone = device(w, 'Phone');
+        const pc = device(w, 'PC');
+        await computerWithRemovals(w, pc, t0);
+        w.clock.t = t0 - 40 * DAY;
+        await phone.lib.setSubscribed({ id: ch('x'), name: 'X' }, true);
+        await phone.lib.recordProgress({ ...video('vidV1000000'), position: 70, newSession: true });
+        w.clock.t = t0;
+        stopAfterSecretSaved(pc);
+        if (how === 'joins') {
+            await phone.engine.start(URL_);
+            await assert.rejects(pc.engine.join(parseCode(await phone.engine.invite()).secret, URL_), /stopped/);
+        } else {
+            await assert.rejects(pc.engine.start(URL_), /stopped/);
+        }
+        pc.engine = engineFor(w, pc);
+        assert.equal((await pc.engine.state()).syncing, true, 'the secret was saved');
+        if (how === 'starts') await phone.engine.join(parseCode(await pc.engine.invite()).secret, URL_);
+        await settle(phone, pc);
+
+        const sent = await sentBy(w, pc);
+        assert.deepEqual(sent.filter((r) => r.x === true || r.t === 'clear'), [], 'no removal from before was sent');
+        const y = sent.find((r) => r.t === 'sub' && r.k === ch('y'));
+        assert.ok(y, 'its own library was sent');
+        assert.equal(y.u, y.at, 'at its own time');
+        for (const d of [phone, pc]) {
+            assert.equal(await d.lib.isSubscribed(ch('x')), true, d.name + ': X still subscribed');
+            assert.equal(await d.lib.isSubscribed(ch('y')), true, d.name + ': the computer\'s Y added');
+            assert.deepEqual((await d.lib.history()).map((r) => r.k), ['vidO1000000', 'vidC1000000', 'vidV1000000'], d.name);
+            assert.equal(await held(d, 'clear', 'watch'), null, d.name + ': no clear anywhere');
+        }
+        assert.equal((await pc.engine.state()).pending, 0);
+    });
+}
+
+test('a space made again (404 no_space): stopped right after the post box made it, the next sync still sends the whole library', async () => {
+    // Review, December 2026: the space was made before the library was marked, so stopping in
+    // between left a space that existed, a cursor at or below `last` and nothing to send.
+    const w = world();
+    const a = device(w, 'A');
+    const b = device(w, 'B');
+    await a.lib.setSubscribed({ id: ch('a'), name: 'a' }, true);
+    await a.engine.start(URL_);
+    const inv = parseCode(await a.engine.invite());
+    await b.engine.join(inv.secret, inv.url);
+    await settle(a, b);
+    const { keys } = await spaceOf(w, a);
+    w.box.deleteSpace(keys.spaceId);
+
+    // The post box makes the space again; the background stops before its answer is read.
+    a.engine.fetch = async (u, init = {}) => {
+        const res = await w.box.fetch(u, init);
+        if ((init.method || 'GET') === 'PUT') throw new Error('the background stopped');
+        return res;
+    };
+    assert.equal((await a.engine.syncNow()).ok, false);
+    assert.ok(w.box.space(keys.spaceId), 'the space exists again');
+    a.engine = engineFor(w, a);
+    assert.equal((await a.engine.syncNow()).ok, true);
+    assert.equal((await a.engine.state()).pending, 0);
+    assert.ok((await sentBy(w, a)).some((r) => r.t === 'sub' && r.k === ch('a')), 'its library is in the space again');
+    const c = device(w, 'C');
+    await c.engine.join(inv.secret, inv.url);
+    await settle(a, b, c);
+    assert.equal(await c.lib.isSubscribed(ch('a')), true, 'a new device gets it');
+    assert.deepEqual(await view(c), await view(a));
+});
+
 test('snapshot parts carry the device names the sender knows; a device keeps them for its list (SPEC 2)', async () => {
     const w = world();
     const a = device(w, 'Chrome on Windows');
