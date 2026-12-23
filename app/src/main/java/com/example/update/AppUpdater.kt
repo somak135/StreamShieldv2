@@ -90,6 +90,14 @@ class AppUpdater(
     private var job: Job? = null
 
     init {
+        // Just updated by this app: a short note, and "StreamShield updated" is no longer needed
+        // (Android may reopen the app by itself; the notification is for when it does not).
+        uiStarted = true
+        if (prefs.getInt(KEY_UPDATED_TO, 0) == installedCode) {
+            prefs.edit().remove(KEY_UPDATED_TO).apply()
+            android.widget.Toast.makeText(context, "StreamShield updated to version $installedCode", android.widget.Toast.LENGTH_LONG).show()
+        }
+        runCatching { context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID) }
         // An install that Android turned down (reported by UpdateInstallReceiver).
         scope.launch {
             installFailures.collect { message ->
@@ -270,12 +278,17 @@ class AppUpdater(
         private const val KEY_DISMISSED = "dismissed_code"
         private const val KEY_LAST_CHECK = "last_check_at"
         private const val KEY_STARTED_AT = "install_started_at"
+        private const val KEY_UPDATED_TO = "updated_to"
         const val ACTION_INSTALL_STATUS = "com.example.update.INSTALL_STATUS"
         private const val MISMATCH = "The download didn't match the published update. Try again."
         private const val CHANNEL_ID = "app_updates"
         private const val NOTIFICATION_ID = 7301
         /** "StreamShield updated" only shortly after an install started from the app. */
         private const val UPDATED_NOTICE_WINDOW_MS = 15 * 60 * 1000L
+
+        /** The app's screens are up in this process (an updater exists): no notification needed. */
+        @Volatile
+        private var uiStarted = false
 
         /** Failures Android reported for an install (UpdateInstallReceiver → the updater). */
         internal val installFailures = MutableStateFlow<String?>(null)
@@ -299,6 +312,14 @@ class AppUpdater(
             prefs.edit().remove(KEY_STARTED_AT).remove(KEY_DISMISSED).apply()
             File(context.cacheDir, "update").listFiles()?.forEach { it.delete() }
             if (started <= 0L || System.currentTimeMillis() - started > UPDATED_NOTICE_WINDOW_MS) return
+            // The app is open already (Android may reopen it by itself): the short note instead.
+            if (uiStarted) {
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    android.widget.Toast.makeText(context, "StreamShield updated to version ${BuildConfig.VERSION_CODE}", android.widget.Toast.LENGTH_LONG).show()
+                }
+                return
+            }
+            prefs.edit().putInt(KEY_UPDATED_TO, BuildConfig.VERSION_CODE).apply()
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.getNotificationChannel(CHANNEL_ID) == null) {
                 manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "App updates", NotificationManager.IMPORTANCE_DEFAULT))

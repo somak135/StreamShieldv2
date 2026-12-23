@@ -501,6 +501,12 @@ installs on a phone over USB.
   confirmation when it asks for one and reports failures to the card;
   `PackageReplacedReceiver` posts "StreamShield updated" after an update started from the app.
   To test on the emulator, install a PC build made with `-PversionCode=<lower than GitHub's>`.
+  Tested on the emulator 2026-12-23 (39 → 41): no Android confirmation, but Google Play Protect
+  (Finsky, scan verdict 9) paused the session with "App scan recommended" (Scan app / Don't
+  install; "Install without scanning" under More details); after Scan app → "This app looks
+  safe" → Install, it installed, StreamShield became its own installer of record, and Android
+  reopened the app by itself. A short note ("updated to version N") replaces the notification
+  when the app is up already (`uiStarted`).
 - **Like / Dislike buttons** follow the Subscribe pattern (capture-phase stop, sync state call).
   Comments have Like buttons too ("Like this comment …"); they must stay YouTube's.
 - **Fast start warm-up.** `BrowserController.warmUp` must only load while the player page is

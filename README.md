@@ -46,9 +46,11 @@ Needs Android 7.0 or newer.
 **Updating:** once a day the app looks for a newer version, and the You tab then shows
 **Update available**. Tap **Update**: it downloads the new version and installs it over the app
 you have, keeping your library. The first time, Android asks you to allow StreamShield to
-install apps (a switch in Android's settings); after that, updates install with that one tap
-(on Android 11 and older, Android asks you to confirm each one). The app closes while it
-updates, and a notification opens the new version. You can also install by hand: download the
+install apps (a switch in Android's settings); after that, Android itself does not ask again
+(on Android 11 and older it asks you to confirm each update). Google Play Protect may still
+step in with **App scan recommended**, as for any app that is not from the Play Store: choose
+**Scan app**, then **Install** once it says the app looks safe. The app closes for a moment
+while it updates. You can also install by hand: download the
 link above again and open it. Versions installed before this feature (December 2026) need that
 once.
 
