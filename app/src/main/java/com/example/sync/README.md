@@ -29,7 +29,7 @@ Outside the package: `data/AppDatabase.kt` (version 5, `MIGRATION_4_5`), `Offlin
 ## Using it (stage 2)
 
 ```kotlin
-val engine = SyncEngine.create(context)                 // one per process
+val engine = SyncEngine.getInstance(context)            // one per process (ViewModel and worker)
 val library = LibraryRepository(db.libraryDao(), engine.recorder)
 val backup = BackupManager(db, prefs, engine.recorder)
 engine.onLocalChange = { /* schedule engine.syncNow() in about 30 s */ }

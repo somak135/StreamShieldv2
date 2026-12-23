@@ -26,8 +26,9 @@ import java.util.concurrent.TimeUnit
  *
  * ## Public API (for the UI and app wiring)
  *
- * Create one engine per process ([create]) and hand [recorder] to the library:
- * `LibraryRepository(dao, engine.recorder)` and `BackupManager(db, prefs, engine.recorder)`.
+ * Use the app's one engine, [getInstance] (the ViewModel and a background worker must share
+ * it: operations exclude each other only within one engine), and hand [recorder] to the
+ * library: `LibraryRepository(dao, engine.recorder)` and `BackupManager(db, prefs, engine.recorder)`.
  * The recorder does nothing while sync is off.
  *
  * Every operation is a suspend function that never throws (except coroutine cancellation) and
@@ -516,9 +517,13 @@ class SyncEngine(
 
         fun defaultName(): String = (Build.MODEL ?: "").trim().ifBlank { "Android phone" }
 
-        /** The engine of the app (one per process): the app's database and the `sync` preferences file. */
-        fun create(context: Context): SyncEngine =
-            SyncEngine(StreamShieldDatabase.getInstance(context), PrefsSyncStateStore(context))
+        @Volatile
+        private var instance: SyncEngine? = null
+
+        /** The app's engine (one per process): the app's database and the `sync` preferences file. */
+        fun getInstance(context: Context): SyncEngine = instance ?: synchronized(this) {
+            instance ?: SyncEngine(StreamShieldDatabase.getInstance(context), PrefsSyncStateStore(context)).also { instance = it }
+        }
 
         /** Short plain words for a failure (no codes, no secrets). */
         fun plainMessage(e: Throwable): String = when (e) {
