@@ -380,9 +380,6 @@ async function postSnapshotPart(db, spaceId, auth, body, blob, now) {
         touchDevice(db, spaceId, auth.device, now),
         db.prepare('SELECT COUNT(*) AS n FROM batches WHERE space = ?1 AND grp = ?2').bind(spaceId, group),
         db.prepare('SELECT complete FROM snapshots WHERE space = ?1 AND grp = ?2').bind(spaceId, group),
-        db
-            .prepare('SELECT MAX(base) AS base FROM snapshots WHERE space = ?1 AND complete > 0 AND grp != ?2')
-            .bind(spaceId, group),
     ]);
     const inserted = results[1].results[0];
     if (!inserted) {
@@ -395,34 +392,37 @@ async function postSnapshotPart(db, spaceId, auth, body, blob, now) {
     }
     const have = results[4].results[0].n;
     const state = results[5].results[0];
-    const best = results[6].results[0].base;
-    if (have >= parts && state && state.complete === 0) {
-        if (best !== null && best > base) {
-            await db.batch([
-                db.prepare('DELETE FROM batches WHERE space = ?1 AND grp = ?2').bind(spaceId, group),
-                db.prepare('DELETE FROM snapshots WHERE space = ?1 AND grp = ?2').bind(spaceId, group),
-                db.prepare(SET_BYTES).bind(spaceId),
-            ]);
-        } else {
-            await db.batch([
-                db
-                    .prepare('UPDATE snapshots SET complete = ?3 WHERE space = ?1 AND grp = ?2')
-                    .bind(spaceId, group, Math.max(1, now)),
-                db.prepare("DELETE FROM batches WHERE space = ?1 AND kind = 'delta' AND id <= ?2").bind(spaceId, base),
-                db
-                    .prepare(
-                        "DELETE FROM batches WHERE space = ?1 AND kind = 'snapshot' AND grp IN (" +
-                            'SELECT grp FROM snapshots WHERE space = ?1 AND grp != ?2 AND (complete > 0 OR base < ?3))',
-                    )
-                    .bind(spaceId, group, base),
-                db
-                    .prepare('DELETE FROM snapshots WHERE space = ?1 AND grp != ?2 AND (complete > 0 OR base < ?3)')
-                    .bind(spaceId, group, base),
-                db.prepare(SET_BYTES).bind(spaceId),
-            ]);
-        }
-    }
+    if (have >= parts && state && state.complete === 0) await completeGroup(db, spaceId, group, base, now);
     return json(200, { id: inserted.id });
+}
+
+/**
+ * Completes a snapshot group whose parts are all there (see postSnapshotPart). One
+ * transaction that decides by itself, so two groups completing at the same moment cannot
+ * delete each other: every deletion is guarded by "this group is now the complete one" or
+ * "a complete group with a larger base exists".
+ */
+async function completeGroup(db, spaceId, group, base, now) {
+    const better =
+        'EXISTS (SELECT 1 FROM snapshots o WHERE o.space = ?1 AND o.complete > 0 AND o.grp != ?2 AND o.base > ?3)';
+    const won = 'EXISTS (SELECT 1 FROM snapshots w WHERE w.space = ?1 AND w.grp = ?2 AND w.complete > 0)';
+    const others = `SELECT grp FROM snapshots WHERE space = ?1 AND grp != ?2 AND (complete > 0 OR base < ?3)`;
+    const statements = [
+        `UPDATE snapshots SET complete = ?4 WHERE space = ?1 AND grp = ?2 AND complete = 0 AND NOT ${better}`,
+        // It won: deltas it covers and the groups it replaces go.
+        `DELETE FROM batches WHERE space = ?1 AND kind = 'delta' AND id <= ?3 AND ${won}`,
+        `DELETE FROM batches WHERE space = ?1 AND kind = 'snapshot' AND grp IN (${others}) AND ${won}`,
+        `DELETE FROM snapshots WHERE space = ?1 AND grp IN (${others}) AND ${won}`,
+        // It lost: a complete group with a larger base already covers more.
+        `DELETE FROM batches WHERE space = ?1 AND grp = ?2 AND NOT ${won} AND ${better}`,
+        `DELETE FROM snapshots WHERE space = ?1 AND grp = ?2 AND NOT ${won} AND ${better}`,
+    ];
+    const params = [spaceId, group, base, Math.max(1, now)];
+    await db.batch([
+        // A statement takes as many values as its highest ?N.
+        ...statements.map((sql) => db.prepare(sql).bind(...params.slice(0, sql.includes('?4') ? 4 : 3))),
+        db.prepare(SET_BYTES).bind(spaceId),
+    ]);
 }
 
 /** Reads a non-negative integer query parameter; malformed or out of range is 400. */
