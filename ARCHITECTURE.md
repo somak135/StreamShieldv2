@@ -33,7 +33,8 @@ YouTube Music's radios (`YouTubeMusicHome.radio`), and the player page hands ove
 what it plays; NewPipe Extractor (JitPack) is the fallback there and does searches, downloads and
 smart downloads. The only other services are SponsorBlock (it gets the video ID only) and, if
 the user turns on "Ask about this video", Google's Gemini API with the user's own key and
-Google's public Gemini price page (`ai/`).
+Google's public Gemini price page (`ai/`), and, if the user turns on library sync, the post box
+(`sync/`) that passes the library, encrypted on the phone, between the person's devices.
 
 ```
  ┌───────────────────────────────── MainActivity ──────────────────────────────────┐
@@ -401,8 +402,9 @@ video.
   watching?" time and the Ask switch and language. Counter keys carry a `_v2` suffix because the
   v1 values were seeded with fake numbers. Settings that were removed are deleted once at start
   (`dropRemovedSettings`).
-- `AppDatabase.kt`: Room database `streamshield_offline.db`, version 4, with migrations 1→2
-  (library), 2→3 (downloads, listening log) and 3→4 (Shorts flag on feed items). The original
+- `AppDatabase.kt`: Room database `streamshield_offline.db`, version 5, with migrations 1→2
+  (library), 2→3 (downloads, listening log), 3→4 (Shorts flag on feed items) and 4→5 (library
+  sync's `sync_records`, `sync_playlist_ids`, `sync_heard`). The original
   tables `bookmarks`, `watch_history` and `downloads` are kept so the schema stays compatible:
   `downloads` (the original simulated downloads) is unused, and `bookmarks` has no UI any more but
   still goes into and out of backups. `fallbackToDestructiveMigration` is on, so **bumping the
@@ -492,6 +494,26 @@ video.
   `PackageInstaller` (no confirmation on Android 12+ once "Install unknown apps" is allowed);
   `UpdateInstallReceiver` (Android's answer) and `PackageReplacedReceiver` ("StreamShield
   updated"). Shown by the You tab's card (`UpdateCard` in `LibraryScreen`) and Settings → App.
+
+### `sync/` (library sync)
+The contract is [sync/SPEC.md](sync/SPEC.md) (shared with the post box in `sync/server/` and the
+browser extension); `sync/test-vectors.json` holds the cases every side's tests pass. Details and
+the choices where the SPEC leaves room: [app/src/main/java/com/example/sync/README.md](app/src/main/java/com/example/sync/README.md).
+- Core: `SyncCrypto` (HKDF keys, AES-GCM sealing, ECDH for join codes), `SyncRecord` /
+  `SyncMerge` (records, last writer wins, the watch merge, clears), `SyncCodec` (batches, QR
+  texts), `SyncClient` (the post box's HTTP API), `SyncState` (`sync.xml`, holding the secret;
+  out of every backup), `SyncEntities` (Room tables) and `SyncLibrary` (records read from and
+  written to the library tables without counting as local changes).
+- `SyncEngine`: one per process (`getInstance`, shared by the ViewModel and `SyncWorker`);
+  start, invite, join, sync, snapshots, stop. Its `recorder` goes to `LibraryRepository` and
+  `BackupManager`, which report every change to a synced table.
+- `SyncController` (made by the ViewModel): when the app syncs (`SyncScheduleRule`: 5 s after
+  start, on coming to the front, ~30 s after a change while open, at most 2 minutes into a
+  stream of changes, on leaving when something waits) and Settings → Sync's state and actions
+  (`SyncUiState`; the invitation QR code is shown for 2 minutes). `SyncWorker`: the hourly
+  WorkManager job (with a network). `SyncScanner`: Google's code scanner (no camera
+  permission). The card is `ui/screens/SyncSettings.kt`, the QR drawing `ui/components/QrCode.kt`
+  (zxing).
 
 ## Key flows
 
@@ -729,6 +751,9 @@ only the key, the chosen models and their recent results, and the last answers' 
   `data_extraction_rules.xml`).
 - Titles of what the lists showed (`RecTitleLog`) stay in `noBackupFilesDir`, out of logcat and
   out of the app's backup file.
+- Nothing about the library leaves the phone unencrypted: sync sends only sealed batches. The
+  sync secret, auth token and keys are never logged or put in a message; only test builds
+  (`-PwebviewDebug=true`) log the QR codes the app shows.
 
 ## Testing
 
@@ -752,6 +777,11 @@ only the key, the chosen models and their recent results, and the last answers' 
   pricing page, model order); `browser/PageLoadRetryTest.kt` and
   `browser/YouTubePageThemeTest.kt`; `ui/SettingsScreenTest.kt` and `ui/YouTabTest.kt` (Compose
   under Robolectric: Settings rows and Diagnostics, the You tab and its gear).
+- Library sync: `sync/SyncCryptoTest`, `SyncMergeTest` and `SyncCodecTest` load
+  `sync/test-vectors.json`; `SyncStorageTest` (tables, recorder, backups), `SyncEngineTest` (two
+  or three devices against `FakePostBox`, SPEC 5 in memory), `SyncControllerTest` (scanned codes,
+  the invitation, when the app syncs), `SyncScheduleRuleTest`, `SyncWorkerTest`;
+  `ui/SyncSettingsTest.kt` (the Sync card) and `ui/SyncQrTest.kt` (the QR codes read back).
 - `tools/shield-js-test/shield.test.mjs` runs `shield.js` in headless Chromium against mock
   YouTube pages. It covers pruning and the backgroundable mark, the ad fallback, the 17 s timer
   rule, the idle-callback cap (against a stand-in for the WebView's missing idle time),

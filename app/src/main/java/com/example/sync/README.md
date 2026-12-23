@@ -2,14 +2,18 @@
 
 The Android side of `sync/SPEC.md`: history and resume positions, subscriptions, likes, Watch
 later, playlists, feedback and searches, kept in step with the person's other devices through
-an encrypted post box. This package is the core (stage 1); the settings screen, QR codes and
-scheduling are wired in stage 2.
+an encrypted post box. Stage 1 is the core (engine, crypto, merge, tables); stage 2 wires it into
+the app: when it syncs, Settings → Sync, the QR codes, the scanner and the hourly job.
 
 ## Files
 
 | File | What it is |
 |---|---|
 | `SyncEngine.kt` | The public API (KDoc at the top): start, invite, join with a code, sync, stop, status. |
+| `SyncController.kt` | The app's side (stage 2): when to sync, `SyncUiState` for Settings, the Settings actions, scanned codes routed by kind. |
+| `SyncScheduleRule.kt` | When the app syncs on its own (pure; timings in `Timing`). |
+| `SyncWorker.kt` | The hourly WorkManager job (with a network), on while sync is on. |
+| `SyncScanner.kt` | Google's code scanner (Play services shows the camera; no camera permission). |
 | `SyncRecorder.kt` | What the library reports after each change; `SyncRecorder.None` without sync. |
 | `SyncLibrary.kt` | Records read back from the library tables, merged records applied to them, join marks, snapshots. |
 | `SyncMerge.kt` | Last writer wins, the watch merge, clears (pure). |
@@ -24,40 +28,71 @@ scheduling are wired in stage 2.
 Outside the package: `data/AppDatabase.kt` (version 5, `MIGRATION_4_5`), `OfflineDao.listenedTotals`
 (adds other devices' seconds), `LibraryRepository` and `BackupManager` (call the recorder),
 `LibraryDao` (playlist order ties broken by `addedAt`), `res/xml/backup_rules.xml` and
-`data_extraction_rules.xml` (`sync.xml` stays on the phone).
+`data_extraction_rules.xml` (`sync.xml` stays on the phone). Stage 2: `ui/StreamShieldViewModel.kt`
+(the engine, the recorder, a `SyncController`, `syncState`), `MainActivity.kt` (the scanner, the
+test builds' broadcast), `ui/screens/SyncSettings.kt` (the Sync card and its sheets),
+`ui/components/QrCode.kt` (zxing), `data/UserPreferencesRepository.kt` (`syncServerUrl`, in
+backups), `res/xml/network_security_config.xml` (cleartext only to 10.0.2.2 and localhost, for a
+post box on the PC) and `app/build.gradle.kts` (`BuildConfig.SYNC_URL` from `-PsyncUrl`).
 
-## Using it (stage 2)
+## How the app uses it
 
 ```kotlin
 val engine = SyncEngine.getInstance(context)            // one per process (ViewModel and worker)
 val library = LibraryRepository(db.libraryDao(), engine.recorder)
 val backup = BackupManager(db, prefs, engine.recorder)
-engine.onLocalChange = { /* schedule engine.syncNow() in about 30 s */ }
-engine.startNew(BuildConfig.SYNC_URL)                     // "Start syncing"
-engine.inviteQr()                                         // show (hide after 2 min)
-engine.joinFromInvite(scannedText)                        // new device scans an invitation
-val code = engine.makeJoinCode(url); engine.awaitRendezvous(code)   // new device shows a code
-engine.sendToJoiner(scannedText)                          // a phone scans that code
-engine.syncNow(); engine.stop(); engine.status; engine.devices()
+val sync = SyncController(engine, viewModelScope, serverUrl, scheduleBackground = { SyncWorker.schedule(app, it) },
+    notify = ::showBanner, codeShown = { /* test builds log it */ })
+sync.onAppVisible(true / false)                          // from setAppVisible (onStart / onStop)
+sync.start(); sync.onScanned(text); sync.showInvite(); sync.loadDevices(); sync.syncNow(); sync.stop()
+sync.state                                               // SyncUiState for Settings → Sync
 ```
 
-Still to do in stage 2: `BuildConfig.SYNC_URL`; calling `syncNow` on start, when the app comes
-to the front, ~30 s after `onLocalChange`, when it goes to the background, and from an hourly
-WorkManager job with a network; the settings screen, QR display and scanning; Diagnostics
-(`status.skippedBatches`, `status.newerVersionSeen`).
+When it syncs (`SyncScheduleRule`): 5 s after the app starts (a video opened at once comes
+first), on coming to the front unless a sync started less than 30 s ago, 30 s after a local
+change while the app is open (each change moves it on, but at most 2 minutes after the first:
+playback progress is written every 15 s), on going to the background only when something waits
+(no request otherwise), and about hourly from `SyncWorker` with a network.
+
+Settings → Sync (`ui/screens/SyncSettings.kt`, rows from `SettingRows.kt`): off, "Sync your
+library" with **Start syncing** and **Join** (scans an invitation); on, the status line with
+**Sync now**, **Add a device** (the invitation QR code for 2 minutes, and **Add a computer**,
+which scans the join code a computer shows), **Devices**, **Stop syncing on this phone** (asks
+first); then **Post box** (its address, changed only while off; "Learn more" says what it sees).
+Diagnostics shows changes waiting, other devices, damaged batches skipped and the last error.
+
+### Testing on emulators
+
+Emulators cannot scan. Builds made with `-PwebviewDebug=true` (and only those) log each code the
+app shows and accept a "scanned" code by broadcast:
+
+```sh
+./gradlew assembleDebug -PwebviewDebug=true -PsyncUrl=http://10.0.2.2:8787   # a post box on the PC
+adb -s emulator-5554 logcat -s StreamShield | grep "Sync test code"            # after Add a device
+adb -s emulator-5556 shell "am broadcast -a com.example.sync.TEST_SCAN --es code 'ss-sync:1:invite:…'"
+```
+
+The broadcast is handled as a scan (Join or Add a computer): an invitation joins, a computer's
+join code is answered through the post box. `10.0.2.2` is the PC as an emulator sees it.
 
 ## Tests
 
 ```sh
 export JAVA_HOME="/c/Program Files/Android/Android Studio/jbr"   # Windows, Git Bash
-./gradlew testDebugUnitTest --tests "com.example.sync.*" --tests "com.example.data.LibraryTest"
+./gradlew testDebugUnitTest --tests "com.example.sync.*" --tests "com.example.ui.Sync*" --tests "com.example.data.LibraryTest"
 ```
 
 `app/src/test/java/com/example/sync/`: `SyncCryptoTest`, `SyncMergeTest` and `SyncCodecTest`
 load `sync/test-vectors.json` (keys, seal, batch, join, merge, clears) plus random merge checks;
 `SyncStorageTest` covers the tables, the recorder and the applier (records read back exactly
 as applied); `SyncEngineTest` runs two or three devices, each with its own Room database,
-against `FakePostBox` (SPEC 5 in memory behind an OkHttp interceptor).
+against `FakePostBox` (SPEC 5 in memory behind an OkHttp interceptor). Stage 2:
+`SyncControllerTest` (the app's side with real engines and `FakePostBox`: start, scanned codes by
+kind, the invitation's time, debounce and cap, pushing on leaving, pulling on coming back, the
+start delay, devices, stop, errors), `SyncScheduleRuleTest`, `SyncWorkerTest` (the hourly job and
+its network constraint); `app/src/test/java/com/example/ui/SyncSettingsTest.kt` (the Sync card
+off and on, its sheets and dialog, its place between App and Diagnostics) and `SyncQrTest.kt`
+(the drawn QR codes read back with zxing).
 
 ## Notes (choices where the SPEC leaves room)
 
@@ -115,3 +150,27 @@ against `FakePostBox` (SPEC 5 in memory behind an OkHttp interceptor).
 - **Constructors.** `LibraryRepository(dao, now)` and `BackupManager(db, prefs, now)` are
   unchanged (no sync); the recorder comes through new secondary constructors, so existing calls,
   including `LibraryRepository(dao) { clock }`, compile as before.
+
+### Stage 2 notes
+
+- **The phone never shows a join code.** SPEC 6's "join with a code" is for computers, which
+  cannot scan; a phone only scans one (**Add a computer**). Both Join and Add a computer open
+  the same scanner and the code says which it is: an invitation joins, a join code is answered
+  (only while syncing), anything else is "not a StreamShield sync code".
+- **Post box address.** `BuildConfig.SYNC_URL` comes from `-PsyncUrl` (default empty). The
+  address set in Settings → Sync → Post box (`syncServerUrl`, kept in backups) wins over it; it
+  can be changed only while sync is off (the library lives at that post box). Joining devices
+  take the address from the code they scan.
+- **Status line.** "Synced · 2 minutes ago" from the last successful sync; while an automatic
+  sync fails, the engine's plain-words error (cleared by the next success). A Settings action's
+  own failure (a refused code) is shown under the row until an action succeeds, and as a banner.
+- **Start and join count as syncs** for the 30 s gap, so coming back from the scanner right
+  after joining does not sync again.
+- **The first sync after start waits 5 s** (not in the SPEC), like the update check, so a video
+  opened at once gets the connection first.
+- **Invitation hidden** after 2 minutes, when its sheet closes, when Settings closes (the sheet
+  goes with it) and when the app goes to the background.
+- **Diagnostics** shows changes waiting, other devices heard from, damaged batches skipped, the
+  last error and a newer app syncing; the secret never appears.
+- **Post box editing is in place** (under its row, as the Ask key), not in a dialog: a text field
+  inside an `AlertDialog` never let Robolectric's test clock settle.

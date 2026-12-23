@@ -148,8 +148,9 @@ playlists, liked videos and Watch later are not imported; the app keeps its own.
 - No account and no sign-in. History, subscriptions, playlists, likes and settings are stored
   only on the phone. They leave it only in copies: the backup file or daily backup you make in
   Settings, and Android's own backup to your Google account or its transfer to a new phone, if
-  you use them. Your Gemini key is in none of these. To build "For you" and Quick picks, the
-  app asks YouTube about some of them, signed out (see below).
+  you use them, and, if you turn on sync, encrypted copies for your other devices (below). Your
+  Gemini key and the sync secret are in none of the backups. To build "For you" and Quick picks,
+  the app asks YouTube about some of them, signed out (see below).
 - No analytics or crash reporting. The app connects to:
   - YouTube, YouTube Music and Google's video and picture servers, as any browser showing
     YouTube does (YouTube sees your IP address and the videos you watch, but no account);
@@ -174,6 +175,12 @@ playlists, liked videos and Watch later are not imported; the app keeps its own.
     its products. To pick a free model, the app also reads Google's public Gemini price list
     (`ai.google.dev`), without your key: when you save or check a key, and when you use Ask and
     the last reading is over a week old. Nothing from your history or library is sent to Gemini.
+  - only if you turn on sync (Settings → Sync, off by default): the post box your devices sync
+    through (its address is under Settings → Sync → Post box). Your library is encrypted on the
+    phone with a key only your devices have (it travels in the code you scan) before anything is
+    sent, so the post box cannot read it. It sees random numbers for your library and devices,
+    how much is sent and when, and your IP address. Stopping sync on a phone keeps its library on
+    the phone.
 
 ## Limitations
 

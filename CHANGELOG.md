@@ -29,6 +29,13 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **Sync your library across your devices** (Settings → Sync, off until you start it): history and
+  where you stopped, subscriptions, likes, Watch later, playlists, "Not interested" and searches,
+  on every phone (and, with the coming browser extension, computer) that joins. Still no account:
+  **Start syncing** on one phone, then **Add a device** shows a code that another phone scans with
+  **Join**; a computer shows a code that the phone scans instead. Everything is encrypted on the
+  phone before it goes to the post box that passes it on, which cannot read it. It syncs when the
+  app opens or closes, shortly after a change, and about hourly in the background.
 - **A gold dot on You** when a newer version is waiting (it goes with the update card).
 - **Update from inside the app.** Once a day the app looks for a newer version on GitHub (Settings
   → App → Check for updates, on by default); the You tab then shows **Update available**, and

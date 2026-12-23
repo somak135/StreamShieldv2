@@ -652,6 +652,33 @@ installs on a phone over USB.
   (a call takes the audio) must not count as "should be playing".
 - **Downloads.** Stream URLs expire and some need the client's user agent; `RangeFetcher` and
   `OfflineDownloader` handle that. Do not reintroduce placeholder or sample-video fallbacks.
+- **Library sync** (`sync/`, Settings → Sync, December 2026). [sync/SPEC.md](sync/SPEC.md) is the
+  contract with the post box (`sync/server/`) and the extension; change it only together with
+  them, and keep `sync/test-vectors.json` passing. Things to keep:
+  - **Every write to a synced table goes through `LibraryRepository` or `BackupManager`** built
+    with `SyncEngine.getInstance(context).recorder` (the ViewModel's are). A DAO write elsewhere is
+    only noticed at the next push or snapshot. Applying remote records writes the tables directly
+    and must not call the recorder (it would send them back).
+  - **One engine per process** (`SyncEngine.getInstance`): the ViewModel's `SyncController` and
+    `SyncWorker` share it, its mutex keeps their syncs apart.
+  - **When it syncs** is `SyncScheduleRule` (5 s after start so a video opened at once comes first,
+    on coming to the front unless a sync started < 30 s ago, ~30 s after a change while open but
+    at most 2 minutes into a stream of changes such as playback progress, on leaving only when
+    something waits, hourly from WorkManager with a network). Never sync per event.
+  - **Secrets**: the sync secret is in `sync.xml` (out of Auto Backup and device transfer, like
+    `gemini_key.xml`) and in the invitation QR code, shown only on request for 2 minutes and
+    hidden when the app is left. Never log the secret, auth token or keys. Only builds made with
+    `-PwebviewDebug=true` log the codes the app shows (`Sync test code: …`) and accept a "scanned"
+    code by broadcast, because emulators cannot scan: `adb shell "am broadcast -a
+    com.example.sync.TEST_SCAN --es code 'ss-sync:1:…'"`.
+  - **Post box address**: `-PsyncUrl=https://…` puts one in the build (`BuildConfig.SYNC_URL`);
+    without it, Settings → Sync → Post box must be set on the first device (joining devices take
+    it from the code). A post box on the PC is reached from the emulator at `http://10.0.2.2:<port>`
+    (cleartext is allowed only for 10.0.2.2 and localhost, `res/xml/network_security_config.xml`).
+  - Google's code scanner (Play services) brings androidx.fragment 1.0.0; a constraint in
+    `app/build.gradle.kts` lifts it, or lint stops the fast build.
+  - Robolectric: an `OutlinedTextField` inside an `AlertDialog` never let the test clock settle
+    (the test ran out of memory); Settings edits text in place (as the Ask key and the post box).
 
 ## Verifying changes
 
@@ -668,3 +695,6 @@ installs on a phone over USB.
    - pull-to-refresh on Home, a search page and the Music tab (a playing song resumes);
    - Subscribe on a video page and a channel page shows "Subscribed".
 3. For download changes: download a song (audio only) and a 720p video, play both offline.
+4. For sync changes: two emulators built with `-PwebviewDebug=true` and a post box (see Library
+   sync above): start on one, join from the other with the logged code, then like, subscribe,
+   add to a playlist, watch and clear history on each and see it arrive on the other.
