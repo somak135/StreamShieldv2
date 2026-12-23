@@ -30,7 +30,6 @@
     var lastEndedAt = 0;          // a video ended (autoplay may follow)
     var lastGestureAt = 0;        // the person clicked or typed
     var lastNextPressAt = 0;      // ... on the player's Next button (a playlist moving on)
-    var lastSeekGestureAt = 0;
     var watchedVideos = typeof WeakSet === 'function' ? new WeakSet() : null;
     var subCache = {};            // channelId -> true / false
     var likeCache = {};           // videoId -> 'like' / 'dislike' / ''
@@ -184,12 +183,23 @@
         }
     }
 
+    /**
+     * Whether `video` holds `cur`'s video now (not an ad, not the previous video). Right after
+     * an in-page navigation the page's data can already name the new video while the element
+     * still plays the old one, so a known length must match the element's too.
+     */
+    function playerShows(cur, video) {
+        if (!video || adShowing() || playingVideoId() !== cur.videoId) return false;
+        var v = pageState.video;
+        if (v && v.videoId !== cur.videoId) return false;
+        if (v && v.duration > 0 && !v.live && isFinite(video.duration) && video.duration > 0 &&
+            Math.abs(video.duration - v.duration) > 2) return false;
+        return true;
+    }
+
     function knownPosition(cur) {
         var video = videoEl();
-        if (video && playingVideoId() === cur.videoId && !adShowing() && isFinite(video.currentTime) &&
-            (!pageState.video || pageState.video.videoId === cur.videoId)) {
-            return video.currentTime;
-        }
+        if (playerShows(cur, video) && isFinite(video.currentTime)) return video.currentTime;
         return cur.lastPos;
     }
 
@@ -300,7 +310,7 @@
         video.addEventListener('timeupdate', function () {
             var cur = current;
             // During an ad, or once the player shows another video, the last real position stays.
-            if (!cur || adShowing() || playingVideoId() !== cur.videoId) return;
+            if (!cur || !playerShows(cur, video)) return;
             var t = video.currentTime;
             if (cur.lastPos !== null && !video.paused) {
                 var step = t - cur.lastPos;
@@ -311,8 +321,8 @@
             cur.lastPos = t;
         });
         video.addEventListener('seeking', function () {
-            if (current && Date.now() - lastGestureAt < 1500) current.userSeeked = true;
-            if (Date.now() - lastGestureAt < 1500) lastSeekGestureAt = Date.now();
+            // The person moved in the video (not the click that opened it): leave it there.
+            if (current && lastGestureAt > current.openedAt && Date.now() - lastGestureAt < 1500) current.userSeeked = true;
         });
         if (!video.paused && video.readyState > 2) onPlaying(video);
     }
@@ -413,9 +423,8 @@
         var tick = function () {
             if (cur !== current) return;
             var video = videoEl();
-            var ready = video && !adShowing() && video.readyState >= 1 && isFinite(video.duration) && video.duration > 0 &&
-                watchIdFromUrl() === cur.videoId &&
-                (!pageState.video || pageState.video.videoId === cur.videoId);
+            var ready = video && video.readyState >= 1 && isFinite(video.duration) && video.duration > 0 &&
+                watchIdFromUrl() === cur.videoId && playerShows(cur, video);
             if (!ready) {
                 if (Date.now() < deadline) setTimeout(tick, 250);
                 else cur.resumeSettled = true;
