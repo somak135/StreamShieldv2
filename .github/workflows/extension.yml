@@ -1,0 +1,76 @@
+# Builds and tests the StreamShield Sync browser extension (extension/: Chrome, Brave, Edge and
+# other Chromium browsers, and Firefox) whenever it or the shared sync test cases change. The
+# post box address built in comes from the repository variable SYNC_URL (the app's build uses the
+# same one). On main the two packages are published as the "extension-latest" pre-release
+# (separate from the app's "latest", which is recreated with every app build).
+name: Browser extension
+
+on:
+  push:
+    branches: [main]
+    paths: ['extension/**', 'sync/SPEC.md', 'sync/test-vectors.json', '.github/workflows/extension.yml']
+  pull_request:
+    paths: ['extension/**', 'sync/SPEC.md', 'sync/test-vectors.json', '.github/workflows/extension.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: extension-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write   # replace the "extension-latest" release
+    defaults:
+      run:
+        working-directory: extension
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+      - run: npm ci
+
+      - name: Build
+        env:
+          SYNC_URL: ${{ vars.SYNC_URL }}
+        run: node scripts/build.mjs
+
+      # The page-script and end-to-end tests drive Chromium through Playwright (found through
+      # NODE_PATH, as on a developer's machine) and make a test clip with ffmpeg.
+      - name: Test tools
+        run: |
+          npm install -g playwright@1.66.1
+          npx playwright install --with-deps chromium
+          command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+
+      - name: Tests
+        run: NODE_PATH="$(npm root -g)" npm test
+
+      # Mozilla's checks for Firefox add-ons (errors fail the build; warnings are listed).
+      - name: Firefox lint
+        run: npm run lint:firefox
+
+      - name: Upload the packages
+        uses: actions/upload-artifact@v5
+        with:
+          name: StreamShield-Sync-extension
+          path: extension/dist/*.zip
+          if-no-files-found: error
+
+      - name: Publish the "extension-latest" release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete extension-latest --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+          gh release create extension-latest dist/*.zip \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --prerelease \
+            --title "StreamShield Sync browser extension (latest build)" \
+            --notes "Built from ${GITHUB_SHA::7}. Chrome, Brave, Edge: download the -chrome zip, unzip it, open the browser's extensions page, turn on Developer mode, choose Load unpacked and pick the unzipped folder. Firefox: see extension/README.md. Then open the extension and choose Sync."

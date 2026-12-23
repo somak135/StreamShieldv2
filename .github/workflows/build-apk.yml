@@ -5,15 +5,18 @@
 # download link needs no GitHub account when the repository is public. Pushing a version tag
 # (v1.0.0, v1.1.0, ...) publishes a permanent release named after the tag instead.
 # The "latest" release also carries version.json, which the app's update check reads
-# (update/UpdateRule.kt); pushes that only change documentation build nothing, so phones are not
-# offered an "update" with the same app.
+# (update/UpdateRule.kt); pushes that only change documentation, the sync post box
+# (sync/server, its own workflow) or the browser extension (extension/, its own workflow) build
+# nothing, so phones are not offered an "update" with the same app.
+# The sync post box address built into the app comes from the repository variable SYNC_URL
+# (Settings → Secrets and variables → Actions → Variables); without it the app asks for one.
 name: Build APK
 
 on:
   push:
     branches: [main]
     tags: ['v*']
-    paths-ignore: ['*.md', '**/*.md', 'docs/**']
+    paths-ignore: ['*.md', '**/*.md', 'docs/**', 'extension/**', 'sync/server/**']
   pull_request:
   workflow_dispatch:
 
@@ -60,7 +63,7 @@ jobs:
       - name: Build the optimized APK
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then VERSION="${GITHUB_REF_NAME#v}"; else VERSION="dev-${GITHUB_SHA::7}"; fi
-          gradle --no-daemon assembleFast -PversionCode=${{ github.run_number }} -PversionName="$VERSION"
+          gradle --no-daemon assembleFast -PversionCode=${{ github.run_number }} -PversionName="$VERSION" -PsyncUrl="${{ vars.SYNC_URL }}"
 
       # Before anything is published: a failing build must not replace a release.
       - name: Unit tests
