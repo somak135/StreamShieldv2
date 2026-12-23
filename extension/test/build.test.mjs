@@ -35,11 +35,9 @@ test('build: Chrome and Firefox manifests, post box address, packages', () => {
             assert.equal(m.manifest_version, 3);
             assert.ok(m.description.length <= 132, 'store limit');
             assert.deepEqual(m.permissions, ['storage', 'alarms']);
-            assert.ok(m.host_permissions.includes('https://www.youtube.com/*'));
-            assert.ok(m.host_permissions.includes('https://*.workers.dev/*'));
-            assert.ok(m.host_permissions.includes('http://localhost:8787/*'));
-            assert.ok(m.host_permissions.includes('https://sync.example.org/*'), 'the build\'s own post box');
-            assert.deepEqual(m.optional_host_permissions, ['https://*/*']);
+            // Only YouTube: the post box is reached through CORS, whatever its address.
+            assert.deepEqual(m.host_permissions, ['https://www.youtube.com/*']);
+            assert.equal(m.optional_host_permissions, undefined);
             assert.equal(m.content_scripts[0].world, 'MAIN');
             assert.equal(m.content_scripts[0].run_at, 'document_start');
             assert.equal(m.content_scripts[1].world, undefined);
@@ -55,10 +53,11 @@ test('build: Chrome and Firefox manifests, post box address, packages', () => {
         assert.equal(files.size, firefox.files);
         assert.deepEqual(JSON.parse(files.get('manifest.json').toString('utf8')), mf);
         assert.ok(files.has('content/content.js') && files.has('vendor/LICENSE-qr.txt'));
-        // The default build covers the default post box without an extra permission.
+        // Another post box changes only the build's default address, not the permissions.
         const plain = build({ url: 'https://streamshield-sync.someone.workers.dev', outDir: path.join(out, 'plain') });
         const mp = JSON.parse(readFileSync(path.join(plain.results[0].dir, 'manifest.json'), 'utf8'));
-        assert.equal(mp.host_permissions.length, 3);
+        assert.deepEqual(mp, mc);
+        assert.match(readFileSync(path.join(plain.results[0].dir, 'config.js'), 'utf8'), /someone\.workers\.dev/);
     } finally {
         rmSync(out, { recursive: true, force: true });
     }

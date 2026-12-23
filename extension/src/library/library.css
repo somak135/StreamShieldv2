@@ -216,6 +216,7 @@ details.advanced summary { cursor: pointer; color: var(--text2); padding: 6px 0;
     font: inherit;
 }
 .field input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.field input[readonly] { background: transparent; color: var(--text2); }
 .msg { margin-top: 10px; min-height: 20px; }
 .msg.error { color: var(--warn); }
 .msg.ok { color: var(--ok); }

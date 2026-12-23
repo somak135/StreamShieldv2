@@ -6,7 +6,8 @@
 //   SYNC_URL=https://streamshield-sync.example.workers.dev node scripts/build.mjs
 //
 // SYNC_URL is the post box this build uses by default (default http://localhost:8787, a post box
-// run with `wrangler dev`). People can change it under Sync → Advanced.
+// run with `wrangler dev`). People can change it under Sync → Advanced. The manifest asks for no
+// access to it: the post box answers CORS (sync/SPEC.md section 5).
 
 import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -20,7 +21,9 @@ const dist = path.join(root, 'dist');
 const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 
 export const GECKO_ID = 'streamshield-sync@streamshield.app';
-const BASE_HOSTS = ['https://www.youtube.com/*', 'https://*.workers.dev/*', 'http://localhost:8787/*'];
+// Only YouTube. The post box needs no host permission: it answers CORS for any origin
+// (sync/SPEC.md section 5), and the extension's pages and background call it like a web page.
+export const HOSTS = ['https://www.youtube.com/*'];
 
 function postBoxUrl(raw) {
     let u;
@@ -33,15 +36,7 @@ function postBoxUrl(raw) {
     return (u.origin + u.pathname).replace(/\/+$/, '');
 }
 
-/** The build's post box must be reachable without asking: add its origin when not covered. */
-function hostPermissions(url) {
-    const u = new URL(url);
-    const covered = (u.protocol === 'https:' && u.hostname.endsWith('.workers.dev')) ||
-        (u.protocol === 'http:' && u.host === 'localhost:8787');
-    return covered ? BASE_HOSTS : [...BASE_HOSTS, u.origin + '/*'];
-}
-
-export function manifest(target, url) {
+export function manifest(target) {
     const icons = { 16: 'icons/icon-16.png', 32: 'icons/icon-32.png', 48: 'icons/icon-48.png', 128: 'icons/icon-128.png' };
     const m = {
         manifest_version: 3,
@@ -57,8 +52,7 @@ export function manifest(target, url) {
         },
         options_ui: { page: 'library/library.html', open_in_tab: true },
         permissions: ['storage', 'alarms'],
-        host_permissions: hostPermissions(url),
-        optional_host_permissions: ['https://*/*'],
+        host_permissions: HOSTS,
         content_scripts: [
             { matches: ['https://www.youtube.com/*'], js: ['content/page.js'], run_at: 'document_start', world: 'MAIN' },
             { matches: ['https://www.youtube.com/*'], js: ['content/content.js'], run_at: 'document_start' }
@@ -104,7 +98,7 @@ export function build({ url: rawUrl = process.env.SYNC_URL || 'http://localhost:
         cpSync(src, out, { recursive: true });
         writeFileSync(path.join(out, 'config.js'),
             '// Written by scripts/build.mjs.\nexport const DEFAULT_SYNC_URL = ' + JSON.stringify(url) + ';\n');
-        writeFileSync(path.join(out, 'manifest.json'), JSON.stringify(manifest(target, url), null, 2) + '\n');
+        writeFileSync(path.join(out, 'manifest.json'), JSON.stringify(manifest(target), null, 2) + '\n');
         const files = filesUnder(out).map((name) => ({ name, data: readFileSync(path.join(out, name)) }));
         const zipName = 'streamshield-sync-' + target + '-' + pkg.version + '.zip';
         writeFileSync(path.join(outDir, zipName), zip(files));

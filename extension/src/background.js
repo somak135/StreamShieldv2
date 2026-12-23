@@ -14,6 +14,17 @@ import { PostBox, PostBoxError, describeError, normalizeUrl } from './lib/postbo
 import { ExtensionSettings, IdbStore } from './lib/store.js';
 
 const api = globalThis.browser || globalThis.chrome;
+
+// The sync secret is kept in storage.local. Content scripts never need storage, so only the
+// extension's own pages and this background may read it, not code in a YouTube tab (Chrome 102+;
+// Firefox has no such setting for storage.local).
+try {
+    if (typeof api.storage.local.setAccessLevel === 'function') {
+        const p = api.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+        if (p && p.catch) p.catch(() => {});
+    }
+} catch (e) {}
+
 const settings = new ExtensionSettings(api.storage.local);
 const store = new IdbStore();
 const OPEN_SYNC_EVERY_MS = 2 * 60 * 1000;
@@ -109,9 +120,12 @@ async function syncIfStale() {
     if (Date.now() - last >= OPEN_SYNC_EVERY_MS) runSync();
 }
 
-api.runtime.onInstalled.addListener(() => {
+api.runtime.onInstalled.addListener((details) => {
     ensureAlarms();
-    init();
+    init().then(async ({ engine }) => {
+        // Updated: batches from a newer version that were skipped may be readable now.
+        if (details && details.reason === 'update' && await engine.afterUpdate()) runSync();
+    }).catch(() => {});
 });
 api.runtime.onStartup.addListener(() => {
     ensureAlarms();
@@ -146,16 +160,6 @@ async function home(library, { refresh = false, force = false } = {}) {
         subscriptions: subs.length,
         stale
     };
-}
-
-async function postBoxPermission(url) {
-    // Asked for by the page (it needs the click); here only checked.
-    try {
-        const origin = new URL(url).origin + '/*';
-        return await api.permissions.contains({ origins: [origin] });
-    } catch (e) {
-        return false;
-    }
 }
 
 async function handle(msg, sender) {
@@ -214,7 +218,7 @@ async function handle(msg, sender) {
 
         // Sync.
         case 'syncState':
-            return { ...(await engine.state()), permission: await postBoxPermission(await engine.postBoxUrl()) };
+            return engine.state();
         case 'syncStart':
             if (await engine.getSync()) return { error: 'This browser is already syncing' };
             return guarded(() => engine.start(msg.url || undefined));
@@ -225,11 +229,22 @@ async function handle(msg, sender) {
             if (secret.length !== 32) return { error: 'That code could not be read' };
             return guarded(() => engine.join(secret, msg.url, msg.from || ''));
         }
-        case 'syncJoinCode': {
-            if (await engine.getSync()) return { error: 'This browser is already syncing' };
+        case 'syncAnswerJoin': {
+            // Another browser shows a join code; the person pasted it here. The secret goes to
+            // the rendezvous sealed for that browser and never reaches this page.
+            if (!(await engine.getSync())) return { error: 'This browser is not syncing' };
             const code = parseCode(msg.code);
-            if (!code || code.kind !== 'invite') return { error: 'That is not an invite code from StreamShield' };
-            return guarded(() => engine.join(code.secret, code.url, ''));
+            if (!code || code.kind !== 'join') return { error: 'That is not a code from StreamShield\'s "Join from another device"' };
+            return guarded(async () => {
+                try {
+                    await engine.answerJoinCode(code);
+                } catch (e) {
+                    // A rendezvous answered before: the code was used (or is a copy).
+                    if (e instanceof PostBoxError && e.code === 'exists') return { error: 'That code was already used. Show a new code on the other browser' };
+                    throw e;
+                }
+                return { ok: true };
+            });
         }
         case 'syncNow':
             return engine.syncNow();
@@ -265,6 +280,7 @@ async function guarded(fn) {
         const result = await fn();
         return result && typeof result === 'object' ? result : { ok: true };
     } catch (e) {
+        if (e && e.code === 'syncing') return { error: e.message, code: e.code };
         if (e instanceof PostBoxError) return { error: describeError(e), code: e.code };
         if (e && e.name === 'SealError') return { error: 'That code could not be read' };
         if (e instanceof TypeError || (e && /url|http/i.test(String(e.message)))) return { error: 'That post box address does not look right' };

@@ -23,6 +23,7 @@ const SECTIONS = [
 const HISTORY_PAGE = 120;
 
 let renderToken = 0;
+let lastRenderAt = 0;
 let leaving = [];          // cleanups of the shown section (timers, polling)
 let historyShown = HISTORY_PAGE;
 let homeRefreshed = false;
@@ -47,6 +48,7 @@ function renderNav() {
 
 async function render() {
     const token = ++renderToken;
+    lastRenderAt = Date.now();
     leaving.forEach((fn) => { try { fn(); } catch (e) {} });
     leaving = [];
     renderNav();
@@ -326,56 +328,61 @@ function message(el, text, tone) {
     el.textContent = text || '';
 }
 
-/** Asks for access to a post box address the build does not cover (needs the click). */
-async function requestOrigin(url) {
-    try {
-        const origin = new URL(url).origin + '/*';
-        if (await api.permissions.contains({ origins: [origin] })) return true;
-        return await api.permissions.request({ origins: [origin] });
-    } catch (e) {
-        return false;
-    }
-}
-
 async function renderSync() {
     const st = await ask({ type: 'syncState' });
     if (st.error) return [heading('Sync'), empty('The sync settings could not be read.')];
     return st.syncing ? syncingView(st) : notSyncingView(st);
 }
 
-function advancedPanel(st) {
+/**
+ * The post box address (changeable only while not syncing: the space and this browser's place
+ * in it belong to the post box in use) and this browser's name.
+ */
+function addressPart(st) {
+    if (st.syncing) {
+        return [
+            h('p', { text: 'Where your devices leave their encrypted changes for each other. This browser syncs through:' }),
+            h('div', { class: 'field' }, h('input', { type: 'url', value: st.url, readonly: true, spellcheck: 'false', 'aria-label': 'Post box address' })),
+            h('p', { class: 'small', style: 'margin-top:10px', text: 'To use another post box, stop syncing on this browser first.' })
+        ];
+    }
     const urlInput = h('input', { type: 'url', value: st.url, spellcheck: 'false', 'aria-label': 'Post box address' });
     const urlMsg = h('div', { class: 'msg' });
+    return [
+        h('p', { text: 'Where your devices leave their encrypted changes for each other. Every device in a sync must use the same one. The default is ' + st.defaultUrl + '.' }),
+        h('div', { class: 'field' }, urlInput,
+            h('button', { class: 'btn', type: 'button', onclick: async () => {
+                let url;
+                try {
+                    url = normalizeUrl(urlInput.value || st.defaultUrl);
+                } catch (e) {
+                    message(urlMsg, 'That address does not look right.', 'error');
+                    return;
+                }
+                const check = await ask({ type: 'checkPostBox', url });
+                if (check.error) {
+                    message(urlMsg, 'No post box answered at that address: ' + check.error.toLowerCase() + '.', 'error');
+                    return;
+                }
+                const r = await ask({ type: 'setPostBoxUrl', url });
+                if (r.error) message(urlMsg, r.error + '.', 'error');
+                else {
+                    urlInput.value = r.url;
+                    message(urlMsg, 'Saved.', 'ok');
+                }
+            } }, 'Save')),
+        urlMsg
+    ];
+}
+
+function advancedPanel(st) {
     const nameInput = h('input', { type: 'text', value: st.deviceName, maxlength: 60, 'aria-label': 'This browser\'s name' });
     const nameMsg = h('div', { class: 'msg' });
     return h('details', { class: 'advanced' },
         h('summary', {}, 'Advanced'),
         h('div', { class: 'panel' },
             h('h3', { text: 'Post box address' }),
-            h('p', { text: 'Where your devices leave their encrypted changes for each other. Every device in a sync must use the same one. The default is ' + st.defaultUrl + '.' }),
-            h('div', { class: 'field' }, urlInput,
-                h('button', { class: 'btn', type: 'button', onclick: async () => {
-                    let url;
-                    try {
-                        url = normalizeUrl(urlInput.value || st.defaultUrl);
-                    } catch (e) {
-                        message(urlMsg, 'That address does not look right.', 'error');
-                        return;
-                    }
-                    await requestOrigin(url);   // first, while the click still counts
-                    const check = await ask({ type: 'checkPostBox', url });
-                    if (check.error) {
-                        message(urlMsg, 'No post box answered at that address: ' + check.error.toLowerCase() + '.', 'error');
-                        return;
-                    }
-                    const r = await ask({ type: 'setPostBoxUrl', url });
-                    if (r.error) message(urlMsg, r.error, 'error');
-                    else {
-                        urlInput.value = r.url;
-                        message(urlMsg, 'Saved.', 'ok');
-                    }
-                } }, 'Save')),
-            urlMsg,
+            addressPart(st),
             h('h3', { text: 'This browser\'s name', style: 'margin-top:18px' }),
             h('p', { text: 'How your other devices list this browser.' }),
             h('div', { class: 'field' }, nameInput,
@@ -402,9 +409,6 @@ function notSyncingView(st) {
         render();
     } }, 'Start syncing');
 
-    const codeInput = h('input', { type: 'text', placeholder: 'ss-sync:1:invite:…', spellcheck: 'false', 'aria-label': 'Invite code' });
-    const codeMsg = h('div', { class: 'msg' });
-
     const joinBtn = h('button', { class: 'btn primary', type: 'button', onclick: () => showJoin(joinBox, st, joinBtn) }, icon('phone', 20), 'Join from another device');
 
     return [
@@ -412,38 +416,48 @@ function notSyncingView(st) {
         h('p', { class: 'lead', text: 'Keep this browser in step with StreamShield on your phone: history and where you stopped, subscriptions, likes, Watch later and playlists. There is no account, and everything is encrypted before it leaves this browser.' }),
         h('div', { class: 'cards' },
             h('div', { class: 'panel wide' },
-                h('h3', { text: 'Already syncing on your phone?' }),
-                h('p', { text: 'Show a code here and scan it with your phone. This browser then joins, and its own history is kept and shared too.' }),
+                h('h3', { text: 'Already syncing on your phone or another browser?' }),
+                h('p', { text: 'Show a code here: scan it with your phone, or copy it into the other browser. This browser then joins, and its own history is kept and shared too.' }),
                 h('div', { class: 'btns' }, joinBtn),
                 joinBox),
-            h('div', { class: 'panel' },
+            h('div', { class: 'panel wide' },
                 h('h3', { text: 'Is this your first device?' }),
                 h('p', { text: 'Start syncing here, then add your phone or another browser.' }),
                 h('div', { class: 'btns' }, startBtn),
-                startMsg),
-            h('div', { class: 'panel' },
-                h('h3', { text: 'Have a code from another browser?' }),
-                h('p', { text: 'Paste the invite code it shows under Sync → Add a device.' }),
-                h('div', { class: 'field' }, codeInput,
-                    h('button', { class: 'btn', type: 'button', onclick: async () => {
-                        message(codeMsg, 'Joining…');
-                        const r = await ask({ type: 'syncJoinCode', code: codeInput.value });
-                        if (r.error) message(codeMsg, r.error + '.', 'error');
-                        else render();
-                    } }, 'Join')),
-                codeMsg)),
+                startMsg)),
         advancedPanel(st)
     ];
 }
 
-/** Shows the join code and waits for the phone's answer at the rendezvous. */
+/** A read-only code with a Copy button (only for codes without the secret in them). */
+function copyField(text, label) {
+    const input = h('input', { type: 'text', value: text, readonly: true, spellcheck: 'false', 'aria-label': label, onfocus: (e) => e.currentTarget.select() });
+    const done = h('span', { class: 'msg ok small', style: 'margin:0' });
+    return h('div', { class: 'field' }, input,
+        h('button', { class: 'btn', type: 'button', onclick: async () => {
+            try {
+                await navigator.clipboard.writeText(text);
+                done.textContent = 'Copied';
+            } catch (e) {
+                input.select();
+                done.textContent = 'Press Ctrl+C to copy';
+            }
+        } }, 'Copy'),
+        done);
+}
+
+/**
+ * Shows the join code and waits for the answer at the rendezvous: a phone scans the code;
+ * another browser that syncs gets it pasted under Sync → Add a device. The code holds no secret
+ * (a rendezvous id and this browser's public key), so it may be copied.
+ */
 async function showJoin(box, st, button) {
     button.hidden = true;
     const url = st.url;
     const keys = await newJoinKeys();
     const rid = randomId();
     const code = joinCode(url, rid, keys.publicRaw);
-    const status = h('div', { class: 'msg', text: 'Waiting for your phone…' });
+    const status = h('div', { class: 'msg', text: 'Waiting for your other device…' });
     let stopped = false;
     let timer = null;
     const stop = () => {
@@ -463,7 +477,9 @@ async function showJoin(box, st, button) {
                 h('li', { text: 'Open StreamShield on your phone.' }),
                 h('li', { text: 'Go to Settings → Sync → Add a device → Add a computer.' }),
                 h('li', { text: 'Scan this code.' })),
-            h('p', { class: 'hint small', text: 'The code works for 10 minutes and only once.' }),
+            h('p', { class: 'hint', text: 'From another browser that syncs: copy this code and paste it there under Sync → Add a device.' }),
+            copyField(code, 'Join code'),
+            h('p', { class: 'hint small', style: 'margin-top:10px', text: 'The code works for 10 minutes and only once.' }),
             status,
             h('div', { class: 'btns', style: 'margin-top:12px' }, cancel))));
 
@@ -489,7 +505,7 @@ async function showJoin(box, st, button) {
             timer = setTimeout(poll, delay);
             return;
         }
-        message(status, 'Your phone answered. Joining…');
+        message(status, 'Your other device answered. Joining…');
         try {
             const opened = await openJoinAnswer(keys.privateKey, rid, answer);
             const r = await ask({ type: 'syncJoin', s: toBase64Url(opened.secret), url: opened.url || url, from: opened.from });
@@ -519,7 +535,29 @@ async function syncingView(st) {
     } }, icon('sync', 20), 'Sync now');
 
     const inviteBox = h('div');
-    const inviteBtn = h('button', { class: 'btn primary', type: 'button', onclick: () => showInvite(inviteBox, inviteBtn) }, 'Add a device');
+    const inviteBtn = h('button', { class: 'btn primary', type: 'button', onclick: () => showInvite(inviteBox, inviteBtn) }, icon('phone', 20), 'Show a code for a phone');
+
+    // Another browser shows a join code (no secret in it); pasted here, the background answers
+    // it at the post box, so the sync code never travels as text.
+    const joinInput = h('input', { type: 'text', placeholder: 'ss-sync:1:join:…', spellcheck: 'false', 'aria-label': 'Code from the other browser' });
+    const joinMsg = h('div', { class: 'msg' });
+    const addBtn = h('button', { class: 'btn', type: 'button', onclick: async () => {
+        const code = joinInput.value.trim();
+        if (!code) {
+            message(joinMsg, 'Paste the code the other browser shows.', 'error');
+            return;
+        }
+        addBtn.disabled = true;
+        message(joinMsg, 'Adding…');
+        const r = await ask({ type: 'syncAnswerJoin', code });
+        addBtn.disabled = false;
+        if (r.error) {
+            message(joinMsg, r.error + '.', 'error');
+            return;
+        }
+        joinInput.value = '';
+        message(joinMsg, 'Done. The other browser joins in a few seconds.', 'ok');
+    } }, 'Add');
 
     const devicesBox = h('div', { class: 'devices' }, h('div', { class: 'muted', text: 'Loading…' }));
     ask({ type: 'syncDevices' }).then((r) => {
@@ -554,9 +592,12 @@ async function syncingView(st) {
                 h('div', { class: 'btns', style: 'margin-top:14px' }, nowBtn)),
             h('div', { class: 'panel wide' },
                 h('h3', { text: 'Add a device' }),
-                h('p', { text: 'Show a code that another device scans to join this sync. Keep it private: whoever has it can read your synced library.' }),
+                h('p', { text: 'A phone: show a code here and scan it with StreamShield on the phone. Keep the code private: whoever has it can read your synced library.' }),
                 h('div', { class: 'btns' }, inviteBtn),
-                inviteBox),
+                inviteBox,
+                h('p', { style: 'margin-top:18px', text: 'Another browser: there, open Sync and choose "Join from another device", copy the code it shows and paste it here.' }),
+                h('div', { class: 'field' }, joinInput, addBtn),
+                joinMsg),
             h('div', { class: 'panel wide' },
                 h('h3', { text: 'Devices' }),
                 devicesBox),
@@ -568,13 +609,16 @@ async function syncingView(st) {
     ];
 }
 
-/** The invite code (QR and text), hidden after 2 minutes or when the page changes. */
+/**
+ * The invite (a QR code holding the sync code, for a phone to scan), hidden after 2 minutes or
+ * when the page changes. It is never offered as text: copied, it would outlive the 2 minutes in
+ * the clipboard and its history. Another browser joins with its own join code instead.
+ */
 async function showInvite(box, button) {
     const r = await ask({ type: 'syncInvite' });
     if (!r.code) return;
     button.hidden = true;
     const countdown = h('span', { class: 'muted small' });
-    const copied = h('span', { class: 'msg ok small' });
     let timer = null;
     const hide = () => {
         if (timer) clearInterval(timer);
@@ -594,18 +638,9 @@ async function showInvite(box, button) {
             h('ol', {},
                 h('li', { text: 'On the new phone, open StreamShield and choose to join a sync from Settings → Sync.' }),
                 h('li', { text: 'Scan this code.' })),
-            h('p', { class: 'hint small', text: 'Another browser cannot scan: copy the code and paste it there under Sync → "Have a code from another browser?".' }),
             h('div', { class: 'btns' },
-                h('button', { class: 'btn', type: 'button', onclick: async () => {
-                    try {
-                        await navigator.clipboard.writeText(r.code);
-                        copied.textContent = 'Copied';
-                    } catch (e) {
-                        copied.textContent = 'Could not copy';
-                    }
-                } }, 'Copy code'),
                 h('button', { class: 'btn', type: 'button', onclick: hide }, 'Hide')),
-            h('div', { style: 'margin-top:10px' }, countdown, ' ', copied))));
+            h('div', { style: 'margin-top:10px' }, countdown))));
     tick();
     timer = setInterval(tick, 1000);
 }
@@ -627,16 +662,69 @@ async function renderSideStatus() {
     }
 }
 
+// What each section shows, by record type: other changes leave it as it is.
+const SHOWS = {
+    home: ['watch', 'sub', 'clear'],
+    history: ['watch', 'clear'],
+    'watch-later': ['pli', 'pl'],
+    liked: ['pli', 'pl'],
+    playlist: ['pli', 'pl'],
+    playlists: ['pli', 'pl'],
+    subscriptions: ['sub']
+};
+// While a video plays, its progress changes the library every 15 s: Home and History follow it
+// at most once a minute.
+const PROGRESS_RENDER_EVERY_MS = 60 * 1000;
 let changeTimer = null;
+let changedTypes = new Set();
+let renderWhenShown = false;
+
+/** The library changed: the section shown is drawn again, but never while this tab is hidden. */
+function onLibraryChanged(types) {
+    const shows = SHOWS[route().name];
+    if (!shows) return;
+    const list = Array.isArray(types) && types.length ? types : shows;
+    const relevant = list.filter((t) => shows.includes(t));
+    if (!relevant.length) return;
+    relevant.forEach((t) => changedTypes.add(t));
+    if (document.hidden) {
+        renderWhenShown = true;
+        return;
+    }
+    const onlyProgress = [...changedTypes].every((t) => t === 'watch');
+    const wait = onlyProgress ? Math.max(400, lastRenderAt + PROGRESS_RENDER_EVERY_MS - Date.now()) : 400;
+    clearTimeout(changeTimer);
+    changeTimer = setTimeout(() => {
+        changeTimer = null;
+        if (document.hidden) {
+            renderWhenShown = true;
+            return;
+        }
+        changedTypes = new Set();
+        render();
+    }, wait);
+}
+
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden || !renderWhenShown) return;
+    renderWhenShown = false;
+    clearTimeout(changeTimer);
+    changeTimer = null;
+    changedTypes = new Set();
+    render();
+});
+
 api.runtime.onMessage.addListener((msg) => {
     if (!msg || typeof msg !== 'object') return;
-    if (msg.type === 'status') renderSideStatus();
-    if (msg.type === 'changed' && route().name !== 'sync') {
-        clearTimeout(changeTimer);
-        changeTimer = setTimeout(render, 400);
-    }
+    if (msg.type === 'status' && !document.hidden) renderSideStatus();
+    if (msg.type === 'changed') onLibraryChanged(msg.types);
 });
 
 render();
 renderSideStatus();
-setInterval(renderSideStatus, 30000);
+setInterval(() => {
+    if (!document.hidden) renderSideStatus();
+}, 30000);
+document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) renderSideStatus();
+});

@@ -165,18 +165,32 @@ test('three browsers sync through the post box', { skip, timeout: 240000 }, asyn
         duration: 30, position: 15, newSession: true, heard: 15 });
     await a.msg({ type: 'syncNow' });
 
-    // The invite shown on A's page is a QR code of the same text the background gives.
+    // The invite for a phone shown on A's page is a QR code of the same text the background
+    // gives, and only a QR code: it holds the sync code, so it is not offered as text.
     await a.open('sync');
-    await a.lib.getByRole('button', { name: 'Add a device' }).click();
+    await a.lib.getByRole('button', { name: 'Show a code for a phone' }).click();
     await a.lib.locator('svg.qr').waitFor();
     const invite = (await a.msg({ type: 'syncInvite' })).code;
     assert.equal(await readQr(a.lib), invite);
     assert.equal(parseCode(invite).url, url);
+    assert.equal(await a.lib.getByRole('button', { name: /copy/i }).count(), 0);
 
-    // B: joins with the code pasted.
-    await b.lib.getByPlaceholder('ss-sync:1:invite:…').fill(invite);
-    await b.lib.getByRole('button', { name: 'Join', exact: true }).click();
+    // B joins from A, browser to browser: B shows a join code (no secret in it), it is pasted
+    // into A, and A answers at the post box.
+    assert.equal(await b.lib.getByPlaceholder('ss-sync:1:invite:…').count(), 0, 'no invite to paste');
+    await b.lib.getByRole('button', { name: 'Join from another device' }).click();
+    const joinText = await b.lib.getByLabel('Join code').inputValue();
+    assert.match(joinText, /^ss-sync:1:join:/);
+    assert.equal(await readQr(b.lib), joinText);
+    await a.lib.getByLabel('Code from the other browser').fill(joinText);
+    await a.lib.getByRole('button', { name: 'Add', exact: true }).click();
+    await a.lib.getByText(/The other browser joins/).waitFor();
+    await b.lib.getByText('Joined with ' + stateA.deviceName + '.').waitFor({ timeout: 20000 });
     await b.lib.getByText(/^Synced /).first().waitFor();
+    // Not a join code: refused in plain words.
+    await a.lib.getByLabel('Code from the other browser').fill(invite);
+    await a.lib.getByRole('button', { name: 'Add', exact: true }).click();
+    await a.lib.getByText(/That is not a code from StreamShield/).waitFor();
     assert.ok((await b.msg({ type: 'history' })).items.some((r) => r.k === 'vidAAAAAAA01'), 'A\'s history reached B');
     assert.deepEqual((await b.msg({ type: 'subscriptions' })).items.map((s) => s.k), [CHANNEL_A]);
     await b.open('history');
@@ -234,5 +248,49 @@ test('three browsers sync through the post box', { skip, timeout: 240000 }, asyn
 
     // YouTube's own page cannot reach the extension at all (no externally_connectable).
     assert.equal(await ytb.evaluate(() => typeof (window.chrome && window.chrome.runtime && window.chrome.runtime.sendMessage)), 'undefined');
+
+    // Nor can the content script's world read storage.local, where the sync code is kept.
+    const cdp = await a.ctx.newCDPSession(yt);
+    const contexts = [];
+    cdp.on('Runtime.executionContextCreated', (e) => contexts.push(e.context));
+    await cdp.send('Runtime.enable');
+    const isolated = contexts.find((ctx) => ctx.auxData && ctx.auxData.type === 'isolated' && /StreamShield/.test(ctx.name));
+    assert.ok(isolated, 'the content script\'s world: ' + JSON.stringify(contexts.map((ctx) => [ctx.name, ctx.auxData && ctx.auxData.type])));
+    const probe = await cdp.send('Runtime.evaluate', {
+        contextId: isolated.id, awaitPromise: true, returnByValue: true,
+        expression: '(async () => { try { const v = await chrome.storage.local.get(null); return "read " + Object.keys(v).join(","); }' +
+            ' catch (e) { return "refused: " + e.message; } })()'
+    });
+    assert.match(probe.result.value, /^refused/);
+    // (The probe itself works: the same code in the extension's page reads it.)
+    assert.match(await a.lib.evaluate(() => chrome.storage.local.get(null).then((v) => Object.keys(v).join(','))), /sync/);
+
+    // The library page draws a section again only for changes it shows: progress at most once a
+    // minute, and nothing while the tab is hidden (drawn when shown).
+    const mark = () => a.lib.evaluate(() => document.querySelector('#main > :last-child').setAttribute('data-mark', '1'));
+    const marked = () => a.lib.evaluate(() => !!document.querySelector('#main [data-mark]'));
+    const progress = { type: 'progress', videoId: 'vidAAAAAAA01', title: 'First video', channelId: CHANNEL_A, channelName: 'Channel A', duration: 30, heard: 1 };
+    await a.open('history');
+    await a.lib.getByText('First video').first().waitFor();
+    await mark();
+    await a.msg({ ...progress, position: 20 });
+    await a.lib.waitForTimeout(1200);
+    assert.equal(await marked(), true, 'History follows progress at most once a minute');
+    await a.open('subscriptions');
+    await a.lib.getByText('Channel A').first().waitFor();
+    await mark();
+    await a.msg({ ...progress, position: 21 });
+    await a.lib.waitForTimeout(1200);
+    assert.equal(await marked(), true, 'progress does not redraw Subscriptions');
+    await a.lib.evaluate(() => Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }));
+    await a.msg({ type: 'unsubscribe', channelId: CHANNEL_A });
+    await a.lib.waitForTimeout(1200);
+    assert.equal(await marked(), true, 'not redrawn while hidden');
+    await a.lib.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+        document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await waitFor(async () => !(await marked()), 'the page drawn again when shown', 5000);
+    assert.equal(await a.lib.getByText('Channel A').count(), 0);
     for (const br of browsers) assert.deepEqual(br.errors, [], br.name + ' page errors');
 });
