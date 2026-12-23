@@ -4,6 +4,9 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.sync.SyncHeardEntity
+import com.example.sync.SyncPlaylistIdEntity
+import com.example.sync.SyncRecordEntity
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -20,7 +23,7 @@ class LibraryTest {
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()
 
-    /** Builds a version-1 database exactly as Room created it, then opens it with the current version (migrations 1 → 4). */
+    /** Builds a version-1 database exactly as Room created it, then opens it with the current version (migrations 1 → 5). */
     @Test
     fun `migration 1 to 2 keeps old history and matches the entities`() = runBlocking {
         val name = "migration-test.db"
@@ -49,7 +52,10 @@ class LibraryTest {
         }
 
         val room = Room.databaseBuilder(context, StreamShieldDatabase::class.java, name)
-            .addMigrations(StreamShieldDatabase.MIGRATION_1_2, StreamShieldDatabase.MIGRATION_2_3, StreamShieldDatabase.MIGRATION_3_4)
+            .addMigrations(
+                StreamShieldDatabase.MIGRATION_1_2, StreamShieldDatabase.MIGRATION_2_3, StreamShieldDatabase.MIGRATION_3_4,
+                StreamShieldDatabase.MIGRATION_4_5
+            )
             .allowMainThreadQueries()
             .build()
         val history = room.libraryDao().recentHistory(10)
@@ -57,6 +63,14 @@ class LibraryTest {
         assertEquals("abcdefghijk", history[0].videoId)
         assertEquals("Old video", history[0].title)
         assertEquals("Old channel", history[0].channelName)
+        // Version 5's sync tables are there and work (Room checked them against the entities).
+        val sync = room.syncDao()
+        sync.upsert(SyncRecordEntity("watch", "abcdefghijk", 1000, "dev", x = false, dirty = true))
+        assertEquals("", sync.get("watch", "abcdefghijk")!!.extra)
+        sync.insertPlaylistId(SyncPlaylistIdEntity(1, "syncid"))
+        assertEquals(1L, sync.localIdFor("syncid"))
+        sync.insertHeard(listOf(SyncHeardEntity("abcdefghijk", "dev", 30, 60)))
+        assertEquals(30, room.offlineDao().listenedTotals().single().listenedSec)
         room.close()
     }
 

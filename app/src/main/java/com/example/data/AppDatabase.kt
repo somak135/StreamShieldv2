@@ -12,6 +12,10 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.example.sync.SyncDao
+import com.example.sync.SyncHeardEntity
+import com.example.sync.SyncPlaylistIdEntity
+import com.example.sync.SyncRecordEntity
 
 /** Table of the original app's (simulated) downloads; unused, kept so the schema stays the same. */
 @Entity(tableName = "downloads")
@@ -78,9 +82,10 @@ interface WatchHistoryDao {
         DownloadEntity::class, BookmarkEntity::class, WatchHistoryEntity::class,
         VideoEntity::class, WatchEntryEntity::class, SubscriptionEntity::class, FeedItemEntity::class,
         PlaylistEntity::class, PlaylistItemEntity::class, FeedbackEntity::class, SearchHistoryEntity::class,
-        OfflineItemEntity::class, PlayEventEntity::class, SmartRemovedEntity::class
+        OfflineItemEntity::class, PlayEventEntity::class, SmartRemovedEntity::class,
+        SyncRecordEntity::class, SyncPlaylistIdEntity::class, SyncHeardEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class StreamShieldDatabase : RoomDatabase() {
@@ -88,6 +93,7 @@ abstract class StreamShieldDatabase : RoomDatabase() {
     abstract fun watchHistoryDao(): WatchHistoryDao
     abstract fun libraryDao(): LibraryDao
     abstract fun offlineDao(): OfflineDao
+    abstract fun syncDao(): SyncDao
 
     companion object {
         @Volatile
@@ -185,6 +191,28 @@ abstract class StreamShieldDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Version 5: library sync (`com.example.sync`, SyncEntities.kt): the version of every
+         * synced record, custom playlists' sync ids and what other devices played.
+         */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `sync_records` (`type` TEXT NOT NULL, `key` TEXT NOT NULL, `u` INTEGER NOT NULL, " +
+                        "`d` TEXT NOT NULL, `x` INTEGER NOT NULL, `dirty` INTEGER NOT NULL, `extra` TEXT NOT NULL DEFAULT '', " +
+                        "PRIMARY KEY(`type`, `key`))"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `sync_playlist_ids` (`localId` INTEGER NOT NULL, `syncId` TEXT NOT NULL, " +
+                        "PRIMARY KEY(`localId`))"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `sync_heard` (`videoId` TEXT NOT NULL, `deviceId` TEXT NOT NULL, " +
+                        "`sec` INTEGER NOT NULL, `durationSec` INTEGER NOT NULL, PRIMARY KEY(`videoId`, `deviceId`))"
+                )
+            }
+        }
+
         fun getInstance(context: Context): StreamShieldDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -192,7 +220,7 @@ abstract class StreamShieldDatabase : RoomDatabase() {
                     StreamShieldDatabase::class.java,
                     "streamshield_offline.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigration(true)
                     .build()
                     .also { INSTANCE = it }

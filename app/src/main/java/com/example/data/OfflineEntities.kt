@@ -142,8 +142,16 @@ interface OfflineDao {
     @Query("SELECT * FROM play_events WHERE isMusic = 1")
     suspend fun musicPlays(): List<PlayEventEntity>
 
-    /** Time actually played per video, over all its plays (recommendations' "watched"). */
-    @Query("SELECT videoId, SUM(listenedSec) AS listenedSec, MAX(durationSec) AS durationSec FROM play_events GROUP BY videoId")
+    /**
+     * Time actually played per video, over all its plays (recommendations' "watched"): this
+     * device's play log plus what other devices played of it (sync's `sync_heard`).
+     */
+    @Query(
+        "SELECT videoId, SUM(listenedSec) AS listenedSec, MAX(durationSec) AS durationSec FROM (" +
+            "SELECT videoId, listenedSec, durationSec FROM play_events " +
+            "UNION ALL SELECT videoId, sec AS listenedSec, durationSec FROM sync_heard" +
+            ") GROUP BY videoId"
+    )
     suspend fun listenedTotals(): List<ListenedTotal>
 
     /** Plays started at or after [since] (recommendations' log of what was opened). */
