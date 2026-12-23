@@ -39,6 +39,10 @@ over `gzip(UTF-8 JSON)` of:
 {"v":1,"device":"<deviceId>","name":"<device name>","at":<ms>,"records":[ ...records ]}
 ```
 
+A snapshot part also carries `"names": {"<deviceId>": "<device name>", ...}`, the names of every
+device the sender knows, so names are not lost when the deltas that brought them are deleted. A
+device keeps every name it reads (from `name` and from `names`) for its devices list.
+
 `v` must be 1; a batch with a newer `v` is skipped and the device notes "a newer version of
 StreamShield is syncing; update to keep up" (section 4, "Batches from a newer version", says how
 it reads them once updated). Unknown record types and unknown fields are ignored (forward
@@ -94,7 +98,10 @@ Types:
 
 Times inside records (`at`, `l`, `f0`) are the user-visible times; `u` is only for merging. A
 device that changes a record sets `u = max(now, previous u + 1)`, so a slightly slow clock cannot
-make its own new change lose to its own old one.
+make its own new change lose to its own old one. A change to a `watch` or `search` record is
+also made newer than that type's `clear` (`u = max(…, clear u + 1)`), and a new `clear` newer than
+every record of its type the device holds, so clocks that differ between devices can neither hide
+a new watch behind an old clear nor leave history a new clear should remove.
 
 ## 4. What a device does
 
@@ -113,8 +120,13 @@ make its own new change lose to its own old one.
   local row, write the local tables accordingly **without** marking it dirty. Remote watch
   counts (`heard` of other devices) add to the play log totals the recommendations use
   (Android: table `sync_heard`), so "For you" learns from every device.
-- **Joining with an existing library**: every local record is marked dirty with `u` = its own
-  time (`l`, `at`, ...) and `d` = this device, then pushed; nothing is lost on either side.
+- **Joining with an existing library** (and starting a new space): every live local record is
+  marked dirty with `u` = its own time (`l`, `at`, ...) and `d` = this device, then pushed;
+  nothing is lost on either side. **Joining only adds**: the device first forgets its own
+  tombstones and `clear` records (removals made before it joined this space) and never sends
+  them; they would remove the space's records on every device. The space's own `clear` records
+  do apply to the joining device's history like any other: after "Clear history" in a space,
+  history older than that clear stays out of it, whichever device brings it.
 - **Snapshots**: every 7 days, or after 2,000 deltas since the last snapshot, a device uploads
   its whole state (every record, tombstones and clears included) as a snapshot: one to four
   parts, each at most 1.5 MB sealed, sent with `base` = its cursor after its last pull and
@@ -165,6 +177,7 @@ All bodies are JSON (`Content-Type: application/json`), UTF-8. Errors are
 - `GET /v1/spaces/{spaceId}/batches?after={cursor}&limit={n}` (`n` ≤ 200, default 100): deltas
   with id > cursor in id order: `{"batches":[{"id":..,"device":"..","kind":"delta","blob":"..",
   "at":<ms>}], "more": true|false, "oldest": <smallest delta id kept, or null>,
+  "last": <the highest batch id the post box has ever given out, in any space>,
   "snapshot": {"group":"..","base":..,"parts":..} | null}`. An answer holds at most about
   4,000,000 blob characters (a single larger batch is still sent alone); `more` says to ask again.
 - `GET /v1/spaces/{spaceId}/snapshot`: the latest complete snapshot,
@@ -175,7 +188,10 @@ All bodies are JSON (`Content-Type: application/json`), UTF-8. Errors are
 - `PUT /v1/rendezvous/{rid}` (no auth): body `{"pub":"<base64url>","blob":"<sealed>"}`, at
   most 4 KB, kept 10 minutes, one per `rid` (409 `exists`).
   `GET /v1/rendezvous/{rid}`: that body once, then deleted; 404 `not_found` before it exists.
-  At most 60 rendezvous calls per IP address per 10 minutes (429).
+  At most 60 counted rendezvous calls per IP address per 10 minutes (429): a `PUT`, and a `GET`
+  that hands a body over, count; a `GET` that finds nothing yet does not, so a new device can
+  poll every 2 s for its 10 minutes. Once an address has used its 60, every rendezvous call from
+  it gets 429 until the window ends (a refused poll does not take the body).
 - `GET /v1/health`: `{"ok":true,"v":1}`.
 - CORS: every answer has `Access-Control-Allow-Origin: *` and answers `OPTIONS` preflights
   (allowing `Authorization`, `X-Device`, `Content-Type`), so the extension can call it.
@@ -208,8 +224,10 @@ build setting) and can be changed in an advanced setting; every QR code carries 
   and answered first would have given the new device another code (the phone's `PUT` then gets
   409 `exists`, shown as "This code was already used. Make a new one on the computer.").
   An invite QR holds `S` itself, so whoever scans it joins; it needs no check code.
-- After joining: pull everything (snapshot first if there is one), then mark the local library
-  dirty (section 4) and push.
+- Joining: mark the local library (section 4, "Joining with an existing library": its own
+  removals forgotten, live records with their own times), then pull everything (snapshot first
+  if there is one) and push. Marking before the pull gives the same result as after it, since
+  merging does not depend on order, and nothing local can be missed.
 - **Stop syncing on this device**: forget `S`, cursor and dirty marks; the library stays.
 
 ## 7. Limits and failure
@@ -223,5 +241,9 @@ build setting) and can be changed in an advanced setting; every QR code carries 
   whole library dirty and pushes, as when it started syncing. Batch ids are never reused (not
   even across spaces), so the space's other devices, whose cursors are below the new ids, pick
   the new batches up as usual.
+- A post box that lost its database or was restored from an older copy gives out ids again from
+  a lower number. A device whose cursor is above the answer's `last` therefore sets its cursor
+  to 0, pulls everything and marks its whole library dirty (as for `no_space`, without making the
+  space again unless the post box says `no_space`), so the post box gets back what it lost.
 - Nothing about the library is ever sent unencrypted. The post box sees space ids, device ids,
   sizes, times and IP addresses.
