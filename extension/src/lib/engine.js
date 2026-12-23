@@ -4,14 +4,15 @@
 //
 // Settings kept (chrome.storage.local in the extension; never storage.sync):
 //   device: {id, name}
-//   sync:   {s, url, cursor, snapGroup, snapSeenAt, deltasSinceSnap, names, joinedAt}  (s = the
-//           secret, base64url; absent when not syncing)
+//   sync:   {s, url, cursor, snapGroup, snapSeenAt, deltasSinceSnap, names, joinedAt, rewindTo}
+//           (s = the secret, base64url; absent when not syncing. rewindTo: set while batches
+//           from a newer version were skipped: the cursor to go back to after an update)
 //   syncStatus: {lastOk, lastError, lastErrorAt, newer, skipped, running}
 //   postBoxUrl: the address chosen in the advanced setting (else the build's default)
 
 import { fromBase64Url, toBase64Url } from './b64.js';
 import {
-    SealError, deriveSpaceKeys, inviteCode, newSecret, openBatch, sealBatch, randomId
+    SealError, answerJoin, deriveSpaceKeys, inviteCode, newSecret, openBatch, sealBatch, randomId
 } from './crypto.js';
 import { PostBox, PostBoxError, describeError, normalizeUrl } from './postbox.js';
 import { applyClear, isLive, merge, ownTime, recordId, sameRecord } from './records.js';
@@ -27,6 +28,15 @@ const PAGE = 100;
 function validRecord(r) {
     return r && typeof r === 'object' && typeof r.t === 'string' && r.t &&
         typeof r.k === 'string' && r.k && Number.isFinite(Number(r.u)) && typeof r.d === 'string';
+}
+
+/** Choosing another post box while syncing (the space and the cursor belong to the old one). */
+export class SyncingError extends Error {
+    constructor() {
+        super('To use another post box, stop syncing on this browser first');
+        this.name = 'SyncingError';
+        this.code = 'syncing';
+    }
 }
 
 export class SyncEngine {
@@ -87,13 +97,21 @@ export class SyncEngine {
         return postBoxUrl || this.defaultUrl;
     }
 
+    /**
+     * The post box for starting or joining. While syncing, the space and this browser's cursor
+     * belong to the post box in use, so another address is refused: stop syncing first.
+     */
     async setPostBoxUrl(url) {
         const clean = url ? normalizeUrl(url) : '';
+        const target = clean || normalizeUrl(this.defaultUrl);
+        const sync = await this.getSync();
+        if (sync) {
+            if (target !== normalizeUrl(sync.url)) throw new SyncingError();
+            return target;
+        }
         if (clean && clean !== normalizeUrl(this.defaultUrl)) await this.settings.set({ postBoxUrl: clean });
         else await this.settings.remove('postBoxUrl');
-        const sync = await this.getSync();
-        if (sync && clean && clean !== sync.url) await this.saveSync({ url: clean });
-        return clean || normalizeUrl(this.defaultUrl);
+        return target;
     }
 
     async keys(sync) {
@@ -136,7 +154,11 @@ export class SyncEngine {
 
     // ---- Starting, joining, stopping ---------------------------------------------------------
 
-    /** "Start syncing": a new space with this browser's library in it. */
+    /**
+     * "Start syncing": a new space with this browser's library in it. Once the space exists and
+     * the secret is saved, this browser is syncing whatever its first run brings (that outcome
+     * goes to the status line): `{ok: true, firstSync}`.
+     */
     async start(url) {
         const address = normalizeUrl(url || await this.postBoxUrl());
         const secret = newSecret();
@@ -149,12 +171,18 @@ export class SyncEngine {
         });
         await this.saveStatus({ lastError: '', lastErrorAt: 0, newer: false, skipped: 0 });
         await this.markLocalLibrary();
-        return this.syncNow();
+        return this.firstRun();
+    }
+
+    async firstRun() {
+        const run = await this.syncNow();
+        return { ok: true, firstSync: !!(run && run.ok) };
     }
 
     /**
      * Joins the space of `secret` (from an invite or a phone's answer): checks the sync code,
-     * pulls everything, marks this browser's own library and pushes it.
+     * pulls everything, marks this browser's own library and pushes it. Like [start], it has
+     * succeeded once the secret is saved: `{ok: true, firstSync}`.
      */
     async join(secret, url, from = '') {
         const address = normalizeUrl(url || await this.postBoxUrl());
@@ -169,7 +197,7 @@ export class SyncEngine {
         });
         await this.saveStatus({ lastError: '', lastErrorAt: 0, newer: false, skipped: 0 });
         await this.markLocalLibrary();
-        return this.syncNow();
+        return this.firstRun();
     }
 
     /**
@@ -205,6 +233,20 @@ export class SyncEngine {
         const sync = await this.getSync();
         if (!sync) return null;
         return inviteCode(sync.url, fromBase64Url(sync.s));
+    }
+
+    /**
+     * Lets a new device in that shows a join code (another browser: its code is pasted here; a
+     * phone scans instead). The secret goes to the code's rendezvous sealed for that device's
+     * key only, so it never travels as text. `code` is a parsed `join` code.
+     */
+    async answerJoinCode(code) {
+        const sync = await this.getSync();
+        if (!sync) return false;
+        const answer = await answerJoin(code, fromBase64Url(sync.s), sync.url, this.device.name);
+        // The new device asks the post box it named in its code.
+        await this.postBox(code.url).putRendezvous(answer.rid, answer.body);
+        return true;
     }
 
     /** Devices in the space: `{device, name, first, last, self}`. */
@@ -298,6 +340,8 @@ export class SyncEngine {
                     continue;
                 }
                 changed += n.changed;
+                // A snapshot from a newer version: after an update it is read again.
+                if (n.newer) patch.rewindTo = 0;
                 sync = await this.saveSync({ ...patch, cursor: n.base, names: n.names });
                 continue;
             }
@@ -306,6 +350,7 @@ export class SyncEngine {
             const names = { ...(sync.names || {}) };
             let skipped = 0;
             let newer = false;
+            let rewindTo = Number.isFinite(sync.rewindTo) ? sync.rewindTo : Infinity;
             for (const b of page.batches) {
                 if (typeof b.id !== 'number') continue;
                 if (b.device !== this.device.id && (b.kind || 'delta') === 'delta') {
@@ -317,7 +362,10 @@ export class SyncEngine {
                             r.types.forEach((t) => types.add(t));
                             if (body.name) names[b.device] = String(body.name).slice(0, 80);
                         } else if (Number(body.v) > 1) {
+                            // Skipped, not lost: after an update the cursor goes back before it,
+                            // and meanwhile no snapshot of this browser deletes it (maybeSnapshot).
                             newer = true;
+                            rewindTo = Math.min(rewindTo, b.id - 1);
                         } else {
                             skipped++;
                         }
@@ -327,8 +375,11 @@ export class SyncEngine {
                     }
                 }
                 if (b.id > cursor) cursor = b.id;
+                // Each delta counts once toward the next snapshot, this browser's own included
+                // (push does not count them).
                 deltas++;
             }
+            if (Number.isFinite(rewindTo)) patch.rewindTo = Math.max(0, rewindTo);
             sync = await this.saveSync({ ...patch, cursor, deltasSinceSnap: deltas, names });
             if (skipped || newer) {
                 const status = await this.getStatus();
@@ -340,17 +391,34 @@ export class SyncEngine {
         return changed;
     }
 
+    /**
+     * After this extension was updated: batches from a newer version that were skipped are read
+     * again (the cursor goes back before the first of them). Returns whether it went back.
+     */
+    async afterUpdate() {
+        const sync = await this.getSync();
+        if (!sync || !Number.isFinite(sync.rewindTo)) return false;
+        await this.saveSync({ cursor: Math.max(0, Math.min(sync.cursor || 0, sync.rewindTo)), rewindTo: null });
+        await this.saveStatus({ newer: false });
+        return true;
+    }
+
     /** Applies the latest complete snapshot; null when there is none any more. */
     async applySnapshot(box, auth, sync, types) {
         const snap = await box.getSnapshot(auth);
         if (!snap || !Array.isArray(snap.parts)) return null;
         let changed = 0;
         let skipped = 0;
+        let newer = false;
         const names = { ...(sync.names || {}) };
         const parts = [...snap.parts].sort((a, b) => a.part - b.part);
         for (const part of parts) {
             try {
                 const body = await openBatch(auth.keys, part.device, 'snapshot', part.blob);
+                if (Number(body.v) > 1) {
+                    newer = true;
+                    continue;
+                }
                 if (body.v !== 1) {
                     skipped++;
                     continue;
@@ -364,11 +432,11 @@ export class SyncEngine {
                 skipped++;
             }
         }
-        if (skipped) {
+        if (skipped || newer) {
             const status = await this.getStatus();
-            await this.saveStatus({ skipped: (status.skipped || 0) + skipped });
+            await this.saveStatus({ skipped: (status.skipped || 0) + skipped, newer: status.newer || newer });
         }
-        return { changed, base: Number(snap.base) || 0, names };
+        return { changed, base: Number(snap.base) || 0, names, newer };
     }
 
     /**
@@ -442,8 +510,7 @@ export class SyncEngine {
         for (let i = 0; i < dirty.length; i += MAX_BATCH_RECORDS) {
             sent += await this.sendDelta(box, auth, dirty.slice(i, i + MAX_BATCH_RECORDS));
         }
-        const latest = await this.getSync();
-        if (latest) await this.saveSync({ deltasSinceSnap: (latest.deltasSinceSnap || 0) + Math.ceil(dirty.length / MAX_BATCH_RECORDS) });
+        // These deltas count toward the next snapshot when the next pull passes them.
         return sent;
     }
 
@@ -460,10 +527,14 @@ export class SyncEngine {
         return entries.length;
     }
 
-    /** Uploads a snapshot every 7 days or after 2,000 deltas since the last one. */
+    /**
+     * Uploads a snapshot every 7 days or after 2,000 deltas since the last one. Not while batches
+     * from a newer version wait to be read after an update: a snapshot makes the post box delete
+     * the deltas up to its base and replaces the snapshot a newer version may have made.
+     */
     async maybeSnapshot(force = false) {
         const sync = await this.getSync();
-        if (!sync) return false;
+        if (!sync || Number.isFinite(sync.rewindTo)) return false;
         const due = force || this.now() - (sync.snapSeenAt || 0) >= SNAPSHOT_EVERY_MS ||
             (sync.deltasSinceSnap || 0) >= SNAPSHOT_AFTER_DELTAS;
         if (!due) return false;

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 
 import { fromBase64Url, randomId, toBase64Url } from '../src/lib/b64.js';
 import {
-    answerJoin, deriveSpaceKeys, joinCode, newJoinKeys, openJoinAnswer, parseCode, sealBatch
+    deriveSpaceKeys, joinCode, newJoinKeys, openJoinAnswer, parseCode, sealBatch
 } from '../src/lib/crypto.js';
 import { SyncEngine, deviceNameFrom, MAX_BATCH_RECORDS } from '../src/lib/engine.js';
 import { Library, LIKED, WATCH_LATER } from '../src/lib/library.js';
@@ -85,12 +85,14 @@ test('three browsers converge: start, invite, rendezvous, changes everywhere', a
     w.clock.t += 1000;
     assert.equal((await b.engine.join(invite.secret, invite.url)).ok, true);
 
-    // C joins by showing a join code that A answers (as a phone would after scanning it).
+    // C joins by showing a join code that A answers (the code pasted into A, as between two
+    // browsers; a phone scanning it does the same).
     const keys = await newJoinKeys();
     const rid = randomId();
     const code = joinCode(URL_, rid, keys.publicRaw);
-    const ans = await answerJoin(code, invite.secret, URL_, 'Chrome on Windows');
-    await a.engine.postBox(URL_).putRendezvous(ans.rid, ans.body);
+    assert.equal(await c.engine.postBox(URL_).getRendezvous(rid), null, 'nothing before the answer');
+    assert.equal(await a.engine.answerJoinCode(parseCode(code)), true);
+    await assert.rejects(a.engine.answerJoinCode(parseCode(code)), (e) => e.code === 'exists', 'a code is answered once');
     const got = await c.engine.postBox(URL_).getRendezvous(rid);
     assert.equal(await c.engine.postBox(URL_).getRendezvous(rid), null, 'a rendezvous answer is given once');
     const opened = await openJoinAnswer(keys.privateKey, rid, got);
@@ -272,6 +274,137 @@ test('a damaged batch is skipped and counted; a newer version is noted', async (
     assert.equal(st.newer, true);
     assert.equal(await b.lib.isSubscribed('UC' + 'g'.repeat(22)), true);
     assert.equal(await b.lib.isSubscribed('UC' + 'f'.repeat(22)), false);
+});
+
+test('a newer version\'s batch stays on the post box: no snapshot deletes it, an update reads it again', async () => {
+    const w = world();
+    const a = device(w, 'A');
+    const b = device(w, 'B');
+    await a.engine.start(URL_);
+    const inv = parseCode(await a.engine.invite());
+    await b.engine.join(inv.secret, inv.url);
+    const keys = await deriveSpaceKeys(inv.secret);
+    const space = w.box.space(keys.spaceId);
+    const newerId = w.box.inject(keys.spaceId, 'future', await sealBatch(keys, 'future', 'delta',
+        { v: 2, device: 'future', name: 'Phone', at: 1, records: [{ t: 'sub', k: 'UC' + 'f'.repeat(22), u: 1, d: 'future', x: false }] }));
+    await b.lib.setSubscribed({ id: 'UC' + 'g'.repeat(22), name: 'good' }, true);
+    await b.engine.syncNow();
+    assert.equal((await b.engine.state()).newer, true);
+    assert.ok((await b.engine.getSync()).cursor >= newerId, 'the cursor moved past it');
+
+    // A week later both would take a snapshot; neither deletes the newer batch.
+    w.clock.t += 8 * 24 * 3600 * 1000;
+    for (const d of [b, a, b]) {
+        const r = await d.engine.syncNow();
+        assert.equal(r.ok, true);
+        assert.equal(r.snapshot, false, d.name + ' made no snapshot');
+    }
+    assert.ok(space.deltas.some((x) => x.id === newerId), 'the newer batch is still on the post box');
+    assert.equal(space.snapshot, null);
+
+    // After an update the cursor goes back before it (this test's engine still reads v1 only,
+    // so it is noted again and stays).
+    assert.equal(await b.engine.afterUpdate(), true);
+    assert.equal((await b.engine.getSync()).cursor, newerId - 1);
+    assert.equal((await b.engine.state()).newer, false);
+    assert.equal(await b.engine.afterUpdate(), false, 'only once');
+    await b.engine.syncNow();
+    assert.equal((await b.engine.state()).newer, true);
+    assert.ok(space.deltas.some((x) => x.id === newerId));
+    assert.equal(await b.lib.isSubscribed('UC' + 'g'.repeat(22)), true);
+
+    // A browser that never met a newer batch still takes its snapshots.
+    const w2 = world();
+    const c = device(w2, 'C');
+    await c.engine.start(URL_);
+    w2.clock.t += 8 * 24 * 3600 * 1000;
+    assert.equal((await c.engine.syncNow()).snapshot, true);
+});
+
+test('a snapshot from a newer version is noted and read again after an update', async () => {
+    const w = world();
+    const a = device(w, 'A');
+    const b = device(w, 'B');
+    await a.engine.start(URL_);
+    const inv = parseCode(await a.engine.invite());
+    const keys = await deriveSpaceKeys(inv.secret);
+    const auth = { spaceId: keys.spaceId, authToken: keys.authToken, deviceId: 'future' };
+    const blob = await sealBatch(keys, 'future', 'snapshot', { v: 2, device: 'future', name: 'Phone', at: 1, records: [] });
+    await a.engine.postBox(URL_).postBatch(auth, { kind: 'snapshot', blob, group: 'g1', part: 0, parts: 1, base: 1 });
+    await b.engine.join(inv.secret, inv.url);
+    assert.equal((await b.engine.state()).newer, true);
+    assert.equal((await b.engine.getSync()).rewindTo, 0);
+    w.clock.t += 8 * 24 * 3600 * 1000;
+    assert.equal((await b.engine.syncNow()).snapshot, false, 'the newer snapshot is not replaced');
+    assert.equal(await b.engine.afterUpdate(), true);
+    assert.equal((await b.engine.getSync()).cursor, 0, 'the snapshot is fetched again');
+});
+
+test('each delta counts once toward the next snapshot, this browser\'s own included', async () => {
+    const w = world();
+    const a = device(w, 'A');
+    await a.engine.start(URL_);
+    for (let i = 0; i < 10; i++) {
+        await a.lib.setSubscribed({ id: 'UC' + String(i).padStart(22, '0'), name: 'c' + i }, true);
+        await a.engine.syncNow();
+    }
+    await a.engine.syncNow();
+    const keys = await deriveSpaceKeys(fromBase64Url((await a.engine.getSync()).s));
+    assert.equal(w.box.space(keys.spaceId).deltas.length, 10);
+    assert.equal((await a.engine.getSync()).deltasSinceSnap, 10);
+});
+
+test('starting or joining succeeds once the secret is saved, even when the first sync fails', async () => {
+    const w = world();
+    const a = device(w, 'A');
+    // The space is made, then the post box fails (503) for everything else.
+    let failing = false;
+    const flaky = async (u, init = {}) => {
+        if (failing) return new Response(JSON.stringify({ error: 'oops' }), { status: 503 });
+        const r = await w.box.fetch(u, init);
+        if ((init.method || 'GET') === 'PUT') failing = true;
+        return r;
+    };
+    a.engine.fetch = flaky;
+    await a.lib.setSubscribed({ id: 'UC' + 'a'.repeat(22), name: 'mine' }, true);
+    const started = await a.engine.start(URL_);
+    assert.deepEqual(started, { ok: true, firstSync: false });
+    const st = await a.engine.state();
+    assert.equal(st.syncing, true);
+    assert.equal(st.lastError, 'The post box had a problem');
+    assert.equal(st.pending, 1, 'the library waits to be sent');
+    failing = false;
+    a.engine.fetch = w.box.fetch;
+    assert.equal((await a.engine.syncNow()).ok, true);
+
+    // Joining: the code is checked, then the first run fails.
+    const b = device(w, 'B');
+    let calls = 0;
+    b.engine.fetch = async (u, init) => (++calls > 1 ? new Response('', { status: 502 }) : w.box.fetch(u, init));
+    const inv = parseCode(await a.engine.invite());
+    assert.deepEqual(await b.engine.join(inv.secret, inv.url), { ok: true, firstSync: false });
+    assert.equal((await b.engine.state()).syncing, true);
+    b.engine.fetch = w.box.fetch;
+    assert.equal((await b.engine.syncNow()).ok, true);
+    assert.equal(await b.lib.isSubscribed('UC' + 'a'.repeat(22)), true);
+});
+
+test('the post box cannot be changed while syncing', async () => {
+    const w = world();
+    const a = device(w, 'A');
+    assert.equal(await a.engine.setPostBoxUrl('https://other.test/'), 'https://other.test');
+    assert.equal(await a.engine.postBoxUrl(), 'https://other.test');
+    assert.equal(await a.engine.setPostBoxUrl(''), URL_, 'back to the build\'s');
+    await a.engine.start(URL_);
+    await a.lib.setSubscribed({ id: 'UC' + 'a'.repeat(22), name: 'mine' }, true);
+    await a.engine.syncNow();
+    const before = await a.engine.getSync();
+    await assert.rejects(a.engine.setPostBoxUrl('https://other.test'), (e) => e.code === 'syncing');
+    assert.equal(await a.engine.setPostBoxUrl(URL_ + '/'), URL_, 'the same address is fine');
+    assert.deepEqual(await a.engine.getSync(), before, 'cursor and address kept');
+    assert.equal((await a.engine.syncNow()).ok, true);
+    await a.engine.stop();
+    assert.equal(await a.engine.setPostBoxUrl('https://other.test'), 'https://other.test');
 });
 
 test('offline: changes stay dirty, the status says so, the next run sends them', async () => {
