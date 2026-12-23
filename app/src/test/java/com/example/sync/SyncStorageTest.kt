@@ -317,6 +317,73 @@ class SyncStorageTest {
     }
 
     @Test
+    fun `details written here leave other devices' versions as they came`() = runBlocking {
+        val (engine, repo) = syncingRepo()
+        val lib = library(engine.deviceId)
+        val v = "vid00000001"
+        val chan = "UCbbbbbbbbbbbbbbbbbbbbbb"
+        val liked = rec("""{"t":"pli","k":"LIKED|$v","u":10,"d":"B","x":false,"pos":0,"at":10,"ti":"Midnight Drive","ci":"$chan","cn":"Band","n":200,"m":true}""")
+        val later = rec("""{"t":"pli","k":"WATCH_LATER|$v","u":11,"d":"B","x":false,"pos":0,"at":11,"ti":"Midnight Drive","ci":"$chan","cn":"Band","n":200,"m":true}""")
+        val watch = rec("""{"t":"watch","k":"$v","u":12,"d":"B","x":false,"p":50,"n":200,"f":0.25,"f0":12,"l":12,"m":true,"plays":{"B":1},"heard":{"B":50},"ti":"Midnight Drive","ci":"$chan","cn":"Band"}""")
+        lib.apply(listOf(liked, later, watch))
+        assertSnapshotIs(listOf(liked, later, watch), lib)
+
+        // A new playback session: the page names the video differently (as ViewModel.writeProgress
+        // writes it). The library shows the new details; no version's content changes.
+        clock += 1000
+        repo.rememberVideo(v, "Midnight Drive (Official Audio)", chan, "Band - Topic", 201, 0, true)
+        assertEquals("Midnight Drive (Official Audio)", db.libraryDao().getVideo(v)!!.title)
+        assertSnapshotIs(listOf(liked, later, watch), lib)
+        assertEquals(0, lib.pendingCount())
+
+        // The progress written right after is a change of the watch: a new version with the new
+        // details. The items keep the versions they came with.
+        repo.recordProgress(v, 30, 201, true, newSession = true)
+        val now = lib.snapshotRecords(0).associateBy { it.id }
+        for (r in listOf(liked, later)) assertEquals(r.id, SyncLibrary.normalize(r).canonical, now.getValue(r.id).canonical)
+        val w = now.getValue("watch|$v")
+        assertEquals(engine.deviceId, w.d)
+        assertEquals("Midnight Drive (Official Audio)", w.str("ti"))
+        assertEquals("Band - Topic", w.str("cn"))
+        assertEquals(201L, w.long("n"))
+        assertEquals(listOf("watch|$v"), lib.preparePush(10).map { it.id })
+
+        // A local change of an item sends the details the library shows now.
+        repo.toggleBuiltIn(BuiltInPlaylist.WATCH_LATER, v, currentlyIn = true)
+        repo.toggleBuiltIn(BuiltInPlaylist.WATCH_LATER, v, currentlyIn = false)
+        assertEquals("Midnight Drive (Official Audio)", lib.snapshotRecords(0).first { it.id == "pli|WATCH_LATER|$v" }.str("ti"))
+        assertEquals(liked.canonical, lib.snapshotRecords(0).first { it.id == liked.id }.canonical)
+    }
+
+    @Test
+    fun `only a change of a video's details goes through sync`() = runBlocking {
+        val calls = ArrayList<String>()
+        val recorder = object : SyncRecorder {
+            override suspend fun <T> videoDetailsChanging(videoId: String, write: suspend () -> T): T {
+                calls += videoId
+                return write()
+            }
+        }
+        val repo = LibraryRepository(db.libraryDao(), recorder) { clock }
+        val v = "vid00000001"
+        // Nothing known yet, nothing a record would show.
+        repo.rememberVideo(v, "", "", "", 0, 5, false)
+        assertEquals(emptyList<String>(), calls)
+        // New details (a missing row reads as empty ones).
+        repo.rememberVideo(v, "Title", "UCaaaaaaaaaaaaaaaaaaaaaa", "Chan", 600, 10, false)
+        assertEquals(listOf(v), calls)
+        // The same details again, or blanks that keep them: the plain write of every playback.
+        repo.rememberVideo(v, "Title", "", "", 0, 20, false)
+        repo.rememberVideo(v, "YouTube", "UCaaaaaaaaaaaaaaaaaaaaaa", "Chan", 600, 0, false)
+        assertEquals(listOf(v), calls)
+        assertEquals(20L, db.libraryDao().getVideo(v)!!.viewCount)
+        // Now known to be music.
+        repo.rememberVideo(v, "", "", "", 0, 0, true)
+        assertEquals(listOf(v, v), calls)
+        assertTrue(db.libraryDao().getVideo(v)!!.isMusic)
+    }
+
+    @Test
     fun `a video's new details find its playlist items by key`() = runBlocking {
         val queries = ArrayList<Pair<String, List<Any?>>>()
         val callback = object : RoomDatabase.QueryCallback {

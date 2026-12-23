@@ -8,9 +8,11 @@ import kotlinx.coroutines.flow.map
  * Local library: history, subscriptions, playlists, likes, feedback and searches. All writes are
  * suspend functions; callers run them off the main thread (Room requires it).
  *
- * Every write to a synced table is reported to [sync] afterwards (library sync, SPEC 4). The
- * original constructor keeps a library without sync (its recorder does nothing); the second one
- * takes the sync engine's recorder: `LibraryRepository(dao, engine.recorder)`.
+ * Every write to a synced table is reported to [sync] afterwards (library sync, SPEC 4); a change
+ * of a video's details, which its synced records show, runs inside
+ * [SyncRecorder.videoDetailsChanging]. The original constructor keeps a library without sync (its
+ * recorder does nothing); the second one takes the sync engine's recorder:
+ * `LibraryRepository(dao, engine.recorder)`.
  */
 class LibraryRepository(
     private val dao: LibraryDao,
@@ -49,19 +51,26 @@ class LibraryRepository(
         val old = dao.getVideo(videoId)
         // "YouTube" / "YouTube Music" are page titles shown before the real title is known.
         val cleanTitle = title.takeUnless { it == "YouTube" || it == "YouTube Music" }.orEmpty()
-        dao.upsertVideo(
-            VideoEntity(
-                videoId = videoId,
-                title = cleanTitle.ifBlank { old?.title.orEmpty() },
-                channelId = channelId.ifBlank { old?.channelId.orEmpty() },
-                channelName = channelName.ifBlank { old?.channelName.orEmpty() },
-                durationSec = if (durationSec > 0) durationSec else old?.durationSec ?: 0,
-                viewCount = if (viewCount > 0) viewCount else old?.viewCount ?: 0L,
-                isMusic = isMusic || old?.isMusic == true,
-                updatedAt = now()
-            )
+        val new = VideoEntity(
+            videoId = videoId,
+            title = cleanTitle.ifBlank { old?.title.orEmpty() },
+            channelId = channelId.ifBlank { old?.channelId.orEmpty() },
+            channelName = channelName.ifBlank { old?.channelName.orEmpty() },
+            durationSec = if (durationSec > 0) durationSec else old?.durationSec ?: 0,
+            viewCount = if (viewCount > 0) viewCount else old?.viewCount ?: 0L,
+            isMusic = isMusic || old?.isMusic == true,
+            updatedAt = now()
         )
+        // The video's watch and playlist items show these details. Only a change goes through
+        // sync (which keeps what they showed), so the playback writes of a known video stay cheap.
+        if (detailsDiffer(old, new)) sync.videoDetailsChanging(videoId) { dao.upsertVideo(new) } else dao.upsertVideo(new)
     }
+
+    /** True if records reading the video's row see other details in [new] (a missing row reads as empty). */
+    private fun detailsDiffer(old: VideoEntity?, new: VideoEntity): Boolean =
+        old?.title.orEmpty() != new.title || old?.channelId.orEmpty() != new.channelId ||
+            old?.channelName.orEmpty() != new.channelName || (old?.durationSec ?: 0) != new.durationSec ||
+            (old?.isMusic == true) != new.isMusic
 
     /**
      * Records the playback position. [newSession] is true for the first write after the video

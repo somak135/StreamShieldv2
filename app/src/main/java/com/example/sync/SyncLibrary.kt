@@ -551,6 +551,19 @@ internal class SyncLibrary(
         if (extra != row.extra) sync.upsert(row.copy(extra = extra))
     }
 
+    /**
+     * A local write of [videoId]'s details ([write], [SyncRecorder.videoDetailsChanging]): its
+     * versioned records keep what they show, as when an applied record changes the row. A
+     * record's next local change drops the kept values and sends the new details.
+     */
+    suspend fun <T> keepingRecords(videoId: String, write: suspend () -> T): T = db.withTransaction {
+        val s = Session(DbSource())
+        val shown = recordsShowing(videoId, except = "", s)
+        val result = write()
+        for ((row, before) in shown) keepShown(row, before, s)
+        result
+    }
+
     private suspend fun ensureBuiltIns() {
         for (builtIn in BuiltInPlaylist.values()) {
             if (lib.getBuiltInPlaylist(builtIn.name) == null) {

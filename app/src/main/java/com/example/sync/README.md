@@ -98,12 +98,14 @@ export JAVA_HOME="/c/Program Files/Android/Android Studio/jbr"   # Windows, Git 
 `app/src/test/java/com/example/sync/`: `SyncCryptoTest`, `SyncMergeTest` and `SyncCodecTest`
 load `sync/test-vectors.json` (keys, seal, batch, join, merge, clears) plus random merge checks;
 `SyncStorageTest` covers the tables, the recorder and the applier (records read back exactly
-as applied); `SyncRoundTripTest` runs the vectors' `roundtrip` case (a batch applied to an empty
-library and read back as for a snapshot gives every record back as it came, in any order and
-batching, and again changes nothing), plus local changes that send unknown fields on;
-`SyncScannerTest` checks that ML Kit's start-up provider is gone and a scan sets ML Kit up;
-`SyncEngineTest` runs two or three devices, each with its own Room database,
-against `FakePostBox` (SPEC 5 in memory behind an OkHttp interceptor). Stage 2:
+as applied; details written here leave other devices' versions as they came; a video's items
+are looked up by key, checked with SQLite's query plan); `SyncRoundTripTest` runs the vectors'
+`roundtrip` case (a batch applied to an empty library and read back as for a snapshot gives
+every record back as it came, in any order and batching, and again changes nothing), plus local
+changes that send unknown fields on; `SyncScannerTest` checks that ML Kit's start-up provider is
+gone and a scan sets ML Kit up (a second set-up does nothing); `SyncEngineTest` runs two or
+three devices, each with its own Room database, against `FakePostBox` (SPEC 5 in memory behind
+an OkHttp interceptor). Stage 2:
 `SyncControllerTest` (the app's side with real engines and `FakePostBox`: start, scanned codes by
 kind, the invitation's time, debounce and cap, pushing on leaving, pulling on coming back, the
 start delay, devices, stop, errors), `SyncScheduleRuleTest`, `SyncWorkerTest` (the hourly job and
@@ -159,7 +161,12 @@ off and on, its sheets and dialog, its place between App and Diagnostics) and `S
   One video's details (title, channel, length, music) are one `videos` row that its `watch` and
   every `pli` of it read; when an applied record changes that row, the video's other records
   first keep what they showed as exact values, so each comes back with its own (a song liked as
-  "Midnight Drive" and watched later as "Midnight Drive (Official Audio)").
+  "Midnight Drive" and watched later as "Midnight Drive (Official Audio)"). The app's own writes
+  of other details (`LibraryRepository.rememberVideo`: a new playback session, a like, a save)
+  do the same through `SyncRecorder.videoDetailsChanging`; writes that keep the details as they
+  were skip it. After playback the watch gets a new version with the new details; an item keeps
+  its own until its next local change. The video's playlist items are found playlist by
+  playlist, by key (`playlist_items` has no index on `videoId`).
   Records with no table to live in keep their whole body there: `clear`, unknown types and
   feedback kinds, the built-in playlists' own `pl` records (their names are fixed in the app;
   Android never makes these), and items of a playlist that is not on this device.

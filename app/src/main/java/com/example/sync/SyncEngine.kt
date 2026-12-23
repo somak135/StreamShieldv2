@@ -590,6 +590,18 @@ class SyncEngine(
         override suspend fun playlistItemChanged(playlistLocalId: Long, videoId: String) =
             guard { library.recordItem(playlistLocalId, videoId) }
 
+        override suspend fun <T> videoDetailsChanging(videoId: String, write: suspend () -> T): T {
+            if (!state.isOn) return write()
+            try {
+                return library.keepingRecords(videoId, write)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Rolled back, the write with it: write without keeping (the library must not fail).
+            }
+            return write()
+        }
+
         override suspend fun <T> recordingAllChanges(block: suspend () -> T): T {
             if (!state.isOn) return block()
             val before = try {

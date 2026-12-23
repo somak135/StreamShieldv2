@@ -38,6 +38,14 @@ interface SyncRecorder {
     /** An item was added to, removed from or moved in a playlist. */
     suspend fun playlistItemChanged(playlistLocalId: Long, videoId: String) {}
 
+    /**
+     * Runs [write], which changes [videoId]'s details (title, channel, length, music) in the
+     * `videos` row. Its watch and playlist items read those details, so they first keep what they
+     * show: a version's content never changes without a new version. The records' next local
+     * change sends the new details. Not a change of its own (nothing to send).
+     */
+    suspend fun <T> videoDetailsChanging(videoId: String, write: suspend () -> T): T = write()
+
     /** Runs [block] (a bulk write such as a backup restore) and records whatever it changed. */
     suspend fun <T> recordingAllChanges(block: suspend () -> T): T = block()
 
