@@ -66,14 +66,28 @@
     // Upright full screen after a swipe below the video, which the app takes natively: the page
     // may only go full screen right after a tap, so the app arms the page
     // (armUprightFullscreen) and sends one tap. That tap stops here, before YouTube or anything
-    // else sees it (these are the first listeners), and its touchend presses YouTube's own
+    // else sees it (these are the first listeners), and its click presses YouTube's own
     // full-screen button (enterUprightFullscreen). Trailing mouse events of the tap stop too.
+    // The press waits for the click: WebView 159 (December 2026) refuses full screen asked for
+    // inside the touchend ("not granted", although the tap counts as a user gesture there) and
+    // grants it inside the click that follows, so the touchend only lets that click through.
+    // On the phone the swipe then went full screen for a moment and slid back.
     var uprightArmedUntil = 0;
     var uprightSwallowUntil = 0;
+    var uprightClickUntil = 0;
+    var uprightClickFallback = 0;
     ['touchstart', 'touchmove', 'pointerdown', 'pointermove', 'pointerup', 'mousedown', 'mouseup', 'click'].forEach(function (type) {
         var trailing = type === 'mousedown' || type === 'mouseup' || type === 'click';
         window.addEventListener(type, function (e) {
             var now = Date.now();
+            if (type === 'click' && e.isTrusted && now <= uprightClickUntil) {
+                uprightClickUntil = 0;
+                clearTimeout(uprightClickFallback);
+                e.stopImmediatePropagation();
+                if (e.cancelable) e.preventDefault();
+                enterUprightFullscreen();
+                return;
+            }
             if (e.isTrusted && (now <= uprightArmedUntil || (trailing && now <= uprightSwallowUntil))) e.stopImmediatePropagation();
         }, true);
     });
@@ -81,9 +95,16 @@
         if (!e.isTrusted || Date.now() > uprightArmedUntil) return;
         uprightArmedUntil = 0;
         uprightSwallowUntil = Date.now() + 350;
+        uprightClickUntil = Date.now() + 350;
+        // Not cancelled: that would stop the click the press waits for.
         e.stopImmediatePropagation();
-        if (e.cancelable) e.preventDefault();
-        enterUprightFullscreen();
+        // No click came (the browser did not take it for a tap): press from here after all.
+        clearTimeout(uprightClickFallback);
+        uprightClickFallback = setTimeout(function () {
+            if (!uprightClickUntil) return;
+            uprightClickUntil = 0;
+            enterUprightFullscreen();
+        }, 300);
     }, { capture: true, passive: false });
 
     // Full screen entered or left: the page lays itself out again (its first full-screen frames
@@ -1938,6 +1959,27 @@
         settingRate = false;
     }
 
+    // YouTube's press and hold on the video plays at 2x until the finger lifts: no speed choice,
+    // so not adopted (the ratechange listener). When the app takes such a touch over (a swipe down
+    // on the video, in or out of full screen) the page gets a touchcancel and YouTube stayed at 2x
+    // for good, which the app then also kept as the speed for every video (found 2026-12-23).
+    // A cancelled touch on the player puts the speed back.
+    var holdTouch = false;
+    window.addEventListener('touchstart', function (e) {
+        var t = e.target;
+        holdTouch = !!(t && t.closest && t.closest('#movie_player, #player-container-id'));
+    }, { capture: true, passive: true });
+    window.addEventListener('touchend', function () { holdTouch = false; }, { capture: true, passive: true });
+    window.addEventListener('touchcancel', function () {
+        if (!holdTouch) return;
+        holdTouch = false;
+        var video = findVideo();
+        if (!video || adActive || Math.abs(video.playbackRate - config.speed) < 0.01) return;
+        var player = hookedPlayer || findPlayer();
+        try { if (player && typeof player.setPlaybackRate === 'function') player.setPlaybackRate(config.speed); } catch (e) {}
+        setRate(video, config.speed);
+    }, { capture: true, passive: true });
+
     function clickSkipButtons() {
         var buttons = document.querySelectorAll(
             '.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, ' +
@@ -2176,6 +2218,8 @@
         video.addEventListener('emptied', function () { stallSince = 0; });
         video.addEventListener('ratechange', function () {
             if (settingRate || adActive || Math.abs(video.playbackRate - config.speed) < 0.01) return;
+            // A finger on the player: YouTube's press-and-hold 2x, not a speed choice.
+            if (holdTouch) return;
             var rate = video.playbackRate;
             if (!video.paused && Date.now() - lastLoadAt > 1500 && rate >= 0.25 && rate <= 3) {
                 // Changed from YouTube's own speed menu: adopt it so the app stays in sync.

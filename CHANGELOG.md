@@ -29,6 +29,13 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **Upright full screen stays.** Swiping down below a video went full screen for a moment and
+  slid back (the newer Android WebView refused the request the way the app made it); it now
+  stays, at any time after the video starts.
+- **Speed no longer sticks at 2x.** Pressing and holding on the video (YouTube's 2x) and then
+  swiping down left the video at 2x, and the app then kept 2x for every video. The speed now goes
+  back, and the hold no longer changes the app's speed.
+
 - **Ask answers in your language.** On YouTube's auto-dubbed videos Ask read a dub's captions
   (Arabic, say) and wrote its suggested questions, and sometimes its answers, in that language.
   It now reads the original sound's captions and always writes in the language chosen in

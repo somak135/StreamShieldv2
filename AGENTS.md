@@ -256,8 +256,12 @@ installs on a phone over USB.
   slides the page down on a black curtain (half the finger's movement); past 30 % or on a flick
   it settles in the middle starting at the finger's speed (cubic Hermite), then the app arms the
   page (`armUprightFullscreen`, 1.5 s) and sends a synthetic tap to the WebView. The page
-  swallows that tap at window capture, and its `touchend` presses YouTube's own
-  `button.fullscreen-icon` (a tap does grant activation). The page's own 60 px pull
+  swallows that tap at window capture, and the tap's `click` presses YouTube's own
+  `button.fullscreen-icon`. Not the `touchend`: WebView 159 (December 2026) refuses full screen
+  asked for inside it ("TypeError: not granted", although `navigator.userActivation.isActive`
+  is true there) and grants it inside the click; on the phone the swipe went full screen for a
+  moment and slid back (the app's 1.5 s timeout). So the touchend is not cancelled (that would
+  stop the click); a press from it is only the fallback when no click follows within 300 ms. The page's own 60 px pull
   (`onUprightFullscreen`) stays as a fallback. A full-screen view arriving within 2 s keeps the
   screen as the phone is held. The full-screen view's first frames show the page in its old
   layout, so a still of the video (PixelCopy) covers it until the page reports
@@ -478,6 +482,11 @@ installs on a phone over USB.
   app button's label or by a small dialog's own text about the app and presses its own Not now /
   Close (else hides it). While the app is hidden it runs only when a prompt could hold playback
   (`playbackMayBeHeld`), to keep the background heartbeat cheap.
+- **YouTube's press and hold on the video** plays at 2x while the finger is down. When the app
+  takes such a touch over (`PlayerDragLayout`, `FullscreenDragLayout`), the page gets a
+  `touchcancel` and YouTube stayed at 2x; the page then reported 2x as the user's speed and the
+  app kept it for every video (found 2026-12-23). `shield.js` (`holdTouch`) does not adopt a rate
+  change while a finger is on the player, and a cancelled touch there puts `config.speed` back.
 - **Like / Dislike buttons** follow the Subscribe pattern (capture-phase stop, sync state call).
   Comments have Like buttons too ("Like this comment …"); they must stay YouTube's.
 - **Fast start warm-up.** `BrowserController.warmUp` must only load while the player page is

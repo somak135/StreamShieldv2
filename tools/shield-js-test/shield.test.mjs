@@ -1222,6 +1222,29 @@ console.log('Speed, SponsorBlock, state reporting');
     const speedLog = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'speed').map((e) => e[1]));
     check('speed change from YouTube\'s own menu is adopted and reported', speedLog.length === 1 && speedLog[0] === '2', speedLog);
 
+    // YouTube's press and hold on the video (2x while the finger is down) is no speed choice;
+    // when the app takes the touch over, the page gets a touchcancel and the speed goes back.
+    const hold = await page.evaluate(async () => {
+        const v = document.querySelector('video');
+        window.__streamShield.setConfig({ speed: 1 });
+        const speedReports = () => window.__bridgeLog.filter((e) => e[0] === 'speed').length;
+        const before = speedReports();
+        const touch = (type) => {
+            const t = new Touch({ identifier: 1, target: v, clientX: 50, clientY: 50 });
+            v.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true,
+                touches: type === 'touchstart' ? [t] : [], changedTouches: [t] }));
+        };
+        touch('touchstart');
+        v.playbackRate = 2;
+        await new Promise((r) => setTimeout(r, 100));
+        const held = v.playbackRate;
+        touch('touchcancel');
+        await new Promise((r) => setTimeout(r, 100));
+        return { held, after: v.playbackRate, reported: speedReports() - before };
+    });
+    check('press-and-hold 2x on the video is not taken as the speed', hold.held === 2 && hold.reported === 0, hold);
+    check('a cancelled hold (the app took the swipe) goes back to the speed', Math.abs(hold.after - 1) < 0.01, hold);
+
     await page.evaluate(() => {
         window.__streamShield.setSponsorSegments('abc123def45', [[3, 8]]);
         document.querySelector('video').currentTime = 3.2;
@@ -2566,7 +2589,13 @@ async function drag(page, selector, dx, dy, steps = 8, keep = false) {
     await page.evaluate(() => {
         const b = document.createElement('button');
         b.className = 'icon-button fullscreen-icon';
-        b.addEventListener('click', () => window.__bridgeLog.push(['fullscreenClick']));
+        // As YouTube's button: it asks for full screen, which the browser grants only inside a
+        // user gesture it accepts (WebView 159 refused it inside the touchend).
+        b.addEventListener('click', () => {
+            window.__bridgeLog.push(['fullscreenClick']);
+            document.documentElement.requestFullscreen().then(() => window.__bridgeLog.push(['fsGranted']),
+                (err) => window.__bridgeLog.push(['fsRefused:' + err.message]));
+        });
         document.body.appendChild(b);
         ['touchstart', 'touchend', 'pointerdown', 'pointerup', 'click'].forEach((t) =>
             document.addEventListener(t, (e) => { if (e.isTrusted) window.__bridgeLog.push(['pageSaw', t]); }));
@@ -2582,13 +2611,21 @@ async function drag(page, selector, dx, dy, steps = 8, keep = false) {
     await drag(page, 'video', 0, 200, 8, true);
     l = await log(['uprightCandidate']);
     check('a touch on the video does not', l.length === 0, l);
+    // The page's own pull below the video (its fallback) may have gone full screen here (desktop
+    // Chromium allows it from a touchend): out of it before the app's way is tried.
+    await page.evaluate(() => document.fullscreenElement && document.exitFullscreen());
+    await sleep(150);
+    await log([]);
     const armed = await page.evaluate(() => window.__streamShield.armUprightFullscreen());
     const box = await page.evaluate(() => { const r = document.querySelector('video').getBoundingClientRect(); return { x: r.left + 20, y: r.top + 20 }; });
     await page.touchscreen.tap(box.x, box.y);
-    await sleep(150);
-    l = await log(['upright', 'fullscreenClick', 'pageSaw']);
+    await sleep(300);
+    l = await log(['upright', 'fullscreenClick', 'pageSaw', 'fs']);
     check('armed: the next tap presses the full-screen button, and the page sees none of it',
-        armed === true && l.join() === 'upright,fullscreenClick', [armed, l]);
+        armed === true && l.filter((k) => !k.startsWith('fs')).join() === 'upright,fullscreenClick', [armed, l]);
+    check('the browser grants that full screen (pressed from the tap\'s click, not its touchend)', l.includes('fsGranted'), l);
+    await page.evaluate(() => document.fullscreenElement && document.exitFullscreen());
+    await sleep(150);
     await page.touchscreen.tap(box.x, box.y);
     await sleep(150);
     l = await log(['upright', 'fullscreenClick', 'pageSaw']);
