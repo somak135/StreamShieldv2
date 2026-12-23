@@ -33,7 +33,8 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
   where you stopped, subscriptions, likes, Watch later, playlists, "Not interested" and searches,
   on every phone (and, with the coming browser extension, computer) that joins. Still no account:
   **Start syncing** on one phone, then **Add a device** shows a code that another phone scans with
-  **Join**; a computer shows a code that the phone scans instead. Everything is encrypted on the
+  **Join**; a computer shows a code that the phone scans instead, and both then show the same six
+  digits so you can check it is your computer that joins. Everything is encrypted on the
   phone before it goes to the post box that passes it on, which cannot read it. It syncs when the
   app opens or closes, shortly after a change, and about hourly in the background.
 - **A gold dot on You** when a newer version is waiting (it goes with the update card).

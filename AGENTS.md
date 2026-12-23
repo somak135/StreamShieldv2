@@ -670,11 +670,17 @@ installs on a phone over USB.
     hidden when the app is left. Never log the secret, auth token or keys. Only builds made with
     `-PwebviewDebug=true` log the codes the app shows (`Sync test code: …`) and accept a "scanned"
     code by broadcast, because emulators cannot scan: `adb shell "am broadcast -a
-    com.example.sync.TEST_SCAN --es code 'ss-sync:1:…'"`.
+    com.example.sync.TEST_SCAN --es code 'ss-sync:1:…'"`. The receiver requires `DUMP`, which
+    adb's shell holds and apps cannot get: keep it so, or any app could hand the phone a code.
+  - **Check code** (SPEC 6): after answering a computer's code, the phone shows six digits the
+    computer must show too; the computer joins only when its user confirms they match.
   - **Post box address**: `-PsyncUrl=https://…` puts one in the build (`BuildConfig.SYNC_URL`);
     without it, Settings → Sync → Post box must be set on the first device (joining devices take
-    it from the code). A post box on the PC is reached from the emulator at `http://10.0.2.2:<port>`
-    (cleartext is allowed only for 10.0.2.2 and localhost, `res/xml/network_security_config.xml`).
+    it from the code). The phone's builds take https only (Android's defaults,
+    `res/xml/network_security_config.xml`). Test builds (debug, or made with
+    `-PwebviewDebug=true`) also reach a post box on the PC over http at 10.0.2.2, localhost or
+    127.0.0.1 (`network_security_config_local.xml`, picked by a manifest placeholder in
+    `app/build.gradle.kts`; `SyncCodec.LOCAL_HTTP_ALLOWED` must match it).
   - Google's code scanner (Play services) brings androidx.fragment 1.0.0; a constraint in
     `app/build.gradle.kts` lifts it, or lint stops the fast build.
   - Robolectric: an `OutlinedTextField` inside an `AlertDialog` never let the test clock settle

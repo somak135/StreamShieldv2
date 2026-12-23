@@ -510,7 +510,8 @@ the choices where the SPEC leaves room: [app/src/main/java/com/example/sync/READ
 - `SyncController` (made by the ViewModel): when the app syncs (`SyncScheduleRule`: 5 s after
   start, on coming to the front, ~30 s after a change while open, at most 2 minutes into a
   stream of changes, on leaving when something waits) and Settings → Sync's state and actions
-  (`SyncUiState`; the invitation QR code is shown for 2 minutes). `SyncWorker`: the hourly
+  (`SyncUiState`; the invitation QR code is shown for 2 minutes; after answering a computer's
+  code, the check code both must show; actions queue, one at a time). `SyncWorker`: the hourly
   WorkManager job (with a network). `SyncScanner`: Google's code scanner (no camera
   permission). The card is `ui/screens/SyncSettings.kt`, the QR drawing `ui/components/QrCode.kt`
   (zxing).

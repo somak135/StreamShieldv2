@@ -32,8 +32,10 @@ Outside the package: `data/AppDatabase.kt` (version 5, `MIGRATION_4_5`), `Offlin
 (the engine, the recorder, a `SyncController`, `syncState`), `MainActivity.kt` (the scanner, the
 test builds' broadcast), `ui/screens/SyncSettings.kt` (the Sync card and its sheets),
 `ui/components/QrCode.kt` (zxing), `data/UserPreferencesRepository.kt` (`syncServerUrl`, in
-backups), `res/xml/network_security_config.xml` (cleartext only to 10.0.2.2 and localhost, for a
-post box on the PC) and `app/build.gradle.kts` (`BuildConfig.SYNC_URL` from `-PsyncUrl`).
+backups), `res/xml/network_security_config.xml` (Android's defaults, the phone's builds) and
+`network_security_config_local.xml` (test builds: cleartext also to 10.0.2.2 and localhost, for
+a post box on the PC) and `app/build.gradle.kts` (`BuildConfig.SYNC_URL` from `-PsyncUrl`; the
+manifest placeholder that picks the network config).
 
 ## How the app uses it
 
@@ -73,7 +75,11 @@ adb -s emulator-5556 shell "am broadcast -a com.example.sync.TEST_SCAN --es code
 ```
 
 The broadcast is handled as a scan (Join or Add a computer): an invitation joins, a computer's
-join code is answered through the post box. `10.0.2.2` is the PC as an emulator sees it.
+join code is answered through the post box. `10.0.2.2` is the PC as an emulator sees it. Only
+senders holding `DUMP` reach the receiver (adb's shell has it, other apps cannot get it), so
+another app cannot hand the phone a code. Plain `http://` post boxes work only in test builds
+(debug, or any build made with `-PwebviewDebug=true`) and only to 10.0.2.2, localhost and
+127.0.0.1; the phone's builds take https only.
 
 ## Tests
 
@@ -101,12 +107,23 @@ off and on, its sheets and dialog, its place between App and Diagnostics) and `S
   those like any others. Same result as "pull, then mark", without having to decide what an
   unversioned local row is during the pull.
 - **When to read the snapshot.** A device reads the snapshot when its cursor is below the
-  snapshot's `base` (the deltas up to `base` were deleted). "Below `oldest`" would also fire
-  when nothing was lost, because batch ids are shared with snapshot parts and need not be
-  consecutive.
+  snapshot's `base` (SPEC 4, "Catching up from a snapshot"), checked on every page of a pull
+  (another device may compact meanwhile), each snapshot group at most once per pull.
 - **Batches from a newer app** are skipped and the cursor moves on (the rest still arrives).
-  The lowest skipped id is remembered; after an app update (`SyncCodec.VERSION` grows) the
-  cursor goes back there. A newer snapshot part makes the updated app start from 0.
+  The lowest skipped id is remembered (`skippedFrom`); after an app update (`SyncCodec.VERSION`
+  grows) the cursor goes back there. A snapshot from a newer app is applied not at all (parts
+  are read in order and the first newer one stops it; one device writes every part with one
+  version): `skippedFrom` becomes the cursor before it + 1 and the cursor its `base`. While
+  `skippedFrom` is set the device sends no snapshot (neither the weekly one nor `snapshotNow`).
+- **Snapshot parts** are filled as far as they go: a part starts at 6 MB of JSON
+  (`snapshotPartBytes`), and one that seals larger than 1.5 MB is cut to about 90% of a part
+  by the ratio just measured. A library that needs more than 4 parts sends none: the sync
+  still succeeds, Diagnostics shows "Library too big for a snapshot" and the next try is at
+  the next occasion (7 days or 2,000 batches later, not every sync). Sealing stops at the
+  fifth part, so the check costs little.
+- **A lost library** (404 `no_space`, SPEC 7) is made again within the same sync: `PUT` the
+  space, cursor 0, the whole library marked as when joining (`markAllForJoin`), pull and push
+  once more (once only). What a newer app had sent went with it, so `skippedFrom` is forgotten.
 - **Clears.** A clear made here gets `u = max(now, previous clear + 1, newest record of the
   type + 1)`, so it covers everything this device knows. A watch or search made after a clear
   gets a `u` above the clear's, so a slow clock cannot clear it away. Covered records are
@@ -157,6 +174,16 @@ off and on, its sheets and dialog, its place between App and Diagnostics) and `S
   cannot scan; a phone only scans one (**Add a computer**). Both Join and Add a computer open
   the same scanner and the code says which it is: an invitation joins, a join code is answered
   (only while syncing), anything else is "not a StreamShield sync code".
+- **Check code** (SPEC 6). After answering a computer's code, Settings shows a dialog with the
+  six digits the computer must show too ("Check that the computer shows 752 218"; if it shows
+  another number, the person chooses No there and makes a new code). The dialog stays until
+  closed (no banner repeats it). The new device's side is in the engine for completeness
+  (`awaitRendezvous` returns a `JoinOffer` and the code, only `confirmJoin` joins); the phone's
+  UI never uses it. A code that was already answered gives "This code was already used. Make a
+  new one on the computer."
+- **Settings actions queue.** One asked while another runs (Stop confirmed during Sync now, a
+  computer's code scanned meanwhile) runs right after it, in the order asked; none is dropped.
+- **"Post box" everywhere.** Messages call the server the post box, as Settings does.
 - **Post box address.** `BuildConfig.SYNC_URL` comes from `-PsyncUrl` (default empty). The
   address set in Settings → Sync → Post box (`syncServerUrl`, kept in backups) wins over it; it
   can be changed only while sync is off (the library lives at that post box). Joining devices
@@ -171,6 +198,6 @@ off and on, its sheets and dialog, its place between App and Diagnostics) and `S
 - **Invitation hidden** after 2 minutes, when its sheet closes, when Settings closes (the sheet
   goes with it) and when the app goes to the background.
 - **Diagnostics** shows changes waiting, other devices heard from, damaged batches skipped, the
-  last error and a newer app syncing; the secret never appears.
+  last error, a newer app syncing and a snapshot left out as too big; the secret never appears.
 - **Post box editing is in place** (under its row, as the Ask key), not in a dialog: a text field
   inside an `AlertDialog` never let Robolectric's test clock settle.
