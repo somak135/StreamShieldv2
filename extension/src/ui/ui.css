@@ -1,0 +1,133 @@
+/* StreamShield Sync: the look of the app (ui/theme/Color.kt). Light: the owner's cream and the
+   logo's colours deepened to about 4.5:1; dark: pure black and the logo's own colours. Both
+   follow the system. */
+
+:root {
+    color-scheme: light dark;
+    --bg: #fcfaf4;
+    --surface: #f7f5ef;
+    --chip: #efeee8;
+    --card: #f1efe9;
+    --hover: #eae8e3;
+    --outline: #cac8c3;
+    --divider: #e3e1dc;
+    --text: #0f0f0f;
+    --text2: #606060;
+    --accent: #c8473a;          /* coral */
+    --gold: #a26b12;
+    --orchid: #9b4db5;
+    --flare: linear-gradient(90deg, #a26b12, #b45a1e, #c8473a, #c03a70, #9b4db5);
+    --on-flare: #ffffff;
+    --wash: linear-gradient(90deg, rgba(162, 107, 18, .14), rgba(200, 71, 58, .14), rgba(155, 77, 181, .14));
+    --ok: #2e7d4f;
+    --warn: #b45a1e;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .08), 0 4px 16px rgba(0, 0, 0, .06);
+    --radius: 12px;
+    font-family: Roboto, "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg: #000000;
+        --surface: #0f0f0f;
+        --chip: #272727;
+        --card: #181818;
+        --hover: #212121;
+        --outline: #3f3f3f;
+        --divider: #272727;
+        --text: #f1f1f1;
+        --text2: #aaaaaa;
+        --accent: #ff886f;
+        --gold: #ffda8c;
+        --orchid: #d77be6;
+        --flare: linear-gradient(90deg, #ffda8c, #ffb276, #ff886f, #f16c9e, #d77be6);
+        --on-flare: #1b1210;
+        --wash: linear-gradient(90deg, rgba(255, 218, 140, .2), rgba(255, 136, 111, .2), rgba(215, 123, 230, .2));
+        --ok: #7fd3a0;
+        --warn: #ffb276;
+        --shadow: none;
+    }
+}
+
+* { box-sizing: border-box; }
+
+[hidden] { display: none !important; }
+
+html, body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 14px;
+    line-height: 20px;
+}
+
+a { color: inherit; text-decoration: none; }
+
+button {
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+}
+
+.icon { fill: currentColor; flex: none; }
+
+/* Buttons: a filled one in the logo's gradient, tonal ones on the chip colour. */
+.btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 36px;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 18px;
+    background: var(--chip);
+    color: var(--text);
+    font-weight: 500;
+    white-space: nowrap;
+    transition: filter 120ms, background 120ms;
+}
+.btn:hover { background: var(--hover); }
+.btn:disabled { opacity: .5; cursor: default; }
+.btn.primary { background: var(--flare); color: var(--on-flare); }
+.btn.primary:hover { filter: brightness(1.06); }
+.btn.text { background: none; padding: 0 12px; color: var(--accent); }
+.btn.text:hover { background: var(--chip); }
+.btn.danger { color: var(--accent); }
+.btn .icon { width: 20px; height: 20px; }
+.btn.icon-only { width: 36px; padding: 0; justify-content: center; }
+
+.brand-text {
+    background: var(--flare);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    font-weight: 700;
+}
+
+.muted { color: var(--text2); }
+.small { font-size: 12px; line-height: 16px; }
+
+.status { display: flex; align-items: center; gap: 8px; color: var(--text2); }
+.status::before {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--outline);
+    flex: none;
+}
+.status.ok::before { background: var(--ok); }
+.status.warn::before { background: var(--warn); }
+.status.warn { color: var(--warn); }
+
+.progress {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 4px;
+    background: rgba(127, 127, 127, .45);
+}
+.progress > span { display: block; height: 100%; background: var(--accent); }
+
+.qr { display: block; border-radius: 8px; }

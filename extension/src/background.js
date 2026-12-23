@@ -1,0 +1,294 @@
+// StreamShield Sync: the background (Chrome: service worker; Firefox: event page).
+//
+// It owns the library store and the sync engine. Content scripts and the extension's own pages
+// talk to it with runtime messages. It syncs on an alarm every 15 minutes, when a YouTube page
+// or the library opens (at most every 2 minutes), and about 30 s after a local change.
+
+import { DEFAULT_SYNC_URL } from './config.js';
+import { fromBase64Url, randomId } from './lib/b64.js';
+import { parseCode } from './lib/crypto.js';
+import { SyncEngine, deviceNameFrom } from './lib/engine.js';
+import { feedsStale, homeFeed, refreshFeeds } from './lib/feeds.js';
+import { LIKED, Library, WATCH_LATER } from './lib/library.js';
+import { PostBox, PostBoxError, describeError, normalizeUrl } from './lib/postbox.js';
+import { ExtensionSettings, IdbStore } from './lib/store.js';
+
+const api = globalThis.browser || globalThis.chrome;
+
+// The sync secret is kept in storage.local. Content scripts never need storage, so only the
+// extension's own pages and this background may read it, not code in a YouTube tab (Chrome 102+;
+// Firefox has no such setting for storage.local).
+try {
+    if (typeof api.storage.local.setAccessLevel === 'function') {
+        const p = api.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+        if (p && p.catch) p.catch(() => {});
+    }
+} catch (e) {}
+
+const settings = new ExtensionSettings(api.storage.local);
+const store = new IdbStore();
+const OPEN_SYNC_EVERY_MS = 2 * 60 * 1000;
+const PUSH_DELAY_MIN = 0.5;
+
+let ready = null;
+
+/** The device identity, the library and the engine (made once per background start). */
+function init() {
+    if (!ready) {
+        ready = (async () => {
+            let { device } = await settings.get('device');
+            if (!device || !device.id) {
+                const brands = (navigator.userAgentData && navigator.userAgentData.brands) || [];
+                device = { id: randomId(), name: deviceNameFrom(navigator.userAgent, brands) };
+                await settings.set({ device });
+            }
+            const library = new Library({ store, deviceId: device.id, onLocalChange: onLocalChange });
+            const engine = new SyncEngine({
+                store, settings, device, defaultUrl: DEFAULT_SYNC_URL,
+                onApplied: (types) => announceChange([...types]),
+                onStatus: () => toPages({ type: 'status' })
+            });
+            return { device, library, engine };
+        })();
+    }
+    return ready;
+}
+
+// ---- Telling pages and tabs ---------------------------------------------------------------------
+
+function toPages(msg) {
+    try {
+        const p = api.runtime.sendMessage(msg);
+        if (p && p.catch) p.catch(() => {});
+    } catch (e) {}
+}
+
+let announceTimer = null;
+let announceTypes = new Set();
+
+/** The library changed: the extension's pages re-read it, YouTube tabs re-check their buttons. */
+function announceChange(types) {
+    types.forEach((t) => announceTypes.add(t));
+    if (announceTimer) return;
+    announceTimer = setTimeout(async () => {
+        const list = [...announceTypes];
+        announceTypes = new Set();
+        announceTimer = null;
+        toPages({ type: 'changed', types: list });
+        if (!list.some((t) => t === 'sub' || t === 'pli' || t === 'fb')) return;
+        try {
+            const tabs = await api.tabs.query({ url: 'https://www.youtube.com/*' });
+            for (const tab of tabs) {
+                const p = api.tabs.sendMessage(tab.id, { type: 'changed' });
+                if (p && p.catch) p.catch(() => {});
+            }
+        } catch (e) {}
+    }, 300);
+}
+
+function onLocalChange(type) {
+    announceChange([type]);
+    schedulePush();
+}
+
+// ---- When to sync -----------------------------------------------------------------------------
+
+async function ensureAlarms() {
+    const a = await api.alarms.get('sync');
+    if (!a) api.alarms.create('sync', { periodInMinutes: 15, delayInMinutes: 1 });
+}
+
+async function schedulePush() {
+    const { engine } = await init();
+    if (!(await engine.getSync())) return;
+    const pending = await api.alarms.get('push');
+    if (!pending) api.alarms.create('push', { delayInMinutes: PUSH_DELAY_MIN });
+}
+
+async function runSync() {
+    const { engine } = await init();
+    if (!(await engine.getSync())) return { ok: false, error: 'not syncing' };
+    return engine.syncNow();
+}
+
+/** A YouTube page or the library opened: sync unless that happened in the last 2 minutes. */
+async function syncIfStale() {
+    const { engine } = await init();
+    if (!(await engine.getSync())) return;
+    const st = await engine.getStatus();
+    const last = Math.max(st.lastOk || 0, st.lastErrorAt || 0);
+    if (Date.now() - last >= OPEN_SYNC_EVERY_MS) runSync();
+}
+
+api.runtime.onInstalled.addListener((details) => {
+    ensureAlarms();
+    init().then(async ({ engine }) => {
+        // Updated: batches from a newer version that were skipped may be readable now.
+        if (details && details.reason === 'update' && await engine.afterUpdate()) runSync();
+    }).catch(() => {});
+});
+api.runtime.onStartup.addListener(() => {
+    ensureAlarms();
+    syncIfStale();
+});
+api.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === 'sync' || alarm.name === 'push') runSync();
+});
+ensureAlarms();
+
+// ---- Messages ---------------------------------------------------------------------------------
+
+/** What a YouTube tab's content script may ask. Everything else needs an extension page. */
+const FROM_TABS = new Set(['pageOpened', 'progress', 'resumeFor', 'subState', 'likeState', 'toggleSub', 'pressLike']);
+
+function fromExtensionPage(sender) {
+    const base = api.runtime.getURL('');
+    return !!sender && typeof sender.url === 'string' && sender.url.startsWith(base) && sender.id === api.runtime.id;
+}
+
+function isList(id) {
+    return id === WATCH_LATER || id === LIKED || /^[A-Za-z0-9_-]{6,64}$/.test(String(id || ''));
+}
+
+async function home(library, { refresh = false, force = false } = {}) {
+    const subs = await library.subscriptions();
+    if (refresh) await refreshFeeds(store, subs.map((s) => s.k), { force });
+    const stale = await feedsStale(store, subs);
+    return {
+        continueWatching: await library.continueWatching(12),
+        uploads: await homeFeed(store, subs, 60),
+        subscriptions: subs.length,
+        stale
+    };
+}
+
+async function handle(msg, sender) {
+    if (!msg || typeof msg.type !== 'string') return { error: 'bad message' };
+    if (!FROM_TABS.has(msg.type) && !fromExtensionPage(sender)) return { error: 'not allowed' };
+    const { library, engine, device } = await init();
+    switch (msg.type) {
+        // From YouTube tabs.
+        case 'pageOpened':
+            syncIfStale();
+            return { ok: true };
+        case 'progress':
+            await library.recordProgress(msg);
+            return { ok: true };
+        case 'resumeFor':
+            return { at: await library.resumeFor(String(msg.videoId || '')) };
+        case 'subState':
+            return { subscribed: await library.isSubscribed(String(msg.channelId || '')) };
+        case 'likeState':
+            return { like: await library.likeState(String(msg.videoId || '')) };
+        case 'toggleSub':
+            return { subscribed: await library.toggleSubscribed(msg.channel || {}) };
+        case 'pressLike':
+            return { like: await library.pressLike(msg.video || {}, msg.kind) };
+
+        // From the popup and the library page.
+        case 'videoState':
+            return library.videoState(String(msg.videoId || ''));
+        case 'toggleList':
+            if (!isList(msg.list)) return { error: 'bad list' };
+            return { inList: await library.toggleInList(msg.list, msg.video || {}) };
+        case 'removeFromList':
+            if (!isList(msg.list)) return { error: 'bad list' };
+            await library.setInList(msg.list, { videoId: msg.videoId }, false);
+            return { ok: true };
+        case 'home':
+            syncIfStale();
+            return home(library, { refresh: !!msg.refresh, force: !!msg.force });
+        case 'history':
+            return { items: await library.history() };
+        case 'removeHistory':
+            await library.removeFromHistory(String(msg.videoId || ''));
+            return { ok: true };
+        case 'clearHistory':
+            await library.clearHistory();
+            return { ok: true };
+        case 'list':
+            return { name: await library.playlistName(msg.list), items: await library.listItems(msg.list) };
+        case 'playlists':
+            return { items: await library.playlists() };
+        case 'subscriptions':
+            return { items: await library.subscriptions() };
+        case 'unsubscribe':
+            await library.setSubscribed({ id: String(msg.channelId || '') }, false);
+            return { ok: true };
+
+        // Sync.
+        case 'syncState':
+            return engine.state();
+        case 'syncStart':
+            if (await engine.getSync()) return { error: 'This browser is already syncing' };
+            return guarded(() => engine.start(msg.url || undefined));
+        case 'syncJoin': {
+            if (await engine.getSync()) return { error: 'This browser is already syncing' };
+            // The page met the phone at the rendezvous and opened its answer.
+            const secret = fromBase64Url(String(msg.s || ''));
+            if (secret.length !== 32) return { error: 'That code could not be read' };
+            return guarded(() => engine.join(secret, msg.url, msg.from || ''));
+        }
+        case 'syncAnswerJoin': {
+            // Another browser shows a join code; the person pasted it here. The secret goes to
+            // the rendezvous sealed for that browser and never reaches this page.
+            if (!(await engine.getSync())) return { error: 'This browser is not syncing' };
+            const code = parseCode(msg.code);
+            if (!code || code.kind !== 'join') return { error: 'That is not a code from StreamShield\'s "Join from another device"' };
+            return guarded(async () => {
+                try {
+                    await engine.answerJoinCode(code);
+                } catch (e) {
+                    // A rendezvous answered before: the code was used (or is a copy).
+                    if (e instanceof PostBoxError && e.code === 'exists') return { error: 'That code was already used. Show a new code on the other browser' };
+                    throw e;
+                }
+                return { ok: true };
+            });
+        }
+        case 'syncNow':
+            return engine.syncNow();
+        case 'syncInvite':
+            return { code: await engine.invite() };
+        case 'syncDevices':
+            return guarded(async () => ({ devices: await engine.devices() }));
+        case 'syncStop':
+            await engine.stop();
+            await api.alarms.clear('push');
+            return { ok: true };
+        case 'setPostBoxUrl':
+            return guarded(async () => ({ url: await engine.setPostBoxUrl(msg.url || '') }));
+        case 'checkPostBox':
+            return guarded(async () => ({ health: await new PostBox(msg.url || await engine.postBoxUrl()).health() }));
+        case 'setDeviceName': {
+            const name = String(msg.name || '').trim().slice(0, 60);
+            if (!name) return { error: 'empty name' };
+            device.name = name;
+            await settings.set({ device });
+            return { name };
+        }
+        case 'defaults':
+            return { defaultUrl: normalizeUrl(DEFAULT_SYNC_URL) };
+        default:
+            return { error: 'unknown message' };
+    }
+}
+
+/** Runs a sync action; failures come back in plain words (and nothing is half-saved). */
+async function guarded(fn) {
+    try {
+        const result = await fn();
+        return result && typeof result === 'object' ? result : { ok: true };
+    } catch (e) {
+        if (e && e.code === 'syncing') return { error: e.message, code: e.code };
+        if (e instanceof PostBoxError) return { error: describeError(e), code: e.code };
+        if (e && e.name === 'SealError') return { error: 'That code could not be read' };
+        if (e instanceof TypeError || (e && /url|http/i.test(String(e.message)))) return { error: 'That post box address does not look right' };
+        return { error: 'Something went wrong' };
+    }
+}
+
+api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    handle(msg, sender).then(sendResponse, () => sendResponse({ error: 'Something went wrong' }));
+    return true;
+});
