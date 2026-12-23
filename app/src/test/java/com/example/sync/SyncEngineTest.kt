@@ -712,6 +712,24 @@ class SyncEngineTest {
     }
 
     @Test
+    fun `test builds reach a post box on the PC over plain http`() = runBlocking {
+        // Unit tests run the debug build: a test build, as one made with -PwebviewDebug=true.
+        assertTrue(SyncCodec.LOCAL_HTTP_ALLOWED)
+        for (pc in listOf("http://localhost:8787", "http://10.0.2.2:8787")) {
+            val a = Phone("Phone A")
+            val b = Phone("Phone B")
+            val started = a.engine.startNew(pc)
+            assertTrue("$pc: ${started.message}", started.ok)
+            val joined = b.engine.joinFromInvite(a.engine.inviteQr()!!)
+            assertTrue("$pc: ${joined.message}", joined.ok)
+            a.repo.subscribe(chan1, "Chan")
+            a.sync()
+            b.sync()
+            assertTrue(pc, b.repo.isSubscribed(chan1))
+        }
+    }
+
+    @Test
     fun `a library the post box lost is made again and every device carries on`() = runBlocking {
         val (a, b) = space("Phone A", "Laptop B")
         a.watch("vid00000001", 100)

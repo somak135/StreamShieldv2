@@ -13,7 +13,7 @@ the app: when it syncs, Settings → Sync, the QR codes, the scanner and the hou
 | `SyncController.kt` | The app's side (stage 2): when to sync, `SyncUiState` for Settings, the Settings actions, scanned codes routed by kind. |
 | `SyncScheduleRule.kt` | When the app syncs on its own (pure; timings in `Timing`). |
 | `SyncWorker.kt` | The hourly WorkManager job (with a network), on while sync is on. |
-| `SyncScanner.kt` | Google's code scanner (Play services shows the camera; no camera permission). |
+| `SyncScanner.kt` | Google's code scanner (Play services shows the camera; no camera permission). Sets ML Kit up right before a scan: the manifest removes ML Kit's `MlKitInitProvider`, which ran at every app start. |
 | `SyncRecorder.kt` | What the library reports after each change; `SyncRecorder.None` without sync. |
 | `SyncLibrary.kt` | Records read back from the library tables, merged records applied to them, join marks, snapshots. |
 | `SyncMerge.kt` | Last writer wins, the watch merge, clears (pure). |
@@ -70,6 +70,9 @@ app shows and accept a "scanned" code by broadcast:
 
 ```sh
 ./gradlew assembleDebug -PwebviewDebug=true -PsyncUrl=http://10.0.2.2:8787   # a post box on the PC
+# or, through adb reverse (localhost on the emulator is the PC's port 8787):
+./gradlew assembleDebug -PwebviewDebug=true -PsyncUrl=http://localhost:8787
+adb -s emulator-5554 reverse tcp:8787 tcp:8787
 adb -s emulator-5554 logcat -s StreamShield | grep "Sync test code"            # after Add a device
 adb -s emulator-5556 shell "am broadcast -a com.example.sync.TEST_SCAN --es code 'ss-sync:1:invite:…'"
 ```
@@ -91,7 +94,11 @@ export JAVA_HOME="/c/Program Files/Android/Android Studio/jbr"   # Windows, Git 
 `app/src/test/java/com/example/sync/`: `SyncCryptoTest`, `SyncMergeTest` and `SyncCodecTest`
 load `sync/test-vectors.json` (keys, seal, batch, join, merge, clears) plus random merge checks;
 `SyncStorageTest` covers the tables, the recorder and the applier (records read back exactly
-as applied); `SyncEngineTest` runs two or three devices, each with its own Room database,
+as applied); `SyncRoundTripTest` runs the vectors' `roundtrip` case (a batch applied to an empty
+library and read back as for a snapshot gives every record back as it came, in any order and
+batching, and again changes nothing), plus local changes that send unknown fields on;
+`SyncScannerTest` checks that ML Kit's start-up provider is gone and a scan sets ML Kit up;
+`SyncEngineTest` runs two or three devices, each with its own Room database,
 against `FakePostBox` (SPEC 5 in memory behind an OkHttp interceptor). Stage 2:
 `SyncControllerTest` (the app's side with real engines and `FakePostBox`: start, scanned codes by
 kind, the invitation's time, debounce and cap, pushing on leaving, pulling on coming back, the
@@ -145,6 +152,10 @@ off and on, its sheets and dialog, its place between App and Diagnostics) and `S
   of any known field the tables give back differently (a position of 12.5 s, a fraction of 1/6
   stored as a Float, an empty title where the table keeps an old one, an unknown playlist kind,
   a fractional `pos`). A local change drops the exact values (the tables are then the truth).
+  One video's details (title, channel, length, music) are one `videos` row that its `watch` and
+  every `pli` of it read; when an applied record changes that row, the video's other records
+  first keep what they showed as exact values, so each comes back with its own (a song liked as
+  "Midnight Drive" and watched later as "Midnight Drive (Official Audio)").
   Records with no table to live in keep their whole body there: `clear`, unknown types and
   feedback kinds, the built-in playlists' own `pl` records (their names are fixed in the app;
   Android never makes these), and items of a playlist that is not on this device.
