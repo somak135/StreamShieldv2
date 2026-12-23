@@ -28,10 +28,12 @@ and Firefox 128+ (Manifest V3, event page). No Safari. No ad blocking in this ve
 - **Library page** (also the extension's options page): Home (Continue watching and new videos of
   your subscriptions from their public feeds), History (remove, clear all), Watch later, Liked
   videos, Playlists, Subscriptions (unsubscribe) and Sync: Start syncing, Join from another device
-  (a code your phone scans, or that you copy into another browser), Add a device (a QR code a
-  phone scans, hidden after 2 minutes; or the code another browser shows, pasted here), the
-  devices, Sync now, Stop syncing on this browser and, under Advanced, the post box address
-  (changeable while not syncing) and this browser's name.
+  (a code your phone scans, or that you copy into another browser; once answered, it joins only
+  after you confirm that both devices show the same six-digit check code), Add a device (a QR
+  code a phone scans, hidden after 2 minutes; or the code another browser shows, pasted here,
+  after which this browser shows the check code), the devices, Sync now, Stop syncing on this
+  browser and, under Advanced, the post box address (changeable while not syncing) and this
+  browser's name.
 
 Syncing runs from the background every 15 minutes, when a YouTube page or the library opens (at
 most every 2 minutes) and about 30 s after a change.
@@ -74,12 +76,13 @@ FFmpeg (to make a test clip). Without Playwright they are skipped.
 
 | File | What it checks |
 |---|---|
-| `test/vectors.test.mjs` | every shared case of `sync/test-vectors.json`: keys, seal, batch, join, merge (both orders, idempotent), clears |
-| `test/engine.test.mjs` | three browsers converge through an in-memory post box (start, invite, a join code answered once); dirty marks; paging; snapshots (folding, parts, old tombstones, each delta counted once); damaged batches; newer-version batches and snapshots kept and read again after an update; starting / joining when the first sync fails; the post box fixed while syncing; offline; wrong codes; clearing history; stop; likes; progress counting |
+| `test/vectors.test.mjs` | the shared cases of `sync/test-vectors.json`: keys, seal, batch, join and its check code (`752 218`), merge (both orders, idempotent), clears |
+| `test/roundtrip.test.mjs`, `test/roundtrip-idb.test.mjs` | the shared storage round trip (`roundtrip` in `sync/test-vectors.json`) on the in-memory store and on IndexedDB in Chromium: every record comes back for a snapshot as it came (unknown fields and types included), nothing pending, idempotent, also after sealing; re-sent as it came after joining |
+| `test/engine.test.mjs` | three browsers converge through an in-memory post box (start, invite, a join code answered once, both sides' check codes); dirty marks; paging; snapshots (folding, old tombstones, each delta counted once, parts filled by sealed size, at most four, a larger state noted and tried 7 days later); catching up from a snapshot (only when its base is above the cursor, once per group per sync, never by `oldest`); damaged batches; newer-version deltas and snapshots per SPEC 4 (`skippedFrom` / `skippedBy`, no snapshot meanwhile, read again by a newer build); a space the post box lost (404 `no_space`, made again once per sync); starting / joining when the first sync fails; the post box fixed while syncing; offline; wrong codes; clearing history; stop; likes; progress counting |
 | `test/resume.test.mjs` | the resume rule, the phone's cases |
 | `test/feeds.test.mjs`, `test/qr.test.mjs`, `test/build.test.mjs` | channel feeds; the QR encoder decoded by jsQR at all sizes; manifests and packages |
 | `test/content.test.mjs` | the content scripts on fixture pages imitating desktop YouTube: progress, ads, resume and its note (also in a tab opened in the background, never writing 0:00 first), autoplay / Next / `t=`, Subscribe and Like only when signed out, channel pages and in-page navigation |
-| `test/extension.test.mjs` | the built extension (host permission for YouTube only: the post box through CORS) in three Chromium profiles syncing through a local fake post box, with the real content scripts: start, the phone invite as a QR code only, a browser joining another by its pasted join code, cross-device resume, likes, joining with the QR code answered at the rendezvous, devices, stop, storage closed to the content script's world, the library page not redrawn while hidden or for every progress write |
+| `test/extension.test.mjs` | the built extension (host permission for YouTube only: the post box through CORS) in three Chromium profiles syncing through a local fake post box, with the real content scripts: start, the phone invite as a QR code only, a browser joining another by its pasted join code (the check code on both sides: No does not join and shows a new code, Yes joins; a code someone answered first is refused), cross-device resume, likes, joining with the QR code answered at the rendezvous (No, then Yes; "your phone" when the phone sends no name), devices, stop, storage closed to the content script's world, the library page not redrawn while hidden or for every progress write. With `SS_SCREENSHOTS=<folder>` it saves the check code views in light and dark |
 
 ## Install for testing
 
@@ -94,9 +97,11 @@ grant access to YouTube at install, the library page shows "Allow on YouTube".
 Then open the library (toolbar button → Open library) → Sync:
 - first device: **Start syncing**;
 - a phone already syncing: **Join from another device**, then on the phone Settings → Sync → Add
-  a device → Add a computer, and scan the code;
+  a device → Add a computer, and scan the code; when both show the same six digits, click
+  **Yes, join** here;
 - another browser already syncing: here, **Join from another device** → **Copy**; there, Sync →
-  Add a device, paste it under "Another browser" and click **Add**.
+  Add a device, paste it under "Another browser" and click **Add**; when both show the same six
+  digits, click **Yes, join** here.
 
 ## How it is built
 
@@ -132,17 +137,24 @@ Choices made where the spec was silent, ambiguous or in conflict, and known limi
    minutes, and the phone on the same network shares the budget). The page asks every 2 s for
    the first 30 s, every 6 s until 3 minutes, then every 30 s (54 calls in 10 minutes), and waits
    30 s after a 429.
-2. **Batches from a newer version** are skipped and noted ("A newer version of StreamShield is
-   syncing; update this extension to keep up"), and the cursor moves past them, so one such batch
-   does not stop all syncing. To keep them on the post box (SPEC 2), the lowest skipped id is
-   remembered (`sync.rewindTo`, 0 for a newer snapshot) and, while it is set, this browser makes
-   no snapshots: a snapshot would make the post box delete the deltas up to its base and replace a
-   snapshot the newer version made. After the extension is updated (`runtime.onInstalled`, reason
-   `update`) the cursor goes back before the first skipped batch and they are read again. Other
-   devices' snapshots may still delete them; that is beyond this browser.
-3. **Snapshots** are fetched when the device's cursor is below the latest snapshot's `base`
-   (deltas up to `base` are the only ones the post box deletes), which is what "below the oldest
-   delta" amounts to; ids are not contiguous, so `oldest` alone cannot tell.
+2. **Batches from a newer version** (SPEC 4): a skipped delta moves the cursor past it and sets
+   `skippedFrom` (the smallest such id) and `skippedBy` (the batch version this code reads,
+   `BATCH_VERSION` in `engine.js`); a fetched snapshot with any part from a newer version is not
+   applied at all, sets `skippedFrom` = min(`skippedFrom`, cursor + 1) and moves the cursor to its
+   `base`. While `skippedFrom` is set the browser sends no snapshot, keeps pushing deltas and shows
+   "A newer version of StreamShield is syncing; update this extension to keep up". Code that reads
+   a newer version than `skippedBy` sets the cursor to min(cursor, `skippedFrom` − 1) at its next
+   pull (and at once after `runtime.onInstalled` with reason `update`). An update that still reads
+   only version 1 changes nothing. Settings saved by the first version of this extension
+   (`rewindTo`) are read as `skippedFrom` = `rewindTo` + 1, `skippedBy` = 1.
+3. **Snapshots**: a pull answer whose snapshot `base` is above the cursor sent makes the browser
+   fetch that snapshot, apply it, move its cursor to the base and go on pulling; each group at most
+   once per sync run (a post box that keeps naming one is not a loop). `oldest` is not used.
+   Snapshots sent have one to four parts filled by their sealed size (each at most 1.5 MB sealed;
+   the part size is measured from the last part sealed). A state that needs more is not sent; the
+   Sync page's Advanced section says so, and it is tried again at the next occasion, which this
+   browser takes to be 7 days or 2,000 deltas later, as the phone does (sealing megabytes at every
+   sync would waste the computer's time).
 4. **Joining with an existing library**: the browser's own records are re-made at their own time
    (`l` / `at`) by this device and marked dirty just before the first pull rather than after it,
    so records that only arrive in that pull are not re-sent as this browser's. Nothing is lost on
@@ -173,26 +185,40 @@ Choices made where the spec was silent, ambiguous or in conflict, and known limi
 13. **Phone wording**: the join instructions name the phone's menu as "Settings → Sync → Add a
     device → Add a computer"; the invite instructions say only "join a sync from Settings → Sync".
     Adjust when the phone's screens are final.
-14. **Two browsers pair through the rendezvous.** SPEC 6 has the new device show a join code that
+14. **Check code** (SPEC 6). The joining side opens the answer, shows "Does <name> show this
+    code?" (the answer's `from`, else "your phone") with the six digits, and joins only on "Yes,
+    join"; "No" forgets the answer, secret included, and shows a new join code. The answering
+    side (a pasted code) shows "Check that the other browser shows 752 218" once its `PUT` was
+    stored; a 409 is "This code was already used. Make a new one on the other browser." The post
+    box deletes an answer once the joining device fetched it, so after that the same code can be
+    answered again (201) without anyone reading it; only an answer still waiting gets 409.
+15. **Two browsers pair through the rendezvous.** SPEC 6 has the new device show a join code that
     an existing *phone* scans. Computers cannot scan, so an existing browser does the phone's part
     with the code pasted: the new browser shows its join code also as text with a Copy button (it
     holds only a rendezvous id and a public key), and Sync → Add a device → "Another browser" on
     the browser already syncing answers it at the post box named in the code (in the background:
     the secret never reaches the page). The invite is offered only as a QR code, never as text, so
     the secret cannot linger in the clipboard or its history.
-15. **Starting and joining** succeed once the space exists (or the code was checked) and the
+16. **Starting and joining** succeed once the space exists (or the code was checked) and the
     secret is saved. If the first sync run then fails, the browser is syncing all the same and the
     status line says "Could not sync: … It will try again."
-16. **The post box address** can be changed only while this browser is not syncing (the space and
+17. **The post box address** can be changed only while this browser is not syncing (the space and
     this browser's place in it belong to the post box in use); while syncing, Advanced shows it
     read-only with "To use another post box, stop syncing on this browser first."
-17. **Snapshot count**: each delta counts once toward the 2,000 (when a pull passes it, this
+18. **Snapshot count**: each delta counts once toward the 2,000 (when a pull passes it, this
     browser's own included); pushing does not count.
-18. **Resume waits without a time limit**, and writes nothing about the video until it has seeked
+19. **Resume waits without a time limit**, and writes nothing about the video until it has seeked
     (or the person moved in the video), so a start at 0:00 can never replace the synced place.
     It looks every 250 ms for 2 minutes of visible time, then every 2 s, never while the tab is
     hidden (a tab opened in the background does not load its video until shown); showing the tab
     or the video playing looks again at once.
-19. **The library page** draws the shown section again only for record types it shows, Home and
+20. **The library page** draws the shown section again only for record types it shows, Home and
     History follow progress at most once a minute, and nothing is drawn while the tab is hidden
     (it is drawn when shown).
+21. **A space the post box lost** (404 `no_space`, SPEC 7): the sync run makes it again with the
+    same secret (`PUT`), sets the cursor to 0, forgets `skippedFrom` (what a newer version sent
+    went with the space), marks the whole library as when starting and pulls and pushes again;
+    once per run, so a post box that keeps answering `no_space` gives the status line "Could not
+    sync: this sync space no longer exists on the post box. It will try again." Joining a space
+    that is gone still fails ("This sync space no longer exists on the post box"): the joining
+    browser does not make it again.
