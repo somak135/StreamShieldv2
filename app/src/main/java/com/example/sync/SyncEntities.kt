@@ -148,6 +148,10 @@ interface SyncDao {
     @Query("SELECT * FROM playlist_items WHERE playlistId = :playlistId ORDER BY position ASC, addedAt ASC")
     suspend fun playlistItems(playlistId: Long): List<PlaylistItemEntity>
 
+    /** Every playlist's item of one video (the records that show its details). */
+    @Query("SELECT * FROM playlist_items WHERE videoId = :videoId")
+    suspend fun itemsOfVideo(videoId: String): List<PlaylistItemEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPlaylistItem(item: PlaylistItemEntity)
 

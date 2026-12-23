@@ -347,7 +347,7 @@ internal class SyncLibrary(
     private suspend fun writeLive(rec: SyncRecord, s: Session) {
         when (rec.t) {
             SyncTypes.WATCH -> {
-                rememberVideo(rec.k, rec.str("ti"), rec.str("ci"), rec.str("cn"), int(rec.long("n")), rec.bool("m"))
+                rememberVideo(rec.k, rec.str("ti"), rec.str("ci"), rec.str("cn"), int(rec.long("n")), rec.bool("m"), rec.id, s)
                 val plays = rec.counts("plays")
                 lib.upsertWatchEntry(
                     WatchEntryEntity(
@@ -394,7 +394,7 @@ internal class SyncLibrary(
             SyncTypes.PLI -> {
                 val (playlistId, videoId) = SyncRecord.splitPliKey(rec.k) ?: return
                 val local = resolvePlaylist(playlistId, s.src) ?: return
-                rememberVideo(videoId, rec.str("ti"), rec.str("ci"), rec.str("cn"), int(rec.long("n")), rec.bool("m"))
+                rememberVideo(videoId, rec.str("ti"), rec.str("ci"), rec.str("cn"), int(rec.long("n")), rec.bool("m"), rec.id, s)
                 val pos = rec.double("pos")
                 // A whole number is the position itself; anything else is ordered by normalizeOrder.
                 val position = if (pos == Math.rint(pos) && pos >= Int.MIN_VALUE && pos <= Int.MAX_VALUE) pos.toInt() else 0
@@ -477,7 +477,24 @@ internal class SyncLibrary(
         }
     }
 
-    private suspend fun rememberVideo(videoId: String, title: String, channelId: String, channelName: String, durationSec: Int, isMusic: Boolean) {
+    /**
+     * Stores a video's details from an applied record ([except], `t|k`). The video's other
+     * records (its watch, its playlist items) read their title, channel, length and music flag
+     * from this one row, so what they show is first kept in their rows' exact values: each
+     * record keeps its own version's content (a song liked as "Midnight Drive" and watched later
+     * as "Midnight Drive (Official Audio)" keeps one title in its `pli` and the other in its
+     * `watch`), and no version's content changes without a new `u`.
+     */
+    private suspend fun rememberVideo(
+        videoId: String,
+        title: String,
+        channelId: String,
+        channelName: String,
+        durationSec: Int,
+        isMusic: Boolean,
+        except: String,
+        s: Session
+    ) {
         if (videoId.isBlank()) return
         val old = lib.getVideo(videoId)
         val new = VideoEntity(
@@ -490,7 +507,46 @@ internal class SyncLibrary(
             isMusic = isMusic || old?.isMusic == true,
             updatedAt = old?.updatedAt ?: now()
         )
-        if (new != old) lib.upsertVideo(new.copy(updatedAt = now()))
+        if (new == old) return
+        // Without a row nothing reads it yet (records write the video before their own row).
+        val shown = if (old != null && showsDifferently(old, new)) recordsShowing(videoId, except, s) else emptyList()
+        lib.upsertVideo(new.copy(updatedAt = now()))
+        for ((row, before) in shown) keepShown(row, before, s)
+    }
+
+    /** True if records of the video would read back other details from [new] than from [old]. */
+    private fun showsDifferently(old: VideoEntity, new: VideoEntity) =
+        old.title != new.title || old.channelId != new.channelId || old.channelName != new.channelName ||
+            old.durationSec != new.durationSec || old.isMusic != new.isMusic
+
+    /** The live versions that read [videoId]'s row (its watch and playlist items) but [except], as they read now. */
+    private suspend fun recordsShowing(videoId: String, except: String, s: Session): List<Pair<SyncRecordEntity, SyncRecord>> {
+        val ids = ArrayList<Pair<String, String>>()
+        ids += SyncTypes.WATCH to videoId
+        for (item in sync.itemsOfVideo(videoId)) {
+            val p = lib.getPlaylist(item.playlistId) ?: continue
+            val syncId = p.builtIn ?: sync.syncIdFor(p.id) ?: continue
+            ids += SyncTypes.PLI to SyncRecord.pliKey(syncId, videoId)
+        }
+        val out = ArrayList<Pair<SyncRecordEntity, SyncRecord>>()
+        for ((t, k) in ids) {
+            if (id(t, k) == except) continue
+            val row = sync.get(t, k)?.takeIf { !it.x } ?: continue
+            val rec = read(t, k, row, s.src)?.takeIf { !it.x } ?: continue
+            out += row to rec
+        }
+        return out
+    }
+
+    /** After the video's row changed: the fields [row]'s record now reads differently keep [before]'s values. */
+    private suspend fun keepShown(row: SyncRecordEntity, before: SyncRecord, s: Session) {
+        val after = read(row.type, row.key, row, s.src) ?: return
+        var extra = row.extra
+        for (field in SyncTypes.FIELDS[row.type].orEmpty()) {
+            if (field !in before.body) continue
+            if (SyncJson.canonical(before.body[field]) != SyncJson.canonical(after.body[field])) extra = withExact(extra, field, before.body[field])
+        }
+        if (extra != row.extra) sync.upsert(row.copy(extra = extra))
     }
 
     private suspend fun ensureBuiltIns() {
