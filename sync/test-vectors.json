@@ -1,0 +1,568 @@
+{
+ "note": "Shared cases for sync/SPEC.md. Every implementation (post box, Android, extension) runs these in its tests.",
+ "keys": {
+  "secretHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "spaceId": "ZHEROCx21RuX12N2TcCdFQ",
+  "authToken": "EHKUGP5wxtVcWaRYtSTis6AeiH53MUA2ze5jONudMGg",
+  "authTokenSha256Hex": "b1ca80d4c2f4876075ea49d0515b9baa97eba1aa4275ef34903b3d92dbb3820f",
+  "encKeyHex": "99fcb4e92f779ab24da1c407bb0484b8e106f2211f80a1f062866f522ba798ee"
+ },
+ "seal": {
+  "note": "Not gzipped: tests open() only.",
+  "keyHex": "99fcb4e92f779ab24da1c407bb0484b8e106f2211f80a1f062866f522ba798ee",
+  "aad": "ss1|ZHEROCx21RuX12N2TcCdFQ|devA|delta",
+  "plaintext": "{\"v\":1,\"device\":\"devA\",\"name\":\"Test phone\",\"at\":1767000000000,\"records\":[{\"t\":\"sub\",\"k\":\"UCabc\",\"u\":1767000000000,\"d\":\"devA\",\"x\":false,\"name\":\"Channel\",\"at\":1767000000000}]}",
+  "sealedBase64": "oKGio6SlpqeoqaqrNe+u2c67949gP5PyY8HwnqnCkeIj0UlLrd2Kj4TJCeWRAiaH9p2EpcbRzKkJRGaR2q2Mptkpej3sJLfqD95Z+Ogi5st44RVkafi4fWxSuwltk3MqglI3s6INfndIeB8tNenmxWpilBFh8b1S4fw3cuiuBIcMGRI8rQmOvgNYLfip23q0END/9N2dTDU8iLqIR/jLIxsjngn0Fr1znxhjSHN4qTKzjSznXU2Deqlt5CfsR85V6oyEWGZXsjdU"
+ },
+ "batch": {
+  "note": "A real batch: gzip(JSON) sealed. Tests open + gunzip + parse.",
+  "keyHex": "99fcb4e92f779ab24da1c407bb0484b8e106f2211f80a1f062866f522ba798ee",
+  "spaceId": "ZHEROCx21RuX12N2TcCdFQ",
+  "device": "devB",
+  "kind": "delta",
+  "aad": "ss1|ZHEROCx21RuX12N2TcCdFQ|devB|delta",
+  "plaintext": "{\"v\":1,\"device\":\"devB\",\"name\":\"Test laptop\",\"at\":1767000500000,\"records\":[{\"t\":\"watch\",\"k\":\"dQw4w9WgXcQ\",\"u\":1767000400000,\"d\":\"devB\",\"x\":false,\"p\":750,\"n\":1200,\"f\":0.625,\"f0\":1766000000000,\"l\":1767000400000,\"m\":false,\"plays\":{\"devB\":2},\"heard\":{\"devB\":700},\"ti\":\"A video\",\"ci\":\"UCxyz\",\"cn\":\"A channel\"}]}",
+  "sealedBase64": "sLGys7S1tre4ubq7t8MKLPPbGUx7Gen3/fookvxTM80Brcq4QpwJDIRf8SIQ707X8TgUiOkWW0tjD0leddV4AqaD8ouwObU0UQVG7X5znk6EWFNB9zb9GGwiaDXaHNgO3vVbNGEs4sreaklrSA17bYLldE7xGY4mk8UaJgHbgupdgVDZ10IlMBDyA4rm9/w6XutWkrIn/3S6iDHerKNWsbEKyJvGkygCpaAICuavvS1qYFLDR+JBYjz6rprwS1nrW0bfAO+OVU3s1vs0vs5z1S7zCf98h3slX4aAU2hx2g5qwfU36bdfxWeDpM3nNny/rQ=="
+ },
+ "join": {
+  "rid": "cmVuZGV6dm91cy1pZC0x",
+  "joinerPrivateHex": "1111111111111111111111111111111111111111111111111111111111111111",
+  "joinerPublicB64u": "BAIX5hfwtkQ5KCePlpmeaaI6TywVK99tbN9m5bgCgtTtGUp968uXcS0t2jyoWqh2Wlb0X8dYWZZS8ol8ZTBuV5Q",
+  "scannerPrivateHex": "2222222222222222222222222222222222222222222222222222222222222222",
+  "scannerPublicB64u": "BNZak5d8qj0bCBhS_1ennkZfFmBXcwS66tUF3TpIWJzzUBheiVNy32Ih6joTdVfkc_3bZ1XwW9UHw8Uz_OnJEoU",
+  "sharedSecretHex": "ccfc261f58193c98ca4ad4a53bbac6f0ee29bc4d48438090446908622ca79af6",
+  "keyHex": "ee57a0b0bb1f9c4d1b414894b72cb23fdb7f57b2c7f24aa25c476c785f7e3c44",
+  "aad": "ss1-join|cmVuZGV6dm91cy1pZC0x",
+  "payload": "{\"s\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"url\":\"https://sync.example.workers.dev\",\"from\":\"Test phone\"}",
+  "sealedBase64": "wMHCw8TFxsfIycrLRjA6MnlMirtUasb/MYDe+uh2GO1AXrVB4dBsgp4gHp5sDOMx2YqzFphs7Kx89UMigluWevAL/5IAq7bBy7ffh8kuryYoVZU1ov3MzO31dMBrHNGYv/llZx6EHCdiQQFq86bO/7bl1JNN2tw/yhwFK/n5JJvMSU9hvv3N0KvnH3g=",
+  "joinQr": "ss-sync:1:join:aHR0cHM6Ly9zeW5jLmV4YW1wbGUud29ya2Vycy5kZXY:cmVuZGV6dm91cy1pZC0x:BAIX5hfwtkQ5KCePlpmeaaI6TywVK99tbN9m5bgCgtTtGUp968uXcS0t2jyoWqh2Wlb0X8dYWZZS8ol8ZTBuV5Q",
+  "inviteQr": "ss-sync:1:invite:aHR0cHM6Ly9zeW5jLmV4YW1wbGUud29ya2Vycy5kZXY:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+ },
+ "merge": [
+  {
+   "name": "sub: a newer version wins",
+   "local": {
+    "t": "sub",
+    "k": "UCchan",
+    "x": false,
+    "name": "Chan",
+    "at": 1000,
+    "u": 100,
+    "d": "A"
+   },
+   "incoming": {
+    "t": "sub",
+    "k": "UCchan",
+    "x": false,
+    "name": "Chan renamed",
+    "at": 1000,
+    "u": 200,
+    "d": "B"
+   },
+   "expected": {
+    "t": "sub",
+    "k": "UCchan",
+    "x": false,
+    "name": "Chan renamed",
+    "at": 1000,
+    "u": 200,
+    "d": "B"
+   }
+  },
+  {
+   "name": "sub: an older version loses",
+   "local": {
+    "t": "sub",
+    "k": "UCchan",
+    "x": false,
+    "name": "Chan",
+    "at": 1000,
+    "u": 300,
+    "d": "A"
+   },
+   "incoming": {
+    "t": "sub",
+    "k": "UCchan",
+    "x": false,
+    "name": "Old",
+    "at": 1000,
+    "u": 200,
+    "d": "B"
+   },
+   "expected": {
+    "t": "sub",
+    "k": "UCchan",
+    "x": false,
+    "name": "Chan",
+    "at": 1000,
+    "u": 300,
+    "d": "A"
+   }
+  },
+  {
+   "name": "sub: equal time, the larger device id wins",
+   "local": {
+    "t": "sub",
+    "k": "UCchan",
+    "x": false,
+    "name": "Chan",
+    "at": 1000,
+    "u": 200,
+    "d": "A"
+   },
+   "incoming": {
+    "t": "sub",
+    "k": "UCchan",
+    "x": false,
+    "name": "From B",
+    "at": 1000,
+    "u": 200,
+    "d": "B"
+   },
+   "expected": {
+    "t": "sub",
+    "k": "UCchan",
+    "x": false,
+    "name": "From B",
+    "at": 1000,
+    "u": 200,
+    "d": "B"
+   }
+  },
+  {
+   "name": "sub: a newer tombstone deletes",
+   "local": {
+    "t": "sub",
+    "k": "UCchan",
+    "x": false,
+    "name": "Chan",
+    "at": 1000,
+    "u": 100,
+    "d": "A"
+   },
+   "incoming": {
+    "t": "sub",
+    "k": "UCchan",
+    "u": 200,
+    "d": "B",
+    "x": true
+   },
+   "expected": {
+    "t": "sub",
+    "k": "UCchan",
+    "u": 200,
+    "d": "B",
+    "x": true
+   }
+  },
+  {
+   "name": "sub: a newer subscription brings it back",
+   "local": {
+    "t": "sub",
+    "k": "UCchan",
+    "u": 200,
+    "d": "B",
+    "x": true
+   },
+   "incoming": {
+    "t": "sub",
+    "k": "UCchan",
+    "x": false,
+    "name": "Back",
+    "at": 300,
+    "u": 300,
+    "d": "A"
+   },
+   "expected": {
+    "t": "sub",
+    "k": "UCchan",
+    "x": false,
+    "name": "Back",
+    "at": 300,
+    "u": 300,
+    "d": "A"
+   }
+  },
+  {
+   "name": "sub: nothing local, the incoming version is taken",
+   "local": null,
+   "incoming": {
+    "t": "sub",
+    "k": "UCchan",
+    "x": false,
+    "name": "Chan",
+    "at": 1000,
+    "u": 50,
+    "d": "B"
+   },
+   "expected": {
+    "t": "sub",
+    "k": "UCchan",
+    "x": false,
+    "name": "Chan",
+    "at": 1000,
+    "u": 50,
+    "d": "B"
+   }
+  },
+  {
+   "name": "watch: newer watching sets position, counts and fractions combine",
+   "local": {
+    "t": "watch",
+    "k": "vid00000001",
+    "x": false,
+    "p": 300,
+    "n": 600,
+    "f": 0.6,
+    "f0": 500,
+    "l": 1000,
+    "m": false,
+    "plays": {
+     "A": 2
+    },
+    "heard": {
+     "A": 280
+    },
+    "ti": "Title A",
+    "ci": "UC1",
+    "cn": "One",
+    "u": 1000,
+    "d": "A"
+   },
+   "incoming": {
+    "t": "watch",
+    "k": "vid00000001",
+    "x": false,
+    "p": 100,
+    "n": 600,
+    "f": 0.2,
+    "f0": 900,
+    "l": 2000,
+    "m": false,
+    "plays": {
+     "B": 1,
+     "A": 1
+    },
+    "heard": {
+     "B": 90
+    },
+    "ti": "",
+    "ci": "",
+    "cn": "",
+    "u": 2000,
+    "d": "B"
+   },
+   "expected": {
+    "t": "watch",
+    "k": "vid00000001",
+    "x": false,
+    "p": 100,
+    "n": 600,
+    "f": 0.6,
+    "f0": 500,
+    "l": 2000,
+    "m": false,
+    "plays": {
+     "A": 2,
+     "B": 1
+    },
+    "heard": {
+     "A": 280,
+     "B": 90
+    },
+    "ti": "Title A",
+    "ci": "UC1",
+    "cn": "One",
+    "u": 2000,
+    "d": "B"
+   }
+  },
+  {
+   "name": "watch: older incoming keeps the local position but raises the furthest point",
+   "local": {
+    "t": "watch",
+    "k": "vid00000001",
+    "x": false,
+    "p": 120,
+    "n": 600,
+    "f": 0.3,
+    "f0": 4000,
+    "l": 5000,
+    "m": false,
+    "plays": {
+     "A": 1
+    },
+    "heard": {
+     "A": 100
+    },
+    "ti": "T",
+    "ci": "UC1",
+    "cn": "One",
+    "u": 5000,
+    "d": "A"
+   },
+   "incoming": {
+    "t": "watch",
+    "k": "vid00000001",
+    "x": false,
+    "p": 550,
+    "n": 600,
+    "f": 0.95,
+    "f0": 2000,
+    "l": 3000,
+    "m": true,
+    "plays": {
+     "B": 3
+    },
+    "heard": {
+     "B": 560
+    },
+    "ti": "T",
+    "ci": "UC1",
+    "cn": "One",
+    "u": 3000,
+    "d": "B"
+   },
+   "expected": {
+    "t": "watch",
+    "k": "vid00000001",
+    "x": false,
+    "p": 120,
+    "n": 600,
+    "f": 0.95,
+    "f0": 2000,
+    "l": 5000,
+    "m": true,
+    "plays": {
+     "B": 3,
+     "A": 1
+    },
+    "heard": {
+     "B": 560,
+     "A": 100
+    },
+    "ti": "T",
+    "ci": "UC1",
+    "cn": "One",
+    "u": 5000,
+    "d": "A"
+   }
+  },
+  {
+   "name": "watch: a newer removal from history wins",
+   "local": {
+    "t": "watch",
+    "k": "vid00000001",
+    "x": false,
+    "p": 300,
+    "n": 600,
+    "f": 0.5,
+    "f0": 900,
+    "l": 1000,
+    "m": false,
+    "plays": {
+     "A": 1
+    },
+    "heard": {
+     "A": 300
+    },
+    "ti": "",
+    "ci": "",
+    "cn": "",
+    "u": 1000,
+    "d": "A"
+   },
+   "incoming": {
+    "t": "watch",
+    "k": "vid00000001",
+    "u": 2000,
+    "d": "B",
+    "x": true
+   },
+   "expected": {
+    "t": "watch",
+    "k": "vid00000001",
+    "u": 2000,
+    "d": "B",
+    "x": true
+   }
+  },
+  {
+   "name": "watch: a watch after a removal brings it back with its own counts only",
+   "local": {
+    "t": "watch",
+    "k": "vid00000001",
+    "u": 2000,
+    "d": "B",
+    "x": true
+   },
+   "incoming": {
+    "t": "watch",
+    "k": "vid00000001",
+    "x": false,
+    "p": 40,
+    "n": 600,
+    "f": 0.07,
+    "f0": 3000,
+    "l": 3000,
+    "m": false,
+    "plays": {
+     "A": 1
+    },
+    "heard": {
+     "A": 40
+    },
+    "ti": "T",
+    "ci": "UC1",
+    "cn": "One",
+    "u": 3000,
+    "d": "A"
+   },
+   "expected": {
+    "t": "watch",
+    "k": "vid00000001",
+    "x": false,
+    "p": 40,
+    "n": 600,
+    "f": 0.07,
+    "f0": 3000,
+    "l": 3000,
+    "m": false,
+    "plays": {
+     "A": 1
+    },
+    "heard": {
+     "A": 40
+    },
+    "ti": "T",
+    "ci": "UC1",
+    "cn": "One",
+    "u": 3000,
+    "d": "A"
+   }
+  },
+  {
+   "name": "fb: a newer dislike replaces an older one",
+   "local": {
+    "t": "fb",
+    "k": "DISLIKED:vid1",
+    "u": 10,
+    "d": "A",
+    "x": false,
+    "tt": "video",
+    "at": 10
+   },
+   "incoming": {
+    "t": "fb",
+    "k": "DISLIKED:vid1",
+    "u": 20,
+    "d": "B",
+    "x": true
+   },
+   "expected": {
+    "t": "fb",
+    "k": "DISLIKED:vid1",
+    "u": 20,
+    "d": "B",
+    "x": true
+   }
+  },
+  {
+   "name": "pli: removal from Watch later",
+   "local": {
+    "t": "pli",
+    "k": "WATCH_LATER|vid1",
+    "u": 10,
+    "d": "A",
+    "x": false,
+    "pos": 1,
+    "at": 10,
+    "ti": "T",
+    "ci": "UC1",
+    "cn": "One",
+    "n": 60,
+    "m": false
+   },
+   "incoming": {
+    "t": "pli",
+    "k": "WATCH_LATER|vid1",
+    "u": 11,
+    "d": "A",
+    "x": true
+   },
+   "expected": {
+    "t": "pli",
+    "k": "WATCH_LATER|vid1",
+    "u": 11,
+    "d": "A",
+    "x": true
+   }
+  }
+ ],
+ "clears": [
+  {
+   "name": "clear of watch removes older watches only",
+   "clear": {
+    "t": "clear",
+    "k": "watch",
+    "u": 5000,
+    "d": "A",
+    "x": false
+   },
+   "records": [
+    {
+     "t": "watch",
+     "k": "old1",
+     "x": false,
+     "p": 0,
+     "n": 600,
+     "f": 0,
+     "f0": 0,
+     "l": 4000,
+     "m": false,
+     "plays": {},
+     "heard": {},
+     "ti": "",
+     "ci": "",
+     "cn": "",
+     "u": 4000,
+     "d": "B"
+    },
+    {
+     "t": "watch",
+     "k": "new1",
+     "x": false,
+     "p": 0,
+     "n": 600,
+     "f": 0,
+     "f0": 0,
+     "l": 6000,
+     "m": false,
+     "plays": {},
+     "heard": {},
+     "ti": "",
+     "ci": "",
+     "cn": "",
+     "u": 6000,
+     "d": "B"
+    },
+    {
+     "t": "sub",
+     "k": "UCchan",
+     "x": false,
+     "name": "Chan",
+     "at": 1000,
+     "u": 1000,
+     "d": "B"
+    }
+   ],
+   "expectedDeleted": [
+    "watch|old1"
+   ],
+   "expectedKept": [
+    "watch|new1",
+    "sub|UCchan"
+   ]
+  }
+ ]
+}
