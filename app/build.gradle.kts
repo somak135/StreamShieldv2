@@ -29,6 +29,14 @@ android {
       "WEBVIEW_DEBUG",
       ((project.findProperty("webviewDebug") as String?) == "true").toString()
     )
+    // Library sync's post box (sync/server/), e.g. -PsyncUrl=https://sync.example.workers.dev.
+    // Empty: the address is typed in Settings → Sync → Post box (every sync QR code carries it too).
+    buildConfigField(
+      "String",
+      "SYNC_URL",
+      "\"" + ((project.findProperty("syncUrl") as String?) ?: "").trim()
+        .replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+    )
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -162,6 +170,15 @@ dependencies {
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
+  // Library sync (sync/): QR codes are drawn with zxing and scanned with Google's code scanner,
+  // which needs no camera permission (Google Play services shows the camera).
+  implementation(libs.zxing.core)
+  implementation(libs.play.services.code.scanner)
+  constraints {
+    // Play services bring androidx.fragment 1.0.0, which lint refuses next to the activity
+    // result APIs (InvalidFragmentVersionForActivityResult, fatal in the fast build).
+    implementation(libs.androidx.fragment) { because("play-services-base depends on fragment 1.0.0") }
+  }
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   // Compose UI tests under Robolectric (unit tests run for debug only; the activity they draw in
@@ -172,6 +189,8 @@ dependencies {
   testImplementation(libs.junit)
   // testImplementation(libs.kotlinx.coroutines.test)
   testImplementation(libs.robolectric)
+  // The sync worker's schedule (WorkManagerTestInitHelper, TestListenableWorkerBuilder).
+  testImplementation(libs.androidx.work.testing)
   androidTestImplementation(platform(libs.androidx.compose.bom))
   androidTestImplementation(libs.androidx.compose.ui.test.junit4)
   androidTestImplementation(libs.androidx.espresso.core)
