@@ -97,6 +97,34 @@ describe('snapshot groups', () => {
         expect((await getSnapshot(space)).parts.map((p) => p.blob)).toEqual(['part0', 'part1']);
     });
 
+    it('a part sent again completes the group when completing failed the first time', async () => {
+        const space = await newSpace();
+        const d1 = await space.postDelta('covered');
+        const d2 = await space.postDelta('newer');
+        // Every part stored, the group never marked complete: what a failed completion leaves.
+        const insert = env.DB.prepare(
+            "INSERT INTO batches (space, device, kind, blob, size, at, grp, part, parts, base) VALUES (?1, ?2, 'snapshot', ?3, ?4, 0, 'stuck', ?5, 2, ?6)",
+        );
+        await env.DB.batch([
+            env.DB.prepare("INSERT INTO snapshots (space, grp, base, parts, complete, created) VALUES (?1, 'stuck', ?2, 2, 0, 0)")
+                .bind(space.spaceId, d1),
+            insert.bind(space.spaceId, space.device, 'p0', 2, 0, d1),
+            insert.bind(space.spaceId, space.device, 'p1', 2, 1, d1),
+        ]);
+        expect((await space.batches()).snapshot).toBeNull();
+
+        const stored = await env.DB.prepare("SELECT id FROM batches WHERE space = ?1 AND grp = 'stuck' AND part = 1")
+            .bind(space.spaceId)
+            .first();
+        expect(await space.postPart({ blob: 'p1', group: 'stuck', part: 1, parts: 2, base: d1 })).toBe(stored.id);
+
+        const page = await space.batches();
+        expect(page.snapshot).toEqual({ group: 'stuck', base: d1, parts: 2 });
+        expect(page.batches.map((b) => b.id)).toEqual([d2]);
+        expect((await getSnapshot(space)).parts.map((p) => p.blob)).toEqual(['p0', 'p1']);
+        expect(await space.bytes()).toBe(await actualBytes(space));
+    });
+
     it('the last part arriving twice at once completes the group once', async () => {
         const space = await newSpace();
         const d1 = await space.postDelta('d1');
@@ -144,7 +172,6 @@ describe('snapshot groups', () => {
             { part: 0.5 },
             { part: '0' },
             { parts: 0 },
-            { parts: MAX_PARTS + 1 },
             { parts: undefined },
             { base: undefined },
             { base: -1 },
@@ -155,6 +182,8 @@ describe('snapshot groups', () => {
         for (const change of bad) {
             await expectError(await space.postSnapshot({ ...ok, ...change }), 400, 'bad_request');
         }
+        // More parts than a snapshot download can carry (MAX_PARTS): too large.
+        await expectError(await space.postSnapshot({ ...ok, parts: MAX_PARTS + 1 }), 413, 'too_large');
         await space.postPart(ok);
         // The group's parts and base cannot change later.
         await expectError(await space.postSnapshot({ ...ok, part: 1, parts: 3 }), 400, 'bad_request');
@@ -264,15 +293,15 @@ describe('GET /v1/spaces/{spaceId}/snapshot', () => {
     it('sends a large snapshot part by part', async () => {
         const space = await newSpace();
         const d1 = await space.postDelta('x');
-        const parts = 5;
+        const parts = MAX_PARTS;
         const blobs = Array.from({ length: parts }, (_, i) => String.fromCharCode(65 + i).repeat(1_400_000));
-        for (const part of [4, 1, 3, 0, 2]) {
+        for (const part of [3, 1, 0, 2]) {
             await space.postPart({ blob: blobs[part], group: 'large', part, parts, base: d1 });
         }
         const snap = await getSnapshot(space);
         expect(snap.group).toBe('large');
         expect(snap.base).toBe(d1);
-        expect(snap.parts.map((p) => p.part)).toEqual([0, 1, 2, 3, 4]);
+        expect(snap.parts.map((p) => p.part)).toEqual([0, 1, 2, 3]);
         expect(snap.parts.every((p, i) => p.blob === blobs[i] && p.device === space.device)).toBe(true);
     });
 

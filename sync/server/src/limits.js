@@ -13,8 +13,11 @@ export const MAX_SPACE_BYTES = 50_000_000;
  * database (rows, indexes and pairing bodies need room too). Reaching it is 507 space_full.
  */
 export const MAX_TOTAL_BYTES = 400_000_000;
-/** Most parts a snapshot group may have (keeps a snapshot download under D1's 50 queries). */
-export const MAX_PARTS = 40;
+/**
+ * Most parts a snapshot group may have (6 MB sealed). GET /snapshot sends every part in one
+ * answer, which costs about 1.5 ms of CPU per part; the free plan allows 10 ms per request.
+ */
+export const MAX_PARTS = 4;
 
 /** Batches per answer when `limit` is not given, and the most a client may ask for. */
 export const PAGE_DEFAULT = 100;

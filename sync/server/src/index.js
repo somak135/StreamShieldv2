@@ -371,16 +371,26 @@ async function postBatch(request, db, spaceId, now) {
  *    (the other already covers everything up to its larger base);
  *  - otherwise it becomes the space's snapshot: deltas with id <= base, the other complete
  *    groups and unfinished groups with a smaller base are deleted.
+ * A part sent again also completes its group if every part is there but completing failed the
+ * first time (the device got an error and tries again).
  */
 async function postSnapshotPart(db, spaceId, auth, body, blob, now) {
     const { group, part, parts, base } = body;
     if (typeof group !== 'string' || !GROUP.test(group)) throw badRequest();
-    if (!isCount(parts, 1, MAX_PARTS) || !isCount(part, 0, parts - 1)) throw badRequest();
+    if (!isCount(parts, 1, Number.MAX_SAFE_INTEGER) || !isCount(part, 0, parts - 1)) throw badRequest();
     if (!isCount(base, 0, Number.MAX_SAFE_INTEGER)) throw badRequest();
+    // A larger snapshot could not be sent back within the free plan's CPU time (see MAX_PARTS).
+    if (parts > MAX_PARTS) throw new HttpError(413, 'too_large');
 
     const [, groupRow, partRow, freedRow, topRow] = await db.batch([
         touchDevice(db, spaceId, auth.device, now),
-        db.prepare('SELECT base, parts FROM snapshots WHERE space = ?1 AND grp = ?2').bind(spaceId, group),
+        db
+            .prepare(
+                'SELECT base, parts, complete, ' +
+                    '(SELECT COUNT(*) FROM batches b WHERE b.space = s.space AND b.grp = s.grp) AS have ' +
+                    'FROM snapshots s WHERE space = ?1 AND grp = ?2',
+            )
+            .bind(spaceId, group),
         db.prepare('SELECT id FROM batches WHERE space = ?1 AND grp = ?2 AND part = ?3').bind(spaceId, group, part),
         // What completing this group would delete, so a snapshot can still be stored (and free
         // the space) when deltas have filled it.
@@ -397,7 +407,11 @@ async function postSnapshotPart(db, spaceId, auth, body, blob, now) {
     ]);
     const known = groupRow.results[0];
     if (known && (known.base !== base || known.parts !== parts)) throw badRequest();
-    if (partRow.results[0]) return json(200, { id: partRow.results[0].id });
+    const stored = partRow.results[0];
+    if (stored) {
+        if (known && known.complete === 0 && known.have >= parts) await completeGroup(db, spaceId, group, base, now);
+        return json(200, { id: stored.id });
+    }
     if (base > topRow.results[0].top) throw badRequest();
     const freed = freedRow.results[0].freed;
     if (auth.bytes - freed + blob.length > MAX_SPACE_BYTES) throw new HttpError(507, 'space_full');
