@@ -28,6 +28,8 @@ try {
 const settings = new ExtensionSettings(api.storage.local);
 const store = new IdbStore();
 const OPEN_SYNC_EVERY_MS = 2 * 60 * 1000;
+/** A join code someone (or this browser) already answered (SPEC 6). The page adds no full stop. */
+const CODE_ALREADY_USED = 'This code was already used. Make a new one on the other browser';
 const PUSH_DELAY_MIN = 0.5;
 
 let ready = null;
@@ -224,7 +226,8 @@ async function handle(msg, sender) {
             return guarded(() => engine.start(msg.url || undefined));
         case 'syncJoin': {
             if (await engine.getSync()) return { error: 'This browser is already syncing' };
-            // The page met the phone at the rendezvous and opened its answer.
+            // The page met the other device at the rendezvous, opened its answer and the person
+            // confirmed that both devices show the same check code (SPEC 6).
             const secret = fromBase64Url(String(msg.s || ''));
             if (secret.length !== 32) return { error: 'That code could not be read' };
             return guarded(() => engine.join(secret, msg.url, msg.from || ''));
@@ -236,14 +239,18 @@ async function handle(msg, sender) {
             const code = parseCode(msg.code);
             if (!code || code.kind !== 'join') return { error: 'That is not a code from StreamShield\'s "Join from another device"' };
             return guarded(async () => {
+                let answered;
                 try {
-                    await engine.answerJoinCode(code);
+                    answered = await engine.answerJoinCode(code);
                 } catch (e) {
-                    // A rendezvous answered before: the code was used (or is a copy).
-                    if (e instanceof PostBoxError && e.code === 'exists') return { error: 'That code was already used. Show a new code on the other browser' };
+                    // A rendezvous answered before: the code was used, by this browser or by
+                    // someone else who saw it (SPEC 6).
+                    if (e instanceof PostBoxError && e.code === 'exists') return { error: CODE_ALREADY_USED, code: 'exists' };
                     throw e;
                 }
-                return { ok: true };
+                if (!answered) return { error: 'This browser is not syncing' };
+                // The other browser shows the same code before it joins.
+                return { ok: true, check: answered.check };
             });
         }
         case 'syncNow':

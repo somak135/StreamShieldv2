@@ -2,9 +2,11 @@
 // ("three computers"), syncing through a fake post box served over HTTP. The real content
 // scripts run on fixture pages imitating desktop YouTube.
 //
-// A starts syncing and watches a video; B joins with A's invite code and gets A's history and
-// subscription; a position A stopped at continues on B; B's like reaches A; C joins with the
-// QR code (read from the page with jsQR) that a "phone" answers at the rendezvous.
+// A starts syncing and watches a video; B joins with its join code pasted into A, after the
+// check code (SPEC 6): No first (B does not join and shows a new code), then Yes; B gets A's
+// history and subscription; a position A stopped at continues on B; B's like reaches A; C joins
+// with the QR code (read from the page with jsQR) that a "phone" answers at the rendezvous, again
+// No first, then Yes.
 //
 // Run: NODE_PATH=$(npm root -g) node --test test/extension.test.mjs   (needs playwright + ffmpeg)
 
@@ -18,7 +20,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { build } from '../scripts/build.mjs';
-import { answerJoin, parseCode } from '../src/lib/crypto.js';
+import { answerJoin, joinCode as makeJoinCode, newJoinKeys, parseCode, randomId } from '../src/lib/crypto.js';
 import { FakePostBox } from './fake-postbox.mjs';
 import { CHANNEL_A, watchPage } from './fixtures/youtube.mjs';
 
@@ -106,6 +108,20 @@ async function launch(name) {
     return b;
 }
 
+// With SS_SCREENSHOTS=<folder>, the check code views are saved there in light and dark, to look at.
+const SHOTS = process.env.SS_SCREENSHOTS || '';
+
+async function shot(page, name) {
+    if (!SHOTS) return;
+    const panel = page.locator('.panel', { has: page.locator('.check') }).first();
+    for (const scheme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await page.waitForTimeout(300);   // buttons fade their colour (120 ms)
+        await panel.screenshot({ path: path.join(SHOTS, name + '-' + scheme + '.png') });
+    }
+    await page.emulateMedia({ colorScheme: null });
+}
+
 async function waitFor(fn, what, timeout = 20000) {
     const end = Date.now() + timeout;
     for (;;) {
@@ -176,15 +192,59 @@ test('three browsers sync through the post box', { skip, timeout: 240000 }, asyn
     assert.equal(await a.lib.getByRole('button', { name: /copy/i }).count(), 0);
 
     // B joins from A, browser to browser: B shows a join code (no secret in it), it is pasted
-    // into A, and A answers at the post box.
+    // into A, and A answers at the post box. Both then show the check code; B joins only when
+    // the person says they match.
     assert.equal(await b.lib.getByPlaceholder('ss-sync:1:invite:…').count(), 0, 'no invite to paste');
     await b.lib.getByRole('button', { name: 'Join from another device' }).click();
     const joinText = await b.lib.getByLabel('Join code').inputValue();
     assert.match(joinText, /^ss-sync:1:join:/);
     assert.equal(await readQr(b.lib), joinText);
-    await a.lib.getByLabel('Code from the other browser').fill(joinText);
+    const answerOnA = async (code) => {
+        await a.lib.getByLabel('Code from the other browser').fill(code);
+        await a.lib.getByRole('button', { name: 'Add', exact: true }).click();
+        const shown = a.lib.locator('.check-lead', { hasText: 'Check that the other browser shows' });
+        await shown.waitFor();
+        const check = (await shown.locator('.check-code').textContent()).trim();
+        assert.match(check, /^\d{3} \d{3}$/);
+        assert.equal((await shown.textContent()).replace(/\s+/g, ' ').trim(), 'Check that the other browser shows ' + check);
+        return check;
+    };
+    const asked = (page, who) => page.getByRole('heading', { name: 'Does ' + who + ' show this code?' });
+    // Also when the other device shows no number (someone else answered first, SPEC 6).
+    const HINT = 'Join only if the numbers are the same. If they differ, or the other device shows no number, choose No for a new code.';
+    const hint = async (page) => (await page.locator('.check .hint').textContent()).trim();
+
+    // First answer: the person says No. B does not join, forgets it and shows a new code.
+    const check1 = await answerOnA(joinText);
+    await asked(b.lib, stateA.deviceName).waitFor({ timeout: 20000 });
+    assert.equal((await b.lib.locator('.check-code').textContent()).trim(), check1, 'both show the same code');
+    assert.equal(await hint(b.lib), HINT);
+    await shot(a.lib, 'answered');
+    await shot(b.lib, 'confirm');
+    assert.equal((await b.msg({ type: 'syncState' })).syncing, false, 'not joined before Yes');
+    await b.lib.getByRole('button', { name: 'No', exact: true }).click();
+    await b.lib.getByText(/^Not joined/).waitFor();
+    const joinText2 = await b.lib.getByLabel('Join code').inputValue();
+    assert.notEqual(joinText2, joinText, 'a new code');
+    assert.equal(await readQr(b.lib), joinText2);
+    assert.equal((await b.msg({ type: 'syncState' })).syncing, false, 'No does not join');
+    // A code someone else answered first (their answer still waits at the post box): A's
+    // answer is refused in plain words (409 exists), with no check code.
+    const taken = makeJoinCode(url, randomId(), (await newJoinKeys()).publicRaw);
+    const first = await answerJoin(taken, crypto.getRandomValues(new Uint8Array(32)), url, 'Someone else');
+    assert.equal((await fetch(url + '/v1/rendezvous/' + first.rid, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(first.body)
+    })).status, 201);
+    await a.lib.getByLabel('Code from the other browser').fill(taken);
     await a.lib.getByRole('button', { name: 'Add', exact: true }).click();
-    await a.lib.getByText(/The other browser joins/).waitFor();
+    await a.lib.getByText('This code was already used. Make a new one on the other browser.').waitFor();
+    assert.equal(await a.lib.locator('.check-code').count(), 0, 'no check code for a refused answer');
+
+    // The new code: Yes joins.
+    const check2 = await answerOnA(joinText2);
+    await asked(b.lib, stateA.deviceName).waitFor({ timeout: 20000 });
+    assert.equal((await b.lib.locator('.check-code').textContent()).trim(), check2);
+    await b.lib.getByRole('button', { name: 'Yes, join' }).click();
     await b.lib.getByText('Joined with ' + stateA.deviceName + '.').waitFor({ timeout: 20000 });
     await b.lib.getByText(/^Synced /).first().waitFor();
     // Not a join code: refused in plain words.
@@ -216,17 +276,35 @@ test('three browsers sync through the post box', { skip, timeout: 240000 }, asyn
     assert.deepEqual(liked.items.map((r) => r.videoId), ['vidCCCCCCC03']);
     assert.equal(liked.items[0].ti, 'Third video');
 
-    // C: joins by showing a code that a phone scans and answers at the rendezvous.
+    // C: joins by showing a code that a phone scans and answers at the rendezvous. The phone
+    // shows the check code once its PUT succeeded; C asks whether it matches.
     const c = await launch('c');
     await c.lib.getByRole('button', { name: 'Join from another device' }).click();
     await c.lib.locator('svg.qr').waitFor();
-    const joinCode = await readQr(c.lib);
-    assert.match(joinCode, /^ss-sync:1:join:/);
-    const answer = await answerJoin(joinCode, parseCode(invite).secret, url, 'Test phone');
-    const put = await fetch(url + '/v1/rendezvous/' + answer.rid, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(answer.body)
-    });
-    assert.equal(put.status, 201);
+    const phoneAnswers = async (from) => {
+        const joinCode = await readQr(c.lib);
+        assert.match(joinCode, /^ss-sync:1:join:/);
+        const answer = await answerJoin(joinCode, parseCode(invite).secret, url, from);
+        const put = await fetch(url + '/v1/rendezvous/' + answer.rid, {
+            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(answer.body)
+        });
+        assert.equal(put.status, 201);
+        return answer.check;
+    };
+    // A phone that sends no name is "your phone". No: not joined.
+    const phoneCheck1 = await phoneAnswers('');
+    await asked(c.lib, 'your phone').waitFor({ timeout: 20000 });
+    assert.equal((await c.lib.locator('.check-code').textContent()).trim(), phoneCheck1);
+    assert.equal(await hint(c.lib), HINT);
+    await c.lib.getByRole('button', { name: 'No', exact: true }).click();
+    await c.lib.getByText(/^Not joined/).waitFor();
+    assert.equal((await c.msg({ type: 'syncState' })).syncing, false, 'No does not join');
+    // The new code, answered by "Test phone": Yes joins.
+    const phoneCheck2 = await phoneAnswers('Test phone');
+    await asked(c.lib, 'Test phone').waitFor({ timeout: 20000 });
+    assert.equal((await c.lib.locator('.check-code').textContent()).trim(), phoneCheck2);
+    assert.equal((await c.msg({ type: 'syncState' })).syncing, false, 'not joined before Yes');
+    await c.lib.getByRole('button', { name: 'Yes, join' }).click();
     await c.lib.getByText('Joined with Test phone.').waitFor({ timeout: 20000 });
     assert.ok((await c.msg({ type: 'history' })).items.some((r) => r.k === 'vidAAAAAAA01'));
     assert.deepEqual((await c.msg({ type: 'list', list: 'LIKED' })).items.map((r) => r.videoId), ['vidCCCCCCC03']);

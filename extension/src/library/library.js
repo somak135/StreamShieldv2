@@ -3,7 +3,7 @@
 
 import { toBase64Url } from '../lib/b64.js';
 import { joinCode, newJoinKeys, openJoinAnswer, randomId } from '../lib/crypto.js';
-import { PostBox, PostBoxError, describeError, normalizeUrl } from '../lib/postbox.js';
+import { JOIN_POLL_MS, PostBox, PostBoxError, describeError, joinPollDelay, normalizeUrl } from '../lib/postbox.js';
 import { encodeQr } from '../vendor/qr.js';
 import {
     api, ask, channelUrl, formatTime, h, icon, qrSvg, statusLine, thumb, timeAgo, watchUrl
@@ -313,16 +313,6 @@ async function renderSubscriptions() {
 const INVITE_SHOWN_MS = 2 * 60 * 1000;
 const JOIN_WAIT_MS = 10 * 60 * 1000;
 
-/**
- * How often to ask the post box for the phone's answer: every 2 s at first, then less often,
- * so the whole wait stays under the post box's 60 calls per 10 minutes (sync/SPEC.md 5, 6).
- */
-function joinPollDelay(elapsedMs) {
-    if (elapsedMs < 30000) return 2000;
-    if (elapsedMs < 180000) return 6000;
-    return 30000;
-}
-
 function message(el, text, tone) {
     el.className = 'msg' + (tone ? ' ' + tone : '');
     el.textContent = text || '';
@@ -391,7 +381,9 @@ function advancedPanel(st) {
                     message(nameMsg, r.error ? 'Please enter a name.' : 'Saved.', r.error ? 'error' : 'ok');
                 } }, 'Save')),
             nameMsg,
-            st.skipped ? h('p', { class: 'small', style: 'margin-top:14px', text: st.skipped + ' synced changes could not be read and were skipped.' }) : null));
+            st.skipped ? h('p', { class: 'small', style: 'margin-top:14px', text: st.skipped + ' synced changes could not be read and were skipped.' }) : null,
+            // A snapshot needs more than four parts (SPEC 4): changes still go as deltas.
+            st.snapshotTooLargeAt ? h('p', { class: 'small', style: 'margin-top:14px', text: 'The library is too big for a snapshot (tried ' + timeAgo(st.snapshotTooLargeAt) + '). Changes still sync.' }) : null));
 }
 
 function notSyncingView(st) {
@@ -447,17 +439,28 @@ function copyField(text, label) {
 }
 
 /**
+ * The check code of a join (SPEC 6), big: `lead` and the code read as one sentence ("Check that
+ * the other browser shows 752 218").
+ */
+function checkCodeView(lead, code, hint) {
+    return h('div', { class: 'check' },
+        h('div', { class: 'check-lead' }, lead + ' ', h('span', { class: 'check-code', text: code })),
+        hint ? h('p', { class: 'hint', text: hint }) : null);
+}
+
+/**
  * Shows the join code and waits for the answer at the rendezvous: a phone scans the code;
  * another browser that syncs gets it pasted under Sync → Add a device. The code holds no secret
- * (a rendezvous id and this browser's public key), so it may be copied.
+ * (a rendezvous id and this browser's public key), so it may be copied. `note` is shown while
+ * waiting (after a "No", a new code).
  */
-async function showJoin(box, st, button) {
+async function showJoin(box, st, button, note = '') {
     button.hidden = true;
     const url = st.url;
     const keys = await newJoinKeys();
     const rid = randomId();
     const code = joinCode(url, rid, keys.publicRaw);
-    const status = h('div', { class: 'msg', text: 'Waiting for your other device…' });
+    const status = h('div', { class: 'msg', text: note || 'Waiting for your other device…' });
     let stopped = false;
     let timer = null;
     const stop = () => {
@@ -493,34 +496,70 @@ async function showJoin(box, st, button) {
             return;
         }
         let answer = null;
-        let delay = joinPollDelay(Date.now() - started);
+        let delay = joinPollDelay();
         try {
             answer = await box_.getRendezvous(rid);
         } catch (e) {
-            if (e instanceof PostBoxError && e.code === 'rate_limited') delay = 30000;
-            else message(status, describeError(e) + '. Still trying…', 'error');
+            // Every 2 s for the whole wait (SPEC 6); 30 s after the post box's 429. A stalled
+            // poll ends after the post box timeouts (postbox.js) and polling goes on.
+            delay = joinPollDelay(e);
+            if (!(e instanceof PostBoxError && e.code === 'rate_limited')) message(status, describeError(e) + '. Still trying…', 'error');
         }
         if (stopped) return;
         if (!answer) {
             timer = setTimeout(poll, delay);
             return;
         }
-        message(status, 'Your other device answered. Joining…');
+        let opened;
         try {
-            const opened = await openJoinAnswer(keys.privateKey, rid, answer);
-            const r = await ask({ type: 'syncJoin', s: toBase64Url(opened.secret), url: opened.url || url, from: opened.from });
-            if (r.error) {
-                message(status, r.error + '.', 'error');
-                return;
-            }
-            stop();
-            render();
+            opened = await openJoinAnswer(keys.privateKey, rid, answer);
         } catch (e) {
             message(status, 'The answer could not be read. Show a new code and scan it again.', 'error');
             cancel.textContent = 'Show a new code';
+            return;
         }
+        stop();
+        confirmJoin(box, st, button, opened, url);
     };
-    timer = setTimeout(poll, 2000);
+    timer = setTimeout(poll, JOIN_POLL_MS);
+}
+
+/**
+ * The other device answered the join code (SPEC 6): this browser joins only once the person
+ * confirms that the other device shows the same check code. Someone else who saw the code and
+ * answered first would show another one (or none). "No" forgets the answer, secret included,
+ * and shows a new join code.
+ */
+function confirmJoin(box, st, button, opened, url) {
+    const who = opened.from || 'your phone';
+    const msg = h('div', { class: 'msg' });
+    const yes = h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+        yes.disabled = true;
+        no.disabled = true;
+        message(msg, 'Joining…');
+        const r = await ask({ type: 'syncJoin', s: toBase64Url(opened.secret), url: opened.url || url, from: opened.from });
+        if (r.error) {
+            message(msg, r.error + '.', 'error');
+            yes.disabled = false;
+            no.disabled = false;
+            return;
+        }
+        opened = null;
+        render();
+    } }, 'Yes, join');
+    const no = h('button', { class: 'btn', type: 'button', onclick: () => {
+        opened = null;
+        showJoin(box, st, button, 'Not joined. This is a new code: scan or paste it again.');
+    } }, 'No');
+    box.replaceChildren(h('div', { class: 'check', style: 'margin-top:18px' },
+        h('h3', { class: 'check-lead', text: 'Does ' + who + ' show this code?' }),
+        h('span', { class: 'check-code', text: opened.check }),
+        // No number there means someone else answered first (the other device got 409).
+        h('p', { class: 'hint', text: 'Join only if the numbers are the same. If they differ, or the other device shows no number, choose No for a new code.' }),
+        h('div', { class: 'btns' }, yes, no),
+        msg));
+    // Leaving the page forgets the answer too.
+    leaving.push(() => { opened = null; });
 }
 
 async function syncingView(st) {
@@ -541,8 +580,10 @@ async function syncingView(st) {
     // it at the post box, so the sync code never travels as text.
     const joinInput = h('input', { type: 'text', placeholder: 'ss-sync:1:join:…', spellcheck: 'false', 'aria-label': 'Code from the other browser' });
     const joinMsg = h('div', { class: 'msg' });
+    const checkBox = h('div');
     const addBtn = h('button', { class: 'btn', type: 'button', onclick: async () => {
         const code = joinInput.value.trim();
+        checkBox.replaceChildren();
         if (!code) {
             message(joinMsg, 'Paste the code the other browser shows.', 'error');
             return;
@@ -556,7 +597,10 @@ async function syncingView(st) {
             return;
         }
         joinInput.value = '';
-        message(joinMsg, 'Done. The other browser joins in a few seconds.', 'ok');
+        message(joinMsg, '');
+        // The other browser asks whether this browser shows the same code (SPEC 6).
+        checkBox.replaceChildren(checkCodeView('Check that the other browser shows', r.check,
+            'The other browser joins once you confirm there. If it shows another number, choose No there.'));
     } }, 'Add');
 
     const devicesBox = h('div', { class: 'devices' }, h('div', { class: 'muted', text: 'Loading…' }));
@@ -597,7 +641,8 @@ async function syncingView(st) {
                 inviteBox,
                 h('p', { style: 'margin-top:18px', text: 'Another browser: there, open Sync and choose "Join from another device", copy the code it shows and paste it here.' }),
                 h('div', { class: 'field' }, joinInput, addBtn),
-                joinMsg),
+                joinMsg,
+                checkBox),
             h('div', { class: 'panel wide' },
                 h('h3', { text: 'Devices' }),
                 devicesBox),

@@ -19,12 +19,21 @@ const err = (status, code) => json(status, { error: code });
 const sha256Hex = (s) => createHash('sha256').update(s, 'utf8').digest('hex');
 
 export class FakePostBox {
-    constructor({ now = Date.now } = {}) {
+    /**
+     * @param maxSpaceChars blob characters a space may hold (507 `space_full` above it; a
+     *   snapshot part is still stored when it fits once what its group would delete is gone, as
+     *   on the real post box)
+     */
+    constructor({ now = Date.now, maxSpaceChars = Infinity } = {}) {
         this.now = now;
+        this.maxSpaceChars = maxSpaceChars;
         this.spaces = new Map();
         this.rendezvous = new Map();
         this.offline = false;
         this.requests = [];
+        // Batch ids grow across the whole post box and are never reused, even after a space
+        // was deleted and made again (SPEC 5).
+        this.nextId = 1;
         this.fetch = this.fetch.bind(this);
     }
 
@@ -53,7 +62,7 @@ export class FakePostBox {
             const hash = sha256Hex(token);
             const existing = this.spaces.get(spaceId);
             if (!existing) {
-                this.spaces.set(spaceId, { hash, nextId: 1, deltas: [], pending: new Map(), snapshot: null, devices: new Map(), bytes: 0 });
+                this.spaces.set(spaceId, { hash, deltas: [], pending: new Map(), snapshot: null, devices: new Map(), bytes: 0 });
                 this.touch(spaceId, device);
                 return json(201, { ok: true });
             }
@@ -100,10 +109,25 @@ export class FakePostBox {
         s.devices.set(device, d);
     }
 
+    /** Blob characters stored in a space: deltas, the snapshot and unfinished snapshot parts. */
+    spaceChars(s) {
+        let n = s.deltas.reduce((m, b) => m + b.blob.length, 0);
+        if (s.snapshot) n += s.snapshot.parts.reduce((m, p) => m + p.blob.length, 0);
+        for (const g of s.pending.values()) n += g.parts.reduce((m, p) => m + p.blob.length, 0);
+        return n;
+    }
+
     postBatch(s, device, body) {
         if (!body || typeof body.blob !== 'string') return err(400, 'bad_request');
         if (body.blob.length > 1_500_000) return err(413, 'too_large');
-        const id = s.nextId++;
+        if (body.kind === 'snapshot' && !(body.parts >= 1 && body.parts <= 4)) return err(413, 'too_large');
+        let freed = 0;
+        if (body.kind === 'snapshot') {
+            freed = s.deltas.filter((b) => b.id <= body.base).reduce((m, b) => m + b.blob.length, 0);
+            if (s.snapshot && s.snapshot.base <= body.base) freed += s.snapshot.parts.reduce((m, p) => m + p.blob.length, 0);
+        }
+        if (this.spaceChars(s) - freed + body.blob.length > this.maxSpaceChars) return err(507, 'space_full');
+        const id = this.nextId++;
         if (body.kind === 'delta') {
             s.deltas.push({ id, device, blob: body.blob, at: this.now() });
             return json(200, { id });
@@ -139,10 +163,15 @@ export class FakePostBox {
         return err(404, 'not_found');
     }
 
+    /** Deletes a space with everything in it (as the post box does after 180 days unused). */
+    deleteSpace(spaceId) {
+        this.spaces.delete(spaceId);
+    }
+
     /** Puts a raw delta in a space (tests: damaged or foreign batches). */
     inject(spaceId, device, blob) {
         const s = this.spaces.get(spaceId);
-        const id = s.nextId++;
+        const id = this.nextId++;
         s.deltas.push({ id, device, blob, at: this.now() });
         return id;
     }

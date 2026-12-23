@@ -4,10 +4,12 @@
 //
 // Settings kept (chrome.storage.local in the extension; never storage.sync):
 //   device: {id, name}
-//   sync:   {s, url, cursor, snapGroup, snapSeenAt, deltasSinceSnap, names, joinedAt, rewindTo}
-//           (s = the secret, base64url; absent when not syncing. rewindTo: set while batches
-//           from a newer version were skipped: the cursor to go back to after an update)
-//   syncStatus: {lastOk, lastError, lastErrorAt, newer, skipped, running}
+//   sync:   {s, url, cursor, snapGroup, snapSeenAt, deltasSinceSnap, names, joinedAt, joinedFrom,
+//            skippedFrom, skippedBy}
+//           (s = the secret, base64url; absent when not syncing. skippedFrom / skippedBy: set
+//           while batches from a newer version wait to be read after an update, SPEC 4)
+//   syncStatus: {lastOk, lastError, lastErrorAt, skipped, running, snapshotTooLargeAt,
+//                compactFailedAt}
 //   postBoxUrl: the address chosen in the advanced setting (else the build's default)
 
 import { fromBase64Url, toBase64Url } from './b64.js';
@@ -15,15 +17,52 @@ import {
     SealError, answerJoin, deriveSpaceKeys, inviteCode, newSecret, openBatch, sealBatch, randomId
 } from './crypto.js';
 import { PostBox, PostBoxError, describeError, normalizeUrl } from './postbox.js';
-import { applyClear, isLive, merge, ownTime, recordId, sameRecord } from './records.js';
+import { CLEARABLE, applyClear, isLive, merge, ownTime, recordId, sameRecord } from './records.js';
 import { nextDirtyMark } from './store.js';
 
+/** The batch format version this code reads and writes (SPEC 2: `v`). */
+export const BATCH_VERSION = 1;
 export const MAX_BATCH_RECORDS = 500;
 export const MAX_BLOB_CHARS = 1_500_000;
+/** Most parts of one snapshot the post box accepts (SPEC 4 and 5). */
+export const MAX_SNAPSHOT_PARTS = 4;
 export const SNAPSHOT_EVERY_MS = 7 * 24 * 3600 * 1000;
 export const SNAPSHOT_AFTER_DELTAS = 2000;
 export const TOMBSTONE_KEEP_MS = 365 * 24 * 3600 * 1000;
 const PAGE = 100;
+
+/** Size limits; tests make them small. */
+export const DEFAULT_LIMITS = Object.freeze({
+    maxBlobChars: MAX_BLOB_CHARS,
+    maxSnapshotParts: MAX_SNAPSHOT_PARTS,
+    // JSON characters tried first for a snapshot part. gzip usually shrinks records 4-6 times;
+    // from each part sealed, the next is sized by the ratio just measured.
+    snapshotPartChars: 6_000_000
+});
+
+/** The smaller of `a` and `b`, where null (or undefined) is "not set". */
+function minSet(a, b) {
+    if (a === null || a === undefined) return b;
+    if (b === null || b === undefined) return a;
+    return Math.min(a, b);
+}
+
+/** The space is gone from the post box (SPEC 7). */
+function isNoSpace(e) {
+    return e instanceof PostBoxError && e.status === 404 && e.code === 'no_space';
+}
+
+/** The space, or the whole post box, is full (507, SPEC 5). */
+function isSpaceFull(e) {
+    return e instanceof PostBoxError && e.code === 'space_full';
+}
+
+/**
+ * After compacting a full space did not help (the snapshot refused with 507, or still no room
+ * after it), it is tried again no sooner than this: sealing the whole library at every sync
+ * would waste the computer's time while nothing changes.
+ */
+export const COMPACT_RETRY_MS = 6 * 3600 * 1000;
 
 function validRecord(r) {
     return r && typeof r === 'object' && typeof r.t === 'string' && r.t &&
@@ -47,9 +86,13 @@ export class SyncEngine {
      * @param fetch `fetch` (tests: a fake post box)
      * @param defaultUrl the post box address of this build
      * @param onApplied called with the set of record types that changed after a pull
+     * @param version the batch version this code understands (tests: a newer build)
+     * @param limits [DEFAULT_LIMITS] (tests: smaller)
+     * @param timeouts for post box calls, see [DEFAULT_TIMEOUTS] in postbox.js (tests: shorter)
      */
     constructor({ store, settings, device, fetch = globalThis.fetch.bind(globalThis), now = Date.now,
-        defaultUrl = 'http://localhost:8787', onApplied = () => {}, onStatus = () => {} }) {
+        defaultUrl = 'http://localhost:8787', onApplied = () => {}, onStatus = () => {},
+        version = BATCH_VERSION, limits = {}, timeouts = {} }) {
         this.store = store;
         this.settings = settings;
         this.device = device;
@@ -58,6 +101,9 @@ export class SyncEngine {
         this.defaultUrl = defaultUrl;
         this.onApplied = onApplied;
         this.onStatus = onStatus;
+        this.version = version;
+        this.limits = { ...DEFAULT_LIMITS, ...limits };
+        this.timeouts = timeouts;
         this.keysFor = null;    // {s, keys}
         this.running = null;
         this.again = false;
@@ -67,7 +113,18 @@ export class SyncEngine {
 
     async getSync() {
         const { sync } = await this.settings.get('sync');
-        return sync && sync.s ? sync : null;
+        if (!sync || !sync.s) return null;
+        if ('rewindTo' in sync) {
+            // Saved by the first version of this extension: the cursor to go back to after an
+            // update (the smallest skipped id - 1, or 0 for a snapshot) and no skippedBy (1).
+            const { rewindTo, ...rest } = sync;
+            if (Number.isFinite(rewindTo) && rest.skippedFrom == null) {
+                rest.skippedFrom = rewindTo + 1;
+                rest.skippedBy = 1;
+            }
+            return rest;
+        }
+        return sync;
     }
 
     async saveSync(patch) {
@@ -127,7 +184,7 @@ export class SyncEngine {
     }
 
     postBox(url) {
-        return new PostBox(url, this.fetch);
+        return new PostBox(url, this.fetch, this.timeouts);
     }
 
     /** What the status line and the Sync page show. Never includes the secret. */
@@ -146,8 +203,10 @@ export class SyncEngine {
             lastOk: status.lastOk || 0,
             lastError: status.lastError || '',
             lastErrorAt: status.lastErrorAt || 0,
-            newer: !!status.newer,
+            // Shown until an update can read what a newer version sent (SPEC 4).
+            newer: !!sync && sync.skippedFrom != null,
             skipped: status.skipped || 0,
+            snapshotTooLargeAt: status.snapshotTooLargeAt || 0,
             joinedFrom: sync && sync.joinedFrom || ''
         };
     }
@@ -167,9 +226,10 @@ export class SyncEngine {
         await this.postBox(address).createSpace(auth);
         await this.saveSync({
             s, url: address, cursor: 0, snapGroup: null, snapSeenAt: this.now(),
-            deltasSinceSnap: 0, names: {}, joinedAt: this.now(), joinedFrom: ''
+            deltasSinceSnap: 0, names: {}, joinedAt: this.now(), joinedFrom: '', skippedFrom: null, skippedBy: null
         });
-        await this.saveStatus({ lastError: '', lastErrorAt: 0, newer: false, skipped: 0 });
+        await this.saveStatus({ lastError: '', lastErrorAt: 0, skipped: 0, snapshotTooLargeAt: 0, compactFailedAt: 0 });
+        await this.dropLocalClears();
         await this.markLocalLibrary();
         return this.firstRun();
     }
@@ -180,7 +240,8 @@ export class SyncEngine {
     }
 
     /**
-     * Joins the space of `secret` (from an invite or a phone's answer): checks the sync code,
+     * Joins the space of `secret` (from an invite, or from an answer to this browser's join code
+     * once the person confirmed the check code, SPEC 6): checks the sync code,
      * pulls everything, marks this browser's own library and pushes it. Like [start], it has
      * succeeded once the secret is saved: `{ok: true, firstSync}`.
      */
@@ -192,30 +253,59 @@ export class SyncEngine {
         await this.postBox(address).getBatches(auth, 0, 1);
         if (this.running) await this.running.catch(() => {});
         await this.saveSync({
-            s, url: address, cursor: 0, snapGroup: null, snapSeenAt: this.now(),
-            deltasSinceSnap: 0, names: {}, joinedAt: this.now(), joinedFrom: String(from || '').slice(0, 80)
+            s, url: address, cursor: 0, snapGroup: null, snapSeenAt: this.now(), deltasSinceSnap: 0,
+            names: {}, joinedAt: this.now(), joinedFrom: String(from || '').slice(0, 80), skippedFrom: null, skippedBy: null
         });
-        await this.saveStatus({ lastError: '', lastErrorAt: 0, newer: false, skipped: 0 });
+        await this.saveStatus({ lastError: '', lastErrorAt: 0, skipped: 0, snapshotTooLargeAt: 0, compactFailedAt: 0 });
+        await this.dropLocalClears();
         await this.markLocalLibrary();
         return this.firstRun();
     }
 
     /**
-     * Every record this browser has is re-made by this device at its own time (`l`, `at`) and
-     * marked dirty (SPEC section 4: joining with an existing library loses nothing).
+     * Before starting or joining a space: this browser's `clear` records ("Clear all history"
+     * from before it synced, or from a space it left) are deleted, not sent, and so are the
+     * tombstones they cover (their own type, `u` not above the clear's). Their effect on this
+     * browser's library is done; sent, the clear would also remove the other devices' older
+     * history, and those tombstones the other devices' versions of the same videos (SPEC 4,
+     * joining loses nothing on either side). The space's own clears arrive with the pull.
+     * Not on 404 `no_space`: there the clears belong to the space and are sent again.
+     */
+    async dropLocalClears() {
+        await this.store.lock.run(async () => {
+            const all = await this.store.listAll();
+            const clears = new Map(all.filter((e) => e.t === 'clear' && isLive(e.rec)).map((e) => [e.k, Number(e.rec.u) || 0]));
+            const ids = all.filter((e) => e.t === 'clear' ||
+                (!isLive(e.rec) && clears.has(e.t) && (Number(e.rec.u) || 0) <= clears.get(e.t))).map((e) => e.id);
+            await this.store.removeMany(ids);
+        });
+    }
+
+    /**
+     * Marks every record this browser has to be sent (SPEC section 4: joining with an existing
+     * library loses nothing). A live record is re-made by this device at its own time (`l`,
+     * `at`), and above its type's `clear` where this browser knows one (after 404 `no_space`;
+     * as on Android). Tombstones and clears have no own time: they are sent as they are, so no
+     * second version with the same `u` is made.
      */
     async markLocalLibrary() {
         const all = await this.store.listAll();
         const ids = all.map((e) => e.id);
-        await this.store.modify(ids, async (current) => ({
-            put: [...current.values()].map((e) => {
-                const own = ownTime(e.rec);
-                const rec = isLive(e.rec)
-                    ? { ...e.rec, u: own || e.rec.u, d: this.device.id }
-                    : { ...e.rec, d: this.device.id };
-                return { ...e, rec, dirty: nextDirtyMark() };
-            })
-        }));
+        await this.store.modify(ids, async (current) => {
+            const clears = {};
+            for (const e of current.values()) if (e.t === 'clear' && isLive(e.rec)) clears[e.k] = Number(e.rec.u) || 0;
+            return {
+                put: [...current.values()].map((e) => {
+                    let rec = e.rec;
+                    if (isLive(e.rec) && e.t !== 'clear') {
+                        let u = ownTime(e.rec) || e.rec.u;
+                        if (CLEARABLE.includes(e.t) && e.t in clears) u = Math.max(u, clears[e.t] + 1);
+                        rec = { ...e.rec, u, d: this.device.id };
+                    }
+                    return { ...e, rec, dirty: nextDirtyMark() };
+                })
+            };
+        });
     }
 
     /** "Stop syncing on this browser": forget the secret, the cursor and the dirty marks. */
@@ -238,15 +328,18 @@ export class SyncEngine {
     /**
      * Lets a new device in that shows a join code (another browser: its code is pasted here; a
      * phone scans instead). The secret goes to the code's rendezvous sealed for that device's
-     * key only, so it never travels as text. `code` is a parsed `join` code.
+     * key only, so it never travels as text. `code` is a parsed `join` code. Returns
+     * `{check}`, the check code to show once the answer is stored ("Check that the other browser
+     * shows 752 218", SPEC 6), or null while not syncing. A code answered before (by anyone)
+     * throws [PostBoxError] `exists`.
      */
     async answerJoinCode(code) {
         const sync = await this.getSync();
-        if (!sync) return false;
+        if (!sync) return null;
         const answer = await answerJoin(code, fromBase64Url(sync.s), sync.url, this.device.name);
         // The new device asks the post box it named in its code.
         await this.postBox(code.url).putRendezvous(answer.rid, answer.body);
-        return true;
+        return { check: answer.check };
     }
 
     /** Devices in the space: `{device, name, first, last, self}`. */
@@ -267,8 +360,9 @@ export class SyncEngine {
     // ---- A sync run ---------------------------------------------------------------------------
 
     /**
-     * Pull, then push, then a snapshot when one is due. One run at a time; a call during a run
-     * makes one more run after it. Never throws: the outcome goes to the status.
+     * Pull, then push, then a snapshot when one is due (or before the push is tried again when
+     * the space is full, [pushOrCompact]). One run at a time; a call during a run makes one more
+     * run after it. Never throws: the outcome goes to the status.
      */
     syncNow() {
         if (this.running) {
@@ -293,11 +387,25 @@ export class SyncEngine {
         if (!sync) return { ok: false, error: 'not syncing' };
         await this.saveStatus({ running: true });
         try {
-            const pulled = await this.pull();
-            const pushed = await this.push();
-            const snapshot = await this.maybeSnapshot();
+            // Snapshot groups fetched in this run: each at most once (SPEC 4).
+            const fetched = new Set();
+            let pulled;
+            let push;
+            try {
+                pulled = await this.pull(fetched);
+                push = await this.pushOrCompact();
+            } catch (e) {
+                if (!isNoSpace(e)) throw e;
+                // The post box deleted the space (unused for 180 days) or lost it: made again
+                // with the same secret and everything sent, as when starting (SPEC 7). Once per
+                // run: a second no_space fails like any other error.
+                await this.recreateSpace();
+                pulled = await this.pull(fetched);
+                push = await this.pushOrCompact();
+            }
+            const snapshot = push.compacted || await this.maybeSnapshot();
             await this.saveStatus({ running: false, lastOk: this.now(), lastError: '', lastErrorAt: 0 });
-            return { ok: true, pulled, pushed, snapshot };
+            return { ok: true, pulled, pushed: push.sent, snapshot };
         } catch (e) {
             if (!(e instanceof PostBoxError) && !(e instanceof SealError)) {
                 // A bug, not the network: keep it visible in the extension's own console.
@@ -309,134 +417,178 @@ export class SyncEngine {
     }
 
     /**
-     * Fetches and applies batches after the cursor; a snapshot first when deltas this device
-     * has not seen were deleted. Returns the number of records that changed here.
+     * 404 `no_space` (SPEC 7): the same space again (same id and token), cursor 0, the whole
+     * library marked to be sent. Batch ids are never reused, so the other devices pick up the
+     * new batches with their cursors as they are.
      */
-    async pull() {
+    async recreateSpace() {
+        const sync = await this.getSync();
+        if (!sync) return;
+        await this.postBox(sync.url).createSpace(await this.auth(sync));
+        // What a newer version had sent went with the space: nothing is left to read again.
+        await this.saveSync({
+            cursor: 0, snapGroup: null, snapSeenAt: this.now(), deltasSinceSnap: 0, skippedFrom: null, skippedBy: null
+        });
+        await this.markLocalLibrary();
+    }
+
+    /**
+     * Fetches and applies batches after the cursor (SPEC 4, "Pull"), a snapshot first when deltas
+     * this device has not seen may have been deleted. `fetched`: snapshot groups already fetched
+     * in this run. Returns the number of records that changed here.
+     */
+    async pull(fetched = new Set()) {
         let sync = await this.getSync();
         if (!sync) return 0;
+        sync = (await this.readSkippedAgain(sync)) || sync;
         const auth = await this.auth(sync);
         const box = this.postBox(sync.url);
         let changed = 0;
+        let skipped = 0;
         const types = new Set();
-        let guard = 0;
-        let snapshotMisses = 0;
-        for (;;) {
-            if (++guard > 10000) break;
-            const page = await box.getBatches(auth, sync.cursor || 0, PAGE);
+        for (let guard = 0; guard < 10000; guard++) {
+            const cursor = sync.cursor || 0;
+            const page = await box.getBatches(auth, cursor, PAGE);
+            const snap = page.snapshot;
             const patch = {};
-            if (page.snapshot && page.snapshot.group !== sync.snapGroup) {
-                patch.snapGroup = page.snapshot.group;
-                patch.snapSeenAt = this.now();
-                patch.deltasSinceSnap = 0;
+            if (snap && snap.group !== sync.snapGroup) {
+                // Another device made a snapshot: the 7-day and 2,000-delta counts start again.
+                Object.assign(patch, { snapGroup: snap.group, snapSeenAt: this.now(), deltasSinceSnap: 0 });
             }
-            if (page.snapshot && (sync.cursor || 0) < page.snapshot.base && snapshotMisses < 3) {
-                const n = await this.applySnapshot(box, auth, sync, types);
-                if (n === null) {
-                    // Announced but gone (replaced meanwhile): ask again; after a few misses,
-                    // take the deltas that are there.
-                    snapshotMisses++;
-                    sync = await this.saveSync(patch);
-                    continue;
-                }
-                changed += n.changed;
-                // A snapshot from a newer version: after an update it is read again.
-                if (n.newer) patch.rewindTo = 0;
-                sync = await this.saveSync({ ...patch, cursor: n.base, names: n.names });
-                continue;
-            }
-            let cursor = sync.cursor || 0;
-            let deltas = (patch.deltasSinceSnap ?? sync.deltasSinceSnap) || 0;
-            const names = { ...(sync.names || {}) };
-            let skipped = 0;
-            let newer = false;
-            let rewindTo = Number.isFinite(sync.rewindTo) ? sync.rewindTo : Infinity;
-            for (const b of page.batches) {
-                if (typeof b.id !== 'number') continue;
-                if (b.device !== this.device.id && (b.kind || 'delta') === 'delta') {
-                    try {
-                        const body = await openBatch(auth.keys, b.device, 'delta', b.blob);
-                        if (body.v === 1) {
-                            const r = await this.applyRecords(body.records);
+
+            // "Catching up from a snapshot": deltas after this cursor up to its base may have
+            // been deleted; what they held is in the snapshot. Asked on every page, as another
+            // device may compact meanwhile. (`oldest` says nothing: ids are not consecutive.)
+            if (snap && Number(snap.base) > cursor && !fetched.has(snap.group)) {
+                fetched.add(snap.group);
+                const got = await this.readSnapshot(box, auth);
+                if (got) {
+                    fetched.add(got.group);
+                    skipped += got.skipped;
+                    if (got.group !== (patch.snapGroup || sync.snapGroup)) {
+                        Object.assign(patch, { snapGroup: got.group, snapSeenAt: this.now(), deltasSinceSnap: 0 });
+                    }
+                    if (got.newer) {
+                        // A newer version's snapshot: nothing of it is applied. After an update
+                        // the cursor goes back to just after this one, so it is fetched again.
+                        patch.skippedFrom = minSet(sync.skippedFrom, cursor + 1);
+                        patch.skippedBy = this.version;
+                    } else {
+                        const names = { ...(sync.names || {}) };
+                        for (const part of got.parts) {
+                            const r = await this.applyRecords(part.body.records);
                             changed += r.changed;
                             r.types.forEach((t) => types.add(t));
-                            if (body.name) names[b.device] = String(body.name).slice(0, 80);
-                        } else if (Number(body.v) > 1) {
-                            // Skipped, not lost: after an update the cursor goes back before it,
-                            // and meanwhile no snapshot of this browser deletes it (maybeSnapshot).
-                            newer = true;
-                            rewindTo = Math.min(rewindTo, b.id - 1);
-                        } else {
-                            skipped++;
+                            if (part.body.name && part.device !== this.device.id) names[part.device] = String(part.body.name).slice(0, 80);
                         }
-                    } catch (e) {
-                        if (!(e instanceof SealError)) throw e;
+                        patch.names = names;
+                    }
+                    patch.cursor = Math.max(cursor, got.base);
+                }
+                // Gone meanwhile (replaced): the next page names the one that replaced it.
+                sync = await this.saveSync(patch);
+                continue;
+            }
+
+            let next = cursor;
+            let deltas = (patch.deltasSinceSnap ?? sync.deltasSinceSnap) || 0;
+            const names = { ...(sync.names || {}) };
+            let skippedFrom = sync.skippedFrom ?? null;
+            for (const b of page.batches) {
+                if (typeof b.id !== 'number' || b.id <= next) continue;
+                if (b.device !== this.device.id && (b.kind || 'delta') === 'delta') {
+                    const r = await this.readBatch(auth.keys, b.device, 'delta', b.blob);
+                    if (r.newer) {
+                        // Skipped, not lost: read again after an update (readSkippedAgain), and
+                        // meanwhile no snapshot of this browser deletes it (maybeSnapshot).
+                        skippedFrom = minSet(skippedFrom, b.id);
+                        patch.skippedBy = this.version;
+                    } else if (r.damaged) {
                         skipped++;
+                    } else {
+                        const applied = await this.applyRecords(r.body.records);
+                        changed += applied.changed;
+                        applied.types.forEach((t) => types.add(t));
+                        if (r.body.name) names[b.device] = String(r.body.name).slice(0, 80);
                     }
                 }
-                if (b.id > cursor) cursor = b.id;
+                next = b.id;
                 // Each delta counts once toward the next snapshot, this browser's own included
                 // (push does not count them).
                 deltas++;
             }
-            if (Number.isFinite(rewindTo)) patch.rewindTo = Math.max(0, rewindTo);
-            sync = await this.saveSync({ ...patch, cursor, deltasSinceSnap: deltas, names });
-            if (skipped || newer) {
-                const status = await this.getStatus();
-                await this.saveStatus({ skipped: (status.skipped || 0) + skipped, newer: status.newer || newer });
-            }
+            sync = await this.saveSync({ ...patch, cursor: next, deltasSinceSnap: deltas, names, skippedFrom });
             if (!page.more || !page.batches.length) break;
+        }
+        if (skipped) {
+            const status = await this.getStatus();
+            await this.saveStatus({ skipped: (status.skipped || 0) + skipped });
         }
         if (changed) this.onApplied(types);
         return changed;
     }
 
     /**
-     * After this extension was updated: batches from a newer version that were skipped are read
-     * again (the cursor goes back before the first of them). Returns whether it went back.
+     * Batches from a newer version were skipped (`skippedFrom`, SPEC 4) and this code understands
+     * a newer version than the one that skipped them (`skippedBy`): the cursor goes back to just
+     * before the first of them, so they (or the snapshot that replaced them) are read again;
+     * merging is idempotent. Returns the saved settings when it went back, else null.
      */
-    async afterUpdate() {
-        const sync = await this.getSync();
-        if (!sync || !Number.isFinite(sync.rewindTo)) return false;
-        await this.saveSync({ cursor: Math.max(0, Math.min(sync.cursor || 0, sync.rewindTo)), rewindTo: null });
-        await this.saveStatus({ newer: false });
-        return true;
+    async readSkippedAgain(sync) {
+        if (!sync || sync.skippedFrom == null) return null;
+        if (!(this.version > (Number(sync.skippedBy) || 1))) return null;
+        const cursor = Math.max(0, Math.min(sync.cursor || 0, sync.skippedFrom - 1));
+        return this.saveSync({ cursor, skippedFrom: null, skippedBy: null });
     }
 
-    /** Applies the latest complete snapshot; null when there is none any more. */
-    async applySnapshot(box, auth, sync, types) {
+    /**
+     * After this extension was updated (`runtime.onInstalled`): whether batches a newer version
+     * sent are now read again (the next pull does the same; this lets the caller sync at once).
+     */
+    async afterUpdate() {
+        return !!(await this.readSkippedAgain(await this.getSync()));
+    }
+
+    /**
+     * Opens a batch: `{body}` to apply, `{newer: true}` when a newer version made it (SPEC 2), or
+     * `{damaged: true}` when it cannot be read (wrong key, changed, not a batch; SPEC 7).
+     */
+    async readBatch(keys, device, kind, blob) {
+        let body;
+        try {
+            body = await openBatch(keys, device, kind, blob);
+        } catch (e) {
+            if (!(e instanceof SealError)) throw e;
+            return { damaged: true };
+        }
+        // The version first: a newer one may have changed the body (no `records`), and is then
+        // still newer, not damaged, so it is kept and read after an update (SPEC 4). Only a whole
+        // JSON number is a version (as on Android).
+        const v = Number.isInteger(body.v) ? body.v : NaN;
+        if (v > this.version) return { newer: true };
+        if (!(v >= 1)) return { damaged: true };
+        if (!Array.isArray(body.records)) return { damaged: true };
+        return { body };
+    }
+
+    /**
+     * The latest complete snapshot, opened: `{group, base, parts: [{device, body}], newer,
+     * skipped}`, or null when there is none any more. A snapshot with any part from a newer
+     * version is `newer` and has no parts: nothing of it may be applied (SPEC 4).
+     */
+    async readSnapshot(box, auth) {
         const snap = await box.getSnapshot(auth);
         if (!snap || !Array.isArray(snap.parts)) return null;
-        let changed = 0;
+        const parts = [];
         let skipped = 0;
         let newer = false;
-        const names = { ...(sync.names || {}) };
-        const parts = [...snap.parts].sort((a, b) => a.part - b.part);
-        for (const part of parts) {
-            try {
-                const body = await openBatch(auth.keys, part.device, 'snapshot', part.blob);
-                if (Number(body.v) > 1) {
-                    newer = true;
-                    continue;
-                }
-                if (body.v !== 1) {
-                    skipped++;
-                    continue;
-                }
-                const r = await this.applyRecords(body.records);
-                changed += r.changed;
-                r.types.forEach((t) => types.add(t));
-                if (body.name && part.device !== this.device.id) names[part.device] = String(body.name).slice(0, 80);
-            } catch (e) {
-                if (!(e instanceof SealError)) throw e;
-                skipped++;
-            }
+        for (const part of [...snap.parts].sort((a, b) => a.part - b.part)) {
+            const r = await this.readBatch(auth.keys, part.device, 'snapshot', part.blob);
+            if (r.newer) newer = true;
+            else if (r.damaged) skipped++;
+            else parts.push({ device: part.device, body: r.body });
         }
-        if (skipped || newer) {
-            const status = await this.getStatus();
-            await this.saveStatus({ skipped: (status.skipped || 0) + skipped, newer: status.newer || newer });
-        }
-        return { changed, base: Number(snap.base) || 0, names, newer };
+        return { group: String(snap.group || ''), base: Number(snap.base) || 0, parts: newer ? [] : parts, newer, skipped };
     }
 
     /**
@@ -456,6 +608,7 @@ export class SyncEngine {
         const raised = [];
         const changed = await this.store.modify([...new Set([...ids, ...clearIds])], async (current) => {
             const put = new Map();
+            const changedIds = new Set();
             const clears = {};
             for (const t of clearTypes) {
                 const e = current.get(recordId('clear', t));
@@ -467,15 +620,23 @@ export class SyncEngine {
                 const local = entry ? entry.rec : null;
                 const r = incoming.t === 'clear' ? incoming : applyClear(incoming, clears[incoming.t]);
                 const merged = merge(local, r);
-                if (local && sameRecord(merged, local)) continue;
-                put.set(id, { id, t: incoming.t, k: incoming.k, rec: merged, dirty: entry ? entry.dirty : 0 });
+                // The post box has `r`: a local change still to be sent that `r` replaced (or
+                // equals) need not go again, or this browser would send another device's
+                // version once more (as on Android). A combined watch is still sent.
+                const dirty = entry && entry.dirty && !sameRecord(merged, r) ? entry.dirty : 0;
+                if (local && sameRecord(merged, local)) {
+                    if (entry.dirty && !dirty) put.set(id, { ...entry, dirty: 0 });
+                    continue;
+                }
+                put.set(id, { id, t: incoming.t, k: incoming.k, rec: merged, dirty });
+                changedIds.add(id);
                 types.add(incoming.t);
                 if (incoming.t === 'clear' && isLive(merged)) {
                     clears[incoming.k] = merged;
                     raised.push(merged);
                 }
             }
-            return { put: [...put.values()], result: put.size };
+            return { put: [...put.values()], result: changedIds.size };
         });
         // A newer clear: everything of its type made before it counts as removed.
         let more = 0;
@@ -492,10 +653,52 @@ export class SyncEngine {
             const put = [];
             for (const e of current.values()) {
                 const rec = applyClear(e.rec, clear);
-                if (rec !== e.rec && !sameRecord(rec, e.rec)) put.push({ ...e, rec });
+                // Every device makes the same tombstone from the clear the post box has: a local
+                // change it covers is not sent.
+                if (rec !== e.rec && !sameRecord(rec, e.rec)) put.push({ ...e, rec, dirty: 0 });
             }
             return { put, result: put.length };
         });
+    }
+
+    /**
+     * [push]; when the space (or the whole post box) is full, a snapshot first, then the push
+     * once more. The post box accepts a snapshot that frees at least as much as it adds, "so a
+     * full space can be compacted" (SPEC 5): it deletes the deltas up to this browser's cursor
+     * and already holds the records still to be sent (they go as deltas too, for devices whose
+     * cursor is past this one's). Without it the push would fail at every run and the snapshot
+     * step after it would never be reached. Not while batches from a newer version wait unread
+     * (SPEC 4). When it did not help (the snapshot refused as too big, or still no room after
+     * it: the whole post box is full), not again for [COMPACT_RETRY_MS]; the run then reports
+     * the push's `space_full`, as before. Returns `{sent, compacted}`.
+     */
+    async pushOrCompact() {
+        try {
+            return { sent: await this.push(), compacted: false };
+        } catch (e) {
+            if (!isSpaceFull(e)) throw e;
+            const sync = await this.getSync();
+            if (!sync || sync.skippedFrom != null) throw e;
+            const failedAt = (await this.getStatus()).compactFailedAt || 0;
+            if (failedAt && this.now() - failedAt < COMPACT_RETRY_MS) throw e;
+            let snap;
+            try {
+                snap = await this.uploadSnapshot(sync);
+            } catch (e2) {
+                if (isSpaceFull(e2)) await this.saveStatus({ compactFailedAt: this.now() });
+                throw isSpaceFull(e2) ? e : e2;
+            }
+            if (!snap) throw e;   // too large for four parts (noted by uploadSnapshot)
+            let sent;
+            try {
+                sent = await this.push();
+            } catch (e3) {
+                if (isSpaceFull(e3)) await this.saveStatus({ compactFailedAt: this.now() });
+                throw e3;
+            }
+            if (failedAt) await this.saveStatus({ compactFailedAt: 0 });
+            return { sent, compacted: true };
+        }
     }
 
     /** Sends dirty records in delta batches; marks them clean once stored. Returns the count. */
@@ -515,9 +718,9 @@ export class SyncEngine {
     }
 
     async sendDelta(box, auth, entries) {
-        const body = { v: 1, device: this.device.id, name: this.device.name, at: this.now(), records: entries.map((e) => e.rec) };
+        const body = { v: this.version, device: this.device.id, name: this.device.name, at: this.now(), records: entries.map((e) => e.rec) };
         const blob = await sealBatch(auth.keys, this.device.id, 'delta', body);
-        if (blob.length > MAX_BLOB_CHARS && entries.length > 1) {
+        if (blob.length > this.limits.maxBlobChars && entries.length > 1) {
             const half = Math.ceil(entries.length / 2);
             return (await this.sendDelta(box, auth, entries.slice(0, half))) +
                 (await this.sendDelta(box, auth, entries.slice(half)));
@@ -529,67 +732,95 @@ export class SyncEngine {
 
     /**
      * Uploads a snapshot every 7 days or after 2,000 deltas since the last one. Not while batches
-     * from a newer version wait to be read after an update: a snapshot makes the post box delete
-     * the deltas up to its base and replaces the snapshot a newer version may have made.
+     * from a newer version wait to be read after an update (SPEC 4): a snapshot makes the post
+     * box delete the deltas up to its base and replaces the snapshot a newer version may have
+     * made. Returns whether one was sent.
      */
     async maybeSnapshot(force = false) {
         const sync = await this.getSync();
-        if (!sync || Number.isFinite(sync.rewindTo)) return false;
+        if (!sync || sync.skippedFrom != null) return false;
         const due = force || this.now() - (sync.snapSeenAt || 0) >= SNAPSHOT_EVERY_MS ||
             (sync.deltasSinceSnap || 0) >= SNAPSHOT_AFTER_DELTAS;
         if (!due) return false;
-        await this.uploadSnapshot(sync);
-        return true;
+        return !!(await this.uploadSnapshot(sync));
     }
 
-    /** The whole state as one or more parts (each at most 1.5 MB sealed), `base` = the cursor. */
+    /**
+     * Every record a snapshot holds (SPEC 4): tombstones, clears and records of types this
+     * version does not know included, tombstones older than a year left out.
+     */
+    async snapshotRecords() {
+        const oldest = this.now() - TOMBSTONE_KEEP_MS;
+        return (await this.store.listAll()).map((e) => e.rec)
+            .filter((r) => isLive(r) || (Number(r.u) || 0) >= oldest);
+    }
+
+    /**
+     * The whole state as one to four parts of at most 1.5 MB sealed, `base` = the cursor.
+     * Returns `{group, parts, base}`, or null when nothing was sent: batches from a newer version
+     * wait unread, or the state does not fit in four parts (then the status notes it, and it is tried again at the next occasion (7 days or 2,000
+     * deltas later, not at every sync: sealing megabytes every 15 minutes would waste the
+     * computer's time for nothing)).
+     */
     async uploadSnapshot(sync) {
+        // Never while batches from a newer version wait unread (SPEC 4; see maybeSnapshot).
+        if (sync.skippedFrom != null) return null;
         const auth = await this.auth(sync);
         const box = this.postBox(sync.url);
-        const oldest = this.now() - TOMBSTONE_KEEP_MS;
-        const records = (await this.store.listAll()).map((e) => e.rec)
-            .filter((r) => isLive(r) || (Number(r.u) || 0) >= oldest);
-        const blobs = await this.sealParts(auth, records);
+        const blobs = await this.sealParts(auth, await this.snapshotRecords());
+        if (!blobs) {
+            await this.saveSync({ snapSeenAt: this.now(), deltasSinceSnap: 0 });
+            await this.saveStatus({ snapshotTooLargeAt: this.now() });
+            return null;
+        }
         const group = randomId();
         const base = sync.cursor || 0;
         for (let i = 0; i < blobs.length; i++) {
             await box.postBatch(auth, { kind: 'snapshot', blob: blobs[i], group, part: i, parts: blobs.length, base });
         }
         await this.saveSync({ snapGroup: group, snapSeenAt: this.now(), deltasSinceSnap: 0 });
+        if ((await this.getStatus()).snapshotTooLargeAt) await this.saveStatus({ snapshotTooLargeAt: 0 });
         return { group, parts: blobs.length, base };
     }
 
+    /**
+     * Seals `records` in parts filled by their sealed size: each part takes as many records as
+     * fit in [limits.maxBlobChars]. The first part tries [limits.snapshotPartChars] of JSON;
+     * each later one is sized by the ratio (sealed / JSON) just measured, and a part that seals
+     * too large is cut to about 90% by that ratio and sealed again. Null when more than
+     * [limits.maxSnapshotParts] parts would be needed (sealing stops there). A single record
+     * larger than a part cannot be sent at all and is left out.
+     */
     async sealParts(auth, records) {
-        const seal = (recs) => sealBatch(auth.keys, this.device.id, 'snapshot',
-            { v: 1, device: this.device.id, name: this.device.name, at: this.now(), records: recs });
-        // Roughly 3 MB of JSON per part (gzip makes it far smaller); halved until it fits.
-        const chunks = [];
-        let chunk = [];
-        let size = 0;
-        for (const r of records) {
-            const n = JSON.stringify(r).length;
-            if (chunk.length && size + n > 3_000_000) {
-                chunks.push(chunk);
-                chunk = [];
-                size = 0;
-            }
-            chunk.push(r);
-            size += n;
-        }
-        chunks.push(chunk);
+        const { maxBlobChars, maxSnapshotParts, snapshotPartChars } = this.limits;
+        const at = this.now();
+        const seal = (list) => sealBatch(auth.keys, this.device.id, 'snapshot',
+            { v: this.version, device: this.device.id, name: this.device.name, at, records: list });
+        const sizes = records.map((r) => JSON.stringify(r).length + 1);
         const out = [];
-        const sealFitting = async (recs) => {
-            const blob = await seal(recs);
-            if (blob.length <= MAX_BLOB_CHARS || recs.length <= 1) {
-                out.push(blob);
-                return;
+        let target = Math.max(1, snapshotPartChars);
+        let i = 0;
+        while (i < records.length) {
+            let end = i;
+            let chars = 0;
+            while (end < records.length && (end === i || chars + sizes[end] <= target)) {
+                chars += sizes[end];
+                end++;
             }
-            const half = Math.ceil(recs.length / 2);
-            await sealFitting(recs.slice(0, half));
-            await sealFitting(recs.slice(half));
-        };
-        for (const c of chunks) await sealFitting(c);
-        return out;
+            const blob = await seal(records.slice(i, end));
+            const fill = Math.floor(chars * 0.9 * maxBlobChars / blob.length);
+            if (blob.length <= maxBlobChars) {
+                if (out.length >= maxSnapshotParts) return null;
+                out.push(blob);
+                i = end;
+                if (end < records.length) target = Math.max(1, fill);
+            } else if (end - i === 1) {
+                i = end;
+            } else {
+                target = Math.max(1, Math.min(chars - 1, fill));
+            }
+        }
+        return out.length ? out : [await seal([])];
     }
 }
 

@@ -187,6 +187,33 @@ h2 { font-size: 18px; line-height: 24px; font-weight: 700; margin: 28px 0 12px; 
 .pairing li { margin-bottom: 6px; }
 .pairing .hint { color: var(--text2); }
 .big-status { font-size: 16px; line-height: 22px; }
+/* The check code of a join (SPEC 6): six digits, big, in the logo's colours (as on the phone). */
+.check {
+    margin-top: 14px;
+    padding: 16px 20px;
+    max-width: 560px;
+    border-radius: 12px;
+    background: var(--card);
+    border: 1px solid var(--divider);
+}
+.panel .check h3, .check-lead { margin: 0; font-size: 16px; line-height: 22px; font-weight: 500; color: var(--text); }
+.check-code {
+    display: block;
+    width: fit-content;
+    margin: 6px 0 8px;
+    font-size: 40px;
+    line-height: 48px;
+    font-weight: 700;
+    letter-spacing: .04em;
+    font-variant-numeric: tabular-nums;
+    background: var(--flare);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+}
+.check .hint { margin: 0 0 12px; color: var(--text2); }
+.check .hint:last-child { margin-bottom: 0; }
+.check .msg:empty { display: none; }
 .devices { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
 .device { display: flex; align-items: center; gap: 14px; padding: 8px 0; }
 .device .icon { fill: var(--text2); }

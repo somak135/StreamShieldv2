@@ -2,7 +2,7 @@
 // likes and dislikes, Watch later, playlists. Every change becomes a record version made by this
 // device (sync/SPEC.md sections 3 and 4) and is marked dirty for the next push.
 
-import { isLive, nextU, recordId, tombstone } from './records.js';
+import { CLEARABLE, isLive, nextU, nextUAfterClear, recordId, tombstone } from './records.js';
 import { nextDirtyMark } from './store.js';
 import { resumeForRecord } from './resume.js';
 
@@ -31,16 +31,20 @@ export class Library {
      * Changes one record. `mutate(prev)` gets the current live record (or null) and returns the
      * new fields (an object), `null` to delete it (a tombstone) or `undefined` for no change.
      * Fields this version does not know are kept. Returns the new record (or the old one).
+     * A change of a type that can be cleared is made newer than the type's `clear`, read in the
+     * same step (see [nextUAfterClear]).
      */
     async change(t, k, mutate) {
         const id = recordId(t, k);
-        const result = await this.store.modify([id], async (current) => {
+        const clearId = CLEARABLE.includes(t) ? recordId('clear', t) : null;
+        const result = await this.store.modify(clearId ? [id, clearId] : [id], async (current) => {
             const entry = current.get(id);
             const prev = entry ? entry.rec : null;
             const live = isLive(prev) ? prev : null;
             const next = mutate(live);
             if (next === undefined) return { result: prev };
-            const u = nextU(prev, this.now());
+            const clear = clearId && current.get(clearId);
+            const u = nextUAfterClear(prev, this.now(), clear ? clear.rec : null);
             let rec;
             if (next === null) {
                 if (!live) return { result: prev };
@@ -106,16 +110,29 @@ export class Library {
         return this.change('watch', videoId, () => null);
     }
 
-    /** "All history cleared now": a `clear` record, and every watch so far becomes a tombstone. */
+    /**
+     * "All history cleared now": a `clear` record, and every watch so far becomes a tombstone.
+     * The clear is made newer than every watch this browser knows (`u` = max(now, previous
+     * clear + 1, newest watch + 1), as on Android), so it also clears watches from a device
+     * whose clock is ahead. One step under the store's lock: no watch slips in between.
+     */
     async clearHistory() {
-        const clear = await this.change('clear', 'watch', () => ({}));
-        const watches = await this.store.listType('watch');
-        const ids = watches.filter((e) => isLive(e.rec) && e.rec.u < clear.u).map((e) => e.id);
-        await this.store.modify(ids, async (current) => ({
-            put: [...current.values()]
-                .filter((e) => isLive(e.rec) && e.rec.u < clear.u)
-                .map((e) => ({ ...e, rec: tombstone(e.rec, clear.u, clear.d) }))
-        }));
+        const id = recordId('clear', 'watch');
+        const clear = await this.store.lock.run(async () => {
+            const watches = await this.store.listType('watch');
+            const prevEntry = (await this.store.getMany([id])).get(id);
+            const prev = prevEntry ? prevEntry.rec : null;
+            const newest = watches.reduce((m, e) => Math.max(m, Number(e.rec.u) || 0), 0);
+            const u = Math.max(nextU(prev, this.now()), newest + 1);
+            const rec = { ...(isLive(prev) ? prev : {}), t: 'clear', k: 'watch', u, d: this.deviceId, x: false };
+            const put = [{ id, t: 'clear', k: 'watch', rec, dirty: nextDirtyMark() }];
+            for (const e of watches) {
+                if (isLive(e.rec) && e.rec.u < u) put.push({ ...e, rec: tombstone(e.rec, u, this.deviceId) });
+            }
+            await this.store.putMany(put);
+            return rec;
+        });
+        this.onLocalChange('clear');
         this.onLocalChange('watch');
         return clear;
     }
