@@ -2,6 +2,7 @@ package com.example.sync
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -108,5 +109,23 @@ class SyncCodecTest {
         assertNull(SyncCodec.decodeJoinPayload("""{"s":"AAAA","url":"https://x.example"}""".toByteArray()))
         assertNull(SyncCodec.decodeJoinPayload("""{"s":"${SyncBase64.encodeUrl(ByteArray(32))}","url":"x"}""".toByteArray()))
         assertNull(SyncCodec.decodeJoinPayload("nope".toByteArray()))
+    }
+
+    @Test
+    fun `post box addresses are https, plain http only to the PC in test builds`() {
+        assertTrue(SyncCodec.isAllowedServerUrl("https://sync.example.workers.dev", allowLocalHttp = false))
+        assertTrue(SyncCodec.isAllowedServerUrl(" https://sync.example.dev/ ", allowLocalHttp = false))
+        assertFalse(SyncCodec.isAllowedServerUrl("http://sync.example.dev", allowLocalHttp = true))
+        assertFalse(SyncCodec.isAllowedServerUrl("http://10.0.2.2:8787", allowLocalHttp = false))
+        for (local in listOf("http://10.0.2.2:8787", "http://localhost:8787", "http://127.0.0.1:8787/", "http://LOCALHOST")) {
+            assertTrue(local, SyncCodec.isAllowedServerUrl(local, allowLocalHttp = true))
+        }
+        for (bad in listOf("", "sync.example.dev", "ftp://sync.example.dev", "https://", "http://10.0.2.3:8787")) {
+            assertFalse(bad, SyncCodec.isAllowedServerUrl(bad, allowLocalHttp = true))
+        }
+        // Unit tests run the debug build, which may use a post box on the PC.
+        assertTrue(SyncCodec.LOCAL_HTTP_ALLOWED)
+        // A code may carry any http(s) address; whether it can be used is decided when it is.
+        assertTrue(SyncCodec.isServerUrl("http://sync.example.dev"))
     }
 }

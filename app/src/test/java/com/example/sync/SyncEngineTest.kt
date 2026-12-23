@@ -16,6 +16,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -46,7 +47,8 @@ class SyncEngineTest {
         val db: StreamShieldDatabase = Room.inMemoryDatabaseBuilder(context, StreamShieldDatabase::class.java)
             .allowMainThreadQueries().build().also { opened += it }
         var online = true
-        val engine = SyncEngine(db, MemorySyncStateStore(), box.client { online }, { clock }, SecureRandom(), name, config)
+        val store = MemorySyncStateStore()
+        val engine = SyncEngine(db, store, box.client { online }, { clock }, SecureRandom(), name, config)
         val repo = LibraryRepository(db.libraryDao(), engine.recorder) { clock }
 
         suspend fun sync(): SyncResult = engine.syncNow().also { assertTrue("$name: ${it.message}", it.ok) }
@@ -266,9 +268,9 @@ class SyncEngineTest {
         c.watch("vid00000009", 90)
         val failed = c.engine.syncNow()
         assertFalse(failed.ok)
-        assertEquals("No connection to the sync server.", failed.message)
+        assertEquals("No connection to the post box.", failed.message)
         val status = c.engine.status.value
-        assertEquals("No connection to the sync server.", status.lastError)
+        assertEquals("No connection to the post box.", status.lastError)
         assertTrue(status.pending >= 2)
         tick()
         a.repo.subscribe(chan1, "Channel one")
@@ -329,7 +331,17 @@ class SyncEngineTest {
         delay(30)
         val sent = a.engine.sendToJoiner(code.qr)
         assertTrue(sent.message, sent.ok)
-        val joined = waiting.await()
+        val received = waiting.await()
+        assertTrue(received.message, received.ok)
+        // Both show the same check code (SPEC 6); the laptop joins only once its user says so.
+        val check = sent.checkCode!!
+        assertTrue(check, Regex("\\d{3} \\d{3}").matches(check))
+        assertEquals(check, received.checkCode)
+        assertEquals("Check that the computer shows $check.", sent.message)
+        assertEquals("Check that Phone A shows $check.", received.message)
+        assertEquals("JoinOffer(from=Phone A)", received.offer.toString())
+        assertFalse(laptop.engine.isOn)
+        val joined = laptop.engine.confirmJoin(received.offer!!)
         assertTrue(joined.message, joined.ok)
         assertEquals("Joined Phone A. Your library is syncing.", joined.message)
         assertTrue(laptop.engine.isOn)
@@ -339,8 +351,31 @@ class SyncEngineTest {
         // A code takes one answer; an invitation is not a join code.
         val another = Phone("Tablet").engine.makeJoinCode(url)
         assertTrue(a.engine.sendToJoiner(another.qr).ok)
-        assertEquals("This code was already used. Show a new one.", a.engine.sendToJoiner(another.qr).message)
+        assertEquals("This code was already used. Make a new one on the computer.", a.engine.sendToJoiner(another.qr).message)
         assertFalse(a.engine.sendToJoiner(a.engine.inviteQr()!!).ok)
+    }
+
+    @Test
+    fun `someone who answers a join code first gives the computer another check code`() = runBlocking {
+        val (a) = space("Phone A")
+        a.repo.subscribe(chan1, "Channel one")
+        a.sync()
+        val (other) = space("Someone else")
+        val laptop = Phone("Laptop")
+        val code = laptop.engine.makeJoinCode(url)
+        // Someone who saw the code answers before the owner's phone, and the laptop takes it.
+        val theirs = other.engine.sendToJoiner(code.qr)
+        assertTrue(theirs.ok)
+        val received = laptop.engine.awaitRendezvous(code)
+        assertTrue(received.ok)
+        assertEquals(theirs.checkCode, received.checkCode)
+        // The owner's phone answers too: its code is not the one the laptop shows, so the owner
+        // says No there, and the laptop forgets the offer. Nothing joined meanwhile.
+        val mine = a.engine.sendToJoiner(code.qr)
+        assertTrue(mine.ok)
+        assertNotEquals(mine.checkCode, received.checkCode)
+        assertFalse(laptop.engine.isOn)
+        assertNull(laptop.engine.inviteQr())
     }
 
     @Test
@@ -353,7 +388,7 @@ class SyncEngineTest {
 
     @Test
     fun `a device behind the oldest delta starts from the snapshot`() = runBlocking {
-        val small = SyncEngine.Config(snapshotPartBytes = 600)
+        val small = SyncEngine.Config(snapshotPartBytes = 1_500)
         val a = Phone("Phone A", small)
         val b = Phone("Laptop B")
         val c = Phone("Tablet C")
@@ -376,7 +411,7 @@ class SyncEngineTest {
         val before = box.deltas(space).size
         assertTrue(a.engine.snapshotNow().ok)
         val parts = box.spaces.getValue(space).batches.filter { it.kind == "snapshot" }
-        assertTrue("several parts", parts.size > 1)
+        assertTrue("several parts, at most 4: ${parts.size}", parts.size in 2..4)
         val base = parts.first().base
         assertTrue(box.deltas(space).none { it.id <= base })
         assertTrue(box.deltas(space).size < before)
@@ -407,10 +442,131 @@ class SyncEngineTest {
         assertSameLibrary(a, b, c)
     }
 
+    @Test
+    fun `snapshot parts are filled as far as they go`() = runBlocking {
+        // Parts start at 6 MB of JSON; one that seals over the limit is cut by its measured size.
+        val limit = 2_000
+        val a = Phone("Phone A", SyncEngine.Config(maxBlobChars = limit))
+        assertTrue(a.engine.startNew(url).ok)
+        val random = SecureRandom()
+        for (i in 1..40) {
+            // Titles that gzip cannot shrink much, so the library needs a few parts.
+            val id = "vid000000${i.toString().padStart(2, '0')}"
+            a.repo.rememberVideo(id, SyncBase64.encodeUrl(ByteArray(36).also { random.nextBytes(it) }), chan1, "Channel", 600, 0, false)
+            a.repo.recordProgress(id, i, 600, false, true)
+        }
+        a.sync()
+        assertTrue(a.engine.snapshotNow().ok)
+        val parts = box.spaces.getValue(spaceOf(a)).batches.filter { it.kind == "snapshot" }.sortedBy { it.part }
+        val sizes = parts.map { it.blob.length }
+        assertTrue("parts $sizes", parts.size in 2..4)
+        assertTrue("parts $sizes", sizes.all { it <= limit })
+        assertTrue("all but the last well filled: $sizes", sizes.dropLast(1).all { it > limit * 6 / 10 })
+        val b = Phone("Laptop B")
+        assertTrue(b.engine.joinFromInvite(a.engine.inviteQr()!!).ok)
+        assertEquals(40, b.db.libraryDao().recentHistory(50).size)
+        assertSameLibrary(a, b)
+    }
+
+    @Test
+    fun `a library too big for four snapshot parts sends none and still syncs`() = runBlocking {
+        // One record per part: more than four parts.
+        val a = Phone("Phone A", SyncEngine.Config(snapshotPartBytes = 100, snapshotEveryMs = 5_000))
+        assertTrue(a.engine.startNew(url).ok)
+        for (i in 1..6) a.watch("vid0000000$i", i * 10)
+        tick(6_000) // a snapshot is due
+        val result = a.sync()
+        assertEquals("Synced.", result.message)
+        val space = spaceOf(a)
+        assertTrue(box.spaces.getValue(space).batches.none { it.kind == "snapshot" })
+        val noted = a.engine.status.value.snapshotTooLargeAt
+        assertEquals(clock, noted)
+        // Tried again at the next occasion (7 days here 5 s), not at every sync.
+        tick()
+        a.watch("vid00000007", 70)
+        a.sync()
+        assertEquals(noted, a.engine.status.value.snapshotTooLargeAt)
+        assertEquals(SyncEngine.SNAPSHOT_TOO_LARGE, a.engine.snapshotNow().message)
+        assertTrue(box.spaces.getValue(space).batches.none { it.kind == "snapshot" })
+        // Changes still travel.
+        val b = Phone("Laptop B")
+        assertTrue(b.engine.joinFromInvite(a.engine.inviteQr()!!).ok)
+        assertEquals(7, b.db.libraryDao().recentHistory(20).size)
+        assertTrue(a.engine.status.value.lastError == null)
+    }
+
     /** Posts a batch as some other device of [owner]'s space (an older or newer app, say). */
     private fun postAs(owner: Phone, device: String, json: ByteArray) {
         val keys = SyncCrypto.deriveKeys((SyncCodec.parseQr(owner.engine.inviteQr()!!) as SyncCodec.Qr.Invite).secret)
         SyncClient(url, box.client()).postDelta(SyncClient.Auth(keys.spaceId, keys.authToken, device), SyncCodec.sealBatch(keys, device, "delta", json))
+    }
+
+    /** Posts a one-part snapshot as some other device of [owner]'s space, with `base` = the newest batch id. */
+    private fun postSnapshotAs(owner: Phone, device: String, json: ByteArray): Long {
+        val keys = SyncCrypto.deriveKeys((SyncCodec.parseQr(owner.engine.inviteQr()!!) as SyncCodec.Qr.Invite).secret)
+        val base = box.spaces.getValue(keys.spaceId).batches.maxOf { it.id }
+        SyncClient(url, box.client()).postSnapshotPart(
+            SyncClient.Auth(keys.spaceId, keys.authToken, device), SyncCodec.sealBatch(keys, device, "snapshot", json), "newerGroup", 0, 1, base
+        )
+        return base
+    }
+
+    private val newerBatch = """{"v":2,"device":"newerLaptop","name":"New laptop","at":1,"records":[]}""".toByteArray()
+
+    @Test
+    fun `no snapshot while batches from a newer app wait unread`() = runBlocking {
+        val a = Phone("Phone A")
+        val b = Phone("Laptop B", SyncEngine.Config(snapshotAfterDeltas = 1))
+        assertTrue(a.engine.startNew(url).ok)
+        assertTrue(b.engine.joinFromInvite(a.engine.inviteQr()!!).ok)
+        val space = spaceOf(a)
+        val groupBefore = box.spaces.getValue(space).snapshotGroup
+        postAs(a, "newerLaptop", newerBatch)
+        tick()
+        a.repo.subscribe(chan1, "Channel one")
+        a.sync()
+        val result = b.sync() // a snapshot is due (1 batch), but B skipped one it could not read
+        assertTrue(result.message.contains("newer version"))
+        assertTrue(b.repo.isSubscribed(chan1))
+        assertEquals(groupBefore, box.spaces.getValue(space).snapshotGroup)
+        assertTrue("the newer batch is kept", box.deltas(space).any { it.device == "newerLaptop" })
+        assertEquals("Update StreamShield first: a newer version is syncing.", b.engine.snapshotNow().message)
+        assertEquals(groupBefore, box.spaces.getValue(space).snapshotGroup)
+        // B still sends its own changes.
+        tick()
+        b.repo.subscribe(chan2, "Channel two")
+        b.sync()
+        a.sync()
+        assertTrue(a.repo.isSubscribed(chan2))
+        assertTrue(box.deltas(space).any { it.device == "newerLaptop" })
+    }
+
+    @Test
+    fun `a snapshot from a newer app is not applied, and read again after an update`() = runBlocking {
+        val (a) = space("Phone A")
+        a.repo.subscribe(chan1, "Channel one")
+        a.sync()
+        val base = postSnapshotAs(a, "newerLaptop", """{"v":2,"device":"newerLaptop","name":"New laptop","at":1,"records":[{"t":"sub","k":"UCzzzzzzzzzzzzzzzzzzzzzz","u":1,"d":"newerLaptop","name":"Z","at":1}]}""".toByteArray())
+        tick()
+        a.repo.subscribe(chan2, "Channel two")
+        a.sync()
+        // A new device starts from the snapshot: it cannot read it, so it applies nothing from
+        // it, goes on after its base, and remembers to read again from just after cursor 0.
+        val c = Phone("Tablet C")
+        assertTrue(c.engine.joinFromInvite(a.engine.inviteQr()!!).ok)
+        assertTrue(c.engine.status.value.newerVersionSeen)
+        assertFalse(c.repo.isSubscribed("UCzzzzzzzzzzzzzzzzzzzzzz"))
+        assertFalse(c.repo.isSubscribed(chan1)) // only in deltas the snapshot replaced
+        assertTrue(c.repo.isSubscribed(chan2)) // after the snapshot's base
+        assertEquals(1L, c.store.getLong("newer_batch_id"))
+        assertTrue(c.store.getLong("cursor") > base)
+        // An update (an app that understands more than the one that skipped) goes back and reads
+        // it again; this app still cannot, so it is noted again, from the same place.
+        c.store.putLong("newer_skipped_by", 0L)
+        c.sync()
+        assertEquals(1L, c.store.getLong("newer_batch_id"))
+        assertEquals(1L, c.store.getLong("newer_skipped_by"))
+        assertTrue(c.repo.isSubscribed(chan2))
     }
 
     @Test
@@ -532,20 +688,73 @@ class SyncEngineTest {
         a.online = false
         val offline = a.engine.startNew(url)
         assertFalse(offline.ok)
-        assertEquals("No connection to the sync server.", offline.message)
+        assertEquals("No connection to the post box.", offline.message)
         assertFalse(a.engine.isOn)
         a.online = true
-        assertFalse(a.engine.startNew("not a url").ok)
+        assertEquals("That post box address is not valid.", a.engine.startNew("not a url").message)
+        // Android refuses plain http (only test builds reach a post box on the PC that way).
+        assertEquals("The post box address must start with https://", a.engine.startNew("http://sync.example.dev").message)
+        val httpInvite = SyncCodec.inviteQr("http://sync.example.dev", ByteArray(32) { it.toByte() })
+        assertEquals("The post box address must start with https://", a.engine.joinFromInvite(httpInvite).message)
+        assertFalse(a.engine.isOn)
         assertTrue(a.engine.startNew(url).ok)
         assertFalse(a.engine.startNew(url).ok) // already on
-        // The post box forgets the space's token: the device is told to set up again.
+        val httpJoin = SyncCodec.joinQr("http://sync.example.dev", "cmVuZGV6dm91cy1pZC0x", SyncCrypto.encodePublic(SyncCrypto.newKeyPair().public))
+        assertEquals("The post box address must start with https://", a.engine.sendToJoiner(httpJoin).message)
+        // The post box has the space under another token: the device is told how to recover.
         val space = spaceOf(a)
         box.spaces[space] = FakePostBox.Space("0".repeat(64))
         val refused = a.engine.syncNow()
         assertFalse(refused.ok)
-        assertEquals("The sync server did not accept this device. Set up sync again.", refused.message)
-        box.spaces.remove(space)
-        assertEquals("The sync server no longer has this library. Set up sync again.", a.engine.syncNow().message)
+        assertEquals("The post box did not accept this device. Stop syncing, then join again.", refused.message)
+        assertEquals(refused.message, a.engine.status.value.lastError)
         assertFalse(a.engine.joinFromInvite("ss-sync:1:invite:nonsense").ok)
+    }
+
+    @Test
+    fun `a library the post box lost is made again and every device carries on`() = runBlocking {
+        val (a, b) = space("Phone A", "Laptop B")
+        a.watch("vid00000001", 100)
+        b.repo.subscribe(chan1, "Channel one")
+        syncAll(a, b)
+        val space = spaceOf(a)
+        // Unused for 180 days, or lost: the post box answers 404 no_space.
+        box.spaces.remove(space)
+        tick()
+        a.repo.subscribe(chan2, "Channel two")
+        val result = a.sync()
+        assertNull(result.message, a.engine.status.value.lastError)
+        assertTrue(box.spaces.containsKey(space))
+        // A sent its whole library again (B's subscription included, which A had).
+        val resent = box.deltas(space)
+        assertTrue(resent.isNotEmpty())
+        // B's cursor is below the new ids (never reused), so it picks them up as usual.
+        b.sync()
+        assertTrue(b.repo.isSubscribed(chan2))
+        // A device that joins now finds everything in the new space.
+        val c = Phone("Tablet C")
+        assertTrue(c.engine.joinFromInvite(a.engine.inviteQr()!!).ok)
+        assertTrue(c.repo.isSubscribed(chan1))
+        assertEquals(listOf("vid00000001"), c.db.libraryDao().recentHistory(10).map { it.videoId })
+        syncAll(a, b, c)
+        assertSameLibrary(a, b, c)
+    }
+
+    @Test
+    fun `when every device lost the library, the first to sync makes it again`() = runBlocking {
+        val (a, b) = space("Phone A", "Laptop B")
+        b.repo.subscribe(chan1, "Channel one")
+        syncAll(a, b)
+        val space = spaceOf(a)
+        box.spaces.remove(space)
+        tick()
+        b.repo.subscribe(chan2, "Channel two")
+        b.sync() // B makes it again and sends everything
+        a.sync() // A finds it there: nothing to make again
+        assertTrue(a.repo.isSubscribed(chan2))
+        tick()
+        a.watch("vid00000002", 20)
+        syncAll(a, b)
+        assertSameLibrary(a, b)
     }
 }

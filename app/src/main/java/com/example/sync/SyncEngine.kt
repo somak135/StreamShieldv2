@@ -44,7 +44,10 @@ import java.util.concurrent.TimeUnit
  * - Joining with a code, for a device that cannot scan (computers) or when the new device
  *   shows the code: the new device calls [makeJoinCode] (serverUrl), shows [JoinCode.qr], then
  *   [awaitRendezvous] (polls every 2 s for up to 10 minutes; cancel the coroutine to give up).
- *   The existing phone scans it and calls [sendToJoiner] (the scanned text).
+ *   The existing phone scans it and calls [sendToJoiner] (the scanned text), which returns the
+ *   check code to show ([SyncResult.checkCode], "752 218"). [awaitRendezvous] returns the same
+ *   code and a [JoinOffer]; the new device joins with [confirmJoin] only after the user said the
+ *   two codes match (SPEC 6), and otherwise drops the offer.
  *   [SyncCodec.parseQr] tells the two kinds of code apart.
  * - [syncNow]: pull, push, and a snapshot when one is due (SPEC 4). Call it on start, when
  *   the app comes to the front, about 30 s after [onLocalChange] fires, when the app goes to
@@ -76,8 +79,13 @@ class SyncEngine(
         val maxBatchesPerSync: Int = 200,
         val pageSize: Int = 100,
         val maxBlobChars: Int = 1_500_000,
-        /** Uncompressed JSON per snapshot part; gzip and base64 keep the sealed part well under [maxBlobChars]. */
-        val snapshotPartBytes: Int = 1_000_000,
+        /**
+         * Uncompressed JSON tried first for a snapshot part. gzip usually shrinks it 4-6 times; a
+         * part that seals larger than [maxBlobChars] is cut again to fit (with the size measured).
+         */
+        val snapshotPartBytes: Int = 6_000_000,
+        /** Most parts the post box takes for one snapshot (SPEC 5, 413 `too_large`). */
+        val maxSnapshotParts: Int = MAX_SNAPSHOT_PARTS,
         val rendezvousPollMs: Long = 2_000,
         val rendezvousTimeoutMs: Long = 10 * 60_000L
     )
@@ -104,7 +112,7 @@ class SyncEngine(
     suspend fun startNew(serverUrl: String): SyncResult = locked {
         if (state.isOn) return@locked SyncResult(false, "This device already syncs.")
         val url = serverUrl.trim()
-        if (!SyncCodec.isServerUrl(url)) return@locked SyncResult(false, "That sync server address is not valid.")
+        badAddress(url)?.let { return@locked it }
         val secret = SyncCrypto.randomBytes(32, random)
         val keys = SyncCrypto.deriveKeys(secret)
         try {
@@ -139,7 +147,11 @@ class SyncEngine(
         return JoinCode(SyncCodec.joinQr(url, rid, SyncCrypto.encodePublic(keyPair.public)), rid, url, keyPair)
     }
 
-    /** Waits (every 2 s, up to 10 minutes) for a device to scan [code], then joins its space. */
+    /**
+     * Waits (every 2 s, up to 10 minutes) for a device to scan [code]. Joins nothing: the result
+     * carries a [JoinOffer] and the check code to show ("Check that Pixel 9 Pro shows 752 218");
+     * join with [confirmJoin] once the user says it matches the other device's (SPEC 6).
+     */
     suspend fun awaitRendezvous(code: JoinCode): SyncResult {
         val client = SyncClient(code.serverUrl, http)
         val attempts = (config.rendezvousTimeoutMs / config.rendezvousPollMs.coerceAtLeast(1)).coerceAtLeast(1)
@@ -152,43 +164,55 @@ class SyncEngine(
                 null // no connection for a moment, or too many tries: keep waiting
             }
             if (found != null) {
-                val payload = try {
+                val offer = try {
                     val other = SyncCrypto.decodePublic(SyncBase64.decodeUrl(found.pub))
-                    val key = SyncCrypto.joinKey(SyncCrypto.sharedSecret(code.keyPair.private, other), code.rid)
-                    SyncCodec.decodeJoinPayload(SyncCrypto.open(key, SyncCrypto.joinAad(code.rid), found.blob))
+                    val z = SyncCrypto.sharedSecret(code.keyPair.private, other)
+                    val payload = SyncCodec.decodeJoinPayload(SyncCrypto.open(SyncCrypto.joinKey(z, code.rid), SyncCrypto.joinAad(code.rid), found.blob))
+                    payload?.let { JoinOffer(it.secret, it.serverUrl, it.from, SyncCrypto.showCheckCode(SyncCrypto.checkCode(z, code.rid))) }
                 } catch (e: Exception) {
                     null
                 } ?: return SyncResult(false, "The code could not be read. Show a new one.")
-                return join(payload.secret, payload.serverUrl, payload.from)
+                val who = offer.from.ifBlank { "the other device" }
+                return SyncResult(true, "Check that $who shows ${offer.checkCode}.", checkCode = offer.checkCode, offer = offer)
             }
             delay(config.rendezvousPollMs)
         }
         return SyncResult(false, "The code expired. Show a new one.")
     }
 
-    /** On a syncing device: sends this space to the new device whose join code was scanned. */
+    /** Joins the library [offer] came with; only after the user saw that both devices show its check code. */
+    suspend fun confirmJoin(offer: JoinOffer): SyncResult = join(offer.secret, offer.serverUrl, offer.from)
+
+    /**
+     * On a syncing device: sends this space to the new device whose join code was scanned. On
+     * success [SyncResult.checkCode] is the code to show ("Check that the computer shows 752 218").
+     */
     suspend fun sendToJoiner(joinQrText: String): SyncResult = withContext(Dispatchers.IO) {
         val qr = SyncCodec.parseQr(joinQrText) as? SyncCodec.Qr.Join
             ?: return@withContext SyncResult(false, "This is not a StreamShield join code.")
         val secret = state.secret ?: return@withContext SyncResult(false, "Sync is off on this device.")
         val url = state.serverUrl ?: return@withContext SyncResult(false, "Sync is off on this device.")
+        badAddress(qr.serverUrl)?.let { return@withContext it }
         try {
             val keyPair = SyncCrypto.newKeyPair(random)
-            val key = SyncCrypto.joinKey(SyncCrypto.sharedSecret(keyPair.private, SyncCrypto.decodePublic(qr.publicKey)), qr.rid)
+            val z = SyncCrypto.sharedSecret(keyPair.private, SyncCrypto.decodePublic(qr.publicKey))
+            val key = SyncCrypto.joinKey(z, qr.rid)
             val payload = SyncCodec.encodeJoinPayload(SyncCodec.JoinPayload(secret, url, state.deviceName))
             val blob = SyncCrypto.seal(key, SyncCrypto.joinAad(qr.rid), payload, random)
             SyncClient(qr.serverUrl, http).putRendezvous(qr.rid, SyncBase64.encodeUrl(SyncCrypto.encodePublic(keyPair.public)), blob)
-            SyncResult(true, "Sent. The other device joins in a moment.")
+            val check = SyncCrypto.showCheckCode(SyncCrypto.checkCode(z, qr.rid))
+            SyncResult(true, "Check that the computer shows $check.", checkCode = check)
         } catch (e: CancellationException) {
             throw e
         } catch (e: SyncHttpException) {
-            if (e.status == 409) SyncResult(false, "This code was already used. Show a new one.") else fail(e)
+            if (e.status == 409) SyncResult(false, CODE_ALREADY_USED) else fail(e)
         } catch (e: Exception) {
             fail(e)
         }
     }
 
     private suspend fun join(secret: ByteArray, serverUrl: String, from: String): SyncResult = locked {
+        badAddress(serverUrl)?.let { return@locked it }
         if (state.isOn) {
             return@locked if (state.secret?.contentEquals(secret) == true) {
                 syncLocked()
@@ -218,9 +242,11 @@ class SyncEngine(
     suspend fun snapshotNow(): SyncResult = locked {
         val keys = state.secret?.let { SyncCrypto.deriveKeys(it) } ?: return@locked SyncResult(false, "Sync is off.")
         val url = state.serverUrl ?: return@locked SyncResult(false, "Sync is off.")
+        // Its snapshot would delete batches it could not read (SPEC 4, "Batches from a newer version").
+        if (state.newerBatchId > 0) return@locked SyncResult(false, "Update StreamShield first: a newer version is syncing.")
         try {
-            uploadSnapshot(SyncClient(url, http), auth(keys), keys)
-            SyncResult(true, "Snapshot saved.")
+            if (uploadSnapshot(SyncClient(url, http), auth(keys), keys)) SyncResult(true, "Snapshot saved.")
+            else SyncResult(false, SNAPSHOT_TOO_LARGE)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -267,11 +293,24 @@ class SyncEngine(
         val client = SyncClient(url, http)
         val auth = auth(keys)
         return try {
-            val received = pull(client, auth, keys)
-            val sent = push(client, auth, keys)
-            if (now() - state.lastSnapshotAt >= config.snapshotEveryMs || state.deltasSinceSnapshot >= config.snapshotAfterDeltas) {
-                uploadSnapshot(client, auth, keys)
+            var received: Int
+            var sent: Int
+            try {
+                received = pull(client, auth, keys)
+                sent = push(client, auth, keys)
+            } catch (e: SyncHttpException) {
+                if (e.status != 404 || e.code != "no_space") throw e
+                // The post box deleted the library (unused for 180 days) or lost it: make it
+                // again with the same secret and send everything, as when starting (SPEC 7).
+                // Once only: a second no_space is a failure like any other.
+                recreateSpace(client, auth)
+                received = pull(client, auth, keys)
+                sent = push(client, auth, keys)
             }
+            val due = now() - state.lastSnapshotAt >= config.snapshotEveryMs || state.deltasSinceSnapshot >= config.snapshotAfterDeltas
+            // Not while batches from a newer app wait unread: this snapshot would delete them
+            // (SPEC 4, "Batches from a newer version").
+            if (due && state.newerBatchId == 0L) uploadSnapshot(client, auth, keys)
             state.lastSuccessAt = now()
             state.lastError = null
             val note = if (state.newerBatchId > 0) " A newer version of StreamShield is syncing; update to keep up." else ""
@@ -283,6 +322,19 @@ class SyncEngine(
         }
     }
 
+    /** The space is gone from the post box (404 `no_space`): the same space again, everything to send (SPEC 7). */
+    private suspend fun recreateSpace(client: SyncClient, auth: SyncClient.Auth) {
+        client.createSpace(auth)
+        state.cursor = 0L
+        state.snapshotGroup = null
+        state.deltasSinceSnapshot = 0L
+        state.lastSnapshotAt = now()
+        // What a newer app sent went with the space; nothing is left to read again.
+        state.newerBatchId = 0L
+        state.newerSkippedBy = 0L
+        library.markAllForJoin()
+    }
+
     /** Fetches and applies everything after the cursor (SPEC 4, "Pull"); returns records that changed the library. */
     private suspend fun pull(client: SyncClient, auth: SyncClient.Auth, keys: SyncKeys): Int {
         // After an update, read again what an older version of this app had to skip.
@@ -291,18 +343,26 @@ class SyncEngine(
             state.newerBatchId = 0
         }
         var received = 0
+        var fetched: String? = null
         var page = client.batches(auth, state.cursor, config.pageSize)
-        noteSnapshot(page.snapshot)
-        val snapshot = page.snapshot
-        // Deltas up to the snapshot's base were deleted: what they held is in the snapshot.
-        if (snapshot != null && state.cursor < snapshot.base) {
-            received += applySnapshot(client, auth, keys)
-            page = client.batches(auth, state.cursor, config.pageSize)
-        }
         while (true) {
+            noteSnapshot(page.snapshot)
+            val snapshot = page.snapshot
+            // Deltas up to the snapshot's base may have been deleted: what they held is in the
+            // snapshot (SPEC 4, "Catching up from a snapshot"). Asked on every page, as another
+            // device may compact meanwhile; each group at most once per pull.
+            if (snapshot != null && state.cursor < snapshot.base && snapshot.group != fetched) {
+                fetched = snapshot.group
+                received += applySnapshot(client, auth, keys)
+                page = client.batches(auth, state.cursor, config.pageSize)
+                continue
+            }
             for (b in page.batches) {
                 if (b.id <= state.cursor) continue
-                if (b.device != auth.deviceId && b.kind == SyncCodec.KIND_DELTA) received += applyBatch(keys, b.device, b.kind, b.blob, b.id)
+                if (b.device != auth.deviceId && b.kind == SyncCodec.KIND_DELTA) {
+                    val changed = applyBatch(keys, b.device, b.kind, b.blob)
+                    if (changed == null) noteNewer(b.id) else received += changed
+                }
                 state.cursor = b.id
                 state.deltasSinceSnapshot = state.deltasSinceSnapshot + 1
             }
@@ -314,31 +374,44 @@ class SyncEngine(
 
     private suspend fun applySnapshot(client: SyncClient, auth: SyncClient.Auth, keys: SyncKeys): Int {
         val snapshot = client.snapshot(auth) ?: return 0
+        val from = state.cursor + 1
         var received = 0
         for (part in snapshot.parts.sortedBy { it.part }) {
-            // A snapshot from a newer app: after an update, start again from the beginning.
-            received += applyBatch(keys, part.device, SyncCodec.KIND_SNAPSHOT, part.blob, newerId = 1)
+            val changed = applyBatch(keys, part.device, SyncCodec.KIND_SNAPSHOT, part.blob)
+            if (changed == null) {
+                // A newer app's snapshot (all its parts are): after an update, read again from
+                // just after the cursor this device had (SPEC 4).
+                noteNewer(from)
+                break
+            }
+            received += changed
         }
         state.cursor = maxOf(state.cursor, snapshot.base)
         state.snapshotGroup = snapshot.group
         return received
     }
 
-    /** Opens and applies one batch; a damaged one is skipped and counted (SPEC 7). */
-    private suspend fun applyBatch(keys: SyncKeys, device: String, kind: String, blob: String, newerId: Long): Int = try {
+    /**
+     * Opens and applies one batch: the records that changed the library, or null if a newer app
+     * made it (it is skipped). A damaged one is skipped and counted (SPEC 7).
+     */
+    private suspend fun applyBatch(keys: SyncKeys, device: String, kind: String, blob: String): Int? = try {
         val batch = SyncCodec.openBatch(keys, device, kind, blob)
         noteName(device, batch.name)
         library.apply(batch.records)
     } catch (e: SyncBatchException) {
         if (e.newerVersion) {
-            if (state.newerBatchId == 0L || newerId < state.newerBatchId) {
-                state.newerBatchId = newerId
-                state.newerSkippedBy = SyncCodec.VERSION.toLong()
-            }
+            null
         } else {
             state.skippedBatches = state.skippedBatches + 1
+            0
         }
-        0
+    }
+
+    /** A batch from a newer app was skipped at [id] (`skippedFrom`, SPEC 4): the smallest is kept. */
+    private fun noteNewer(id: Long) {
+        if (state.newerBatchId == 0L || id < state.newerBatchId) state.newerBatchId = id
+        state.newerSkippedBy = SyncCodec.VERSION.toLong()
     }
 
     /** Sends dirty records in batches of at most 500 (SPEC 4, "Push"); returns how many were sent. */
@@ -364,46 +437,66 @@ class SyncEngine(
         }
     }
 
-    /** The whole state as a snapshot group, parts of at most 1.5 MB sealed, `base` = the cursor. */
-    private suspend fun uploadSnapshot(client: SyncClient, auth: SyncClient.Auth, keys: SyncKeys) {
+    /**
+     * The whole state as a snapshot group of at most [Config.maxSnapshotParts] parts of at most
+     * 1.5 MB sealed, `base` = the cursor. A state that needs more parts is not sent (SPEC 4): it
+     * is noted for Diagnostics and tried again at the next occasion (7 days or 2,000 batches
+     * later, not at every sync). Returns whether it was sent.
+     */
+    private suspend fun uploadSnapshot(client: SyncClient, auth: SyncClient.Auth, keys: SyncKeys): Boolean {
         val records = library.snapshotRecords(now() - config.tombstoneKeepMs)
         val parts = sealSnapshotParts(keys, auth.deviceId, records)
+        if (parts == null) {
+            state.snapshotTooLargeAt = now()
+            state.lastSnapshotAt = now()
+            state.deltasSinceSnapshot = 0
+            return false
+        }
         val group = SyncBase64.encodeUrl(SyncCrypto.randomBytes(16, random))
         val base = state.cursor
         parts.forEachIndexed { i, blob -> client.postSnapshotPart(auth, blob, group, i, parts.size, base) }
         state.snapshotGroup = group
         state.lastSnapshotAt = now()
         state.deltasSinceSnapshot = 0
+        state.snapshotTooLargeAt = 0L
+        return true
     }
 
-    private fun sealSnapshotParts(keys: SyncKeys, deviceId: String, records: List<SyncRecord>): List<String> {
-        val out = ArrayList<String>()
+    /**
+     * Seals [records] in parts of at most [Config.maxBlobChars], filled as far as they go: a part
+     * starts at [Config.snapshotPartBytes] of JSON, and one that seals too large is cut to about
+     * 90% of a part by the size just measured (gzip's ratio varies with the library). Null when
+     * more than [Config.maxSnapshotParts] parts would be needed (sealing stops there).
+     */
+    private fun sealSnapshotParts(keys: SyncKeys, deviceId: String, records: List<SyncRecord>): List<String>? {
         val at = now()
-        fun add(list: List<SyncRecord>) {
-            val blob = SyncCodec.sealBatch(keys, deviceId, SyncCodec.KIND_SNAPSHOT, SyncCodec.encodeBatch(deviceId, state.deviceName, at, list))
+        fun seal(list: List<SyncRecord>) =
+            SyncCodec.sealBatch(keys, deviceId, SyncCodec.KIND_SNAPSHOT, SyncCodec.encodeBatch(deviceId, state.deviceName, at, list))
+        if (records.isEmpty()) return listOf(seal(records))
+        val sizes = IntArray(records.size) { SyncJson.write(records[it].toJson()).toByteArray(Charsets.UTF_8).size + 1 }
+        val out = ArrayList<String>()
+        var target = config.snapshotPartBytes.toLong().coerceAtLeast(1)
+        var i = 0
+        while (i < records.size) {
+            var end = i
+            var bytes = 0L
+            while (end < records.size && (end == i || bytes + sizes[end] <= target)) {
+                bytes += sizes[end]
+                end++
+            }
+            val blob = seal(records.subList(i, end))
             when {
-                blob.length <= config.maxBlobChars -> out += blob
-                list.size > 1 -> {
-                    add(list.subList(0, list.size / 2))
-                    add(list.subList(list.size / 2, list.size))
+                blob.length <= config.maxBlobChars -> {
+                    if (out.size >= config.maxSnapshotParts) return null
+                    out += blob
+                    i = end
                 }
                 // A single record larger than a part cannot be sent; it is left out.
+                end - i == 1 -> i = end
+                else -> target = minOf(bytes - 1, (bytes * 0.9 * config.maxBlobChars / blob.length).toLong()).coerceAtLeast(1)
             }
         }
-        var chunk = ArrayList<SyncRecord>()
-        var bytes = 0
-        for (r in records) {
-            val size = SyncJson.write(r.toJson()).toByteArray(Charsets.UTF_8).size + 1
-            if (chunk.isNotEmpty() && bytes + size > config.snapshotPartBytes) {
-                add(chunk)
-                chunk = ArrayList()
-                bytes = 0
-            }
-            chunk += r
-            bytes += size
-        }
-        add(chunk)
-        return out
+        return out.ifEmpty { listOf(seal(emptyList())) }
     }
 
     /** Someone else made a snapshot: the 7-day and 2,000-delta counts start again. */
@@ -423,6 +516,13 @@ class SyncEngine(
     // ---- helpers ------------------------------------------------------------------------------
 
     private fun auth(keys: SyncKeys) = SyncClient.Auth(keys.spaceId, keys.authToken, state.deviceId)
+
+    /** Why [url] cannot be used as a post box (null: it can): Android refuses plain http. */
+    private fun badAddress(url: String): SyncResult? = when {
+        SyncCodec.isAllowedServerUrl(url) -> null
+        SyncCodec.isServerUrl(url.trim()) -> SyncResult(false, SyncCodec.HTTPS_ONLY)
+        else -> SyncResult(false, "That post box address is not valid.")
+    }
 
     /** Runs [block] alone (no other operation meanwhile) on the IO dispatcher, then refreshes [status]. */
     private suspend fun locked(block: suspend () -> SyncResult): SyncResult = mutex.withLock {
@@ -459,6 +559,7 @@ class SyncEngine(
         pending = pending,
         skippedBatches = state.skippedBatches,
         newerVersionSeen = state.newerBatchId > 0,
+        snapshotTooLargeAt = state.snapshotTooLargeAt,
         otherDevices = state.deviceNames
     )
 
@@ -507,6 +608,14 @@ class SyncEngine(
     companion object {
         private const val DAY_MS = 24L * 60 * 60 * 1000
 
+        /** Most parts of one snapshot the post box accepts (SPEC 5). */
+        const val MAX_SNAPSHOT_PARTS = 4
+
+        /** A computer's join code that someone (or this phone) already answered (SPEC 6). */
+        const val CODE_ALREADY_USED = "This code was already used. Make a new one on the computer."
+
+        const val SNAPSHOT_TOO_LARGE = "The library is too big for a snapshot. Changes still sync."
+
         val defaultHttpClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
                 .connectTimeout(15, TimeUnit.SECONDS)
@@ -525,26 +634,46 @@ class SyncEngine(
             instance ?: SyncEngine(StreamShieldDatabase.getInstance(context), PrefsSyncStateStore(context)).also { instance = it }
         }
 
-        /** Short plain words for a failure (no codes, no secrets). */
+        /** Short plain words for a failure (no codes, no secrets). The server is "the post box", as in Settings. */
         fun plainMessage(e: Throwable): String = when (e) {
             is SyncHttpException -> when {
-                e.status == 401 -> "The sync server did not accept this device. Set up sync again."
-                e.status == 404 && e.code == "no_space" -> "The sync server no longer has this library. Set up sync again."
+                e.status == 401 -> "The post box did not accept this device. Stop syncing, then join again."
+                // Made again at once (SPEC 7); seen only if that failed too.
+                e.status == 404 && e.code == "no_space" -> "The post box no longer has this library. Sync tries again later."
                 e.status == 409 -> "Could not start syncing. Try again."
                 e.status == 413 -> "Too much to send at once."
                 e.status == 429 -> "Too many tries. Sync tries again later."
-                e.status == 507 -> "The sync space is full."
-                e.status >= 500 -> "The sync server has a problem. Sync tries again later."
-                else -> "The sync server refused the request."
+                e.status == 507 -> "The post box is full. Sync tries again later."
+                e.status >= 500 -> "The post box has a problem. Sync tries again later."
+                else -> "The post box refused the request."
             }
-            is IOException -> "No connection to the sync server."
+            is IOException -> "No connection to the post box."
             else -> "Sync failed."
         }
     }
 }
 
-/** What an operation did, in plain words for the screen. */
-data class SyncResult(val ok: Boolean, val message: String, val received: Int = 0, val sent: Int = 0)
+/**
+ * What an operation did, in plain words for the screen. [checkCode] ("752 218") is set when a
+ * join code was answered or received (SPEC 6), and [offer] when one was received.
+ */
+data class SyncResult(
+    val ok: Boolean,
+    val message: String,
+    val received: Int = 0,
+    val sent: Int = 0,
+    val checkCode: String? = null,
+    val offer: JoinOffer? = null
+)
+
+/**
+ * What a join code received (SPEC 6): a library's secret and post box, from the device named
+ * [from]. Join it with [SyncEngine.confirmJoin] only once the user saw [checkCode] on both
+ * devices; otherwise drop it. [toString] leaves the secret out.
+ */
+class JoinOffer internal constructor(internal val secret: ByteArray, internal val serverUrl: String, val from: String, val checkCode: String) {
+    override fun toString() = "JoinOffer(from=$from)"
+}
 
 /** What the sync settings show. Times are ms since 1970; 0 = never. */
 data class SyncStatus(
@@ -560,6 +689,8 @@ data class SyncStatus(
     /** Batches that could not be opened (Diagnostics). */
     val skippedBatches: Long,
     val newerVersionSeen: Boolean,
+    /** When a snapshot was last left out because the library needs more than 4 parts (0: not now; Diagnostics). */
+    val snapshotTooLargeAt: Long = 0L,
     /** Names of the other devices whose changes arrived (device id → name). */
     val otherDevices: Map<String, String>
 )

@@ -211,6 +211,22 @@ object SyncCrypto {
 
     fun joinAad(rid: String): ByteArray = "ss1-join|$rid".toByteArray(Charsets.UTF_8)
 
+    /**
+     * The check code both devices show when joining with a code (SPEC 6): six digits from
+     * `HKDF-SHA256(ikm=Z, salt=UTF-8 rid, info="ss-join-check", L=4)` read as an unsigned
+     * big-endian number mod 1,000,000. Someone who answered the join code first would have
+     * given the new device another one.
+     */
+    fun checkCode(sharedSecret: ByteArray, rid: String): String {
+        val c = hkdf(sharedSecret, rid.toByteArray(Charsets.UTF_8), "ss-join-check".toByteArray(Charsets.UTF_8), 4)
+        val n = (((c[0].toLong() and 0xff) shl 24) or ((c[1].toLong() and 0xff) shl 16) or
+            ((c[2].toLong() and 0xff) shl 8) or (c[3].toLong() and 0xff)) % 1_000_000
+        return n.toString().padStart(6, '0')
+    }
+
+    /** A check code as shown: "752 218". */
+    fun showCheckCode(code: String): String = if (code.length == 6) code.substring(0, 3) + " " + code.substring(3) else code
+
     private fun unsigned32(value: BigInteger): ByteArray {
         val raw = value.toByteArray()
         return when {

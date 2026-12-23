@@ -1,5 +1,6 @@
 package com.example.sync
 
+import com.example.BuildConfig
 import java.net.URI
 
 /** A batch's content (SPEC 2): `{"v":1,"device":..,"name":..,"at":..,"records":[..]}`. */
@@ -129,10 +130,40 @@ object SyncCodec {
         return url.takeIf { isServerUrl(it) }
     }
 
-    /** An http(s) address with a host, as a post box address must be. */
+    /** An http(s) address with a host: what a code may carry ([isAllowedServerUrl] decides if it can be used). */
     fun isServerUrl(url: String): Boolean = try {
         val uri = URI(url)
         (uri.scheme == "https" || uri.scheme == "http") && !uri.host.isNullOrEmpty()
+    } catch (e: Exception) {
+        false
+    }
+
+    /**
+     * Test builds (debug, or made with -PwebviewDebug=true) may reach a post box on the PC over
+     * plain http; only their network security config allows it (`network_security_config_local`).
+     */
+    val LOCAL_HTTP_ALLOWED: Boolean = BuildConfig.DEBUG || BuildConfig.WEBVIEW_DEBUG
+
+    /** The PC as an emulator sees it, and a post box reached through `adb reverse`. */
+    private val LOCAL_HOSTS = setOf("10.0.2.2", "localhost", "127.0.0.1")
+
+    /** Said when a post box address is not https (Android refuses plain http). */
+    const val HTTPS_ONLY = "The post box address must start with https://"
+
+    /**
+     * A post box address this app can use: https with a host; plain http only to the PC in
+     * test builds ([allowLocalHttp]). Android's network rules refuse every other http address, so
+     * saving one would only fail later as "no connection".
+     */
+    fun isAllowedServerUrl(url: String, allowLocalHttp: Boolean = LOCAL_HTTP_ALLOWED): Boolean = try {
+        val uri = URI(url.trim())
+        val host = uri.host
+        when {
+            host.isNullOrEmpty() -> false
+            uri.scheme == "https" -> true
+            uri.scheme == "http" -> allowLocalHttp && host.lowercase() in LOCAL_HOSTS
+            else -> false
+        }
     } catch (e: Exception) {
         false
     }

@@ -141,6 +141,12 @@ class SyncCryptoTest {
         val key = SyncCrypto.joinKey(z1, rid)
         assertEquals(v["keyHex"], SyncCrypto.hex(key))
         assertEquals(v["aad"], String(SyncCrypto.joinAad(rid)))
+        // The check code both devices show (SPEC 6).
+        assertEquals("ss-join-check", v["checkInfo"])
+        assertEquals(v["checkCode"], SyncCrypto.checkCode(z1, rid))
+        assertEquals(v["checkCode"], SyncCrypto.checkCode(z2, rid))
+        assertEquals(v["checkShown"], SyncCrypto.showCheckCode(SyncCrypto.checkCode(z1, rid)))
+        assertNotEquals(v["checkCode"], SyncCrypto.checkCode(z1, rid + "x"))
 
         val plain = SyncCrypto.open(key, SyncCrypto.joinAad(rid), v["sealedBase64"] as String)
         assertEquals(v["payload"], String(plain, Charsets.UTF_8))

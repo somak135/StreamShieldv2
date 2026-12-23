@@ -35,10 +35,11 @@ class FakePostBox(private val clock: () -> Long) {
         val batches = ArrayList<Batch>()
         var snapshotGroup: String? = null
         val devices = LinkedHashMap<String, LongArray>()
-        var nextId = 1L
     }
 
     val spaces = HashMap<String, Space>()
+    /** One counter for the whole post box: ids are never reused, even when a space is made again (SPEC 5). */
+    private var nextId = 1L
     private val rendezvous = HashMap<String, String>()
     var requests = 0
         private set
@@ -64,7 +65,7 @@ class FakePostBox(private val clock: () -> Long) {
     fun duplicate(spaceId: String, id: Long) = synchronized(this) {
         val space = spaces.getValue(spaceId)
         val b = space.batches.first { it.id == id }
-        space.batches += Batch(space.nextId++, b.device, b.kind, b.blob, clock())
+        space.batches += Batch(nextId++, b.device, b.kind, b.blob, clock())
     }
 
     @Synchronized
@@ -140,8 +141,9 @@ class FakePostBox(private val clock: () -> Long) {
         val blob = o.optString("blob")
         if (blob.isEmpty() || (kind != "delta" && kind != "snapshot")) return error(request, 400, "bad_request")
         if (blob.length > 1_500_000) return error(request, 413, "too_large")
+        if (kind == "snapshot" && o.optInt("parts") > 4) return error(request, 413, "too_large")
         if (space.batches.sumOf { it.blob.length.toLong() } + blob.length > 50_000_000L) return error(request, 507, "space_full")
-        val id = space.nextId++
+        val id = nextId++
         if (kind == "delta") {
             space.batches += Batch(id, device, kind, blob, clock())
         } else {

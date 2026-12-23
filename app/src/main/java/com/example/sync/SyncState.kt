@@ -121,6 +121,11 @@ class SyncState(private val store: SyncStateStore, private val defaultName: Stri
         get() = store.getLong(NEWER_BY, 0L)
         set(value) = store.putLong(NEWER_BY, value)
 
+    /** When a snapshot was last left out because the library needs more than 4 parts (0: never; Diagnostics). */
+    var snapshotTooLargeAt: Long
+        get() = store.getLong(TOO_LARGE_AT, 0L)
+        set(value) = store.putLong(TOO_LARGE_AT, value)
+
     /** Names of the devices whose batches arrived (device id → name), as JSON. */
     var deviceNames: Map<String, String>
         get() = store.getString(DEVICE_NAMES)?.let { text ->
@@ -140,6 +145,7 @@ class SyncState(private val store: SyncStateStore, private val defaultName: Stri
         lastErrorAt = 0L
         newerBatchId = 0L
         newerSkippedBy = 0L
+        snapshotTooLargeAt = 0L
         deviceNames = emptyMap()
     }
 
@@ -155,6 +161,7 @@ class SyncState(private val store: SyncStateStore, private val defaultName: Stri
         lastErrorAt = 0L
         newerBatchId = 0L
         newerSkippedBy = 0L
+        snapshotTooLargeAt = 0L
         deviceNames = emptyMap()
     }
 
@@ -176,5 +183,6 @@ class SyncState(private val store: SyncStateStore, private val defaultName: Stri
         const val NEWER_ID = "newer_batch_id"
         const val NEWER_BY = "newer_skipped_by"
         const val DEVICE_NAMES = "device_names"
+        const val TOO_LARGE_AT = "snapshot_too_large_at"
     }
 }
