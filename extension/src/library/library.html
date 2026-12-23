@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>StreamShield library</title>
+    <link rel="icon" href="../icons/icon-32.png">
+    <link rel="stylesheet" href="../ui/ui.css">
+    <link rel="stylesheet" href="library.css">
+</head>
+<body>
+    <div class="layout">
+        <nav class="side" aria-label="Library">
+            <a class="logo" href="#home" aria-label="StreamShield home">
+                <svg viewBox="20 30 145 120" width="34" height="28" aria-hidden="true">
+                    <defs>
+                        <linearGradient id="flare" x1="27" y1="90" x2="160" y2="90" gradientUnits="userSpaceOnUse">
+                            <stop offset="0" stop-color="#FFDA8C"/>
+                            <stop offset=".25" stop-color="#FFB276"/>
+                            <stop offset=".5" stop-color="#FF886F"/>
+                            <stop offset=".75" stop-color="#F16C9E"/>
+                            <stop offset="1" stop-color="#D77BE6"/>
+                        </linearGradient>
+                    </defs>
+                    <g fill="url(#flare)" transform="translate(-3.5 0)">
+                        <rect x="27" y="78" width="12" height="24" rx="6"/>
+                        <rect x="46" y="61" width="13" height="58" rx="6.5"/>
+                        <path d="M77 43 Q67 37 67 50 V130 Q67 143 77 137 L119 98 Q130 90 119 82Z"/>
+                        <rect x="130" y="69" width="13" height="42" rx="6.5"/>
+                        <rect x="150" y="82" width="10" height="16" rx="5"/>
+                    </g>
+                </svg>
+                <span class="brand-text">StreamShield</span>
+            </a>
+            <div id="nav" class="nav"></div>
+            <div class="side-status"><div id="side-status" class="status small"></div></div>
+        </nav>
+        <main id="main" tabindex="-1"></main>
+    </div>
+    <script type="module" src="library.js"></script>
+</body>
+</html>

@@ -11,7 +11,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "node --test --test-concurrency=1 \"test/*.test.mjs\"",
-    "test:unit": "node --test test/vectors.test.mjs test/engine.test.mjs test/resume.test.mjs test/feeds.test.mjs test/qr.test.mjs test/zip.test.mjs",
+    "test:unit": "node --test test/vectors.test.mjs test/engine.test.mjs test/resume.test.mjs test/feeds.test.mjs test/qr.test.mjs test/build.test.mjs",
     "lint:firefox": "npx --yes web-ext@10.1.0 lint --source-dir dist/firefox"
   },
   "devDependencies": {

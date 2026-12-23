@@ -546,15 +546,19 @@
     var LIST_ITEMS = 'ytd-channel-renderer, ytd-grid-channel-renderer, ytd-compact-video-renderer, ytd-video-renderer, ' +
         'ytd-rich-item-renderer, yt-lockup-view-model, ytd-comment-thread-renderer, ytd-comment-view-model';
 
+    var SUB_COMPONENTS = 'ytd-subscribe-button-renderer, yt-subscribe-button-view-model';
+    var NOT_SUBSCRIBE = '#notification-preference-button, ytd-subscription-notification-toggle-button-renderer, ' +
+        'ytd-subscription-notification-toggle-button-renderer-next, [aria-haspopup="true"], [aria-haspopup="menu"]';
+
     function subscribeButtonFor(target) {
         var el = target && target.closest && target.closest('button, [role="button"], a');
-        if (!el) return null;
+        if (!el || !el.closest(SUB_HOSTS) || el.closest(LIST_ITEMS) || el.closest(NOT_SUBSCRIBE)) return null;
         var text = (el.textContent || '').replace(/\s+/g, ' ').trim();
         var aria = (el.getAttribute('aria-label') || '').trim();
         var textMatch = text.length <= 40 && SUB_TEXT.test(text);
-        if (!textMatch && !SUB_ARIA.test(aria)) return null;
-        if (!el.closest(SUB_HOSTS)) return null;
-        if (el.closest(LIST_ITEMS)) return null;
+        // In YouTube's own subscribe component the button is the Subscribe button whatever the
+        // page's language; elsewhere (#subscribe-button) only by its English label.
+        if (!textMatch && !SUB_ARIA.test(aria) && !(el.closest(SUB_COMPONENTS) && text.length <= 40)) return null;
         return el;
     }
 

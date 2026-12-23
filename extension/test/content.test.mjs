@@ -253,6 +253,23 @@ test('signed out: Subscribe, Like and Dislike change the synced library, not You
     }
 });
 
+test('signed out, YouTube in another language: its Subscribe button still works', { skip }, async () => {
+    const { page, context } = await open('https://www.youtube.com/watch?v=vidAAAAAAA01', {
+        setup: 'document.addEventListener("DOMContentLoaded", function () { var b = document.getElementById("sub");' +
+            ' b.setAttribute("aria-label", "Channel A abonnieren."); b.querySelector("span").textContent = "Abonnieren"; });'
+    });
+    try {
+        await page.waitForFunction(() => window.__ssSyncTest.internals.pageState().video);
+        await page.click('#sub');
+        await page.waitForFunction(() => document.querySelector('#sub').getAttribute('data-ss-sub') === '1');
+        assert.equal((await sent(page, 'toggleSub'))[0].channel.id, CHANNEL_A);
+        assert.deepEqual(await page.evaluate(() => window.__prompts), []);
+        assert.equal(await page.evaluate(() => document.querySelector('#sub').textContent.trim()), 'Abonnieren', 'its own words are kept');
+    } finally {
+        await context.close();
+    }
+});
+
 test('signed in: YouTube\'s own buttons are left alone (history still recorded)', { skip }, async () => {
     const { page, context } = await open('https://www.youtube.com/watch?v=vidAAAAAAA01', { signedIn: true });
     try {

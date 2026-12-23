@@ -1,0 +1,99 @@
+// The toolbar popup: the YouTube video in the current tab with Watch later and Like, the sync
+// status, and the way to the library.
+
+import { api, ask, formatTime, h, icon, statusLine, thumb, watchUrl } from '../ui/ui.js';
+
+const main = document.getElementById('video');
+
+function watchId(url) {
+    try {
+        const u = new URL(url);
+        if (u.hostname !== 'www.youtube.com' || u.pathname !== '/watch') return '';
+        return u.searchParams.get('v') || '';
+    } catch (e) {
+        return '';
+    }
+}
+
+async function currentVideo() {
+    let tab;
+    try {
+        [tab] = await api.tabs.query({ active: true, currentWindow: true });
+    } catch (e) {
+        return null;
+    }
+    const id = tab && tab.url ? watchId(tab.url) : '';
+    if (!id) return null;
+    let meta = null;
+    try {
+        meta = await api.tabs.sendMessage(tab.id, { type: 'getVideo' });
+    } catch (e) {
+        meta = null;
+    }
+    if (!meta || meta.videoId !== id) {
+        meta = { videoId: id, title: (tab.title || '').replace(/\s*-\s*YouTube$/, ''), channelName: '', channelId: '', duration: 0, music: false };
+    }
+    return meta;
+}
+
+function toggle(label, iconOff, iconOn, pressed, onclick) {
+    const b = h('button', { class: 'btn', type: 'button', 'aria-pressed': String(pressed), onclick },
+        icon(pressed ? iconOn : iconOff, 20), label);
+    return b;
+}
+
+async function render() {
+    const video = await currentVideo();
+    main.replaceChildren();
+    if (!video) {
+        main.append(h('div', { class: 'empty' }, 'Open a video on YouTube to save it to Watch later or Liked videos.'));
+        return;
+    }
+    const state = await ask({ type: 'videoState', videoId: video.videoId });
+    const w = state && state.watch;
+    const frame = h('div', { class: 'frame' }, h('img', { src: thumb(video.videoId), alt: '' }));
+    if (w && w.n > 0 && w.p > 0) {
+        frame.append(h('div', { class: 'progress' }, h('span', { style: 'width:' + Math.min(100, (w.p / w.n) * 100).toFixed(1) + '%' })));
+    }
+    const meta = [video.channelName || (w && w.cn) || ''];
+    if (w && w.p > 0 && !w.m) meta.push('stopped at ' + formatTime(w.p));
+    main.append(
+        h('a', { class: 'card', href: watchUrl(video.videoId), target: '_blank' },
+            frame,
+            h('div', { class: 'title', text: video.title || (w && w.ti) || 'YouTube video' }),
+            h('div', { class: 'meta muted small', text: meta.filter(Boolean).join(' · ') })),
+        h('div', { class: 'actions' },
+            toggle('Watch later', 'later', 'laterFilled', !!(state && state.watchLater), async () => {
+                await ask({ type: 'toggleList', list: 'WATCH_LATER', video });
+                render();
+            }),
+            toggle(state && state.like === 'like' ? 'Liked' : 'Like', 'like', 'likeFilled', !!(state && state.like === 'like'), async () => {
+                await ask({ type: 'pressLike', kind: 'like', video });
+                render();
+            }))
+    );
+}
+
+async function renderStatus() {
+    const st = await ask({ type: 'syncState' });
+    const line = statusLine(st);
+    const el = document.getElementById('status');
+    el.className = 'status small ' + line.tone;
+    el.textContent = line.text;
+}
+
+document.getElementById('open').addEventListener('click', async () => {
+    try {
+        await api.runtime.openOptionsPage();
+    } catch (e) {
+        await api.tabs.create({ url: api.runtime.getURL('library/library.html') });
+    }
+    window.close();
+});
+
+api.runtime.onMessage.addListener((msg) => {
+    if (msg && msg.type === 'status') renderStatus();
+});
+
+render();
+renderStatus();
