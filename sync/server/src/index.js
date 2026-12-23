@@ -485,9 +485,19 @@ function intParam(url, name, fallback, min, max) {
 }
 
 /**
+ * The highest batch id the post box has ever given out, in any space (`last` in a batches
+ * answer, SPEC sections 5 and 7). SQLite keeps it for the AUTOINCREMENT column in
+ * sqlite_sequence: deleting rows (compaction, a deleted space) never lowers it, a lost or
+ * restored database does, and that is what devices compare their cursors with. No row before
+ * the first batch: 0. The table holds one row per AUTOINCREMENT table (batches and D1's
+ * d1_migrations), so this reads two rows.
+ */
+const LAST_ID = "SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'batches'), 0) AS last";
+
+/**
  * GET /v1/spaces/{spaceId}/batches?after=&limit=: deltas after the cursor in id order, at most
  * `limit` and about PAGE_BUDGET characters of blobs (always at least one), with the oldest
- * delta id kept and the latest complete snapshot.
+ * delta id kept, the highest id ever given out and the latest complete snapshot.
  */
 async function getBatches(request, db, spaceId, now) {
     const url = new URL(request.url);
@@ -511,24 +521,26 @@ async function getBatches(request, db, spaceId, now) {
         total += size;
         take++;
     }
-    const last = take > 0 ? candidates[take - 1].id : after;
+    const upTo = take > 0 ? candidates[take - 1].id : after;
 
-    // One transaction, so `oldest` and `snapshot` match the batches sent even if a snapshot
-    // completed in between.
-    const [rows, oldest, snapshot] = await db.batch([
+    // One transaction, so `oldest`, `last` and `snapshot` match the batches sent even if a
+    // snapshot completed in between: `last` is at least every id sent and the snapshot's base.
+    const [rows, oldest, snapshot, given] = await db.batch([
         db
             .prepare(
                 "SELECT id, device, kind, blob, at FROM batches WHERE space = ?1 AND kind = 'delta' AND id > ?2 AND id <= ?3 ORDER BY id",
             )
-            .bind(spaceId, after, last),
+            .bind(spaceId, after, upTo),
         db.prepare("SELECT MIN(id) AS oldest FROM batches WHERE space = ?1 AND kind = 'delta'").bind(spaceId),
         latestSnapshot(db, spaceId),
+        db.prepare(LAST_ID),
     ]);
     const snap = snapshot.results[0];
     return json(200, {
         batches: rows.results,
         more: candidates.length > take,
         oldest: oldest.results[0].oldest,
+        last: given.results[0].last,
         snapshot: snap ? { group: snap.grp, base: snap.base, parts: snap.parts } : null,
     });
 }

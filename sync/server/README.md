@@ -110,7 +110,7 @@ As in SPEC section 5. All answers are JSON with `Access-Control-Allow-Origin: *`
 | `GET /v1/health` | `{"ok":true,"v":1}` |
 | `PUT /v1/spaces/{spaceId}` | 201 / 200 `{"ok":true}`, 409 `exists`, 429 `rate_limited` (10 new spaces per IP address, IPv6 per /64, per UTC day; 20 on the whole post box in any 24 hours) |
 | `POST /v1/spaces/{spaceId}/batches` | 200 `{"id":n}`, 413 `too_large` (blob over 1,500,000 chars, or a snapshot of more than 4 parts), 507 `space_full` (space over 50,000,000 chars, or the post box over 400,000,000) |
-| `GET /v1/spaces/{spaceId}/batches?after=&limit=` | `{"batches":[…],"more":…,"oldest":…,"snapshot":…}` |
+| `GET /v1/spaces/{spaceId}/batches?after=&limit=` | `{"batches":[…],"more":…,"oldest":…,"last":…,"snapshot":…}` (`last`: the highest batch id ever given out, in any space; 0 before the first) |
 | `GET /v1/spaces/{spaceId}/snapshot` | `{"group","base","parts":[{"part","device","blob"}]}`, 404 `no_snapshot` |
 | `GET /v1/spaces/{spaceId}/devices` | `{"devices":[{"device","first","last"}]}` |
 | `PUT /v1/rendezvous/{rid}` | 201 `{"ok":true}`, 409 `exists`, 413 `too_large` (over 4096 bytes), 429 |
@@ -153,6 +153,14 @@ Decisions where SPEC leaves room, or where this differs from the original task:
   object with base64url `pub` and a non-empty string `blob`).
 - **Batch ids** come from one counter for the whole database: they grow within a space but are
   not consecutive.
+- **`last`** in a batches answer is that counter: the highest batch id the post box has ever
+  given out, in any space (deltas and snapshot parts). It is SQLite's own record for the
+  `AUTOINCREMENT` column (`sqlite_sequence`, a table of two rows), read in the same transaction
+  as the page, so it is at least every id sent and the snapshot's `base`. Deleting rows
+  (compaction, a dropped snapshot, a deleted space, also one deleted by hand as shown above)
+  never lowers it; it is 0 before the first batch and never null. It goes down only when the
+  database is lost or restored from an older copy, and that is what it is for: a device whose
+  cursor is above it starts again from 0 and sends its library again (SPEC section 7).
 - **Paging.** An answer carries at most `limit` deltas and about 4,000,000 characters of blobs
   (always at least one delta), with `more: true` when there are more. Keep asking while `more`.
 - **When to fetch the snapshot.** When an answer's `snapshot.base` is greater than the `after`

@@ -66,9 +66,9 @@ describe('snapshot groups', () => {
         const space = await newSpace();
         const d1 = await space.postDelta('one');
         const group = randomId(16);
-        await space.postPart({ blob: vectors.batch.sealedBase64, group, part: 0, parts: 1, base: d1 });
+        const p0 = await space.postPart({ blob: vectors.batch.sealedBase64, group, part: 0, parts: 1, base: d1 });
         const page = await space.batches();
-        expect(page).toEqual({ batches: [], more: false, oldest: null, snapshot: { group, base: d1, parts: 1 } });
+        expect(page).toEqual({ batches: [], more: false, oldest: null, last: p0, snapshot: { group, base: d1, parts: 1 } });
         const snap = await getSnapshot(space);
         expect(snap.parts).toEqual([{ part: 0, device: space.device, blob: vectors.batch.sealedBase64 }]);
     });
