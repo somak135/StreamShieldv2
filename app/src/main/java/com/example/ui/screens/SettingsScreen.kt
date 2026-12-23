@@ -1062,6 +1062,7 @@ private fun AppUpdateCard(
             state.installing -> "Installing the update…"
             state.checking -> "Checking…"
             state.available -> "Version ${state.latest?.versionCode} is available"
+            state.checkFailed -> "Couldn't reach GitHub just now; tries again later"
             state.lastCheckAt > 0L -> "Up to date · checked ${formatAgo(state.lastCheckAt)}"
             else -> "Not checked yet"
         }

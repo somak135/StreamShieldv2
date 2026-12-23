@@ -620,7 +620,9 @@ internal fun UpdateCard(state: com.example.update.UpdateUiState, onUpdate: () ->
                 )
             } else {
                 Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                    TextButton(onClick = onLater, modifier = Modifier.testTag("update_later")) { Text("Later") }
+                    TextButton(onClick = onLater, modifier = Modifier.testTag("update_later")) {
+                        Text("Later", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     TextButton(onClick = onUpdate, modifier = Modifier.testTag("update_now")) {
                         Text(if (state.error.isNotEmpty()) "Try again" else "Update", fontWeight = FontWeight.Bold, modifier = Modifier.flareTint())
                     }

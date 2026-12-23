@@ -39,6 +39,8 @@ data class UpdateUiState(
     val dismissedCode: Int = 0,
     val lastCheckAt: Long = 0L,
     val checking: Boolean = false,
+    /** The last check could not reach GitHub (looked at again within the hour). */
+    val checkFailed: Boolean = false,
     /** Downloading: 0..1; -1 when not downloading. */
     val progress: Float = -1f,
     val installing: Boolean = false,
@@ -112,13 +114,16 @@ class AppUpdater(
             val latest = runCatching { withContext(Dispatchers.IO) { fetchLatest() } }
                 .onFailure { android.util.Log.w("StreamShield", "Update check failed: ${it.javaClass.simpleName}: ${it.message?.take(120)}") }
                 .getOrNull()
-            val now = System.currentTimeMillis()
-            prefs.edit().putLong(KEY_LAST_CHECK, now).apply()
             if (latest != null) {
-                prefs.edit().putString(KEY_LATEST, latestJson(latest)).apply()
+                // Only a check that worked counts for "once a day": a failed one is tried again
+                // at the next hourly look.
+                val now = System.currentTimeMillis()
+                prefs.edit().putLong(KEY_LAST_CHECK, now).putString(KEY_LATEST, latestJson(latest)).apply()
                 android.util.Log.i("StreamShield", "Update check: newest ${latest.versionCode}, this is $installedCode")
+                _state.update { it.copy(checking = false, checkFailed = false, lastCheckAt = now, latest = latest) }
+            } else {
+                _state.update { it.copy(checking = false, checkFailed = true) }
             }
-            _state.update { it.copy(checking = false, lastCheckAt = now, latest = latest ?: it.latest) }
         }
     }
 
@@ -183,7 +188,7 @@ class AppUpdater(
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             val body = response.body?.string().orEmpty()
-            return UpdateRule.parse(body)
+            return UpdateRule.parse(body) ?: throw IOException("not a version file")
         }
     }
 

@@ -148,6 +148,45 @@ class UpdateTest {
     }
 
     @Test
+    fun `a failed check says so and is tried again, and a check that works is remembered`() {
+        var answer = 404 to "Not Found"
+        val http = okhttp3.OkHttpClient.Builder().addInterceptor(okhttp3.Interceptor { chain ->
+            okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(answer.first).message("x")
+                .body(okhttp3.ResponseBody.Companion.run { answer.second.toResponseBody() }).build()
+        }).build()
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        context.getSharedPreferences("app_update", android.content.Context.MODE_PRIVATE).edit().clear().commit()
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
+        val updater = AppUpdater(context, scope, http, installedCode = 40, installedName = "dev")
+        updater.check()
+        waitUntil { !updater.state.value.checking }
+        assertTrue(updater.state.value.checkFailed)
+        assertEquals(0L, updater.state.value.lastCheckAt)
+        // Still due: the next hourly look tries again.
+        assertTrue(UpdateRule.shouldCheck(System.currentTimeMillis(), updater.state.value.lastCheckAt, true, 40))
+        answer = 200 to json(42)
+        updater.check()
+        waitUntil { !updater.state.value.checking }
+        val s = updater.state.value
+        assertFalse(s.checkFailed)
+        assertEquals(42, s.latest?.versionCode)
+        assertTrue(s.available && s.showCard && s.lastCheckAt > 0L)
+        // Remembered: a new start shows the card without looking again.
+        assertEquals(42, AppUpdater(context, scope, http, installedCode = 40, installedName = "dev").state.value.latest?.versionCode)
+        scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+
+    /** Runs the main thread's queued work until [condition] holds (at most about two seconds). */
+    private fun waitUntil(condition: () -> Boolean) {
+        val end = System.currentTimeMillis() + 2000
+        while (!condition() && System.currentTimeMillis() < end) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(20)
+        }
+    }
+
+    @Test
     fun `while downloading the card shows how far, without buttons`() {
         showYouTab(UpdateUiState(installedCode = 40, latest = UpdateRule.parse(json(42)), progress = 0.42f))
         compose.onNodeWithText("Downloading… 42%").assertIsDisplayed()
