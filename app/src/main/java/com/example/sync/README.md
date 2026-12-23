@@ -1,0 +1,117 @@
+# Library sync on Android (`com.example.sync`)
+
+The Android side of `sync/SPEC.md`: history and resume positions, subscriptions, likes, Watch
+later, playlists, feedback and searches, kept in step with the person's other devices through
+an encrypted post box. This package is the core (stage 1); the settings screen, QR codes and
+scheduling are wired in stage 2.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `SyncEngine.kt` | The public API (KDoc at the top): start, invite, join with a code, sync, stop, status. |
+| `SyncRecorder.kt` | What the library reports after each change; `SyncRecorder.None` without sync. |
+| `SyncLibrary.kt` | Records read back from the library tables, merged records applied to them, join marks, snapshots. |
+| `SyncMerge.kt` | Last writer wins, the watch merge, clears (pure). |
+| `SyncRecord.kt` | A record (`t`, `k`, `u`, `d`, `x` + body, unknown fields kept); types and fields. |
+| `SyncCodec.kt` | Batch JSON, sealed batches, QR payloads, the join payload. |
+| `SyncCrypto.kt` | HKDF-SHA256, space keys, AES-256-GCM seal/open, gzip, ECDH P-256. |
+| `SyncBase64.kt`, `SyncJson.kt` | Small strict codecs (API 24 has no `java.util.Base64`; records need no org.json). |
+| `SyncClient.kt` | The post box HTTP API (OkHttp, org.json). |
+| `SyncState.kt` | The `sync` SharedPreferences file (secret, device id and name, cursor, counters, last error). |
+| `SyncEntities.kt` | Room tables `sync_records`, `sync_playlist_ids`, `sync_heard` and `SyncDao` (database version 5). |
+
+Outside the package: `data/AppDatabase.kt` (version 5, `MIGRATION_4_5`), `OfflineDao.listenedTotals`
+(adds other devices' seconds), `LibraryRepository` and `BackupManager` (call the recorder),
+`LibraryDao` (playlist order ties broken by `addedAt`), `res/xml/backup_rules.xml` and
+`data_extraction_rules.xml` (`sync.xml` stays on the phone).
+
+## Using it (stage 2)
+
+```kotlin
+val engine = SyncEngine.create(context)                 // one per process
+val library = LibraryRepository(db.libraryDao(), engine.recorder)
+val backup = BackupManager(db, prefs, engine.recorder)
+engine.onLocalChange = { /* schedule engine.syncNow() in about 30 s */ }
+engine.startNew(BuildConfig.SYNC_URL)                     // "Start syncing"
+engine.inviteQr()                                         // show (hide after 2 min)
+engine.joinFromInvite(scannedText)                        // new device scans an invitation
+val code = engine.makeJoinCode(url); engine.awaitRendezvous(code)   // new device shows a code
+engine.sendToJoiner(scannedText)                          // a phone scans that code
+engine.syncNow(); engine.stop(); engine.status; engine.devices()
+```
+
+Still to do in stage 2: `BuildConfig.SYNC_URL`; calling `syncNow` on start, when the app comes
+to the front, ~30 s after `onLocalChange`, when it goes to the background, and from an hourly
+WorkManager job with a network; the settings screen, QR display and scanning; Diagnostics
+(`status.skippedBatches`, `status.newerVersionSeen`).
+
+## Tests
+
+```sh
+export JAVA_HOME="/c/Program Files/Android/Android Studio/jbr"   # Windows, Git Bash
+./gradlew testDebugUnitTest --tests "com.example.sync.*" --tests "com.example.data.LibraryTest"
+```
+
+`app/src/test/java/com/example/sync/`: `SyncCryptoTest`, `SyncMergeTest` and `SyncCodecTest`
+load `sync/test-vectors.json` (keys, seal, batch, join, merge, clears) plus random merge checks;
+`SyncStorageTest` covers the tables, the recorder and the applier (records read back exactly
+as applied); `SyncEngineTest` runs two or three devices, each with its own Room database,
+against `FakePostBox` (SPEC 5 in memory behind an OkHttp interceptor).
+
+## Notes (choices where the SPEC leaves room)
+
+- **Join marks before the first pull.** A joining device versions its own library (u = each
+  record's own time, d = this device) *before* pulling, then merges the space's versions with
+  those like any others. Same result as "pull, then mark", without having to decide what an
+  unversioned local row is during the pull.
+- **When to read the snapshot.** A device reads the snapshot when its cursor is below the
+  snapshot's `base` (the deltas up to `base` were deleted). "Below `oldest`" would also fire
+  when nothing was lost, because batch ids are shared with snapshot parts and need not be
+  consecutive.
+- **Batches from a newer app** are skipped and the cursor moves on (the rest still arrives).
+  The lowest skipped id is remembered; after an app update (`SyncCodec.VERSION` grows) the
+  cursor goes back there. A newer snapshot part makes the updated app start from 0.
+- **Clears.** A clear made here gets `u = max(now, previous clear + 1, newest record of the
+  type + 1)`, so it covers everything this device knows. A watch or search made after a clear
+  gets a `u` above the clear's, so a slow clock cannot clear it away. Covered records are
+  deleted together with their `sync_records` rows: the clear record stands for their
+  tombstones (and keeps snapshots small).
+- **Merge ties and order.** Equal `(u, d)` is broken by content (sorted-key JSON), so devices
+  agree even on a damaged state. SPEC 3's watch rules are not fully associative: (1) a live
+  watch that beats a removal is "taken as it is", so with a removal between two watches the
+  older watch's counts survive only if it was combined in first (winner, position and presence
+  agree either way; counts converge to the larger per device once a newer version is sent);
+  (2) "the other's title where the winner's is empty" depends on the order only if two older
+  versions disagree on a video's title. Unknown fields of a watch follow the newer version
+  (plain last-writer-wins) rather than falling back to an older one, which would also depend
+  on the order. The random merge test checks everything else.
+- **Missing fields** of known types are filled with defaults on arrival (0, "", false, {}), so
+  versions compare field by field.
+- **Exact values.** `sync_records.extra` keeps what the tables cannot hold exactly: unknown
+  fields, other devices' `plays` (this device's = `playCount` minus theirs), and the exact value
+  of any known field the tables give back differently (a position of 12.5 s, a fraction of 1/6
+  stored as a Float, an empty title where the table keeps an old one, an unknown playlist kind,
+  a fractional `pos`). A local change drops the exact values (the tables are then the truth).
+  Records with no table to live in keep their whole body there: `clear`, unknown types and
+  feedback kinds, the built-in playlists' own `pl` records (their names are fixed in the app;
+  Android never makes these), and items of a playlist that is not on this device.
+- **Deleted playlists.** Their items are not tombstoned; they keep their content and return if
+  the playlist does (a newer rename on another device). Restoring a backup with "Replace" makes
+  new playlists with new sync ids.
+- **Playlist order.** A whole-number `pos` is the local position. If a `pos` is fractional, the
+  playlist's items are numbered 0, 1, 2 ... locally and each record's own `pos` is kept; a
+  local append or move in that playlist first gives those items plain numbers (new versions).
+  Equal positions are ordered by `addedAt`; moving among equal positions numbers the list first.
+- **Heard seconds.** `heard` of this device is its play log total for the video; other devices'
+  go to `sync_heard`, which `OfflineDao.listenedTotals` adds (so "For you" learns from them).
+- **Stopping** forgets the secret, cursor, counters and dirty marks, but keeps the versions in
+  `sync_records`, so joining again does not count other devices' plays as this device's. A
+  later join gives every record a new version of this device (`u = max(own time, old u + 1)`);
+  what was deleted while sync was off becomes a tombstone.
+- **Channel renames** seen by the feed refresh are recorded (the subscription's name is synced).
+- **Unrecorded writes** (a table row appearing or vanishing without the recorder) are versioned
+  at the next push or snapshot.
+- **Constructors.** `LibraryRepository(dao, now)` and `BackupManager(db, prefs, now)` are
+  unchanged (no sync); the recorder comes through new secondary constructors, so existing calls,
+  including `LibraryRepository(dao) { clock }`, compile as before.

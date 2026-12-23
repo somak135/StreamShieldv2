@@ -1,0 +1,180 @@
+package com.example.sync
+
+import android.content.Context
+import java.security.SecureRandom
+
+/**
+ * Where sync keeps its small state: a key-value store, so tests can use [MemorySyncStateStore].
+ * On the phone it is the SharedPreferences file `sync` ([PrefsSyncStateStore]), which is left
+ * out of Android's backups and device transfer (res/xml/backup_rules.xml,
+ * data_extraction_rules.xml) because it holds the sync secret.
+ */
+interface SyncStateStore {
+    fun getString(key: String): String?
+    fun putString(key: String, value: String?)
+    fun getLong(key: String, default: Long = 0L): Long
+    fun putLong(key: String, value: Long)
+}
+
+class PrefsSyncStateStore(context: Context) : SyncStateStore {
+    private val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+
+    override fun getString(key: String): String? = prefs.getString(key, null)
+    override fun putString(key: String, value: String?) {
+        prefs.edit().apply { if (value == null) remove(key) else putString(key, value) }.apply()
+    }
+    override fun getLong(key: String, default: Long): Long = prefs.getLong(key, default)
+    override fun putLong(key: String, value: Long) {
+        prefs.edit().putLong(key, value).apply()
+    }
+
+    companion object {
+        /** File name (sync.xml); excluded from backups in res/xml. */
+        const val FILE = "sync"
+    }
+}
+
+class MemorySyncStateStore : SyncStateStore {
+    private val strings = HashMap<String, String>()
+    private val longs = HashMap<String, Long>()
+
+    @Synchronized override fun getString(key: String): String? = strings[key]
+    @Synchronized override fun putString(key: String, value: String?) {
+        if (value == null) strings.remove(key) else strings[key] = value
+    }
+    @Synchronized override fun getLong(key: String, default: Long): Long = longs[key] ?: default
+    @Synchronized override fun putLong(key: String, value: Long) {
+        longs[key] = value
+    }
+}
+
+/**
+ * Typed view of the sync state (SPEC 1, 4, 7). The secret is kept base64url-encoded and never
+ * logged; [toString] leaves it out.
+ */
+class SyncState(private val store: SyncStateStore, private val defaultName: String, private val random: SecureRandom) {
+
+    /** The sync secret `S`, or null while this device does not sync. */
+    var secret: ByteArray?
+        get() = store.getString(SECRET)?.let { runCatching { SyncBase64.decodeUrl(it) }.getOrNull() }?.takeIf { it.size == 32 }
+        set(value) = store.putString(SECRET, value?.let { SyncBase64.encodeUrl(it) })
+
+    val isOn: Boolean get() = secret != null
+
+    /** This install's id (16 random bytes, base64url), made on first use and kept when sync stops. */
+    val deviceId: String
+        @Synchronized get() = store.getString(DEVICE_ID) ?: SyncBase64.encodeUrl(SyncCrypto.randomBytes(16, random)).also {
+            store.putString(DEVICE_ID, it)
+        }
+
+    var deviceName: String
+        get() = store.getString(DEVICE_NAME)?.takeIf { it.isNotBlank() } ?: defaultName
+        set(value) = store.putString(DEVICE_NAME, value.trim().take(60).ifBlank { null })
+
+    var serverUrl: String?
+        get() = store.getString(SERVER_URL)
+        set(value) = store.putString(SERVER_URL, value)
+
+    /** The highest batch id applied. */
+    var cursor: Long
+        get() = store.getLong(CURSOR, 0L)
+        set(value) = store.putLong(CURSOR, value)
+
+    var deltasSinceSnapshot: Long
+        get() = store.getLong(DELTAS, 0L)
+        set(value) = store.putLong(DELTAS, value)
+
+    /** When this device last made a snapshot or saw a new one appear. */
+    var lastSnapshotAt: Long
+        get() = store.getLong(SNAPSHOT_AT, 0L)
+        set(value) = store.putLong(SNAPSHOT_AT, value)
+
+    var snapshotGroup: String?
+        get() = store.getString(SNAPSHOT_GROUP)
+        set(value) = store.putString(SNAPSHOT_GROUP, value)
+
+    var lastSuccessAt: Long
+        get() = store.getLong(LAST_SUCCESS, 0L)
+        set(value) = store.putLong(LAST_SUCCESS, value)
+
+    /** The last failure in plain words (null after a successful sync). */
+    var lastError: String?
+        get() = store.getString(LAST_ERROR)
+        set(value) = store.putString(LAST_ERROR, value)
+
+    var lastErrorAt: Long
+        get() = store.getLong(LAST_ERROR_AT, 0L)
+        set(value) = store.putLong(LAST_ERROR_AT, value)
+
+    /** Batches that could not be opened (damaged, wrong key); shown in Diagnostics. */
+    var skippedBatches: Long
+        get() = store.getLong(SKIPPED, 0L)
+        set(value) = store.putLong(SKIPPED, value)
+
+    /** The lowest id of a batch skipped because a newer app made it (0: none). */
+    var newerBatchId: Long
+        get() = store.getLong(NEWER_ID, 0L)
+        set(value) = store.putLong(NEWER_ID, value)
+
+    /** [SyncCodec.VERSION] of the app that skipped [newerBatchId]; after an update it is read again. */
+    var newerSkippedBy: Long
+        get() = store.getLong(NEWER_BY, 0L)
+        set(value) = store.putLong(NEWER_BY, value)
+
+    /** Names of the devices whose batches arrived (device id → name), as JSON. */
+    var deviceNames: Map<String, String>
+        get() = store.getString(DEVICE_NAMES)?.let { text ->
+            runCatching { SyncJson.parseObject(text).mapNotNull { (k, v) -> (v as? String)?.let { k to it } }.toMap() }.getOrNull()
+        } ?: emptyMap()
+        set(value) = store.putString(DEVICE_NAMES, if (value.isEmpty()) null else SyncJson.write(value))
+
+    /** Starts syncing with [secret] at [url]: a fresh cursor and counters. */
+    fun begin(secret: ByteArray, url: String, now: Long) {
+        this.secret = secret
+        serverUrl = url
+        cursor = 0L
+        deltasSinceSnapshot = 0L
+        lastSnapshotAt = now
+        snapshotGroup = null
+        lastError = null
+        lastErrorAt = 0L
+        newerBatchId = 0L
+        newerSkippedBy = 0L
+        deviceNames = emptyMap()
+    }
+
+    /** Stops syncing: forgets the secret, the cursor and the counters; keeps the device id and name. */
+    fun end() {
+        secret = null
+        cursor = 0L
+        deltasSinceSnapshot = 0L
+        lastSnapshotAt = 0L
+        snapshotGroup = null
+        lastSuccessAt = 0L
+        lastError = null
+        lastErrorAt = 0L
+        newerBatchId = 0L
+        newerSkippedBy = 0L
+        deviceNames = emptyMap()
+    }
+
+    override fun toString(): String = "SyncState(on=$isOn, cursor=$cursor)"
+
+    private companion object {
+        const val SECRET = "secret"
+        const val DEVICE_ID = "device_id"
+        const val DEVICE_NAME = "device_name"
+        const val SERVER_URL = "server_url"
+        const val CURSOR = "cursor"
+        const val DELTAS = "deltas_since_snapshot"
+        const val SNAPSHOT_AT = "last_snapshot_at"
+        const val SNAPSHOT_GROUP = "snapshot_group"
+        const val LAST_SUCCESS = "last_success_at"
+        const val LAST_ERROR = "last_error"
+        const val LAST_ERROR_AT = "last_error_at"
+        const val SKIPPED = "skipped_batches"
+        const val NEWER_ID = "newer_batch_id"
+        const val NEWER_BY = "newer_skipped_by"
+        const val DEVICE_NAMES = "device_names"
+    }
+}

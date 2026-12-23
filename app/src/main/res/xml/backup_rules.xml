@@ -8,6 +8,8 @@
 <full-backup-content>
     <!-- The user's Gemini API key stays on this phone (ai/GeminiKeyStore). -->
     <exclude domain="sharedpref" path="gemini_key.xml" />
+    <!-- The library sync secret stays on this phone (sync/SyncState). -->
+    <exclude domain="sharedpref" path="sync.xml" />
     <!--
    <include domain="sharedpref" path="."/>
    <exclude domain="sharedpref" path="device.xml"/>

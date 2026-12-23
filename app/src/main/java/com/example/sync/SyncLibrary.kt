@@ -1,0 +1,802 @@
+package com.example.sync
+
+import androidx.room.withTransaction
+import com.example.data.BuiltInPlaylist
+import com.example.data.FeedbackEntity
+import com.example.data.FeedbackType
+import com.example.data.PlaylistEntity
+import com.example.data.PlaylistItemEntity
+import com.example.data.PlaylistKind
+import com.example.data.SearchHistoryEntity
+import com.example.data.StreamShieldDatabase
+import com.example.data.SubscriptionEntity
+import com.example.data.VideoEntity
+import com.example.data.WatchEntryEntity
+import java.security.SecureRandom
+import java.util.Locale
+import java.util.TreeMap
+
+/**
+ * The library as sync sees it: records read back from the library tables, merged records
+ * written into them (SPEC 4 "Apply", without counting as local changes), the local change
+ * marks the [SyncRecorder] makes, the marks of a device that joins, and snapshots.
+ *
+ * Invariant: for every row of `sync_records`, reading the record back from the tables (plus the
+ * row's `extra`) gives that version's content. Applying keeps it by storing in `extra` the exact
+ * values the tables cannot hold (a fraction of a second, a title the table keeps from before);
+ * a local change drops them and makes a new version. A row whose table row appeared or vanished
+ * without a new version (a write that was not recorded) gets one at the next push or snapshot.
+ */
+internal class SyncLibrary(
+    private val db: StreamShieldDatabase,
+    private val selfId: () -> String,
+    private val now: () -> Long,
+    private val random: SecureRandom
+) {
+    private val lib = db.libraryDao()
+    private val sync = db.syncDao()
+
+    /** A table-backed live record now, and its own time (`l`, `at`, ...) for a first version. */
+    class Live(val body: Map<String, Any?>, val ownTime: Long)
+
+    // ---- where table rows come from ---------------------------------------------------------
+
+    /** Library rows by key: live queries ([DbSource]) or everything loaded at once ([BulkSource]). */
+    interface Source {
+        suspend fun watchEntry(id: String): WatchEntryEntity?
+        suspend fun video(id: String): VideoEntity?
+        suspend fun heard(id: String): List<SyncHeardEntity>
+        suspend fun ownHeard(id: String): Int
+        suspend fun subscription(id: String): SubscriptionEntity?
+        suspend fun feedback(target: String, type: String): FeedbackEntity?
+        suspend fun search(query: String): SearchHistoryEntity?
+        suspend fun playlist(localId: Long): PlaylistEntity?
+        suspend fun builtInPlaylist(name: String): PlaylistEntity?
+        suspend fun localIdFor(syncId: String): Long?
+        suspend fun playlistItem(playlistId: Long, videoId: String): PlaylistItemEntity?
+    }
+
+    private inner class DbSource : Source {
+        private var own: Map<String, Int>? = null
+        override suspend fun watchEntry(id: String) = lib.getWatchEntry(id)
+        override suspend fun video(id: String) = lib.getVideo(id)
+        override suspend fun heard(id: String) = sync.heardFor(id)
+        override suspend fun ownHeard(id: String): Int {
+            val totals = own ?: sync.ownListenedTotals().associate { it.videoId to it.listenedSec }.also { own = it }
+            return totals[id] ?: 0
+        }
+        override suspend fun subscription(id: String) = lib.getSubscription(id)
+        override suspend fun feedback(target: String, type: String) = sync.feedback(target, type)
+        override suspend fun search(query: String) = sync.search(query)
+        override suspend fun playlist(localId: Long) = lib.getPlaylist(localId)
+        override suspend fun builtInPlaylist(name: String) = lib.getBuiltInPlaylist(name)
+        override suspend fun localIdFor(syncId: String) = sync.localIdFor(syncId)
+        override suspend fun playlistItem(playlistId: Long, videoId: String) = sync.playlistItem(playlistId, videoId)
+    }
+
+    private class BulkSource(
+        val watch: Map<String, WatchEntryEntity>,
+        val videos: Map<String, VideoEntity>,
+        val heardBy: Map<String, List<SyncHeardEntity>>,
+        val own: Map<String, Int>,
+        val subs: Map<String, SubscriptionEntity>,
+        val feedbacks: Map<String, FeedbackEntity>,
+        val searches: Map<String, SearchHistoryEntity>,
+        val playlists: Map<Long, PlaylistEntity>,
+        val ids: HashMap<String, Long>,
+        val items: Map<Pair<Long, String>, PlaylistItemEntity>
+    ) : Source {
+        override suspend fun watchEntry(id: String) = watch[id]
+        override suspend fun video(id: String) = videos[id]
+        override suspend fun heard(id: String) = heardBy[id].orEmpty()
+        override suspend fun ownHeard(id: String) = own[id] ?: 0
+        override suspend fun subscription(id: String) = subs[id]
+        override suspend fun feedback(target: String, type: String) = feedbacks[SyncRecord.fbKey(type, target)]
+        override suspend fun search(query: String) = searches[query]
+        override suspend fun playlist(localId: Long) = playlists[localId]
+        override suspend fun builtInPlaylist(name: String) = playlists.values.firstOrNull { it.builtIn == name }
+        override suspend fun localIdFor(syncId: String) = ids[syncId]
+        override suspend fun playlistItem(playlistId: Long, videoId: String) = items[playlistId to videoId]
+    }
+
+    private suspend fun bulkSource(): BulkSource {
+        val ids = HashMap<String, Long>()
+        sync.allPlaylistIds().forEach { ids[it.syncId] = it.localId }
+        return BulkSource(
+            watch = lib.allWatchEntries().associateBy { it.videoId },
+            videos = lib.allVideos().associateBy { it.videoId },
+            heardBy = sync.allHeard().groupBy { it.videoId },
+            own = sync.ownListenedTotals().associate { it.videoId to it.listenedSec },
+            subs = lib.allSubscriptions().associateBy { it.channelId },
+            feedbacks = lib.allFeedback().associateBy { SyncRecord.fbKey(it.type, it.targetId) },
+            searches = lib.allSearches().associateBy { it.query },
+            playlists = lib.allPlaylists().associateBy { it.id },
+            ids = ids,
+            items = lib.allPlaylistItems().associateBy { it.playlistId to it.videoId }
+        )
+    }
+
+    /** Per apply or push: caches what does not change meanwhile. */
+    inner class Session(val src: Source) {
+        private val clears = HashMap<String, Long>()
+        val touchedPlaylists = HashSet<Long>()
+
+        /** `u` of the live `clear` record of [type], or Long.MIN_VALUE. */
+        suspend fun clearU(type: String): Long = clears.getOrPut(type) { clearRowU(type) }
+        fun setClear(type: String, u: Long) {
+            clears[type] = u
+        }
+    }
+
+    private suspend fun clearRowU(type: String): Long = sync.get(SyncTypes.CLEAR, type)?.takeIf { !it.x }?.u ?: Long.MIN_VALUE
+
+    // ---- reading records back -----------------------------------------------------------------
+
+    private suspend fun resolvePlaylist(syncId: String, src: Source): Long? =
+        if (syncId in SyncTypes.BUILT_IN_PLAYLISTS) {
+            src.builtInPlaylist(syncId)?.id
+        } else {
+            src.localIdFor(syncId)?.takeIf { id -> src.playlist(id)?.let { it.builtIn == null } == true }
+        }
+
+    /** True for records kept whole in `extra` because no table holds them (see [SyncRecordEntity]). */
+    private suspend fun isDetached(t: String, k: String, src: Source): Boolean = when (t) {
+        SyncTypes.WATCH, SyncTypes.SUB, SyncTypes.SEARCH -> false
+        SyncTypes.FB -> SyncRecord.splitFbKey(k)?.let { it.first !in FEEDBACK_TYPES } ?: true
+        SyncTypes.PL -> k in SyncTypes.BUILT_IN_PLAYLISTS
+        SyncTypes.PLI -> SyncRecord.splitPliKey(k)?.let { resolvePlaylist(it.first, src) == null } ?: true
+        else -> true
+    }
+
+    /** The live record's body from the tables, or null if its table row is missing. */
+    private suspend fun liveBody(t: String, k: String, extra: Map<String, Any?>, src: Source): Live? {
+        val table: Map<String, Any?>
+        val own: Long
+        when (t) {
+            SyncTypes.WATCH -> {
+                val w = src.watchEntry(k) ?: return null
+                table = watchFields(w, src.video(k), src.heard(k), src.ownHeard(k), counts(extra["plays"]))
+                own = w.lastWatchedAt
+            }
+            SyncTypes.SUB -> {
+                val s = src.subscription(k) ?: return null
+                table = mapOf("name" to s.name, "at" to s.subscribedAt)
+                own = s.subscribedAt
+            }
+            SyncTypes.FB -> {
+                val (type, target) = SyncRecord.splitFbKey(k) ?: return null
+                val f = src.feedback(target, type) ?: return null
+                table = mapOf("tt" to f.targetType.lowercase(Locale.ROOT), "at" to f.at)
+                own = f.at
+            }
+            SyncTypes.PL -> {
+                val id = src.localIdFor(k) ?: return null
+                val p = src.playlist(id)?.takeIf { it.builtIn == null } ?: return null
+                table = mapOf("name" to p.name, "kind" to p.kind, "at" to p.createdAt)
+                own = p.createdAt
+            }
+            SyncTypes.PLI -> {
+                val (playlistId, videoId) = SyncRecord.splitPliKey(k) ?: return null
+                val local = resolvePlaylist(playlistId, src) ?: return null
+                val item = src.playlistItem(local, videoId) ?: return null
+                val v = src.video(videoId)
+                table = mapOf(
+                    "pos" to item.position.toLong(), "at" to item.addedAt,
+                    "ti" to (v?.title ?: ""), "ci" to (v?.channelId ?: ""), "cn" to (v?.channelName ?: ""),
+                    "n" to (v?.durationSec ?: 0).toLong(), "m" to (v?.isMusic == true)
+                )
+                own = item.addedAt
+            }
+            SyncTypes.SEARCH -> {
+                val q = src.search(k) ?: return null
+                table = mapOf("at" to q.lastUsedAt)
+                own = q.lastUsedAt
+            }
+            else -> return null
+        }
+        val known = SyncTypes.FIELDS[t].orEmpty()
+        val body = LinkedHashMap<String, Any?>()
+        for ((key, value) in extra) if (key !in known && key != EXACT) body[key] = value
+        body.putAll(table)
+        (extra[EXACT] as? Map<*, *>)?.forEach { (key, value) -> if (key is String && key in known) body[key] = value }
+        return Live(body, own)
+    }
+
+    private fun watchFields(
+        w: WatchEntryEntity,
+        v: VideoEntity?,
+        heard: List<SyncHeardEntity>,
+        ownHeard: Int,
+        otherPlays: Map<String, Long>
+    ): Map<String, Any?> {
+        val self = selfId()
+        val others = otherPlays.filterKeys { it != self }
+        val plays = TreeMap(others)
+        val ownPlays = w.playCount - others.values.sum()
+        if (ownPlays > 0) plays[self] = ownPlays
+        val heardMap = TreeMap<String, Long>()
+        for (h in heard) if (h.deviceId != self) heardMap[h.deviceId] = h.sec.toLong()
+        if (ownHeard > 0) heardMap[self] = ownHeard.toLong()
+        return mapOf(
+            "p" to w.positionSec.toLong(), "n" to w.durationSec.toLong(),
+            // Float → its shortest text → Double: 0.6f reads back as 0.6, not 0.6000000238.
+            "f" to w.watchedFraction.toString().toDouble(),
+            "f0" to w.firstWatchedAt, "l" to w.lastWatchedAt, "m" to w.isMusic,
+            "plays" to plays, "heard" to heardMap,
+            "ti" to (v?.title ?: ""), "ci" to (v?.channelId ?: ""), "cn" to (v?.channelName ?: "")
+        )
+    }
+
+    /** The record as this device holds it now; null when nothing at all is known of it. */
+    private suspend fun read(t: String, k: String, row: SyncRecordEntity?, src: Source): SyncRecord? {
+        val extra = parseExtra(row?.extra)
+        if (isDetached(t, k, src)) {
+            row ?: return null
+            return SyncRecord(t, k, row.u, row.d, row.x, extra)
+        }
+        val live = liveBody(t, k, extra, src)
+        if (live == null) {
+            row ?: return null
+            return SyncRecord(t, k, row.u, row.d, true, if (row.x) extra else emptyMap())
+        }
+        return SyncRecord(t, k, row?.u ?: live.ownTime, row?.d ?: selfId(), false, live.body)
+    }
+
+    // ---- applying merged records --------------------------------------------------------------
+
+    /** Merges [records] (from one batch or snapshot part) into the library; returns how many changed it. */
+    suspend fun apply(records: List<SyncRecord>): Int = db.withTransaction {
+        ensureBuiltIns()
+        val s = Session(DbSource())
+        var changed = 0
+        for (r in records) if (applyOne(r, s)) changed++
+        for (playlist in s.touchedPlaylists) normalizeOrder(playlist)
+        changed
+    }
+
+    private suspend fun applyOne(raw: SyncRecord, s: Session): Boolean {
+        val inc = normalize(raw)
+        if (inc.t == SyncTypes.CLEAR) return applyClear(inc, s)
+        if (inc.t in SyncTypes.CLEARABLE && inc.u < s.clearU(inc.t)) return false // cleared since
+        val row = sync.get(inc.t, inc.k)
+        val local = read(inc.t, inc.k, row, s.src)
+        val merged = SyncMerge.merge(local, inc)
+        // The post box has `inc`; it has the local version too unless that is still to be sent.
+        val dirty = merged != inc && (if (row == null) local != null else row.dirty)
+        if (row != null && merged == local) {
+            if (row.dirty != dirty) sync.upsert(row.copy(dirty = dirty))
+            return false
+        }
+        store(merged, dirty, s)
+        return true
+    }
+
+    private suspend fun applyClear(inc: SyncRecord, s: Session): Boolean {
+        val row = sync.get(SyncTypes.CLEAR, inc.k)
+        val local = row?.let { SyncRecord(SyncTypes.CLEAR, inc.k, it.u, it.d, it.x, parseExtra(it.extra)) }
+        val merged = SyncMerge.merge(local, inc)
+        val dirty = merged != inc && (row?.dirty ?: false)
+        if (row != null && merged == local) {
+            if (row.dirty != dirty) sync.upsert(row.copy(dirty = dirty))
+            return false
+        }
+        sync.upsert(SyncRecordEntity(SyncTypes.CLEAR, inc.k, merged.u, merged.d, merged.x, dirty, encodeExtra(merged.body)))
+        val u = if (merged.x) Long.MIN_VALUE else merged.u
+        s.setClear(inc.k, u)
+        if (!merged.x && inc.k in SyncTypes.CLEARABLE) cover(inc.k, merged.u, s)
+        return true
+    }
+
+    /** Removes every record of [type] older than a clear at [clearU] (SPEC 3, `clear`). */
+    private suspend fun cover(type: String, clearU: Long, s: Session) {
+        val rows = sync.ofType(type)
+        val versioned = rows.mapTo(HashSet()) { it.key }
+        for (row in rows) {
+            if (row.u >= clearU) continue
+            if (!row.x) removeLive(SyncRecord.tombstone(type, row.key, row.u, row.d), s)
+            sync.delete(type, row.key)
+        }
+        // Rows never versioned count with their own time.
+        when (type) {
+            SyncTypes.WATCH -> lib.allWatchEntries().forEach {
+                if (it.videoId !in versioned && it.lastWatchedAt < clearU) {
+                    lib.deleteWatchEntry(it.videoId)
+                    sync.deleteHeard(it.videoId)
+                }
+            }
+            SyncTypes.SEARCH -> lib.allSearches().forEach {
+                if (it.query !in versioned && it.lastUsedAt < clearU) lib.deleteSearch(it.query)
+            }
+        }
+    }
+
+    /** Writes [rec] into the tables (not as a local change) and stores its version. */
+    private suspend fun store(rec: SyncRecord, dirty: Boolean, s: Session) {
+        val extra: Map<String, Any?> = when {
+            isDetached(rec.t, rec.k, s.src) -> rec.body
+            rec.x -> {
+                removeLive(rec, s)
+                rec.body
+            }
+            else -> {
+                writeLive(rec, s)
+                extraFor(rec, s)
+            }
+        }
+        sync.upsert(SyncRecordEntity(rec.t, rec.k, rec.u, rec.d, rec.x, dirty, encodeExtra(extra)))
+        if (rec.t == SyncTypes.PL && !rec.x && rec.k !in SyncTypes.BUILT_IN_PLAYLISTS) unstash(rec.k, s)
+    }
+
+    /** What the row keeps besides the tables: unknown fields, others' plays, exact values (see [SyncRecordEntity]). */
+    private suspend fun extraFor(rec: SyncRecord, s: Session): Map<String, Any?> {
+        val base = LinkedHashMap<String, Any?>(rec.unknownFields())
+        if (rec.t == SyncTypes.WATCH) {
+            val self = selfId()
+            val others = rec.counts("plays").filterKeys { it != self }
+            if (others.isNotEmpty()) base["plays"] = TreeMap(others)
+        }
+        val back = liveBody(rec.t, rec.k, base, s.src)?.body ?: return base
+        val exact = TreeMap<String, Any?>()
+        for (field in SyncTypes.FIELDS[rec.t].orEmpty()) {
+            if (field in rec.body && SyncJson.canonical(rec.body[field]) != SyncJson.canonical(back[field])) exact[field] = rec.body[field]
+        }
+        if (exact.isNotEmpty()) base[EXACT] = exact
+        return base
+    }
+
+    private suspend fun writeLive(rec: SyncRecord, s: Session) {
+        when (rec.t) {
+            SyncTypes.WATCH -> {
+                rememberVideo(rec.k, rec.str("ti"), rec.str("ci"), rec.str("cn"), int(rec.long("n")), rec.bool("m"))
+                val plays = rec.counts("plays")
+                lib.upsertWatchEntry(
+                    WatchEntryEntity(
+                        videoId = rec.k,
+                        positionSec = int(rec.long("p")).coerceAtLeast(0),
+                        durationSec = int(rec.long("n")).coerceAtLeast(0),
+                        watchedFraction = rec.double("f").toFloat().coerceIn(0f, 1f),
+                        firstWatchedAt = rec.long("f0"),
+                        lastWatchedAt = rec.long("l"),
+                        playCount = int(plays.values.sum()),
+                        isMusic = rec.bool("m")
+                    )
+                )
+                sync.deleteHeard(rec.k)
+                val self = selfId()
+                val duration = int(rec.long("n"))
+                sync.insertHeard(rec.counts("heard").filter { it.key != self }.map { SyncHeardEntity(rec.k, it.key, int(it.value), duration) })
+            }
+            SyncTypes.SUB -> {
+                if (lib.getSubscription(rec.k) != null) {
+                    sync.updateSubscription(rec.k, rec.str("name"), rec.long("at"))
+                } else {
+                    lib.insertSubscription(SubscriptionEntity(rec.k, rec.str("name"), rec.long("at"), lastRefreshedAt = 0L, stale = false))
+                }
+            }
+            SyncTypes.FB -> {
+                val (type, target) = SyncRecord.splitFbKey(rec.k) ?: return
+                val targetType = rec.str("tt").uppercase(Locale.ROOT).ifBlank {
+                    if (type == FeedbackType.HIDE_CHANNEL.name) "CHANNEL" else "VIDEO"
+                }
+                lib.insertFeedback(FeedbackEntity(target, type, targetType, rec.long("at")))
+            }
+            SyncTypes.PL -> {
+                val kind = rec.str("kind").takeIf { k -> PlaylistKind.values().any { it.name == k } } ?: PlaylistKind.VIDEO.name
+                val existing = sync.localIdFor(rec.k)?.takeIf { id -> lib.getPlaylist(id)?.let { it.builtIn == null } == true }
+                if (existing != null) {
+                    sync.updatePlaylist(existing, rec.str("name"), kind, rec.long("at"))
+                } else {
+                    sync.deletePlaylistIdsFor(rec.k)
+                    val id = lib.insertPlaylist(PlaylistEntity(name = rec.str("name"), kind = kind, builtIn = null, createdAt = rec.long("at")))
+                    sync.insertPlaylistId(SyncPlaylistIdEntity(id, rec.k))
+                }
+            }
+            SyncTypes.PLI -> {
+                val (playlistId, videoId) = SyncRecord.splitPliKey(rec.k) ?: return
+                val local = resolvePlaylist(playlistId, s.src) ?: return
+                rememberVideo(videoId, rec.str("ti"), rec.str("ci"), rec.str("cn"), int(rec.long("n")), rec.bool("m"))
+                val pos = rec.double("pos")
+                // A whole number is the position itself; anything else is ordered by normalizeOrder.
+                val position = if (pos == Math.rint(pos) && pos >= Int.MIN_VALUE && pos <= Int.MAX_VALUE) pos.toInt() else 0
+                sync.upsertPlaylistItem(PlaylistItemEntity(local, videoId, position, rec.long("at")))
+                s.touchedPlaylists += local
+            }
+            SyncTypes.SEARCH -> lib.upsertSearch(SearchHistoryEntity(rec.k, rec.long("at")))
+        }
+    }
+
+    private suspend fun removeLive(rec: SyncRecord, s: Session) {
+        when (rec.t) {
+            SyncTypes.WATCH -> {
+                lib.deleteWatchEntry(rec.k)
+                sync.deleteHeard(rec.k)
+            }
+            SyncTypes.SUB -> lib.unsubscribe(rec.k)
+            SyncTypes.FB -> SyncRecord.splitFbKey(rec.k)?.let { (type, target) -> lib.deleteFeedback(target, type) }
+            SyncTypes.PL -> {
+                val id = sync.localIdFor(rec.k)
+                val p = id?.let { lib.getPlaylist(it) }
+                if (id != null && p != null && p.builtIn == null) {
+                    stashItems(id, rec.k, s)
+                    lib.deletePlaylist(id)
+                }
+                sync.deletePlaylistIdsFor(rec.k)
+            }
+            SyncTypes.PLI -> SyncRecord.splitPliKey(rec.k)?.let { (playlistId, videoId) ->
+                resolvePlaylist(playlistId, s.src)?.let { lib.removeFromPlaylist(it, videoId) }
+            }
+            SyncTypes.SEARCH -> lib.deleteSearch(rec.k)
+        }
+    }
+
+    /** Before a playlist goes: its items keep their content in `extra`, so they can come back with it. */
+    private suspend fun stashItems(localId: Long, syncId: String, s: Session) {
+        for (item in sync.playlistItems(localId)) {
+            val key = SyncRecord.pliKey(syncId, item.videoId)
+            val row = sync.get(SyncTypes.PLI, key) ?: continue
+            if (row.x) continue
+            val rec = read(SyncTypes.PLI, key, row, s.src) ?: continue
+            if (!rec.x) sync.upsert(row.copy(extra = encodeExtra(rec.body)))
+        }
+    }
+
+    /** A playlist is (back) on this device: its kept items return to it. */
+    private suspend fun unstash(syncId: String, s: Session) {
+        for (row in sync.withKeyPrefix("$syncId|")) {
+            if (row.x || row.extra.isEmpty()) continue
+            val local = resolvePlaylist(syncId, s.src) ?: return
+            val videoId = SyncRecord.splitPliKey(row.key)?.second ?: continue
+            if (sync.playlistItem(local, videoId) != null) continue
+            store(normalize(SyncRecord(SyncTypes.PLI, row.key, row.u, row.d, false, parseExtra(row.extra))), row.dirty, s)
+        }
+    }
+
+    /**
+     * Keeps a playlist's local whole-number positions in the records' order (`pos`, then `at`).
+     * Only needed when some record's `pos` is not a whole number: the items are then numbered
+     * 0, 1, 2 ... and each record's own `pos` is kept in its row.
+     */
+    private suspend fun normalizeOrder(playlistLocalId: Long) {
+        val p = lib.getPlaylist(playlistLocalId) ?: return
+        val syncId = p.builtIn ?: sync.syncIdFor(playlistLocalId) ?: return
+        class Entry(val item: PlaylistItemEntity, val row: SyncRecordEntity?, val exactPos: Double?) {
+            val pos: Double get() = exactPos ?: item.position.toDouble()
+        }
+        val rows = sync.withKeyPrefix("$syncId|").associateBy { it.key }
+        val entries = sync.playlistItems(playlistLocalId).map { item ->
+            val row = rows[SyncRecord.pliKey(syncId, item.videoId)]
+            val exact = row?.let { exactOf(it.extra)["pos"] }?.let { SyncJson.double(it) }
+            Entry(item, row, exact)
+        }
+        if (entries.none { it.exactPos != null }) return
+        entries.sortedWith(compareBy<Entry>({ it.pos }, { it.item.addedAt }, { it.item.videoId })).forEachIndexed { i, e ->
+            if (e.item.position != i) sync.upsertPlaylistItem(e.item.copy(position = i))
+            val row = e.row ?: return@forEachIndexed
+            val wanted = if (e.pos == i.toDouble()) null else e.pos
+            if (wanted != e.exactPos) sync.upsert(row.copy(extra = withExact(row.extra, "pos", wanted)))
+        }
+    }
+
+    private suspend fun rememberVideo(videoId: String, title: String, channelId: String, channelName: String, durationSec: Int, isMusic: Boolean) {
+        if (videoId.isBlank()) return
+        val old = lib.getVideo(videoId)
+        val new = VideoEntity(
+            videoId = videoId,
+            title = title.ifBlank { old?.title.orEmpty() },
+            channelId = channelId.ifBlank { old?.channelId.orEmpty() },
+            channelName = channelName.ifBlank { old?.channelName.orEmpty() },
+            durationSec = if (durationSec > 0) durationSec else old?.durationSec ?: 0,
+            viewCount = old?.viewCount ?: 0L,
+            isMusic = isMusic || old?.isMusic == true,
+            updatedAt = old?.updatedAt ?: now()
+        )
+        if (new != old) lib.upsertVideo(new.copy(updatedAt = now()))
+    }
+
+    private suspend fun ensureBuiltIns() {
+        for (builtIn in BuiltInPlaylist.values()) {
+            if (lib.getBuiltInPlaylist(builtIn.name) == null) {
+                lib.insertPlaylist(PlaylistEntity(name = builtIn.title, kind = PlaylistKind.VIDEO.name, builtIn = builtIn.name, createdAt = now()))
+            }
+        }
+    }
+
+    // ---- local changes (the recorder) ---------------------------------------------------------
+
+    /**
+     * A local change of `(t, k)`: a new version `u = max(now, previous u + 1)` (and after the
+     * type's `clear`, so the change is not cleared away), made by this device, to be sent.
+     */
+    suspend fun recordLocal(t: String, k: String, deleted: Boolean? = null): Unit = db.withTransaction {
+        val row = sync.get(t, k)
+        var u = maxOf(now(), (row?.u ?: Long.MIN_VALUE) + 1)
+        if (t in SyncTypes.CLEARABLE) clearRowU(t).takeIf { it != Long.MIN_VALUE }?.let { u = maxOf(u, it + 1) }
+        val x = deleted ?: !exists(t, k)
+        val extra = if (x || row == null || row.x) "" else encodeExtra(localExtra(t, parseExtra(row.extra)))
+        sync.upsert(SyncRecordEntity(t, k, u, selfId(), x, true, extra))
+    }
+
+    /** After a local change the tables are the truth: keep only unknown fields and others' plays. */
+    private fun localExtra(t: String, extra: Map<String, Any?>): Map<String, Any?> {
+        val known = SyncTypes.FIELDS[t].orEmpty()
+        val out = LinkedHashMap<String, Any?>()
+        for ((key, value) in extra) if (key !in known && key != EXACT) out[key] = value
+        if (t == SyncTypes.WATCH) extra["plays"]?.let { out["plays"] = it }
+        return out
+    }
+
+    private suspend fun exists(t: String, k: String): Boolean = when (t) {
+        SyncTypes.WATCH -> lib.getWatchEntry(k) != null
+        SyncTypes.SUB -> lib.getSubscription(k) != null
+        SyncTypes.FB -> SyncRecord.splitFbKey(k)?.let { (type, target) -> sync.feedback(target, type) != null } ?: false
+        SyncTypes.PL -> sync.localIdFor(k)?.let { id -> lib.getPlaylist(id)?.let { it.builtIn == null } } ?: false
+        SyncTypes.PLI -> SyncRecord.splitPliKey(k)?.let { (playlistId, videoId) ->
+            resolvePlaylist(playlistId, DbSource())?.let { sync.playlistItem(it, videoId) != null }
+        } ?: false
+        SyncTypes.SEARCH -> sync.search(k) != null
+        else -> false
+    }
+
+    /** "All of [type] was cleared": one `clear` record newer than every record of that type. */
+    suspend fun recordClear(type: String): Unit = db.withTransaction {
+        val previous = sync.get(SyncTypes.CLEAR, type)?.u ?: Long.MIN_VALUE
+        val newest = sync.maxU(type) ?: Long.MIN_VALUE
+        val u = maxOf(now(), previous + 1, newest + 1)
+        sync.upsert(SyncRecordEntity(SyncTypes.CLEAR, type, u, selfId(), false, true, ""))
+        sync.deleteType(type)
+        if (type == SyncTypes.WATCH) sync.clearHeard()
+    }
+
+    suspend fun recordPlaylist(localId: Long) {
+        val p = lib.getPlaylist(localId) ?: return
+        if (p.builtIn != null) return
+        recordLocal(SyncTypes.PL, ensureSyncId(localId))
+    }
+
+    suspend fun recordItem(playlistLocalId: Long, videoId: String) {
+        val p = lib.getPlaylist(playlistLocalId) ?: return
+        val syncId = p.builtIn ?: ensureSyncId(playlistLocalId)
+        // An item of a playlist nobody has heard of would wait for it forever.
+        if (p.builtIn == null && sync.get(SyncTypes.PL, syncId) == null) recordLocal(SyncTypes.PL, syncId)
+        recordLocal(SyncTypes.PLI, SyncRecord.pliKey(syncId, videoId))
+    }
+
+    suspend fun recordPlaylistDeleting(localId: Long): Unit = db.withTransaction {
+        val p = lib.getPlaylist(localId)
+        if (p == null || p.builtIn != null) return@withTransaction
+        val syncId = sync.syncIdFor(localId) ?: return@withTransaction
+        stashItems(localId, syncId, Session(DbSource()))
+        recordLocal(SyncTypes.PL, syncId, deleted = true)
+        sync.deletePlaylistIdsFor(syncId)
+    }
+
+    /** Before a local reorder or append: items whose `pos` is kept in their row get plain numbers again. */
+    suspend fun renumberIfNeeded(playlistLocalId: Long) {
+        val p = lib.getPlaylist(playlistLocalId) ?: return
+        val syncId = p.builtIn ?: sync.syncIdFor(playlistLocalId) ?: return
+        // One query; almost always nothing to do (Liked can hold thousands of items).
+        val numbered = sync.withKeyPrefix("$syncId|").filter { !it.x && it.extra.contains(EXACT) && exactOf(it.extra).containsKey("pos") }
+        if (numbered.isEmpty()) return
+        db.withTransaction { numbered.forEach { recordLocal(SyncTypes.PLI, it.key) } }
+    }
+
+    private suspend fun ensureSyncId(localId: Long): String =
+        sync.syncIdFor(localId) ?: newId().also { sync.insertPlaylistId(SyncPlaylistIdEntity(localId, it)) }
+
+    private fun newId(): String = SyncBase64.encodeUrl(SyncCrypto.randomBytes(16, random))
+
+    // ---- the whole library at once ------------------------------------------------------------
+
+    /**
+     * Calls [block] for every live record the tables hold, in an order where playlists come
+     * before their items; custom playlists without a sync id get one.
+     */
+    private suspend fun forEachLive(
+        src: BulkSource,
+        rows: Map<String, SyncRecordEntity>,
+        block: suspend (t: String, k: String, live: Live, row: SyncRecordEntity?) -> Unit
+    ) {
+        suspend fun emit(t: String, k: String) {
+            val row = rows[id(t, k)]
+            val live = liveBody(t, k, parseExtra(row?.extra), src) ?: return
+            block(t, k, live, row)
+        }
+        for (k in src.watch.keys) emit(SyncTypes.WATCH, k)
+        for (k in src.subs.keys) emit(SyncTypes.SUB, k)
+        for (k in src.feedbacks.keys) if (SyncRecord.splitFbKey(k)?.first in FEEDBACK_TYPES) emit(SyncTypes.FB, k)
+        val syncIds = HashMap<Long, String>()
+        src.ids.forEach { (syncId, localId) -> syncIds[localId] = syncId }
+        for (p in src.playlists.values) {
+            if (p.builtIn != null) {
+                syncIds[p.id] = p.builtIn
+                continue
+            }
+            val syncId = syncIds[p.id]?.takeIf { src.ids[it] == p.id } ?: newId().also {
+                sync.insertPlaylistId(SyncPlaylistIdEntity(p.id, it))
+                src.ids[it] = p.id
+            }
+            syncIds[p.id] = syncId
+            emit(SyncTypes.PL, syncId)
+        }
+        for ((key, _) in src.items) {
+            val syncId = syncIds[key.first] ?: continue
+            emit(SyncTypes.PLI, SyncRecord.pliKey(syncId, key.second))
+        }
+        for (k in src.searches.keys) emit(SyncTypes.SEARCH, k)
+    }
+
+    /** The `u` of a first version made from the tables: its own time, after the type's clear. */
+    private suspend fun firstU(t: String, ownTime: Long, row: SyncRecordEntity?): Long {
+        var u = if (row == null) ownTime else maxOf(ownTime, row.u + 1)
+        if (t in SyncTypes.CLEARABLE) clearRowU(t).takeIf { it != Long.MIN_VALUE }?.let { u = maxOf(u, it + 1) }
+        return u
+    }
+
+    /**
+     * Joining (SPEC 4, "Joining with an existing library"): every local record gets a version of
+     * this device with `u` = its own time, to be sent; records deleted while sync was off become
+     * tombstones. Returns how many records were marked.
+     */
+    suspend fun markAllForJoin(): Int = db.withTransaction {
+        ensureBuiltIns()
+        val src = bulkSource()
+        val rows = sync.all().associateBy { id(it.type, it.key) }
+        val seen = HashSet<String>()
+        val self = selfId()
+        forEachLive(src, rows) { t, k, live, row ->
+            seen += id(t, k)
+            val extra = if (row == null || row.x) "" else encodeExtra(localExtra(t, parseExtra(row.extra)))
+            sync.upsert(SyncRecordEntity(t, k, firstU(t, live.ownTime, row), self, false, true, extra))
+        }
+        for (row in rows.values) {
+            if (row.x || id(row.type, row.key) in seen || isDetached(row.type, row.key, src)) continue
+            sync.upsert(row.copy(u = row.u + 1, d = self, x = true, dirty = true, extra = ""))
+        }
+        seen.size
+    }
+
+    /**
+     * Every record for a snapshot (SPEC 4): live ones from the tables, tombstones, `clear` and
+     * kept records; tombstones made before [tombstoneCutoff] are left out.
+     */
+    suspend fun snapshotRecords(tombstoneCutoff: Long): List<SyncRecord> = db.withTransaction {
+        ensureBuiltIns()
+        val src = bulkSource()
+        val rows = sync.all().associateBy { id(it.type, it.key) }
+        val out = ArrayList<SyncRecord>(rows.size)
+        val seen = HashSet<String>()
+        val self = selfId()
+        forEachLive(src, rows) { t, k, live, row ->
+            seen += id(t, k)
+            if (row != null && !row.x) {
+                out += SyncRecord(t, k, row.u, row.d, false, live.body)
+            } else {
+                // A table row without a live version (written without being recorded): version it now.
+                val extra = if (row == null) emptyMap() else localExtra(t, parseExtra(row.extra))
+                val u = if (row == null) firstU(t, live.ownTime, null) else maxOf(now(), row.u + 1)
+                sync.upsert(SyncRecordEntity(t, k, u, self, false, true, encodeExtra(extra)))
+                out += SyncRecord(t, k, u, self, false, liveBody(t, k, extra, src)?.body ?: live.body)
+            }
+        }
+        for (row in rows.values) {
+            if (id(row.type, row.key) in seen) continue
+            val extra = parseExtra(row.extra)
+            when {
+                isDetached(row.type, row.key, src) -> out += SyncRecord(row.type, row.key, row.u, row.d, row.x, extra)
+                row.x -> out += SyncRecord(row.type, row.key, row.u, row.d, true, extra)
+                else -> {
+                    // Its table row vanished without being recorded: a tombstone of this device.
+                    val u = maxOf(now(), row.u + 1)
+                    sync.upsert(row.copy(u = u, d = self, x = true, dirty = true, extra = ""))
+                    out += SyncRecord.tombstone(row.type, row.key, u, self)
+                }
+            }
+        }
+        out.filter { !(it.x && it.u < tombstoneCutoff) }
+    }
+
+    /** Every live record's content by id, to see what a bulk write changed. */
+    suspend fun liveFingerprints(): Map<String, String> = db.withTransaction {
+        ensureBuiltIns()
+        val src = bulkSource()
+        val rows = sync.all().associateBy { id(it.type, it.key) }
+        val out = HashMap<String, String>()
+        forEachLive(src, rows) { t, k, live, _ -> out[id(t, k)] = SyncJson.canonical(live.body) }
+        out
+    }
+
+    /** Records every difference between [before] and the library now as a local change. */
+    suspend fun recordDifferences(before: Map<String, String>) {
+        val after = liveFingerprints()
+        for (key in before.keys + after.keys) {
+            if (before[key] == after[key]) continue
+            val i = key.indexOf('|')
+            recordLocal(key.substring(0, i), key.substring(i + 1), deleted = key !in after)
+        }
+    }
+
+    // ---- push -----------------------------------------------------------------------------------
+
+    /**
+     * Up to [limit] records to send, read back as they are now (a missing row is a tombstone).
+     * A record whose table row appeared or vanished without being recorded gets a new version first.
+     */
+    suspend fun preparePush(limit: Int): List<SyncRecord> = db.withTransaction {
+        val rows = sync.dirty(limit)
+        val src = DbSource()
+        rows.mapNotNull { row ->
+            var rec = read(row.type, row.key, row, src) ?: return@mapNotNull null
+            if (rec.x != row.x && !isDetached(row.type, row.key, src)) {
+                recordLocal(row.type, row.key)
+                rec = read(row.type, row.key, sync.get(row.type, row.key), src) ?: return@mapNotNull null
+            }
+            rec
+        }
+    }
+
+    /** The post box stored [records]: clean, unless they changed again meanwhile. */
+    suspend fun markSent(records: List<SyncRecord>): Unit = db.withTransaction {
+        for (r in records) sync.markClean(r.t, r.k, r.u, r.d)
+    }
+
+    suspend fun pendingCount(): Int = sync.dirtyCount()
+
+    /** Stop syncing: forget the dirty marks (versions are kept, so a later join knows them). */
+    suspend fun forgetDirty() = sync.markAllClean()
+
+    companion object {
+        /** Key in `extra` of the exact values of known fields the tables cannot give back. */
+        const val EXACT = "~exact"
+
+        private val FEEDBACK_TYPES = FeedbackType.values().map { it.name }.toSet()
+
+        private fun id(t: String, k: String) = "$t|$k"
+
+        fun parseExtra(text: String?): Map<String, Any?> =
+            if (text.isNullOrEmpty()) emptyMap() else runCatching { SyncJson.parseObject(text) }.getOrDefault(emptyMap())
+
+        fun encodeExtra(extra: Map<String, Any?>): String = if (extra.isEmpty()) "" else SyncJson.write(extra)
+
+        private fun exactOf(text: String?): Map<*, *> = parseExtra(text)[EXACT] as? Map<*, *> ?: emptyMap<String, Any?>()
+
+        private fun withExact(text: String, field: String, value: Any?): String {
+            val extra = LinkedHashMap(parseExtra(text))
+            val exact = TreeMap<String, Any?>()
+            (extra[EXACT] as? Map<*, *>)?.forEach { (key, v) -> if (key is String) exact[key] = v }
+            if (value == null) exact.remove(field) else exact[field] = value
+            if (exact.isEmpty()) extra.remove(EXACT) else extra[EXACT] = exact
+            return encodeExtra(extra)
+        }
+
+        private fun counts(value: Any?): Map<String, Long> {
+            val map = value as? Map<*, *> ?: return emptyMap()
+            val out = LinkedHashMap<String, Long>()
+            for ((key, v) in map) (SyncJson.long(v) ?: SyncJson.double(v)?.toLong())?.let { out[key.toString()] = it }
+            return out
+        }
+
+        private fun int(value: Long): Int = value.coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
+
+        /** Every known field present (defaults for missing ones), so versions compare field by field. */
+        private val DEFAULTS: Map<String, Map<String, Any?>> = mapOf(
+            SyncTypes.WATCH to mapOf(
+                "p" to 0L, "n" to 0L, "f" to 0L, "f0" to 0L, "l" to 0L, "m" to false,
+                "plays" to emptyMap<String, Long>(), "heard" to emptyMap<String, Long>(), "ti" to "", "ci" to "", "cn" to ""
+            ),
+            SyncTypes.SUB to mapOf("name" to "", "at" to 0L),
+            SyncTypes.FB to mapOf("tt" to "", "at" to 0L),
+            SyncTypes.PL to mapOf("name" to "", "kind" to PlaylistKind.VIDEO.name, "at" to 0L),
+            SyncTypes.PLI to mapOf("pos" to 0L, "at" to 0L, "ti" to "", "ci" to "", "cn" to "", "n" to 0L, "m" to false),
+            SyncTypes.SEARCH to mapOf("at" to 0L)
+        )
+
+        fun normalize(r: SyncRecord): SyncRecord {
+            if (r.x) return r
+            val defaults = DEFAULTS[r.t] ?: return r
+            if (defaults.keys.all { it in r.body }) return r
+            val body = LinkedHashMap(r.body)
+            for ((key, value) in defaults) if (key !in body) body[key] = value
+            return r.with(body = body)
+        }
+    }
+}
