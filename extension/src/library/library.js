@@ -562,7 +562,8 @@ function confirmJoin(box, st, button, opened, url) {
     box.replaceChildren(h('div', { class: 'check', style: 'margin-top:18px' },
         h('h3', { class: 'check-lead', text: 'Does ' + who + ' show this code?' }),
         h('span', { class: 'check-code', text: opened.check }),
-        h('p', { class: 'hint', text: 'Join only if the numbers are the same. If they differ, choose No for a new code.' }),
+        // No number there means someone else answered first (the other device got 409).
+        h('p', { class: 'hint', text: 'Join only if the numbers are the same. If they differ, or the other device shows no number, choose No for a new code.' }),
         h('div', { class: 'btns' }, yes, no),
         msg));
     // Leaving the page forgets the answer too.

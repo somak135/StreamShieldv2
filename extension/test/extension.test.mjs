@@ -210,11 +210,15 @@ test('three browsers sync through the post box', { skip, timeout: 240000 }, asyn
         return check;
     };
     const asked = (page, who) => page.getByRole('heading', { name: 'Does ' + who + ' show this code?' });
+    // Also when the other device shows no number (someone else answered first, SPEC 6).
+    const HINT = 'Join only if the numbers are the same. If they differ, or the other device shows no number, choose No for a new code.';
+    const hint = async (page) => (await page.locator('.check .hint').textContent()).trim();
 
     // First answer: the person says No. B does not join, forgets it and shows a new code.
     const check1 = await answerOnA(joinText);
     await asked(b.lib, stateA.deviceName).waitFor({ timeout: 20000 });
     assert.equal((await b.lib.locator('.check-code').textContent()).trim(), check1, 'both show the same code');
+    assert.equal(await hint(b.lib), HINT);
     await shot(a.lib, 'answered');
     await shot(b.lib, 'confirm');
     assert.equal((await b.msg({ type: 'syncState' })).syncing, false, 'not joined before Yes');
@@ -291,6 +295,7 @@ test('three browsers sync through the post box', { skip, timeout: 240000 }, asyn
     const phoneCheck1 = await phoneAnswers('');
     await asked(c.lib, 'your phone').waitFor({ timeout: 20000 });
     assert.equal((await c.lib.locator('.check-code').textContent()).trim(), phoneCheck1);
+    assert.equal(await hint(c.lib), HINT);
     await c.lib.getByRole('button', { name: 'No', exact: true }).click();
     await c.lib.getByText(/^Not joined/).waitFor();
     assert.equal((await c.msg({ type: 'syncState' })).syncing, false, 'No does not join');

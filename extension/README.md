@@ -78,7 +78,7 @@ FFmpeg (to make a test clip). Without Playwright they are skipped.
 |---|---|
 | `test/vectors.test.mjs` | the shared cases of `sync/test-vectors.json`: keys, seal, batch, join and its check code (`752 218`), merge (both orders, idempotent), clears |
 | `test/roundtrip.test.mjs`, `test/roundtrip-idb.test.mjs` | the shared storage round trip (`roundtrip` in `sync/test-vectors.json`) on the in-memory store and on IndexedDB in Chromium: every record comes back for a snapshot as it came (unknown fields and types included), nothing pending, idempotent, also after sealing; re-sent as it came after joining |
-| `test/engine.test.mjs` | three browsers converge through an in-memory post box (start, invite, a join code answered once, both sides' check codes); dirty marks; paging; snapshots (folding, old tombstones, each delta counted once, parts filled by sealed size, at most four, a larger state noted and tried 7 days later); catching up from a snapshot (only when its base is above the cursor, once per group per sync, never by `oldest`); damaged batches; newer-version deltas and snapshots per SPEC 4 (`skippedFrom` / `skippedBy`, no snapshot meanwhile, read again by a newer build); a space the post box lost (404 `no_space`, made again once per sync); starting / joining when the first sync fails; the post box fixed while syncing; offline; wrong codes; clearing history; stop; likes; progress counting |
+| `test/engine.test.mjs` | three browsers converge through an in-memory post box (start, invite, a join code answered once, both sides' check codes); dirty marks; paging; snapshots (folding, old tombstones, each delta counted once, parts filled by sealed size, at most four, a larger state noted and tried 7 days later); catching up from a snapshot (only when its base is above the cursor, once per group per sync, never by `oldest`); damaged batches; newer-version deltas and snapshots per SPEC 4, also with a changed body (no `records`) (`skippedFrom` / `skippedBy`, no snapshot meanwhile, read again by a newer build); a space the post box lost (404 `no_space`, made again once per sync); starting / joining when the first sync fails; the post box fixed while syncing; offline; wrong codes; clearing history; stop; likes; progress counting |
 | `test/resume.test.mjs` | the resume rule, the phone's cases |
 | `test/feeds.test.mjs`, `test/qr.test.mjs`, `test/build.test.mjs` | channel feeds; the QR encoder decoded by jsQR at all sizes; manifests and packages |
 | `test/content.test.mjs` | the content scripts on fixture pages imitating desktop YouTube: progress, ads, resume and its note (also in a tab opened in the background, never writing 0:00 first), autoplay / Next / `t=`, Subscribe and Like only when signed out, channel pages and in-page navigation |
@@ -146,7 +146,10 @@ Choices made where the spec was silent, ambiguous or in conflict, and known limi
    a newer version than `skippedBy` sets the cursor to min(cursor, `skippedFrom` − 1) at its next
    pull (and at once after `runtime.onInstalled` with reason `update`). An update that still reads
    only version 1 changes nothing. Settings saved by the first version of this extension
-   (`rewindTo`) are read as `skippedFrom` = `rewindTo` + 1, `skippedBy` = 1.
+   (`rewindTo`) are read as `skippedFrom` = `rewindTo` + 1, `skippedBy` = 1. A batch's `v` is read
+   before its shape: a newer `v` without `records` (a changed body) is still newer, not damaged; a
+   `v` that is not a whole number, or a version this code reads without `records`, is damaged
+   (SPEC 7), as on Android.
 3. **Snapshots**: a pull answer whose snapshot `base` is above the cursor sent makes the browser
    fetch that snapshot, apply it, move its cursor to the base and go on pulling; each group at most
    once per sync run (a post box that keeps naming one is not a loop). `oldest` is not used.
@@ -187,11 +190,13 @@ Choices made where the spec was silent, ambiguous or in conflict, and known limi
     Adjust when the phone's screens are final.
 14. **Check code** (SPEC 6). The joining side opens the answer, shows "Does <name> show this
     code?" (the answer's `from`, else "your phone") with the six digits, and joins only on "Yes,
-    join"; "No" forgets the answer, secret included, and shows a new join code. The answering
-    side (a pasted code) shows "Check that the other browser shows 752 218" once its `PUT` was
-    stored; a 409 is "This code was already used. Make a new one on the other browser." The post
-    box deletes an answer once the joining device fetched it, so after that the same code can be
-    answered again (201) without anyone reading it; only an answer still waiting gets 409.
+    join"; "No" forgets the answer, secret included, and shows a new join code. The hint under it
+    says to choose No also when the other device shows no number (someone else answered first, so
+    that device got 409). The answering side (a pasted code) shows "Check that the other browser
+    shows 752 218" once its `PUT` was stored; a 409 is "This code was already used. Make a new one
+    on the other browser." The post box deletes an answer once the joining device fetched it, so
+    after that the same code can be answered again (201) without anyone reading it; only an answer
+    still waiting gets 409.
 15. **Two browsers pair through the rendezvous.** SPEC 6 has the new device show a join code that
     an existing *phone* scans. Computers cannot scan, so an existing browser does the phone's part
     with the code pasted: the new browser shows its join code also as text with a Copy button (it
