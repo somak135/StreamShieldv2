@@ -2,6 +2,8 @@ package com.example.sync
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.sqlite.db.SimpleSQLiteQuery
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.BackupManager
 import com.example.data.BuiltInPlaylist
@@ -26,6 +28,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.security.SecureRandom
+import java.util.concurrent.Executor
 
 /** Sync's tables, the recorder (local changes) and the applier (merged records into the library). */
 @RunWith(RobolectricTestRunner::class)
@@ -313,4 +316,48 @@ class SyncStorageTest {
         assertTrue(dao.get("watch", "takeout0001")!!.dirty)
     }
 
+    @Test
+    fun `a video's new details find its playlist items by key`() = runBlocking {
+        val queries = ArrayList<Pair<String, List<Any?>>>()
+        val callback = object : RoomDatabase.QueryCallback {
+            override fun onQuery(sqlQuery: String, bindArgs: List<Any?>) {
+                synchronized(queries) { queries += sqlQuery to bindArgs.toList() }
+            }
+        }
+        val logged = Room.inMemoryDatabaseBuilder(context, StreamShieldDatabase::class.java)
+            .allowMainThreadQueries()
+            .setQueryCallback(callback, Executor { it.run() })
+            .build()
+        try {
+            val lib = SyncLibrary(logged, { "me" }, { clock }, SecureRandom())
+            val v = "vid00000001"
+            val records = listOf(
+                rec("""{"t":"pl","k":"plOne","u":7,"d":"B","x":false,"name":"Mix","kind":"MUSIC","at":7}"""),
+                rec("""{"t":"pli","k":"plOne|$v","u":8,"d":"B","x":false,"pos":0,"at":8,"ti":"Old","ci":"","cn":"A","n":60,"m":true}"""),
+                rec("""{"t":"pli","k":"LIKED|$v","u":9,"d":"B","x":false,"pos":0,"at":9,"ti":"Old","ci":"","cn":"A","n":60,"m":true}"""),
+                rec("""{"t":"pli","k":"LIKED|vid00000002","u":9,"d":"B","x":false,"pos":1,"at":9,"ti":"Other","ci":"","cn":"A","n":60,"m":true}""")
+            )
+            lib.apply(records)
+            synchronized(queries) { queries.clear() }
+            // Another device's watch renames the video: its items are looked up, by key only.
+            val watch = rec("""{"t":"watch","k":"$v","u":20,"d":"C","x":false,"p":5,"n":61,"f":0.1,"f0":20,"l":20,"m":true,"plays":{"C":1},"heard":{"C":5},"ti":"New","ci":"","cn":"A2"}""")
+            lib.apply(listOf(watch))
+            val itemReads = synchronized(queries) { queries.toList() }
+                .filter { (sql, _) -> sql.trimStart().startsWith("SELECT", ignoreCase = true) && "playlist_items" in sql }
+            assertTrue("the items were looked up", itemReads.isNotEmpty())
+            for ((sql, args) in itemReads) {
+                val plan = ArrayList<String>()
+                logged.openHelper.readableDatabase.query(SimpleSQLiteQuery("EXPLAIN QUERY PLAN $sql", args.toTypedArray())).use { c ->
+                    val detail = c.getColumnIndexOrThrow("detail")
+                    while (c.moveToNext()) plan += c.getString(detail)
+                }
+                assertTrue("$sql reads all items: $plan", plan.none { Regex("^SCAN (TABLE )?playlist_items\\b").containsMatchIn(it) })
+            }
+            // Each record still reads back as it came.
+            val got = lib.snapshotRecords(0).associate { it.id to it.canonical }
+            for (r in records + watch) assertEquals(r.id, SyncLibrary.normalize(r).canonical, got[r.id])
+        } finally {
+            logged.close()
+        }
+    }
 }

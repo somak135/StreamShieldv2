@@ -523,8 +523,10 @@ internal class SyncLibrary(
     private suspend fun recordsShowing(videoId: String, except: String, s: Session): List<Pair<SyncRecordEntity, SyncRecord>> {
         val ids = ArrayList<Pair<String, String>>()
         ids += SyncTypes.WATCH to videoId
-        for (item in sync.itemsOfVideo(videoId)) {
-            val p = lib.getPlaylist(item.playlistId) ?: continue
+        // Each playlist asked by key: playlist_items has no index on videoId alone, and
+        // playlists are few while their items (Liked) can be thousands.
+        for (p in lib.allPlaylists()) {
+            if (sync.playlistItem(p.id, videoId) == null) continue
             val syncId = p.builtIn ?: sync.syncIdFor(p.id) ?: continue
             ids += SyncTypes.PLI to SyncRecord.pliKey(syncId, videoId)
         }
