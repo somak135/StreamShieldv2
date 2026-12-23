@@ -24,8 +24,7 @@ object SyncScanner {
 
     fun scan(context: Context, onCode: (String) -> Unit, onError: (String) -> Unit) {
         val scanner = try {
-            // What MlKitInitProvider did at start (the scanner's client needs it); does nothing once done.
-            MlKitContext.initializeIfNeeded(context.applicationContext)
+            setUp(context)
             val options = GmsBarcodeScannerOptions.Builder()
                 .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
                 .enableAutoZoom()
@@ -42,6 +41,14 @@ object SyncScanner {
         } catch (e: Exception) {
             onError(NOT_AVAILABLE)
         }
+    }
+
+    /**
+     * What MlKitInitProvider did at start (the scanner's client needs it). Safe to call before
+     * every scan: once done it does nothing (a plain `initialize` would throw the second time).
+     */
+    internal fun setUp(context: Context) {
+        MlKitContext.initializeIfNeeded(context.applicationContext)
     }
 
     /** Plain words for a scanner failure. */

@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import androidx.test.core.app.ApplicationProvider
 import com.google.mlkit.common.sdkinternal.MlKitContext
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,16 +37,18 @@ class SyncScannerTest {
     }
 
     @Test
-    fun `a scan sets ML Kit up first and reports in plain words without Play services`() {
+    fun `a scan sets ML Kit up once and reports in plain words without Play services`() {
         val errors = ArrayList<String>()
         SyncScanner.scan(context, onCode = { error("no code without a camera: $it") }, onError = { errors += it })
         shadowOf(Looper.getMainLooper()).idle()
         assertNotNull(MlKitContext.getInstance())
         // Robolectric has no Play services: one plain-words reason, nothing thrown.
         assertTrue(errors.toString(), errors.size == 1 && errors[0] in setOf(SyncScanner.NOT_AVAILABLE, SyncScanner.SETTING_UP))
-        // A second scan does not set it up again (that would throw "already initialized").
-        SyncScanner.scan(context, onCode = { }, onError = { errors += it })
-        shadowOf(Looper.getMainLooper()).idle()
-        assertTrue(errors.toString(), errors.size == 2)
+        // Every scan sets ML Kit up again: that must do nothing once done. Called directly, since a
+        // set-up that threw inside scan would give the same plain-words error as no Play services.
+        val first = MlKitContext.getInstance()
+        SyncScanner.setUp(context)
+        SyncScanner.setUp(context)
+        assertSame(first, MlKitContext.getInstance())
     }
 }
