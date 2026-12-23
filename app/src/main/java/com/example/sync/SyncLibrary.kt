@@ -12,6 +12,7 @@ import com.example.data.StreamShieldDatabase
 import com.example.data.SubscriptionEntity
 import com.example.data.VideoEntity
 import com.example.data.WatchEntryEntity
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Locale
 import java.util.TreeMap
@@ -667,7 +668,7 @@ internal class SyncLibrary(
     private fun localExtra(t: String, extra: Map<String, Any?>): Map<String, Any?> {
         val known = SyncTypes.FIELDS[t].orEmpty()
         val out = LinkedHashMap<String, Any?>()
-        for ((key, value) in extra) if (key !in known && key != EXACT) out[key] = value
+        for ((key, value) in extra) if (key !in known && key != EXACT && key != AT_STOP) out[key] = value
         if (t == SyncTypes.WATCH) extra["plays"]?.let { out["plays"] = it }
         return out
     }
@@ -784,21 +785,38 @@ internal class SyncLibrary(
     }
 
     /**
-     * Joining or starting (SPEC 4, "Joining with an existing library"): every local record gets a
-     * version of this device with `u` = its own time, to be sent; records deleted while sync was
-     * off become tombstones. Returns how many records were marked.
+     * The `u` of a record marked for a join: its own time (SPEC 4), unless this device holds a
+     * version of it ([row]) that the own time does not show. The recorder records nothing while
+     * sync is off, and stopping forgets the marks of changes not yet sent; a playlist renamed or
+     * an item moved then keeps its old own time (created, added), so with the own time the
+     * space's copy of the old version would win and the change would be lost. Such a record gets
+     * `max(own time, its version + 1)`: a record whose content is what it was when sync stopped
+     * ([AT_STOP], written by [markStopped]) has no such change and takes its own time; one without
+     * that note (changed then, not yet sent when sync stopped, or stopped by an older app) does
+     * not.
+     */
+    private fun joinU(live: Live, row: SyncRecordEntity?): Long {
+        if (row == null || row.x) return live.ownTime
+        val atStop = parseExtra(row.extra)[AT_STOP] as? String
+        return if (atStop != null && atStop == fingerprint(live.body)) live.ownTime else maxOf(live.ownTime, row.u + 1)
+    }
+
+    /**
+     * Joining or starting (SPEC 4, "Joining with an existing library"; "Joining only adds"):
+     * every live local record gets a version of this device with `u` = its own time ([joinU]),
+     * to be sent. Nothing is removed from the space: this device's removals are forgotten, not
+     * sent. Returns how many records were marked.
      *
-     * The removals of a space this device synced with before (tombstones and `clear` records,
-     * kept after Stop syncing) are forgotten first. Kept but not sent they hid another space's
-     * records on this device alone; sent, they would remove that space's records, and an old
-     * `clear` its whole older history. Rejoining the same space brings them back with the pull.
-     * Removals made while sync was off are still found (a version whose table row is gone).
+     * Forgotten first: the tombstones and `clear` records this device kept after Stop syncing
+     * (the removals of a space it synced with before). Sent, they would remove that space's
+     * records, and an old `clear` its whole older history; kept but not sent they hid them on
+     * this device alone. Rejoining the same space brings them back with the pull. Then the
+     * versions whose table row went while sync was off (a removal made before joining, as SPEC 4
+     * counts it): forgotten too, so the pull brings the space's version back (with a playlist
+     * that went, its items' versions).
      *
-     * A record already versioned gets `u` = its version + 1 rather than its own time: the
-     * recorder records nothing while sync is off, so a change made meanwhile (a rename, a moved
-     * item) must win over the space's copy of that version. Records no table holds (unknown
-     * types, the built-in lists' own records) are sent as they are; items of a playlist that is
-     * not on this device are not sent.
+     * Records no table holds (unknown types, the built-in lists' own records) are sent as they
+     * are; items of a playlist that is not on this device are not sent.
      */
     suspend fun markAllForJoin(): Int = db.withTransaction {
         sync.forgetRemovals()
@@ -810,16 +828,26 @@ internal class SyncLibrary(
         forEachLive(src, rows) { t, k, live, row ->
             seen += id(t, k)
             val extra = if (row == null || row.x) "" else encodeExtra(localExtra(t, parseExtra(row.extra)))
-            sync.upsert(SyncRecordEntity(t, k, firstU(t, live.ownTime, row), self, false, true, extra))
+            sync.upsert(SyncRecordEntity(t, k, joinU(live, row), self, false, true, extra))
         }
-        for (row in rows.values) {
-            if (id(row.type, row.key) in seen) continue
-            if (isDetached(row.type, row.key, src)) {
-                if (row.type != SyncTypes.PLI && !row.dirty) sync.upsert(row.copy(dirty = true))
-                continue
+        // The rest: records no table holds, and versions whose table row went while sync was off.
+        val left = rows.values.filter { id(it.type, it.key) !in seen }
+        val detached = left.filterTo(HashSet()) { isDetached(it.type, it.key, src) }
+        // A playlist's items went with it, and nothing was kept of them (no recorder): their
+        // versions are forgotten with the playlist's, and the space's come back with it.
+        val goneLists = left.filter { it.type == SyncTypes.PL && it !in detached }.mapTo(HashSet()) { it.key }
+        for (row in left) {
+            val gone = row !in detached || (row.type == SyncTypes.PLI && SyncRecord.splitPliKey(row.key)?.first in goneLists)
+            when {
+                gone -> {
+                    sync.delete(row.type, row.key)
+                    // The other devices' listening goes with it, as with a removal made here (recordLocal).
+                    if (row.type == SyncTypes.WATCH) sync.deleteHeard(row.key)
+                }
+                row.type != SyncTypes.PLI && !row.dirty -> sync.upsert(row.copy(dirty = true))
             }
-            sync.upsert(row.copy(u = row.u + 1, d = self, x = true, dirty = true, extra = removalExtra(row.type, row.key, src)))
         }
+        goneLists.forEach { sync.deletePlaylistIdsFor(it) }
         seen.size
     }
 
@@ -932,8 +960,24 @@ internal class SyncLibrary(
 
     suspend fun pendingCount(): Int = sync.dirtyCount()
 
-    /** Stop syncing: forget the dirty marks (versions are kept, so a later join knows them). */
-    suspend fun forgetDirty() = sync.markAllClean()
+    /**
+     * Stop syncing: forgets the dirty marks (versions are kept, so a later join knows them and
+     * does not count other devices' plays as this device's) and notes in each sent live record
+     * what it reads now ([AT_STOP]). The recorder records nothing while sync is off, so a later
+     * join tells by that note which records changed meanwhile ([joinU]). Records not yet sent
+     * get no note: their version holds a change the space does not have.
+     */
+    suspend fun markStopped(): Unit = db.withTransaction {
+        val src = bulkSource()
+        val rows = sync.all().associateBy { id(it.type, it.key) }
+        forEachLive(src, rows) { _, _, live, row ->
+            if (row == null || row.x || row.dirty) return@forEachLive
+            val extra = LinkedHashMap(parseExtra(row.extra))
+            extra[AT_STOP] = fingerprint(live.body)
+            sync.upsert(row.copy(extra = encodeExtra(extra)))
+        }
+        sync.markAllClean()
+    }
 
     companion object {
         /** Key in `extra` of the exact values of known fields the tables cannot give back. */
@@ -947,8 +991,21 @@ internal class SyncLibrary(
          */
         const val HEARD_BEFORE = "~heardBefore"
 
+        /**
+         * Key in a live record's `extra` while sync is off: a fingerprint of what the record read
+         * when sync stopped ([markStopped]), so a later join can tell whether it changed meanwhile
+         * ([joinU]). Never sent; a join or any new version drops it.
+         */
+        const val AT_STOP = "~atStop"
+
         /** Keys in `extra` that are this device's own and never part of a record. */
-        private val LOCAL_KEYS = setOf(EXACT, HEARD_BEFORE)
+        private val LOCAL_KEYS = setOf(EXACT, HEARD_BEFORE, AT_STOP)
+
+        /** A short fingerprint of a record's body (SHA-256 of its canonical JSON, 12 bytes, base64url). */
+        fun fingerprint(body: Map<String, Any?>): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(SyncJson.canonical(body).toByteArray(Charsets.UTF_8))
+            return SyncBase64.encodeUrl(digest.copyOf(12))
+        }
 
         private val FEEDBACK_TYPES = FeedbackType.values().map { it.name }.toSet()
 

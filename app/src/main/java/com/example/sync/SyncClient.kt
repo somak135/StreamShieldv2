@@ -29,7 +29,12 @@ class SyncClient(serverUrl: String, private val http: OkHttpClient) {
 
     class BatchInfo(val id: Long, val device: String, val kind: String, val blob: String, val at: Long)
     class SnapshotInfo(val group: String, val base: Long, val parts: Int)
-    class BatchPage(val batches: List<BatchInfo>, val more: Boolean, val oldest: Long?, val snapshot: SnapshotInfo?)
+    /**
+     * One answer of `GET batches`. [last] is the highest batch id the post box has ever given
+     * out (SPEC 5), or null from a post box that does not say it (built before SPEC 7's "lost
+     * database" rule) or says something that is not a number.
+     */
+    class BatchPage(val batches: List<BatchInfo>, val more: Boolean, val oldest: Long?, val snapshot: SnapshotInfo?, val last: Long? = null)
     class SnapshotPart(val part: Int, val device: String, val blob: String)
     class Snapshot(val group: String, val base: Long, val parts: List<SnapshotPart>)
     class DeviceInfo(val device: String, val first: Long, val last: Long)
@@ -60,7 +65,9 @@ class SyncClient(serverUrl: String, private val http: OkHttpClient) {
         }
         val snapshot = root.optJSONObject("snapshot")?.let { SnapshotInfo(it.optString("group"), it.optLong("base"), it.optInt("parts")) }
         val oldest = if (root.isNull("oldest")) null else root.optLong("oldest")
-        return BatchPage(batches, root.optBoolean("more"), oldest, snapshot)
+        // Not optLong: a missing or broken value must not read as 0, which would start everything again.
+        val last = (root.opt("last") as? Number)?.toLong()
+        return BatchPage(batches, root.optBoolean("more"), oldest, snapshot, last)
     }
 
     /** The latest complete snapshot, or null if there is none. */

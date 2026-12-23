@@ -249,6 +249,10 @@ class SyncEngine(
             return@locked fail(e)
         }
         state.begin(secret, serverUrl, now())
+        // Its own batches too (with the same device id, it may have synced with this space
+        // before): what it removed before joining was forgotten and comes back from them, and
+        // its removals the space has must win again over older versions from other devices.
+        state.readOwnBatches = true
         // Marked before the first pull (the same result as after it): local versions then
         // merge with the space's like any others, and nothing is lost on either side.
         library.markAllForJoin()
@@ -278,7 +282,7 @@ class SyncEngine(
 
     suspend fun stop(): SyncResult = locked {
         state.end()
-        library.forgetDirty()
+        library.markStopped()
         SyncResult(true, "Sync is off on this device. Your library stays.")
     }
 
@@ -314,11 +318,12 @@ class SyncEngine(
         val url = state.serverUrl ?: return SyncResult(false, "Sync is off.")
         val client = SyncClient(url, http)
         val auth = auth(keys)
+        val pass = Pass()
         return try {
             var received: Int
             var sent: Int
             try {
-                received = pull(client, auth, keys)
+                received = pull(client, auth, keys, pass)
                 sent = push(client, auth, keys)
             } catch (e: SyncHttpException) {
                 if (e.status != 404 || e.code != "no_space") throw e
@@ -326,7 +331,7 @@ class SyncEngine(
                 // again with the same secret and send everything, as when starting (SPEC 7).
                 // Once only: a second no_space is a failure like any other.
                 recreateSpace(client, auth)
-                received = pull(client, auth, keys)
+                received = pull(client, auth, keys, pass)
                 sent = push(client, auth, keys)
             }
             val due = now() - state.lastSnapshotAt >= config.snapshotEveryMs || state.deltasSinceSnapshot >= config.snapshotAfterDeltas
@@ -344,22 +349,39 @@ class SyncEngine(
         }
     }
 
+    /** What happens at most once in one sync. */
+    private class Pass {
+        /** Everything was pulled again from 0 because the post box had lost batches (SPEC 7). */
+        var startedAgain = false
+    }
+
     /** The space is gone from the post box (404 `no_space`): the same space again, everything to send (SPEC 7). */
     private suspend fun recreateSpace(client: SyncClient, auth: SyncClient.Auth) {
         client.createSpace(auth)
-        state.cursor = 0L
         state.snapshotGroup = null
         state.deltasSinceSnapshot = 0L
         state.lastSnapshotAt = now()
         // What a newer app sent went with the space; nothing is left to read again.
+        startAgain()
+    }
+
+    /**
+     * Pulls everything again from 0 and sends everything this device holds, each version as it
+     * is (removals included: the same space). Applying what the post box still has (this
+     * device's own batches too, [SyncState.readOwnBatches]) marks those records clean again, so
+     * only what it lost is sent. Batches from a newer app that are still there are noted again
+     * as they are read.
+     */
+    private suspend fun startAgain() {
+        state.cursor = 0L
         state.newerBatchId = 0L
         state.newerSkippedBy = 0L
-        // The same space: every version goes again as it is, removals included.
+        state.readOwnBatches = true
         library.markAllForSpaceAgain()
     }
 
     /** Fetches and applies everything after the cursor (SPEC 4, "Pull"); returns records that changed the library. */
-    private suspend fun pull(client: SyncClient, auth: SyncClient.Auth, keys: SyncKeys): Int {
+    private suspend fun pull(client: SyncClient, auth: SyncClient.Auth, keys: SyncKeys, pass: Pass): Int {
         // After an update, read again what an older version of this app had to skip.
         if (state.newerBatchId > 0 && SyncCodec.VERSION > state.newerSkippedBy) {
             state.cursor = minOf(state.cursor, state.newerBatchId - 1)
@@ -367,8 +389,22 @@ class SyncEngine(
         }
         var received = 0
         var fetched: String? = null
+        var readOwn = state.readOwnBatches
         var page = client.batches(auth, state.cursor, config.pageSize)
         while (true) {
+            // A post box that lost its database, or was restored from an older copy, gives out
+            // ids again from a lower number: with the cursor above the highest it ever gave out,
+            // every new batch would be skipped and what it lost never sent again. Start again
+            // from 0 (SPEC 7; the space is there, so it is not made again). Once per sync, so a
+            // post box that keeps answering a low `last` cannot keep this device busy.
+            val last = page.last
+            if (last != null && state.cursor > last && !pass.startedAgain) {
+                pass.startedAgain = true
+                startAgain()
+                readOwn = true
+                page = client.batches(auth, state.cursor, config.pageSize)
+                continue
+            }
             noteSnapshot(page.snapshot)
             val snapshot = page.snapshot
             // Deltas up to the snapshot's base may have been deleted: what they held is in the
@@ -376,13 +412,14 @@ class SyncEngine(
             // device may compact meanwhile; each group at most once per pull.
             if (snapshot != null && state.cursor < snapshot.base && snapshot.group != fetched) {
                 fetched = snapshot.group
-                received += applySnapshot(client, auth, keys)
+                received += applySnapshot(client, auth, keys, last)
                 page = client.batches(auth, state.cursor, config.pageSize)
                 continue
             }
             for (b in page.batches) {
                 if (b.id <= state.cursor) continue
-                if (b.device != auth.deviceId && b.kind == SyncCodec.KIND_DELTA) {
+                // Its own batches are skipped (SPEC 4), except after joining or starting again.
+                if ((b.device != auth.deviceId || readOwn) && b.kind == SyncCodec.KIND_DELTA) {
                     val changed = applyBatch(keys, b.device, b.kind, b.blob)
                     if (changed == null) noteNewer(b.id) else received += changed
                 }
@@ -392,10 +429,19 @@ class SyncEngine(
             if (!page.more || page.batches.isEmpty()) break
             page = client.batches(auth, state.cursor, config.pageSize)
         }
+        // Read to the end: what this device had of its own in the space is applied.
+        if (readOwn) state.readOwnBatches = false
         return received
     }
 
-    private suspend fun applySnapshot(client: SyncClient, auth: SyncClient.Auth, keys: SyncKeys): Int {
+    /**
+     * Applies the latest snapshot and moves the cursor to its `base`. Not past [last] (the
+     * highest id the post box had given out, if it said): a base above it was sent by a device
+     * that had not yet noticed the post box lost batches, and with the cursor there this device
+     * would skip the batches given those ids again (and start again at every sync). Then the
+     * cursor stays and the deltas after it are read as usual.
+     */
+    private suspend fun applySnapshot(client: SyncClient, auth: SyncClient.Auth, keys: SyncKeys, last: Long?): Int {
         val snapshot = client.snapshot(auth) ?: return 0
         val from = state.cursor + 1
         var received = 0
@@ -409,7 +455,7 @@ class SyncEngine(
             }
             received += changed
         }
-        state.cursor = maxOf(state.cursor, snapshot.base)
+        if (last == null || snapshot.base <= last) state.cursor = maxOf(state.cursor, snapshot.base)
         state.snapshotGroup = snapshot.group
         return received
     }
@@ -420,7 +466,7 @@ class SyncEngine(
      */
     private suspend fun applyBatch(keys: SyncKeys, device: String, kind: String, blob: String): Int? = try {
         val batch = SyncCodec.openBatch(keys, device, kind, blob)
-        noteName(device, batch.name)
+        noteNames(device, batch)
         library.apply(batch.records)
     } catch (e: SyncBatchException) {
         if (e.newerVersion) {
@@ -518,8 +564,10 @@ class SyncEngine(
      */
     private fun sealSnapshotParts(keys: SyncKeys, deviceId: String, records: List<SyncRecord>): List<String>? {
         val at = now()
+        // Every name this device knows, its own included: the deltas that brought them go (SPEC 2).
+        val names = state.deviceNames + (deviceId to state.deviceName)
         fun seal(list: List<SyncRecord>) =
-            SyncCodec.sealBatch(keys, deviceId, SyncCodec.KIND_SNAPSHOT, SyncCodec.encodeBatch(deviceId, state.deviceName, at, list))
+            SyncCodec.sealBatch(keys, deviceId, SyncCodec.KIND_SNAPSHOT, SyncCodec.encodeBatch(deviceId, state.deviceName, at, list, names))
         if (records.isEmpty()) return listOf(seal(records))
         val sizes = IntArray(records.size) { SyncJson.write(records[it].toJson()).toByteArray(Charsets.UTF_8).size + 1 }
         val out = ArrayList<String>()
@@ -555,10 +603,20 @@ class SyncEngine(
         state.deltasSinceSnapshot = 0
     }
 
-    private fun noteName(device: String, name: String) {
-        if (name.isBlank() || device == state.deviceId) return
+    /**
+     * Keeps the device names [batch] carries for the devices list (SPEC 2): those a snapshot
+     * part passes on (`names`), then its sender's own (`name`), which wins for the sender.
+     * This device's own name is never taken from another.
+     */
+    private fun noteNames(device: String, batch: SyncBatch) {
         val names = state.deviceNames
-        if (names[device] != name) state.deviceNames = names + (device to name.take(60))
+        val next = LinkedHashMap(names)
+        fun keep(id: String, name: String) {
+            if (name.isNotBlank() && id.isNotBlank() && id != state.deviceId) next[id] = name.take(60)
+        }
+        for ((id, name) in batch.names) keep(id, name)
+        keep(device, batch.name)
+        if (next != names) state.deviceNames = next
     }
 
     // ---- helpers ------------------------------------------------------------------------------
@@ -751,7 +809,7 @@ data class SyncStatus(
     val newerVersionSeen: Boolean,
     /** When a snapshot was last left out because the library needs more than 4 parts (0: not now; Diagnostics). */
     val snapshotTooLargeAt: Long = 0L,
-    /** Names of the other devices whose changes arrived (device id → name). */
+    /** Names of the other devices whose changes arrived or that a snapshot named (device id → name). */
     val otherDevices: Map<String, String>
 )
 

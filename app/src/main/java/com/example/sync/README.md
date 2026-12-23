@@ -105,8 +105,9 @@ are looked up by key, checked with SQLite's query plan); `SyncRoundTripTest` run
 every record back as it came, in any order and batching, and again changes nothing), plus local
 changes that send unknown fields on; `SyncScannerTest` checks that ML Kit's start-up provider is
 gone and a scan sets ML Kit up (a second set-up does nothing); `SyncEngineTest` runs two or
-three devices, each with its own Room database, against `FakePostBox` (SPEC 5 in memory behind
-an OkHttp interceptor). Stage 2:
+three devices, each with its own Room database (and, where it matters, its own clock), against
+`FakePostBox` (SPEC 5 in memory behind an OkHttp interceptor; it answers `last` and can be put
+back to an older copy of itself, as a post box whose database was restored). Stage 2:
 `SyncControllerTest` (the app's side with real engines and `FakePostBox`: start, scanned codes by
 kind, the invitation's time, debounce and cap, pushing on leaving, pulling on coming back, the
 start delay, devices, stop, errors), `SyncScheduleRuleTest`, `SyncWorkerTest` (the hourly job and
@@ -206,15 +207,39 @@ off and on, its sheets and dialog, its place between App and Diagnostics) and `S
   SPEC 3's `fb` key is `<TYPE>:<target id>`, so such a HIDE_CHANNEL stays on this phone
   (`SyncLibrary.syncsFeedback`). One that already has a version keeps syncing.
 - **Stopping** forgets the secret, cursor, counters and dirty marks, but keeps the versions in
-  `sync_records`, so joining again does not count other devices' plays as this device's. A
-  later join or start first forgets the old space's removals (tombstones and `clear` records):
-  kept, they hid another space's records on this phone alone; sent, they would remove that
-  space's records (an old clear its whole older history). Rejoining the same space brings them
-  back with the pull. It then gives every record a new version of this device
-  (`u = max(own time, old u + 1)`: the recorder records nothing while sync is off, so a change
-  made meanwhile must win over the space's copy of the old version); what was deleted while
-  sync was off becomes a tombstone. Records no table holds are sent as they are, except items of
-  a playlist that is not on this phone.
+  `sync_records`, so joining again does not count other devices' plays as this device's. Each
+  sent live record also notes what it read then (`~atStop`, a fingerprint of its body, never
+  sent).
+- **Joining only adds** (SPEC 4; a join or start). First forgotten: this device's removals
+  (tombstones and `clear` records; sent, they would remove the space's records, an old clear
+  its whole older history) and the versions whose table row went while sync was off (with a
+  playlist, its items' versions). Nothing is removed from the space. Then every live record
+  gets a version of this device with its own time. The exception: a record that changed while
+  sync was off (its `~atStop` differs, or it has none: not yet sent when sync stopped, or
+  stopped by an older app) gets `max(own time, old u + 1)`. The recorder records nothing while
+  sync is off, and with its own time a rename or a move (whose own times, created and added,
+  stay) would lose to the space's copy of the old version. Records no table holds are sent as
+  they are, except items of a playlist that is not on this phone.
+- **Own batches after joining.** SPEC 4 skips a device's own batches; the first pull after a
+  join (and after starting again from 0, below) reads them too, to the end
+  (`read_own_batches` in the sync state, so a first sync that fails keeps it). A device keeps
+  its id when it stops, so rejoining a space it synced with before needs them: what it removed
+  while off comes back from its own versions, and its earlier removals win again over older
+  versions from other devices (without them, another device's older subscription came back on
+  this phone alone). An unchanged record then meets the space's copy of its version and is not
+  sent again.
+- **A post box that lost batches** (a database restored from an older copy, SPEC 7). When the
+  cursor is above `last` in a batches answer, the device starts again from 0 within the same
+  sync, once per sync: every version it holds is marked to be sent as it is
+  (`markAllForSpaceAgain`, as for `no_space` but without the `PUT`), then everything is pulled
+  again, its own batches included, so records the post box still has are marked clean and only
+  what it lost is sent. A post box that leaves `last` out (built before it) is never taken for
+  one that lost batches. A snapshot whose `base` is above `last` (sent by a device that had not
+  noticed) is applied, but the cursor is not moved past `last`, so the batches given those ids
+  again are still read and the device does not start again at every sync.
+- **Device names.** Each snapshot part carries `names`, every name this device knows (its own
+  included). A device keeps the names it reads from a batch's `names` and then its `name` (the
+  sender's own wins), never one for itself; the devices list and Diagnostics use them.
 - **Channel renames** seen by the feed refresh are recorded (the subscription's name is synced).
 - **Unrecorded writes** (a table row appearing or vanishing without the recorder) are versioned
   at the next push or snapshot.

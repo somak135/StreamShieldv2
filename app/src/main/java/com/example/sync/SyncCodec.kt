@@ -2,8 +2,12 @@ package com.example.sync
 
 import com.example.BuildConfig
 import java.net.URI
+import java.util.TreeMap
 
-/** A batch's content (SPEC 2): `{"v":1,"device":..,"name":..,"at":..,"records":[..]}`. */
+/**
+ * A batch's content (SPEC 2): `{"v":1,"device":..,"name":..,"at":..,"records":[..]}`, and in a
+ * snapshot part also `"names"`.
+ */
 class SyncBatch(
     val v: Int,
     val device: String,
@@ -11,7 +15,13 @@ class SyncBatch(
     val at: Long,
     val records: List<SyncRecord>,
     /** Records in the batch that could not be read (no `t`, `k`, `u` or `d`); they are skipped. */
-    val unreadable: Int = 0
+    val unreadable: Int = 0,
+    /**
+     * The device names the sender knew (device id → name, the sender's own included), which a
+     * snapshot part carries so names outlive the deltas that brought them (SPEC 2). Empty when
+     * the batch has none; entries that are not a non-blank text are left out.
+     */
+    val names: Map<String, String> = emptyMap()
 )
 
 /** A sealed batch could not be used: damaged / wrong key ([newerVersion] false) or from a newer app. */
@@ -26,12 +36,14 @@ object SyncCodec {
     fun batchAad(spaceId: String, deviceId: String, kind: String): ByteArray =
         "ss1|$spaceId|$deviceId|$kind".toByteArray(Charsets.UTF_8)
 
-    fun encodeBatch(deviceId: String, name: String, at: Long, records: List<SyncRecord>): ByteArray {
+    /** Batch JSON; [names] (device id → name) is given for snapshot parts only (SPEC 2). */
+    fun encodeBatch(deviceId: String, name: String, at: Long, records: List<SyncRecord>, names: Map<String, String>? = null): ByteArray {
         val root = LinkedHashMap<String, Any?>()
         root["v"] = VERSION
         root["device"] = deviceId
         root["name"] = name
         root["at"] = at
+        if (names != null) root["names"] = TreeMap(names)
         root["records"] = records.map { it.toJson() }
         return SyncJson.write(root).toByteArray(Charsets.UTF_8)
     }
@@ -48,13 +60,18 @@ object SyncCodec {
         if (v < 1) throw SyncBatchException("bad batch version")
         val list = root["records"] as? List<*> ?: throw SyncBatchException("batch has no records")
         val records = list.mapNotNull { SyncRecord.fromJson(it) }
+        val names = LinkedHashMap<String, String>()
+        (root["names"] as? Map<*, *>)?.forEach { (id, name) ->
+            if (id is String && id.isNotBlank() && name is String && name.isNotBlank()) names[id] = name
+        }
         return SyncBatch(
             v = v,
             device = root["device"] as? String ?: "",
             name = root["name"] as? String ?: "",
             at = SyncJson.long(root["at"]) ?: 0L,
             records = records,
-            unreadable = list.size - records.size
+            unreadable = list.size - records.size,
+            names = names
         )
     }
 
