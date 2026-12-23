@@ -876,7 +876,7 @@ fun StreamShieldApp(
                                     onSleepClick = viewModel::openSleepSheet
                                 )
                             }
-                            AppNavigationBar(currentTab = currentTab, onSelectTab = viewModel::selectTab)
+                            AppNavigationBar(currentTab = currentTab, onSelectTab = viewModel::selectTab, updateDot = updateState.showCard)
                         }
                     }
                 } else null,
@@ -977,6 +977,7 @@ fun StreamShieldApp(
                 TabsScaffold(
                     currentTab = currentTab,
                     onSelectTab = viewModel::selectTab,
+                    updateDot = updateState.showCard,
                     miniPlayer = if (showMini) {
                         {
                             MiniPlayer(

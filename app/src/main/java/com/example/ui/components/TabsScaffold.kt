@@ -1,6 +1,13 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import com.example.ui.theme.Flare
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -64,6 +71,8 @@ fun TabsScaffold(
     currentTab: AppTab,
     onSelectTab: (AppTab) -> Unit,
     miniPlayer: (@Composable () -> Unit)?,
+    /** A newer version of the app is waiting (the You tab's update card): a gold dot on You. */
+    updateDot: Boolean = false,
     content: @Composable (Modifier) -> Unit
 ) {
     val covered = LocalTabsCover.current?.covered == true
@@ -73,7 +82,7 @@ fun TabsScaffold(
                 content(Modifier.fillMaxSize())
             }
             miniPlayer?.invoke()
-            if (!covered) AppNavigationBar(currentTab = currentTab, onSelectTab = onSelectTab)
+            if (!covered) AppNavigationBar(currentTab = currentTab, onSelectTab = onSelectTab, updateDot = updateDot)
         }
     }
 }
@@ -111,28 +120,46 @@ fun HideTabsWhileShown() {
  * no indicator pill; the selected tab shows a filled icon, the others an outlined one.
  */
 @Composable
-fun AppNavigationBar(currentTab: AppTab, onSelectTab: (AppTab) -> Unit) {
+fun AppNavigationBar(currentTab: AppTab, onSelectTab: (AppTab) -> Unit, updateDot: Boolean = false) {
     Surface(color = MaterialTheme.colorScheme.background) {
         Column {
             HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
             Row(modifier = Modifier.fillMaxWidth().height(56.dp)) {
                 TABS.forEach { spec ->
                     val selected = spec.tab == currentTab
+                    val dot = updateDot && spec.tab == AppTab.LIBRARY
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
                             .selectable(selected = selected, role = Role.Tab, onClick = { onSelectTab(spec.tab) })
+                            .semantics { if (dot) stateDescription = "Update available" }
                             .testTag("tab_" + spec.tab.name.lowercase()),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        Icon(
-                            if (selected) spec.selected else spec.unselected,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(24.dp)
-                        )
+                        Box {
+                            Icon(
+                                if (selected) spec.selected else spec.unselected,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            // An update is waiting: a small dot in the logo's gold at the icon's
+                            // top right, ringed in the bar's colour so it stands off the icon.
+                            if (dot) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 2.dp, y = (-1).dp)
+                                        .size(10.dp)
+                                        .background(MaterialTheme.colorScheme.background, CircleShape)
+                                        .padding(1.5.dp)
+                                        .background(Flare.gold, CircleShape)
+                                        .testTag("tab_you_update_dot")
+                                )
+                            }
+                        }
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             spec.label,

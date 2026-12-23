@@ -3,6 +3,7 @@ package com.example.update
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -184,6 +185,29 @@ class UpdateTest {
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             Thread.sleep(20)
         }
+    }
+
+    @Test
+    fun `a gold dot on You while an update waits, gone after Later`() {
+        var state by androidx.compose.runtime.mutableStateOf(UpdateUiState(installedCode = 40, latest = UpdateRule.parse(json(42))))
+        compose.setContent {
+            MaterialTheme {
+                com.example.ui.components.AppNavigationBar(
+                    currentTab = com.example.ui.AppTab.HOME,
+                    onSelectTab = {},
+                    updateDot = state.showCard
+                )
+            }
+        }
+        compose.onNodeWithTag("tab_you_update_dot", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("tab_library").assert(
+            androidx.compose.ui.test.SemanticsMatcher.expectValue(
+                androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "Update available"
+            )
+        )
+        state = state.copy(dismissedCode = 42)
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("tab_you_update_dot", useUnmergedTree = true).assertCountEquals(0)
     }
 
     @Test

@@ -29,6 +29,7 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **A gold dot on You** when a newer version is waiting (it goes with the update card).
 - **Update from inside the app.** Once a day the app looks for a newer version on GitHub (Settings
   → App → Check for updates, on by default); the You tab then shows **Update available**, and
   **Update** downloads it, checks it and installs it (the first time, Android asks to allow
