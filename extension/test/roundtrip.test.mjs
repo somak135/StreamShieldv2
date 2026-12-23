@@ -18,24 +18,43 @@ test('round trip (test-vectors.json): in-memory store', async () => {
     check(result, 'memory');
 });
 
-test('round trip (test-vectors.json): the records are re-sent as they came, unknown type included', async () => {
-    // Pushed again after joining (every record marked dirty, SPEC 4): only a live record's u and
-    // d change; tombstones and clears have no own time and go exactly as they are (no second
-    // version with the same u).
+function roundTripEngine() {
     const store = new MemoryStore();
     const engine = new SyncEngine({ store, settings: new MemorySettings(), device: { id: RT.deviceId, name: 'x' }, now: () => RT.now, fetch: () => Promise.reject(new Error('offline')) });
+    return { store, engine };
+}
+
+test('round trip (test-vectors.json): joining another space re-sends the live records as they came, unknown type included; never its removals', async () => {
+    // These records kept from a space this device left, then it joins another (SPEC 4, "Joining
+    // only adds"): only a live record's u and d change (its own time, this device); tombstones
+    // and clears are forgotten, not sent.
+    const { store, engine } = roundTripEngine();
     await engine.applyRecords(structuredClone(RT.records));
-    await engine.markLocalLibrary();
+    await engine.markForJoining();
     const dirty = byId((await store.listDirty()).map((e) => e.rec));
+    const all = byId((await store.listAll()).map((e) => e.rec));
     for (const id of RT.expect.back) {
         const sent = byId(RT.records).get(id);
         if (sent.x === true || sent.t === 'clear') {
-            assert.deepStrictEqual(dirty.get(id), sent, id);
+            assert.equal(all.has(id), false, id + ' forgotten');
             continue;
         }
         const { u, d, ...rest } = dirty.get(id);
         const { u: u0, d: d0, ...sentRest } = sent;
         assert.deepStrictEqual(rest, sentRest, id);
         assert.equal(d, RT.deviceId);
+        assert.equal(u, (sent.t === 'watch' ? sent.l : sent.at) || u0, id + ' at its own time');
     }
+    for (const id of Object.keys(RT.expect.notBack)) assert.equal(all.has(id), false, id + ' (a removal) forgotten');
+    assert.equal(dirty.size, all.size, 'everything left is to be sent');
+});
+
+test('round trip (test-vectors.json): the space lost (no_space) or forgotten (last): every record re-sent exactly as it came', async () => {
+    const { store, engine } = roundTripEngine();
+    await engine.applyRecords(structuredClone(RT.records));
+    const before = byId(await engine.snapshotRecords());
+    await engine.markWholeLibrary();
+    const dirty = byId((await store.listDirty()).map((e) => e.rec));
+    assert.deepStrictEqual(dirty, before);
+    for (const id of RT.expect.back) assert.deepStrictEqual(dirty.get(id), byId(RT.records).get(id), id);
 });

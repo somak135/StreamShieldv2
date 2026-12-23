@@ -24,9 +24,11 @@ export class FakePostBox {
      *   snapshot part is still stored when it fits once what its group would delete is gone, as
      *   on the real post box)
      */
-    constructor({ now = Date.now, maxSpaceChars = Infinity } = {}) {
+    constructor({ now = Date.now, maxSpaceChars = Infinity, sendsLast = true } = {}) {
         this.now = now;
         this.maxSpaceChars = maxSpaceChars;
+        // false: a post box from before `last` was added to GET batches (SPEC 5).
+        this.sendsLast = sendsLast;
         this.spaces = new Map();
         this.rendezvous = new Map();
         this.offline = false;
@@ -35,6 +37,28 @@ export class FakePostBox {
         // was deleted and made again (SPEC 5).
         this.nextId = 1;
         this.fetch = this.fetch.bind(this);
+    }
+
+    /**
+     * The post box loses its database (or is restored from an older copy keeping only `keep`
+     * of its spaces' batches, as they were): ids are given out again from just above the
+     * highest id kept (SPEC 7). Space records (the token hashes) are kept unless `spaces` is
+     * false; with `spaces: false` every space is gone (404 `no_space`).
+     */
+    forget({ keepBelow = 1, spaces = true } = {}) {
+        let highest = 0;
+        for (const [id, s] of this.spaces) {
+            if (!spaces) {
+                this.spaces.delete(id);
+                continue;
+            }
+            s.deltas = s.deltas.filter((b) => b.id < keepBelow);
+            if (s.snapshot && s.snapshot.parts.some((p) => p.id >= keepBelow)) s.snapshot = null;
+            s.pending = new Map();
+            for (const b of s.deltas) highest = Math.max(highest, b.id);
+            if (s.snapshot) for (const p of s.snapshot.parts) highest = Math.max(highest, p.id);
+        }
+        this.nextId = highest + 1;
     }
 
     space(id) {
@@ -85,6 +109,8 @@ export class FakePostBox {
                 batches: page.map((b) => ({ id: b.id, device: b.device, kind: 'delta', blob: b.blob, at: b.at })),
                 more: list.length > limit,
                 oldest: s.deltas.length ? Math.min(...s.deltas.map((b) => b.id)) : null,
+                // The highest batch id ever given out, in any space (0 before the first).
+                ...(this.sendsLast ? { last: this.nextId - 1 } : {}),
                 snapshot: s.snapshot ? { group: s.snapshot.group, base: s.snapshot.base, parts: s.snapshot.parts.length } : null
             });
         }
