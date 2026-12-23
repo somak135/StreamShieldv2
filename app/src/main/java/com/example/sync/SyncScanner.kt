@@ -2,6 +2,7 @@ package com.example.sync
 
 import android.content.Context
 import com.google.mlkit.common.MlKitException
+import com.google.mlkit.common.sdkinternal.MlKitContext
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -11,6 +12,9 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
  * app needs no camera permission. The scanner's own part is downloaded by Play services the first
  * time; until then (or without Play services) a plain-words reason goes to `onError`. Backing out
  * of the scanner calls neither.
+ *
+ * ML Kit is set up here, right before a scan, not at every app start: the manifest removes its
+ * `MlKitInitProvider`, which did the same set-up when the app started.
  */
 object SyncScanner {
 
@@ -20,6 +24,8 @@ object SyncScanner {
 
     fun scan(context: Context, onCode: (String) -> Unit, onError: (String) -> Unit) {
         val scanner = try {
+            // What MlKitInitProvider did at start (the scanner's client needs it); does nothing once done.
+            MlKitContext.initializeIfNeeded(context.applicationContext)
             val options = GmsBarcodeScannerOptions.Builder()
                 .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
                 .enableAutoZoom()

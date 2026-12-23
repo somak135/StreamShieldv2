@@ -220,6 +220,10 @@ installs on a phone over USB.
   needs its Rhino and time-ago rules. After touching reflection-reached code (NewPipe, Room
   entities, WorkManager workers, bridges), test the `fast` build, not only `debug`. Its WebView is
   inspectable only when built with `-PwebviewDebug=true`.
+- **ML Kit is not set up at start.** The sync QR scanner (`play-services-code-scanner`) brings
+  ML Kit's `MlKitInitProvider`, which ran at every app start; the manifest removes it and
+  `SyncScanner` calls `MlKitContext.initializeIfNeeded` right before a scan. Any other ML Kit use
+  must do the same first, or it fails with "MlKitContext has not been initialized".
 - **Less like a browser.** `shield.js`'s `streamshield-native-feel` stylesheet turns off text
   selection on both sites; text fields and the video description must stay selectable (tests
   check both).

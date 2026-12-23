@@ -85,6 +85,15 @@
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
+
+        <!-- ML Kit (from the sync QR code scanner, play-services-code-scanner) would set itself up
+             at every app start through this provider. The scanner is used rarely, so the provider
+             is removed and SyncScanner sets ML Kit up right before it scans
+             (MlKitContext.initializeIfNeeded). -->
+        <provider
+            android:name="com.google.mlkit.common.internal.MlKitInitProvider"
+            android:authorities="${applicationId}.mlkitinitprovider"
+            tools:node="remove" />
     </application>
 
 </manifest>
