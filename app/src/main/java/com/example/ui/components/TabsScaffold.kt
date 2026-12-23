@@ -7,7 +7,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import com.example.ui.theme.Flare
+import com.example.ui.theme.FlareGold
+import com.example.ui.theme.FlareGoldDeep
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -145,9 +149,11 @@ fun AppNavigationBar(currentTab: AppTab, onSelectTab: (AppTab) -> Unit, updateDo
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(24.dp)
                             )
-                            // An update is waiting: a small dot in the logo's gold at the icon's
-                            // top right, ringed in the bar's colour so it stands off the icon.
+                            // An update is waiting: a small yellow dot at the icon's top right,
+                            // ringed in the bar's colour so it stands off the icon. On the light
+                            // cream a pale yellow fades away: amber there, with a deep-gold edge.
                             if (dot) {
+                                val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
@@ -155,7 +161,8 @@ fun AppNavigationBar(currentTab: AppTab, onSelectTab: (AppTab) -> Unit, updateDo
                                         .size(10.dp)
                                         .background(MaterialTheme.colorScheme.background, CircleShape)
                                         .padding(1.5.dp)
-                                        .background(Flare.gold, CircleShape)
+                                        .background(if (dark) FlareGold else UPDATE_DOT_AMBER, CircleShape)
+                                        .then(if (dark) Modifier else Modifier.border(0.75.dp, FlareGoldDeep, CircleShape))
                                         .testTag("tab_you_update_dot")
                                 )
                             }
@@ -175,3 +182,6 @@ fun AppNavigationBar(currentTab: AppTab, onSelectTab: (AppTab) -> Unit, updateDo
         }
     }
 }
+
+/** The update dot on the light theme: a clear amber yellow (the logo's pale gold fades on cream). */
+private val UPDATE_DOT_AMBER = Color(0xFFF5B000)
