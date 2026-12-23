@@ -167,6 +167,71 @@ class SyncStorageTest {
     }
 
     @Test
+    fun `joining marks live records with their own time unless they changed since sync stopped`() = runBlocking {
+        val (engine, repo) = syncingRepo()
+        val dao = db.syncDao()
+        val chan = "UCaaaaaaaaaaaaaaaaaaaaaa"
+        repo.subscribe(chan, "Chan")
+        clock += 1_000
+        repo.recordProgress("vid00000001", 10, 100, false, newSession = true)
+        repo.recordProgress("vid00000002", 20, 100, false, newSession = true)
+        val id = repo.createPlaylist("Mix")
+        val syncId = dao.syncIdFor(id)!!
+        clock += 60_000
+        repo.renamePlaylist(id, "Mix 2") // a version newer than the playlist's own time
+        val renamed = dao.get("pl", syncId)!!.u
+        assertTrue(engine.syncNow().ok)
+        clock += 1_000
+        repo.recordSearch("lofi") // not sent yet when sync stops
+        val searched = dao.get("search", "lofi")!!.u
+        assertTrue(engine.stop().ok)
+        // Sent records note what they read when sync stopped; one still to be sent does not.
+        assertTrue(SyncLibrary.parseExtra(dao.get("sub", chan)!!.extra).containsKey(SyncLibrary.AT_STOP))
+        assertFalse(SyncLibrary.parseExtra(dao.get("search", "lofi")!!.extra).containsKey(SyncLibrary.AT_STOP))
+        // A note never reaches a record.
+        assertFalse(library(engine.deviceId).snapshotRecords(0).any { r -> r.body.keys.any { it.startsWith("~") } })
+
+        // While sync is off (nothing recorded): a rename and a removal.
+        clock += 60_000
+        repo.renamePlaylist(id, "Mix 3")
+        repo.deleteHistoryEntry("vid00000002")
+        clock += 60_000
+        library(engine.deviceId).markAllForJoin()
+        // Unchanged: its own time (SPEC 4).
+        assertEquals(db.libraryDao().getSubscription(chan)!!.subscribedAt, dao.get("sub", chan)!!.u)
+        assertEquals(db.libraryDao().getWatchEntry("vid00000001")!!.lastWatchedAt, dao.get("watch", "vid00000001")!!.u)
+        // Changed while off, or never sent: newer than the version it had, so the change is not
+        // lost to the space's copy of that version.
+        assertEquals(renamed + 1, dao.get("pl", syncId)!!.u)
+        assertEquals(searched + 1, dao.get("search", "lofi")!!.u)
+        // Removed while off: forgotten, not a tombstone to send (joining only adds).
+        assertNull(dao.get("watch", "vid00000002"))
+        assertTrue(dao.all().none { it.x || it.extra.contains(SyncLibrary.AT_STOP) })
+        assertTrue(dao.all().all { it.dirty && it.d == engine.deviceId })
+    }
+
+    @Test
+    fun `joining again keeps an unchanged record's version as it is, whoever made it`() = runBlocking {
+        // "me" sorts after "B": with a version of its own, a tie of `u` would go to this device.
+        val lib = library("me")
+        val watch = rec("""{"t":"watch","k":"vid1","u":$clock,"d":"B","x":false,"p":12.5,"n":600,"f":0.5,"f0":$clock,"l":$clock,"m":false,"plays":{"B":1},"heard":{"B":12},"ti":"T","ci":"UCc","cn":"C"}""")
+        val sub = rec("""{"t":"sub","k":"UCaaaaaaaaaaaaaaaaaaaaaa","u":$clock,"d":"B","x":false,"name":"Chan","at":$clock}""")
+        // Its own time is older than its version (a rename): marked with its own time, as before.
+        val search = rec("""{"t":"search","k":"lofi","u":${clock + 5},"d":"B","x":false,"at":$clock}""")
+        lib.apply(listOf(watch, sub, search))
+        lib.markStopped()
+        clock += 60_000
+        lib.markAllForJoin()
+        val dao = db.syncDao()
+        // Own time = the version's `u`: that version, its maker and exact position included, to
+        // be sent in case the space lacks it; the space's copy then changes nothing anywhere.
+        assertSnapshotIs(listOf(watch, sub, search.with(u = clock - 60_000, d = "me")), lib)
+        assertTrue(dao.all().all { it.dirty && !it.extra.contains(SyncLibrary.AT_STOP) })
+        assertEquals(0, lib.apply(listOf(watch, sub)))
+        assertFalse(dao.get("watch", "vid1")!!.dirty || dao.get("sub", "UCaaaaaaaaaaaaaaaaaaaaaa")!!.dirty)
+    }
+
+    @Test
     fun `applied records reach the tables and read back exactly`() = runBlocking {
         val lib = library()
         val dao = db.syncDao()

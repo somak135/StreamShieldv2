@@ -15,7 +15,8 @@ import java.io.IOException
 /**
  * The post box of SPEC 5, in memory, behind an OkHttp interceptor: spaces, delta batches,
  * snapshot groups, devices and rendezvous. Tests can take a client offline, damage a stored
- * blob, or store a batch twice.
+ * blob, store a batch twice, or put the whole post box back to an older copy ([save] /
+ * [restore]: a database that was lost and restored, SPEC 7).
  */
 class FakePostBox(private val clock: () -> Long) {
 
@@ -29,22 +30,62 @@ class FakePostBox(private val clock: () -> Long) {
         val part: Int = 0,
         val parts: Int = 0,
         val base: Long = 0
-    )
+    ) {
+        fun copy() = Batch(id, device, kind, blob, at, group, part, parts, base)
+    }
 
     class Space(val tokenHash: String) {
         val batches = ArrayList<Batch>()
         var snapshotGroup: String? = null
         val devices = LinkedHashMap<String, LongArray>()
+
+        fun copy(): Space = Space(tokenHash).also { s ->
+            batches.mapTo(s.batches) { it.copy() }
+            s.snapshotGroup = snapshotGroup
+            devices.forEach { (id, times) -> s.devices[id] = times.copyOf() }
+        }
     }
+
+    /** The whole post box at one moment ([save]), to [restore] later. */
+    class Saved internal constructor(val spaces: Map<String, Space>, val nextId: Long)
 
     val spaces = HashMap<String, Space>()
     /** Blob characters a space may hold (the real post box: 50 MB); tests make it small to fill it. */
     var spaceLimit = 50_000_000L
     /** One counter for the whole post box: ids are never reused, even when a space is made again (SPEC 5). */
     private var nextId = 1L
+    /** False: batch answers leave `last` out, as a post box built before SPEC 7's lost-database rule. */
+    var answersLast = true
+    /** Set: batch answers give this as `last` (a broken post box), whatever was given out. */
+    var lastOverride: Long? = null
+    /** Set: this device's batch lists get 503 (a pull that fails after the space was made). */
+    var refuseListsFrom: String? = null
+    /**
+     * True (as the real post box): a snapshot whose `base` is above every batch id stored, in any
+     * space, is refused (400 `bad_request`; a base is a device's cursor). False: stored whatever
+     * its base, as a post box that does not check it (SPEC 5 does not yet say it must).
+     */
+    var checksSnapshotBase = true
     private val rendezvous = HashMap<String, String>()
     var requests = 0
         private set
+    /** The `after` of every batch list asked for, in order (0: a device reading from the start). */
+    val afters: MutableList<Long> = java.util.Collections.synchronizedList(ArrayList())
+
+    /** The highest batch id ever given out (SPEC 5, `last`). */
+    val last: Long get() = synchronized(this) { nextId - 1 }
+
+    fun save(): Saved = synchronized(this) { Saved(spaces.mapValues { it.value.copy() }, nextId) }
+
+    /**
+     * The post box as it was at [saved]: batches stored since are gone and their ids are given out
+     * again, as after a database restored from an older copy (SPEC 7).
+     */
+    fun restore(saved: Saved) = synchronized(this) {
+        spaces.clear()
+        saved.spaces.forEach { (id, space) -> spaces[id] = space.copy() }
+        nextId = saved.nextId
+    }
 
     /** An OkHttp client for one device; [online] false makes every call fail as with no network. */
     fun client(online: () -> Boolean = { true }): OkHttpClient = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
@@ -124,6 +165,7 @@ class FakePostBox(private val clock: () -> Long) {
             }
             return when {
                 what == "batches" && method == "POST" -> postBatch(request, space, device, JSONObject(body))
+                what == "batches" && method == "GET" && device == refuseListsFrom -> error(request, 503, "unavailable")
                 what == "batches" && method == "GET" -> listBatches(request, space)
                 what == "snapshot" && method == "GET" -> snapshot(request, space)
                 what == "devices" && method == "GET" -> answer(request, 200, JSONObject().put("devices", JSONArray().apply {
@@ -148,6 +190,10 @@ class FakePostBox(private val clock: () -> Long) {
         if (blob.isEmpty() || (kind != "delta" && kind != "snapshot")) return error(request, 400, "bad_request")
         if (blob.length > 1_500_000) return error(request, 413, "too_large")
         if (kind == "snapshot" && o.optInt("parts") > 4) return error(request, 413, "too_large")
+        // As sync/server's postSnapshotPart: never above the largest batch id stored (MAX(id) FROM batches).
+        if (kind == "snapshot" && checksSnapshotBase && o.getLong("base") > spaces.values.maxOf { s -> s.batches.maxOfOrNull { it.id } ?: 0L }) {
+            return error(request, 400, "bad_request")
+        }
         // A snapshot part counts what completing its group would delete (deltas up to its base,
         // other groups), so a full space can still be compacted (SPEC 5).
         val freed = if (kind != "snapshot") 0L else {
@@ -176,6 +222,7 @@ class FakePostBox(private val clock: () -> Long) {
 
     private fun listBatches(request: Request, space: Space): Response {
         val after = request.url.queryParameter("after")?.toLongOrNull() ?: 0L
+        afters += after
         val limit = (request.url.queryParameter("limit")?.toIntOrNull() ?: 100).coerceIn(1, 200)
         val deltas = space.batches.filter { it.kind == "delta" }.sortedBy { it.id }
         val after2 = deltas.filter { it.id > after }
@@ -187,6 +234,7 @@ class FakePostBox(private val clock: () -> Long) {
             .put("more", after2.size > limit)
             .put("oldest", deltas.firstOrNull()?.id ?: JSONObject.NULL)
             .put("snapshot", snapshotInfo(space) ?: JSONObject.NULL)
+        if (answersLast) root.put("last", lastOverride ?: (nextId - 1))
         return answer(request, 200, root)
     }
 

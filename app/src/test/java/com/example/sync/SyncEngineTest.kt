@@ -25,6 +25,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.security.SecureRandom
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 /**
  * Two or three devices, each with its own library database, syncing through a pretend post box
@@ -43,13 +47,22 @@ class SyncEngineTest {
     private val chan1 = "UCaaaaaaaaaaaaaaaaaaaaaa"
     private val chan2 = "UCbbbbbbbbbbbbbbbbbbbbbb"
 
-    inner class Phone(val name: String, config: SyncEngine.Config = SyncEngine.Config(rendezvousPollMs = 5, rendezvousTimeoutMs = 5_000)) {
+    /** [onQuery] sees each SQL statement just before it runs, on the thread that runs it. */
+    inner class Phone(
+        val name: String,
+        config: SyncEngine.Config = SyncEngine.Config(rendezvousPollMs = 5, rendezvousTimeoutMs = 5_000),
+        onQuery: ((String) -> Unit)? = null
+    ) {
+        /** How far this device's clock is ahead of the test's (behind if negative). */
+        var skew = 0L
         val db: StreamShieldDatabase = Room.inMemoryDatabaseBuilder(context, StreamShieldDatabase::class.java)
-            .allowMainThreadQueries().build().also { opened += it }
+            .allowMainThreadQueries()
+            .apply { if (onQuery != null) setQueryCallback({ sql, _ -> onQuery(sql) }, Executor { it.run() }) }
+            .build().also { opened += it }
         var online = true
         val store = MemorySyncStateStore()
-        val engine = SyncEngine(db, store, box.client { online }, { clock }, SecureRandom(), name, config)
-        val repo = LibraryRepository(db.libraryDao(), engine.recorder) { clock }
+        val engine = SyncEngine(db, store, box.client { online }, { clock + skew }, SecureRandom(), name, config)
+        val repo = LibraryRepository(db.libraryDao(), engine.recorder) { clock + skew }
 
         suspend fun sync(): SyncResult = engine.syncNow().also { assertTrue("$name: ${it.message}", it.ok) }
 
@@ -501,10 +514,10 @@ class SyncEngineTest {
         SyncClient(url, box.client()).postDelta(SyncClient.Auth(keys.spaceId, keys.authToken, device), SyncCodec.sealBatch(keys, device, "delta", json))
     }
 
-    /** Posts a one-part snapshot as some other device of [owner]'s space, with `base` = the newest batch id. */
-    private fun postSnapshotAs(owner: Phone, device: String, json: ByteArray): Long {
+    /** Posts a one-part snapshot as some other device of [owner]'s space, with `base` = [baseAt] or the newest batch id. */
+    private fun postSnapshotAs(owner: Phone, device: String, json: ByteArray, baseAt: Long? = null): Long {
         val keys = SyncCrypto.deriveKeys((SyncCodec.parseQr(owner.engine.inviteQr()!!) as SyncCodec.Qr.Invite).secret)
-        val base = box.spaces.getValue(keys.spaceId).batches.maxOf { it.id }
+        val base = baseAt ?: box.spaces.getValue(keys.spaceId).batches.maxOf { it.id }
         SyncClient(url, box.client()).postSnapshotPart(
             SyncClient.Auth(keys.spaceId, keys.authToken, device), SyncCodec.sealBatch(keys, device, "snapshot", json), "newerGroup", 0, 1, base
         )
@@ -764,6 +777,13 @@ class SyncEngineTest {
         return box.deltas(keys.spaceId).flatMap { SyncCodec.openBatch(keys, it.device, it.kind, it.blob).records }
     }
 
+    /** The records [sender] put in [owner]'s space in deltas stored after batch [after]. */
+    private fun sentSince(owner: Phone, sender: Phone, after: Long): List<SyncRecord> {
+        val keys = SyncCrypto.deriveKeys((SyncCodec.parseQr(owner.engine.inviteQr()!!) as SyncCodec.Qr.Invite).secret)
+        return box.deltas(keys.spaceId).filter { it.id > after && it.device == sender.engine.deviceId }
+            .flatMap { SyncCodec.openBatch(keys, it.device, it.kind, it.blob).records }
+    }
+
     private suspend fun play(p: Phone, videoId: String, sec: Int) {
         p.db.offlineDao().insertPlay(PlayEventEntity(videoId = videoId, startedAt = clock, listenedSec = sec, durationSec = 600, completed = false, isMusic = false))
     }
@@ -1000,6 +1020,567 @@ class SyncEngineTest {
         tick()
         a.watch("vid00000002", 20)
         syncAll(a, b)
+        assertSameLibrary(a, b)
+    }
+
+    // ---- device names in snapshots (SPEC 2) -----------------------------------------------------
+
+    @Test
+    fun `a device that joins after the deltas went still knows every device's name`() = runBlocking {
+        val (a, b) = space("Phone A", "Laptop B")
+        b.repo.subscribe(chan1, "Channel one")
+        syncAll(a, b)
+        assertTrue(a.engine.snapshotNow().ok)
+        val space = spaceOf(a)
+        // B's deltas, which carried its name, are gone.
+        assertTrue(box.deltas(space).none { it.device == b.engine.deviceId })
+        // The snapshot names every device A knows, A included.
+        val keys = SyncCrypto.deriveKeys((SyncCodec.parseQr(a.engine.inviteQr()!!) as SyncCodec.Qr.Invite).secret)
+        val part = box.spaces.getValue(space).batches.single { it.kind == "snapshot" }
+        val names = mapOf(a.engine.deviceId to "Phone A", b.engine.deviceId to "Laptop B")
+        assertEquals(names, SyncCodec.openBatch(keys, part.device, part.kind, part.blob).names)
+
+        val c = Phone("Tablet C")
+        assertTrue(c.engine.joinFromInvite(a.engine.inviteQr()!!).ok)
+        assertEquals(names, c.engine.status.value.otherDevices)
+        assertEquals("Laptop B", c.engine.devices().single { it.id == b.engine.deviceId }.name)
+
+        // The name a device gives itself later wins over the one a snapshot passed on.
+        b.engine.setDeviceName("Work laptop")
+        tick()
+        b.repo.subscribe(chan2, "Channel two")
+        b.sync()
+        val d = Phone("Tablet D")
+        assertTrue(d.engine.joinFromInvite(a.engine.inviteQr()!!).ok)
+        assertEquals("Work laptop", d.engine.status.value.otherDevices[b.engine.deviceId])
+        assertEquals("Phone A", d.engine.status.value.otherDevices[a.engine.deviceId])
+        // A device keeps its own name, whatever others call it.
+        assertFalse(d.engine.status.value.otherDevices.containsKey(d.engine.deviceId))
+    }
+
+    // ---- a post box that lost batches (SPEC 7, `last`) ------------------------------------------
+
+    @Test
+    fun `a post box restored from an older copy gets back what it lost`() = runBlocking {
+        val (a, b) = space("Phone A", "Laptop B")
+        a.repo.subscribe(chan1, "Channel one")
+        b.watch("vid00000001", 100)
+        syncAll(a, b)
+        val older = box.save()
+        // Changes the post box will lose, in several batches.
+        tick()
+        a.repo.subscribe(chan2, "Channel two")
+        a.sync()
+        tick()
+        val mix = b.repo.createPlaylist("Mix")
+        b.repo.addToPlaylist(mix, "vid00000001")
+        b.sync()
+        tick()
+        b.watch("vid00000002", 50)
+        b.sync()
+        tick()
+        a.repo.recordSearch("lofi")
+        syncAll(a, b)
+        // Its database is restored from the older copy: those batches are gone and their ids
+        // are given out again.
+        box.restore(older)
+        val restoredAt = box.last
+        tick()
+        a.sync()
+        assertNull(a.engine.status.value.lastError)
+        // A sent again what the post box lost (its own changes and what it had from B), and not
+        // what the post box still had (A's own earlier subscription included).
+        val resent = sentSince(a, a, restoredAt).map { it.id }
+        assertTrue("$resent", resent.containsAll(listOf("sub|$chan2", "search|lofi", "watch|vid00000002")))
+        assertTrue("$resent", resent.any { it.startsWith("pl|") })
+        assertFalse("$resent", "sub|$chan1" in resent)
+        // B's cursor was above what the post box gave out too: it starts again and reads new batches.
+        b.sync()
+        tick()
+        a.repo.unsubscribe(chan1)
+        a.sync()
+        b.sync()
+        assertFalse(b.repo.isSubscribed(chan1))
+        // A new device finds everything in the post box again.
+        val c = Phone("Tablet C")
+        assertTrue(c.engine.joinFromInvite(a.engine.inviteQr()!!).ok)
+        syncAll(a, b, c)
+        assertTrue(c.repo.isSubscribed(chan2))
+        assertEquals(listOf("vid00000001"), c.items(c.playlistId("Mix")!!))
+        assertSameLibrary(a, b, c)
+    }
+
+    @Test
+    fun `a post box that keeps answering a low last starts a device again once per sync`() = runBlocking {
+        val (a, b) = space("Phone A", "Laptop B")
+        a.repo.subscribe(chan1, "Channel one")
+        b.watch("vid00000001", 100)
+        syncAll(a, b)
+        val sent = box.deltas(spaceOf(a)).size
+        box.lastOverride = 0L
+        box.afters.clear()
+        val result = a.engine.syncNow()
+        assertTrue(result.message, result.ok)
+        assertEquals(listOf(0L), box.afters.filter { it == 0L })
+        // Everything it read was already there: nothing to send again.
+        assertEquals(sent, box.deltas(spaceOf(a)).size)
+        assertEquals(0, a.engine.refreshStatus().pending)
+        box.lastOverride = null
+
+        // A post box built before `last` (none in its answers) never starts a device again,
+        // even when it lost batches: the missing value is not read as 0.
+        box.answersLast = false
+        val older = box.save()
+        tick()
+        a.repo.subscribe(chan2, "Channel two")
+        syncAll(a, b)
+        box.restore(older)
+        box.afters.clear()
+        syncAll(a, b)
+        assertTrue(box.afters.none { it == 0L })
+    }
+
+    @Test
+    fun `a snapshot from a cursor above what the post box kept is refused, and the device starts again`() = runBlocking {
+        val (a, b) = space("Phone A", "Laptop B")
+        a.repo.subscribe(chan1, "Channel one")
+        syncAll(a, b)
+        val older = box.save()
+        tick()
+        a.repo.subscribe(chan2, "Channel two")
+        syncAll(a, b) // B's cursor passes the batches the post box will lose
+        box.restore(older)
+        // B has not synced since: its cursor is above every id the post box holds, and the post
+        // box refuses that as a snapshot's base (as sync/server does).
+        val refused = b.engine.snapshotNow()
+        assertFalse(refused.ok)
+        assertEquals("The post box refused the request.", refused.message)
+        assertTrue(box.spaces.getValue(spaceOf(a)).batches.none { it.kind == "snapshot" })
+        // Its next sync starts again; then its snapshot is taken and a new device finds everything.
+        b.sync()
+        assertTrue(b.engine.snapshotNow().ok)
+        val c = Phone("Tablet C")
+        assertTrue(c.engine.joinFromInvite(a.engine.inviteQr()!!).ok)
+        assertTrue(c.repo.isSubscribed(chan1) && c.repo.isSubscribed(chan2))
+    }
+
+    @Test
+    fun `a snapshot based above the ids the post box gave out does not hide the batches after it`() = runBlocking {
+        // Only a post box that does not check a snapshot's base can hold one (sync/server refuses
+        // it, SPEC 5 does not say so yet): the device's defence, applySnapshot's `last` guard.
+        box.checksSnapshotBase = false
+        val (a, b) = space("Phone A", "Laptop B")
+        a.repo.subscribe(chan1, "Channel one")
+        syncAll(a, b)
+        // Sent by a device that had not noticed the post box lost batches: its base is an old cursor.
+        val everything = recordsOnBox(a)
+        postSnapshotAs(a, "oldLaptop", SyncCodec.encodeBatch("oldLaptop", "Old laptop", clock, everything), baseAt = box.last + 50)
+        tick()
+        b.repo.subscribe(chan2, "Channel two") // stored with an id below that base
+        b.sync()
+        val c = Phone("Tablet C")
+        assertTrue(c.engine.joinFromInvite(a.engine.inviteQr()!!).ok)
+        assertTrue(c.repo.isSubscribed(chan1) && c.repo.isSubscribed(chan2))
+        // Its cursor stays at what the post box gave out: no starting again at the next sync.
+        box.afters.clear()
+        c.sync()
+        assertTrue("${box.afters}", box.afters.none { it == 0L })
+        tick()
+        b.repo.unsubscribe(chan1)
+        b.sync()
+        c.sync()
+        assertFalse(c.repo.isSubscribed(chan1))
+    }
+
+    @Test
+    fun `a push stored after the copy the post box was restored from is sent again`() = runBlocking {
+        val (a, b) = space("Phone A", "Laptop B")
+        a.repo.subscribe(chan1, "Channel one")
+        syncAll(a, b)
+        val older = box.save()
+        val restoredLast = older.nextId - 1
+        tick()
+        // A's pull finds nothing new and its push is stored above the copy's ids; A's cursor stays
+        // below that push until its next pull (a laptop closed right after it synced).
+        a.repo.subscribe(chan2, "Channel two")
+        a.sync()
+        assertTrue(a.store.getLong("cursor") <= restoredLast)
+        box.restore(older)
+        box.afters.clear()
+        tick()
+        a.sync()
+        // The id the post box gave A's push is above `last`: A started again and sent it again.
+        assertTrue("${box.afters}", 0L in box.afters)
+        assertTrue(sentSince(a, a, restoredLast).any { it.id == "sub|$chan2" })
+        b.sync()
+        assertTrue(b.repo.isSubscribed(chan2))
+        // The post box goes on working both ways, and nobody starts again at every sync.
+        tick()
+        b.repo.recordSearch("jazz")
+        box.afters.clear()
+        syncAll(b, a)
+        assertTrue("${box.afters}", box.afters.none { it == 0L })
+        assertEquals(listOf("jazz"), a.db.libraryDao().allSearches().map { it.query })
+        assertSameLibrary(a, b)
+        // Stopping forgets the ids too.
+        assertTrue(a.engine.stop().ok)
+        assertEquals(0L, a.store.getLong("highest_own_id"))
+    }
+
+    /**
+     * Makes [p]'s next marking of its whole library fail inside its transaction, which then
+     * rolls back (as when WorkManager cancels the job or the process ends); call the result to
+     * let it work again. A trigger on `sync_records`, so the app has no test seam.
+     */
+    private fun cutMarkingShort(p: Phone): () -> Unit {
+        val sql = p.db.openHelper.writableDatabase
+        sql.execSQL(
+            "CREATE TRIGGER cut_short BEFORE UPDATE OF dirty ON sync_records WHEN NEW.dirty = 1 AND OLD.dirty = 0 " +
+                "BEGIN SELECT RAISE(ABORT, 'cut short'); END"
+        )
+        return { sql.execSQL("DROP TRIGGER cut_short") }
+    }
+
+    @Test
+    fun `starting again that is cut short starts again at the next sync`() = runBlocking {
+        val (a, b) = space("Phone A", "Laptop B")
+        a.repo.subscribe(chan1, "Channel one")
+        syncAll(a, b)
+        val older = box.save()
+        tick()
+        a.repo.subscribe(chan2, "Channel two")
+        a.sync()
+        a.sync() // its cursor passes its own batch: above everything the copy holds
+        box.restore(older)
+        tick()
+        val undo = cutMarkingShort(a)
+        assertFalse(a.engine.syncNow().ok)
+        undo()
+        a.sync()
+        // What the post box lost was marked and sent after all.
+        assertEquals(0, a.engine.refreshStatus().pending)
+        b.sync()
+        assertTrue(b.repo.isSubscribed(chan2))
+        assertSameLibrary(a, b)
+    }
+
+    @Test
+    fun `making a lost library again that is cut short is done again at the next sync`() = runBlocking {
+        val (a, b) = space("Phone A", "Laptop B")
+        a.watch("vid00000001", 100)
+        b.repo.subscribe(chan1, "Channel one")
+        syncAll(a, b)
+        // Unused for 180 days: the post box deleted it (ids are not given out again).
+        box.spaces.remove(spaceOf(a))
+        tick()
+        val undo = cutMarkingShort(a)
+        assertFalse(a.engine.syncNow().ok)
+        undo()
+        a.sync()
+        // A sent its whole library to the space made again.
+        val c = Phone("Tablet C")
+        assertTrue(c.engine.joinFromInvite(a.engine.inviteQr()!!).ok)
+        assertTrue(c.repo.isSubscribed(chan1))
+        assertEquals(listOf("vid00000001"), c.db.libraryDao().recentHistory(10).map { it.videoId })
+        syncAll(a, b, c)
+        assertSameLibrary(a, b, c)
+    }
+
+    /**
+     * As [cutMarkingShort], for the marking of a start or join ([SyncLibrary.markAllForJoin]),
+     * which writes its versions with INSERT OR REPLACE: the first record it marks to be sent fails.
+     */
+    private fun cutJoinMarkingShort(p: Phone): () -> Unit {
+        val sql = p.db.openHelper.writableDatabase
+        sql.execSQL(
+            "CREATE TRIGGER cut_join_short BEFORE INSERT ON sync_records WHEN NEW.dirty = 1 " +
+                "BEGIN SELECT RAISE(ABORT, 'cut short'); END"
+        )
+        return { sql.execSQL("DROP TRIGGER cut_join_short") }
+    }
+
+    @Test
+    fun `joining that is cut short leaves sync off, and joining again forgets the old removals`() = runBlocking {
+        // The computer's library: subscribed to channel one, a video watched.
+        val computer = Phone("Computer")
+        computer.repo.subscribe(chan1, "Channel one")
+        computer.watch("vid00000001", 30)
+        tick()
+        // The phone synced with another library, unsubscribed there later and cleared its history.
+        val (phone) = space("Phone")
+        phone.repo.subscribe(chan1, "Channel one")
+        phone.watch("vid00000002", 40)
+        phone.repo.recordSearch("lofi")
+        phone.sync()
+        tick()
+        phone.repo.unsubscribe(chan1)
+        phone.repo.clearHistory()
+        phone.sync()
+        assertTrue(phone.engine.stop().ok)
+        assertTrue(computer.engine.startNew(url).ok)
+        // Marking its library fails (or the process ends inside it): the phone does not sync.
+        val undo = cutJoinMarkingShort(phone)
+        val cut = phone.engine.joinFromInvite(computer.engine.inviteQr()!!)
+        assertFalse(cut.message, cut.ok)
+        assertFalse(phone.engine.isOn)
+        assertFalse(phone.engine.status.value.on)
+        undo()
+        // Joining again marks it: the old removals are forgotten, and its library is sent at once.
+        assertTrue(phone.engine.joinFromInvite(computer.engine.inviteQr()!!).ok)
+        computer.sync()
+        assertEquals(listOf("lofi"), computer.db.libraryDao().allSearches().map { it.query })
+        syncAll(computer, phone)
+        assertTrue(phone.repo.isSubscribed(chan1))
+        assertEquals(listOf("vid00000001"), phone.db.libraryDao().recentHistory(10).map { it.videoId })
+        assertSameLibrary(computer, phone)
+        assertTrue(recordsOnBox(computer).none { it.x || it.t == SyncTypes.CLEAR })
+    }
+
+    @Test
+    fun `starting that is cut short leaves sync off, and starting again sends the library without its old removals`() = runBlocking {
+        // A laptop's subscription, older than the phone's removal of it in another library.
+        val laptop = Phone("Laptop")
+        laptop.repo.subscribe(chan2, "Channel two")
+        tick()
+        val (phone) = space("Phone")
+        phone.repo.subscribe(chan1, "Channel one")
+        phone.repo.subscribe(chan2, "Channel two")
+        phone.watch("vid00000001", 30)
+        phone.sync()
+        tick()
+        phone.repo.unsubscribe(chan2)
+        phone.repo.clearHistory()
+        phone.sync()
+        assertTrue(phone.engine.stop().ok)
+        tick()
+        phone.watch("vid00000002", 20) // watched while sync was off
+        val undo = cutJoinMarkingShort(phone)
+        val cut = phone.engine.startNew(url)
+        assertFalse(cut.message, cut.ok)
+        assertFalse(phone.engine.isOn)
+        assertNull(phone.engine.inviteQr())
+        undo()
+        assertTrue(phone.engine.startNew(url).ok)
+        assertTrue(laptop.engine.joinFromInvite(phone.engine.inviteQr()!!).ok)
+        // The laptop has the phone's library at once (not with a snapshot days later), and the
+        // phone's old removal did not take the laptop's subscription away.
+        assertTrue(laptop.repo.isSubscribed(chan1))
+        assertEquals(listOf("vid00000002"), laptop.db.libraryDao().recentHistory(10).map { it.videoId })
+        syncAll(phone, laptop)
+        assertTrue(phone.repo.isSubscribed(chan2) && laptop.repo.isSubscribed(chan2))
+        assertSameLibrary(phone, laptop)
+        assertTrue(recordsOnBox(phone).none { it.x || it.t == SyncTypes.CLEAR })
+    }
+
+    @Test
+    fun `a change that waits for the marking of a join is still sent`() = runBlocking {
+        val (laptop) = space("Laptop")
+        lateinit var phone: Phone
+        val armed = AtomicBoolean(false)
+        var recorderCall: Thread? = null
+        phone = Phone("Phone", onQuery = { sql ->
+            if (sql.contains("INTO `sync_records`") && armed.compareAndSet(true, false)) {
+                // Inside the marking, after it read the tables: a subscription is written, and
+                // its recorder call comes while the marking still runs (before sync is on).
+                phone.db.openHelper.writableDatabase.execSQL(
+                    "INSERT INTO subscriptions (channelId, name, subscribedAt, lastRefreshedAt, stale) " +
+                        "VALUES ('$chan2', 'Channel two', $clock, 0, 0)"
+                )
+                val started = CountDownLatch(1)
+                recorderCall = thread {
+                    started.countDown()
+                    runBlocking { phone.engine.recorder.subscriptionChanged(chan2) }
+                }
+                started.await()
+                // Recorded, it waits for the marking's transaction; skipped, it ends at once.
+                recorderCall!!.join(500)
+            }
+        })
+        phone.repo.subscribe(chan1, "Channel one") // sync is off: found by the marking
+        armed.set(true)
+        assertTrue(phone.engine.joinFromInvite(laptop.engine.inviteQr()!!).ok)
+        assertNotNull("the marking wrote no record", recorderCall)
+        recorderCall!!.join(10_000)
+        syncAll(phone, laptop)
+        assertTrue(laptop.repo.isSubscribed(chan1))
+        assertTrue(laptop.repo.isSubscribed(chan2))
+        assertSameLibrary(phone, laptop)
+    }
+
+    // ---- joining only adds (SPEC 4) -------------------------------------------------------------
+
+    @Test
+    fun `rejoining does not send again unchanged records other devices made`() = runBlocking {
+        val (a, b) = space("Phone A", "Laptop B")
+        // The device with the larger id rejoins: on a tie of `u` a version of its own would win.
+        val (hi, lo) = if (a.engine.deviceId > b.engine.deviceId) a to b else b to a
+        lo.repo.subscribe(chan1, "Channel one")
+        lo.watch("vid00000001", 100)
+        lo.repo.recordSearch("lofi")
+        // A watch from a computer whose id sorts before every phone's ('!' is not base64url),
+        // with a position the tables cannot hold (12.5 s).
+        val ext = "!firefox"
+        postAs(
+            a, ext,
+            ("""{"v":1,"device":"$ext","name":"Firefox","at":$clock,"records":[{"t":"watch","k":"vid00000002","u":$clock,"d":"$ext",""" +
+                """"x":false,"p":12.5,"n":600,"f":0.1,"f0":$clock,"l":$clock,"m":false,"plays":{"$ext":1},"heard":{"$ext":12},""" +
+                """"ti":"From Firefox","ci":"$chan2","cn":"Channel two"}]}""").toByteArray()
+        )
+        syncAll(a, b)
+        suspend fun versions(p: Phone) = p.db.syncDao().all().associate { "${it.type}|${it.key}" to (it.u to it.d) }
+        val before = versions(lo)
+        assertEquals(before, versions(hi))
+        tick(60_000)
+        assertTrue(hi.engine.stop().ok)
+        tick(60_000)
+        val last = box.last
+        assertTrue(hi.engine.joinFromInvite(lo.engine.inviteQr()!!).ok)
+        // Unchanged records kept the versions they had, makers included: nothing sent again.
+        val sent = sentSince(hi, hi, last).map { it.id }
+        assertTrue("$sent", sent.none { it in setOf("sub|$chan1", "watch|vid00000001", "search|lofi", "watch|vid00000002") })
+        syncAll(a, b)
+        assertEquals(before, versions(hi))
+        assertEquals(before, versions(lo))
+        val exact = SyncLibrary.parseExtra(hi.db.syncDao().get(SyncTypes.WATCH, "vid00000002")!!.extra)[SyncLibrary.EXACT] as Map<*, *>
+        assertEquals(12.5, (exact["p"] as Number).toDouble(), 0.0)
+        assertSameLibrary(a, b)
+    }
+
+    @Test
+    fun `joining again sends only what changed while sync was off, and those changes win`() = runBlocking {
+        val (a, b) = space("Phone A", "Laptop B")
+        a.repo.subscribe(chan1, "Channel one")
+        a.watch("vid00000003", 30)
+        val mine = a.repo.createPlaylist("Mine")
+        a.repo.addToPlaylist(mine, "vid00000001")
+        tick()
+        a.repo.addToPlaylist(mine, "vid00000002")
+        tick(60_000)
+        a.repo.renamePlaylist(mine, "Mine 2") // a version newer than the playlist's own time
+        syncAll(a, b)
+        val versionBefore = a.db.syncDao().all().associate { "${it.type}|${it.key}" to it.u }
+        tick(60_000)
+        assertTrue(a.engine.stop().ok)
+        // While sync is off: a rename and a move, which leave the records' own times as they were.
+        tick(60_000)
+        a.repo.renamePlaylist(mine, "Mine 3")
+        a.repo.moveInPlaylist(a.playlistVideos(mine), 1, -1)
+        tick(60_000)
+        val before = box.last
+        assertTrue(a.engine.joinFromInvite(b.engine.inviteQr()!!).ok)
+        val sent = sentSince(a, a, before).associateBy { it.id }
+        // Unchanged records went with their own time (SPEC 4) and met the space's copy of the
+        // version this device had (its own batches are read after joining): nothing to send.
+        assertFalse(sent.keys.toString(), "sub|$chan1" in sent || "watch|vid00000003" in sent)
+        // Changed ones are newer than the version this device had, or the rename and the move
+        // would lose to the space's copy of it.
+        val syncId = a.db.syncDao().syncIdFor(mine)!!
+        assertTrue(sent.getValue("pl|$syncId").u > versionBefore.getValue("pl|$syncId"))
+        assertTrue(sent.getValue("pli|$syncId|vid00000002").u > versionBefore.getValue("pli|$syncId|vid00000002"))
+        assertTrue(sent.values.all { it.d == a.engine.deviceId && !it.x })
+        syncAll(a, b)
+        assertNotNull(b.playlistId("Mine 3"))
+        assertEquals(listOf("vid00000002", "vid00000001"), b.items(b.playlistId("Mine 3")!!))
+        assertSameLibrary(a, b)
+        // No note of the stop is left once joined.
+        assertTrue(a.db.syncDao().all().none { it.extra.contains(SyncLibrary.AT_STOP) })
+    }
+
+    @Test
+    fun `rejoining reads this device's own earlier removals, so older versions from others do not come back`() = runBlocking {
+        val (a, b) = space("Phone A", "Laptop B")
+        b.repo.subscribe(chan1, "Channel one") // B's version
+        syncAll(a, b)
+        tick()
+        a.repo.unsubscribe(chan1) // A's removal, newer
+        syncAll(a, b)
+        assertTrue(a.engine.stop().ok)
+        tick()
+        // A forgets its removal when it joins again; it must not take B's older subscription for
+        // the newest (it reads its own batches once after joining). Even with a first sync that fails.
+        box.refuseListsFrom = a.engine.deviceId
+        assertFalse(a.engine.joinFromInvite(b.engine.inviteQr()!!).ok)
+        assertTrue(a.engine.isOn)
+        box.refuseListsFrom = null
+        a.sync()
+        assertFalse(a.repo.isSubscribed(chan1))
+        assertFalse(b.repo.isSubscribed(chan1))
+        // Once read to the end, later syncs skip its own batches again.
+        assertEquals(0L, a.store.getLong("read_own_batches"))
+        assertSameLibrary(a, b)
+    }
+
+    @Test
+    fun `what was removed while sync was off comes back when joining again, and nothing is removed elsewhere`() = runBlocking {
+        val (a, b) = space("Phone A", "Laptop B")
+        a.repo.subscribe(chan1, "Channel one")
+        a.watch("vid00000001", 10)
+        a.watch("vid00000003", 30)
+        val old = a.repo.createPlaylist("Old list")
+        a.repo.addToPlaylist(old, "vid00000002")
+        a.repo.toggleBuiltIn(BuiltInPlaylist.LIKED, "vid00000002", currentlyIn = false)
+        a.repo.recordSearch("lofi")
+        a.repo.setFeedback(chan2, FeedbackType.HIDE_CHANNEL, true)
+        syncAll(a, b)
+        assertTrue(a.engine.stop().ok)
+        tick()
+        a.repo.unsubscribe(chan1)
+        a.repo.deleteHistoryEntry("vid00000001")
+        a.repo.clearHistory()
+        a.repo.deletePlaylist(old)
+        a.repo.toggleBuiltIn(BuiltInPlaylist.LIKED, "vid00000002", currentlyIn = true)
+        a.repo.deleteSearch("lofi")
+        a.repo.setFeedback(chan2, FeedbackType.HIDE_CHANNEL, false)
+        tick()
+        val before = box.last
+        assertTrue(a.engine.joinFromInvite(b.engine.inviteQr()!!).ok)
+        syncAll(a, b)
+        // Joining only adds: none of it was sent, and the pull brought it all back.
+        assertTrue(sentSince(a, a, before).none { it.x || it.t == SyncTypes.CLEAR })
+        assertTrue(a.repo.isSubscribed(chan1) && b.repo.isSubscribed(chan1))
+        assertEquals(listOf("vid00000001", "vid00000003"), a.db.libraryDao().recentHistory(10).map { it.videoId }.sorted())
+        assertEquals(listOf("vid00000002"), a.items(a.playlistId("Old list")!!))
+        assertEquals(listOf("vid00000002"), a.items(a.repo.builtInPlaylistId(BuiltInPlaylist.LIKED)))
+        assertEquals(listOf(chan2), a.repo.allFeedback().map { it.targetId })
+        assertEquals(listOf("lofi"), a.db.libraryDao().allSearches().map { it.query })
+        assertSameLibrary(a, b)
+    }
+
+    // ---- clears and clocks (SPEC 3) -------------------------------------------------------------
+
+    @Test
+    fun `a clear covers everything its device holds and later changes stay, whatever the clocks`() = runBlocking {
+        val (a, b) = space("Phone A", "Laptop B")
+        b.skew = 60_000 // B's clock is a minute ahead of A's
+        b.watch("vid00000001", 10)
+        b.repo.recordSearch("lofi")
+        syncAll(b, a)
+        tick()
+        // A clears with its clock behind both records: the clears are still newer than them.
+        a.repo.clearHistory()
+        a.db.libraryDao().clearSearches()
+        a.engine.recorder.searchesCleared()
+        val watchClear = a.db.syncDao().get(SyncTypes.CLEAR, SyncTypes.WATCH)!!
+        val searchClear = a.db.syncDao().get(SyncTypes.CLEAR, SyncTypes.SEARCH)!!
+        assertTrue(watchClear.u > clock + 60_000 - 1_000)
+        assertTrue(searchClear.u > clock + 60_000 - 1_000)
+        syncAll(a, b)
+        assertTrue(b.db.libraryDao().recentHistory(10).isEmpty())
+        assertTrue(b.db.libraryDao().allSearches().isEmpty())
+        // What A does next, its clock still behind those clears, is newer than them.
+        tick()
+        a.watch("vid00000002", 20)
+        a.repo.recordSearch("jazz")
+        assertTrue(a.db.syncDao().get(SyncTypes.WATCH, "vid00000002")!!.u > watchClear.u)
+        assertTrue(a.db.syncDao().get(SyncTypes.SEARCH, "jazz")!!.u > searchClear.u)
+        syncAll(a, b)
+        assertEquals(listOf("vid00000002"), b.db.libraryDao().recentHistory(10).map { it.videoId })
+        assertEquals(listOf("jazz"), b.db.libraryDao().allSearches().map { it.query })
+        // And B's own next changes too (its clock is ahead, they are newer anyway).
+        tick()
+        b.repo.recordSearch("lofi")
+        syncAll(b, a)
+        assertEquals(listOf("jazz", "lofi"), a.db.libraryDao().allSearches().map { it.query }.sorted())
         assertSameLibrary(a, b)
     }
 }

@@ -24,7 +24,8 @@ import com.example.data.SearchHistoryEntity
  * what the library tables cannot hold. That is a record's unknown fields (kept and sent on), the
  * other devices' play counts of a `watch` (`plays`), a playlist item's exact `pos` when the local
  * whole-number position cannot be it, this device's listening of a video up to its last removal
- * from history (never sent, [SyncLibrary.HEARD_BEFORE]), and the whole body of records with no table to live in
+ * from history (never sent, [SyncLibrary.HEARD_BEFORE]), while sync is off a fingerprint of
+ * what a record read when it stopped (never sent, [SyncLibrary.AT_STOP]), and the whole body of records with no table to live in
  * ("detached": `clear` records, unknown types, the built-in playlists' own records, and items of
  * a playlist that is not on this device).
  */

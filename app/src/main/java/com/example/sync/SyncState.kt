@@ -80,6 +80,16 @@ class SyncState(private val store: SyncStateStore, private val defaultName: Stri
         get() = store.getLong(CURSOR, 0L)
         set(value) = store.putLong(CURSOR, value)
 
+    /**
+     * The highest id the post box gave this device's own uploads (deltas and snapshot parts)
+     * since it began or last started again (0: none). The pull comes before the push, so the
+     * cursor stays below this device's last push until its next pull; a post box restored to a
+     * copy from in between has lost that push, which only this id shows (`last` below it, SPEC 7).
+     */
+    var highestOwnId: Long
+        get() = store.getLong(HIGHEST_OWN_ID, 0L)
+        set(value) = store.putLong(HIGHEST_OWN_ID, value)
+
     var deltasSinceSnapshot: Long
         get() = store.getLong(DELTAS, 0L)
         set(value) = store.putLong(DELTAS, value)
@@ -135,18 +145,40 @@ class SyncState(private val store: SyncStateStore, private val defaultName: Stri
         get() = store.getLong(HISTORY_CLEARED, 0L)
         set(value) = store.putLong(HISTORY_CLEARED, value)
 
-    /** Names of the devices whose batches arrived (device id → name), as JSON. */
+    /**
+     * True until a pull has read to the end after joining or starting again (a post box that
+     * lost batches): this device's own batches are then applied too, not skipped as SPEC 4 says.
+     * A device that synced with this space before (its id stays when sync stops) forgot its
+     * removals when it joined, and what it removed while sync was off comes back only from its
+     * own versions; after a lost database, applying them marks clean what the post box still
+     * has, so only what it lost is sent again. Merging is idempotent: they cost only the
+     * download. Kept here, not per sync, so a first sync that fails does not lose it.
+     */
+    var readOwnBatches: Boolean
+        get() = store.getLong(READ_OWN, 0L) != 0L
+        set(value) = store.putLong(READ_OWN, if (value) 1L else 0L)
+
+    /**
+     * Names of the other devices (device id → name), as JSON: from each batch's `name` and from
+     * the `names` a snapshot part passes on (SPEC 2), so a device that joins after the deltas
+     * were deleted still knows them. This device's own is [deviceName].
+     */
     var deviceNames: Map<String, String>
         get() = store.getString(DEVICE_NAMES)?.let { text ->
             runCatching { SyncJson.parseObject(text).mapNotNull { (k, v) -> (v as? String)?.let { k to it } }.toMap() }.getOrNull()
         } ?: emptyMap()
         set(value) = store.putString(DEVICE_NAMES, if (value.isEmpty()) null else SyncJson.write(value))
 
-    /** Starts syncing with [secret] at [url]: a fresh cursor and counters. */
-    fun begin(secret: ByteArray, url: String, now: Long) {
-        this.secret = secret
+    /**
+     * Starts syncing with [secret] at [url]: a fresh cursor and counters, and [readOwnBatches].
+     * The secret, which turns sync on, is written last: SharedPreferences keeps its writes in
+     * order, so a process that ends part way leaves sync off rather than on with an old address
+     * or without [readOwnBatches].
+     */
+    fun begin(secret: ByteArray, url: String, now: Long, readOwnBatches: Boolean = false) {
         serverUrl = url
         cursor = 0L
+        highestOwnId = 0L
         deltasSinceSnapshot = 0L
         lastSnapshotAt = now
         snapshotGroup = null
@@ -156,12 +188,15 @@ class SyncState(private val store: SyncStateStore, private val defaultName: Stri
         newerSkippedBy = 0L
         snapshotTooLargeAt = 0L
         deviceNames = emptyMap()
+        this.readOwnBatches = readOwnBatches
+        this.secret = secret
     }
 
     /** Stops syncing: forgets the secret, the cursor and the counters; keeps the device id and name. */
     fun end() {
         secret = null
         cursor = 0L
+        highestOwnId = 0L
         deltasSinceSnapshot = 0L
         lastSnapshotAt = 0L
         snapshotGroup = null
@@ -172,6 +207,7 @@ class SyncState(private val store: SyncStateStore, private val defaultName: Stri
         newerSkippedBy = 0L
         snapshotTooLargeAt = 0L
         deviceNames = emptyMap()
+        readOwnBatches = false
     }
 
     override fun toString(): String = "SyncState(on=$isOn, cursor=$cursor)"
@@ -182,6 +218,7 @@ class SyncState(private val store: SyncStateStore, private val defaultName: Stri
         const val DEVICE_NAME = "device_name"
         const val SERVER_URL = "server_url"
         const val CURSOR = "cursor"
+        const val HIGHEST_OWN_ID = "highest_own_id"
         const val DELTAS = "deltas_since_snapshot"
         const val SNAPSHOT_AT = "last_snapshot_at"
         const val SNAPSHOT_GROUP = "snapshot_group"
@@ -194,5 +231,6 @@ class SyncState(private val store: SyncStateStore, private val defaultName: Stri
         const val DEVICE_NAMES = "device_names"
         const val TOO_LARGE_AT = "snapshot_too_large_at"
         const val HISTORY_CLEARED = "history_cleared_before"
+        const val READ_OWN = "read_own_batches"
     }
 }

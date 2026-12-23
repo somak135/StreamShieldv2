@@ -76,6 +76,23 @@ class SyncCodecTest {
     }
 
     @Test
+    fun `snapshot parts carry the device names the sender knows`() {
+        val names = mapOf("devB" to "Laptop B", "devA" to "Phone A")
+        val json = SyncCodec.encodeBatch("devA", "Phone A", 7, emptyList(), names)
+        assertTrue(String(json).contains(""""names":{"devA":"Phone A","devB":"Laptop B"}"""))
+        assertEquals(names, SyncCodec.decodeBatch(json).names)
+        // Deltas carry none; a batch without names reads as none.
+        assertFalse(String(SyncCodec.encodeBatch("devA", "Phone A", 7, emptyList())).contains("names"))
+        assertEquals(emptyMap<String, String>(), SyncCodec.decodeBatch(SyncCodec.encodeBatch("devA", "Phone A", 7, emptyList())).names)
+        // Anything that is not a name is left out; the batch itself is still read.
+        val odd = SyncCodec.decodeBatch(
+            """{"v":1,"device":"d","name":"P","at":1,"names":{"a":"Tablet","b":5,"c":"","":"x","e":null},"records":[]}""".toByteArray()
+        )
+        assertEquals(mapOf("a" to "Tablet"), odd.names)
+        assertEquals(emptyMap<String, String>(), SyncCodec.decodeBatch("""{"v":1,"device":"d","names":[1],"records":[]}""".toByteArray()).names)
+    }
+
+    @Test
     fun `vectors QR codes parse and bad ones are refused`() {
         val v = TestVectors.obj("join")
         val invite = SyncCodec.parseQr(v["inviteQr"] as String) as SyncCodec.Qr.Invite
