@@ -193,7 +193,9 @@ class MainActivity : ComponentActivity() {
     /**
      * Test builds only (-PwebviewDebug=true; registered in onCreate, nothing in other builds):
      * emulators cannot scan, so a sync code arrives as `adb shell am broadcast -a
-     * com.example.sync.TEST_SCAN --es code 'ss-sync:1:...'` and is handled as if scanned.
+     * com.example.sync.TEST_SCAN --es code 'ss-sync:1:...'` and is handled as if scanned. Only
+     * senders holding DUMP (adb's shell has it, other apps cannot get it) reach it: a code sent
+     * by another app could otherwise hand it the library's secret.
      */
     private val syncTestScanReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -242,6 +244,8 @@ class MainActivity : ComponentActivity() {
                 this,
                 syncTestScanReceiver,
                 IntentFilter(SyncController.TEST_SCAN_ACTION),
+                Manifest.permission.DUMP,
+                null,
                 ContextCompat.RECEIVER_EXPORTED
             )
         }
@@ -1273,7 +1277,8 @@ fun StreamShieldApp(
                         onLoadDevices = viewModel::loadSyncDevices,
                         onSyncNow = viewModel::syncNow,
                         onStop = viewModel::stopSync,
-                        onSetServerUrl = viewModel::setSyncServerUrl
+                        onSetServerUrl = viewModel::setSyncServerUrl,
+                        onDismissCheckCode = viewModel::dismissSyncCheckCode
                     )
                 }
                 LaunchedEffect(Unit) { viewModel.loadRecStats() }

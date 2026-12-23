@@ -2822,6 +2822,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     fun loadSyncDevices() = sync.loadDevices()
     fun syncNow() = sync.syncNow()
     fun stopSync() = sync.stop()
+    fun dismissSyncCheckCode() = sync.dismissCheckCode()
 
     fun setSyncServerUrl(url: String) {
         viewModelScope.launch { prefsRepo.setSyncServerUrl(url) }

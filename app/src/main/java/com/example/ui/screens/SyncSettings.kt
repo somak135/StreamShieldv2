@@ -85,7 +85,9 @@ class SyncSettingsActions(
     /** "Stop syncing on this phone", after its confirmation. */
     val onStop: () -> Unit = {},
     /** A new post box address; blank = the build's own. */
-    val onSetServerUrl: (String) -> Unit = {}
+    val onSetServerUrl: (String) -> Unit = {},
+    /** The check code's dialog (after answering a computer's code) was closed. */
+    val onDismissCheckCode: () -> Unit = {}
 )
 
 /** Off: what sync does (the owner's wording). */
@@ -257,6 +259,46 @@ internal fun SyncSettingsCard(
     if (postBoxInfo) {
         InfoDialog(title = "About the post box", text = POST_BOX_INFO_TEXT, onDismiss = { postBoxInfo = false })
     }
+    state.checkCode?.let { code ->
+        CheckCodeDialog(code = code, onDismiss = actions.onDismissCheckCode)
+    }
+}
+
+/** Under the check code: what to do if the computer shows another (someone else answered its code). */
+internal const val SYNC_CHECK_HELP = "If it shows another number, choose No on the computer and make a new code."
+
+/**
+ * After answering a computer's join code (SPEC 6): the six digits the computer must show too.
+ * The computer joins only when its user confirms they match; stays until closed.
+ */
+@Composable
+private fun CheckCodeDialog(code: String, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Check the computer") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Check that the computer shows", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    code,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().flareTint().testTag("sync_check_code")
+                )
+                Text(
+                    SYNC_CHECK_HELP,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.testTag("sync_check_done")) {
+                Text("Done", modifier = Modifier.flareTint())
+            }
+        }
+    )
 }
 
 /** "Devices" row: this phone and the others whose changes arrived. */
@@ -417,15 +459,18 @@ private fun looksLikeComputer(name: String): Boolean =
     listOf("Chrome", "Firefox", "Edge", "Opera", "Brave", "Vivaldi", "Windows", "Mac", "Linux", "ChromeOS")
         .any { name.contains(it, ignoreCase = true) }
 
-/** A post box address that can be saved: an http(s) address, or empty when the build has its own. */
-internal fun postBoxValid(text: String, buildServerUrl: String): Boolean {
+/**
+ * A post box address that can be saved: an https address (plain http only to the PC, in test
+ * builds), or empty when the build has its own.
+ */
+internal fun postBoxValid(text: String, buildServerUrl: String, allowLocalHttp: Boolean = SyncCodec.LOCAL_HTTP_ALLOWED): Boolean {
     val t = text.trim()
-    return if (t.isEmpty()) buildServerUrl.isNotEmpty() else SyncCodec.isServerUrl(t)
+    return if (t.isEmpty()) buildServerUrl.isNotEmpty() else SyncCodec.isAllowedServerUrl(t, allowLocalHttp)
 }
 
 /**
  * The post box address, edited in place under its row (as the Ask key): blank uses the build's
- * own (when it has one), otherwise an http(s) address. Save and Cancel close it.
+ * own (when it has one), otherwise an https address. Save and Cancel close it.
  */
 @Composable
 private fun PostBoxEditor(current: String, buildServerUrl: String, onSave: (String) -> Unit, onClose: () -> Unit) {

@@ -789,6 +789,8 @@ internal fun diagnosticItems(
         add(DiagnosticItem.Value("Damaged batches skipped", sync.skippedBatches.toString()))
         sync.error?.let { add(DiagnosticItem.Value("Last error", it)) }
         if (sync.newerVersionSeen) add(DiagnosticItem.Line("A newer version of StreamShield is syncing; some changes wait for an update."))
+        // SPEC 4: a library that needs more than 4 parts sends no snapshot (changes still sync).
+        if (sync.snapshotTooLargeAt > 0) add(DiagnosticItem.Value("Library too big for a snapshot", formatAgo(sync.snapshotTooLargeAt)))
     }
     if (recentBlocked.isNotEmpty()) {
         add(DiagnosticItem.Heading("Recently blocked"))

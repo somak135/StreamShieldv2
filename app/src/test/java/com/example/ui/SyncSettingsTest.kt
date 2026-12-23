@@ -25,6 +25,7 @@ import com.example.sync.SyncDevice
 import com.example.sync.SyncUiState
 import com.example.ui.screens.POST_BOX_INFO_TEXT
 import com.example.ui.screens.PipStats
+import com.example.ui.screens.SYNC_CHECK_HELP
 import com.example.ui.screens.SYNC_INVITE_HELP
 import com.example.ui.screens.SYNC_OFF_DESCRIPTION
 import com.example.ui.screens.SettingsScreen
@@ -69,7 +70,8 @@ class SyncSettingsTest {
         onLoadDevices = { calls += "loadDevices" },
         onSyncNow = { calls += "syncNow" },
         onStop = { calls += "stop" },
-        onSetServerUrl = { calls += "url:$it" }
+        onSetServerUrl = { calls += "url:$it" },
+        onDismissCheckCode = { calls += "dismissCheck" }
     )
 
     private val invite = SyncCodec.inviteQr("https://sync.example.dev", ByteArray(32).also { SecureRandom().nextBytes(it) })
@@ -139,8 +141,8 @@ class SyncSettingsTest {
 
     @Test
     fun `off - a failed start is said under the buttons, which wait while it works`() {
-        show(SyncUiState(message = "No connection to the sync server."))
-        compose.onNodeWithText("No connection to the sync server.").assertExists()
+        show(SyncUiState(message = "No connection to the post box."))
+        compose.onNodeWithText("No connection to the post box.").assertExists()
         state = SyncUiState(busy = true, working = "Joining…")
         compose.waitForIdle()
         compose.onNodeWithText("Joining…").assertExists()
@@ -191,9 +193,9 @@ class SyncSettingsTest {
         assertEquals(listOf("syncNow"), calls)
         compose.onNodeWithText("This phone and Chrome on Windows").assertExists()
 
-        state = on.copy(error = "No connection to the sync server.")
+        state = on.copy(error = "No connection to the post box.")
         compose.waitForIdle()
-        compose.onNodeWithText("No connection to the sync server.").assertExists()
+        compose.onNodeWithText("No connection to the post box.").assertExists()
 
         // While it syncs, no second Sync now.
         state = on.copy(busy = true)
@@ -263,6 +265,23 @@ class SyncSettingsTest {
     }
 
     @Test
+    fun `after answering a computer's code, the check code shows until closed`() {
+        show(on)
+        compose.onNodeWithTag("sync_check_code").assertDoesNotExist()
+        state = on.copy(checkCode = "752 218")
+        compose.onNodeWithText("Check the computer").assertIsDisplayed()
+        compose.onNodeWithText("Check that the computer shows").assertIsDisplayed()
+        compose.onNodeWithTag("sync_check_code").assertIsDisplayed()
+        compose.onNodeWithText("752 218").assertIsDisplayed()
+        compose.onNodeWithText(SYNC_CHECK_HELP).assertIsDisplayed()
+        assertTrue(calls.isEmpty())
+        compose.onNodeWithTag("sync_check_done").performClick()
+        assertEquals(listOf("dismissCheck"), calls)
+        state = on
+        compose.onNodeWithTag("sync_check_code").assertDoesNotExist()
+    }
+
+    @Test
     fun `a newer app syncing is noted`() {
         show(on.copy(newerVersionSeen = true))
         scrollTo("sync_post_box")
@@ -278,7 +297,9 @@ class SyncSettingsTest {
         assertEquals("10.0.2.2:8787", postBoxLabel("http://10.0.2.2:8787"))
         assertEquals("sync.example.dev", postBoxLabel("https://sync.example.dev/"))
         assertTrue(postBoxValid("https://sync.example.dev ", ""))
-        assertTrue(postBoxValid("http://10.0.2.2:8787", ""))
+        assertTrue(postBoxValid("http://10.0.2.2:8787", "")) // a test build (these tests): the PC
+        assertFalse(postBoxValid("http://10.0.2.2:8787", "", allowLocalHttp = false)) // the phone's build
+        assertFalse(postBoxValid("http://sync.example.dev", "")) // Android refuses plain http
         assertFalse(postBoxValid("not an address", ""))
         assertFalse(postBoxValid("ftp://sync.example.dev", ""))
         // Empty: the build's own, if it has one.
@@ -295,5 +316,8 @@ class SyncSettingsTest {
         assertTrue(items.contains(DiagnosticItem.Value("Changes waiting to be sent", "3")))
         assertTrue(items.contains(DiagnosticItem.Value("Damaged batches skipped", "1")))
         assertTrue(items.contains(DiagnosticItem.Value("Last error", "Sync failed.")))
+        assertTrue(items.none { it is DiagnosticItem.Value && it.label == "Library too big for a snapshot" })
+        val big = diagnosticItems(lastStart = null, sync = on.copy(snapshotTooLargeAt = System.currentTimeMillis() - 3 * 86_400_000L))
+        assertTrue(big.contains(DiagnosticItem.Value("Library too big for a snapshot", "3 days ago")))
     }
 }

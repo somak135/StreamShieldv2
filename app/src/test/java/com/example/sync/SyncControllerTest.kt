@@ -47,8 +47,11 @@ class SyncControllerTest {
     inner class Phone(val name: String, serverUrl: String = url, timing: SyncScheduleRule.Timing = fast) {
         val db: StreamShieldDatabase = Room.inMemoryDatabaseBuilder(context, StreamShieldDatabase::class.java)
             .allowMainThreadQueries().build().also { opened += it }
+        /** Each request to the post box takes this long (a slow connection). */
+        @Volatile var requestDelayMs = 0L
         val engine = SyncEngine(
-            db, MemorySyncStateStore(), box.client(), System::currentTimeMillis, SecureRandom(), name,
+            db, MemorySyncStateStore(), box.client { if (requestDelayMs > 0) Thread.sleep(requestDelayMs); true },
+            System::currentTimeMillis, SecureRandom(), name,
             SyncEngine.Config(rendezvousPollMs = 20, rendezvousTimeoutMs = 5_000)
         )
         val repo = LibraryRepository(db.libraryDao(), engine.recorder)
@@ -130,14 +133,25 @@ class SyncControllerTest {
         assertEquals(true, b.scheduled.last())
         await("note") { b.notes.lastOrNull() == "Joined. Your library is syncing." }
 
-        // A computer's join code on a phone that syncs: the secret goes through the post box.
+        // A computer's join code on a phone that syncs: the secret goes through the post box,
+        // and the phone shows the check code the computer must show too (SPEC 6).
         val waiting = async(Dispatchers.Default) { laptop.engine.awaitRendezvous(code) }
+        val notesBefore = a.notes.size
         a.sync.onScanned(code.qr)
-        val joined = waiting.await()
+        val received = waiting.await()
+        assertTrue(received.message, received.ok)
+        await("A shows the check code") { a.sync.state.value.checkCode != null }
+        assertEquals(received.checkCode, a.sync.state.value.checkCode)
+        idle(a)
+        assertNull(a.sync.state.value.message)
+        assertEquals("the dialog says it, no banner", notesBefore, a.notes.size)
+        assertFalse(laptop.engine.isOn)
+        val joined = laptop.engine.confirmJoin(received.offer!!)
         assertTrue(joined.message, joined.ok)
         assertEquals("Joined Phone A. Your library is syncing.", joined.message)
         assertTrue(laptop.engine.isOn)
-        await("A told") { a.notes.lastOrNull() == "Sent. The other device joins in a moment." }
+        a.sync.dismissCheckCode()
+        await("dialog closed") { a.sync.state.value.checkCode == null }
 
         // Another library's invitation on a phone that syncs: it says so and changes nothing.
         val other = started("Phone C")
@@ -312,14 +326,52 @@ class SyncControllerTest {
     }
 
     @Test
-    fun `failures while syncing show in the status line`() = runBlocking {
+    fun `failures while syncing show in the status line, a lost library is made again`() = runBlocking {
         val a = started()
-        box.spaces.clear() // the post box lost the library
+        a.repo.subscribe("UCaaaaaaaaaaaaaaaaaaaaaa", "Channel")
+        idle(a)
+        box.spaces.clear() // the post box lost the library (or deleted it after 180 days unused)
+        a.sync.syncNow()
+        await("synced") { a.notes.lastOrNull() == "Synced." }
+        idle(a)
+        assertNull(a.sync.state.value.error)
+        assertTrue(box.spaces.containsKey(a.spaceId()))
+        assertTrue("the library was sent again", a.deltas() > 0)
+
+        // The post box has the space under another token: that one cannot be mended here.
+        box.spaces[a.spaceId()] = FakePostBox.Space("0".repeat(64))
         a.sync.syncNow()
         await("failed") { a.sync.state.value.error != null && !a.sync.state.value.busy }
         val s = a.sync.state.value
-        assertEquals("The sync server no longer has this library. Set up sync again.", syncStatusLine(s))
+        assertEquals("The post box did not accept this device. Stop syncing, then join again.", syncStatusLine(s))
         assertEquals(s.error, s.message)
+    }
+
+    @Test
+    fun `an action asked while another runs waits for it, it is not dropped`() = runBlocking {
+        val a = started()
+        a.requestDelayMs = 150 // Sync now takes a while
+        a.sync.syncNow()
+        await("syncing") { a.sync.state.value.working == "Syncing…" }
+        // Stop confirmed meanwhile: done right after the sync.
+        a.sync.stop()
+        await("off") { !a.sync.state.value.on && !a.sync.state.value.busy }
+        assertFalse(a.engine.isOn)
+        val (synced, stopped) = a.notes.takeLast(2)
+        assertTrue(synced, synced == "Up to date." || synced == "Synced.")
+        assertEquals("Sync is off on this device. Your library stays.", stopped)
+        assertEquals(false, a.scheduled.last())
+
+        // A computer's code scanned while a sync runs is answered after it.
+        val b = started("Phone B")
+        val laptop = Phone("Laptop")
+        val code = laptop.engine.makeJoinCode(url)
+        b.requestDelayMs = 150
+        b.sync.syncNow()
+        b.sync.onScanned(code.qr)
+        val received = laptop.engine.awaitRendezvous(code)
+        assertTrue(received.message, received.ok)
+        await("B shows the check code") { b.sync.state.value.checkCode == received.checkCode }
     }
 
     @Test
@@ -338,7 +390,7 @@ class SyncControllerTest {
         val on = SyncUiState(on = true, lastSyncedAt = now - 150_000)
         assertEquals("Synced · 2 minutes ago", syncStatusLine(on, now))
         assertEquals("Syncing…", syncStatusLine(on.copy(busy = true), now))
-        assertEquals("No connection to the sync server.", syncStatusLine(on.copy(error = "No connection to the sync server."), now))
+        assertEquals("No connection to the post box.", syncStatusLine(on.copy(error = "No connection to the post box."), now))
         assertEquals("Not synced yet", syncStatusLine(SyncUiState(on = true), now))
     }
 }

@@ -2,6 +2,7 @@ package com.example.sync
 
 import com.example.data.formatAgo
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -11,6 +12,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** What Settings → Sync shows. Times are ms since 1970; 0 = never. */
 data class SyncUiState(
@@ -40,7 +43,14 @@ data class SyncUiState(
     val pending: Int = 0,
     /** Batches that could not be opened (Diagnostics). */
     val skippedBatches: Long = 0L,
-    val newerVersionSeen: Boolean = false
+    val newerVersionSeen: Boolean = false,
+    /** When a snapshot was last left out because the library is too big for one (0: not now; Diagnostics). */
+    val snapshotTooLargeAt: Long = 0L,
+    /**
+     * After a computer's join code was answered: the check code it must show too ("752 218",
+     * SPEC 6), until the person closes the dialog.
+     */
+    val checkCode: String? = null
 )
 
 /** The status line of Settings → Sync: "Synced · 2 minutes ago", what runs, or the last error. */
@@ -82,7 +92,8 @@ class SyncController(
         val devices: List<SyncDevice>? = null,
         val devicesLoading: Boolean = false,
         val invite: String? = null,
-        val inviteUntil: Long = 0L
+        val inviteUntil: Long = 0L,
+        val checkCode: String? = null
     )
 
     private val local = MutableStateFlow(Local())
@@ -104,11 +115,15 @@ class SyncController(
             inviteUntil = l.inviteUntil,
             pending = status.pending,
             skippedBatches = status.skippedBatches,
-            newerVersionSeen = status.newerVersionSeen
+            newerVersionSeen = status.newerVersionSeen,
+            snapshotTooLargeAt = status.snapshotTooLargeAt,
+            checkCode = l.checkCode
         )
     }.stateIn(scope, SharingStarted.Eagerly, SyncUiState(on = engine.isOn))
 
     private val lock = Any()
+    /** Settings actions, one at a time ([act]). */
+    private val actions = Mutex()
     private var visible = true
     private var shownBefore = false
     private var startJob: Job? = null
@@ -257,9 +272,17 @@ class SyncController(
             }
             is SyncCodec.Qr.Join ->
                 if (!engine.isOn) say(JOIN_CODE_WHILE_OFF)
-                else act("Sending…") { engine.sendToJoiner(text) }
+                else act("Sending…") {
+                    // The computer joins only once the person sees the same code on both (SPEC 6).
+                    engine.sendToJoiner(text).also { r -> r.checkCode?.let { code -> local.update { it.copy(checkCode = code) } } }
+                }
             null -> say(NOT_A_CODE)
         }
+    }
+
+    /** The check code's dialog was closed. */
+    fun dismissCheckCode() {
+        local.update { it.copy(checkCode = null) }
     }
 
     /** The scanner could not be used (its plain-words reason). */
@@ -281,10 +304,11 @@ class SyncController(
             changed = false
             firstChangeAt = 0L
         }
+        // Queued behind an action that runs (act), never dropped.
         act("Stopping…") {
             engine.stop().also {
                 scheduleBackground(false)
-                local.update { l -> l.copy(devices = null) }
+                local.update { l -> l.copy(devices = null, checkCode = null) }
             }
         }
     }
@@ -325,22 +349,27 @@ class SyncController(
         }
     }
 
-    /** Runs a Settings action (one at a time), shows "working" meanwhile and reports its result. */
+    /**
+     * Runs a Settings action, shows "working" meanwhile and reports its result. Actions run one
+     * at a time in the order asked: one asked while another runs waits for it (a Stop confirmed
+     * during Sync now, a computer's code scanned meanwhile), it is never dropped. Started
+     * undispatched so the queue takes them in call order.
+     */
     private fun act(working: String, block: suspend () -> SyncResult) {
-        synchronized(lock) {
-            if (local.value.working != null) return
-            local.update { it.copy(working = working) }
-        }
-        scope.launch {
-            var result: SyncResult? = null
-            try {
-                result = block()
-            } finally {
-                // One update: the screen never shows "done" with the old message.
-                val r = result
-                local.update { it.copy(working = null, message = if (r == null) it.message else if (r.ok) null else r.message) }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            actions.withLock {
+                local.update { it.copy(working = working) }
+                var result: SyncResult? = null
+                try {
+                    result = block()
+                } finally {
+                    // One update: the screen never shows "done" with the old message.
+                    val r = result
+                    local.update { it.copy(working = null, message = if (r == null) it.message else if (r.ok) null else r.message) }
+                }
+                // A check code has its own dialog; the banner would only repeat it.
+                result?.takeIf { it.checkCode == null }?.let { notify(it.message) }
             }
-            result?.let { notify(it.message) }
         }
     }
 
