@@ -142,8 +142,7 @@ class SyncEngine(
         } catch (e: Exception) {
             return@locked fail(e)
         }
-        state.begin(secret, url, now())
-        library.markAllForJoin()
+        markThenBegin(secret, url, readOwnBatches = false)
         val result = syncLocked()
         if (result.ok) result.copy(message = "Syncing is on.") else result
     }
@@ -248,17 +247,44 @@ class SyncEngine(
         } catch (e: Exception) {
             return@locked fail(e)
         }
-        state.begin(secret, serverUrl, now())
-        // Its own batches too (with the same device id, it may have synced with this space
-        // before): what it removed before joining was forgotten and comes back from them, and
-        // its removals the space has must win again over older versions from other devices.
-        state.readOwnBatches = true
         // Marked before the first pull (the same result as after it): local versions then
         // merge with the space's like any others, and nothing is lost on either side.
-        library.markAllForJoin()
+        // Its own batches are read too (with the same device id, it may have synced with this
+        // space before): what it removed before joining was forgotten and comes back from them,
+        // and its removals the space has must win again over older versions from other devices.
+        markThenBegin(secret, serverUrl, readOwnBatches = true)
         val result = syncLocked()
         if (!result.ok) result else result.copy(message = if (from.isBlank()) "Joined. Your library is syncing." else "Joined $from. Your library is syncing.")
     }
+
+    /**
+     * Marks the library for a start or join ([SyncLibrary.markAllForJoin]: its old removals
+     * forgotten, live records to be sent), then turns sync on ([SyncState.begin]). In this order,
+     * as the extension does: cut short in between (the marking failed, the process ended), this
+     * device does not sync, and starting or joining again marks again. Turned on first, it
+     * would sync without the marking: its old removals applied against the space and put in its
+     * snapshots, its library sent only when the next snapshot versions it (up to 7 days), and
+     * Join again only syncs.
+     *
+     * The recorder works meanwhile ([joining]): a library change that waited for the marking's
+     * transaction comes to it before sync is on, and would otherwise not be sent.
+     */
+    private suspend fun markThenBegin(secret: ByteArray, url: String, readOwnBatches: Boolean) {
+        joining = true
+        try {
+            library.markAllForJoin()
+            state.begin(secret, url, now(), readOwnBatches)
+        } finally {
+            joining = false
+        }
+    }
+
+    /** True while [markThenBegin] runs: the recorder records as if sync were on. */
+    @Volatile
+    private var joining = false
+
+    /** Whether the recorder records local changes: sync is on, or a start or join is marking the library. */
+    private val recording: Boolean get() = joining || state.isOn
 
     // ---- syncing ----------------------------------------------------------------------------------
 
@@ -697,10 +723,13 @@ class SyncEngine(
         otherDevices = state.deviceNames
     )
 
-    /** The real recorder: records local changes while sync is on; never throws into the library. */
+    /**
+     * The real recorder: records local changes while sync is on, or while a start or join marks
+     * the library ([recording]); never throws into the library.
+     */
     private inner class Recorder : SyncRecorder {
         private suspend inline fun guard(crossinline block: suspend () -> Unit) {
-            if (!state.isOn) return
+            if (!recording) return
             try {
                 block()
                 onLocalChange?.invoke()
@@ -724,7 +753,7 @@ class SyncEngine(
             guard { library.recordItem(playlistLocalId, videoId) }
 
         override suspend fun <T> videoDetailsChanging(videoId: String, write: suspend () -> T): T {
-            if (!state.isOn) return write()
+            if (!recording) return write()
             try {
                 return library.keepingRecords(videoId, write)
             } catch (e: CancellationException) {
@@ -736,7 +765,7 @@ class SyncEngine(
         }
 
         override suspend fun <T> recordingAllChanges(block: suspend () -> T): T {
-            if (!state.isOn) return block()
+            if (!recording) return block()
             val before = try {
                 library.liveFingerprints()
             } catch (e: CancellationException) {

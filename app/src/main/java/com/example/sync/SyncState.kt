@@ -169,9 +169,13 @@ class SyncState(private val store: SyncStateStore, private val defaultName: Stri
         } ?: emptyMap()
         set(value) = store.putString(DEVICE_NAMES, if (value.isEmpty()) null else SyncJson.write(value))
 
-    /** Starts syncing with [secret] at [url]: a fresh cursor and counters. */
-    fun begin(secret: ByteArray, url: String, now: Long) {
-        this.secret = secret
+    /**
+     * Starts syncing with [secret] at [url]: a fresh cursor and counters, and [readOwnBatches].
+     * The secret, which turns sync on, is written last: SharedPreferences keeps its writes in
+     * order, so a process that ends part way leaves sync off rather than on with an old address
+     * or without [readOwnBatches].
+     */
+    fun begin(secret: ByteArray, url: String, now: Long, readOwnBatches: Boolean = false) {
         serverUrl = url
         cursor = 0L
         highestOwnId = 0L
@@ -184,7 +188,8 @@ class SyncState(private val store: SyncStateStore, private val defaultName: Stri
         newerSkippedBy = 0L
         snapshotTooLargeAt = 0L
         deviceNames = emptyMap()
-        readOwnBatches = false
+        this.readOwnBatches = readOwnBatches
+        this.secret = secret
     }
 
     /** Stops syncing: forgets the secret, the cursor and the counters; keeps the device id and name. */

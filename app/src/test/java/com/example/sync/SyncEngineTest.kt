@@ -25,6 +25,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.security.SecureRandom
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 /**
  * Two or three devices, each with its own library database, syncing through a pretend post box
@@ -43,11 +47,18 @@ class SyncEngineTest {
     private val chan1 = "UCaaaaaaaaaaaaaaaaaaaaaa"
     private val chan2 = "UCbbbbbbbbbbbbbbbbbbbbbb"
 
-    inner class Phone(val name: String, config: SyncEngine.Config = SyncEngine.Config(rendezvousPollMs = 5, rendezvousTimeoutMs = 5_000)) {
+    /** [onQuery] sees each SQL statement just before it runs, on the thread that runs it. */
+    inner class Phone(
+        val name: String,
+        config: SyncEngine.Config = SyncEngine.Config(rendezvousPollMs = 5, rendezvousTimeoutMs = 5_000),
+        onQuery: ((String) -> Unit)? = null
+    ) {
         /** How far this device's clock is ahead of the test's (behind if negative). */
         var skew = 0L
         val db: StreamShieldDatabase = Room.inMemoryDatabaseBuilder(context, StreamShieldDatabase::class.java)
-            .allowMainThreadQueries().build().also { opened += it }
+            .allowMainThreadQueries()
+            .apply { if (onQuery != null) setQueryCallback({ sql, _ -> onQuery(sql) }, Executor { it.run() }) }
+            .build().also { opened += it }
         var online = true
         val store = MemorySyncStateStore()
         val engine = SyncEngine(db, store, box.client { online }, { clock + skew }, SecureRandom(), name, config)
@@ -1273,6 +1284,127 @@ class SyncEngineTest {
         assertEquals(listOf("vid00000001"), c.db.libraryDao().recentHistory(10).map { it.videoId })
         syncAll(a, b, c)
         assertSameLibrary(a, b, c)
+    }
+
+    /**
+     * As [cutMarkingShort], for the marking of a start or join ([SyncLibrary.markAllForJoin]),
+     * which writes its versions with INSERT OR REPLACE: the first record it marks to be sent fails.
+     */
+    private fun cutJoinMarkingShort(p: Phone): () -> Unit {
+        val sql = p.db.openHelper.writableDatabase
+        sql.execSQL(
+            "CREATE TRIGGER cut_join_short BEFORE INSERT ON sync_records WHEN NEW.dirty = 1 " +
+                "BEGIN SELECT RAISE(ABORT, 'cut short'); END"
+        )
+        return { sql.execSQL("DROP TRIGGER cut_join_short") }
+    }
+
+    @Test
+    fun `joining that is cut short leaves sync off, and joining again forgets the old removals`() = runBlocking {
+        // The computer's library: subscribed to channel one, a video watched.
+        val computer = Phone("Computer")
+        computer.repo.subscribe(chan1, "Channel one")
+        computer.watch("vid00000001", 30)
+        tick()
+        // The phone synced with another library, unsubscribed there later and cleared its history.
+        val (phone) = space("Phone")
+        phone.repo.subscribe(chan1, "Channel one")
+        phone.watch("vid00000002", 40)
+        phone.repo.recordSearch("lofi")
+        phone.sync()
+        tick()
+        phone.repo.unsubscribe(chan1)
+        phone.repo.clearHistory()
+        phone.sync()
+        assertTrue(phone.engine.stop().ok)
+        assertTrue(computer.engine.startNew(url).ok)
+        // Marking its library fails (or the process ends inside it): the phone does not sync.
+        val undo = cutJoinMarkingShort(phone)
+        val cut = phone.engine.joinFromInvite(computer.engine.inviteQr()!!)
+        assertFalse(cut.message, cut.ok)
+        assertFalse(phone.engine.isOn)
+        assertFalse(phone.engine.status.value.on)
+        undo()
+        // Joining again marks it: the old removals are forgotten, and its library is sent at once.
+        assertTrue(phone.engine.joinFromInvite(computer.engine.inviteQr()!!).ok)
+        computer.sync()
+        assertEquals(listOf("lofi"), computer.db.libraryDao().allSearches().map { it.query })
+        syncAll(computer, phone)
+        assertTrue(phone.repo.isSubscribed(chan1))
+        assertEquals(listOf("vid00000001"), phone.db.libraryDao().recentHistory(10).map { it.videoId })
+        assertSameLibrary(computer, phone)
+        assertTrue(recordsOnBox(computer).none { it.x || it.t == SyncTypes.CLEAR })
+    }
+
+    @Test
+    fun `starting that is cut short leaves sync off, and starting again sends the library without its old removals`() = runBlocking {
+        // A laptop's subscription, older than the phone's removal of it in another library.
+        val laptop = Phone("Laptop")
+        laptop.repo.subscribe(chan2, "Channel two")
+        tick()
+        val (phone) = space("Phone")
+        phone.repo.subscribe(chan1, "Channel one")
+        phone.repo.subscribe(chan2, "Channel two")
+        phone.watch("vid00000001", 30)
+        phone.sync()
+        tick()
+        phone.repo.unsubscribe(chan2)
+        phone.repo.clearHistory()
+        phone.sync()
+        assertTrue(phone.engine.stop().ok)
+        tick()
+        phone.watch("vid00000002", 20) // watched while sync was off
+        val undo = cutJoinMarkingShort(phone)
+        val cut = phone.engine.startNew(url)
+        assertFalse(cut.message, cut.ok)
+        assertFalse(phone.engine.isOn)
+        assertNull(phone.engine.inviteQr())
+        undo()
+        assertTrue(phone.engine.startNew(url).ok)
+        assertTrue(laptop.engine.joinFromInvite(phone.engine.inviteQr()!!).ok)
+        // The laptop has the phone's library at once (not with a snapshot days later), and the
+        // phone's old removal did not take the laptop's subscription away.
+        assertTrue(laptop.repo.isSubscribed(chan1))
+        assertEquals(listOf("vid00000002"), laptop.db.libraryDao().recentHistory(10).map { it.videoId })
+        syncAll(phone, laptop)
+        assertTrue(phone.repo.isSubscribed(chan2) && laptop.repo.isSubscribed(chan2))
+        assertSameLibrary(phone, laptop)
+        assertTrue(recordsOnBox(phone).none { it.x || it.t == SyncTypes.CLEAR })
+    }
+
+    @Test
+    fun `a change that waits for the marking of a join is still sent`() = runBlocking {
+        val (laptop) = space("Laptop")
+        lateinit var phone: Phone
+        val armed = AtomicBoolean(false)
+        var recorderCall: Thread? = null
+        phone = Phone("Phone", onQuery = { sql ->
+            if (sql.contains("INTO `sync_records`") && armed.compareAndSet(true, false)) {
+                // Inside the marking, after it read the tables: a subscription is written, and
+                // its recorder call comes while the marking still runs (before sync is on).
+                phone.db.openHelper.writableDatabase.execSQL(
+                    "INSERT INTO subscriptions (channelId, name, subscribedAt, lastRefreshedAt, stale) " +
+                        "VALUES ('$chan2', 'Channel two', $clock, 0, 0)"
+                )
+                val started = CountDownLatch(1)
+                recorderCall = thread {
+                    started.countDown()
+                    runBlocking { phone.engine.recorder.subscriptionChanged(chan2) }
+                }
+                started.await()
+                // Recorded, it waits for the marking's transaction; skipped, it ends at once.
+                recorderCall!!.join(500)
+            }
+        })
+        phone.repo.subscribe(chan1, "Channel one") // sync is off: found by the marking
+        armed.set(true)
+        assertTrue(phone.engine.joinFromInvite(laptop.engine.inviteQr()!!).ok)
+        assertNotNull("the marking wrote no record", recorderCall)
+        recorderCall!!.join(10_000)
+        syncAll(phone, laptop)
+        assertTrue(laptop.repo.isSubscribed(chan1))
+        assertTrue(laptop.repo.isSubscribed(chan2))
+        assertSameLibrary(phone, laptop)
     }
 
     // ---- joining only adds (SPEC 4) -------------------------------------------------------------

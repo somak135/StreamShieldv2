@@ -121,7 +121,12 @@ off and on, its sheets and dialog, its place between App and Diagnostics) and `S
 - **Join marks before the first pull.** A joining device versions its own library (u = each
   record's own time, d = this device) *before* pulling, then merges the space's versions with
   those like any others. Same result as "pull, then mark", without having to decide what an
-  unversioned local row is during the pull.
+  unversioned local row is during the pull. Starting and joining also mark *before* the secret
+  is saved (`markThenBegin`, as the extension does): a marking cut short (it failed, the process
+  ended) leaves sync off, and starting or joining again marks again. Saved first, the device
+  synced without the marking (its old removals applied and put in its snapshots, its library
+  sent only with the next snapshot), and Join again only synced. The recorder works while the
+  marking runs, so a change that waited for it is still sent.
 - **When to read the snapshot.** A device reads the snapshot when its cursor is below the
   snapshot's `base` (SPEC 4, "Catching up from a snapshot"), checked on every page of a pull
   (another device may compact meanwhile), each snapshot group at most once per pull.
