@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Everything stays as Android's default (HTTPS only, the system's certificates), except a post box
-  for library sync running on the PC while testing on the emulator: 10.0.2.2 is the PC as the
-  emulator sees it, localhost / 127.0.0.1 a post box reached through `adb reverse`.
+  Test builds only (debug, or made with -PwebviewDebug=true; app/build.gradle.kts picks it): as
+  Android's default (HTTPS only, the system's certificates), except a post box for library sync
+  running on the PC while testing on the emulator: 10.0.2.2 is the PC as the emulator sees it,
+  localhost / 127.0.0.1 a post box reached through `adb reverse`. SyncCodec.isAllowedServerUrl
+  accepts the same hosts in the same builds.
 -->
 <network-security-config>
     <domain-config cleartextTrafficPermitted="true">

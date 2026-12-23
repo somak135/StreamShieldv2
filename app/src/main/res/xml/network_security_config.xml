@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The phone's builds: Android's defaults (HTTPS only, the system's certificates). Test builds use
+  network_security_config_local.xml instead (a post box on the PC; app/build.gradle.kts).
+-->
+<network-security-config />

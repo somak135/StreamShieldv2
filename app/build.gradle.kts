@@ -8,6 +8,13 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+// -PwebviewDebug=true: a test build (WebView inspection, sync test codes, a post box on the PC).
+val webviewDebug = (project.findProperty("webviewDebug") as String?) == "true"
+
+/** The network security config: Android's defaults, or plain http to the PC as well (test builds). */
+fun syncNetworkConfig(localPostBox: Boolean) =
+  if (localPostBox) "@xml/network_security_config_local" else "@xml/network_security_config"
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -24,11 +31,7 @@ android {
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     // chrome://inspect on the YouTube pages in builds that are not debuggable (the fast build):
     // off unless the build is run with -PwebviewDebug=true (measuring on the emulator).
-    buildConfigField(
-      "boolean",
-      "WEBVIEW_DEBUG",
-      ((project.findProperty("webviewDebug") as String?) == "true").toString()
-    )
+    buildConfigField("boolean", "WEBVIEW_DEBUG", webviewDebug.toString())
     // Library sync's post box (sync/server/), e.g. -PsyncUrl=https://sync.example.workers.dev.
     // Empty: the address is typed in Settings → Sync → Post box (every sync QR code carries it too).
     buildConfigField(
@@ -37,6 +40,9 @@ android {
       "\"" + ((project.findProperty("syncUrl") as String?) ?: "").trim()
         .replace("\\", "\\\\").replace("\"", "\\\"") + "\""
     )
+    // Plain http to a post box on the PC (10.0.2.2, localhost) only in test builds: debug, or
+    // any build made with -PwebviewDebug=true. SyncCodec.LOCAL_HTTP_ALLOWED matches it.
+    manifestPlaceholders["networkSecurityConfig"] = syncNetworkConfig(webviewDebug)
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -70,6 +76,7 @@ android {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
+      manifestPlaceholders["networkSecurityConfig"] = syncNetworkConfig(true)
     }
     // The build for daily use: like debug (same application id and debug key, so it installs over
     // debug and GitHub builds), but not debuggable and optimized by R8, which makes the app's own
@@ -82,6 +89,8 @@ android {
       isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       signingConfig = signingConfigs.getByName("debugConfig")
+      // Not debug's (initWith copied it): the phone's build keeps Android's network defaults.
+      manifestPlaceholders["networkSecurityConfig"] = syncNetworkConfig(webviewDebug)
     }
   }
   compileOptions {
