@@ -1,0 +1,611 @@
+/**
+ * StreamShield sync post box (sync/SPEC.md sections 4 and 5).
+ *
+ * Stores sealed batches for "spaces" (the devices that share one sync secret) and hands one
+ * pairing body from a device to another. It never sees the secret or the library: only space
+ * and device ids, sizes, times and IP addresses. Blobs are stored and returned as they are
+ * (lengths are checked, nothing is decoded), so each request costs little CPU.
+ *
+ * Nothing here logs request headers or bodies: the auth token and blobs never reach a log.
+ */
+
+import {
+    DAY_MS,
+    MAX_BATCH_BODY,
+    MAX_BLOB,
+    MAX_PARTS,
+    MAX_RENDEZVOUS_BODY,
+    MAX_SPACE_BYTES,
+    PAGE_BUDGET,
+    PAGE_DEFAULT,
+    PAGE_MAX,
+    PURGE_GROUPS,
+    RENDEZVOUS_LIMIT,
+    RENDEZVOUS_TTL_MS,
+    RENDEZVOUS_WINDOW_MS,
+    SPACE_LIMIT,
+    STALE_GROUP_MS,
+} from './limits.js';
+
+/** spaceId and deviceId: 16 bytes in base64url without padding. */
+const ID22 = /^[A-Za-z0-9_-]{22}$/;
+/** Rendezvous id (the SPEC makes 16 random bytes; other lengths in this range are accepted). */
+const RID = /^[A-Za-z0-9_-]{16,64}$/;
+/** Snapshot group id: "a random id". */
+const GROUP = /^[A-Za-z0-9_-]{1,64}$/;
+/** A joining device's public key (65 bytes uncompressed P-256 = 87 characters). */
+const PUB = /^[A-Za-z0-9_-]{1,200}$/;
+/** authToken = base64url of 32 bytes = 43 characters. */
+const BEARER = /^Bearer[ \t]+([A-Za-z0-9_-]{43})[ \t]*$/i;
+const DIGITS = /^[0-9]{1,16}$/;
+
+const JSON_HEADERS = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Access-Control-Allow-Origin': '*',
+    'Cache-Control': 'no-store',
+};
+
+const PREFLIGHT_HEADERS = {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, PUT, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Authorization, X-Device, Content-Type',
+    'Access-Control-Max-Age': '86400',
+};
+
+/** Recomputes a space's byte count from what it holds (after deletions or upserts). */
+const SET_BYTES =
+    'UPDATE spaces SET bytes = (SELECT COALESCE(SUM(size), 0) FROM batches WHERE space = ?1) WHERE id = ?1';
+
+/** A failure answered as `{"error": code}`. */
+class HttpError extends Error {
+    constructor(status, code, headers) {
+        super(code);
+        this.status = status;
+        this.code = code;
+        this.headers = headers;
+    }
+}
+
+const badRequest = () => new HttpError(400, 'bad_request');
+
+function json(status, body, headers) {
+    return new Response(JSON.stringify(body), { status, headers: { ...JSON_HEADERS, ...headers } });
+}
+
+export default {
+    async fetch(request, env) {
+        try {
+            return await route(request, env, Date.now());
+        } catch (e) {
+            if (e instanceof HttpError) return json(e.status, { error: e.code }, e.headers);
+            // Only the message: never the request (it carries the token) or bound values.
+            console.error('post box error:', String(e && e.message).slice(0, 200));
+            return json(500, { error: 'server_error' });
+        }
+    },
+
+    async scheduled(controller, env, ctx) {
+        ctx.waitUntil(purge(env.DB, Date.now()));
+    },
+};
+
+async function route(request, env, now) {
+    const method = request.method;
+    if (method === 'OPTIONS') return new Response(null, { status: 204, headers: PREFLIGHT_HEADERS });
+
+    const path = new URL(request.url).pathname.split('/');
+    if (path[0] !== '' || path[1] !== 'v1') throw new HttpError(404, 'not_found');
+    const p = path.slice(2);
+    const db = env.DB;
+
+    if (p.length === 1 && p[0] === 'health') {
+        allow(method, 'GET');
+        return json(200, { ok: true, v: 1 });
+    }
+
+    if (p[0] === 'spaces' && (p.length === 2 || p.length === 3)) {
+        const sub = p.length === 3 ? p[2] : '';
+        const handlers = {
+            '': { PUT: putSpace },
+            batches: { POST: postBatch, GET: getBatches },
+            snapshot: { GET: getSnapshot },
+            devices: { GET: getDevices },
+        }[sub];
+        if (!handlers) throw new HttpError(404, 'not_found');
+        const handler = handlers[method];
+        if (!handler) allow(method, Object.keys(handlers).join(', '));
+        const spaceId = p[1];
+        if (!ID22.test(spaceId)) throw badRequest();
+        return handler(request, db, spaceId, now);
+    }
+
+    if (p[0] === 'rendezvous' && p.length === 2) {
+        const handler = { PUT: putRendezvous, GET: getRendezvous }[method];
+        if (!handler) allow(method, 'GET, PUT');
+        const rid = p[1];
+        if (!RID.test(rid)) throw badRequest();
+        return handler(request, db, rid, now);
+    }
+
+    throw new HttpError(404, 'not_found');
+}
+
+function allow(method, allowed) {
+    if (!allowed.split(', ').includes(method)) {
+        throw new HttpError(405, 'method_not_allowed', { Allow: `${allowed}, OPTIONS` });
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Spaces and authentication
+
+/** The bearer token, or null when the header is missing or not a 43-character token. */
+function bearer(request) {
+    const m = BEARER.exec(request.headers.get('Authorization') || '');
+    return m ? m[1] : null;
+}
+
+async function sha256Hex(text) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    let hex = '';
+    for (const b of new Uint8Array(digest)) hex += b.toString(16).padStart(2, '0');
+    return hex;
+}
+
+/** Compares two hashes in time that does not depend on where they differ. */
+function sameHash(a, b) {
+    if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+    let diff = 0;
+    for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    return diff === 0;
+}
+
+function touchDevice(db, spaceId, device, now) {
+    return db
+        .prepare(
+            'INSERT INTO devices (space, device, first, last) VALUES (?1, ?2, ?3, ?3) ' +
+                'ON CONFLICT (space, device) DO UPDATE SET last = excluded.last',
+        )
+        .bind(spaceId, device, now);
+}
+
+/**
+ * Checks the caller of an authenticated call: 401 without a token, 400 without a device id,
+ * 404 for an unknown space, 401 when the token's hash differs. Returns the device and the
+ * space's byte count.
+ */
+async function authenticate(request, db, spaceId) {
+    const token = bearer(request);
+    if (!token) throw new HttpError(401, 'unauthorized');
+    const device = request.headers.get('X-Device');
+    if (!device || !ID22.test(device)) throw badRequest();
+    const row = await db.prepare('SELECT token_hash, bytes FROM spaces WHERE id = ?1').bind(spaceId).first();
+    if (!row) throw new HttpError(404, 'no_space');
+    if (!sameHash(await sha256Hex(token), row.token_hash)) throw new HttpError(401, 'unauthorized');
+    return { device, bytes: row.bytes };
+}
+
+function clientIp(request) {
+    return (request.headers.get('CF-Connecting-IP') || 'unknown').slice(0, 64);
+}
+
+/** Adds one to an IP address's counter for a window; the statement returns the new count. */
+function bumpRate(db, ip, bucket, until) {
+    return db
+        .prepare(
+            'INSERT INTO rate (ip, bucket, count, until) VALUES (?1, ?2, 1, ?3) ' +
+                'ON CONFLICT (ip, bucket) DO UPDATE SET count = count + 1 RETURNING count',
+        )
+        .bind(ip, bucket, until);
+}
+
+/** PUT /v1/spaces/{spaceId}: 201 created, 200 already there with this token, 409 otherwise. */
+async function putSpace(request, db, spaceId, now) {
+    const token = bearer(request);
+    if (!token) throw new HttpError(401, 'unauthorized');
+    const device = request.headers.get('X-Device');
+    if (device !== null && !ID22.test(device)) throw badRequest();
+    const hash = await sha256Hex(token);
+
+    const existing = await db.prepare('SELECT token_hash FROM spaces WHERE id = ?1').bind(spaceId).first();
+    let status;
+    if (existing) {
+        status = sameHash(hash, existing.token_hash) ? 200 : 409;
+    } else {
+        const ip = clientIp(request);
+        const day = Math.floor(now / DAY_MS);
+        const bucket = `space:${day}`;
+        const [counted, inserted] = await db.batch([
+            bumpRate(db, ip, bucket, (day + 1) * DAY_MS),
+            db
+                .prepare(
+                    'INSERT OR IGNORE INTO spaces (id, token_hash, created, bytes) SELECT ?1, ?2, ?3, 0 ' +
+                        'WHERE (SELECT count FROM rate WHERE ip = ?4 AND bucket = ?5) <= ?6',
+                )
+                .bind(spaceId, hash, now, ip, bucket, SPACE_LIMIT),
+        ]);
+        if (counted.results[0].count > SPACE_LIMIT) throw new HttpError(429, 'rate_limited');
+        if (inserted.meta.changes === 1) {
+            status = 201;
+        } else {
+            // Made by another request in the meantime.
+            const row = await db.prepare('SELECT token_hash FROM spaces WHERE id = ?1').bind(spaceId).first();
+            status = row && sameHash(hash, row.token_hash) ? 200 : 409;
+        }
+    }
+    if (status === 409) throw new HttpError(409, 'exists');
+    if (device) await touchDevice(db, spaceId, device, now).run();
+    return json(status, { ok: true });
+}
+
+/** GET /v1/spaces/{spaceId}/devices */
+async function getDevices(request, db, spaceId, now) {
+    const { device } = await authenticate(request, db, spaceId);
+    const [, list] = await db.batch([
+        touchDevice(db, spaceId, device, now),
+        db.prepare('SELECT device, first, last FROM devices WHERE space = ?1 ORDER BY first, device').bind(spaceId),
+    ]);
+    return json(200, { devices: list.results });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Request bodies
+
+/** Reads at most `max` bytes of the body; a longer body is 413 `too_large`. */
+async function readBody(request, max) {
+    const declared = request.headers.get('Content-Length');
+    if (declared !== null && Number(declared) > max) throw new HttpError(413, 'too_large');
+    if (!request.body) return '';
+    const reader = request.body.getReader();
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > max) {
+            await reader.cancel();
+            throw new HttpError(413, 'too_large');
+        }
+        chunks.push(value);
+    }
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
+    }
+    return new TextDecoder().decode(bytes);
+}
+
+/** Parses a JSON object body; anything else is 400 `bad_request`. */
+function parseObject(text) {
+    let body;
+    try {
+        body = JSON.parse(text);
+    } catch {
+        throw badRequest();
+    }
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) throw badRequest();
+    return body;
+}
+
+function isCount(n, min, max) {
+    return Number.isSafeInteger(n) && n >= min && n <= max;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Batches
+
+/** POST /v1/spaces/{spaceId}/batches: a delta or one part of a snapshot. Answers `{id}`. */
+async function postBatch(request, db, spaceId, now) {
+    const declared = request.headers.get('Content-Length');
+    if (declared !== null && Number(declared) > MAX_BATCH_BODY) throw new HttpError(413, 'too_large');
+    const auth = await authenticate(request, db, spaceId);
+    const body = parseObject(await readBody(request, MAX_BATCH_BODY));
+
+    const { kind, blob } = body;
+    if (kind !== 'delta' && kind !== 'snapshot') throw badRequest();
+    if (typeof blob !== 'string' || blob.length === 0) throw badRequest();
+    if (blob.length > MAX_BLOB) throw new HttpError(413, 'too_large');
+
+    if (kind === 'snapshot') return postSnapshotPart(db, spaceId, auth, body, blob, now);
+
+    if (auth.bytes + blob.length > MAX_SPACE_BYTES) throw new HttpError(507, 'space_full');
+    const [inserted] = await db.batch([
+        db
+            .prepare(
+                "INSERT INTO batches (space, device, kind, blob, size, at) VALUES (?1, ?2, 'delta', ?3, ?4, ?5) RETURNING id",
+            )
+            .bind(spaceId, auth.device, blob, blob.length, now),
+        db.prepare('UPDATE spaces SET bytes = bytes + ?2 WHERE id = ?1').bind(spaceId, blob.length),
+        touchDevice(db, spaceId, auth.device, now),
+    ]);
+    return json(200, { id: inserted.results[0].id });
+}
+
+/**
+ * Stores one part of a snapshot group (parts may come in any order, and again: a part that is
+ * already there answers its id). When the last part arrives the group is complete; then
+ *  - if another complete group has a larger `base`, this one is out of date and dropped
+ *    (the other already covers everything up to its larger base);
+ *  - otherwise it becomes the space's snapshot: deltas with id <= base, the other complete
+ *    groups and unfinished groups with a smaller base are deleted.
+ */
+async function postSnapshotPart(db, spaceId, auth, body, blob, now) {
+    const { group, part, parts, base } = body;
+    if (typeof group !== 'string' || !GROUP.test(group)) throw badRequest();
+    if (!isCount(parts, 1, MAX_PARTS) || !isCount(part, 0, parts - 1)) throw badRequest();
+    if (!isCount(base, 0, Number.MAX_SAFE_INTEGER)) throw badRequest();
+
+    const [groupRow, partRow, freedRow, topRow] = await db.batch([
+        db.prepare('SELECT base, parts FROM snapshots WHERE space = ?1 AND grp = ?2').bind(spaceId, group),
+        db.prepare('SELECT id FROM batches WHERE space = ?1 AND grp = ?2 AND part = ?3').bind(spaceId, group, part),
+        // What completing this group would delete, so a snapshot can still be stored (and free
+        // the space) when deltas have filled it.
+        db
+            .prepare(
+                'SELECT COALESCE(SUM(size), 0) AS freed FROM batches WHERE space = ?1 AND (' +
+                    "(kind = 'delta' AND id <= ?2) OR (kind = 'snapshot' AND grp IN (" +
+                    'SELECT grp FROM snapshots WHERE space = ?1 AND grp != ?3 ' +
+                    'AND ((complete > 0 AND base <= ?2) OR base < ?2))))',
+            )
+            .bind(spaceId, base, group),
+        // A base is a device's cursor: never above the largest batch id given out.
+        db.prepare('SELECT COALESCE(MAX(id), 0) AS top FROM batches'),
+    ]);
+    const known = groupRow.results[0];
+    if (known && (known.base !== base || known.parts !== parts)) throw badRequest();
+    if (partRow.results[0]) return json(200, { id: partRow.results[0].id });
+    if (base > topRow.results[0].top) throw badRequest();
+    if (auth.bytes - freedRow.results[0].freed + blob.length > MAX_SPACE_BYTES) {
+        throw new HttpError(507, 'space_full');
+    }
+
+    const results = await db.batch([
+        db
+            .prepare(
+                'INSERT INTO snapshots (space, grp, base, parts, complete, created) VALUES (?1, ?2, ?3, ?4, 0, ?5) ' +
+                    'ON CONFLICT (space, grp) DO NOTHING',
+            )
+            .bind(spaceId, group, base, parts, now),
+        db
+            .prepare(
+                'INSERT INTO batches (space, device, kind, blob, size, at, grp, part, parts, base) ' +
+                    "VALUES (?1, ?2, 'snapshot', ?3, ?4, ?5, ?6, ?7, ?8, ?9) " +
+                    'ON CONFLICT (space, grp, part) WHERE grp IS NOT NULL DO NOTHING RETURNING id',
+            )
+            .bind(spaceId, auth.device, blob, blob.length, now, group, part, parts, base),
+        db.prepare(SET_BYTES).bind(spaceId),
+        touchDevice(db, spaceId, auth.device, now),
+        db.prepare('SELECT COUNT(*) AS n FROM batches WHERE space = ?1 AND grp = ?2').bind(spaceId, group),
+        db.prepare('SELECT complete FROM snapshots WHERE space = ?1 AND grp = ?2').bind(spaceId, group),
+        db
+            .prepare('SELECT MAX(base) AS base FROM snapshots WHERE space = ?1 AND complete > 0 AND grp != ?2')
+            .bind(spaceId, group),
+    ]);
+    const inserted = results[1].results[0];
+    if (!inserted) {
+        // The same part arrived twice at once: answer the stored one.
+        const row = await db
+            .prepare('SELECT id FROM batches WHERE space = ?1 AND grp = ?2 AND part = ?3')
+            .bind(spaceId, group, part)
+            .first();
+        return json(200, { id: row ? row.id : null });
+    }
+    const have = results[4].results[0].n;
+    const state = results[5].results[0];
+    const best = results[6].results[0].base;
+    if (have >= parts && state && state.complete === 0) {
+        if (best !== null && best > base) {
+            await db.batch([
+                db.prepare('DELETE FROM batches WHERE space = ?1 AND grp = ?2').bind(spaceId, group),
+                db.prepare('DELETE FROM snapshots WHERE space = ?1 AND grp = ?2').bind(spaceId, group),
+                db.prepare(SET_BYTES).bind(spaceId),
+            ]);
+        } else {
+            await db.batch([
+                db
+                    .prepare('UPDATE snapshots SET complete = ?3 WHERE space = ?1 AND grp = ?2')
+                    .bind(spaceId, group, Math.max(1, now)),
+                db.prepare("DELETE FROM batches WHERE space = ?1 AND kind = 'delta' AND id <= ?2").bind(spaceId, base),
+                db
+                    .prepare(
+                        "DELETE FROM batches WHERE space = ?1 AND kind = 'snapshot' AND grp IN (" +
+                            'SELECT grp FROM snapshots WHERE space = ?1 AND grp != ?2 AND (complete > 0 OR base < ?3))',
+                    )
+                    .bind(spaceId, group, base),
+                db
+                    .prepare('DELETE FROM snapshots WHERE space = ?1 AND grp != ?2 AND (complete > 0 OR base < ?3)')
+                    .bind(spaceId, group, base),
+                db.prepare(SET_BYTES).bind(spaceId),
+            ]);
+        }
+    }
+    return json(200, { id: inserted.id });
+}
+
+/** Reads a non-negative integer query parameter; malformed or out of range is 400. */
+function intParam(url, name, fallback, min, max) {
+    const raw = url.searchParams.get(name);
+    if (raw === null) return fallback;
+    if (!DIGITS.test(raw)) throw badRequest();
+    const n = Number(raw);
+    if (!isCount(n, min, max)) throw badRequest();
+    return n;
+}
+
+/**
+ * GET /v1/spaces/{spaceId}/batches?after=&limit=: deltas after the cursor in id order, at most
+ * `limit` and about PAGE_BUDGET characters of blobs (always at least one), with the oldest
+ * delta id kept and the latest complete snapshot.
+ */
+async function getBatches(request, db, spaceId, now) {
+    const url = new URL(request.url);
+    const after = intParam(url, 'after', 0, 0, Number.MAX_SAFE_INTEGER);
+    const limit = intParam(url, 'limit', PAGE_DEFAULT, 1, PAGE_MAX);
+    const { device } = await authenticate(request, db, spaceId);
+
+    // Sizes first (from the index), so an answer never loads more blobs than it sends.
+    const [, sized] = await db.batch([
+        touchDevice(db, spaceId, device, now),
+        db
+            .prepare("SELECT id, size FROM batches WHERE space = ?1 AND kind = 'delta' AND id > ?2 ORDER BY id LIMIT ?3")
+            .bind(spaceId, after, limit + 1),
+    ]);
+    const candidates = sized.results;
+    let take = 0;
+    let total = 0;
+    while (take < Math.min(limit, candidates.length)) {
+        const size = candidates[take].size;
+        if (take > 0 && total + size > PAGE_BUDGET) break;
+        total += size;
+        take++;
+    }
+    const last = take > 0 ? candidates[take - 1].id : after;
+
+    // One transaction, so `oldest` and `snapshot` match the batches sent even if a snapshot
+    // completed in between.
+    const [rows, oldest, snapshot] = await db.batch([
+        db
+            .prepare(
+                "SELECT id, device, kind, blob, at FROM batches WHERE space = ?1 AND kind = 'delta' AND id > ?2 AND id <= ?3 ORDER BY id",
+            )
+            .bind(spaceId, after, last),
+        db.prepare("SELECT MIN(id) AS oldest FROM batches WHERE space = ?1 AND kind = 'delta'").bind(spaceId),
+        latestSnapshot(db, spaceId),
+    ]);
+    const snap = snapshot.results[0];
+    return json(200, {
+        batches: rows.results,
+        more: candidates.length > take,
+        oldest: oldest.results[0].oldest,
+        snapshot: snap ? { group: snap.grp, base: snap.base, parts: snap.parts } : null,
+    });
+}
+
+function latestSnapshot(db, spaceId) {
+    return db
+        .prepare(
+            'SELECT grp, base, parts FROM snapshots WHERE space = ?1 AND complete > 0 ORDER BY base DESC, complete DESC LIMIT 1',
+        )
+        .bind(spaceId);
+}
+
+/**
+ * GET /v1/spaces/{spaceId}/snapshot: the latest complete snapshot. Parts are read and sent one
+ * at a time, so a large snapshot never sits in memory whole; if a newer snapshot replaces it
+ * meanwhile, the answer is cut off (not valid JSON) and the device simply asks again.
+ */
+async function getSnapshot(request, db, spaceId, now) {
+    const { device } = await authenticate(request, db, spaceId);
+    const [, latest] = await db.batch([touchDevice(db, spaceId, device, now), latestSnapshot(db, spaceId)]);
+    const snap = latest.results[0];
+    if (!snap) throw new HttpError(404, 'no_snapshot');
+
+    const { readable, writable } = new TransformStream();
+    const writer = writable.getWriter();
+    const encoder = new TextEncoder();
+    const write = async () => {
+        try {
+            await writer.write(encoder.encode(`{"group":${JSON.stringify(snap.grp)},"base":${snap.base},"parts":[`));
+            for (let part = 0; part < snap.parts; part++) {
+                const row = await db
+                    .prepare("SELECT part, device, blob FROM batches WHERE space = ?1 AND grp = ?2 AND part = ?3")
+                    .bind(spaceId, snap.grp, part)
+                    .first();
+                if (!row) throw new Error('snapshot part gone');
+                await writer.write(encoder.encode((part > 0 ? ',' : '') + JSON.stringify(row)));
+            }
+            await writer.write(encoder.encode(']}'));
+            await writer.close();
+        } catch (e) {
+            await writer.abort(e).catch(() => {});
+        }
+    };
+    write();
+    return new Response(readable, { status: 200, headers: JSON_HEADERS });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Rendezvous (pairing with a code)
+
+/**
+ * The rate window of a rendezvous call. Calls that store or hand over a body count; polls that
+ * find nothing yet do not (a joining device polls every 2 s for up to 10 minutes), but are
+ * refused too once the address has used its 60.
+ */
+function rendezvousWindow(request, now) {
+    const w = Math.floor(now / RENDEZVOUS_WINDOW_MS);
+    return { ip: clientIp(request), bucket: `rdv:${w}`, until: (w + 1) * RENDEZVOUS_WINDOW_MS };
+}
+
+/** PUT /v1/rendezvous/{rid}: `{"pub","blob"}`, kept 10 minutes, one per rid. */
+async function putRendezvous(request, db, rid, now) {
+    const text = await readBody(request, MAX_RENDEZVOUS_BODY);
+    const body = parseObject(text);
+    if (typeof body.pub !== 'string' || !PUB.test(body.pub)) throw badRequest();
+    if (typeof body.blob !== 'string' || body.blob.length === 0) throw badRequest();
+
+    const { ip, bucket, until } = rendezvousWindow(request, now);
+    const [counted, , inserted] = await db.batch([
+        bumpRate(db, ip, bucket, until),
+        db.prepare('DELETE FROM rendezvous WHERE rid = ?1 AND expires <= ?2').bind(rid, now),
+        db
+            .prepare(
+                'INSERT OR IGNORE INTO rendezvous (rid, body, expires) SELECT ?1, ?2, ?3 ' +
+                    'WHERE (SELECT count FROM rate WHERE ip = ?4 AND bucket = ?5) <= ?6',
+            )
+            .bind(rid, text, now + RENDEZVOUS_TTL_MS, ip, bucket, RENDEZVOUS_LIMIT),
+    ]);
+    if (counted.results[0].count > RENDEZVOUS_LIMIT) throw new HttpError(429, 'rate_limited');
+    if (inserted.meta.changes !== 1) throw new HttpError(409, 'exists');
+    return json(201, { ok: true });
+}
+
+/** GET /v1/rendezvous/{rid}: the stored body once, then it is gone. */
+async function getRendezvous(request, db, rid, now) {
+    const { ip, bucket, until } = rendezvousWindow(request, now);
+    const [rate, taken] = await db.batch([
+        db.prepare('SELECT count FROM rate WHERE ip = ?1 AND bucket = ?2').bind(ip, bucket),
+        db
+            .prepare(
+                'DELETE FROM rendezvous WHERE rid = ?1 AND expires > ?2 ' +
+                    'AND COALESCE((SELECT count FROM rate WHERE ip = ?3 AND bucket = ?4), 0) < ?5 RETURNING body',
+            )
+            .bind(rid, now, ip, bucket, RENDEZVOUS_LIMIT),
+    ]);
+    const used = rate.results[0] ? rate.results[0].count : 0;
+    if (used >= RENDEZVOUS_LIMIT) throw new HttpError(429, 'rate_limited');
+    const row = taken.results[0];
+    if (!row) throw new HttpError(404, 'not_found');
+    await bumpRate(db, ip, bucket, until).run();
+    return new Response(row.body, { status: 200, headers: JSON_HEADERS });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Daily clean-up (cron)
+
+/**
+ * Deletes expired rendezvous bodies, rate counters of past windows and snapshot groups left
+ * unfinished for a day (with their parts), and corrects those spaces' byte counts.
+ */
+async function purge(db, now) {
+    const [, , stale] = await db.batch([
+        db.prepare('DELETE FROM rendezvous WHERE expires <= ?1').bind(now),
+        db.prepare('DELETE FROM rate WHERE until <= ?1').bind(now),
+        db
+            .prepare('SELECT space, grp FROM snapshots WHERE complete = 0 AND created < ?1 LIMIT ?2')
+            .bind(now - STALE_GROUP_MS, PURGE_GROUPS),
+    ]);
+    const statements = [];
+    for (const { space, grp } of stale.results) {
+        statements.push(
+            db.prepare('DELETE FROM batches WHERE space = ?1 AND grp = ?2').bind(space, grp),
+            db.prepare('DELETE FROM snapshots WHERE space = ?1 AND grp = ?2').bind(space, grp),
+            db.prepare(SET_BYTES).bind(space),
+        );
+    }
+    if (statements.length > 0) await db.batch(statements);
+    return { groups: stale.results.length };
+}
