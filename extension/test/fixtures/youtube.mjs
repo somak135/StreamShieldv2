@@ -94,15 +94,17 @@ player.seekTo = function (t) { window.__seeks.push(t); video.currentTime = t; };
 show(cur);
 video.src = '/clip.webm?v=' + cur;
 if (!window.__noAutoplay) video.play().catch(function () {});
-// YouTube's in-page navigation to another video.
-window.__navigate = function (url) {
+// YouTube's in-page navigation to another video. \`bare\`: its finish event carries no player
+// response (only the address and the player then say which video it is).
+window.__navigate = function (url, bare) {
     document.dispatchEvent(new CustomEvent('yt-navigate-start', { bubbles: true }));
     history.pushState({}, '', url);
     cur = new URL(location.href).searchParams.get('v');
     show(cur);
     video.src = '/clip.webm?v=' + cur;
     video.play().catch(function () {});
-    document.dispatchEvent(new CustomEvent('yt-navigate-finish', { bubbles: true, detail: { response: { playerResponse: responseFor(cur) } } }));
+    document.dispatchEvent(new CustomEvent('yt-navigate-finish', { bubbles: true,
+        detail: bare ? {} : { response: { playerResponse: responseFor(cur) } } }));
 };
 document.getElementById('related-link').addEventListener('click', function (e) {
     e.preventDefault();

@@ -729,7 +729,6 @@
         }
     }
 
-    /** Shows the library's state on YouTube's buttons (they are re-rendered often). */
     /**
      * The extension was reloaded, updated or removed while this page stayed open: this copy of
      * the script can no longer reach the library (Chrome keeps it running in the page).
@@ -742,22 +741,26 @@
         }
     }
 
-    /** Gives YouTube's buttons back as YouTube showed them (signed out: not subscribed, not liked). */
-    function releaseButtons() {
-        var marked = document.querySelectorAll('[data-ss-sub], [data-ss-like]');
+    /** Gives YouTube's Subscribe buttons back as YouTube showed them (signed out: not subscribed). */
+    function releaseSubscribe() {
+        var marked = document.querySelectorAll('[data-ss-sub]');
         for (var i = 0; i < marked.length; i++) {
-            var b = marked[i];
-            if (b.hasAttribute('data-ss-sub')) {
-                showSubscribed(b, false);
-                b.removeAttribute('data-ss-sub');
-            }
-            if (b.hasAttribute('data-ss-like')) {
-                showLiked(b, false);
-                b.removeAttribute('data-ss-like');
-            }
+            showSubscribed(marked[i], false);
+            marked[i].removeAttribute('data-ss-sub');
         }
     }
 
+    /** Gives YouTube's buttons back as YouTube showed them (signed out: not subscribed, not liked). */
+    function releaseButtons() {
+        releaseSubscribe();
+        var liked = document.querySelectorAll('[data-ss-like]');
+        for (var i = 0; i < liked.length; i++) {
+            showLiked(liked[i], false);
+            liked[i].removeAttribute('data-ss-like');
+        }
+    }
+
+    /** Shows the library's state on YouTube's buttons (they are re-rendered often). */
     function markButtons() {
         if (orphaned()) {
             // This copy of the script stops, and no button keeps a state it can no longer change.
@@ -768,13 +771,18 @@
         if (!watchIdFromUrl() && !isChannelPage()) return;
         if (!document.body || document.visibilityState === 'hidden' || !signedOut()) return;
         var ch = channelForButton();
-        if (ch && typeof subCache[ch.id] === 'boolean') {
+        if (!ch) {
+            // Not known (yet): a video opened inside the page whose ad started before any data
+            // named it. YouTube reuses the button, and the last video's mark would show a state
+            // that a press (then YouTube's own: it asks to sign in) does not change.
+            releaseSubscribe();
+        } else if (typeof subCache[ch.id] === 'boolean') {
             var subs = document.querySelectorAll(SUB_SCAN);
             for (var i = 0; i < subs.length && i < 8; i++) {
                 var b = subscribeButtonFor(subs[i]);
                 if (b) showSubscribed(b, subCache[ch.id]);
             }
-        } else if (ch && !(ch.id in subCache)) {
+        } else if (!(ch.id in subCache)) {
             refreshStates();
         }
         var vid = watchIdFromUrl();

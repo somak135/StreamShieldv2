@@ -10,7 +10,8 @@
     window.__streamShieldSyncPage = true;
 
     var SRC = 'streamshield-sync';
-    var lastNav = { url: '', response: null };
+    // The last in-page navigation: its address, its page data and (a video page) its player response.
+    var lastNav = { url: '', response: null, player: null };
     var postTimer = null;
 
     function player() {
@@ -28,9 +29,11 @@
     }
 
     /**
-     * The player's response, else the page's first one; of the two, the one for the video the
-     * address names when they differ. During an ad the player's response can be the ad's while
-     * the first one (on a page loaded at this address) is still the video's.
+     * The player's response, else the page's first one; of these, the one for the video the
+     * address names when they differ. During an ad the player's response can be the ad's. The
+     * video's own response is then the page's first one (a page loaded at this address) or, for
+     * a video YouTube opened inside the page (Home, search, a related video), the one its
+     * navigation brought, used only when it names the address's video.
      */
     function playerResponse() {
         var p = player();
@@ -39,9 +42,10 @@
             var r = p && typeof p.getPlayerResponse === 'function' ? p.getPlayerResponse() : null;
             if (r && r.videoDetails) list.push(r);
         } catch (e) {}
+        var want = addressVideo();
+        if (want && lastNav.player && lastNav.player.videoDetails.videoId === want) list.push(lastNav.player);
         var w = window.ytInitialPlayerResponse;
         if (w && w.videoDetails) list.push(w);
-        var want = addressVideo();
         for (var i = 0; i < list.length; i++) {
             if (want && list[i].videoDetails.videoId === want) return list[i];
         }
@@ -152,9 +156,14 @@
         try {
             var d = e && e.detail;
             var res = d && d.response;
-            lastNav = { url: location.href, response: (res && (res.response || res)) || null };
+            var pr = res && res.playerResponse;
+            lastNav = {
+                url: location.href,
+                response: (res && (res.response || res)) || null,
+                player: pr && pr.videoDetails && pr.videoDetails.videoId ? pr : null
+            };
         } catch (err) {
-            lastNav = { url: location.href, response: null };
+            lastNav = { url: location.href, response: null, player: null };
         }
         schedulePost();
     }, true);
