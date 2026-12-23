@@ -70,15 +70,19 @@ app shows and accept a "scanned" code by broadcast:
 
 ```sh
 ./gradlew assembleDebug -PwebviewDebug=true -PsyncUrl=http://10.0.2.2:8787   # a post box on the PC
-# or, through adb reverse (localhost on the emulator is the PC's port 8787):
+# or, through adb reverse on every emulator that syncs (localhost there is the PC's port 8787;
+# set it again after an emulator or adb restart):
 ./gradlew assembleDebug -PwebviewDebug=true -PsyncUrl=http://localhost:8787
 adb -s emulator-5554 reverse tcp:8787 tcp:8787
+adb -s emulator-5556 reverse tcp:8787 tcp:8787
 adb -s emulator-5554 logcat -s StreamShield | grep "Sync test code"            # after Add a device
 adb -s emulator-5556 shell "am broadcast -a com.example.sync.TEST_SCAN --es code 'ss-sync:1:invite:…'"
 ```
 
 The broadcast is handled as a scan (Join or Add a computer): an invitation joins, a computer's
-join code is answered through the post box. `10.0.2.2` is the PC as an emulator sees it. Only
+join code is answered through the post box. `10.0.2.2` is the PC as an emulator sees it. A
+device that joins uses the post box address in the invitation, so with `localhost` the joining
+emulator needs its own `adb reverse` too. Only
 senders holding `DUMP` reach the receiver (adb's shell has it, other apps cannot get it), so
 another app cannot hand the phone a code. Plain `http://` post boxes work only in test builds
 (debug, or any build made with `-PwebviewDebug=true`) and only to 10.0.2.2, localhost and
