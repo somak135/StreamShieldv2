@@ -1,0 +1,23 @@
+# StreamShield sync post box (see ../SPEC.md section 5 and README.md).
+name = "streamshield-sync"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "streamshield-sync"
+# Placeholder. "npx wrangler d1 create streamshield-sync" prints the real id: put it here before
+# "npm run db:migrate:remote" and "npm run deploy". Local runs and tests work with the placeholder.
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+# New spaces the whole post box accepts in any 24 hours (default 20, src/limits.js). Raise it
+# here if many people share this post box:
+# [vars]
+# NEW_SPACES_PER_DAY = "50"
+
+# Once a day: drop expired pairing codes, old rate-limit counters, snapshot uploads that were
+# never finished and spaces no device has used for 180 days. Cron triggers are included in the
+# free plan.
+[triggers]
+crons = ["17 3 * * *"]
