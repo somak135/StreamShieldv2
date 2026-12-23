@@ -94,7 +94,8 @@ Types:
 - **`search`**, key = the query as typed, trimmed. `at` (last used, ms). Tombstone = deleted.
 - **`clear`**, key = a type name (`watch` or `search`): "all of that type was cleared at `u`".
   Every record of that type with `u` below the clear's `u` counts as a tombstone (on arrival and
-  when the clear arrives). Merged by the larger `u`.
+  when the clear arrives). Merged by the larger `u`. A clear whose key is another type is kept
+  and passed on but not applied (a later version may define it).
 
 Times inside records (`at`, `l`, `f0`) are the user-visible times; `u` is only for merging. A
 device that changes a record sets `u = max(now, previous u + 1)`, so a slightly slow clock cannot
@@ -115,7 +116,10 @@ a new watch behind an old clear nor leave history a new clear should remove.
   every hour with a network; the extension every 15 minutes and when a page is opened).
 - **Pull**: on start and when the app comes to the front, before the push, from the background
   job: fetch batches after the device's **cursor** (the highest batch id applied), apply them,
-  advance the cursor. A device skips its own batches.
+  advance the cursor. A device skips its own batches, except after joining (and after reading
+  from 0 again, section 7): until a pull reaches the end it applies its own deltas too, so
+  removals it made earlier in this space, which it forgot on joining, win again over older
+  versions from other devices, and what the post box already holds is not sent again.
 - **Apply**: merge each record with the local one (section 3); if the result differs from the
   local row, write the local tables accordingly **without** marking it dirty. Remote watch
   counts (`heard` of other devices) add to the play log totals the recommendations use
@@ -126,7 +130,14 @@ a new watch behind an old clear nor leave history a new clear should remove.
   tombstones and `clear` records (removals made before it joined this space) and never sends
   them; they would remove the space's records on every device. The space's own `clear` records
   do apply to the joining device's history like any other: after "Clear history" in a space,
-  history older than that clear stays out of it, whichever device brings it.
+  history older than that clear stays out of it, whichever device brings it. A device never
+  sends two contents under one version `(u, d)`: joining again a space it synced with before,
+  a record that changed since it stopped syncing is sent under a version above every one of it
+  this device sent (Android: max(own time, old `u` + 1); the extension, whose local changes get
+  a new `u` also while not syncing: max(own time, current `u`) for a version it made), and an
+  unchanged record may keep its version as it is. The marking is done before the device saves
+  `S` and starts syncing, so a marking cut short leaves it not syncing and is done again when
+  the user starts or joins again.
 - **Snapshots**: every 7 days, or after 2,000 deltas since the last snapshot, a device uploads
   its whole state (every record, tombstones and clears included) as a snapshot: one to four
   parts, each at most 1.5 MB sealed, sent with `base` = its cursor after its last pull and
@@ -170,10 +181,13 @@ All bodies are JSON (`Content-Type: application/json`), UTF-8. Errors are
   `{"kind":"snapshot","blob":"<sealed>","group":"<random id>","part":0,"parts":3,"base":1234}`.
   `blob` at most 1,500,000 characters, a snapshot at most 4 parts (413 `too_large`). A space
   holds at most 50 MB of blobs and the whole post box 400 MB (507 `space_full`; a snapshot that
-  frees at least as much as it adds is still accepted, so a full space can be compacted). Answer `{"id": <batch id>}`; ids grow strictly and are never reused, even after a space was deleted
-  and made again (one counter for the whole post box). When the
-  last part of a snapshot group arrives, the group becomes the space's latest complete snapshot
-  and the post box deletes deltas with id ≤ `base` and older snapshot groups.
+  frees at least as much as it adds is still accepted, so a full space can be compacted). A
+  snapshot whose `base` is above the highest batch id the post box holds is refused (400
+  `bad_request`): a device's cursor is never above it. Answer `{"id": <batch id>}`; ids grow
+  strictly and are never reused, even after a space was deleted and made again (one counter for
+  the whole post box). When the last part of a snapshot group arrives, the group becomes the
+  space's latest complete snapshot and the post box deletes deltas with id ≤ `base` and older
+  snapshot groups.
 - `GET /v1/spaces/{spaceId}/batches?after={cursor}&limit={n}` (`n` ≤ 200, default 100): deltas
   with id > cursor in id order: `{"batches":[{"id":..,"device":"..","kind":"delta","blob":"..",
   "at":<ms>}], "more": true|false, "oldest": <smallest delta id kept, or null>,
@@ -237,13 +251,21 @@ build setting) and can be changed in an advanced setting; every QR code carries 
   successful sync and the last error in plain words.
 - A batch that cannot be opened (wrong key, damaged) is skipped and counted in Diagnostics.
 - 404 `no_space` (the post box deleted a space unused for 180 days, or lost it): the device
-  creates it again with the same `S` (`PUT`, same id and token), sets its cursor to 0, marks its
-  whole library dirty and pushes, as when it started syncing. Batch ids are never reused (not
-  even across spaces), so the space's other devices, whose cursors are below the new ids, pick
-  the new batches up as usual.
+  marks every record it holds to be sent again with the version it has, tombstones and clears
+  included (these removals belong to this space: not the joining rule of section 4), then sets
+  its cursor to 0, creates the space again with the same `S` (`PUT`, same id and token) and
+  pushes. Marking first means a reset cut short is done again at the next sync. Batch ids are
+  never reused (not even across spaces), so the space's other devices, whose cursors are below
+  the new ids, pick the new batches up as usual.
 - A post box that lost its database or was restored from an older copy gives out ids again from
-  a lower number. A device whose cursor is above the answer's `last` therefore sets its cursor
-  to 0, pulls everything and marks its whole library dirty (as for `no_space`, without making the
-  space again unless the post box says `no_space`), so the post box gets back what it lost.
+  a lower number. A device keeps the highest id the post box gave its own uploads (deltas and
+  snapshot parts; reset with its cursor), since its cursor stays below its last push until the
+  next pull. When its cursor or that id is above an answer's `last`, it marks every record as
+  for `no_space`, sets its cursor to 0 and pulls everything (making the space again only if the
+  post box says `no_space`), so the post box gets back what it lost. This sees the loss only
+  until new uploads lift `last` again above what the device holds; a device that does not sync
+  in that time misses it. So after restoring the post box's database from an older copy, or
+  making it anew, stop syncing on every device, then start on one and join from the others (the
+  post box's README says so).
 - Nothing about the library is ever sent unencrypted. The post box sees space ids, device ids,
   sizes, times and IP addresses.

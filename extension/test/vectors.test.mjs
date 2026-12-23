@@ -148,3 +148,12 @@ for (const c of V.clears) {
         }
     });
 }
+
+test('clears: a clear of a type that cannot be cleared (a later version) is not applied', () => {
+    // SPEC 3: only watch and search have clears; another clear is kept and passed on (as on Android).
+    const sub = { t: 'sub', k: 'UCchan', x: false, name: 'Chan', at: 1000, u: 1000, d: 'B' };
+    const clear = { t: 'clear', k: 'sub', u: 5000, d: 'A', x: false };
+    assert.equal(applyClear(sub, clear), sub);
+    const watch = { t: 'watch', k: 'old1', x: false, u: 4000, d: 'B' };
+    assert.equal(applyClear(watch, { ...clear, k: 'watch' }).x, true);
+});

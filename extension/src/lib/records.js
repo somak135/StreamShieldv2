@@ -76,10 +76,11 @@ export function merge(local, incoming) {
 /**
  * A record of a type that was cleared (`clear` record for its type, `u` below the clear's)
  * counts as a tombstone. It takes the clear's `(u, d)`, so it is the same whichever arrived
- * first.
+ * first. Only `watch` and `search` can be cleared (SPEC 3): a clear of another type, from a
+ * later version, is kept and passed on but not applied, as on Android.
  */
 export function applyClear(r, clear) {
-    if (!clear || clear.x === true || !r || r.t !== clear.k) return r;
+    if (!clear || clear.x === true || !r || r.t !== clear.k || !CLEARABLE.includes(clear.k)) return r;
     if ((Number(r.u) || 0) >= (Number(clear.u) || 0)) return r;
     return tombstone(r, clear.u, clear.d);
 }

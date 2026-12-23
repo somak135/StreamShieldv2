@@ -100,6 +100,12 @@ npx wrangler d1 execute streamshield-sync --remote --command "DELETE FROM batche
 
 Your own space is the one whose `last_used` and number of devices match yours.
 
+**Never restore the database from an older copy** (D1 Time Travel) or delete and make it again
+while devices sync with it, unless you then do this on every device: Stop syncing, start
+syncing again on one, and join from the others. The devices notice a lost database only for a
+while (SPEC section 7); one that was offline then would skip what the others send next. Starting
+again this way loses nothing on the devices: each keeps its library and sends it again.
+
 ## API
 
 As in SPEC section 5. All answers are JSON with `Access-Control-Allow-Origin: *`;
@@ -171,7 +177,7 @@ How this post box does what SPEC asks, and decisions where SPEC leaves room:
 - **Snapshot groups.** A group's `parts` and `base` are fixed by its first part (later parts that
   differ: 400). A part sent again answers the id stored the first time, and completes the group
   if all its parts are there but completing failed earlier (the first try got an error).
-  `base` may not exceed the largest batch id ever given out (400). A group has at most 4 parts
+  `base` may not exceed the highest batch id the post box holds (400). A group has at most 4 parts
   (6 MB sealed; more: 413 `too_large`): `GET /snapshot` sends every part in one answer, at
   about 1.5 ms of CPU per part, and the free plan allows 10 ms of CPU per request. A library
   of tens of thousands of videos fits. After deploying, `npx wrangler tail` shows each
