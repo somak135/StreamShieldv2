@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.ImportExport
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Speed
@@ -205,6 +206,8 @@ fun SettingsScreen(
     /** App updates (update/AppUpdater.kt): this version, the daily check, Check now / Update. */
     updateState: com.example.update.UpdateUiState = com.example.update.UpdateUiState(),
     onToggleUpdateChecks: (Boolean) -> Unit = {},
+    /** "Test builds": every push instead of numbered releases (`preferences.nightlyUpdates`). */
+    onToggleNightlyUpdates: (Boolean) -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
     onStartUpdate: () -> Unit = {},
     /** "Dismiss" on the release notice shown in the App card ([updateState]'s notice). */
@@ -494,6 +497,8 @@ fun SettingsScreen(
                         state = updateState,
                         checksOn = preferences.updateChecks,
                         onToggleChecks = onToggleUpdateChecks,
+                        nightlyOn = preferences.nightlyUpdates,
+                        onToggleNightly = onToggleNightlyUpdates,
                         onCheckNow = onCheckForUpdates,
                         onUpdate = onStartUpdate,
                         onDismissNotice = onDismissNotice
@@ -524,6 +529,7 @@ fun SettingsScreen(
                         crashes = crashState,
                         // The Copy header's settings line (never the post box or keys).
                         settingsLine = AppReport.settingsLine(preferences, sync.on),
+                        updatesLine = AppReport.updatesLine(preferences),
                         showStartTime = preferences.showStartTime,
                         onToggleShowStartTime = onToggleShowStartTime,
                         botChecks = botChecks
@@ -896,6 +902,8 @@ private fun DiagnosticsCard(
     sync: SyncUiState,
     crashes: CrashState,
     settingsLine: String,
+    /** The Copy header's "Updates:" line (AppReport.updatesLine). */
+    updatesLine: String,
     showStartTime: Boolean,
     onToggleShowStartTime: (Boolean) -> Unit,
     botChecks: BotCheckStats = BotCheckStats()
@@ -953,7 +961,8 @@ private fun DiagnosticsCard(
                 SettingFullDivider()
                 DiagnosticsData(
                     diagnosticItems(lastStart, pipStats, tapFixes, autoplay, upNext, fallback, recStats, askTrace, recentBlocked, sync, crashes, botChecks = botChecks),
-                    settingsLine = settingsLine
+                    settingsLine = settingsLine,
+                    updatesLine = updatesLine
                 )
             }
         }
@@ -963,10 +972,11 @@ private fun DiagnosticsCard(
 /**
  * The numbers, across the card (they need the width): not on the rows' text column. The first
  * heading shares its line with Copy, which copies them under a header saying which build, phone,
- * Android and WebView they come from ([AppReport.header], with [settingsLine]).
+ * Android and WebView they come from and which builds the phone takes ([AppReport.header], with
+ * [settingsLine] and [updatesLine]).
  */
 @Composable
-private fun DiagnosticsData(items: List<DiagnosticItem>, settingsLine: String) {
+private fun DiagnosticsData(items: List<DiagnosticItem>, settingsLine: String, updatesLine: String) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -983,7 +993,7 @@ private fun DiagnosticsData(items: List<DiagnosticItem>, settingsLine: String) {
                 text = "Copy",
                 onClick = {
                     fun copy(info: AppInfo) {
-                        clipboard.setText(AnnotatedString(diagnosticsText(AppReport.diagnosticsHeader(info, settingsLine), items)))
+                        clipboard.setText(AnnotatedString(diagnosticsText(AppReport.diagnosticsHeader(info, settingsLine, updatesLine), items)))
                         // Android 13 and later show their own note when something is copied.
                         if (Build.VERSION.SDK_INT < 33) Toast.makeText(context, "Diagnostics copied", Toast.LENGTH_SHORT).show()
                     }
@@ -1171,6 +1181,11 @@ internal fun appUpdateStatus(state: com.example.update.UpdateUiState, now: Long 
         state.officialKey == null && com.example.update.UpdateRule.isNewer(state.latest, state.installedCode) -> "Checking…"
         state.available -> "Version ${state.latest?.versionCode} is available"
         state.checkFailed -> "Couldn't reach GitHub just now; tries again later"
+        // A test build after switching to releases: kept until a newer release, never replaced
+        // by an older one.
+        state.aheadOfRelease -> "Newer than the latest release; updates with the next one"
+        state.nothingReleased && state.channel == com.example.update.UpdateChannel.STABLE && state.lastCheckAt > 0L ->
+            "No release yet · checked ${formatAgo(state.lastCheckAt, now)}"
         state.lastCheckAt > 0L -> "Up to date · checked ${formatAgo(state.lastCheckAt, now)}"
         else -> "Not checked yet"
     }
@@ -1178,15 +1193,18 @@ internal fun appUpdateStatus(state: com.example.update.UpdateUiState, now: Long 
 
 /**
  * Settings' "App" card: this version with its commit, "Check for updates" (once a day, from
- * GitHub) and Check now / Update, and a note from StreamShield when there is one (also on the You
- * tab). Builds made elsewhere than GitHub (versionCode 1) do not look for updates, and a copy
- * signed with another key is not offered GitHub's (it updates from where it came from).
+ * GitHub), "Test builds" (every push instead of numbered releases) and Check now / Update, and a
+ * note from StreamShield when there is one (also on the You tab). Builds made elsewhere than
+ * GitHub (versionCode 1) do not look for updates, and a copy signed with another key is not
+ * offered GitHub's (it updates from where it came from).
  */
 @Composable
 private fun AppUpdateCard(
     state: com.example.update.UpdateUiState,
     checksOn: Boolean,
     onToggleChecks: (Boolean) -> Unit,
+    nightlyOn: Boolean,
+    onToggleNightly: (Boolean) -> Unit,
     onCheckNow: () -> Unit,
     onUpdate: () -> Unit,
     onDismissNotice: (String) -> Unit
@@ -1219,6 +1237,17 @@ private fun AppUpdateCard(
                 checked = checksOn,
                 onCheckedChange = onToggleChecks,
                 testTag = "setting_update_checks"
+            )
+            SettingDivider()
+            // Releases by default; every push for those who want it first (the owner's choice).
+            // A change looks at the chosen builds at once (StreamShieldViewModel).
+            SettingSwitchRow(
+                icon = Icons.Default.Science,
+                title = "Test builds",
+                subtitle = "Every change arrives here first; may be less stable",
+                checked = nightlyOn,
+                onCheckedChange = onToggleNightly,
+                testTag = "setting_nightly_updates"
             )
         }
         state.notice?.let { notice ->

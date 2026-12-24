@@ -3182,6 +3182,15 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     val updateState: StateFlow<com.example.update.UpdateUiState> = updater.state
 
     init {
+        // The channel (Settings → App → Test builds). The first start of a build with channels
+        // makes the updater's decision the setting (on for a phone that had been getting every
+        // push); from then on the setting leads, and a change looks at the new channel at once.
+        // Read from DataStore itself, not `preferences` (its first value is the default, not
+        // what is stored).
+        viewModelScope.launch {
+            prefsRepo.settleNightlyUpdates(updater.state.value.channel == com.example.update.UpdateChannel.NIGHTLY)
+            prefsRepo.preferencesFlow.map { it.nightlyUpdates }.distinctUntilChanged().collect { updater.setChannel(it) }
+        }
         // Once a day: first 10 s after start (not to slow the first video), then looked at hourly.
         viewModelScope.launch {
             delay(UPDATE_FIRST_CHECK_MS)
@@ -3206,6 +3215,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     fun toggleUpdateChecks(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setUpdateChecks(enabled) }
+    }
+
+    /** Settings → App → Test builds (the updater follows the setting, see above). */
+    fun toggleNightlyUpdates(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setNightlyUpdates(enabled) }
     }
 
     // -------------------------------------------------------------------------------------------
@@ -3253,14 +3267,20 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     init {
         // What a crash report needs from here, copied as plain strings whenever it changes: the
-        // settings line, and the post box address the report must leave out. Strings, not
-        // lambdas reading this ViewModel: those kept a cleared ViewModel alive for the rest of
-        // the process (a download worker, the playback service), and the copies outlive it.
+        // settings and update lines, and the post box address the report must leave out.
+        // Strings, not lambdas reading this ViewModel: those kept a cleared ViewModel alive for
+        // the rest of the process (a download worker, the playback service), and the copies
+        // outlive it.
         viewModelScope.launch {
             combine(preferences, syncState) { p, s ->
-                com.example.diagnostics.AppReport.settingsLine(p, s.on) to s.serverUrl.ifBlank { p.syncServerUrl }
-            }.distinctUntilChanged().collect { (line, postBox) ->
+                Triple(
+                    com.example.diagnostics.AppReport.settingsLine(p, s.on),
+                    com.example.diagnostics.AppReport.updatesLine(p),
+                    s.serverUrl.ifBlank { p.syncServerUrl }
+                )
+            }.distinctUntilChanged().collect { (line, updates, postBox) ->
                 com.example.diagnostics.AppReport.settingsSnapshot = line
+                com.example.diagnostics.AppReport.updatesSnapshot = updates
                 com.example.diagnostics.CrashReports.postBox = postBox.ifBlank { null }
             }
         }

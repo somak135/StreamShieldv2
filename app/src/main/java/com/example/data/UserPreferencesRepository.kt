@@ -66,6 +66,13 @@ data class ShieldPreferencesState(
     /** Look once a day for a newer build on GitHub (update/UpdateRule.kt). On by default. */
     val updateChecks: Boolean = true,
     /**
+     * "Test builds": updates from every push to main instead of numbered releases
+     * (update/UpdateRule.kt, UpdateChannel). Off for a new install; on for a phone that had been
+     * updating from every push before channels existed (decided once at the first start,
+     * [UserPreferencesRepository.settleNightlyUpdates]).
+     */
+    val nightlyUpdates: Boolean = false,
+    /**
      * Library sync's post box address (Settings → Sync → Post box); empty = the build's own
      * (BuildConfig.SYNC_URL). Only used to start syncing: a device that joins takes the address
      * from the code it scans.
@@ -118,6 +125,7 @@ class UserPreferencesRepository(private val context: Context) {
         val ASK_ENABLED = booleanPreferencesKey("ask_enabled")
         val ASK_LANGUAGE = stringPreferencesKey("ask_language")
         val UPDATE_CHECKS = booleanPreferencesKey("update_checks")
+        val NIGHTLY_UPDATES = booleanPreferencesKey("nightly_updates")
         val SYNC_SERVER_URL = stringPreferencesKey("sync_server_url")
         /** Removed settings, deleted once at start ([dropRemovedSettings]). */
         val REMOVED_USB_INSPECTION = booleanPreferencesKey("usb_inspection")
@@ -156,6 +164,7 @@ class UserPreferencesRepository(private val context: Context) {
             askEnabled = prefs[Keys.ASK_ENABLED] ?: false,
             askLanguage = AskPrompts.language(prefs[Keys.ASK_LANGUAGE]),
             updateChecks = prefs[Keys.UPDATE_CHECKS] ?: true,
+            nightlyUpdates = prefs[Keys.NIGHTLY_UPDATES] ?: false,
             syncServerUrl = prefs[Keys.SYNC_SERVER_URL] ?: "",
             smartSizeMb = prefs[Keys.SMART_SIZE_MB] ?: 1024,
             upNextCacheEnabled = prefs[Keys.UP_NEXT_CACHE] ?: true,
@@ -233,6 +242,7 @@ class UserPreferencesRepository(private val context: Context) {
         .put("askEnabled", p.askEnabled)
         .put("askLanguage", p.askLanguage)
         .put("updateChecks", p.updateChecks)
+        .put("nightlyUpdates", p.nightlyUpdates)
         .put("syncServerUrl", p.syncServerUrl)
         .put("smartSizeMb", p.smartSizeMb)
         .put("upNextCacheEnabled", p.upNextCacheEnabled)
@@ -264,6 +274,7 @@ class UserPreferencesRepository(private val context: Context) {
             bool("showStartTime", Keys.SHOW_START_TIME)
             bool("askEnabled", Keys.ASK_ENABLED)
             bool("updateChecks", Keys.UPDATE_CHECKS)
+            bool("nightlyUpdates", Keys.NIGHTLY_UPDATES)
             if (json.has("askLanguage")) prefs[Keys.ASK_LANGUAGE] = AskPrompts.language(json.optString("askLanguage"))
             // Only an address: a backup from a phone that used the build's own keeps the one set here.
             json.optString("syncServerUrl").trim().takeIf { it.isNotEmpty() }?.let { prefs[Keys.SYNC_SERVER_URL] = it }
@@ -301,6 +312,19 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setUpdateChecks(enabled: Boolean) {
         context.dataStore.edit { it[Keys.UPDATE_CHECKS] = enabled }
+    }
+
+    suspend fun setNightlyUpdates(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.NIGHTLY_UPDATES] = enabled }
+    }
+
+    /**
+     * The first start of a build with update channels: the channel the updater decided (on for a
+     * phone that had been getting every push, [com.example.update.UpdateRule.startChannel])
+     * becomes the setting. A setting already there (chosen before, or from a backup) stays.
+     */
+    suspend fun settleNightlyUpdates(nightly: Boolean) {
+        context.dataStore.edit { if (Keys.NIGHTLY_UPDATES !in it) it[Keys.NIGHTLY_UPDATES] = nightly }
     }
 
     /** Library sync's post box address; blank = the build's own. */

@@ -33,6 +33,17 @@ val gitCommit: String = run {
 fun syncNetworkConfig(localPostBox: Boolean) =
   if (localPostBox) "@xml/network_security_config_local" else "@xml/network_security_config"
 
+/**
+ * -PupdateBaseUrl=http://10.0.2.2:8766: a stand-in for GitHub's releases while testing the in-app
+ * update (update/UpdateRule.kt reads <base>/stable/version.json, <base>/nightly/StreamShield.apk
+ * ...). Only test builds get it (debug, or made with -PwebviewDebug=true; the app checks the same
+ * again); every other build gets "" and reads GitHub.
+ */
+fun updateBaseUrlField(testBuild: Boolean): String {
+  val url = if (testBuild) ((project.findProperty("updateBaseUrl") as String?) ?: "").trim() else ""
+  return "\"" + url.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+}
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -63,6 +74,8 @@ android {
     // Plain http to a post box on the PC (10.0.2.2, localhost) only in test builds: debug, or
     // any build made with -PwebviewDebug=true. SyncCodec.LOCAL_HTTP_ALLOWED matches it.
     manifestPlaceholders["networkSecurityConfig"] = syncNetworkConfig(webviewDebug)
+    // The in-app update's stand-in for GitHub (see updateBaseUrlField); "" unless a test build.
+    buildConfigField("String", "UPDATE_BASE_URL", updateBaseUrlField(webviewDebug))
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -97,6 +110,7 @@ android {
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
       manifestPlaceholders["networkSecurityConfig"] = syncNetworkConfig(true)
+      buildConfigField("String", "UPDATE_BASE_URL", updateBaseUrlField(true))
     }
     // The build for daily use: like debug (same application id and debug key, so it installs over
     // debug and GitHub builds), but not debuggable and optimized by R8, which makes the app's own
@@ -111,6 +125,8 @@ android {
       signingConfig = signingConfigs.getByName("debugConfig")
       // Not debug's (initWith copied it): the phone's build keeps Android's network defaults.
       manifestPlaceholders["networkSecurityConfig"] = syncNetworkConfig(webviewDebug)
+      // Nor debug's stand-in for GitHub: the phone's build reads GitHub's releases.
+      buildConfigField("String", "UPDATE_BASE_URL", updateBaseUrlField(webviewDebug))
     }
   }
   compileOptions {

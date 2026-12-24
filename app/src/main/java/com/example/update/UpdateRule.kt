@@ -1,11 +1,13 @@
 package com.example.update
 
+import com.example.BuildConfig
 import org.json.JSONObject
 
 /**
- * The newest build on GitHub, from the `version.json` the "Build APK" workflow publishes next to
- * StreamShield.apk on the "latest" release: the workflow run number (= the APK's versionCode),
- * the commit, when it was built, the commit's subject line, and the APK's size and SHA-256.
+ * The newest build of a channel, from the `version.json` the "Build APK" workflow publishes next
+ * to StreamShield.apk (on the "latest" pre-release for test builds, on each version's release for
+ * releases): the workflow run number (= the APK's versionCode), the commit, when it was built,
+ * the commit's subject line, and the APK's size and SHA-256.
  */
 data class LatestBuild(
     val versionCode: Int,
@@ -15,6 +17,23 @@ data class LatestBuild(
     val size: Long,
     val sha256: String
 )
+
+/**
+ * Which builds a phone takes (Settings → App → Test builds; the owner's decision, December 2026:
+ * numbered releases for everyone, every push for those who ask for it). The workflow numbers
+ * the builds of both from one counter (its run number = versionCode), so a code is newer than
+ * every code built before it, whichever channel either came from.
+ */
+enum class UpdateChannel(val key: String) {
+    /** Numbered releases: a version tag (v1.2.0) builds one, GitHub's newest release marked "latest". */
+    STABLE("stable"),
+    /** Every push to main: the "latest" pre-release, the address phones used before channels. */
+    NIGHTLY("nightly");
+
+    companion object {
+        fun of(key: String?): UpdateChannel? = entries.firstOrNull { it.key == key }
+    }
+}
 
 /**
  * When the app looks for an update and whether it offers one (owner's request, December 2026:
@@ -28,12 +47,25 @@ data class LatestBuild(
  *   until an even newer build comes (Settings still shows it).
  * - Offered only to a copy signed with StreamShield's key ([AppSigning]): a copy signed with
  *   another key gets its updates from wherever it came from (AppUpdater checks that).
+ * - From the chosen [UpdateChannel]. Never an older build: a phone that took test builds and
+ *   switches to releases keeps its build until a newer release is out ([aheadOfRelease]).
  */
 object UpdateRule {
     /** StreamShield's home on GitHub (releases, the changelog, the sync guide). */
     const val REPO = "https://github.com/somak135/StreamShieldv2"
+    /**
+     * Test builds: the "latest" pre-release, replaced by every push to main. The address every
+     * build before channels reads, so those phones keep updating: do not change it.
+     */
     const val VERSION_URL = "$REPO/releases/download/latest/version.json"
     const val APK_URL = "$REPO/releases/download/latest/StreamShield.apk"
+    /**
+     * Releases: GitHub sends `/releases/latest/download/<file>` to that file on the newest release
+     * marked "latest" (a version tag's; pre-releases never are), and answers 404 while there is
+     * none or it lacks the file.
+     */
+    const val STABLE_VERSION_URL = "$REPO/releases/latest/download/version.json"
+    const val STABLE_APK_URL = "$REPO/releases/latest/download/StreamShield.apk"
     const val CHANGES_URL = "$REPO/blob/main/CHANGELOG.md"
     /** Where problems are reported (the crash card's "Report on GitHub"; nothing is put in the link). */
     const val NEW_ISSUE_URL = "$REPO/issues/new/choose"
@@ -42,6 +74,61 @@ object UpdateRule {
     /** A downloaded APK larger than this is not ours (the app is about 4-5 MB). */
     const val MAX_APK_BYTES = 64L * 1024 * 1024
 
+    /**
+     * Test builds of the app only: a stand-in for GitHub (`-PupdateBaseUrl=http://10.0.2.2:8766`
+     * reads `<base>/stable/version.json`, `<base>/nightly/StreamShield.apk` ...). Empty in every
+     * other build, so published builds always read GitHub.
+     */
+    val TEST_BASE_URL: String by lazy {
+        testBaseUrl(BuildConfig.UPDATE_BASE_URL, testBuild = BuildConfig.DEBUG || BuildConfig.WEBVIEW_DEBUG)
+    }
+
+    /** [configured] without a trailing slash, only in a test build and only an http(s) address. */
+    internal fun testBaseUrl(configured: String, testBuild: Boolean): String {
+        val base = configured.trim().trimEnd('/')
+        return if (testBuild && (base.startsWith("http://") || base.startsWith("https://"))) base else ""
+    }
+
+    /** Where [channel]'s `version.json` is: GitHub, or `<base>/<channel>/version.json` in a test build. */
+    fun versionUrl(channel: UpdateChannel, base: String = TEST_BASE_URL): String = when {
+        base.isNotEmpty() -> "$base/${channel.key}/version.json"
+        channel == UpdateChannel.STABLE -> STABLE_VERSION_URL
+        else -> VERSION_URL
+    }
+
+    /** Where [channel]'s APK is (see [versionUrl]). */
+    fun apkUrl(channel: UpdateChannel, base: String = TEST_BASE_URL): String = when {
+        base.isNotEmpty() -> "$base/${channel.key}/StreamShield.apk"
+        channel == UpdateChannel.STABLE -> STABLE_APK_URL
+        else -> APK_URL
+    }
+
+    /**
+     * The channel a phone takes when none is recorded yet: decided once, at the first start of a
+     * build that knows channels, and kept. A phone whose earlier build had already looked for
+     * updates ([keptTestBuild]: it kept a `version.json` from the "latest" pre-release) has been
+     * getting every push, and stays on test builds; a new install takes releases.
+     */
+    fun startChannel(recorded: UpdateChannel?, keptTestBuild: Boolean): UpdateChannel =
+        recorded ?: if (keptTestBuild) UpdateChannel.NIGHTLY else UpdateChannel.STABLE
+
+    /**
+     * Whether an answer means "nothing published here", which is no update and no failure:
+     * releases before the first version tag (GitHub's 404), or a release without (or with an
+     * empty) version.json. The "latest" pre-release always exists, except for the seconds the
+     * workflow replaces it: a 404 there is a failure, looked at again within the hour.
+     */
+    fun nothingPublished(channel: UpdateChannel, httpCode: Int, body: String): Boolean =
+        channel == UpdateChannel.STABLE && (httpCode == 404 || (httpCode in 200..299 && body.isBlank()))
+
+    /**
+     * On releases with this build newer than the newest release (it came from test builds): nothing
+     * is offered until a newer release comes, never an older build.
+     */
+    fun aheadOfRelease(channel: UpdateChannel, latest: LatestBuild?, installedCode: Int): Boolean =
+        channel == UpdateChannel.STABLE && latest != null && looksForUpdates(installedCode) &&
+            latest.versionCode < installedCode
+
     /** Builds from GitHub's workflow have versionCode > 1; other builds don't look for updates. */
     fun looksForUpdates(installedCode: Int): Boolean = installedCode > 1
 
@@ -49,6 +136,7 @@ object UpdateRule {
         enabled && looksForUpdates(installedCode) &&
             (lastCheckAt <= 0L || now - lastCheckAt >= CHECK_EVERY_MS || lastCheckAt > now)
 
+    /** Newer than this build: the only builds ever offered (codes grow across both channels). */
     fun isNewer(latest: LatestBuild?, installedCode: Int): Boolean =
         latest != null && looksForUpdates(installedCode) && latest.versionCode > installedCode
 
@@ -76,8 +164,9 @@ object UpdateRule {
 
     /**
      * Settings → App's title: the version code, then the version name with the commit. GitHub's
-     * builds are named after their commit already ("Version 46 · dev-78892a3"); other builds get
-     * it added ("Version 1 · 1.0 (abc1234)"), and none when it is unknown (AI Studio).
+     * test builds are named after their commit already ("Version 46 · dev-78892a3"); releases
+     * ("Version 50 · 1.2.0 (78892a3)") and other builds get it added ("Version 1 · 1.0 (abc1234)"),
+     * and none when it is unknown (AI Studio).
      */
     fun versionTitle(code: Int, name: String, commit: String): String {
         val short = commit.trim().lowercase().takeIf { it.matches(Regex("[0-9a-f]{7,40}")) }?.take(7).orEmpty()

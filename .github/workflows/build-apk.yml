@@ -4,14 +4,19 @@
 # "StreamShield-apk" artifact and (pushes to main) published as the "latest" pre-release, whose
 # download link needs no GitHub account when the repository is public. Pushing a version tag
 # (v1.0.0, v1.1.0, ...) publishes a permanent release named after the tag instead.
-# The "latest" release also carries version.json, which the app's update check reads
-# (update/UpdateRule.kt); pushes that only change documentation, the sync post box
-# (sync/server and its own workflow) or the browser extension (extension/ and its own workflow)
-# build nothing, so phones are not offered an "update" with the same app. (Those two workflow
-# files were missing from the list until December 2026: a change to the extension's release
-# notes started an app build.) The same goes for notice.json, the notice the apps show when
-# YouTube breaks something (docs/DEVELOPMENT.md, "Notices"): the owner edits it on GitHub, and it
-# reaches phones without a build. And for the issue forms (.github/ISSUE_TEMPLATE).
+# Both carry version.json, which the app's update check reads (update/UpdateRule.kt): phones with
+# Settings → App → Test builds on read the "latest" pre-release (every push; the address phones
+# used before there were two channels, so keep it), the others GitHub's newest release marked
+# "latest" (.../releases/latest/download/version.json, the newest version tag's). The versionCode
+# is the run number in both, one counter, so a build is always newer than every build before it,
+# whichever channel either came from (the app never offers an older one). Pushes to main that only
+# change documentation, the sync post box (sync/server and its own workflow) or the browser
+# extension (extension/ and its own workflow) build nothing, so phones are not offered an
+# "update" with the same app (GitHub does not apply paths-ignore to tags: a version tag always
+# builds). (Those two workflow files were missing from the list until December 2026: a change to
+# the extension's release notes started an app build.) The same goes for notice.json, the notice
+# the apps show when YouTube breaks something (docs/DEVELOPMENT.md, "Notices"): the owner edits it
+# on GitHub, and it reaches phones without a build. And for the issue forms (.github/ISSUE_TEMPLATE).
 #
 # Three jobs. The page-script tests (shield.js in headless Chromium) and the build with the JVM
 # unit tests run side by side, so a failure in one is known without waiting for the other and
@@ -249,14 +254,16 @@ jobs:
 
       # A version tag: a permanent release, marked as the repository's latest release, so
       # .../releases/latest leads to it. Its notes are GitHub's generated ones, with the signing
-      # certificate put before them (gh puts --notes before generated notes).
+      # certificate put before them (gh puts --notes before generated notes). It carries
+      # version.json too: the app's releases channel reads .../releases/latest/download/
+      # version.json and .../StreamShield.apk (a release without them is "nothing released").
       - name: Publish the version release
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp dist/StreamShield.apk "dist/StreamShield-$GITHUB_REF_NAME.apk"
-          gh release create "$GITHUB_REF_NAME" "dist/StreamShield-$GITHUB_REF_NAME.apk" dist/StreamShield.apk \
+          gh release create "$GITHUB_REF_NAME" "dist/StreamShield-$GITHUB_REF_NAME.apk" dist/StreamShield.apk dist/version.json \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --latest \

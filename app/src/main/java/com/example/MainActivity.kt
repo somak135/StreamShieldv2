@@ -1439,6 +1439,7 @@ fun StreamShieldApp(
                     onSetAskLanguage = viewModel::setAskLanguage,
                     updateState = updateState,
                     onToggleUpdateChecks = viewModel::toggleUpdateChecks,
+                    onToggleNightlyUpdates = viewModel::toggleNightlyUpdates,
                     onCheckForUpdates = viewModel::checkForUpdates,
                     onStartUpdate = viewModel::startUpdate,
                     onDismissNotice = viewModel::dismissReleaseNotice,

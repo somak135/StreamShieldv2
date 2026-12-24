@@ -45,7 +45,12 @@ data class UpdateUiState(
     val officialKey: Boolean? = null,
     /** A release notice for this build (`notice.json`, [NoticeRule]) not dismissed; null for none. */
     val notice: ReleaseNotice? = null,
+    /** The builds this phone takes (Settings → App → Test builds). */
+    val channel: UpdateChannel = UpdateChannel.STABLE,
+    /** The newest build of [channel], as last checked (null: not checked, or nothing published). */
     val latest: LatestBuild? = null,
+    /** The last check of [channel] found nothing published (releases before the first version tag). */
+    val nothingReleased: Boolean = false,
     val dismissedCode: Int = 0,
     val lastCheckAt: Long = 0L,
     val checking: Boolean = false,
@@ -66,19 +71,24 @@ data class UpdateUiState(
             (available && (needsPermission || error.isNotEmpty()))
     /** "Version 46 · dev-78892a3" (Settings → App). */
     val versionTitle: String get() = UpdateRule.versionTitle(installedCode, installedName, installedCommit)
+    /** On releases with a newer build than the newest release: it stays until a newer release. */
+    val aheadOfRelease: Boolean get() = UpdateRule.aheadOfRelease(channel, latest, installedCode)
 }
 
 /**
  * Looks for a newer build on GitHub, downloads it and installs it (Settings → "Check for updates"
- * and the You tab's card; [UpdateRule] says when). Only a copy signed with StreamShield's key
- * ([AppSigning]) is offered updates. The download must match the published size and SHA-256 and
- * be StreamShield signed with that key (Android itself also only installs it over this app if it
- * is signed with the same key). The same check fetches the release notices ([NoticeRule]); their
- * failures are silent. The install goes through Android's [PackageInstaller]: once StreamShield
- * may install apps (Android's "Install unknown apps", asked the first time), Android 12+ installs
- * its own update without asking again ([PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED]
- * with the UPDATE_PACKAGES_WITHOUT_USER_ACTION permission); older versions show their own
- * confirmation.
+ * and the You tab's card; [UpdateRule] says when). It looks in the chosen [UpdateChannel]:
+ * releases, or every push with Settings → App → Test builds ([setChannel]). The channel is also
+ * recorded here, so the first state after start is already the right channel's; the first start
+ * of a build with channels decides it once ([UpdateRule.startChannel]). Only a copy signed with
+ * StreamShield's key ([AppSigning]) is offered updates. The download must match the published
+ * size and SHA-256 and be StreamShield signed with that key (Android itself also only installs it
+ * over this app if it is signed with the same key). The same check fetches the release notices
+ * ([NoticeRule]); their failures are silent. The install goes through Android's
+ * [PackageInstaller]: once StreamShield may install apps (Android's "Install unknown apps", asked
+ * the first time), Android 12+ installs its own update without asking again
+ * ([PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED] with the
+ * UPDATE_PACKAGES_WITHOUT_USER_ACTION permission); older versions show their own confirmation.
  * Android then stops the app; [PackageReplacedReceiver] posts "StreamShield updated".
  *
  * Main thread, except the network and file work (on [Dispatchers.IO]).
@@ -95,12 +105,29 @@ class AppUpdater(
     /** Android's answer about this copy's key ([AppSigning]; null when it would not say; a stand-in in tests). */
     private val installedKey: () -> Boolean? = { AppSigning.installedIsOfficial(context) },
     /** Whether a downloaded APK is StreamShield signed with its key ([AppSigning]; a stand-in in tests). */
-    private val apkIsOfficial: (File) -> Boolean = { AppSigning.apkIsOfficial(context, it) }
+    private val apkIsOfficial: (File) -> Boolean = { AppSigning.apkIsOfficial(context, it) },
+    /** Test builds' stand-in for GitHub ([UpdateRule.TEST_BASE_URL]); empty: GitHub. */
+    private val baseUrl: String = UpdateRule.TEST_BASE_URL
 ) {
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     /** The last notice list fetched (kept between starts, so a notice shows without a new check). */
     private var notices: List<ReleaseNotice> = prefs.getString(KEY_NOTICES, null)?.let(NoticeRule::parse).orEmpty()
+
+    /**
+     * The channel looked in (main thread). Decided once, before this build's first check can keep
+     * a version.json of its own: a phone whose earlier build kept one from the "latest"
+     * pre-release has been getting every push and stays on test builds.
+     */
+    private var channel: UpdateChannel = run {
+        val recorded = UpdateChannel.of(prefs.getString(KEY_CHANNEL, null))
+        UpdateRule.startChannel(recorded, keptTestBuild = prefs.contains(KEY_LATEST)).also {
+            if (recorded == null) prefs.edit().putString(KEY_CHANNEL, it.key).apply()
+        }
+    }
+
+    /** The channel changed during a check or a download: look again once that is over. */
+    private var lookAgain = false
 
     private val _state = MutableStateFlow(
         UpdateUiState(
@@ -109,7 +136,9 @@ class AppUpdater(
             installedCommit = installedCommit,
             officialKey = official,
             notice = pickNotice(),
-            latest = prefs.getString(KEY_LATEST, null)?.let(UpdateRule::parse),
+            channel = channel,
+            latest = kept(channel),
+            nothingReleased = prefs.getString(latestKey(channel), null) == NOTHING_PUBLISHED,
             dismissedCode = prefs.getInt(KEY_DISMISSED, 0),
             lastCheckAt = prefs.getLong(KEY_LAST_CHECK, 0L)
         )
@@ -144,6 +173,11 @@ class AppUpdater(
                 if (message != null) {
                     installFailures.value = null
                     _state.update { it.copy(installing = false, progress = -1f, error = message) }
+                    // The channel changed while Android had the install: look at the new one.
+                    if (lookAgain) {
+                        lookAgain = false
+                        check()
+                    }
                 }
             }
         }
@@ -160,6 +194,7 @@ class AppUpdater(
      */
     fun check() {
         if (_state.value.checking || _state.value.busy || !UpdateRule.looksForUpdates(installedCode)) return
+        val asked = channel
         _state.update { it.copy(checking = true) }
         scope.launch {
             // Asked again while unknown: a package manager call that failed once must not stop
@@ -167,9 +202,10 @@ class AppUpdater(
             val official = _state.value.officialKey ?: resolveOfficial()
             // Side by side: the notice request has short timeouts of its own.
             val noticesAsk = async(Dispatchers.IO) { runCatching { fetchNotices() }.getOrNull() }
-            val latest = if (official != true) null else runCatching { withContext(Dispatchers.IO) { fetchLatest() } }
-                .onFailure { android.util.Log.w("StreamShield", "Update check failed: ${it.javaClass.simpleName}: ${it.message?.take(120)}") }
-                .getOrNull()
+            // null: not asked (another key, or the key unknown); a success holding null: nothing
+            // published in that channel (releases before the first version tag).
+            val result = if (official != true) null else runCatching { withContext(Dispatchers.IO) { fetchLatest(asked) } }
+                .onFailure { android.util.Log.w("StreamShield", "Update check failed (${asked.key}): ${it.javaClass.simpleName}: ${it.message?.take(120)}") }
             // A failed notice request is silent and keeps the last list.
             val fetched = noticesAsk.await()
             if (fetched != null) {
@@ -178,20 +214,63 @@ class AppUpdater(
             }
             // Only a check that worked counts for "once a day": a failed one (no answer from
             // GitHub, or none from Android about the key) is tried again at the next hourly look.
-            // Without updates to offer, the notices were the check.
+            // Without updates to offer, the notices were the check. A channel left meanwhile
+            // keeps what was found, and the chosen one is looked at next.
             val now = System.currentTimeMillis()
-            if (latest != null) {
-                prefs.edit().putLong(KEY_LAST_CHECK, now).putString(KEY_LATEST, latestJson(latest)).apply()
-                android.util.Log.i("StreamShield", "Update check: newest ${latest.versionCode}, this is $installedCode")
-                _state.update { it.copy(checking = false, checkFailed = false, lastCheckAt = now, latest = latest, notice = pickNotice()) }
+            val current = asked == channel
+            if (result != null && result.isSuccess) {
+                val latest = result.getOrNull()
+                prefs.edit().putString(latestKey(asked), latest?.let { latestJson(it) } ?: NOTHING_PUBLISHED).apply()
+                android.util.Log.i("StreamShield", "Update check (${asked.key}): newest ${latest?.versionCode ?: "none"}, this is $installedCode")
+                if (current) {
+                    prefs.edit().putLong(KEY_LAST_CHECK, now).apply()
+                    _state.update {
+                        it.copy(checking = false, checkFailed = false, lastCheckAt = now, latest = latest,
+                            nothingReleased = latest == null, notice = pickNotice())
+                    }
+                } else {
+                    _state.update { it.copy(checking = false, notice = pickNotice()) }
+                }
             } else if (official == false && fetched != null) {
                 prefs.edit().putLong(KEY_LAST_CHECK, now).apply()
                 _state.update { it.copy(checking = false, checkFailed = false, lastCheckAt = now, notice = pickNotice()) }
             } else {
-                _state.update { it.copy(checking = false, checkFailed = true, notice = pickNotice()) }
+                _state.update { it.copy(checking = false, checkFailed = current, notice = pickNotice()) }
+            }
+            if (lookAgain || !current) {
+                lookAgain = false
+                check()
             }
         }
     }
+
+    /**
+     * Settings → App → Test builds: [nightly] takes every push, else releases. A change shows what
+     * is known of the new channel at once and looks at it now (or once the check or download
+     * going on is over). Never offers an older build: a test build newer than the newest release
+     * stays until a newer release comes ([UpdateUiState.aheadOfRelease]).
+     */
+    fun setChannel(nightly: Boolean) {
+        val next = if (nightly) UpdateChannel.NIGHTLY else UpdateChannel.STABLE
+        if (next == channel) return
+        channel = next
+        prefs.edit().putString(KEY_CHANNEL, next.key).apply()
+        _state.update {
+            it.copy(
+                channel = next,
+                latest = kept(next),
+                nothingReleased = prefs.getString(latestKey(next), null) == NOTHING_PUBLISHED,
+                checkFailed = false,
+                error = if (it.busy) it.error else "",
+                needsPermission = false
+            )
+        }
+        if (_state.value.checking || _state.value.busy) lookAgain = true else check()
+    }
+
+    /** What the last check of [channel] found (kept between starts). */
+    private fun kept(channel: UpdateChannel): LatestBuild? =
+        prefs.getString(latestKey(channel), null)?.takeIf { it != NOTHING_PUBLISHED }?.let(UpdateRule::parse)
 
     /** "Dismiss" on a release notice: it is not shown again (remembered by its id). */
     fun dismissNotice(id: String) {
@@ -244,10 +323,12 @@ class AppUpdater(
             return
         }
         _state.update { it.copy(needsPermission = false, error = "", progress = 0f) }
+        // The APK of the channel [latest] came from, even if the switch moves meanwhile.
+        val apkUrl = UpdateRule.apkUrl(channel, baseUrl)
         job = scope.launch {
             val result = runCatching {
                 withContext(Dispatchers.IO) {
-                    val apk = download(latest) { p -> _state.update { s -> s.copy(progress = p) } }
+                    val apk = download(latest, apkUrl) { p -> _state.update { s -> s.copy(progress = p) } }
                     // Size and SHA-256 matched what GitHub published; it must also be StreamShield
                     // signed with its key (a replaced release file would fail here).
                     if (!apkIsOfficial(apk)) {
@@ -262,8 +343,12 @@ class AppUpdater(
                 android.util.Log.w("StreamShield", "Update failed: ${e.javaClass.simpleName}: ${e.message?.take(160)}")
                 val message = (e as? UpdateException)?.message ?: "The update couldn't be downloaded. Check the connection and try again."
                 _state.update { it.copy(progress = -1f, installing = false, error = message) }
-                // A newer build may have replaced the one this was looking for.
-                if (e is UpdateException && e.recheck) check()
+                // A newer build may have replaced the one this was looking for, or the channel
+                // changed during the download.
+                if ((e is UpdateException && e.recheck) || lookAgain) {
+                    lookAgain = false
+                    check()
+                }
             }
         }
     }
@@ -297,21 +382,26 @@ class AppUpdater(
         }
     }
 
-    private fun fetchLatest(): LatestBuild? {
-        val request = Request.Builder().url(UpdateRule.VERSION_URL).header("Cache-Control", "no-cache").build()
+    /**
+     * [channel]'s newest build; null when nothing is published there
+     * ([UpdateRule.nothingPublished]: releases before the first version tag). Failures throw.
+     */
+    private fun fetchLatest(channel: UpdateChannel): LatestBuild? {
+        val request = Request.Builder().url(UpdateRule.versionUrl(channel, baseUrl)).header("Cache-Control", "no-cache").build()
         http.newCall(request).execute().use { response ->
+            val body = if (response.isSuccessful) response.body?.string().orEmpty() else ""
+            if (UpdateRule.nothingPublished(channel, response.code, body)) return null
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            val body = response.body?.string().orEmpty()
             return UpdateRule.parse(body) ?: throw IOException("not a version file")
         }
     }
 
     /** Downloads the published APK into the cache; it must match [latest]'s size and SHA-256. */
-    private fun download(latest: LatestBuild, onProgress: (Float) -> Unit): File {
+    private fun download(latest: LatestBuild, url: String, onProgress: (Float) -> Unit): File {
         val dir = File(context.cacheDir, "update").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
         val file = File(dir, "StreamShield-${latest.versionCode}.apk")
-        val request = Request.Builder().url(UpdateRule.APK_URL).build()
+        val request = Request.Builder().url(url).build()
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             val body = response.body ?: throw IOException("no body")
@@ -380,7 +470,17 @@ class AppUpdater(
 
     companion object {
         private const val PREFS = "app_update"
+        /**
+         * The newest test build last seen: the key builds before channels kept it under, so a
+         * phone that had one is known to have been getting every push ([UpdateRule.startChannel]).
+         */
         private const val KEY_LATEST = "latest"
+        /** The newest release last seen, or [NOTHING_PUBLISHED]. */
+        private const val KEY_LATEST_STABLE = "latest_stable"
+        /** "Checked, nothing published" (no release before the first version tag). */
+        private const val NOTHING_PUBLISHED = ""
+        /** The channel ([UpdateChannel.key]): absent until a build with channels first starts. */
+        private const val KEY_CHANNEL = "channel"
         private const val KEY_DISMISSED = "dismissed_code"
         private const val KEY_LAST_CHECK = "last_check_at"
         private const val KEY_STARTED_AT = "install_started_at"
@@ -409,6 +509,9 @@ class AppUpdater(
                 .followRedirects(true)
                 .build()
         }
+
+        private fun latestKey(channel: UpdateChannel): String =
+            if (channel == UpdateChannel.NIGHTLY) KEY_LATEST else KEY_LATEST_STABLE
 
         private fun latestJson(b: LatestBuild): String = org.json.JSONObject()
             .put("versionCode", b.versionCode).put("commit", b.commit).put("builtAt", b.builtAt)
