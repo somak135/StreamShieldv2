@@ -298,6 +298,28 @@ installs on a phone over USB.
   (`onOpenedInPage` sets `lastOpen.pageStartedAt`), or the placeholder ignores the first-frame
   report. YouTube reports such a video as playing while it still buffers (~0.6 s), so placeholder
   fallbacks keyed on "playing" must be longer than that (1.5 s; the page fallback is 1.8 s).
+- **An in-page open whose page never arrives** (found 2026-12-24: tapping a video as the network
+  dropped left a blank page, or sound with nothing on screen, for good). On m.youtube the address
+  changes ~5 ms after the tap (pushState), then one XHR (`/watch?v=…&pbj=1`) fetches the page; if
+  it fails, YouTube empties the page (player 0x0, no text, old video cued) and never retries.
+  YouTube Music fetches `/youtubei/v1/player` and `/next`, retries a failed `/player` at about
+  5 s and 10 s, then shows "Oops, something went wrong" or moves on to the next radio song.
+  `shield.js` section 16 watches each in-page open (fetch and `XMLHttpRequest.open` wrapped on
+  the player page only, keeping the native `name`/`length`, active only while a watch runs) and
+  reports `onOpenFailed` for a network error on the page or player request (music: only after
+  YouTube Music's own retry, `OPEN_MUSIC_RETRY_MS`), for no page once the requests are done
+  ("no data", or data but blank), for a request with no sign of life for 30 s ("stalled"; slow
+  but alive requests are waited for), or for no request within 15 s. `InPageOpenFallback` then
+  loads the address: at once for "blank" / "no data" (YouTube answered), and for network /
+  stalled / timeout at once when `NetworkMonitor` is online, else when it comes back (up to
+  5 min); only for the last open, while it is still wanted. Each open is numbered and registered
+  *before* `evaluateJavascript` (offline, the report arrives ~45 ms later, before the call's
+  answer), and the late answer is ignored once the fallback loaded that open. `openInPage`
+  answers 'watching' for a second tap on the open being watched (keeps the fallback) and 'no'
+  rather than 'same' for a video whose page never came. `internals.openWatch()` shows the counts.
+- **Kotlin initialises properties in textual order.** A `BrowserController` field that a
+  collector started in `init` reads must be declared before `init`; a `by lazy` declared after it
+  is still null there (two start-up crashes, December 2026).
 - **YouTube Music songs open inside the loaded page too** (December 2026). With YouTube Music
   loaded in the player page, `open` asks it to navigate itself (`openInPage` → the `yt-navigate`
   event its own links send, with a `watchEndpoint`: `videoId`, `playlistId` from `&list=`,
@@ -399,7 +421,9 @@ installs on a phone over USB.
 - **Measuring on the emulator.** After hours of use the emulator ran short of memory (swap in use)
   and every video start got 1–2 s slower, for every build. Cold-boot it (`-no-snapshot-load`)
   before comparing builds, open a fixed link (VIEW intent) rather than "the first History item"
-  (autoplay changes it), and alternate the builds.
+  (autoplay changes it), and alternate the builds. An emulator keeps the PC's DNS servers from
+  when it booted: after a VPN on the PC is turned on or off, every name lookup in it can fail
+  (`ping m.youtube.com`: unknown host) until it is cold-booted again (2026-12-24).
 - **Layout after PiP/fullscreen.** YouTube sizes its player in JavaScript. After PiP or fullscreen
   transitions, call `nudgeLayout()` or the player stays cropped.
 - **Two pages, one player.** Only the player page plays. The browse page refuses playback and
@@ -522,9 +546,16 @@ installs on a phone over USB.
   each video or song the first time it is on screen in a list, with its place and score parts,
   and each one opened from the list. Batched in memory, appended on save, cleared with the
   watch history. Shown (`s`) lines carry the page (`pg`), the place when the page was made
-  (`p0`; old lines have `p`) and a 64-bit FNV-1a hash of the channel/artist key (`ch`); opened
-  (`o`) lines carry the list (`g`), `pg`, `p0` and the surface (`sf`: `h` For you, `hc` Home's
-  other chips, `q` Quick picks, `nr` New releases, `ff` Forgotten favorites, `sd` Speed dial).
+  (`p0`; old lines have `p`) and a 64-bit FNV-1a hash of the channel/artist key (`ch`, 16
+  zero-padded hex digits; readers accept older shorter values). Opened (`o`) lines carry the
+  list (`g`), `pg`, `p0` and the surface (`sf`: `h` For you, `hc` Home's other chips, `q` Quick
+  picks, `nr` New releases, `ff` Forgotten favorites, `sd` Speed dial). Only For you itself
+  reports what is on screen: a pick passed over in Home's other chips (Recent, New to you,
+  Watched, topics) is not "shown" and adds no impression (the owner's choice, 24 Dec 2026), so
+  a chip opening ("hc", topics included) teaches the learner only when the pick was also shown
+  on For you. Each list keeps the ids opened from it (`opened` in `for_you.json` /
+  `music_for_you.json`), so a pick reported again when Home comes back is not counted as shown
+  and skipped.
   Each log is pruned when it passes 4 MB, down to 3 MB by bytes (also 90 days, 20,000 lines),
   reading only each line's `"at"`. The refit and Diagnostics read it with `RecLog.readCompact`
   (flat arrays, no map per row; the fit is identical; measured on the PC with 13,564 rows:

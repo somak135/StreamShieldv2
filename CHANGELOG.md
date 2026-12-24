@@ -31,6 +31,16 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **Fixed: a blank video page after the connection dropped at the tap.** Tapping a video (or a
+  song in the Music tab) just as Wi-Fi or mobile data dropped could leave the player page empty,
+  or playing sound with nothing on screen, until another video was opened. The video now loads
+  as soon as the connection is back. A song whose first request fails during a network change
+  starts from YouTube Music's own retry instead of a reload, a slow but working connection is
+  no longer cut off and reloaded, and tapping the same video again while it loads keeps this
+  safety net.
+- **A pick you opened no longer counts as skipped** in the next Home or Quick picks list (coming
+  back to Home after a video reported it as passed over again). For you videos opened from a
+  topic chip now count as For you openings, as they already did from Recent and New to you.
 - **For you and Quick picks learn from fairer signals.** Picks are chosen the same way; what the
   learning counts as a good or bad pick is corrected:
   - a tap counts only for the list (and page) it was made in; taps in New releases, Forgotten
