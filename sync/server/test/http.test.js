@@ -41,7 +41,7 @@ describe('CORS', () => {
 
 describe('routing', () => {
     it('answers 404 not_found for unknown paths', async () => {
-        for (const path of ['/', '/v1', '/v1/', '/v1/health/x', '/v1/spaces', `/v1/spaces/${randomId()}/other`,
+        for (const path of ['/index.html', '/v1', '/v1/', '/v1/health/x', '/v1/spaces', `/v1/spaces/${randomId()}/other`,
             `/v1/spaces/${randomId()}/batches/1`, '/v1/rendezvous', `/v1/rendezvous/${randomId()}/x`]) {
             await expectError(await call('GET', path), 404, 'not_found');
         }

@@ -7,7 +7,9 @@ compatibility_date = "2026-12-01"
 binding = "DB"
 database_name = "streamshield-sync"
 # Placeholder. "npx wrangler d1 create streamshield-sync" prints the real id: put it here before
-# "npm run db:migrate:remote" and "npm run deploy". Local runs and tests work with the placeholder.
+# "npm run db:migrate:remote" and "npm run deploy", or, to keep it out of Git, in a copy of this
+# file named wrangler.local.toml (ignored by Git) and add "--config wrangler.local.toml" to those
+# commands (README.md). Local runs and tests work with the placeholder.
 database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "migrations"
 

@@ -10,6 +10,7 @@
  */
 
 import { addressKey } from './address.js';
+import { ensureSchema } from './schema.js';
 import {
     DAY_MS,
     GLOBAL_SPACE_LIMIT,
@@ -92,7 +93,7 @@ export default {
     },
 
     async scheduled(controller, env, ctx) {
-        ctx.waitUntil(purge(env.DB, Date.now()));
+        ctx.waitUntil(ensureSchema(env.DB).then(() => purge(env.DB, Date.now())));
     },
 };
 
@@ -100,8 +101,15 @@ async function route(request, env, now) {
     const method = request.method;
     if (method === 'OPTIONS') return new Response(null, { status: 204, headers: PREFLIGHT_HEADERS });
 
-    const path = new URL(request.url).pathname.split('/');
+    const url = new URL(request.url);
+    if (url.pathname === '/') {
+        allow(method, 'GET');
+        return homePage(url);
+    }
+    const path = url.pathname.split('/');
     if (path[0] !== '' || path[1] !== 'v1') throw new HttpError(404, 'not_found');
+    // The tables exist before anything uses them (a new post box makes them itself).
+    await ensureSchema(env.DB);
     const p = path.slice(2);
     const db = env.DB;
 
@@ -135,6 +143,29 @@ async function route(request, env, now) {
     }
 
     throw new HttpError(404, 'not_found');
+}
+
+/**
+ * What a person sees who opens the post box's address in a browser: what it is and the address
+ * to enter in StreamShield. Plain text in HTML; the address is escaped.
+ */
+function homePage(url) {
+    const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+    const address = esc(url.origin);
+    const html = `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>StreamShield post box</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:36em;margin:3em auto;padding:0 1em;color:#222;background:#fcfaf4}
+code{font-size:1.1em;background:#0001;padding:.15em .35em;border-radius:4px;word-break:break-all}
+@media (prefers-color-scheme:dark){body{color:#eee;background:#000}code{background:#fff2}}</style></head>
+<body><h1>StreamShield post box</h1>
+<p>This post box passes encrypted library changes between StreamShield devices. It cannot read them.</p>
+<p>Its address is <code>${address}</code></p>
+<p>In StreamShield on a phone it is under Settings → Sync → Post box. In the browser extension, enter it on the Sync page.</p>
+</body></html>`;
+    return new Response(html, {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
+    });
 }
 
 function allow(method, allowed) {

@@ -8,6 +8,7 @@
     "test": "vitest run",
     "dev": "wrangler dev --local --port 8787 --ip 0.0.0.0",
     "deploy": "wrangler deploy",
+    "schema": "node scripts/schema.mjs",
     "db:migrate:local": "wrangler d1 migrations apply streamshield-sync --local",
     "db:migrate:remote": "wrangler d1 migrations apply streamshield-sync --remote"
   },

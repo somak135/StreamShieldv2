@@ -7,11 +7,25 @@ sees the sync secret or the library: only space and device ids, sizes, times and
 Files: `src/index.js` (the Worker, plain JavaScript, no framework), `src/limits.js` (sizes and
 rate limits), `src/address.js` (the address rate limits count by), `migrations/` (tables:
 `0001_init.sql`; `0002_totals.sql` adds byte counting by the database and the post box's
-total), `wrangler.toml`, `test/` (Vitest in the Workers runtime).
+total), `src/schema.js` and `src/migrations.js` (the post box makes its own tables, below),
+`wrangler.toml`, `test/` (Vitest in the Workers runtime).
+
+**It makes its own tables.** On its first request a post box applies the migrations its database
+does not have (`src/schema.js`, from the statements in `src/migrations.js`) and records them in
+`d1_migrations` exactly as `wrangler d1 migrations apply` does, so either way works and neither
+applies one twice. A post box set up by the app, or by Cloudflare's Deploy button, runs no
+migrations itself. After adding or changing a file in `migrations/`, run `npm run schema`
+(test/schema.test.js fails until `src/migrations.js` matches). The app uploads the post box's
+files itself: copy `src/*.js` into `app/src/main/assets/postbox/` after any change
+(PostBoxBundleTest in the app fails until they match).
+
+Opening the post box's address in a browser shows a short page with the address to enter in
+StreamShield.
 
 ## Run it on this computer
 
-Needs Node.js 20 or later (tested with Node 26) and npm. No Cloudflare account is needed.
+Needs Node.js 22.19 or later (wrangler 4.177's minimum; tested with Node 26) and npm. No
+Cloudflare account is needed.
 
 ```sh
 cd sync/server
@@ -43,44 +57,63 @@ fix `Date.now()` with Vitest's fake timers.
 
 ## Put it on the internet (free Cloudflare account)
 
+StreamShield's builds have no post box built in: whoever syncs needs one. **The app sets it up**
+in the person's own free Cloudflare account (Settings → Sync → This is my first device, with a
+Cloudflare API key; [docs/SYNC.md](../../docs/SYNC.md), app/.../sync/CloudflareSetup.kt). By
+hand, from a computer with Node.js 22.19 or later and this repository (about 10 minutes):
+
 1. Make a free account at <https://dash.cloudflare.com/sign-up> and confirm the e-mail.
 2. On the computer, in a terminal:
    ```sh
    cd sync/server
    npm ci
-   npx wrangler login
+   npx wrangler login --scopes account:read user:read workers:write workers_scripts:write d1:write
    ```
-   A browser page opens; sign in and press **Allow**.
+   A browser page opens; sign in and press **Allow**. The `--scopes` list asks only for what the
+   post box needs; plain `npx wrangler login` asks for much more (billing, AI, e-mail ...).
+   Wrangler then warns that "some expected OAuth scopes" are missing: that is expected.
 3. Create the database:
    ```sh
    npx wrangler d1 create streamshield-sync
    ```
-   It prints a `database_id` (a long id with dashes). Open `wrangler.toml` and put it in place
-   of `00000000-0000-0000-0000-000000000000`.
-4. Create the tables in it:
+   It prints a `database_id` (a long id with dashes). Put it in `wrangler.toml` in place of
+   `00000000-0000-0000-0000-000000000000`. In a Git repository others see (a public fork), keep
+   it out instead: copy `wrangler.toml` to `wrangler.local.toml` (Git ignores that name), put
+   the id there, and add `--config wrangler.local.toml` to every command below.
+4. Create the tables in it (optional: the post box makes them on its first request anyway):
    ```sh
    npm run db:migrate:remote
+   # or: npx wrangler d1 migrations apply streamshield-sync --remote --config wrangler.local.toml
    ```
 5. Publish the Worker:
    ```sh
    npm run deploy
+   # or: npx wrangler deploy --config wrangler.local.toml
    ```
-   The first time, Cloudflare may ask for a `workers.dev` subdomain (any free name, for example
-   your nickname). At the end it prints the address:
-   `https://streamshield-sync.<subdomain>.workers.dev`.
+   It prints the address: `https://streamshield-sync.<subdomain>.workers.dev`. The first time,
+   the account has no `workers.dev` subdomain yet: Wrangler asks whether to register one and for
+   its name (any free name; it becomes part of the public address), then "Ok to proceed?". A new
+   subdomain can take a few minutes to start working. Changing it later (Cloudflare dashboard)
+   changes the address, and every device would have to be given the new one.
 6. Check it: open `https://streamshield-sync.<subdomain>.workers.dev/v1/health` in a browser;
    it shows `{"ok":true,"v":1}`.
-7. That address is the post box URL for the app (`BuildConfig.SYNC_URL`) and the extension
-   (SPEC section 6).
+7. Use it. On the first phone: Settings → Sync → **This is my first device** → **I have a post
+   box address** (or Post box → **Change**), enter the address, then tap **This is my first
+   device** again. Other phones join with a code (Add a device) and need no setting: every code
+   carries the address. In the browser extension: Sync → enter the address, then **Join from
+   another device** (docs/SYNC.md, "Add your computer").
 
-Later changes: if a new file appeared in `migrations/`, run `npm run db:migrate:remote` first,
-then `npm run deploy`. The daily clean-up (`[triggers]` in `wrangler.toml`) is set up by the
-deploy. On the free plan nothing is ever charged; if a free daily limit (requests, rows read or
-written) were reached, requests fail until the next day and the devices try again. One
-person's devices use a tiny part of those limits.
+Later changes: run step 5 again (the post box applies new migrations itself; step 4 first does no
+harm). With `wrangler.local.toml`, keep it the same as `wrangler.toml` apart from its
+`database_id` (copy it again after `wrangler.toml` changes), and add `--config
+wrangler.local.toml` to the commands below too. The daily
+clean-up (`[triggers]` in `wrangler.toml`) is set up by the deploy. On the free plan nothing is
+ever charged; if a free daily limit (requests, rows read or written) were reached, requests fail
+until the next day and the devices try again. One person's devices use a tiny part of those
+limits.
 
-The post box address is in every copy of the app, so anyone could find it. So that nobody can
-fill the free database (500 MB), the post box limits itself:
+Anyone who learns the address (every sync code holds it) could use the post box. So that nobody
+can fill the free database (500 MB), the post box limits itself:
 
 - it holds at most 400 MB of encrypted batches in all, and one space (one person's devices) at
   most 50 MB; past that, devices get "full" and keep their changes until there is room;
