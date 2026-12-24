@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/somak135/StreamShieldv2/releases/download/latest/StreamShield.apk"><b>⬇ Download for Android (APK, about 4 MB)</b></a>
+  <a href="https://github.com/somak135/StreamShieldv2/releases/download/latest/StreamShield.apk"><b>⬇ Download for Android (APK, about 5 MB)</b></a>
   <br>
   <a href="#install">How to install</a>
   · <a href="#bring-your-youtube-subscriptions-and-history">Bring your YouTube data</a>
@@ -40,7 +40,8 @@ Needs Android 7.0 or newer.
 2. Open the downloaded file (from the download notification, or Files → Downloads). If Android
    asks, allow your browser to install apps.
 3. Google Play Protect may warn that it doesn't know the app, since it isn't from the Play
-   Store. Choose to install anyway if you trust this page.
+   Store. Choose to install anyway if you trust this page. To make sure the file is this
+   project's, see [Verify your download](#verify-your-download).
 4. Open StreamShield. There is nothing to sign in to.
 
 **Updating:** once a day the app looks for a newer version, and the You tab then shows
@@ -76,6 +77,38 @@ once.
 Backups hold your subscriptions, playlists, likes, history, searches and settings. Downloaded
 videos and songs are not in them, and neither is your Gemini key (for Ask): download those
 again and paste the key again.
+
+### Verify your download
+
+Optional. Every APK this project publishes is signed with the same key, and Android installs an
+update over the app only when it is signed with that key too, so one check, before the first
+install, is enough.
+
+- Package name: `com.aistudio.streamshield.vytkzp`
+- Signing certificate SHA-256 fingerprint:
+  `CA:5B:D1:DC:4C:F8:05:F1:1F:A4:C1:6A:E1:F9:8A:07:E8:4B:9C:EF:AE:B7:94:14:F1:4F:33:C6:83:B6:C0:86`
+
+**On the phone:** [AppVerifier](https://github.com/soupslurpr/AppVerifier), a free and open-source
+app, checks an installed app against these two values. Install StreamShield, then copy the two
+lines below and share or paste them into AppVerifier; it says whether StreamShield matches.
+
+```text
+com.aistudio.streamshield.vytkzp
+CA:5B:D1:DC:4C:F8:05:F1:1F:A4:C1:6A:E1:F9:8A:07:E8:4B:9C:EF:AE:B7:94:14:F1:4F:33:C6:83:B6:C0:86
+```
+
+**On a computer**, before installing, with `apksigner` from the Android SDK's build tools:
+
+```sh
+apksigner verify --print-certs StreamShield.apk
+```
+
+The line `Signer #1 certificate SHA-256 digest` must read
+`ca5bd1dc4cf805f11fa4c16ae1f98a07e84b9cefaeb79414f14f33c683b6c086` (the same value, without the
+colons). The release notes on the download page give it too. If it does not match, do not
+install the file: it was not built by this project. Copies built elsewhere (Google AI Studio,
+someone else's build of this project) carry another key, which is why they do not install over
+this one.
 
 ## Bring your YouTube subscriptions and history
 
@@ -179,6 +212,9 @@ Step by step, what to avoid and what to do if something goes wrong:
   - this project's GitHub page (`github.com`), once a day while **Check for updates** is on
     (Settings → App), to see whether a newer version exists, and to download it when you tap
     **Update**;
+  - this project's notice file (`notice.json` on GitHub's `raw.githubusercontent.com`), once a
+    day: the same short file for everyone, in which the project warns when a change on YouTube's
+    side has broken something and says what to do; a notice shows until you dismiss it;
   - only if you turn on Ask (off by default): Google's Gemini API
     (`generativelanguage.googleapis.com`), with your own key. For each video you open Ask on, it
     receives the video's title, channel, description and captions (or its link, when it has none,
@@ -191,7 +227,14 @@ Step by step, what to avoid and what to do if something goes wrong:
     phone with a key only your devices have (it travels in the code you scan) before anything is
     sent, so the post box cannot read it. It sees random numbers for your library and devices,
     how much is sent and when, and your IP address. Stopping sync on a phone keeps its library on
-    the phone.
+    the phone. When the phone's own lookup cannot find the post box's address (a brand-new post
+    box can take a while to be known), the app asks Cloudflare's DNS over HTTPS
+    (`cloudflare-dns.com`) for that address alone.
+  - only while you set up a post box from the app (Settings → Sync → **This is my first
+    device**): Cloudflare's page for making a key (`dash.cloudflare.com`), opened in your
+    browser, and Cloudflare's API (`api.cloudflare.com`), which the app calls with the key you
+    paste to make the post box in your own Cloudflare account. The key is never saved: the app
+    forgets it once the post box is made, or 30 minutes after a setup that stopped.
 
 ## Limitations
 
@@ -231,17 +274,20 @@ playback uses Media3 ExoPlayer. Ask sends the video's title, description and the
 YouTube's player loads (or the video's link) to Google's Gemini with your key. The full design is
 in [ARCHITECTURE.md](ARCHITECTURE.md).
 
-Every change to `main` is built, tested and published automatically as the
+Every change to the app on `main` is built, tested (the unit tests and the page-script tests)
+and published automatically as the
 [latest build](https://github.com/somak135/StreamShieldv2/releases/tag/latest), the file the
-download link above points to.
+download link above points to; nothing is published when a test fails.
 
 ## Contributing and documentation
 
-Found a problem? [Open an issue](https://github.com/somak135/StreamShieldv2/issues/new): say what
-you did and what happened, and paste **Settings** → **Diagnostics** (at the bottom) → **Copy**,
-which gives the numbers that help find out why (it includes the title of the last video you
-played; remove it if you like). Pull requests are welcome too; every pull request is built and
-unit-tested by GitHub Actions.
+Found a problem? [Open an issue](https://github.com/somak135/StreamShieldv2/issues/new/choose)
+and pick **Something is not working**. It asks what you did and what happened, and for the
+first line of **Settings** → **Diagnostics** (at the bottom) → **Copy**, which names your
+version; the whole copy gives the numbers that help find out why (it includes the title of the
+last video you played; remove it if you like). Ideas go under **Idea or request**. Pull requests
+are welcome too: GitHub Actions builds every pull request and runs the app's unit and
+page-script tests, and the extension's or post box's own tests when those change.
 
 - [CHANGELOG.md](CHANGELOG.md): what changed.
 - [docs/SYNC.md](docs/SYNC.md): setting up sync, for everyone.
