@@ -16,7 +16,8 @@ import java.io.File
  * - shown (`s`): a video or song was on screen for the first time in a list (generation `g`), on
  *   the list's page `pg` (0 = made by a refresh, 1, 2 ... = each "load more"), at its place `p0`
  *   when the page was made (later removals do not move it), with a 64-bit hash of its channel or
- *   artist key `ch` ([channelHash], for "Don't recommend channel") and the numbers the ranking
+ *   artist key `ch` ([channelHash] in 16 hex digits, [hashText]; for "Don't recommend channel")
+ *   and the numbers the ranking
  *   used for it (`f`, [features]). Lines written before December 2026 have the place in `p` (the
  *   index in the list as it then was) and no `pg` or `ch`.
  * - opened (`o`): it was opened, with the list (`g`), page (`pg`) and place (`p0`) it was opened
@@ -107,7 +108,7 @@ class RecLog(private val context: Context, private val name: String) {
         features.forEach { (k, v) -> if (v.isFinite()) f.put(k, Math.round(v * 1000) / 1000.0) }
         val o = JSONObject().put("t", "s").put("id", id).put("at", at).put("g", generation).put("pg", page).put("p0", position)
         val ch = channelHash(channelKey)
-        if (ch != 0L) o.put("ch", java.lang.Long.toHexString(ch))
+        if (ch != 0L) o.put("ch", hashText(ch))
         pending.add(o.put("f", f).toString())
         titles.shown(id, at, title, channel)
     }
@@ -679,6 +680,13 @@ class RecLog(private val context: Context, private val name: String) {
             }
             return if (h == 0L) 1L else h
         }
+
+        /**
+         * [channelHash] as written in the log: 16 hex digits, leading zeros kept, so every line
+         * has the same width. (Lines before December 2026 dropped leading zeros; [parseHash]
+         * reads both.)
+         */
+        fun hashText(hash: Long): String = java.lang.Long.toHexString(hash).padStart(16, '0')
 
         fun parseHash(hex: String): Long? = try {
             java.lang.Long.parseUnsignedLong(hex, 16)

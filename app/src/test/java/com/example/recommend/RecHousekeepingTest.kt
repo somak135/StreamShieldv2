@@ -418,6 +418,33 @@ class RecHousekeepingTest {
     }
 
     @Test
+    fun `channel hashes are written with 16 hex digits and older shorter ones still read`() {
+        // A channel key whose hash starts with a zero digit (toHexString used to drop it).
+        val key = (0 until 10_000).asSequence().map { "UCleadingzero$it" }.first { RecLog.channelHash(it) ushr 60 == 0L }
+        val hash = RecLog.channelHash(key)
+        assertEquals(16, RecLog.hashText(hash).length)
+        assertTrue(RecLog.hashText(hash).startsWith("0"))
+        assertEquals("0000000000000001", RecLog.hashText(1L))
+        assertEquals("ffffffffffffffff", RecLog.hashText(-1L))
+
+        val name = "rec_hash_test.jsonl"
+        val log = RecLog(context, name).also { it.clear() }
+        log.shown("videoAAAAAA", 100L, 1, 0, mapOf("rel" to 1.0), channelKey = key)
+        log.flush()
+        val written = JSONObject(File(context.filesDir, name).readLines().single()).getString("ch")
+        assertEquals(RecLog.hashText(hash), written)
+        // A line from before, with the leading zeros dropped, reads as the same hash.
+        File(context.filesDir, name).appendText(
+            """{"t":"s","id":"videoBBBBBB","at":101,"g":1,"pg":0,"p0":1,"ch":"${java.lang.Long.toHexString(hash)}","f":{"rel":1}}""" + "\n"
+        )
+        val (shown, _) = log.read(0L)
+        assertEquals(listOf(hash, hash), shown.map { it.channel })
+        val (rows, _) = log.readCompact(0L, RecRanker.home())
+        assertEquals(listOf(hash, hash), rows.channel.toList())
+        log.clear()
+    }
+
+    @Test
     fun `the compact reader reads odd lines as the map reader does and skips damaged ones`() {
         val name = "rec_odd_test.jsonl"
         val log = RecLog(context, name).also { it.clear() }
