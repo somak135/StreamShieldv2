@@ -125,6 +125,48 @@ class ShortsTabWiringTest {
     }
 
     @Test
+    fun `a Short handed to the Shorts tab leaves a closed mini-player closed`() {
+        val vm = viewModelWith(hideShorts = false)
+        vm.onVideoState(com.example.data.WebVideoState(videoId = "videoAAAAA1", isPlaying = false))
+        settle()
+        vm.dismissMiniPlayer()
+        assertEquals("videoAAAAA1", vm.miniPlayerDismissedFor.value)
+        // A Short tapped in a search or a channel page, under a video, or a shared Shorts link:
+        // it plays in the Shorts tab and the player page keeps the closed video.
+        vm.openVideoUrl("https://www.youtube.com/shorts/abcdefghijk")
+        settle()
+        assertEquals(AppTab.SHORTS, vm.currentTab.value)
+        assertEquals("videoAAAAA1", vm.miniPlayerDismissedFor.value)
+        vm.selectTab(AppTab.HOME)
+        vm.openLink("https://youtube.com/shorts/abcdefghijk?si=x")
+        settle()
+        assertEquals(AppTab.SHORTS, vm.currentTab.value)
+        assertEquals("videoAAAAA1", vm.miniPlayerDismissedFor.value)
+        // A channel page goes to the browse page: still closed.
+        vm.openVideoUrl("https://m.youtube.com/@somechannel")
+        settle()
+        assertEquals("videoAAAAA1", vm.miniPlayerDismissedFor.value)
+        // A video the player page opens brings the mini-player back.
+        vm.openVideoUrl("https://m.youtube.com/watch?v=videoBBBBB2")
+        settle()
+        assertEquals("", vm.miniPlayerDismissedFor.value)
+        assertTrue(vm.playerExpanded.value)
+
+        // With "Hide Shorts" on a Short opens in the player page as before: the mini-player is back.
+        vm.collapsePlayer()
+        vm.onVideoState(com.example.data.WebVideoState(videoId = "videoBBBBB2", isPlaying = false))
+        settle()
+        vm.dismissMiniPlayer()
+        assertTrue(vm.miniPlayerDismissedFor.value.isNotEmpty())
+        vm.toggleHideShorts(true)
+        settle({ vm.preferences.value.hideShorts })
+        vm.openVideoUrl("https://www.youtube.com/shorts/abcdefghijk")
+        settle()
+        assertEquals("", vm.miniPlayerDismissedFor.value)
+        assertTrue(vm.playerExpanded.value)
+    }
+
+    @Test
     fun `a Shorts link at a cold start waits for the stored setting`() {
         viewModelWith(hideShorts = false)
         // A new process: the link arrives before the settings are read.

@@ -1946,6 +1946,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             openBrowse(url)
             return
         }
+        // A closed mini-player comes back only now that the player page gets something new: a
+        // Short handed to the Shorts tab or a page for the browse page leaves the closed video
+        // in the player page closed (it would show again, and be kept running in the
+        // background, after the Shorts tab).
+        _miniPlayerDismissedFor.value = ""
         _openUrlRequests.tryEmit(startOpening(url))
     }
 
@@ -2047,13 +2052,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         // and then liked or saved) plays in the Shorts tab, as in the YouTube app, while that
         // tab is there.
         if (startSec == 0 && isKnownShort(videoId) && openShort("${ShortsTab.FEED_URL}/$videoId")) return
-        _miniPlayerDismissedFor.value = ""
         openInPlayer(watchUrl(videoId, startSec))
     }
 
     /** A video tapped in the browse page (or a link): play it in the player page. */
     fun openVideoUrl(url: String) {
-        _miniPlayerDismissedFor.value = ""
         val link = youTubeLinkOrNull(url) ?: url
         openInPlayer(link)
     }
@@ -2139,10 +2142,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
      * links go to the Music tab, videos to the player page, other pages to the browse page.
      */
     fun openLink(url: String) {
-        _miniPlayerDismissedFor.value = ""
         _showSettings.value = false
         when {
             url.startsWith(MUSIC_HOME_URL) -> {
+                _miniPlayerDismissedFor.value = ""
                 showMusicLink(url)
                 _openUrlRequests.tryEmit(url)
             }
