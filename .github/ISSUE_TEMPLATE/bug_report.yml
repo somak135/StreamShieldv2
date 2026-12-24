@@ -1,6 +1,9 @@
 # The bug report form (GitHub issue forms). Asks first for what a report cannot do without:
 # which part, which build and what happened; the full diagnostics and screenshots are optional.
-# Its wording follows Settings → Diagnostics → Copy in the app (the first line names the build).
+# Its wording follows Settings → Diagnostics → Copy in the app (its top lines name the build, the
+# phone, Android and WebView, and end with "Copied: <time>"; until December 2026 it was one line)
+# and the extension's Copy diagnostics (Sync → Advanced; version, browser and system on lines 2-4,
+# never the post box address, sync code or keys).
 name: Something is not working
 description: Report a problem with the Android app, the browser extension or the sync post box.
 labels: ["bug"]
@@ -36,13 +39,23 @@ body:
       label: Which version?
       description: |
         **Android app:** in **Settings** (the gear on the You tab) → **Diagnostics** (at the
-        bottom) → **Copy**, then paste only the first line here (it starts with "StreamShield").
-        **Browser extension:** the first line of the extension's **Copy diagnostics** (or, if you
-        cannot find it, the version on your browser's extensions page), and the browser's name
-        and version.
+        bottom) → **Copy**, then paste the lines at the top: from the one that starts with
+        "StreamShield" down to the one that starts with "Copied" (older versions have only the
+        first line). They name the version, the phone, Android and WebView.
+        **Browser extension:** click its icon → **Open library** → **Sync** → **Advanced** →
+        **Copy diagnostics**, and paste it whole: it names the version, the browser and the system,
+        and leaves out your post box address, sync code and keys. No such button? The version on
+        your browser's extensions page, and the browser's name and version.
         **Post box:** whether the app set it up (**This is my first device**) or you did by hand,
         and roughly when.
-      placeholder: StreamShield dev-78892a3 (46), Android 16, 2026-12-24 10:30
+      placeholder: |
+        StreamShield dev-1a2b3c4 (48), commit 1a2b3c4d5e6f
+        Phone: Google Pixel 9 Pro, Android 16 (API 36)
+        WebView: com.google.android.webview 143.0.7499.34
+        Installed by: StreamShield (its own update)
+        Signed with StreamShield's key: yes
+        Settings: ad blocking on · SponsorBlock on · background play on · ...
+        Copied: 2026-12-28 10:30
     validations:
       required: true
 
@@ -80,7 +93,7 @@ body:
       description: |
         The app: **Settings** → **Diagnostics** → **Copy**, pasted whole. It shows timings and
         counts that help find out why; it also has the title of the last video you played, which
-        you can remove. The extension: its **Copy diagnostics**.
+        you can remove. (The extension's copy goes in full in the box above.)
       render: text
     validations:
       required: false
