@@ -42,6 +42,7 @@ import com.example.ui.PlaybackSource
 import com.example.ui.PageChannel
 import com.example.ui.PullSource
 import com.example.ui.MUSIC_HOME_URL
+import com.example.ui.ShortsTab
 import com.example.engine.AdBlockShieldEngine
 import com.example.engine.RequestFilter
 import com.example.service.PlaybackCommand
@@ -716,6 +717,15 @@ class BrowserController(
             mainHandler.post { if (!destroyed && webView.canGoBack()) webView.goBack() }
             return
         }
+        if (url != previous && previous.isNotBlank() && ShortsTab.shortId(url) != null && ShortsTab.shortId(previous) == null &&
+            !viewModel.preferences.value.hideShorts
+        ) {
+            // Went from a video to a Short by a route the page script did not catch (no link):
+            // with "Hide Shorts" off it plays in the Shorts tab, and this page goes back.
+            viewModel.openVideoUrl(url)
+            mainHandler.post { if (!destroyed && webView.canGoBack()) webView.goBack() }
+            return
+        }
         viewModel.onPageChanged(url, loading)
     }
 
@@ -892,9 +902,19 @@ class BrowserController(
             mainHandler.post { viewModel.openBrowse(url) }
         }
 
-        /** Only the browse page reports video taps; kept for an identical bridge surface. */
+        /**
+         * A Short tapped on a video page (the Shorts shelf under videos) while "Hide Shorts" is
+         * off: it plays in the Shorts tab, not in this page (shield.js reports only Shorts here).
+         */
         @JavascriptInterface
-        fun onOpenVideo(url: String?) = Unit
+        fun onOpenVideo(url: String?) {
+            if (url.isNullOrBlank() || ShortsTab.shortId(url) == null) return
+            mainHandler.post { viewModel.openVideoUrl(url) }
+        }
+
+        /** "Save to playlist" in a Short's menu: only the Shorts tab's page reports it. */
+        @JavascriptInterface
+        fun onSaveVideo(videoId: String?) = Unit
 
         @JavascriptInterface
         fun onSponsorSkipped(seconds: String?) {
@@ -1175,7 +1195,7 @@ class BrowserController(
             }
         }
 
-        private fun parseState(o: JSONObject): WebVideoState? {
+        internal fun parseState(o: JSONObject): WebVideoState? {
             return try {
                 WebVideoState(
                     videoId = o.optString("videoId"),

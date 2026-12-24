@@ -207,6 +207,10 @@ class BrowsePageController(
             mainHandler.post { viewModel.openVideoUrl(url) }
         }
 
+        /** "Save to playlist" in a Short's menu: only the Shorts tab's page reports it. */
+        @JavascriptInterface
+        fun onSaveVideo(videoId: String?) = Unit
+
         @JavascriptInterface
         fun onHomeLogo(url: String?) {
             mainHandler.post { viewModel.onHomeLogoTapped() }

@@ -43,6 +43,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.ui.graphics.Color
 import androidx.core.view.WindowCompat
 import androidx.compose.animation.core.VectorConverter
@@ -59,6 +61,7 @@ import com.example.ui.components.LocalTabReselects
 import com.example.ui.components.LocalTabsCover
 import com.example.ui.components.LocalVideoMenuActions
 import com.example.ui.components.VideoMenuActions
+import com.example.ui.components.ItemMenuSheet
 import com.example.ui.components.TabsCover
 import com.example.ui.components.Motion
 import com.example.ui.components.remainingMs
@@ -120,6 +123,7 @@ import androidx.lifecycle.lifecycleScope
 import com.example.browser.BrowserController
 import com.example.browser.YouTubePageTheme
 import com.example.browser.BrowsePageController
+import com.example.browser.ShortsPageController
 import com.example.data.OfflineItemEntity
 import com.example.data.WebVideoState
 import com.example.data.OfflineStatus
@@ -157,6 +161,7 @@ import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.MusicScreen
 import com.example.ui.screens.PipStats
 import com.example.ui.screens.SubscriptionsScreen
+import com.example.ui.screens.ShortsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SyncSettingsActions
 import com.example.sync.CloudflareSetup
@@ -168,6 +173,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -175,6 +182,7 @@ class MainActivity : ComponentActivity() {
     private val viewModel: StreamShieldViewModel by viewModels()
     private lateinit var browser: BrowserController
     private lateinit var browsePage: BrowsePageController
+    private lateinit var shortsPage: ShortsPageController
     private lateinit var offline: OfflinePlayerController
     private var pipJustClosed = false
 
@@ -232,6 +240,8 @@ class MainActivity : ComponentActivity() {
 
         browser = BrowserController(this, viewModel)
         browsePage = BrowsePageController(this, viewModel)
+        // The Shorts tab's page: its WebView is made only when the tab is first shown.
+        shortsPage = ShortsPageController(this, viewModel)
         offline = OfflinePlayerController(this, viewModel)
 
         ContextCompat.registerReceiver(
@@ -294,6 +304,7 @@ class MainActivity : ComponentActivity() {
                 if (YouTubePageTheme.apply(darkTheme)) {
                     browser.onPageThemeChanged()
                     browsePage.onPageThemeChanged()
+                    shortsPage.onPageThemeChanged()
                 }
             }
 
@@ -333,6 +344,7 @@ class MainActivity : ComponentActivity() {
                         viewModel = viewModel,
                         browser = browser,
                         browsePage = browsePage,
+                        shortsPage = shortsPage,
                         offline = offline,
                         onEnterPip = { enterPip() },
                         onExit = { exitToBackground() }
@@ -375,6 +387,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         viewModel.setAppVisible(true)
         browsePage.onAppShown()
+        shortsPage.onAppShown()
     }
 
     override fun onResume() {
@@ -386,6 +399,7 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         viewModel.setAppVisible(false)
         browsePage.onAppHidden()
+        shortsPage.onAppHidden()
         viewModel.flushCountsNow()
         if (pipJustClosed) {
             // The PiP window was dismissed (expanding it resumes instead of stopping): stop watching.
@@ -404,10 +418,23 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.WEBVIEW_DEBUG) unregisterReceiver(syncTestScanReceiver)
         browser.destroy()
         browsePage.destroy()
+        shortsPage.destroy()
         offline.release()
         // The WebView is gone, so leftover media controls would control nothing.
         if (isFinishing) BackgroundPlaybackService.stop(this)
         super.onDestroy()
+    }
+
+    /**
+     * Android asks for memory back: the Shorts tab's page goes unless its tab is in front (it is
+     * made again). On Android 14 and later only UI_HIDDEN and BACKGROUND arrive (both above
+     * RUNNING_LOW), i.e. when the app is put away, which onStop already handles; older versions
+     * also send the RUNNING_* levels while the app is in use.
+     */
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) shortsPage.onTrimMemory()
     }
 
     // ---------------------------------------------------------------------------------------
@@ -520,12 +547,23 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Keeps PiP params (aspect ratio, play/pause, auto-enter) and keep-screen-on in sync. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun observePlaybackForWindow() {
         lifecycleScope.launch {
-            combine(viewModel.videoState, viewModel.preferences) { video, prefs ->
-                PipInputs(showsVideo(video), video.videoWidth, video.videoHeight, prefs.autoPipOnLeave)
+            // A Short stops for a moment at every swipe (YouTube moves its one video to the next
+            // Short): only a pause of a few seconds lets the screen go off, or every swipe would
+            // change the window's flags (a relayout) right while the Shorts slide.
+            // The first value comes at once (combine waits for every source: a delayed first
+            // "false" held back keep-screen-on and the PiP params for 5 s after start).
+            val shortPlaying = viewModel.shortsPlaying.transformLatest { playing ->
+                if (!playing) delay(SHORTS_SCREEN_ON_GRACE_MS)
+                emit(playing)
+            }.onStart { emit(false) }.distinctUntilChanged()
+            combine(viewModel.videoState, viewModel.preferences, shortPlaying, viewModel.shortsActive) { video, prefs, short, shortsActive ->
+                PipInputs(showsVideo(video), video.videoWidth, video.videoHeight, prefs.autoPipOnLeave, short && shortsActive)
             }.distinctUntilChanged().collect { inputs ->
-                if (inputs.playing) {
+                // A video or a Short plays: the screen stays on.
+                if (inputs.playing || inputs.shortPlaying) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 } else {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -544,7 +582,7 @@ class MainActivity : ComponentActivity() {
 
     /** "playing" here means a video is playing: songs (YouTube Music, downloaded audio) keep
      * neither the screen on nor open picture-in-picture. */
-    private data class PipInputs(val playing: Boolean, val width: Int, val height: Int, val autoPip: Boolean)
+    private data class PipInputs(val playing: Boolean, val width: Int, val height: Int, val autoPip: Boolean, val shortPlaying: Boolean = false)
 
     /** A video (not a song) is playing: keep the screen on and allow auto picture-in-picture. */
     private fun showsVideo(video: WebVideoState): Boolean =
@@ -570,6 +608,8 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        /** A Short paused this long lets the screen go off (see observePlaybackForWindow). */
+        private const val SHORTS_SCREEN_ON_GRACE_MS = 5_000L
         private const val ACTION_PIP_TOGGLE = "com.example.action.PIP_TOGGLE"
         private const val ACTION_PIP_NEXT = "com.example.action.PIP_NEXT"
         private const val ACTION_PIP_PREVIOUS = "com.example.action.PIP_PREVIOUS"
@@ -592,6 +632,7 @@ fun StreamShieldApp(
     viewModel: StreamShieldViewModel,
     browser: BrowserController,
     browsePage: BrowsePageController,
+    shortsPage: ShortsPageController,
     offline: OfflinePlayerController,
     onEnterPip: () -> Unit,
     onExit: () -> Unit
@@ -599,6 +640,9 @@ fun StreamShieldApp(
     // Hidden bottom tabs (the search): the floating card sits lower.
     val tabsCover = LocalTabsCover.current
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+    // The bottom tabs wait for the stored settings: with "Hide Shorts" off they are five, and
+    // drawn from the defaults first they would be four, then five.
+    val tabsReady by viewModel.preferencesLoaded.collectAsStateWithLifecycle()
     val browserState by viewModel.browserState.collectAsStateWithLifecycle()
     val videoState by viewModel.videoState.collectAsStateWithLifecycle()
     val showSettings by viewModel.showSettings.collectAsStateWithLifecycle()
@@ -716,6 +760,10 @@ fun StreamShieldApp(
     val canFloat = playbackSource == PlaybackSource.WEB && FloatingPlayer.isWatchPage(webPageUrl) &&
         videoState.videoId.isNotBlank() && !videoState.isMusicPage && videoState.videoId != miniPlayerDismissedFor
     val floating = playerOnTop && !videoPage && canFloat
+    // The Shorts tab's page on screen: as in the YouTube app, no mini-player or floating card
+    // there (a video or song waits, paused, and shows again on the other tabs).
+    val shortsShown by viewModel.shortsShown.collectAsStateWithLifecycle()
+    val shortsOverPlayer = shortsShown && !isInPipMode
 
     // Durations and curves are the YouTube app's (ui/components/Motion.kt).
     LaunchedEffect(videoPage) {
@@ -797,12 +845,14 @@ fun StreamShieldApp(
     }
 
     // On a video page the status bar sits on black, as in the YouTube app, so its icons must be
-    // light also in the light theme.
+    // light also in the light theme. The Shorts tab is black from top to bottom (both bars).
     val darkTheme = isAppInDarkTheme(preferences.themeMode)
-    LaunchedEffect(playerOnTop, videoPage, darkTheme) {
+    val shortsBlack = shortsOverPlayer && !showSettings
+    LaunchedEffect(playerOnTop, videoPage, darkTheme, shortsBlack) {
         val window = (context as? Activity)?.window ?: return@LaunchedEffect
-        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars =
-            !darkTheme && !(playerOnTop && videoPage)
+        val insets = WindowCompat.getInsetsController(window, window.decorView)
+        insets.isAppearanceLightStatusBars = !darkTheme && !(playerOnTop && videoPage) && !shortsBlack
+        insets.isAppearanceLightNavigationBars = !darkTheme && !shortsBlack
     }
 
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
@@ -831,7 +881,8 @@ fun StreamShieldApp(
             // Fully under the opaque tabs (not while they fade), the player page is not drawn: a
             // song or video playing there was redrawn ~25 times a second for nobody (~35% of a
             // core on the emulator). It keeps playing; only the painting stops.
-            val playerCovered = tabsVisibility.isIdle && tabsVisibility.currentState && !playerOnTop && !isInPipMode
+            // The Shorts tab hides it too (a floating card waits there, unseen).
+            val playerCovered = tabsVisibility.isIdle && tabsVisibility.currentState && (!playerOnTop || shortsOverPlayer) && !isInPipMode
             // ...and its page script then skips tidying the page (shield.js pageSeen).
             LaunchedEffect(playerCovered) { viewModel.setPlayerPageCovered(playerCovered) }
 
@@ -846,7 +897,7 @@ fun StreamShieldApp(
                 pull = webPull?.takeIf { it.source == PullSource.PLAYER },
                 refreshing = webRefreshing == PullSource.PLAYER,
                 modifier = Modifier
-                    .zIndex(if (playerOnTop && !isInPipMode) 2f else 0f)
+                    .zIndex(if (playerOnTop && !isInPipMode && !shortsOverPlayer) 2f else 0f)
                     .onSizeChanged {
                         playerHeightPx = it.height.coerceAtLeast(1)
                         playerWidthPx = it.width.coerceAtLeast(1)
@@ -916,7 +967,13 @@ fun StreamShieldApp(
                                     onSleepClick = viewModel::openSleepSheet
                                 )
                             }
-                            AppNavigationBar(currentTab = currentTab, onSelectTab = viewModel::selectTab, updateDot = updateState.showCard)
+                            AppNavigationBar(
+                                currentTab = currentTab,
+                                onSelectTab = viewModel::selectTab,
+                                updateDot = updateState.showCard,
+                                showShorts = !preferences.hideShorts,
+                                tabsReady = tabsReady
+                            )
                         }
                     }
                 } else null,
@@ -984,7 +1041,7 @@ fun StreamShieldApp(
 
             // The floating card's own controls, once it has settled in its corner.
             val floatSettled by remember { derivedStateOf { floatProgress.value >= 0.999f && playerSlide.value < 0.001f } }
-            if (floating && floatSettled && !isInPipMode) {
+            if (floating && floatSettled && !isInPipMode && !shortsOverPlayer) {
                 val card = FloatingPlayer.cardRect(playerWidthPx.toFloat(), playerHeightPx.toFloat(), density, tabsCover?.covered != true)
                 val closeCard = {
                     PlaybackCommands.send(PlaybackCommand.PAUSE)
@@ -1024,11 +1081,14 @@ fun StreamShieldApp(
             ) {
                 // The bar, unless the video floats in its card instead.
                 val showMini = videoState.videoId.isNotBlank() && videoState.videoId != miniPlayerDismissedFor &&
-                    !(offlineActive && offlineExpanded) && !floating
+                    !(offlineActive && offlineExpanded) && !floating && !shortsOverPlayer
                 TabsScaffold(
                     currentTab = currentTab,
                     onSelectTab = viewModel::selectTab,
                     updateDot = updateState.showCard,
+                    showShorts = !preferences.hideShorts,
+                    tabsReady = tabsReady,
+                    dark = shortsOverPlayer,
                     miniPlayer = if (showMini) {
                         {
                             MiniPlayer(
@@ -1213,6 +1273,12 @@ fun StreamShieldApp(
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     }
+                                    AppTab.SHORTS -> ShortsScreen(
+                                        controller = shortsPage,
+                                        onBack = { viewModel.navigateBackInTabs() },
+                                        modifier = Modifier.fillMaxSize(),
+                                        backEnabled = inFront && showTabs && !playerExpanded
+                                    )
                                     AppTab.LIBRARY -> LocalRefresh(modifier = Modifier.fillMaxSize()) {
                                         LibraryScreen(
                                             route = shown.route ?: LibraryRoute.Root,
@@ -1437,12 +1503,23 @@ fun StreamShieldApp(
                     .fillMaxWidth()
                     .windowInsetsTopHeight(WindowInsets.statusBars)
                     .graphicsLayer {
-                        alpha = if (playerOnTop && !isInPipMode && !showSettings) {
+                        alpha = if (shortsBlack) 1f
+                        else if (playerOnTop && !isInPipMode && !showSettings) {
                             (1f - playerSlide.value) * (1f - floatProgress.value)
                         } else 0f
                     }
                     .background(Color.Black)
             )
+            // ... and behind the navigation bar on the Shorts tab, under its black tabs.
+            if (shortsBlack) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .windowInsetsBottomHeight(WindowInsets.navigationBars)
+                        .background(Color.Black)
+                )
+            }
         }
     }
 
@@ -1524,6 +1601,21 @@ fun StreamShieldApp(
                 viewModel.openSleepSheet()
             }
         )
+    }
+
+    // "Save to playlist" in a Short's menu (the Shorts tab): the app's playlist sheet, not
+    // YouTube's sign-in prompt.
+    val shortsSaveTarget by viewModel.shortsSaveTarget.collectAsStateWithLifecycle()
+    shortsSaveTarget?.let { target ->
+        if (!isInPipMode) {
+            ItemMenuSheet(
+                actions = emptyList(),
+                onDismiss = viewModel::closeShortsSave,
+                video = target,
+                canDownload = false,
+                startWithPlaylists = true
+            )
+        }
     }
 
     if (showSleepSheet && !isInPipMode) {

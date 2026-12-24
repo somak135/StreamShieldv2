@@ -3,6 +3,7 @@ package com.example.engine
 import android.content.Context
 import android.webkit.WebResourceResponse
 import com.example.data.ShieldPreferencesState
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 
@@ -43,8 +44,9 @@ object AdBlockShieldEngine {
     }
 
     /**
-     * Config for the page script; [role] is "player" (plays videos) or "browse" (see shield.js).
-     * [pull] is what a pull-down from the top of the page does: "refresh", "minimize" or "off".
+     * Config for the page script; [role] is "player" (plays videos), "browse" or "shorts" (the
+     * Shorts tab's page; see shield.js). [pull] is what a pull-down from the top of the page does:
+     * "refresh", "minimize" or "off".
      */
     fun configJson(
         prefs: ShieldPreferencesState,
@@ -57,27 +59,34 @@ object AdBlockShieldEngine {
         /** Downloaded songs play in place of the page: it must stay silent (see shield.js). */
         hold: Boolean = false,
         /** "Ask about this video" is on: the page shows the ✦ button under videos. */
-        ask: Boolean = false
+        ask: Boolean = false,
+        /** The Shorts tab: the app's own Shorts its feed starts with (ShortsTab.startQueue). */
+        shortsQueue: List<String> = emptyList()
     ): String {
-        val browse = role == "browse"
+        // Only the player page plays in the background, in PiP and with the app's speed; the
+        // Shorts tab plays only while it is on screen, at YouTube's own speed.
+        val player = role == "player"
+        val shorts = role == "shorts"
         return JSONObject()
             .put("role", role)
             .put("appVisible", appVisible)
             .put("pageShown", pageShown)
-            .put("pull", if (inPip) "off" else pull)
+            .put("pull", if (inPip || shorts) "off" else pull)
             // The player page's drag layout takes pulls that start on the video (PlayerDragLayout).
-            .put("nativePull", !browse)
+            .put("nativePull", player)
             .put("adBlock", prefs.adBlockEnabled)
-            .put("bgPlay", prefs.backgroundPlayEnabled && !browse)
-            .put("speed", prefs.playbackSpeed.toDouble())
-            .put("pip", inPip && !browse)
-            .put("sponsorSkip", prefs.sponsorSkipEnabled)
-            .put("autoplay", prefs.autoplayEnabled)
-            .put("hold", hold && !browse)
-            .put("ask", ask && !browse)
+            .put("bgPlay", prefs.backgroundPlayEnabled && player)
+            .put("speed", if (shorts) 1.0 else prefs.playbackSpeed.toDouble())
+            .put("pip", inPip && player)
+            .put("sponsorSkip", prefs.sponsorSkipEnabled && !shorts)
+            .put("autoplay", prefs.autoplayEnabled && !shorts)
+            .put("hold", hold && player)
+            .put("ask", ask && player)
             // Both pages: Shorts and translated titles are in search results and channels too.
-            .put("hideShorts", prefs.hideShorts)
+            // The Shorts tab shows Shorts whatever the setting (it is there only when it is off).
+            .put("hideShorts", prefs.hideShorts && !shorts)
             .put("originalAudio", prefs.originalAudio)
+            .put("shortsQueue", JSONArray(if (shorts) shortsQueue else emptyList<String>()))
             .toString()
     }
 }

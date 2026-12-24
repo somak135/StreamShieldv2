@@ -48,23 +48,49 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.testTag
 import com.example.ui.AppTab
+import com.example.ui.ShortsTab
 
 private data class TabSpec(val tab: AppTab, val label: String, val selected: ImageVector, val unselected: ImageVector)
 
 /**
- * The tabs in the YouTube app's order. The last one is YouTube's "You" (its library since 2023,
- * with Settings behind the gear at the top right of the page): a person in a circle, as YouTube
- * shows it signed out. Internally it is still [AppTab.LIBRARY] (tag `tab_library`).
+ * The tabs, left to right. The last one is YouTube's "You" (its library since 2023, with Settings
+ * behind the gear at the top right of the page): a person in a circle, as YouTube shows it signed
+ * out. Internally it is still [AppTab.LIBRARY] (tag `tab_library`). Shorts sits in the middle
+ * (the owner's choice; the YouTube app puts it second) and only while "Hide Shorts" is off.
+ * Lazy: the Shorts icons below are made first.
  */
-private val TABS = listOf(
-    TabSpec(AppTab.HOME, "Home", Icons.Filled.Home, Icons.Outlined.Home),
-    TabSpec(AppTab.MUSIC, "Music", Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic),
-    TabSpec(AppTab.SUBSCRIPTIONS, "Subscriptions", Icons.Filled.Subscriptions, Icons.Outlined.Subscriptions),
-    TabSpec(AppTab.LIBRARY, "You", Icons.Filled.AccountCircle, Icons.Outlined.AccountCircle)
-)
+private val TABS by lazy {
+    listOf(
+        TabSpec(AppTab.HOME, "Home", Icons.Filled.Home, Icons.Outlined.Home),
+        TabSpec(AppTab.MUSIC, "Music", Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic),
+        TabSpec(AppTab.SHORTS, "Shorts", ShortsIconFilled, ShortsIconOutlined),
+        TabSpec(AppTab.SUBSCRIPTIONS, "Subscriptions", Icons.Filled.Subscriptions, Icons.Outlined.Subscriptions),
+        TabSpec(AppTab.LIBRARY, "You", Icons.Filled.AccountCircle, Icons.Outlined.AccountCircle)
+    )
+}
+
+/**
+ * The Shorts tab's icon, the app's own drawing (not YouTube's Shorts logo): an upright video frame
+ * with a play mark, outlined, or filled when the tab is shown.
+ */
+private const val SHORTS_FRAME = "M8.5 2h7a3 3 0 0 1 3 3v14a3 3 0 0 1 -3 3h-7a3 3 0 0 1 -3 -3v-14a3 3 0 0 1 3 -3z"
+private const val SHORTS_FRAME_INSIDE = "M9 4h6a1.5 1.5 0 0 1 1.5 1.5v13a1.5 1.5 0 0 1 -1.5 1.5h-6a1.5 1.5 0 0 1 -1.5 -1.5v-13a1.5 1.5 0 0 1 1.5 -1.5z"
+private const val SHORTS_PLAY = "M10.25 9v6l5 -3z"
+
+private fun shortsIcon(name: String, vararg paths: String): ImageVector =
+    ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
+        // Even-odd: the frame's inside and the play mark take turns, so they show as rings and holes.
+        addPath(PathParser().parsePathString(paths.joinToString(" ")).toNodes(), fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd)
+    }.build()
+
+private val ShortsIconOutlined: ImageVector by lazy { shortsIcon("ShortsOutlined", SHORTS_FRAME, SHORTS_FRAME_INSIDE, SHORTS_PLAY) }
+private val ShortsIconFilled: ImageVector by lazy { shortsIcon("ShortsFilled", SHORTS_FRAME, SHORTS_PLAY) }
 
 /**
  * The native tabs, drawn opaquely over the (still attached) player page: tab content, the
@@ -77,16 +103,22 @@ fun TabsScaffold(
     miniPlayer: (@Composable () -> Unit)?,
     /** A newer version of the app is waiting (the You tab's update card): a gold dot on You. */
     updateDot: Boolean = false,
+    /** "Hide Shorts" is off: the Shorts tab is there. */
+    showShorts: Boolean = false,
+    /** The stored settings are read (until then the bar is empty: see [AppNavigationBar]). */
+    tabsReady: Boolean = true,
+    /** The Shorts tab's page shows: the bar is black, as in the YouTube app. */
+    dark: Boolean = false,
     content: @Composable (Modifier) -> Unit
 ) {
     val covered = LocalTabsCover.current?.covered == true
-    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+    Surface(color = if (dark) Color.Black else MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 content(Modifier.fillMaxSize())
             }
             miniPlayer?.invoke()
-            if (!covered) AppNavigationBar(currentTab = currentTab, onSelectTab = onSelectTab, updateDot = updateDot)
+            if (!covered) AppNavigationBar(currentTab = currentTab, onSelectTab = onSelectTab, updateDot = updateDot, showShorts = showShorts, dark = dark, tabsReady = tabsReady)
         }
     }
 }
@@ -121,15 +153,29 @@ fun HideTabsWhileShown() {
 /**
  * Bottom navigation; also shown under the YouTube Music page in the Music tab. Shaped like the
  * YouTube app's (2026-12-21): 56 dp tall (Material's bar is 80 dp), 24 dp icons, small labels,
- * no indicator pill; the selected tab shows a filled icon, the others an outlined one.
+ * no indicator pill; the selected tab shows a filled icon, the others an outlined one. Shorts is
+ * the third of five while [showShorts] ("Hide Shorts" off); [dark]: black with white, under the
+ * Shorts tab's page, as in the YouTube app. Until [tabsReady] (the stored settings read, a moment
+ * at a cold start) the bar is there without its tabs, so they are not laid out as four and then
+ * as five.
  */
 @Composable
-fun AppNavigationBar(currentTab: AppTab, onSelectTab: (AppTab) -> Unit, updateDot: Boolean = false) {
-    Surface(color = MaterialTheme.colorScheme.background) {
+fun AppNavigationBar(
+    currentTab: AppTab,
+    onSelectTab: (AppTab) -> Unit,
+    updateDot: Boolean = false,
+    showShorts: Boolean = false,
+    dark: Boolean = false,
+    tabsReady: Boolean = true
+) {
+    val shown = ShortsTab.tabs(hideShorts = !showShorts)
+    val background = if (dark) Color.Black else MaterialTheme.colorScheme.background
+    val content = if (dark) Color.White else MaterialTheme.colorScheme.onSurface
+    Surface(color = background) {
         Column {
-            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+            HorizontalDivider(thickness = 0.5.dp, color = if (dark) Color.White.copy(alpha = 0.15f) else MaterialTheme.colorScheme.outlineVariant)
             Row(modifier = Modifier.fillMaxWidth().height(56.dp)) {
-                TABS.forEach { spec ->
+                if (tabsReady) TABS.filter { it.tab in shown }.forEach { spec ->
                     val selected = spec.tab == currentTab
                     val dot = updateDot && spec.tab == AppTab.LIBRARY
                     Column(
@@ -146,23 +192,23 @@ fun AppNavigationBar(currentTab: AppTab, onSelectTab: (AppTab) -> Unit, updateDo
                             Icon(
                                 if (selected) spec.selected else spec.unselected,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurface,
+                                tint = content,
                                 modifier = Modifier.size(24.dp)
                             )
                             // An update is waiting: a small yellow dot at the icon's top right,
                             // ringed in the bar's colour so it stands off the icon. On the light
                             // cream a pale yellow fades away: amber there, with a deep-gold edge.
                             if (dot) {
-                                val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                                val darkBar = background.luminance() < 0.5f
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
                                         .offset(x = 2.dp, y = (-1).dp)
                                         .size(10.dp)
-                                        .background(MaterialTheme.colorScheme.background, CircleShape)
+                                        .background(background, CircleShape)
                                         .padding(1.5.dp)
-                                        .background(if (dark) FlareGold else UPDATE_DOT_AMBER, CircleShape)
-                                        .then(if (dark) Modifier else Modifier.border(0.75.dp, FlareGoldDeep, CircleShape))
+                                        .background(if (darkBar) FlareGold else UPDATE_DOT_AMBER, CircleShape)
+                                        .then(if (darkBar) Modifier else Modifier.border(0.75.dp, FlareGoldDeep, CircleShape))
                                         .testTag("tab_you_update_dot")
                                 )
                             }
@@ -172,7 +218,7 @@ fun AppNavigationBar(currentTab: AppTab, onSelectTab: (AppTab) -> Unit, updateDo
                             spec.label,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = content,
                             maxLines = 1,
                             softWrap = false
                         )

@@ -69,7 +69,8 @@ val LocalVideoMenuActions = staticCompositionLocalOf<VideoMenuActions?> { null }
 /**
  * The ⋮ menu as a sheet from the bottom, like the YouTube app's: for a [video], its standard
  * actions ([LocalVideoMenuActions]; no download when [canDownload] is false, e.g. live) above
- * the item's own [actions] ("Not interested", "Remove"...).
+ * the item's own [actions] ("Not interested", "Remove"...). [startWithPlaylists]: opens on the
+ * playlist list ("Save video to…"; a Short's "Save to playlist" in the Shorts tab).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -77,12 +78,13 @@ fun ItemMenuSheet(
     actions: List<MenuAction>,
     onDismiss: () -> Unit,
     video: DownloadTarget? = null,
-    canDownload: Boolean = true
+    canDownload: Boolean = true,
+    startWithPlaylists: Boolean = false
 ) {
     val videoActions = if (video != null) LocalVideoMenuActions.current else null
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    var choosingPlaylist by remember { mutableStateOf(false) }
+    var choosingPlaylist by remember { mutableStateOf(startWithPlaylists) }
     var creating by remember { mutableStateOf(false) }
     // Hide with the sheet's own animation, then do what was picked.
     fun close(then: () -> Unit = {}) {

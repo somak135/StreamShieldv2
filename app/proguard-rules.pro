@@ -8,8 +8,9 @@
 # mapping file (personal-use app; the size saved by renaming does not matter).
 -dontobfuscate
 
-# The page -> app bridges (BrowserController.PageBridge, BrowsePageController.Bridge): their
-# methods are called only from the page's JavaScript, so R8 would otherwise remove them.
+# The page -> app bridges (BrowserController.PageBridge, BrowsePageController.Bridge,
+# ShortsPageController.Bridge): their methods are called only from the page's JavaScript, so R8
+# would otherwise remove them.
 -keepattributes JavascriptInterface
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
