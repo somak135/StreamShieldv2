@@ -1113,7 +1113,7 @@ class BrowserController(
             }
         }
 
-        private fun parseState(o: JSONObject): WebVideoState? {
+        internal fun parseState(o: JSONObject): WebVideoState? {
             return try {
                 WebVideoState(
                     videoId = o.optString("videoId"),

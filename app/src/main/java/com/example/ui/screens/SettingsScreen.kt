@@ -312,7 +312,7 @@ fun SettingsScreen(
                         SettingSwitchRow(
                             icon = Icons.Default.HideSource,
                             title = "Hide Shorts",
-                            subtitle = "In search, channels, under videos and subscriptions",
+                            subtitle = "In search, channels and subscriptions. Off: a Shorts tab",
                             checked = preferences.hideShorts,
                             onCheckedChange = onToggleHideShorts,
                             testTag = "setting_hide_shorts_switch"

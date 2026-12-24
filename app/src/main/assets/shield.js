@@ -33,6 +33,8 @@
  *  14. Original audio and titles (config.originalAudio): dubs are taken out of the player
  *      response; titles YouTube translated show the original again.
  *  15. YouTube's bot check ("Sign in to confirm you're not a bot") is reported to the app.
+ *  16. The Shorts tab (role 'shorts'): the app's Shorts first, Like / Dislike as thumbs, nothing
+ *      that slows the swipe, Back closes YouTube's panels.
  *
  * Native side talks to this script through window.__streamShield.* and receives events through
  * window.StreamShieldBridge (an @JavascriptInterface object).
@@ -45,8 +47,9 @@
 
     var bridge = window.StreamShieldBridge || null;
 
-    // role: 'player' (the page that plays videos and YouTube Music) or 'browse' (search results,
-    // channels...; video taps there are handed to the player page and nothing plays).
+    // role: 'player' (the page that plays videos and YouTube Music), 'browse' (search results,
+    // channels...; video taps there are handed to the player page and nothing plays) or 'shorts'
+    // (the Shorts tab's own page, section 16; shortsQueue: the app's Shorts to show first).
     // appVisible: false while the app is in the background (the heartbeat then skips page tidying
     // and slows down; playback state is still reported for the notification and autoplay).
     // pull: what a pull-down from the top of the page does in the app: 'refresh', 'minimize'
@@ -303,13 +306,18 @@
         return removed;
     }
 
+    // Removed but not counted as a blocked ad: every Short's player response carries heartbeat
+    // parameters, also when no ad was scheduled (seen December 2026), and each Short then counted
+    // as an ad blocked.
+    var PLAYER_AD_UNCOUNTED = { adBreakHeartbeatParams: 1 };
+
     function stripPlayerAds(obj) {
         if (!obj || typeof obj !== 'object') return 0;
         var removed = 0;
         for (var i = 0; i < PLAYER_AD_KEYS.length; i++) {
             var key = PLAYER_AD_KEYS[i];
             if (Object.prototype.hasOwnProperty.call(obj, key)) {
-                if (Array.isArray(obj[key]) ? obj[key].length > 0 : !!obj[key]) removed++;
+                if (!PLAYER_AD_UNCOUNTED[key] && (Array.isArray(obj[key]) ? obj[key].length > 0 : !!obj[key])) removed++;
                 delete obj[key];
             }
         }
@@ -324,6 +332,28 @@
             delete aux.messageRenderers.upsellDialogRenderer;
         }
         return removed;
+    }
+
+    // "Get the best experience - Watch in YouTube app" as a dialog command in the Shorts page's
+    // sequence answers (bkaEnforcementMessageViewModel, December 2026). It paused the Short and
+    // made the page ignore taps until closed, which the page tidy did only on its next heartbeat.
+    // Not an ad, so not counted; independent of ad blocking (it is a prompt, like those closed
+    // by dismissAppUpsell).
+    var RESPONSE_ACTION_KEYS = ['onResponseReceivedActions', 'onResponseReceivedCommands', 'onResponseReceivedEndpoints'];
+    var appDialogsDropped = 0;
+
+    function dropAppDialogs(obj) {
+        for (var k = 0; k < RESPONSE_ACTION_KEYS.length; k++) {
+            var list = obj[RESPONSE_ACTION_KEYS[k]];
+            if (!Array.isArray(list)) continue;
+            for (var i = list.length - 1; i >= 0; i--) {
+                var dialog = list[i] && list[i].showDialogCommand;
+                if (dialog && JSON.stringify(dialog).indexOf('bkaEnforcementMessageViewModel') !== -1) {
+                    list.splice(i, 1);
+                    appDialogsDropped++;
+                }
+            }
+        }
     }
 
     var prunedObjects = typeof WeakSet === 'function' ? new WeakSet() : null;
@@ -387,7 +417,19 @@
 
     // Metadata of the current video from the player response (videoDetails + microformat), so the
     // app can show channel, length and views without scraping the page. Independent of ad-block.
+    // `details` is the last player response seen; the last few are also kept by video id
+    // (detailsFor): the Shorts page fetches the next Short's player response while one plays, and
+    // with only the last one the Short on screen lost its channel (Subscribe sent no channel id).
     var details = null;
+    var DETAILS_KEPT = 8;
+    var detailsById = Object.create(null);
+    var detailsOrder = [];
+
+    function detailsFor(id) {
+        if (!id) return null;
+        if (details && details.videoId === id) return details;
+        return detailsById[id] || null;
+    }
     // The channel page being shown (channel id, name, path), from YouTube's own page data; used
     // by the Subscribe button (section 7).
     var pageChannel = null;
@@ -424,7 +466,11 @@
             return;
         }
         try { noteChannel(obj); } catch (e) {}
-        if (!isBrowsePage()) try {
+        try { dropAppDialogs(obj); } catch (e) {}
+        if (isShortsRole()) try { steerShortsSequence(obj); } catch (e) {}
+        // The Shorts tab reports no related lists (Home's For you) and no bot check (the page
+        // shows YouTube's own message there).
+        if (isPlayerRole()) try {
             captureNextVideo(obj);
             if (obj.response) captureNextVideo(obj.response);
             if (obj.watchNextResponse) captureNextVideo(obj.watchNextResponse);
@@ -433,9 +479,10 @@
             noteShortsTabs(obj);
             if (obj.response) noteShortsTabs(obj.response);
         } catch (e) {}
-        if (!isBrowsePage()) try { checkPlayability(obj); } catch (e) {}
+        if (isPlayerRole()) try { checkPlayability(obj); } catch (e) {}
         var pr = obj.videoDetails ? obj : (obj.playerResponse && obj.playerResponse.videoDetails ? obj.playerResponse : null);
-        if (pr) allowBackgroundPlay(pr);
+        // Shorts never play in the background: YouTube's own pause when hidden stays.
+        if (pr && !isShortsRole()) allowBackgroundPlay(pr);
         var vd = pr && pr.videoDetails;
         if (config.originalAudio) try {
             // The player response first: a wrapper can hold both, and the title needs it.
@@ -459,6 +506,11 @@
             description: String(vd.shortDescription || '').slice(0, 3000),
             isLive: !!vd.isLive
         };
+        if (!detailsById[details.videoId]) {
+            detailsOrder.push(details.videoId);
+            if (detailsOrder.length > DETAILS_KEPT) delete detailsById[detailsOrder.shift()];
+        }
+        detailsById[details.videoId] = details;
     }
 
     // A video's topic (YouTube category and the creator's keywords), reported once per video
@@ -1318,8 +1370,20 @@
         return config.role === 'browse';
     }
 
+    // The app's Shorts tab: its own WebView with YouTube's Shorts player (m.youtube.com/shorts).
+    // Shorts play there only while the tab is on screen: no background play, no PiP, no
+    // autoplay of other videos, and nothing reported for the app's history or recommendations.
+    function isShortsRole() {
+        return config.role === 'shorts';
+    }
+
+    // The page that plays videos and YouTube Music (the app's player page).
+    function isPlayerRole() {
+        return !isBrowsePage() && !isShortsRole();
+    }
+
     function keepAlive() {
-        return !isBrowsePage() && !!(config.bgPlay || config.pip);
+        return isPlayerRole() && !!(config.bgPlay || config.pip);
     }
 
     (function installVisibilityHooks() {
@@ -1497,7 +1561,8 @@
 
     function markPageBackground() {
         var root = document.documentElement;
-        if (!isMobileYouTube || !root || !root.classList) return;
+        // The Shorts tab is black in both themes (SHORTS_TAB_CSS), as in the YouTube app.
+        if (!isMobileYouTube || isShortsRole() || !root || !root.classList) return;
         if (root.classList.contains('ss-cream') || root.classList.contains('ss-black')) return;
         var mark = PAGE_BACKGROUNDS[getComputedStyle(root).backgroundColor];
         if (mark) root.classList.add(mark);
@@ -1513,8 +1578,10 @@
         ensureStyle('streamshield-watch-top', WATCH_TOP_CSS, isMobileYouTube && !isBrowsePage());
         ensureStyle('streamshield-ask', ASK_CSS, isMobileYouTube && !isBrowsePage() && !!config.ask);
         ensureStyle('streamshield-shorts', SHORTS_CSS, !!config.hideShorts && !isMusicSite());
+        ensureStyle('streamshield-shorts-tab', SHORTS_TAB_CSS, isShortsRole() && isMobileYouTube);
         markWatchPage();
         markShortsPage();
+        markShortsTabPage();
         updateSoundLabel();
     }
 
@@ -1806,6 +1873,14 @@
         if (!isMobileYouTube) return;
         var link = youTubeLinkFor(e.target);
         if (!link) return;
+        // Shorts tab: other Shorts stay in this page; a regular video opens in the player page
+        // (this page pauses), channels and searches in the browse page (below).
+        if (isShortsRole() && link.video && !/^https:\/\/[^\/]+\/shorts\//.test(link.url)) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            report('onOpenVideo', link.url);
+            return;
+        }
         if (isBrowsePage() && link.video) {
             e.preventDefault();
             e.stopImmediatePropagation();
@@ -1836,6 +1911,9 @@
         e.stopImmediatePropagation();
         try { input.blur(); } catch (err) {}
         report('onOpenBrowse', location.origin + '/results?search_query=' + encodeURIComponent(q));
+        // The Shorts tab: YouTube's search box closes (its own Back), so the Short is there,
+        // uncovered, when the results are left.
+        if (isShortsRole() && /^#searching/.test(location.hash)) setTimeout(function () { history.back(); }, 0);
     }
 
     window.addEventListener('keydown', function (e) {
@@ -2609,7 +2687,8 @@
     }
 
     function applySpeed() {
-        if (adActive) return;
+        // The Shorts tab: YouTube's own speed (its menu has Playback speed), not the videos' one.
+        if (adActive || isShortsRole()) return;
         setRate(findVideo(), config.speed);
     }
 
@@ -2641,7 +2720,7 @@
         if (!videoId && isMusicSite() && details && video && !video.ended) {
             videoId = details.videoId;
         }
-        var d = details && details.videoId === videoId ? details : null;
+        var d = detailsFor(videoId);
         // The player response names title and channel; the page is read only as a fallback.
         var title = d && d.title ? '' : textOf('.slim-video-information-title, ytm-slim-video-metadata-section-renderer h2, h1.title') ||
             (document.title || '').replace(/ - YouTube( Music)?$/, '').replace(/^YouTube( Music)?$/, '');
@@ -2697,7 +2776,7 @@
             stallAt: stallSince,
             up: userPaused
         };
-        if (playing && d) reportTopics(d);
+        if (playing && d && isPlayerRole()) reportTopics(d);
         var json = JSON.stringify(state);
         if (!force && json === lastStateJson) return;
         lastStateJson = json;
@@ -2782,6 +2861,8 @@
         video.addEventListener('ended', function () {
             stallSince = 0;
             reportState();
+            // Shorts loop; the Shorts tab never moves on to other videos.
+            if (!isPlayerRole()) return;
             if (hiddenForAutoplay()) scheduleAutoAdvance(video);
             else scheduleAutoplay();
         });
@@ -2792,7 +2873,7 @@
         });
         video.addEventListener('emptied', function () { stallSince = 0; });
         video.addEventListener('ratechange', function () {
-            if (settingRate || adActive || Math.abs(video.playbackRate - config.speed) < 0.01) return;
+            if (settingRate || adActive || isShortsRole() || Math.abs(video.playbackRate - config.speed) < 0.01) return;
             // A finger on the player: YouTube's press-and-hold 2x, not a speed choice.
             if (holdTouch) return;
             var rate = video.playbackRate;
@@ -2811,6 +2892,9 @@
             if (stallSince && video.readyState >= 3) stallSince = 0;
         });
         applySpeed();
+        // The Shorts tab's first Short starts muted (the page was opened without a tap in it) and
+        // was often playing before this hook: sound on, as for a video's 'playing'.
+        if (isShortsRole() && !video.paused) ensureSound(video);
         // A page opened by autoplay may have loaded the video before this hook was attached.
         resumeAfterAdvance(video);
         startIfPending();
@@ -3150,7 +3234,7 @@
     }
 
     function watchPageReady() {
-        if (readyTimer || isBrowsePage() || isMusicSite() || !diag || !diag.fresh) return;
+        if (readyTimer || !isPlayerRole() || isMusicSite() || !diag || !diag.fresh) return;
         readyTimer = setInterval(function () {
             var done = true;
             try {
@@ -3200,11 +3284,17 @@
             hideOpenAppButton();
             dismissAppUpsell();
             markSubscribeButtons();
-            markLikeButtons();
-            try { markAskButton(); } catch (e) {}
-            try { markShorts(); } catch (e) {}
-            try { restoreListTitles(); } catch (e) {}
-            try { fixWatchTitle(); } catch (e) {}
+            if (isShortsRole()) {
+                // Only the Short's own buttons: no whole-page scans while people swipe.
+                try { watchShortsOverlay(); markShortsActions(); } catch (e) {}
+                markLikeButtons();
+            } else {
+                markLikeButtons();
+                try { markAskButton(); } catch (e) {}
+                try { markShorts(); } catch (e) {}
+                try { restoreListTitles(); } catch (e) {}
+                try { fixWatchTitle(); } catch (e) {}
+            }
         } else if (inForeground()) {
             // Styles stay applied (the PiP layout among them); a prompt could hold playback.
             applyStyles();
@@ -3215,22 +3305,25 @@
             dismissAppUpsell();
         }
         if (isBrowsePage()) return;
-        try { confirmBotCheck(); botCheckOnPage(); } catch (e) {}
+        if (isPlayerRole()) try { confirmBotCheck(); botCheckOnPage(); } catch (e) {}
         trackNavigation();
         hookPlayer();
-        applyPendingSeek();
-        if (lastAdvanceAt) resumeAfterAdvance(hookedVideo);
-        startIfPending();
+        if (isPlayerRole()) {
+            applyPendingSeek();
+            if (lastAdvanceAt) resumeAfterAdvance(hookedVideo);
+            startIfPending();
+        }
         reportState();
     }
 
     // Heartbeat: 1.5 s while the app is on screen; 5 s in the background (only playback state);
-    // the browse page does nothing while it is not shown.
+    // the browse page and the Shorts tab do nothing while they are not shown (their WebViews are
+    // paused then, so the page is hidden).
     var HEARTBEAT_MS = 1500;
     var BACKGROUND_HEARTBEAT_MS = 5000;
     var HIDDEN_BROWSE_HEARTBEAT_MS = 10000;
     function heartbeat() {
-        var hiddenBrowse = isBrowsePage() && document.hidden;
+        var hiddenBrowse = (isBrowsePage() || isShortsRole()) && document.hidden;
         if (!hiddenBrowse) tick();
         var delay = hiddenBrowse ? HIDDEN_BROWSE_HEARTBEAT_MS : (inForeground() ? HEARTBEAT_MS : BACKGROUND_HEARTBEAT_MS);
         setTimeout(heartbeat, delay);
@@ -3470,10 +3563,12 @@
         var inListItem = !!btn.closest(LIST_ITEM);
         // Video page (and YouTube Music's player page): the current video's channel, from the
         // player response (exact id).
+        // A Short's player response may have come several Shorts ago (the next one is fetched
+        // ahead): it is looked up by the Short's id (detailsFor).
         var onVideo = location.pathname === '/watch' || /^\/shorts\//.test(location.pathname);
-        if (!isBrowsePage() && onVideo && !inListItem && details && details.channelId &&
-            (details.videoId === currentVideoId() || location.hostname === 'music.youtube.com')) {
-            return { id: details.channelId, path: '/channel/' + details.channelId, name: details.author };
+        var shown = location.hostname === 'music.youtube.com' ? details : detailsFor(currentVideoId());
+        if (!isBrowsePage() && onVideo && !inListItem && shown && shown.channelId) {
+            return { id: shown.channelId, path: '/channel/' + shown.channelId, name: shown.author };
         }
         // A channel card, row or owner line with its own link (search results, lists, video page).
         var item = btn.closest(CHANNEL_ITEM);
@@ -3545,7 +3640,14 @@
         }
     }
 
+    // The Shorts tab: a swipe may start on these buttons, so touches and pointers reach the page
+    // (YouTube's carousel follows them); YouTube's own buttons act on the click, stopped here.
+    function swipeMayStartHere(e) {
+        return isShortsRole() && /^(touch|pointer)/.test(e.type);
+    }
+
     function onSubscribeEvent(e) {
+        if (swipeMayStartHere(e)) return;
         var btn = subscribeButtonFor(e.target);
         if (!btn) return;
         // YouTube's own handlers (they open its sign-in prompt) never see this tap.
@@ -3691,7 +3793,8 @@
     function askWanted() {
         if (!config.ask || !isMobileYouTube || isBrowsePage() || location.pathname !== '/watch') return false;
         var id = currentVideoId();
-        return !!id && !(details && details.videoId === id && details.isLive);
+        var d = detailsFor(id);
+        return !!id && !(d && d.isLive);
     }
     // YouTube fits this row to the space ("compactify"): it keeps the row transparent (its
     // "Unmeasured" class) until it has measured each of its own items, and a sixth item it does
@@ -3957,7 +4060,7 @@
         var began = Date.now();
         // How it went, in words for the app's log and Settings → Diagnostics (no caption text).
         function done(lang, lines, how) {
-            var d = details && details.videoId === id ? details : null;
+            var d = detailsFor(id);
             var out = JSON.stringify({
                 videoId: id, lang: lang || '', lines: lines || [],
                 title: d ? d.title : '', channel: d ? d.author : '', description: d ? d.description : '',
@@ -3993,7 +4096,8 @@
         // Loaded already (the viewer's captions are on): no need to ask the player.
         var early = captionsByVideo[id];
         var earlyLines = early ? captionLines(early) : [];
-        var length = details && details.videoId === id ? details.lengthSeconds || 0 : 0;
+        var known = detailsFor(id);
+        var length = known ? known.lengthSeconds || 0 : 0;
         if (earlyLines.length && (!length || earlyLines[earlyLines.length - 1][0] <= length * 1000 + 15000)) {
             var shown = null;
             try { shown = p.getOption('captions', 'track'); } catch (e) {}
@@ -4086,6 +4190,7 @@
     }
 
     function onLikeEvent(e) {
+        if (swipeMayStartHere(e)) return;
         var found = likeButtonFor(e.target);
         if (!found) return;
         // YouTube's own handlers (they open its sign-in prompt) never see this tap.
@@ -4103,6 +4208,254 @@
     ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'click'].forEach(function (type) {
         window.addEventListener(type, onLikeEvent, true);
     });
+
+    // ---------------------------------------------------------------------------------------
+    // 16. The Shorts tab (role 'shorts'): YouTube's own Shorts player, made like the YouTube app's
+    // ---------------------------------------------------------------------------------------
+    // m.youtube.com/shorts is a carousel with one <video> that YouTube moves from Short to Short
+    // (the swipe follows the finger, then a 0.3 s compositor slide; the address is replaced, not
+    // pushed). The page script keeps out of its way: no whole-page tidying (Hide Shorts, titles,
+    // Ask), no speed of its own (YouTube's menu has Playback speed), no background play.
+    //
+    // Signed out, YouTube's sequence is generic popular Shorts. The app's own Shorts go first:
+    // its subscriptions' Shorts not seen yet (config.shortsQueue, newest first) are put at the
+    // front of the first sequence YouTube gives the page (the HTML's
+    // ytInitialReelWatchSequenceResponse on /shorts/<id>, or the first reel_watch_sequence answer
+    // on /shorts); YouTube's own entries and its continuation follow. The page loads each entry's
+    // details itself (reel_item_watch), so an id is all an entry needs (tested on the live site,
+    // December 2026).
+    var reelStats = { steered: 0, marked: 0, observed: 0 };
+    var shortsSteered = false;
+    var SHORT_ID = /^[A-Za-z0-9_-]{11}$/;
+
+    function reelEntry(id) {
+        return { command: {
+            commandMetadata: { webCommandMetadata: { url: '/shorts/' + id, webPageType: 'WEB_PAGE_TYPE_SHORTS', rootVe: 37414 } },
+            reelWatchEndpoint: { videoId: id }
+        } };
+    }
+
+    function reelEntryId(entry) {
+        var reel = entry && entry.command && entry.command.reelWatchEndpoint;
+        return reel && typeof reel.videoId === 'string' ? reel.videoId : '';
+    }
+
+    function steerShortsSequence(obj) {
+        if (shortsSteered || !Array.isArray(obj.entries) || !obj.entries.length || !reelEntryId(obj.entries[0])) return;
+        shortsSteered = true;
+        var queue = Array.isArray(config.shortsQueue) ? config.shortsQueue : [];
+        var current = currentVideoId();
+        var queued = Object.create(null);
+        var add = [];
+        for (var i = 0; i < queue.length && add.length < 30; i++) {
+            var id = String(queue[i] || '');
+            if (!SHORT_ID.test(id) || id === current || queued[id]) continue;
+            queued[id] = true;
+            add.push(reelEntry(id));
+        }
+        if (!add.length) return;
+        var rest = obj.entries.filter(function (e) { return !queued[reelEntryId(e)]; });
+        obj.entries = add.concat(rest);
+        reelStats.steered += add.length;
+    }
+
+    // Like the YouTube app's Shorts tab: no YouTube logo in the top bar (search and the menu
+    // stay), and Like / Dislike as thumbs (m.youtube draws Like as a heart and has no Dislike).
+    // html.ss-shorts-tab marks the Shorts tab's page.
+    var SHORTS_TAB_CSS = [
+        'html.ss-shorts-tab, html.ss-shorts-tab body { background-color: #000 !important; }',
+        'html.ss-shorts-tab ytm-home-logo { visibility: hidden !important; }',
+        // The app's thumbs stay white when on (the YouTube app fills the icon instead of a colour).
+        'html.ss-shorts-tab reel-action-bar-view-model [data-ss-like="1"], html.ss-shorts-tab reel-action-bar-view-model [data-ss-like="1"] * ' +
+        '{ color: inherit !important; fill: currentColor !important; }',
+        // The copy has none of YouTube's tap feedback (its listeners are not copied).
+        'html.ss-shorts-tab #ss-dislike button:active { opacity: .6; }'
+    ].join('\n');
+
+    // Material Design thumbs (Apache 2.0), outlined and filled, on YouTube's 24 px grid.
+    var THUMB_UP = 'M9 21h9c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2c0-1.1-.9-2-2-2h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L14.17 1 7.58 7.59C7.22 7.95 7 8.45 7 9v10c0 1.1.9 2 2 2zM9 9l4.34-4.34L12 10h9v2l-3 7H9V9zM1 9h4v12H1z';
+    var THUMB_UP_ON = 'M1 21h4V9H1v12zm22-11c0-1.1-.9-2-2-2h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L14.17 1 7.59 7.59C7.22 7.95 7 8.45 7 9v10c0 1.1.9 2 2 2h9c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2z';
+    var THUMB_DOWN = 'M15 3H6c-.83 0-1.54.5-1.84 1.22l-3.02 7.05c-.09.23-.14.47-.14.73v2c0 1.1.9 2 2 2h6.31l-.95 4.57-.03.32c0 .41.17.79.44 1.06L9.83 23l6.59-6.59c.36-.36.58-.86.58-1.41V5c0-1.1-.9-2-2-2zm0 12l-4.34 4.34L12 14H3v-2l3-7h9v10zm4-12h4v12h-4z';
+    var THUMB_DOWN_ON = 'M15 3H6c-.83 0-1.54.5-1.84 1.22l-3.02 7.05c-.09.23-.14.47-.14.73v2c0 1.1.9 2 2 2h6.31l-.95 4.57-.03.32c0 .41.17.79.44 1.06L9.83 23l6.59-6.59c.36-.36.58-.86.58-1.41V5c0-1.1-.9-2-2-2zm4 0v12h4V3h-4z';
+    var DISLIKE_ID = 'ss-dislike';
+
+    function markShortsTabPage() {
+        var root = document.documentElement;
+        if (!root || !root.classList) return;
+        var on = isShortsRole() && isMobileYouTube;
+        if (root.classList.contains('ss-shorts-tab') !== on) root.classList.toggle('ss-shorts-tab', on);
+    }
+
+    /** Sets an icon button's single path (YouTube's own svg, or the copy's) unless it is already [d]. */
+    /** An empty icon (setIconPath draws it), as big as Like's ([size] px, read once). */
+    var reelIconSize = 0;
+    function plainIcon(like) {
+        if (!reelIconSize) {
+            var ref = like && (like.querySelector('c3-icon') || like.querySelector('svg'));
+            var r = ref && ref.getBoundingClientRect();
+            if (r && r.width >= 12 && r.width <= 64) reelIconSize = Math.round(r.width);
+        }
+        var size = (reelIconSize || 24) + 'px';
+        var box = document.createElement('span');
+        box.style.cssText = 'display:block;width:' + size + ';height:' + size;
+        var svg = document.createElementNS(SVG_NS, 'svg');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('width', '24');
+        svg.setAttribute('height', '24');
+        svg.setAttribute('aria-hidden', 'true');
+        svg.style.cssText = 'display:block;width:100%;height:100%;pointer-events:none';
+        svg.appendChild(document.createElementNS(SVG_NS, 'path'));
+        box.appendChild(svg);
+        return box;
+    }
+
+    function setIconPath(button, d) {
+        var svg = button && button.querySelector('svg');
+        if (!svg) return;
+        var paths = svg.querySelectorAll('path');
+        if (paths.length !== 1) {
+            // Not the simple icon expected: drawn afresh (DOM calls: the page enforces Trusted Types).
+            while (svg.firstChild) svg.removeChild(svg.firstChild);
+            svg.appendChild(document.createElementNS(SVG_NS, 'path'));
+            paths = svg.querySelectorAll('path');
+        }
+        if (svg.getAttribute('viewBox') !== '0 0 24 24') svg.setAttribute('viewBox', '0 0 24 24');
+        if (paths[0].getAttribute('d') !== d) paths[0].setAttribute('d', d);
+        if (paths[0].getAttribute('fill') !== 'currentColor') paths[0].setAttribute('fill', 'currentColor');
+    }
+
+    /**
+     * The Short on screen gets the app's Like and Dislike: Like's heart becomes a thumb, and a
+     * Dislike (a copy of Like's button, built with DOM calls) goes under it. Taps on both go to
+     * the app (section 9), which keeps them; filled thumbs show the app's state. YouTube builds
+     * the Short's buttons anew for every Short, so this runs when it does (watchShortsOverlay)
+     * and on the heartbeat.
+     */
+    function markShortsActions() {
+        if (!isShortsRole() || !document.body) return;
+        var bar = document.querySelector('reel-action-bar-view-model');
+        var likeHost = bar && bar.querySelector('like-button-view-model');
+        var like = likeHost && likeHost.querySelector('button');
+        if (!like) return;
+        var state = likeState(currentVideoId());
+        setIconPath(like, state === 'like' ? THUMB_UP_ON : THUMB_UP);
+        var dislike = document.getElementById(DISLIKE_ID);
+        if (!dislike || dislike.previousElementSibling !== likeHost) {
+            if (dislike) dislike.remove();
+            var cell = likeHost.querySelector('label') || like;
+            dislike = document.createElement('div');
+            dislike.id = DISLIKE_ID;
+            // The column's own spacing (the like host's classes, without its own component's).
+            dislike.className = String(likeHost.className || '').split(/\s+/).filter(function (c) { return c && !/^ytLikeButton/.test(c); }).join(' ');
+            dislike.appendChild(cell.cloneNode(true));
+            var button = dislike.querySelector('button');
+            if (button) {
+                button.setAttribute('aria-label', 'Dislike this video');
+                button.setAttribute('aria-pressed', 'false');
+                button.setAttribute('title', '');
+                // YouTube's icon element draws itself again once in the page (an empty copy on
+                // WebView 159): a plain svg of the app's own takes its place before that.
+                var icon = button.querySelector('c3-icon, yt-icon') || button.querySelector('svg');
+                if (icon) icon.parentNode.replaceChild(plainIcon(like), icon);
+            }
+            var text = dislike.querySelector('.ytSpecButtonShapeWithLabelLabel span') || dislike.querySelector('.ytSpecButtonShapeWithLabelLabel');
+            if (text) text.textContent = 'Dislike';
+            likeHost.parentNode.insertBefore(dislike, likeHost.nextSibling);
+            reelStats.marked++;
+        }
+        setIconPath(dislike.querySelector('button'), state === 'dislike' ? THUMB_DOWN_ON : THUMB_DOWN);
+    }
+
+    // YouTube builds the Short's overlay anew ~0.1-0.3 s after each swipe. Watching only the
+    // part of the page that holds it (its childList, not the whole document nor attributes)
+    // puts the app's buttons in within the same frame, with no flash of YouTube's own.
+    var overlayWatched = null;
+    var overlayObserver = null;
+    var overlayMarkPending = false;
+
+    function watchShortsOverlay() {
+        if (!isShortsRole() || typeof MutationObserver !== 'function') return;
+        var holder = document.querySelector('#carousel-player-slot .video-wrapper') || document.querySelector('.video-wrapper');
+        if (!holder || holder === overlayWatched) return;
+        if (overlayObserver) overlayObserver.disconnect();
+        overlayWatched = holder;
+        overlayObserver = new MutationObserver(function () {
+            if (overlayMarkPending) return;
+            overlayMarkPending = true;
+            // After YouTube's own changes of this task; before the frame is drawn.
+            Promise.resolve().then(function () {
+                overlayMarkPending = false;
+                reelStats.observed++;
+                var bar = document.querySelector('reel-action-bar-view-model');
+                if (bar && !(document.getElementById(DISLIKE_ID) && bar.contains(document.getElementById(DISLIKE_ID)))) {
+                    try { markShortsActions(); markLikeButtons(); markSubscribeButtons(); } catch (e) {}
+                }
+            });
+        });
+        overlayObserver.observe(holder, { childList: true, subtree: true });
+    }
+    internals.reels = function () { return { steered: reelStats.steered, marked: reelStats.marked, observed: reelStats.observed, dialogs: appDialogsDropped }; };
+
+    // The Short's Share opens Android's share sheet with the Short's link, as the YouTube app
+    // does (YouTube's web sheet offers websites to share on, which would open inside the app).
+    function shortsShareButtonFor(target) {
+        if (!isShortsRole() || !target || !target.closest) return null;
+        var btn = target.closest('button');
+        if (!btn || !btn.closest('reel-action-bar-view-model')) return null;
+        return /^share\b/i.test((btn.getAttribute('aria-label') || '').trim()) ? btn : null;
+    }
+
+    var lastShortShare = 0;
+    ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'click'].forEach(function (type) {
+        window.addEventListener(type, function (e) {
+            if (swipeMayStartHere(e) || !shortsShareButtonFor(e.target)) return;
+            e.stopImmediatePropagation();
+            if (e.type !== 'click') return;
+            e.preventDefault();
+            var id = currentVideoId();
+            if (!id || Date.now() - lastShortShare < 600) return;
+            lastShortShare = Date.now();
+            report('onShareLink', 'https://www.youtube.com/shorts/' + id);
+        }, true);
+    });
+
+    // Back in the Shorts tab: a sheet or panel open over the Short (the menu, share, comments,
+    // the description) closes first, as in the YouTube app. Returns true if one was open.
+    // YouTube's sheets and its search box add #bottom-sheet or #searching to the address (its own
+    // Back closes them, so this goes back the same way); sheets lie on a scrim; panels have a
+    // Close button.
+    var SHORTS_PANELS = 'ytm-engagement-panel-section-list-renderer, engagement-panel-view-model, ytm-unified-share-panel-renderer, ' +
+        '[role="dialog"], dialog, [aria-modal="true"]';
+    var PANEL_CLOSE_LABEL = /^(close|dismiss|cancel)\b/i;
+
+    function shownBox(el) {
+        var r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+    }
+
+    function shortsBack() {
+        if (/^#(bottom-sheet|searching)/.test(location.hash)) {
+            history.back();
+            return true;
+        }
+        var scrims = document.querySelectorAll('ytw-scrim, .ytWebScrimHost');
+        for (var s = 0; s < scrims.length; s++) {
+            if (shownBox(scrims[s])) { scrims[s].click(); return true; }
+        }
+        var panels = document.querySelectorAll(SHORTS_PANELS);
+        for (var i = panels.length - 1; i >= 0; i--) {
+            if (!shownBox(panels[i])) continue;
+            var buttons = panels[i].querySelectorAll('button, [role="button"]');
+            for (var b = 0; b < buttons.length; b++) {
+                var label = (buttons[b].getAttribute('aria-label') || buttons[b].textContent || '').trim();
+                if (PANEL_CLOSE_LABEL.test(label)) {
+                    buttons[b].click();
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
 
     // ---------------------------------------------------------------------------------------
     // 8. Browse page: a short fade while YouTube swaps the page (search -> channel, Back, ...)
@@ -4143,8 +4496,9 @@
     }
 
     function holdsVideo(v, id) {
-        if (!details || details.videoId !== id || !details.lengthSeconds || !isFinite(v.duration)) return false;
-        return Math.abs(v.duration - details.lengthSeconds) <= 2;
+        var d = detailsFor(id);
+        if (!d || !d.lengthSeconds || !isFinite(v.duration)) return false;
+        return Math.abs(v.duration - d.lengthSeconds) <= 2;
     }
 
     // A video tapped in the player page (related videos, a playlist's entries, ...) continues
@@ -4323,7 +4677,13 @@
         // The app's likes / dislikes changed: show the new state on the page's buttons.
         refreshLikeButtons: function () {
             likeCache = { id: '', value: null, at: 0 };
+            try { markShortsActions(); } catch (e) {}
             markLikeButtons();
+        },
+        // Back in the Shorts tab: closes a panel open over the Short (true), else false (the app
+        // goes back itself).
+        shortsBack: function () {
+            try { return shortsBack(); } catch (e) { return false; }
         },
         // The app opened a song's page itself (back from downloaded songs when the connection
         // returned): start it although nobody tapped it, as after autoplay moved on.
@@ -4384,6 +4744,20 @@
                 if (!document.querySelector('ytm-app')) return 'no';
                 var target = new URL(String(url), location.href);
                 if (!/(^|\.)youtube\.com$/.test(target.hostname) || target.hostname === 'music.youtube.com') return 'no';
+                // The Shorts tab opens a Short the same way (another Short from the app, e.g. a
+                // link): YouTube's router plays it in the loaded carousel.
+                if (isShortsRole()) {
+                    var shortId = (/^\/shorts\/([A-Za-z0-9_-]{11})/.exec(target.pathname) || [])[1];
+                    if (!shortId || !document.querySelector('shorts-page, ytm-app')) return 'no';
+                    if (shortId === currentVideoId()) return 'same';
+                    var s = document.createElement('a');
+                    s.href = '/shorts/' + shortId;
+                    s.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
+                    document.body.appendChild(s);
+                    s.click();
+                    s.remove();
+                    return 'ok';
+                }
                 if (target.pathname !== '/watch') return 'no';
                 var id = target.searchParams.get('v');
                 if (!id) return 'no';

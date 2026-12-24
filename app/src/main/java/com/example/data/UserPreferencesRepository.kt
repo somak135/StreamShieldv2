@@ -44,7 +44,8 @@ data class ShieldPreferencesState(
     val autoplayEnabled: Boolean = true,
     /**
      * "Hide Shorts": no Shorts in the app's subscription lists, nor on YouTube's pages (search,
-     * channels, under videos; shield.js). A Shorts link opened still plays. On by default.
+     * channels, under videos; shield.js). A Shorts link opened still plays. On by default. Off,
+     * the Shorts tab is there (ShortsTab) and Shorts opened from lists or links play in it.
      */
     val hideShorts: Boolean = true,
     /**

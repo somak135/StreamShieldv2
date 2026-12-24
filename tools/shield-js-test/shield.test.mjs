@@ -3247,6 +3247,231 @@ const botReports = (page) => page.evaluate(() => window.__bridgeLog.filter((e) =
 }
 
 // ---------------------------------------------------------------------------------------------
+console.log('Shorts tab (role shorts)');
+const SHORT_ID = 'shortAAAAA1';
+function shortPlayerResponse(id, channelId, author) {
+    return { responseContext: {}, playabilityStatus: { status: 'OK' }, streamingData: { formats: [] },
+        videoDetails: { videoId: id, title: 'Short ' + id, author, channelId, lengthSeconds: '30', viewCount: '5', keywords: ['k'] },
+        microformat: { playerMicroformatRenderer: { category: 'Comedy' } },
+        // Every Short's player response carries these, also without an ad (December 2026).
+        adBreakHeartbeatParams: 'Q0FB' };
+}
+function shortsSequence(ids, extra = {}) {
+    return Object.assign({ responseContext: {}, entries: ids.map((id) => ({ command: { reelWatchEndpoint: { videoId: id } } })),
+        continuationEndpoint: { continuationCommand: { token: 'next' } } }, extra);
+}
+const APP_DIALOG = { showDialogCommand: { dialogViewModel: { customContent: { bkaEnforcementMessageViewModel: { title: 'Get the best experience' } } } } };
+function shortsOverlay() {
+    const cell = (id, label, text) => `<button-view-model class="ytwReelActionBarViewModelHostMobileActionButton"><label class="ytSpecButtonShapeWithLabelHost">` +
+        `<button id="${id}" aria-label="${label}"><div><svg viewBox="0 0 24 24"><path d="M2 2h2"></path></svg></div></button>` +
+        `<div class="ytSpecButtonShapeWithLabelLabel"><span>${text}</span></div></label></button-view-model>`;
+    return `<reel-action-bar-view-model id="actionBar"><like-button-view-model class="ytLikeButtonViewModelHost ytwReelActionBarViewModelHostMobileActionButton">` +
+        `<toggle-button-view-model><button-view-model><label class="ytSpecButtonShapeWithLabelHost">` +
+        `<button id="shortLike" aria-pressed="false" aria-label="like this video along with 17 thousand other people"><div><svg viewBox="0 0 24 24"><path d="M1 1h2"></path></svg></div></button>` +
+        `<div class="ytSpecButtonShapeWithLabelLabel"><span>17K</span></div></label></button-view-model></toggle-button-view-model></like-button-view-model>` +
+        cell('shortComments', 'View 184 comments', '184') + cell('shortShare', 'Share this video', 'Share') +
+        `</reel-action-bar-view-model>` +
+        `<yt-reel-channel-bar-view-model><a href="/@shortchannel">@shortchannel</a><div class="ytReelChannelBarViewModelReelSubscribeButton">` +
+        `<button-view-model><button id="shortSub">Subscribe</button></button-view-model></div></yt-reel-channel-bar-view-model>`;
+}
+function shortsPage() {
+    const seq = shortsSequence(['ytShort0001', 'queued00002', 'ytShort0003'], { onResponseReceivedActions: [APP_DIALOG, { appendContinuationItemsAction: { continuationItems: [] } }] });
+    return `<!doctype html><html><head><title>YouTube</title>
+<script>
+  window.__seq = JSON.parse(${JSON.stringify(JSON.stringify(seq))});
+  var ytInitialPlayerResponse = ${JSON.stringify(shortPlayerResponse(SHORT_ID, 'UCshortchannel0000000001', 'Short Channel'))};
+  window.__bg = ytInitialPlayerResponse.playabilityStatus.backgroundability;
+  window.__ytTaps = 0; window.__touches = 0;
+  window.addEventListener('touchstart', function () { window.__touches++; });
+  // Stands for YouTube's router: a Short's link stays in the page.
+  window.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('a[href^="/shorts/"]');
+    if (a) { e.preventDefault(); history.replaceState({}, '', a.getAttribute('href')); window.__routed = a.getAttribute('href'); }
+  });
+</script></head><body class="page-shorts"><ytm-app>
+<yt-top-bar-view-model><ytm-home-logo id="logo"><button aria-label="YouTube Home">YT</button></ytm-home-logo>
+  <button aria-label="Search">S</button><button aria-label="More actions">M</button></yt-top-bar-view-model>
+<div id="carousel-player-slot"><div class="video-wrapper" id="wrapper">
+  <div id="movie_player" class="html5-video-player"><video src="/clip.webm" playsinline loop muted></video></div>
+  <ytm-reel-player-overlay-renderer id="overlay">${shortsOverlay()}</ytm-reel-player-overlay-renderer>
+</div></div>
+<a id="watchLink" href="/watch?v=regular0001">A video</a><a id="channelLink2" href="/@channelx">A channel</a><a id="otherShort" href="/shorts/shortCCCCC3">Another Short</a>
+</ytm-app>
+<script>['shortLike', 'shortComments', 'shortShare', 'shortSub'].forEach(function (id) {
+  document.getElementById(id).addEventListener('click', function () { window.__ytTaps++; });
+});</script>
+</body></html>`;
+}
+async function openShortsPage(config = {}) {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await page.route('**/*', async (route) => {
+        const url = new URL(route.request().url());
+        if (url.pathname === '/clip.webm') return route.fulfill({ status: 200, headers: { 'Content-Type': 'video/webm' }, body: clip });
+        if (url.pathname.startsWith('/shorts')) return route.fulfill({ status: 200, contentType: 'text/html', body: shortsPage() });
+        return route.fulfill({ status: 404, body: '' });
+    });
+    await page.addInitScript(bridgeInit({ adBlock: true, bgPlay: false, speed: 1.0, pip: false, sponsorSkip: false, autoplay: false,
+        role: 'shorts', appVisible: true, pageShown: true, pull: 'off', nativePull: false, hideShorts: false, originalAudio: true, ...config }));
+    await page.addInitScript(shieldJs);
+    await page.goto('https://m.youtube.com/shorts/' + SHORT_ID);
+    await page.waitForFunction(() => !!document.getElementById('ss-dislike'), null, { timeout: 5000 }).catch(() => {});
+    return { context, page };
+}
+{
+    const { context, page } = await openShortsPage({ shortsQueue: ['queued00001', 'queued00002', SHORT_ID, 'bad id!', 'queued00001'] });
+    const seq = await page.evaluate(() => ({ ids: window.__seq.entries.map((e) => e.command.reelWatchEndpoint.videoId),
+        dialogs: window.__seq.onResponseReceivedActions.length }));
+    check("the app's Shorts go first (not the one on screen, nor twice), then YouTube's",
+        seq.ids.join(',') === 'queued00001,queued00002,ytShort0001,ytShort0003', seq.ids);
+    check('"Watch in YouTube app" dialog taken out of the sequence, other actions kept', seq.dialogs === 1, seq);
+    const again = await page.evaluate((s) => JSON.parse(JSON.stringify(s)).entries.length, shortsSequence(['later000001']));
+    check('only the first sequence of the page is steered', again === 1, again);
+    check('heartbeat parameters alone are not counted as a blocked ad', (await adEvents(page)).length === 0, await adEvents(page));
+    check('a Short is not made backgroundable (no background play)', (await page.evaluate(() => window.__bg)) === undefined);
+
+    const look = await page.evaluate(() => {
+        const dis = document.getElementById('ss-dislike');
+        const b = dis && dis.querySelector('button');
+        return {
+            after: !!dis && dis.previousElementSibling === document.querySelector('like-button-view-model'),
+            label: b && b.getAttribute('aria-label'), text: dis && dis.textContent.trim(),
+            likePath: document.querySelector('#shortLike path').getAttribute('d').slice(0, 8),
+            disPath: b && b.querySelector('path').getAttribute('d').slice(0, 8),
+            logo: getComputedStyle(document.getElementById('logo')).visibility,
+            bg: getComputedStyle(document.documentElement).backgroundColor,
+            cls: document.documentElement.classList.contains('ss-shorts-tab')
+        };
+    });
+    check('a Dislike goes under Like', look.after && look.label === 'Dislike this video' && look.text === 'Dislike', look);
+    check('Like and Dislike are thumbs', look.likePath === 'M9 21h9c' && look.disPath === 'M15 3H6c', look);
+    check('no YouTube logo; the page is black', look.logo === 'hidden' && look.bg === 'rgb(0, 0, 0)' && look.cls, look);
+
+    // YouTube builds the overlay anew for every Short: the Dislike is back within the same task.
+    const rebuilt = await page.evaluate(async (html) => {
+        document.getElementById('overlay').innerHTML = html;
+        await new Promise((r) => setTimeout(r, 0));
+        return { dislike: !!document.getElementById('ss-dislike'), thumb: document.querySelector('#shortLike path').getAttribute('d').slice(0, 8) };
+    }, shortsOverlay());
+    check('a rebuilt overlay gets its Dislike and thumb at once', rebuilt.dislike && rebuilt.thumb === 'M9 21h9c', rebuilt);
+    await page.evaluate(() => ['shortLike', 'shortComments', 'shortShare', 'shortSub'].forEach(function (id) {
+        document.getElementById(id).addEventListener('click', function () { window.__ytTaps++; });
+    }));
+
+    const taps = () => page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'likeTap').map((e) => e[1]));
+    await page.click('#shortLike');
+    await sleep(700);
+    await page.click('#ss-dislike button');
+    await sleep(100);
+    const t = await taps();
+    check('Like and Dislike on a Short go to the app', t.length === 2 && t[0].videoId === SHORT_ID && t[0].kind === 'like' && t[1].kind === 'dislike', t);
+    await page.evaluate(() => { window.__likeStates = { shortAAAAA1: 'dislike' }; window.__streamShield.refreshLikeButtons(); });
+    const state = await page.evaluate(() => ({
+        like: document.getElementById('shortLike').getAttribute('aria-pressed'),
+        dislike: document.querySelector('#ss-dislike button').getAttribute('aria-pressed'),
+        filled: document.querySelector('#ss-dislike path').getAttribute('d').indexOf('zm4 0v12') !== -1
+    }));
+    check("the thumbs show the app's state (disliked: filled)", state.like === 'false' && state.dislike === 'true' && state.filled, state);
+
+    // The next Short's player response arrives ahead (prefetch): Subscribe still names this Short's channel.
+    await page.evaluate((o) => JSON.parse(JSON.stringify(o)), shortPlayerResponse('shortBBBBB2', 'UCnextchannel00000000002', 'Next Channel'));
+    await page.click('#shortSub');
+    await sleep(150);
+    const subs = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'subscribeTap').map((e) => e[1]));
+    check("Subscribe names the channel of the Short on screen, not the next one's", subs.length === 1 && subs[0].id === 'UCshortchannel0000000001', subs);
+    await page.click('#shortShare');
+    await sleep(100);
+    const shares = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'share').map((e) => e[1]));
+    check("Share opens the app's share sheet with the Short's link", shares.length === 1 && shares[0] === 'https://www.youtube.com/shorts/' + 'shortAAAAA1', shares);
+    check("YouTube's own handlers never see those taps", (await page.evaluate(() => window.__ytTaps)) === 0, await page.evaluate(() => window.__ytTaps));
+    await page.dispatchEvent('#shortLike', 'touchstart');
+    check('touches on the buttons still reach the page (a swipe may start there)', (await page.evaluate(() => window.__touches)) === 1);
+
+    await page.click('#watchLink');
+    await page.click('#channelLink2');
+    await page.click('#otherShort');
+    await sleep(100);
+    const routed = await page.evaluate(() => ({ log: window.__bridgeLog.filter((e) => e[0] === 'openVideo' || e[0] === 'openBrowse').map((e) => e[0] + ' ' + e[1]), routed: window.__routed }));
+    check('a video opens in the player page, a channel in the browse page, a Short stays here',
+        routed.log.length === 2 && /^openVideo .*watch\?v=regular0001/.test(routed.log[0]) && /^openBrowse .*\/@channelx/.test(routed.log[1]) && routed.routed === '/shorts/shortCCCCC3', routed);
+    await page.evaluate(() => history.replaceState({}, '', '/shorts/shortAAAAA1'));
+
+    // Back: YouTube's sheet (#bottom-sheet in the address), then a panel's Close, then nothing.
+    check('Back with nothing open: false', (await page.evaluate(() => window.__streamShield.shortsBack())) === false);
+    await page.evaluate(() => history.pushState({}, '', location.pathname + '#bottom-sheet'));
+    const sheet = await page.evaluate(() => window.__streamShield.shortsBack());
+    await sleep(150);
+    check('Back closes a sheet the way YouTube does', sheet === true && (await page.evaluate(() => location.hash)) === '', await page.evaluate(() => location.href));
+    // YouTube's search box (#searching): a search goes to the browse page and the box closes.
+    await page.evaluate(() => {
+        history.pushState({}, '', location.pathname + '#searching');
+        const input = document.createElement('input');
+        input.className = 'ytSearchboxComponentInput yt-searchbox-input';
+        input.placeholder = 'Search YouTube';
+        input.value = 'cute cats';
+        document.body.appendChild(input);
+        input.focus();
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await sleep(200);
+    const searched = await page.evaluate(() => ({ hash: location.hash, browse: window.__bridgeLog.filter((e) => e[0] === 'openBrowse').map((e) => e[1]).pop() }));
+    check('a search in the Shorts tab opens in the browse page and the search box closes',
+        /\/results\?search_query=cute%20cats$/.test(searched.browse || '') && searched.hash === '', searched);
+    await page.evaluate(() => history.pushState({}, '', location.pathname + '#searching'));
+    const closedSearch = await page.evaluate(() => window.__streamShield.shortsBack());
+    await sleep(150);
+    check('Back closes the search box', closedSearch === true && (await page.evaluate(() => location.hash)) === '');
+    await page.evaluate(() => {
+        const p = document.createElement('ytm-engagement-panel-section-list-renderer');
+        p.style.cssText = 'display:block;height:300px';
+        const close = document.createElement('button');
+        close.setAttribute('aria-label', 'Close');
+        close.addEventListener('click', () => p.remove());
+        p.appendChild(close);
+        document.body.appendChild(p);
+    });
+    const panel = await page.evaluate(() => window.__streamShield.shortsBack());
+    check('Back closes the comments panel', panel === true && (await page.evaluate(() => !document.querySelector('ytm-engagement-panel-section-list-renderer'))));
+
+    // In-page opening of another Short; a video is not opened here.
+    const opens = await page.evaluate(() => [
+        window.__streamShield.openInPage('https://m.youtube.com/shorts/shortAAAAA1'),
+        window.__streamShield.openInPage('https://m.youtube.com/watch?v=regular0001'),
+        window.__streamShield.openInPage('https://www.youtube.com/shorts/shortDDDDD4?feature=share')
+    ]);
+    check('openInPage: the same Short, no video, another Short in the page', opens.join(',') === 'same,no,ok' && (await page.evaluate(() => window.__routed)) === '/shorts/shortDDDDD4', opens);
+    await page.evaluate(() => history.replaceState({}, '', '/shorts/shortAAAAA1'));
+
+    // Played a while: no topics or related lists for the app, and YouTube's own speed stays.
+    await page.evaluate(() => { const v = document.querySelector('video'); v.muted = false; return v.play().catch(() => {}); });
+    await sleep(600);
+    await page.evaluate(() => { document.querySelector('video').playbackRate = 1.5; });
+    await sleep(1800);
+    const quiet = await page.evaluate(() => ({ kinds: [...new Set(window.__bridgeLog.map((e) => e[0]))],
+        rate: document.querySelector('video').playbackRate,
+        state: (window.__bridgeLog.filter((e) => e[0] === 'state').pop() || [])[1] }));
+    check('no topics, related lists or speed reports from Shorts', !quiet.kinds.includes('topics') && !quiet.kinds.includes('related') && !quiet.kinds.includes('speed'), quiet.kinds);
+    check("YouTube's speed is left as it is", quiet.rate === 1.5, quiet.rate);
+    check('the state names the Short and its channel', !!quiet.state && quiet.state.videoId === SHORT_ID && quiet.state.channelId === 'UCshortchannel0000000001', quiet.state);
+    await context.close();
+}
+{
+    // Nothing of the app's own: YouTube's sequence as it is.
+    const { context, page } = await openShortsPage({ shortsQueue: [] });
+    const ids = await page.evaluate(() => window.__seq.entries.map((e) => e.command.reelWatchEndpoint.videoId));
+    check("without the app's Shorts YouTube's sequence is unchanged", ids.join(',') === 'ytShort0001,queued00002,ytShort0003', ids);
+    await context.close();
+}
+{
+    // The player page leaves Shorts' look and order alone.
+    const { context, page } = await openShortsPage({ role: 'player', shortsQueue: ['queued00001'] });
+    const r = await page.evaluate(() => ({ ids: window.__seq.entries.length, dislike: !!document.getElementById('ss-dislike'),
+        cls: document.documentElement.classList.contains('ss-shorts-tab'), bg: !!window.__bg }));
+    check('the player page: no steering, no Dislike copy, Shorts backgroundable as videos', r.ids === 3 && !r.dislike && !r.cls && r.bg, r);
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
 console.log('Idempotence');
 {
     const { context, page } = await openWatchPage();
