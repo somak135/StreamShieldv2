@@ -23,6 +23,10 @@ abstract class LibraryDao {
     @Query("SELECT EXISTS(SELECT 1 FROM feed_items WHERE videoId = :videoId AND isShort = 1)")
     abstract suspend fun isShortFeedItem(videoId: String): Boolean
 
+    /** Those of [videoIds] the library has a row for that is not marked as a Short yet. */
+    @Query("SELECT videoId FROM videos WHERE isShort = 0 AND videoId IN (:videoIds)")
+    abstract suspend fun unmarkedVideoIds(videoIds: List<String>): List<String>
+
     // ---- watch history -----------------------------------------------------------------------
 
     @Query("SELECT * FROM watch_entries WHERE videoId = :videoId LIMIT 1")

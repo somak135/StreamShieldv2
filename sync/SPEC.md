@@ -103,12 +103,17 @@ Types:
 **`short`** (in `watch` and `pli`; added December 2026): `true` when the device knows the video is
 a YouTube Short (the Android app: liked, disliked or saved in its Shorts tab or at a `/shorts/`
 address, or a subscription upload its feed links as `/shorts/`; the app's "For you" counts a
-Short's like, save and dislike half). It is written only when `true`: absent means "not known
+Short's like and dislike half). It is written only when `true`: absent means "not known
 to be a Short", and a device treats any other value as absent (and may drop it). A device that
 does not know the field keeps it as an unknown field (section 2), so versions made before this
 field and devices that do not set it (the extension) need no change. Being a Short never ends:
 a device that knows it keeps it for the video, but each record's version keeps its own content
 (a `watch` made before the video was known to be a Short has no `short` until its next version).
+A device that kept `short` as an unknown field and then learns the field marks those videos once.
+`fb` records carry no `short` (and no video details): a dislike counts half only on a device that
+knows the video as a Short. A Short disliked in the app's Shorts tab has no `watch` or `pli`
+record, so other devices know nothing of its channel and their "For you" is not lowered by it
+(only the video itself is left out there), as for any disliked video they have no record of.
 
 Times inside records (`at`, `l`, `f0`) are the user-visible times; `u` is only for merging. A
 device that changes a record sets `u = max(now, previous u + 1)`, so a slightly slow clock cannot

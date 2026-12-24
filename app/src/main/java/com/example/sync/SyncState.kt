@@ -159,6 +159,15 @@ class SyncState(private val store: SyncStateStore, private val defaultName: Stri
         set(value) = store.putLong(READ_OWN, if (value) 1L else 0L)
 
     /**
+     * True once the videos whose records carry a `short` kept by an app version from before the
+     * field (SPEC 3) were marked ([SyncLibrary.markLegacyShorts]); kept when sync stops (no
+     * version made since keeps it that way).
+     */
+    var legacyShortsMarked: Boolean
+        get() = store.getLong(LEGACY_SHORTS, 0L) != 0L
+        set(value) = store.putLong(LEGACY_SHORTS, if (value) 1L else 0L)
+
+    /**
      * Names of the other devices (device id → name), as JSON: from each batch's `name` and from
      * the `names` a snapshot part passes on (SPEC 2), so a device that joins after the deltas
      * were deleted still knows them. This device's own is [deviceName].
@@ -232,5 +241,6 @@ class SyncState(private val store: SyncStateStore, private val defaultName: Stri
         const val TOO_LARGE_AT = "snapshot_too_large_at"
         const val HISTORY_CLEARED = "history_cleared_before"
         const val READ_OWN = "read_own_batches"
+        const val LEGACY_SHORTS = "legacy_shorts_marked"
     }
 }

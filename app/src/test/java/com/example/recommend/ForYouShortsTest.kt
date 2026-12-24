@@ -21,8 +21,8 @@ import org.robolectric.annotation.Config
 
 /**
  * For you reads which liked, saved and disliked videos are Shorts from the library (ForYouRule
- * version 8: they count half): the Short mark on the video's row, or a subscription feed that
- * links the video as /shorts/.
+ * version 8: their likes and dislikes count half): the Short mark on the video's row, or a
+ * subscription feed that links the video as /shorts/ (which also marks the row when it is saved).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -59,11 +59,20 @@ class ForYouShortsTest {
         repo.setFeedback("short000003", FeedbackType.DISLIKED, true)
         repo.rememberVideo("video000002", "Disliked video", other, "Other", 600, 0, false)
         repo.setFeedback("video000002", FeedbackType.DISLIKED, true)
-        // Liked before its channel's feed said it is a Short (the row is not marked): the feed tells.
+        // Liked before its channel's feed said it is a Short: the feed marks the row, and the mark
+        // stays when the Short leaves the feed.
         repo.rememberVideo("short000004", "Feed Short", other, "Other", 0, 0, false)
         repo.toggleBuiltIn(BuiltInPlaylist.LIKED, "short000004", currentlyIn = false)
-        repo.saveChannelFeed(other, "Other", listOf(FeedItemEntity("short000004", other, "Other", "Feed Short", now - 2 * day, 0, isShort = true)))
         assertFalse(db.libraryDao().getVideo("short000004")!!.isShort)
+        repo.saveChannelFeed(other, "Other", listOf(FeedItemEntity("short000004", other, "Other", "Feed Short", now - 2 * day, 0, isShort = true)))
+        assertTrue(db.libraryDao().getVideo("short000004")!!.isShort)
+        repo.saveChannelFeed(other, "Other", emptyList())
+        assertTrue(db.libraryDao().getVideo("short000004")!!.isShort)
+        // A row from before rows were marked, its feed saved before this version: the feed tells.
+        repo.rememberVideo("short000006", "Old Short", chan, "Chan", 0, 0, false)
+        repo.toggleBuiltIn(BuiltInPlaylist.WATCH_LATER, "short000006", currentlyIn = false)
+        db.libraryDao().replaceFeedForChannel(chan, listOf(FeedItemEntity("short000006", chan, "Chan", "Old Short", now - 2 * day, 0, isShort = true)))
+        assertFalse(db.libraryDao().getVideo("short000006")!!.isShort)
 
         val user = ForYouRepository(context) { db }.userSignals(now)
         val byId = user.watches.associateBy { it.videoId }
@@ -74,6 +83,7 @@ class ForYouShortsTest {
         val savedShort = byId.getValue("short000002")
         assertTrue(savedShort.saved && savedShort.isShort)
         assertTrue(byId.getValue("short000004").isShort)
+        assertTrue(byId.getValue("short000006").isShort)
         assertEquals(listOf(false, true), user.dislikedChannels.getValue(other).map { it.isShort }.sorted())
         assertTrue(user.dislikedChannels.getValue(other).all { it.at == now - day })
 

@@ -528,7 +528,7 @@ class ForYouRepository(
 
         val feedItems = dao.allFeedItems()
         // Shorts: marked on the video's row (liked, disliked or saved as one), or linked as
-        // /shorts/ by the subscriptions' feeds. Their likes, saves and dislikes count half.
+        // /shorts/ by the subscriptions' feeds. Their likes and dislikes count half.
         val feedShorts = feedItems.filter { it.isShort }.mapTo(HashSet()) { it.videoId }
         fun isShort(id: String) = videos[id]?.isShort == true || id in feedShorts
 

@@ -82,6 +82,16 @@ class LibraryRepository(
         sync.videoDetailsChanging(videoId) { dao.upsertVideo(old.copy(isShort = true)) }
     }
 
+    /**
+     * Those of [videoIds] (known Shorts: the Shorts tab's, a feed's) the library has are marked
+     * ([markShort]); one query per 400 ids finds the rows not marked yet, so a repeat is cheap.
+     */
+    suspend fun markShorts(videoIds: Collection<String>) {
+        for (chunk in videoIds.filter { it.isNotBlank() }.distinct().chunked(400)) {
+            for (id in dao.unmarkedVideoIds(chunk)) markShort(id)
+        }
+    }
+
     /** True if records reading the video's row see other details in [new] (a missing row reads as empty). */
     private fun detailsDiffer(old: VideoEntity?, new: VideoEntity): Boolean =
         old?.title.orEmpty() != new.title || old?.channelId.orEmpty() != new.channelId ||
@@ -154,6 +164,9 @@ class LibraryRepository(
         dao.markRefreshed(channelId, channelName, now(), stale = false)
         // A renamed channel is a change of the subscription (its name is synced).
         if (oldName != null && oldName != channelName) sync.subscriptionChanged(channelId)
+        // Shorts the library already has (liked, saved or watched before the feed listed them)
+        // keep the mark after they leave the feed (ForYouRule version 8 counts them half).
+        markShorts(items.filter { it.isShort }.map { it.videoId })
     }
 
     suspend fun markChannelStale(channelId: String) = dao.markStale(channelId)

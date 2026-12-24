@@ -196,4 +196,28 @@ class ShortsTabWiringTest {
         settle({ video("videoPage01") != null })
         assertFalse(video("videoPage01")!!.isShort)
     }
+
+    @Test
+    fun `Shorts the tab saw are marked in the library at start, other rows are not`() {
+        val dao = com.example.data.StreamShieldDatabase.getInstance(app).libraryDao()
+        fun video(id: String) = kotlinx.coroutines.runBlocking { dao.getVideo(id) }
+        val chan = "UC" + "s".repeat(22)
+        // Rows from before rows were marked (or written by sync without the mark).
+        kotlinx.coroutines.runBlocking {
+            dao.upsertVideo(com.example.data.VideoEntity("seenShort01", "A Short", chan, "Chan", 30, 0L, false, 1L))
+            dao.upsertVideo(com.example.data.VideoEntity("someVideo01", "A video", chan, "Chan", 600, 0L, false, 1L))
+        }
+        app.getSharedPreferences("shorts_tab", android.content.Context.MODE_PRIVATE).edit()
+            .putString("seen", "seenShort01,otherShort1").commit()
+
+        // A factory of this test's own: AndroidViewModelFactory.getInstance keeps the first
+        // test's application, whose preferences are not the ones written here.
+        val store = ViewModelStore().also { stores.add(it) }
+        ViewModelProvider(store, ViewModelProvider.AndroidViewModelFactory(app))[StreamShieldViewModel::class.java]
+        settle({ video("seenShort01")?.isShort == true })
+        assertTrue(video("seenShort01")!!.isShort)
+        assertFalse(video("someVideo01")!!.isShort)
+        // A seen Short the library does not have gets no row.
+        assertEquals(null, video("otherShort1"))
+    }
 }

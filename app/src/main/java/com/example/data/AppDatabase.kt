@@ -229,8 +229,9 @@ abstract class StreamShieldDatabase : RoomDatabase() {
 
         /**
          * Version 7 (24 December 2026): a video's row knows whether it is a Short (`isShort`), so
-         * For you counts a liked, disliked or saved Short half (ForYouRule version 8) after the
-         * Shorts tab forgot it. Existing rows get 0.
+         * For you counts a liked or disliked Short half (ForYouRule version 8) after the Shorts
+         * tab forgot it. Existing rows get 0 (marked later where the app still knows: the Shorts
+         * tab's seen list, the subscriptions' feeds, a `short` an older version kept from sync).
          */
         val MIGRATION_6_7 = object : Migration(6, 7) {
             override fun migrate(db: SupportSQLiteDatabase) {

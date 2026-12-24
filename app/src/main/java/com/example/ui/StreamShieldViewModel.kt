@@ -815,6 +815,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                 shortsSeen.addAll(newer)
                 shortsSeenSnapshot = shortsSeen.toSet()
             }
+            // The library's rows of these Shorts (liked, disliked or saved before rows were marked,
+            // or written by sync without the mark) are marked now: For you counts them half.
+            library.markShorts(saved)
         }
     }
 
@@ -890,7 +893,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     /**
      * The player's [video] is a Short: the player page shows it at its /shorts/ address, or the
      * app knows it as one ([isKnownShort]). Its library row is then marked as a Short, which For
-     * you counts half when liked, disliked or saved (ForYouRule version 8). Any thread.
+     * you counts half when liked or disliked (ForYouRule version 8). Any thread.
      */
     private fun isPlayerShort(video: WebVideoState): Boolean {
         val id = video.videoId

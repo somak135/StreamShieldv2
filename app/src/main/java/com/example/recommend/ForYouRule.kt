@@ -44,7 +44,7 @@ data class WatchSignal(
     val saved: Boolean,
     /** Seconds actually played (all plays), 0 when not logged. */
     val watchedSec: Int = 0,
-    /** A YouTube Short: its like and save count half ([ForYouRule.SHORT_WEIGHT], version 8). */
+    /** A YouTube Short: its like counts half ([ForYouRule.SHORT_WEIGHT], version 8); a save counts in full. */
     val isShort: Boolean = false
 ) {
     val channelKey: String get() = channelId.ifBlank { channelName.trim().lowercase() }
@@ -118,7 +118,7 @@ data class RankedVideos(val videos: List<ScoredVideo>, val shares: Map<Int, Doub
 
 /**
  * The "For you" rule (videos; songs stay in the Music tab), as agreed (version 8, 24 December
- * 2026: likes, dislikes and saves of Shorts count half; version 7, December 2026: quick exits,
+ * 2026: likes and dislikes of Shorts count half; version 7, December 2026: quick exits,
  * the plays read and what the learning counts; version 6 earlier in December; version 2 was
  * reviewed in November):
  *
@@ -131,8 +131,8 @@ data class RankedVideos(val videos: List<ScoredVideo>, val shares: Map<Int, Doub
  * minutes of a long video count fully.
  *
  * Seeds: non-music videos of the last 90 days watched at least 50 % or 20 minutes, liked or
- * saved; strength = (engagement + 1 if liked + 0.5 if saved; for a Short 0.5 and 0.25, see
- * Shorts) x clock, where clock = half of
+ * saved; strength = (engagement + 1 if liked (0.5 for a Short, see Shorts) + 0.5 if saved) x
+ * clock, where clock = half of
  * 0.5^(days ago / 2) plus half of 0.5^(days ago / 45) (this week's interests and lasting ones),
  * x 1.5 if watched in the last 3 hours. The 40 strongest form the seed pool. A video the player
  * page opens hands its related list over (no request); each refresh fetches YouTube's related
@@ -196,8 +196,9 @@ data class RankedVideos(val videos: List<ScoredVideo>, val shares: Map<Int, Doub
  * Shorts (version 8, 24 December 2026, the owner's decision: "Yes, count them. But make the
  * contribution from like/dislike in a short be half of that in a non-short video."): a Short
  * liked, disliked or saved in the app (in the Shorts tab, or while the player page shows it at a
- * /shorts/ address) counts like any video, at half the weight ([SHORT_WEIGHT]). A liked Short adds
- * 0.5 to its strength as a seed instead of 1, a saved one 0.25 instead of 0.5; whether it is a
+ * /shorts/ address) counts like any video, its like and dislike at half the weight
+ * ([SHORT_WEIGHT]). A liked Short adds 0.5 to its strength as a seed instead of 1; a saved Short
+ * adds 0.5 as a saved video does (the decision names likes and dislikes only); whether it is a
  * seed at all is decided as for any video. A liked Short adds 0.5 to its channel's score instead
  * of 1 (likes together still at most 3). A disliked Short takes 0.125 x 0.5^(days since / 90) off
  * its channel instead of 0.25 (the limit of 0.5 for all rejections together stays), and counts as
@@ -302,7 +303,7 @@ object ForYouRule {
     const val QUICK_EXIT_PENALTY = 0.15
     /** Likes add at most this much to a channel's score. */
     const val MAX_LIKE_POINTS = 3.0
-    /** A Short's like, save or dislike counts this much of a video's (version 8, the owner's decision). */
+    /** A Short's like or dislike counts this much of a video's (version 8, the owner's decision). */
     const val SHORT_WEIGHT = 0.5
 
     // Order
@@ -340,7 +341,7 @@ object ForYouRule {
         return if (allPlaysRead) played else maxOf(played, furthest.coerceIn(0f, 1f))
     }
 
-    /** How much a like, save or dislike of a video counts: [SHORT_WEIGHT] for a Short, else 1 (version 8). */
+    /** How much a like or dislike of a video counts: [SHORT_WEIGHT] for a Short, else 1 (version 8). */
     fun feedbackWeight(isShort: Boolean): Double = if (isShort) SHORT_WEIGHT else 1.0
 
     /** The larger of the watched fraction and minutes played / 40, at most 1. */
@@ -510,10 +511,9 @@ object ForYouRule {
 
     // ---- seeds ----------------------------------------------------------------------------
 
-    /** (Engagement + 1 if liked + 0.5 if saved; a Short's like and save half, version 8) x clock, x 1.5 in the session. */
+    /** (Engagement + 1 if liked (a Short's like half, version 8) + 0.5 if saved) x clock, x 1.5 in the session. */
     fun seedStrength(w: WatchSignal, now: Long): Double {
-        val weight = feedbackWeight(w.isShort)
-        val base = (engagement(w) + (if (w.liked) weight else 0.0) + (if (w.saved) 0.5 * weight else 0.0)) * clock(now - w.lastWatchedAt)
+        val base = (engagement(w) + (if (w.liked) feedbackWeight(w.isShort) else 0.0) + (if (w.saved) 0.5 else 0.0)) * clock(now - w.lastWatchedAt)
         return if (now - w.lastWatchedAt <= SESSION_HOURS * HOUR_MS) base * SESSION_BOOST else base
     }
 

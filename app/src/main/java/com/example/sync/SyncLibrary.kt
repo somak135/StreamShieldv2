@@ -648,6 +648,36 @@ internal class SyncLibrary(
         result
     }
 
+    /**
+     * Marks the videos whose records carry a `short` (SPEC 3) that an app version from before the
+     * field kept as an unknown field ([isLegacyFlag]): that version never marked the video's row,
+     * so For you would count its like or dislike in full. Each record keeps its content, as in
+     * [keepingRecords]; the flag stays in `extra` (the row now says the same). Returns how many
+     * videos were marked. Run once after the update ([SyncEngine]); a video without a row is left
+     * alone (its record marks it when it is applied again, or a later version does).
+     */
+    suspend fun markLegacyShorts(): Int = db.withTransaction {
+        val videoIds = LinkedHashSet<String>()
+        for (t in listOf(SyncTypes.WATCH, SyncTypes.PLI)) {
+            for (row in sync.ofType(t)) {
+                // Most rows have no `short` at all: their extra is not parsed.
+                if (row.x || !row.extra.contains("\"short\"")) continue
+                if (!isLegacyFlag(t, "short", parseExtra(row.extra)["short"])) continue
+                videoIds += if (t == SyncTypes.WATCH) row.key else SyncRecord.splitPliKey(row.key)?.second ?: continue
+            }
+        }
+        val s = Session(DbSource())
+        var marked = 0
+        for (videoId in videoIds) {
+            val old = lib.getVideo(videoId)?.takeIf { !it.isShort } ?: continue
+            val shown = recordsShowing(videoId, except = "", s)
+            lib.upsertVideo(old.copy(isShort = true))
+            for ((row, before) in shown) keepShown(row, before, s)
+            marked++
+        }
+        marked
+    }
+
     private suspend fun ensureBuiltIns() {
         for (builtIn in BuiltInPlaylist.values()) {
             if (lib.getBuiltInPlaylist(builtIn.name) == null) {

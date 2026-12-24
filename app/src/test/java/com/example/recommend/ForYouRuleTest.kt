@@ -388,26 +388,31 @@ class ForYouRuleTest {
         assertEquals(listOf(once), neighbours)
     }
 
-    // ---- version 8 (24 December 2026): a Short's like, save and dislike count half ------------
+    // ---- version 8 (24 December 2026): a Short's like and dislike count half -----------------
 
     /** A video or Short liked, saved or watched a day ago, side by side. */
     private fun signal(id: String, channel: String, liked: Boolean = false, saved: Boolean = false, short: Boolean = false, fraction: Float = 0f) =
         WatchSignal(id, channel, "Channel $channel", fraction, now - 24 * hour, false, liked, saved, isShort = short)
 
     @Test
-    fun `a liked or saved Short adds half as much to its strength as a seed`() {
+    fun `a liked Short adds half as much to its strength as a seed, a save as much`() {
         val clock = ForYouRule.clock(24 * hour)
         assertEquals(1.0 * clock, ForYouRule.seedStrength(signal("v", "UC1", liked = true), now), 1e-9)
         assertEquals(0.5 * clock, ForYouRule.seedStrength(signal("s", "UC1", liked = true, short = true), now), 1e-9)
+        // The decision names likes and dislikes: a save adds 0.5 for a Short as for a video.
         assertEquals(0.5 * clock, ForYouRule.seedStrength(signal("v", "UC1", saved = true), now), 1e-9)
-        assertEquals(0.25 * clock, ForYouRule.seedStrength(signal("s", "UC1", saved = true, short = true), now), 1e-9)
+        assertEquals(0.5 * clock, ForYouRule.seedStrength(signal("s", "UC1", saved = true, short = true), now), 1e-9)
         assertEquals(1.5 * clock, ForYouRule.seedStrength(signal("v", "UC1", liked = true, saved = true), now), 1e-9)
-        assertEquals(0.75 * clock, ForYouRule.seedStrength(signal("s", "UC1", liked = true, saved = true, short = true), now), 1e-9)
+        assertEquals(1.0 * clock, ForYouRule.seedStrength(signal("s", "UC1", liked = true, saved = true, short = true), now), 1e-9)
         // Watching counts as for any video: only the like is halved.
         assertEquals((1.0 + 0.5) * clock, ForYouRule.seedStrength(signal("s", "UC1", liked = true, short = true, fraction = 1f), now), 1e-9)
-        // A liked or saved Short is a seed as a liked or saved video is, below them.
+        // A liked or saved Short is a seed as a liked or saved video is (1.5, 1.0, 0.5 here).
         val pool = ForYouRule.seedPool(
-            listOf(signal("t", "UC3", saved = true, short = true), signal("s", "UC2", liked = true, short = true), signal("v", "UC1", liked = true)),
+            listOf(
+                signal("t", "UC3", saved = true, short = true),
+                signal("s", "UC2", liked = true, saved = true, short = true),
+                signal("v", "UC1", liked = true, saved = true)
+            ),
             now
         )
         assertEquals(listOf("v", "s", "t"), pool.map { it.first.videoId })
