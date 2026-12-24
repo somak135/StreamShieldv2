@@ -92,18 +92,34 @@ and what to test.
 
 ## Continuous integration and releases
 
-`.github/workflows/build-apk.yml` runs on every push to `main`, on pull requests, on version
-tags and on demand (**Actions → Build APK → Run workflow**). Each run builds the optimized APK
-(the `fast` build type: R8, not debuggable, same signing key as debug builds; until 2026-12-21
-it was the debug APK) with JDK 17 and Gradle 9.3.1, runs the JVM unit tests (`testDebugUnitTest`;
-the `shield.js` browser tests are not run in CI, so run them before pushing), and uploads the APK
-as the run's artifact **StreamShield-apk** (downloading artifacts needs a GitHub login). Nothing
-is published if the build or the tests fail. A run takes about 5–8 minutes.
+`.github/workflows/build-apk.yml` runs on every push to `main` that changes the app, on pull
+requests, on version tags and on demand (**Actions → Build APK → Run workflow**). Each run builds
+the optimized APK (the `fast` build type: R8, not debuggable, same signing key as debug builds;
+until 2026-12-21 it was the debug APK) with JDK 17 and Gradle 9.3.1, runs the JVM unit tests
+(`testDebugUnitTest`) and then the page-script tests, and uploads the APK as the run's artifact
+**StreamShield-apk** (downloading artifacts needs a GitHub login). Nothing is published if the
+build or any test fails. A run takes about 10–12 minutes (the page-script tests, with their
+set-up, about 3 of them).
+
+The page-script tests are the same command as on a PC,
+`NODE_PATH="$(npm root -g)" node tools/shield-js-test/shield.test.mjs`, with Node 24, the
+`playwright` npm package (1.66.1, the version the extension's workflow uses; change both
+together) and its Chromium installed with `--with-deps`, and `ffmpeg` for the test clip (since
+December 2026; before, they ran only on developers' machines). When they fail, the run's log
+lists each check with `ok` or `FAIL` and what the failing one saw; run the same command locally
+to reproduce it.
+
+Pushes that change only documentation (`*.md`, `docs/`), the browser extension, the post box,
+their two workflows, the issue forms (`.github/ISSUE_TEMPLATE/`) or `notice.json` start no app
+build (`paths-ignore`), so phones are not offered an "update" with the same app. Version tags
+always build.
 
 - **Push to `main`** (or **Run workflow** on `main`): replaces the pre-release **"StreamShield
   (latest build)"** (tag `latest`) with the new `StreamShield.apk`. The README's download link,
   `https://github.com/somak135/StreamShieldv2/releases/download/latest/StreamShield.apk`,
-  always serves it.
+  always serves it. Its notes end with the signing certificate's SHA-256
+  (`SIGNING_CERT_SHA256` in the workflow) for the README's "Verify your download", which gives
+  the same value: change both together (a fork that signs with its own key has its own).
 - **Pull requests:** build and test only. A pull request from another fork gets no repository
   secrets, so its APK is signed with a throwaway key and does not install over the app.
 - **Version tag:** publishes a permanent release.
@@ -116,10 +132,10 @@ is published if the build or the tests fail. A run takes about 5–8 minutes.
   marked as the repository's latest release, so
   `https://github.com/somak135/StreamShieldv2/releases/latest/download/StreamShield.apk` serves
   the newest version (it does not work until this fork has its first version tag: GitHub's
-  "latest release" skips pre-releases). The release text is GitHub's generated notes (merged pull
-  requests and a comparison link), not the changelog: before tagging, move "Unreleased" in
-  CHANGELOG.md under the new version, and afterwards paste its highlights into the release
-  (**Edit release**).
+  "latest release" skips pre-releases). The release text is the signing certificate's line
+  followed by GitHub's generated notes (merged pull requests and a comparison link), not the
+  changelog: before tagging, move "Unreleased" in CHANGELOG.md under the new version, and
+  afterwards paste its highlights into the release (**Edit release**).
 - **Other tags** (such as `before-youtube-feel`, a restore point at `main` as it was on
   2026-12-20) start no build.
 
@@ -160,6 +176,49 @@ one in their own Cloudflare account; user guide `docs/SYNC.md`); running one by 
 `sync/server/README.md`. Unsigned extensions stay in Firefox only
 until it closes; keeping it needs Mozilla's signature (an unlisted add-on on addons.mozilla.org,
 free).
+
+## Notices (`notice.json`)
+
+When a change on YouTube's side breaks something (downloads, ad blocking, Subscribe buttons) and
+the fix takes a while, the owner can tell everyone who uses the app or the extension, without a
+build: `notice.json` at the top of the repository lists short notices, and the apps read it once
+a day from `https://raw.githubusercontent.com/somak135/StreamShieldv2/main/notice.json` (no
+GitHub account needed; it is in the README's privacy list). Each notice shows until the person
+dismisses it, and stays dismissed (remembered by its `id`). Editing the file starts no app build.
+
+**To post a notice**, on GitHub in a browser:
+
+1. Open the repository and click `notice.json` in the list of files.
+2. Click the pencil (**Edit this file**).
+3. Put the notice between the square brackets, as in the example below. Two notices are
+   separated by a comma.
+4. Click **Commit changes...**, keep **Commit directly to the `main` branch**, and click
+   **Commit changes**.
+5. Open the raw link above to see the new file (GitHub may show the old one for up to 5
+   minutes). Phones and browsers pick it up at their next daily check.
+
+```json
+{"notices":[
+  {"id":"2026-12-28-downloads","text":"Downloads stopped working after a change on YouTube's side. A fix is on its way: update the app when it offers it.","platform":"app","until":"2027-01-31"}
+]}
+```
+
+| Field | | What it does |
+|---|---|---|
+| `id` | required | A name no notice has had before, such as the date and a word. Never reuse one: people who dismissed the old notice would not see the new one. To show an edited notice to everyone again, give it a new id. |
+| `text` | required | Plain words, one or two sentences: what is broken and what to do. No double quotes (`"`) inside it: write `'` instead, or `\"`. |
+| `platform` | optional | `"app"`, `"extension"` or `"all"`; left out, both show it. |
+| `fixedIn` | optional, app only | A build number: only app builds older than it show the notice. Add it once the build with the fix is published, with that build's number (its run number under **Actions → Build APK**, or `versionCode` in the `latest` release's `version.json`): phones that have updated stop showing it, the others keep being told. |
+| `until` | optional | A date, `YYYY-MM-DD`: after it the notice is not shown. |
+
+Other fields are ignored. If the file is not valid JSON (a missing comma, quote or bracket), the
+apps show no notice at all, so change only the text between the quotes of the example and check
+the raw link afterwards.
+
+**To remove a notice**, edit the file the same way and delete it (from its `{` to its `}`, and the
+comma between it and another notice), leaving `{"notices":[]}` when none is left. People who
+have not dismissed it stop seeing it at their next check. A notice with `until` or `fixedIn` also
+retires itself.
 
 ## Signing
 

@@ -1,7 +1,7 @@
 # Handoff: state of the fork, December 2026
 
 Where the fork [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) stands on
-2026-12-22, after the first PC phase (Claude Code on a Windows PC with Android Studio and an
+2026-12-24, after the first PC phase (Claude Code on a Windows PC with Android Studio and an
 emulator, 2026-12-20 to 12-22; before that, Google AI Studio, October–December 2026). Read
 [ARCHITECTURE.md](../ARCHITECTURE.md) and [AGENTS.md](../AGENTS.md) for how the app works; this
 file is about status, keys, open problems and how to continue. What could come next, and what
@@ -50,16 +50,18 @@ Consequences:
 
 | Channel | How | Key | For |
 |---|---|---|---|
-| GitHub | push to `main`; Actions builds the optimized `fast` APK, runs the unit tests and replaces the `latest` pre-release | shared | the owner's phone and everyone the app is shared with |
+| GitHub | push to `main`; Actions builds the optimized `fast` APK, runs the unit tests and the page-script tests and replaces the `latest` pre-release | shared | the owner's phone and everyone the app is shared with |
 | PC | Android Studio / Gradle (`installDebug`, `assembleFast`), `adb` | shared | the emulator (`versionCode 1`: not over a GitHub build) |
 | AI Studio | upload changed files as a zip in the code view, Save (it rebuilds), **Install** over USB | AI Studio's | not used since 2026-12-20; its project is behind `main` |
 
-**GitHub today (2026-12-22).** The newest code on `main` is `eba6773` (Ask's Language setting);
-Actions run #36 built it and published it as `latest` (`StreamShield.apk`, 4.4 MB). Later
-commits that day change only documentation and the release notes' text (each push still
-rebuilds `latest` from the same code). `main` is the only branch: the
-PC work was merged into it, and the tag `before-youtube-feel` marks `main` before it (`f9aedca`).
-The fork has no version tag yet.
+**GitHub today (2026-12-24).** The newest app build is Actions run #46, from `78892a3` (the sync
+code scanner fixed in the optimized build), published as `latest` (`StreamShield.apk`, 4.9 MB).
+`main` is at `5cfc2a9`: the two commits after `78892a3` change only the extension's install
+steps, `docs/SYNC.md` and the app workflow's list of pushes to skip, so `latest` is still build
+46 (run #47, started by the first of them, was cancelled; the second skipped CI). The next app
+build will be number 48 or higher. `main` is the only branch: the PC work was merged into it,
+and the tag `before-youtube-feel` marks `main` before it (`f9aedca`). The fork has no version
+tag yet.
 
 **The owner's phone** (Pixel 9 Pro, WebView 159) runs the `eba6773` build from GitHub, installed
 2026-12-22.
@@ -77,7 +79,7 @@ first:
    and Firefox profiles (the owner checked Chrome and Firefox by hand): pairing with the check
    code, history and resume both ways, Subscribe/Like on signed-out desktop YouTube, removals,
    snapshots for new devices, a device that stops and joins again, and a post box that lost its
-   newest batches. Unit tests: 345 app, 111 extension, 74 post box. The owner's post box runs on
+   newest batches. Tests for all three parts (counts in section 3). The owner's post box runs on
    their Cloudflare account (deployed 2026-12-23; its database id is in the git-ignored
    `sync/server/wrangler.local.toml` on the owner's PC). **No post box address is built into the
    published app or extension** (owner, 2026-12-23: other people use the app too). Instead the
@@ -109,9 +111,12 @@ first:
 
 ## 3. Verified vs untested
 
-Tests (2026-12-22): 325 `shield.js` checks (`tools/shield-js-test/shield.test.mjs`) and 203
-JVM/Robolectric unit tests pass. GitHub Actions runs the unit tests on every push to `main` and
-every pull request, and publishes nothing if they fail.
+Tests (2026-12-24, at `5cfc2a9`): 328 `shield.js` checks (`tools/shield-js-test/shield.test.mjs`),
+375 JVM/Robolectric app unit tests (passed in build 46; no app code changed since), 116
+extension tests and 81 post box tests pass. GitHub
+Actions runs the app's unit tests and the `shield.js` checks on every push to `main` that
+changes the app and on every pull request, and publishes nothing if they fail; the extension's
+and the post box's workflows run their own tests when those parts change.
 
 The PC's emulator (Google Play image, Android 17) plays YouTube, unlike AI Studio's; changes
 were checked there as they were made (measurements in AGENTS and the CHANGELOG). It shows Doze
