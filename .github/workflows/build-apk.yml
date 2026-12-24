@@ -8,8 +8,9 @@
 # (update/UpdateRule.kt); pushes that only change documentation, the sync post box
 # (sync/server, its own workflow) or the browser extension (extension/, its own workflow) build
 # nothing, so phones are not offered an "update" with the same app.
-# The sync post box address built into the app comes from the repository variable SYNC_URL
-# (Settings → Secrets and variables → Actions → Variables); without it the app asks for one.
+# The app is built with no sync post box address: StreamShield is used by more people than the
+# owner, so each person enters their own post box in Settings → Sync (sync/server/README.md).
+# Do not pass -PsyncUrl here.
 name: Build APK
 
 on:
@@ -63,7 +64,7 @@ jobs:
       - name: Build the optimized APK
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then VERSION="${GITHUB_REF_NAME#v}"; else VERSION="dev-${GITHUB_SHA::7}"; fi
-          gradle --no-daemon assembleFast -PversionCode=${{ github.run_number }} -PversionName="$VERSION" -PsyncUrl="${{ vars.SYNC_URL }}"
+          gradle --no-daemon assembleFast -PversionCode=${{ github.run_number }} -PversionName="$VERSION"
 
       # Before anything is published: a failing build must not replace a release.
       - name: Unit tests

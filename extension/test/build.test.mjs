@@ -58,7 +58,29 @@ test('build: Chrome and Firefox manifests, post box address, packages', () => {
         const mp = JSON.parse(readFileSync(path.join(plain.results[0].dir, 'manifest.json'), 'utf8'));
         assert.deepEqual(mp, mc);
         assert.match(readFileSync(path.join(plain.results[0].dir, 'config.js'), 'utf8'), /someone\.workers\.dev/);
+        // No address (the published builds, no SYNC_URL): none built in, the same permissions.
+        const none = build({ url: '', outDir: path.join(out, 'none') });
+        assert.equal(none.url, '');
+        assert.match(readFileSync(path.join(none.results[0].dir, 'config.js'), 'utf8'), /DEFAULT_SYNC_URL = "";/);
+        assert.deepEqual(JSON.parse(readFileSync(path.join(none.results[0].dir, 'manifest.json'), 'utf8')), mc);
     } finally {
+        rmSync(out, { recursive: true, force: true });
+    }
+});
+
+test('build: without SYNC_URL there is no post box built in (the published builds)', () => {
+    const out = mkdtempSync(path.join(tmpdir(), 'ss-build-'));
+    const saved = process.env.SYNC_URL;
+    try {
+        delete process.env.SYNC_URL;
+        const { url, results } = build({ outDir: out });
+        assert.equal(url, '');
+        for (const r of results) assert.match(readFileSync(path.join(r.dir, 'config.js'), 'utf8'), /DEFAULT_SYNC_URL = "";/);
+        // The source's own config.js says the same, for loading src/ unpacked.
+        assert.match(readFileSync(new URL('../src/config.js', import.meta.url), 'utf8'), /DEFAULT_SYNC_URL = '';/);
+    } finally {
+        if (saved === undefined) delete process.env.SYNC_URL;
+        else process.env.SYNC_URL = saved;
         rmSync(out, { recursive: true, force: true });
     }
 });

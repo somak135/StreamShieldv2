@@ -1688,3 +1688,55 @@ test('rejoining after a change made while not syncing (a renamed channel): the c
     assert.deepEqual(await view(pc), await view(phone));
     assert.equal((await pc.engine.state()).pending, 0);
 });
+
+test('a build with no post box built in (the published one): no address until the person enters one; Start waits for it, joining takes the other device\'s', async () => {
+    const w = world();
+    const bare = (name) => {
+        const store = new MemoryStore();
+        const settings = new MemorySettings();
+        const dev = { id: randomId(), name };
+        const lib = new Library({ store, deviceId: dev.id, now: w.now });
+        // No defaultUrl: what background.js passes for a build without SYNC_URL ('').
+        const engine = new SyncEngine({ store, settings, device: dev, fetch: w.box.fetch, now: w.now, defaultUrl: '' });
+        return { store, settings, dev, lib, engine, name };
+    };
+    const a = bare('A');
+    let st = await a.engine.state();
+    assert.equal(st.url, '');
+    assert.equal(st.defaultUrl, '');
+    await assert.rejects(a.engine.start(), (e) => e.code === 'no_post_box' && /post box address/.test(e.message));
+    assert.equal(await a.engine.getSync(), null);
+    assert.equal(w.box.requests.length, 0);
+    // Emptying the address with none built in leaves none (nothing to fall back to).
+    assert.equal(await a.engine.setPostBoxUrl(''), '');
+    assert.equal((await a.engine.state()).url, '');
+    assert.equal(await a.engine.setPostBoxUrl(URL_ + '/'), URL_);
+    st = await a.engine.state();
+    assert.equal(st.url, URL_);
+    assert.equal(st.defaultUrl, '');
+    await a.lib.recordProgress({ ...video('vidN0000001'), position: 61, newSession: true, heard: 61 });
+    assert.equal((await a.engine.start()).ok, true);
+    assert.equal((await a.engine.getSync()).url, URL_);
+
+    // Another browser with none built in and none entered joins from A's invite: the code
+    // carries the address (SPEC 6), so it needs no setting for that.
+    const b = bare('B');
+    const code = parseCode(await a.engine.invite());
+    assert.equal(code.url, URL_);
+    assert.equal((await b.engine.join(code.secret, code.url, 'A')).ok, true);
+    assert.equal((await b.engine.getSync()).url, URL_);
+    assert.deepEqual(await view(b), await view(a));
+});
+
+test('an address the person entered is kept even when it is the build\'s own (it stays for a build with another or none)', async () => {
+    const w = world();
+    const settings = new MemorySettings();
+    const dev = { id: randomId(), name: 'A' };
+    const withDefault = new SyncEngine({ store: new MemoryStore(), settings, device: dev, fetch: w.box.fetch, now: w.now, defaultUrl: URL_ });
+    assert.equal(await withDefault.setPostBoxUrl(URL_), URL_);
+    const later = new SyncEngine({ store: new MemoryStore(), settings, device: dev, fetch: w.box.fetch, now: w.now, defaultUrl: '' });
+    assert.equal((await later.state()).url, URL_);
+    // Emptying it goes back to the build's own: none here.
+    assert.equal(await later.setPostBoxUrl(''), '');
+    assert.equal((await later.state()).url, '');
+});

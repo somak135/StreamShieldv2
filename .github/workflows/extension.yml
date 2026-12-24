@@ -1,8 +1,8 @@
 # Builds and tests the StreamShield Sync browser extension (extension/: Chrome, Brave, Edge and
-# other Chromium browsers, and Firefox) whenever it or the shared sync test cases change. The
-# post box address built in comes from the repository variable SYNC_URL (the app's build uses the
-# same one). On main the two packages are published as the "extension-latest" pre-release
-# (separate from the app's "latest", which is recreated with every app build).
+# other Chromium browsers, and Firefox) whenever it or the shared sync test cases change. It is
+# built with no post box address (no SYNC_URL): each person enters their own post box on the Sync
+# page, as in the app (sync/server/README.md). On main the two packages are published as the
+# "extension-latest" pre-release (separate from the app's "latest", recreated with every app build).
 name: Browser extension
 
 on:
@@ -36,8 +36,6 @@ jobs:
       - run: npm ci
 
       - name: Build
-        env:
-          SYNC_URL: ${{ vars.SYNC_URL }}
         run: node scripts/build.mjs
 
       # The page-script and end-to-end tests drive Chromium through Playwright (found through
@@ -73,4 +71,4 @@ jobs:
             --target "$GITHUB_SHA" \
             --prerelease \
             --title "StreamShield Sync browser extension (latest build)" \
-            --notes "Built from ${GITHUB_SHA::7}. Chrome, Brave, Edge: download the -chrome zip, unzip it, open the browser's extensions page, turn on Developer mode, choose Load unpacked and pick the unzipped folder. Firefox: see extension/README.md. Then open the extension and choose Sync."
+            --notes "Built from ${GITHUB_SHA::7}. Chrome, Brave, Edge: download the -chrome zip, unzip it, open the browser's extensions page, turn on Developer mode, choose Load unpacked and pick the unzipped folder. Firefox: see extension/README.md. Then open the extension, choose Sync and enter your post box address (the one your phone shows under Settings → Sync → Post box)."

@@ -13,7 +13,7 @@
 //           browser's own uploads, compared with `last`, SPEC 7)
 //   syncStatus: {lastOk, lastError, lastErrorAt, skipped, running, snapshotTooLargeAt,
 //                compactFailedAt}
-//   postBoxUrl: the address chosen in the advanced setting (else the build's default)
+//   postBoxUrl: the address the person entered (else the build's, if it has one)
 
 import { fromBase64Url, toBase64Url } from './b64.js';
 import {
@@ -104,6 +104,18 @@ function postBoxForgot(page, seen) {
     return typeof page.last === 'number' && Number.isFinite(page.last) && seen > page.last;
 }
 
+/**
+ * Starting (or answering a join code) with no post box address: the published builds have none
+ * built in, so the person enters theirs first (the one their phone shows under Settings → Sync).
+ */
+export class NoPostBoxError extends Error {
+    constructor() {
+        super('Enter your post box address first');
+        this.name = 'NoPostBoxError';
+        this.code = 'no_post_box';
+    }
+}
+
 /** Choosing another post box while syncing (the space and the cursor belong to the old one). */
 export class SyncingError extends Error {
     constructor() {
@@ -119,21 +131,21 @@ export class SyncEngine {
      * @param settings key-value settings (chrome.storage.local)
      * @param device `{id, name}` of this install
      * @param fetch `fetch` (tests: a fake post box)
-     * @param defaultUrl the post box address of this build
+     * @param defaultUrl the post box address of this build ('' = none: the person enters one)
      * @param onApplied called with the set of record types that changed after a pull
      * @param version the batch version this code understands (tests: a newer build)
      * @param limits [DEFAULT_LIMITS] (tests: smaller)
      * @param timeouts for post box calls, see [DEFAULT_TIMEOUTS] in postbox.js (tests: shorter)
      */
     constructor({ store, settings, device, fetch = globalThis.fetch.bind(globalThis), now = Date.now,
-        defaultUrl = 'http://localhost:8787', onApplied = () => {}, onStatus = () => {},
+        defaultUrl = '', onApplied = () => {}, onStatus = () => {},
         version = BATCH_VERSION, limits = {}, timeouts = {} }) {
         this.store = store;
         this.settings = settings;
         this.device = device;
         this.fetch = fetch;
         this.now = now;
-        this.defaultUrl = defaultUrl;
+        this.defaultUrl = defaultUrl ? normalizeUrl(defaultUrl) : '';
         this.onApplied = onApplied;
         this.onStatus = onStatus;
         this.version = version;
@@ -181,12 +193,22 @@ export class SyncEngine {
         return next;
     }
 
-    /** The post box address: the one in use, else the advanced setting, else the build's. */
+    /**
+     * The post box address: the one in use, else the one the person entered, else the build's;
+     * '' when there is none (builds without one built in, before the person enters it).
+     */
     async postBoxUrl() {
         const sync = await this.getSync();
         if (sync && sync.url) return sync.url;
         const { postBoxUrl } = await this.settings.get('postBoxUrl');
         return postBoxUrl || this.defaultUrl;
+    }
+
+    /** [postBoxUrl], normalized; [NoPostBoxError] when there is none. */
+    async requirePostBoxUrl(url) {
+        const address = url || await this.postBoxUrl();
+        if (!address) throw new NoPostBoxError();
+        return normalizeUrl(address);
     }
 
     /**
@@ -195,13 +217,16 @@ export class SyncEngine {
      */
     async setPostBoxUrl(url) {
         const clean = url ? normalizeUrl(url) : '';
-        const target = clean || normalizeUrl(this.defaultUrl);
+        // Empty = back to the build's own; '' for a build without one (no address then).
+        const target = clean || this.defaultUrl;
         const sync = await this.getSync();
         if (sync) {
             if (target !== normalizeUrl(sync.url)) throw new SyncingError();
             return target;
         }
-        if (clean && clean !== normalizeUrl(this.defaultUrl)) await this.settings.set({ postBoxUrl: clean });
+        // An address the person entered is kept even when it is the build's own, so it stays
+        // if a later build has another one or none.
+        if (clean) await this.settings.set({ postBoxUrl: clean });
         else await this.settings.remove('postBoxUrl');
         return target;
     }
@@ -230,7 +255,7 @@ export class SyncEngine {
         return {
             syncing: !!sync,
             url: await this.postBoxUrl(),
-            defaultUrl: normalizeUrl(this.defaultUrl),
+            defaultUrl: this.defaultUrl,
             deviceId: this.device.id,
             deviceName: this.device.name,
             running: !!this.running,
@@ -257,7 +282,7 @@ export class SyncEngine {
      * to be sent.
      */
     async start(url) {
-        const address = normalizeUrl(url || await this.postBoxUrl());
+        const address = await this.requirePostBoxUrl(url);
         const secret = newSecret();
         const s = toBase64Url(secret);
         const auth = await this.auth({ s });
@@ -286,7 +311,7 @@ export class SyncEngine {
      * marked before that.
      */
     async join(secret, url, from = '') {
-        const address = normalizeUrl(url || await this.postBoxUrl());
+        const address = await this.requirePostBoxUrl(url);
         const s = toBase64Url(secret);
         const auth = await this.auth({ s });
         // Throws for a wrong code or a space that is gone; nothing is changed then.

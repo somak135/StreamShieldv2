@@ -3,11 +3,14 @@
 //   dist/firefox  (Firefox 128+: background event page, gecko id)
 // and a store package of each: dist/streamshield-sync-<target>-<version>.zip.
 //
-//   SYNC_URL=https://streamshield-sync.example.workers.dev node scripts/build.mjs
+//   node scripts/build.mjs                                   (no post box built in)
+//   SYNC_URL=http://localhost:8787 node scripts/build.mjs    (tests with `wrangler dev`)
 //
-// SYNC_URL is the post box this build uses by default (default http://localhost:8787, a post box
-// run with `wrangler dev`). People can change it under Sync → Advanced. The manifest asks for no
-// access to it: the post box answers CORS (sync/SPEC.md section 5).
+// SYNC_URL is the post box a build uses until the person picks another. The published builds
+// have none (.github/workflows/extension.yml): StreamShield is used by more people than its
+// owner, so each person enters their own post box on the Sync page. Only builds for one's own
+// use or tests set it. The manifest asks for no access to a post box: it answers CORS
+// (sync/SPEC.md section 5).
 
 import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -26,6 +29,7 @@ export const GECKO_ID = 'streamshield-sync@streamshield.app';
 export const HOSTS = ['https://www.youtube.com/*'];
 
 function postBoxUrl(raw) {
+    if (!raw) return '';
     let u;
     try {
         u = new URL(raw);
@@ -87,8 +91,8 @@ function filesUnder(dir, base = dir) {
     return out;
 }
 
-/** Builds into `outDir` (default dist/) with `url` as the default post box. */
-export function build({ url: rawUrl = process.env.SYNC_URL || 'http://localhost:8787', outDir = dist } = {}) {
+/** Builds into `outDir` (default dist/) with `url` as the default post box ('' = none). */
+export function build({ url: rawUrl = process.env.SYNC_URL || '', outDir = dist } = {}) {
     const url = postBoxUrl(rawUrl);
     rmSync(outDir, { recursive: true, force: true });
     const results = [];
@@ -109,6 +113,6 @@ export function build({ url: rawUrl = process.env.SYNC_URL || 'http://localhost:
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
     const { url, results } = build();
-    console.log('Post box: ' + url);
+    console.log('Post box: ' + (url || 'none built in (people enter their own)'));
     for (const r of results) console.log(r.target + ': ' + path.relative(root, r.dir) + ' (' + r.files + ' files), ' + path.relative(root, r.zip));
 }

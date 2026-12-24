@@ -3,7 +3,7 @@
 
 import { toBase64Url } from '../lib/b64.js';
 import { joinCode, newJoinKeys, openJoinAnswer, randomId } from '../lib/crypto.js';
-import { JOIN_POLL_MS, PostBox, PostBoxError, describeError, joinPollDelay, normalizeUrl } from '../lib/postbox.js';
+import { JOIN_POLL_MS, PostBox, PostBoxError, describeError, joinPollDelay, typedPostBoxUrl } from '../lib/postbox.js';
 import { encodeQr } from '../vendor/qr.js';
 import {
     api, ask, channelUrl, formatTime, h, icon, qrSvg, statusLine, thumb, timeAgo, watchUrl
@@ -324,9 +324,22 @@ async function renderSync() {
     return st.syncing ? syncingView(st) : notSyncingView(st);
 }
 
+/** The plain-language sync guide on GitHub (docs/SYNC.md), and its section about computers. */
+const SYNC_GUIDE = 'https://github.com/somak135/StreamShieldv2/blob/main/docs/SYNC.md';
+const GUIDE_ADD_COMPUTER = SYNC_GUIDE + '#add-your-computer';
+
+/** Where the person finds their post box address (as in the app's Settings → Sync). */
+const WHERE_IS_MY_POST_BOX = 'Your phone shows it in StreamShield under Settings → Sync → Post box (another browser that syncs shows it under Sync → Advanced).';
+
+/** A "Learn more" link to a section of the sync guide, in a new tab. */
+function guideLink(href) {
+    return h('a', { class: 'guide-link', href, target: '_blank', rel: 'noopener', text: 'Learn more' });
+}
+
 /**
  * The post box address (changeable only while not syncing: the space and this browser's place
- * in it belong to the post box in use) and this browser's name.
+ * in it belong to the post box in use) and this browser's name. A build has none built in when
+ * `st.defaultUrl` is empty; until the person saves one, `st.url` is empty too.
  */
 function addressPart(st) {
     if (st.syncing) {
@@ -336,17 +349,19 @@ function addressPart(st) {
             h('p', { class: 'small', style: 'margin-top:10px', text: 'To use another post box, stop syncing on this browser first.' })
         ];
     }
-    const urlInput = h('input', { type: 'url', value: st.url, spellcheck: 'false', 'aria-label': 'Post box address' });
+    const urlInput = h('input', { type: 'url', value: st.url, spellcheck: 'false', placeholder: 'https://…', 'aria-label': 'Post box address' });
     const urlMsg = h('div', { class: 'msg' });
     return [
-        h('p', { text: 'Where your devices leave their encrypted changes for each other. Every device in a sync must use the same one. The default is ' + st.defaultUrl + '.' }),
+        h('p', {}, 'Where your devices leave their encrypted changes for each other. Every device in a sync must use the same one. ' +
+            (st.defaultUrl ? 'The default is ' + st.defaultUrl + '. ' : WHERE_IS_MY_POST_BOX + ' '), guideLink(GUIDE_ADD_COMPUTER)),
         h('div', { class: 'field' }, urlInput,
             h('button', { class: 'btn', type: 'button', onclick: async () => {
                 let url;
                 try {
-                    url = normalizeUrl(urlInput.value || st.defaultUrl);
+                    url = typedPostBoxUrl(urlInput.value) || st.defaultUrl;
+                    if (!url) throw new Error('empty');
                 } catch (e) {
-                    message(urlMsg, 'That address does not look right.', 'error');
+                    message(urlMsg, 'That address does not look right. It looks like https://name.example.workers.dev', 'error');
                     return;
                 }
                 const check = await ask({ type: 'checkPostBox', url });
@@ -356,6 +371,7 @@ function addressPart(st) {
                 }
                 const r = await ask({ type: 'setPostBoxUrl', url });
                 if (r.error) message(urlMsg, r.error + '.', 'error');
+                else if (!st.url) render(); // the first address: Join and Start can go now
                 else {
                     urlInput.value = r.url;
                     message(urlMsg, 'Saved.', 'ok');
@@ -402,11 +418,20 @@ function notSyncingView(st) {
     } }, 'Start syncing');
 
     const joinBtn = h('button', { class: 'btn primary', type: 'button', onclick: () => showJoin(joinBox, st, joinBtn) }, icon('phone', 20), 'Join from another device');
+    // No post box yet (no address built in, none entered): the address first, the rest waits.
+    const noAddress = !st.url;
+    if (noAddress) {
+        startBtn.disabled = true;
+        joinBtn.disabled = true;
+    }
 
     return [
         heading('Sync'),
         h('p', { class: 'lead', text: 'Keep this browser in step with StreamShield on your phone: history and where you stopped, subscriptions, likes, Watch later and playlists. There is no account, and everything is encrypted before it leaves this browser.' }),
         h('div', { class: 'cards' },
+            noAddress ? h('div', { class: 'panel wide' },
+                h('h3', { text: 'First, your post box address' }),
+                addressPart(st)) : null,
             h('div', { class: 'panel wide' },
                 h('h3', { text: 'Already syncing on your phone or another browser?' }),
                 h('p', { text: 'Show a code here: scan it with your phone, or copy it into the other browser. This browser then joins, and its own history is kept and shared too.' }),
@@ -414,10 +439,14 @@ function notSyncingView(st) {
                 joinBox),
             h('div', { class: 'panel wide' },
                 h('h3', { text: 'Is this your first device?' }),
-                h('p', { text: 'Start syncing here, then add your phone or another browser.' }),
+                // Setting up a post box is done on the phone (StreamShield makes it in the
+                // person's Cloudflare account); a browser starts only with an address it has.
+                h('p', { text: noAddress
+                    ? 'Set up sync on your phone first (StreamShield → Settings → Sync → This is my first device), then join from here. Already run a post box of your own? Enter its address above.'
+                    : 'Start syncing here, then add your phone or another browser.' }),
                 h('div', { class: 'btns' }, startBtn),
                 startMsg)),
-        advancedPanel(st)
+        noAddress ? null : advancedPanel(st)
     ];
 }
 

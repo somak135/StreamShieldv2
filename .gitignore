@@ -25,3 +25,5 @@ DEBUG_KEYSTORE_BASE64.txt
 /gradle/wrapper/gradle-wrapper.jar
 # Release signing keys (app/build.gradle.kts reads my-upload-key.jks)
 *.jks
+# A post box's own deploy settings (its Cloudflare database id): sync/server/README.md
+wrangler.local.toml

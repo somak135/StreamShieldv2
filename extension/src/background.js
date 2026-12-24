@@ -266,7 +266,7 @@ async function handle(msg, sender) {
         case 'setPostBoxUrl':
             return guarded(async () => ({ url: await engine.setPostBoxUrl(msg.url || '') }));
         case 'checkPostBox':
-            return guarded(async () => ({ health: await new PostBox(msg.url || await engine.postBoxUrl()).health() }));
+            return guarded(async () => ({ health: await new PostBox(await engine.requirePostBoxUrl(msg.url || '')).health() }));
         case 'setDeviceName': {
             const name = String(msg.name || '').trim().slice(0, 60);
             if (!name) return { error: 'empty name' };
@@ -275,7 +275,7 @@ async function handle(msg, sender) {
             return { name };
         }
         case 'defaults':
-            return { defaultUrl: normalizeUrl(DEFAULT_SYNC_URL) };
+            return { defaultUrl: DEFAULT_SYNC_URL ? normalizeUrl(DEFAULT_SYNC_URL) : '' };
         default:
             return { error: 'unknown message' };
     }
@@ -287,7 +287,7 @@ async function guarded(fn) {
         const result = await fn();
         return result && typeof result === 'object' ? result : { ok: true };
     } catch (e) {
-        if (e && e.code === 'syncing') return { error: e.message, code: e.code };
+        if (e && (e.code === 'syncing' || e.code === 'no_post_box')) return { error: e.message, code: e.code };
         if (e instanceof PostBoxError) return { error: describeError(e), code: e.code };
         if (e && e.name === 'SealError') return { error: 'That code could not be read' };
         if (e instanceof TypeError || (e && /url|http/i.test(String(e.message)))) return { error: 'That post box address does not look right' };

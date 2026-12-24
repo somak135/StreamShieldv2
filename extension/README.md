@@ -33,7 +33,8 @@ and Firefox 128+ (Manifest V3, event page). No Safari. No ad blocking in this ve
   code a phone scans, hidden after 2 minutes; or the code another browser shows, pasted here,
   after which this browser shows the check code), the devices, Sync now, Stop syncing on this
   browser and, under Advanced, the post box address (changeable while not syncing) and this
-  browser's name.
+  browser's name. Without an address (the published builds have none built in), the Sync page
+  asks for it first and Start and Join wait for it.
 
 Syncing runs from the background every 15 minutes, when a YouTube page or the library opens (at
 most every 2 minutes) and about 30 s after a change.
@@ -44,15 +45,18 @@ Needs Node 22 or newer (developed on Node 26). No runtime dependencies.
 
 ```sh
 cd extension
-SYNC_URL=https://streamshield-sync.<you>.workers.dev node scripts/build.mjs   # or: npm run build
+node scripts/build.mjs                                   # or: npm run build (no post box built in)
+SYNC_URL=http://localhost:8787 node scripts/build.mjs    # tests with `wrangler dev`
 ```
 
-PowerShell: `$env:SYNC_URL = 'https://...'; node scripts/build.mjs`.
+PowerShell: `$env:SYNC_URL = 'http://localhost:8787'; node scripts/build.mjs`.
 
 This writes `dist/chrome/` and `dist/firefox/` (load these unpacked) and the store packages
 `dist/streamshield-sync-chrome-<version>.zip` and `dist/streamshield-sync-firefox-<version>.zip`.
-`SYNC_URL` is the post box this build uses by default (default `http://localhost:8787`, a post
-box run with `wrangler dev`). People can change it under Sync → Advanced.
+`SYNC_URL` is the post box a build uses until the person enters another. The published builds
+(`.github/workflows/extension.yml`) have none: StreamShield is used by more people than its
+owner, so each person enters the address of their own post box on the Sync page (the one their
+phone shows under Settings → Sync → Post box). Set it only for builds for your own use or tests.
 
 The manifest asks for access to `www.youtube.com` only. The extension reaches the post box like a
 web page would, so **the post box must send the CORS headers of SPEC section 5**: every answer
@@ -98,8 +102,12 @@ installed, the add-on must be signed by Mozilla: an unlisted add-on on addons.mo
 no public listing; `npx web-ext sign --channel=unlisted` with an AMO API key), then install the
 signed `.xpi`.
 
-Then open the library (toolbar button → Open library) → Sync:
-- first device: **Start syncing**;
+Then open the library (toolbar button → Open library) → Sync. A build without `SYNC_URL` (the
+published one) first asks for the post box address: enter the one the phone shows under Settings
+→ Sync → Post box (without https:// is fine), or `http://localhost:8787` for `wrangler dev`.
+Then:
+- first device: **Start syncing** (people without a post box set one up on the phone: Settings →
+  Sync → This is my first device; [docs/SYNC.md](../docs/SYNC.md));
 - a phone already syncing: **Join from another device**, then on the phone Settings → Sync → Add
   a device → Add a computer, and scan the code; when both show the same six digits, click
   **Yes, join** here;

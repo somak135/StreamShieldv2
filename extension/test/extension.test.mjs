@@ -67,13 +67,13 @@ after(async () => {
     if (work) rmSync(work, { recursive: true, force: true });
 });
 
-/** A browser profile with the extension: `{ctx, id, page(path), msg(m)}`. */
-async function launch(name) {
+/** A browser profile with the extension (`dir`: another build of it): `{ctx, id, page(path), msg(m)}`. */
+async function launch(name, dir = extDir) {
     const ctx = await chromium.launchPersistentContext(path.join(work, 'profile-' + name), {
         channel: 'chromium',
         headless: true,
         viewport: { width: 1200, height: 900 },
-        args: ['--disable-extensions-except=' + extDir, '--load-extension=' + extDir, '--autoplay-policy=no-user-gesture-required']
+        args: ['--disable-extensions-except=' + dir, '--load-extension=' + dir, '--autoplay-policy=no-user-gesture-required']
     });
     await ctx.route('https://www.youtube.com/**', (route) => {
         const u = new URL(route.request().url());
@@ -402,4 +402,36 @@ test('three browsers sync through the post box', { skip, timeout: 240000 }, asyn
     await waitFor(async () => !(await marked()), 'the page drawn again when shown', 5000);
     assert.equal(await a.lib.getByText('Channel A').count(), 0);
     for (const br of browsers) assert.deepEqual(br.errors, [], br.name + ' page errors');
+});
+
+test('a build with no post box built in (the published one) asks for the address first; the join code then carries it', { skip, timeout: 120000 }, async () => {
+    const bareDir = build({ url: '', outDir: path.join(work, 'dist-bare') }).results.find((r) => r.target === 'chrome').dir;
+    const b = await launch('bare', bareDir);
+    const lib = b.lib;
+    await lib.getByText('First, your post box address').waitFor({ timeout: 15000 });
+    const joinBtn = lib.locator('button', { hasText: 'Join from another device' });
+    const startBtn = lib.locator('button', { hasText: 'Start syncing' });
+    assert.equal(await joinBtn.isDisabled(), true);
+    assert.equal(await startBtn.isDisabled(), true);
+    assert.ok(await lib.getByText('Settings → Sync → Post box', { exact: false }).count() > 0, 'says where the phone shows it');
+    assert.equal((await b.msg({ type: 'syncState' })).url, '');
+    assert.equal((await b.msg({ type: 'syncStart' })).code, 'no_post_box');
+
+    // Something that is not an address is refused and nothing is saved.
+    const input = lib.locator('input[aria-label="Post box address"]');
+    await input.fill('not an address');
+    await lib.locator('button', { hasText: 'Save' }).first().click();
+    await lib.getByText('That address does not look right.').waitFor({ timeout: 5000 });
+    assert.equal((await b.msg({ type: 'syncState' })).url, '');
+
+    // The post box's address: saved after it answers, and Join and Start can go.
+    await input.fill(url);
+    await lib.locator('button', { hasText: 'Save' }).first().click();
+    await waitFor(async () => !(await lib.locator('button', { hasText: 'Join from another device' }).isDisabled()), 'Join enabled');
+    assert.equal(await lib.getByText('First, your post box address').count(), 0);
+    assert.equal((await b.msg({ type: 'syncState' })).url, url);
+    await lib.locator('button', { hasText: 'Join from another device' }).click();
+    const code = await waitFor(() => lib.locator('input[aria-label="Join code"]').inputValue().catch(() => ''), 'the join code');
+    assert.equal(parseCode(code).url, url);
+    assert.deepEqual(b.errors, []);
 });

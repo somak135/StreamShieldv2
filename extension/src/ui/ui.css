@@ -131,3 +131,6 @@ button {
 .progress > span { display: block; height: 100%; background: var(--accent); }
 
 .qr { display: block; border-radius: 8px; }
+
+/* "Learn more" links to the sync guide (other links on the pages look like text). */
+.guide-link { text-decoration: underline; text-underline-offset: 2px; font-weight: 600; white-space: nowrap; }

@@ -100,3 +100,18 @@ test('a joining browser asks every 2 s for the whole 10 minutes (SPEC 6), 30 s a
     assert.equal(joinPollDelay(new PostBoxError('rate_limited', 429)), RATE_LIMITED_WAIT_MS);
     assert.equal(RATE_LIMITED_WAIT_MS, 30000);
 });
+
+test('a typed post box address: the bare host the phone shows gets https://; spaces and a trailing slash go', async () => {
+    const { typedPostBoxUrl } = await import('../src/lib/postbox.js');
+    assert.equal(typedPostBoxUrl('streamshield-sync.someone.workers.dev'), 'https://streamshield-sync.someone.workers.dev');
+    assert.equal(typedPostBoxUrl('  https://a.b.workers.dev/ '), 'https://a.b.workers.dev');
+    assert.equal(typedPostBoxUrl('http://localhost:8787'), 'http://localhost:8787');
+    assert.equal(typedPostBoxUrl(''), '');
+    assert.equal(typedPostBoxUrl('   '), '');
+    assert.throws(() => typedPostBoxUrl('not an address'));
+    assert.throws(() => typedPostBoxUrl('ftp://a.b'));
+    // Chromium's URL parser took these; they are not addresses.
+    assert.throws(() => typedPostBoxUrl('https://exa mple.com'));
+    assert.throws(() => typedPostBoxUrl('a%20b.com'));
+    assert.equal(typedPostBoxUrl('http://[::1]:8787'), 'http://[::1]:8787');
+});

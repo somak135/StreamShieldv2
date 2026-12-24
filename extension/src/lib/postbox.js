@@ -11,6 +11,22 @@ export class PostBoxError extends Error {
 }
 
 /** "https://x.workers.dev/" -> "https://x.workers.dev" (no trailing slash, no path changes). */
+/**
+ * What a person typed as a post box address, made into one: the phone shows it without
+ * "https://" (Settings → Sync → Post box shows only the host), so a bare host gets https://.
+ */
+export function typedPostBoxUrl(text) {
+    const t = String(text || '').trim();
+    if (!t) return '';
+    // Browsers differ on what new URL() accepts (Chromium took "https://not an address"): an
+    // address has no spaces and a host name of letters, digits, dots and dashes (or [IPv6]).
+    if (/\s/.test(t)) throw new Error('not an address');
+    const url = normalizeUrl(/^[a-z][a-z0-9+.-]*:\/\//i.test(t) ? t : 'https://' + t);
+    const host = new URL(url).hostname;
+    if (!/^([a-z0-9-]+\.)*[a-z0-9-]+$/i.test(host) && !/^\[[0-9a-f:.]+\]$/i.test(host)) throw new Error('not an address');
+    return url;
+}
+
 export function normalizeUrl(url) {
     const u = new URL(String(url).trim());
     if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('not http');
