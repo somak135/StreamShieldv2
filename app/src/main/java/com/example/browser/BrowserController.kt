@@ -258,7 +258,10 @@ class BrowserController(
                     viewModel.onOpenedInPage(targetId, navigated = true)
                     if (musicSong) runPageCommand("startWhenReady(${JSONObject.quote(targetId)})")
                     mainHandler.postDelayed({
-                        if (!destroyed && !openFallback.loadedAlready(openNumber) &&
+                        // Only while this open is still the last one: a newer open or load (a
+                        // second tap within the 1.5 s) changed the address itself, and loading
+                        // this one would replace it. (A loaded open is no longer current either.)
+                        if (!destroyed && openFallback.isCurrent(openNumber) &&
                             extractYouTubeVideoId(webView.url.orEmpty()) != targetId
                         ) {
                             startSongAfterLoad = if (musicSong) targetId else null
@@ -294,12 +297,24 @@ class BrowserController(
     private fun stillWanted(videoId: String): Boolean =
         viewModel.playbackSource.value == PlaybackSource.WEB && viewModel.miniPlayerDismissedFor.value != videoId
 
-    /** The page reports that the in-page open of [videoId] did not arrive ([why]: network, stalled, timeout, no data, blank). */
+    /** The page reports that the in-page open of [videoId] did not arrive ([why]: network, stalled, timeout, no answer, no data, blank). */
     private fun onInPageOpenFailed(videoId: String, why: String, ms: Long) {
         if (destroyed) return
         val decision = openFallback.failed(videoId, why, stillWanted(videoId), viewModel.networkOnline.value, SystemClock.elapsedRealtime())
         android.util.Log.i("StreamShield", "In-page open of $videoId did not arrive ($why after $ms ms): ${decision.javaClass.simpleName}")
         if (decision is InPageOpenFallback.Decision.Load) loadFailedOpen(decision.open)
+    }
+
+    /**
+     * The page reports that [videoId]'s page came after all, after it was reported failed
+     * (YouTube Music's later retry, a stalled request that finished): an open of it waiting for
+     * the network is not loaded over it (that would start it again).
+     */
+    private fun onInPageOpenArrived(videoId: String) {
+        if (destroyed) return
+        if (openFallback.arrived(videoId)) {
+            android.util.Log.i("StreamShield", "In-page open of $videoId arrived after all: not loaded again")
+        }
     }
 
     /** The network is back: an in-page open that failed while it was down is loaded now. */
@@ -917,6 +932,15 @@ class BrowserController(
             val why = o.optString("why")
             val ms = o.optLong("ms")
             mainHandler.post { onInPageOpenFailed(id, why, ms) }
+        }
+
+        /** The page of an open reported failed ([onOpenFailed]) came after all ({videoId}). */
+        @JavascriptInterface
+        fun onOpenArrived(json: String?) {
+            val o = try { JSONObject(json ?: return) } catch (_: Exception) { return }
+            val id = o.optString("videoId")
+            if (id.isBlank()) return
+            mainHandler.post { onInPageOpenArrived(id) }
         }
     }
 

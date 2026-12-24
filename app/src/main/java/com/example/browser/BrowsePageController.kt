@@ -322,6 +322,10 @@ class BrowsePageController(
         /** Only the player page opens videos inside itself (openInPage). */
         @JavascriptInterface
         fun onOpenFailed(json: String?) = Unit
+
+        /** Only the player page opens videos inside itself (openInPage). */
+        @JavascriptInterface
+        fun onOpenArrived(json: String?) = Unit
     }
 
     /** Loads the page again after a network error (a Wi-Fi to mobile data hop), see [PageLoadRetry]. */

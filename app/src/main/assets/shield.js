@@ -4204,11 +4204,13 @@
     // open is watched until its page is there: a network error on the request for it (on YouTube
     // Music: on its retry too), no page once its requests are done (or after OPEN_DEADLINE_MS with
     // none seen), or a request that shows no sign of life for OPEN_STALL_MS, is reported
-    // (onOpenFailed) and the app loads the address instead, once the network is back. A request
-    // that is slow but alive (a weak network) is waited for: a reload would only be slower. Only
-    // those requests are looked at, only on the player page and only while an open is watched; an
-    // open that works ends its watch ~1.5 s after its data arrived. A video that is only slow to
-    // play (a stripped pre-roll's ~5 s server wait) has its page, so it is not reloaded.
+    // (onOpenFailed) and the app loads the address instead, once the network is back; a page that
+    // comes after all before that is reported too (onOpenArrived), so it is not loaded again. A
+    // request that is slow but alive (a weak network) is waited for: a reload would only be
+    // slower. Only those requests are looked at, only on the player page and only while an open
+    // is watched; an open that works ends its watch ~1.5 s after its data arrived. A video that
+    // is only slow to play (a stripped pre-roll's ~5 s server wait) has its page, so it is not
+    // reloaded.
     var OPEN_PAGE_REQUEST = /\/watch\?(?:[^#]*&)?pbj=1(?:[&#]|$)/;
     // The player request itself (/player/heartbeat and /player/ad_break carry the video id too).
     var OPEN_PLAYER_REQUEST = /\/youtubei\/v1\/player(?:[?#]|$)/;
@@ -4220,17 +4222,21 @@
     var OPEN_MUSIC_RETRY_MS = 7000; // YouTube Music's retry of a failed player request (~5 s later)
     var openWatch = null;
     var openStats = { watched: 0, arrived: 0, failed: 0, last: '' };
-    // The last open reported as failed, until its data arrives after all (YouTube Music's retry):
-    // opening it again then loads it (openInPage 'no', not 'same').
+    // The last open reported as failed, until its page arrives after all (YouTube Music's later
+    // retry, a stalled request that finished): opening it again until then loads it (openInPage
+    // 'no', not 'same'). Its arrival is reported (onOpenArrived): an open the app keeps waiting
+    // for the network would otherwise be loaded over the video now playing, starting it again.
     var failedOpenId = '';
+    var lateArrivalTimer = 0;
 
     function watchOpen(id, music) {
         endOpenWatch();
         openStats.watched++;
         var now = Date.now();
+        // replied: one of its requests got an HTTP answer (any status), so YouTube was reached.
         openWatch = {
             id: id, music: music, at: now, aliveAt: now, inFlight: 0, seen: 0, fatalSeen: 0,
-            data: false, answered: false, netFailed: false, rechecked: false, timer: 0
+            data: false, answered: false, replied: false, netFailed: false, rechecked: false, timer: 0
         };
         scheduleOpenCheck(openWatch, OPEN_DEADLINE_MS);
     }
@@ -4275,12 +4281,13 @@
     // [outcome]: 'ok' (answered with HTTP 2xx: the page's or player's answer came, whatever it
     // says; a video YouTube refuses, e.g. with its bot check, has no video details but shows its
     // own message), 'bad' (another status), 'network' (a network error) or 'abort' (YouTube
-    // cancels requests itself).
+    // cancels requests itself, e.g. its own timeout on a dead network: no answer either).
     function openRequestEnded(kind, outcome) {
         var w = kind.w;
         w.inFlight = Math.max(0, w.inFlight - 1);
         w.aliveAt = Date.now();
         if (w !== openWatch) return;
+        if (outcome === 'ok' || outcome === 'bad') w.replied = true;
         if (kind.fatal && outcome === 'ok') w.answered = true;
         if (kind.fatal && outcome === 'network' && !w.data && !w.answered) {
             // m.youtube.com does not try again: its page stays empty. YouTube Music tries again
@@ -4297,11 +4304,28 @@
 
     // noteDetails saw a player response for [videoId].
     function noteOpenData(videoId) {
-        if (videoId === failedOpenId) failedOpenId = '';
+        if (videoId && videoId === failedOpenId) noteLateArrival(videoId);
         var w = openWatch;
         if (!w || w.data || videoId !== w.id) return;
         w.data = true;
         scheduleOpenCheck(w, OPEN_CHECK_MS);
+    }
+
+    // The data of the open last reported as failed came after all. It counts as there as an open
+    // does (openArrived): on YouTube Music its data is enough; on m.youtube the page must show the
+    // video, looked at once it had time to draw (OPEN_CHECK_MS).
+    function noteLateArrival(videoId) {
+        clearTimeout(lateArrivalTimer);
+        if (isMusicSite()) { openLateArrived(videoId); return; }
+        lateArrivalTimer = setTimeout(function () {
+            if (failedOpenId === videoId && currentVideoId() === videoId && watchPageDrawn()) openLateArrived(videoId);
+        }, OPEN_CHECK_MS);
+    }
+
+    function openLateArrived(videoId) {
+        failedOpenId = '';
+        openStats.last = 'arrived late';
+        report('onOpenArrived', JSON.stringify({ videoId: videoId }));
     }
 
     // The address changed: on m.youtube another video than the one watched means the page moved
@@ -4365,12 +4389,25 @@
             scheduleOpenCheck(w, OPEN_RECHECK_MS);
             return;
         }
-        openFailed(w, w.data || w.answered ? 'blank' : (w.seen ? 'no data' : 'timeout'));
+        // 'no data': YouTube answered, without the page (the network works); 'no answer': its
+        // requests ended without any (cancelled, a failed /next), as good as a network error.
+        openFailed(w, w.data || w.answered ? 'blank' : !w.seen ? 'timeout' : w.replied ? 'no data' : 'no answer');
     }
 
     function openFailed(w, why) {
         if (w !== openWatch) return;
         endOpenWatch();
+        // YouTube Music moved on to another song meanwhile (one tapped in its own page, the
+        // network back): that song plays, and loading the failed one would replace it. Its
+        // address shows no song on other pages (an artist, an album): still reported then.
+        // (m.youtube's watch already ended when its address moved on, noteOpenUrl.)
+        if (w.music) {
+            var shown = currentVideoId();
+            if (shown && shown !== w.id) {
+                openStats.last = 'moved on';
+                return;
+            }
+        }
         openStats.failed++;
         openStats.last = why;
         failedOpenId = w.id;
@@ -4450,8 +4487,9 @@
     internals.openWatch = function () {
         var w = openWatch;
         return {
-            watching: w ? { id: w.id, music: w.music, inFlight: w.inFlight, seen: w.seen, fatalSeen: w.fatalSeen, data: w.data, answered: w.answered, netFailed: w.netFailed } : null,
-            stats: openStats
+            watching: w ? { id: w.id, music: w.music, inFlight: w.inFlight, seen: w.seen, fatalSeen: w.fatalSeen, data: w.data, answered: w.answered, replied: w.replied, netFailed: w.netFailed } : null,
+            stats: openStats,
+            failedOpenId: failedOpenId
         };
     };
     internals.setOpenTimes = function (check, recheck, deadline, stall, musicRetry) {
