@@ -72,10 +72,12 @@ Types:
 - **`watch`**, key = video id. A watched video and where it stands.
   `p` position (s), `n` duration (s), `f` furthest fraction watched (0..1), `f0` first watched
   (ms), `l` last watched (ms), `m` music, `plays` and `heard` (maps device id → number: times
-  started, seconds actually played on that device), `ti` title, `ci` channel id, `cn` channel name.
+  started, seconds actually played on that device), `ti` title, `ci` channel id, `cn` channel name,
+  `short` (optional, see below).
   Merging two live versions is **not** plain last-writer-wins:
   - `p`, `n`, `l`, `u`, `d` from the winner (larger `u`, i.e. the newer watching);
-  - `f` = max; `f0` = min of the non-zero values; `m` = or;
+  - `f` = max; `f0` = min of the non-zero values; `m` = or; `short` = or (present if either
+    version has it);
   - `plays`, `heard`: per device id, the max (each device only ever raises its own count);
   - `ti`, `ci`, `cn`: the winner's, or the other's where the winner's is empty.
   A tombstone (removed from history) wins or loses by `(u, d)` like any record; a later watch
@@ -88,7 +90,8 @@ Types:
   random id (16 random bytes, base64url) given when the playlist is made. `name`, `kind`
   (`VIDEO` / `MUSIC`), `at` (created, ms). Tombstone = deleted (never for the built-in lists).
 - **`pli`**, key = `<playlist id>|<video id>`. `pos` (number; lower first, equal → older `at`
-  first), `at` (added, ms), and the video's `ti`, `ci`, `cn`, `n`, `m`. Tombstone = removed.
+  first), `at` (added, ms), and the video's `ti`, `ci`, `cn`, `n`, `m`, `short` (optional, see
+  below). Tombstone = removed.
   Liking a video is membership of `LIKED`; Watch later is membership of `WATCH_LATER`.
   An item whose playlist is a tombstone is not shown; it reappears only if the playlist does.
 - **`search`**, key = the query as typed, trimmed. `at` (last used, ms). Tombstone = deleted.
@@ -96,6 +99,16 @@ Types:
   Every record of that type with `u` below the clear's `u` counts as a tombstone (on arrival and
   when the clear arrives). Merged by the larger `u`. A clear whose key is another type is kept
   and passed on but not applied (a later version may define it).
+
+**`short`** (in `watch` and `pli`; added December 2026): `true` when the device knows the video is
+a YouTube Short (the Android app: liked, disliked or saved in its Shorts tab or at a `/shorts/`
+address, or a subscription upload its feed links as `/shorts/`; the app's "For you" counts a
+Short's like, save and dislike half). It is written only when `true`: absent means "not known
+to be a Short", and a device treats any other value as absent (and may drop it). A device that
+does not know the field keeps it as an unknown field (section 2), so versions made before this
+field and devices that do not set it (the extension) need no change. Being a Short never ends:
+a device that knows it keeps it for the video, but each record's version keeps its own content
+(a `watch` made before the video was known to be a Short has no `short` until its next version).
 
 Times inside records (`at`, `l`, `f0`) are the user-visible times; `u` is only for merging. A
 device that changes a record sets `u = max(now, previous u + 1)`, so a slightly slow clock cannot

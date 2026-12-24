@@ -37,7 +37,11 @@ class LibraryRepository(
 
     // ---- videos & history --------------------------------------------------------------------
 
-    /** Stores what is known about a video, keeping earlier values where the new ones are empty. */
+    /**
+     * Stores what is known about a video, keeping earlier values where the new ones are empty.
+     * [isShort]: the caller knows it is a Short (the Shorts tab, a /shorts/ address); a video a
+     * subscription feed links as a Short is marked too. Once marked, a video stays a Short.
+     */
     suspend fun rememberVideo(
         videoId: String,
         title: String,
@@ -45,7 +49,8 @@ class LibraryRepository(
         channelName: String,
         durationSec: Int,
         viewCount: Long,
-        isMusic: Boolean
+        isMusic: Boolean,
+        isShort: Boolean = false
     ) {
         if (videoId.isBlank()) return
         val old = dao.getVideo(videoId)
@@ -59,18 +64,29 @@ class LibraryRepository(
             durationSec = if (durationSec > 0) durationSec else old?.durationSec ?: 0,
             viewCount = if (viewCount > 0) viewCount else old?.viewCount ?: 0L,
             isMusic = isMusic || old?.isMusic == true,
-            updatedAt = now()
+            updatedAt = now(),
+            isShort = isShort || old?.isShort == true || dao.isShortFeedItem(videoId)
         )
         // The video's watch and playlist items show these details. Only a change goes through
         // sync (which keeps what they showed), so the playback writes of a known video stay cheap.
         if (detailsDiffer(old, new)) sync.videoDetailsChanging(videoId) { dao.upsertVideo(new) } else dao.upsertVideo(new)
     }
 
+    /**
+     * [videoId] is a Short: marks its row, if the library has one (a row with no details would
+     * show up empty in lists). Nothing else of the row changes.
+     */
+    suspend fun markShort(videoId: String) {
+        val old = dao.getVideo(videoId) ?: return
+        if (old.isShort) return
+        sync.videoDetailsChanging(videoId) { dao.upsertVideo(old.copy(isShort = true)) }
+    }
+
     /** True if records reading the video's row see other details in [new] (a missing row reads as empty). */
     private fun detailsDiffer(old: VideoEntity?, new: VideoEntity): Boolean =
         old?.title.orEmpty() != new.title || old?.channelId.orEmpty() != new.channelId ||
             old?.channelName.orEmpty() != new.channelName || (old?.durationSec ?: 0) != new.durationSec ||
-            (old?.isMusic == true) != new.isMusic
+            (old?.isMusic == true) != new.isMusic || (old?.isShort == true) != new.isShort
 
     /**
      * Records the playback position. [newSession] is true for the first write after the video

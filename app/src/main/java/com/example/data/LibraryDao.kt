@@ -19,6 +19,10 @@ abstract class LibraryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun upsertVideo(video: VideoEntity)
 
+    /** True if a subscription feed links [videoId] as a Short (/shorts/...). */
+    @Query("SELECT EXISTS(SELECT 1 FROM feed_items WHERE videoId = :videoId AND isShort = 1)")
+    abstract suspend fun isShortFeedItem(videoId: String): Boolean
+
     // ---- watch history -----------------------------------------------------------------------
 
     @Query("SELECT * FROM watch_entries WHERE videoId = :videoId LIMIT 1")

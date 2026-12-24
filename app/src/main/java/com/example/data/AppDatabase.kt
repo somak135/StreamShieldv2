@@ -85,7 +85,7 @@ interface WatchHistoryDao {
         OfflineItemEntity::class, PlayEventEntity::class, SmartRemovedEntity::class,
         SyncRecordEntity::class, SyncPlaylistIdEntity::class, SyncHeardEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class StreamShieldDatabase : RoomDatabase() {
@@ -227,6 +227,17 @@ abstract class StreamShieldDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Version 7 (24 December 2026): a video's row knows whether it is a Short (`isShort`), so
+         * For you counts a liked, disliked or saved Short half (ForYouRule version 8) after the
+         * Shorts tab forgot it. Existing rows get 0.
+         */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `videos` ADD COLUMN `isShort` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): StreamShieldDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -234,7 +245,7 @@ abstract class StreamShieldDatabase : RoomDatabase() {
                     StreamShieldDatabase::class.java,
                     "streamshield_offline.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .fallbackToDestructiveMigration(true)
                     .build()
                     .also { INSTANCE = it }

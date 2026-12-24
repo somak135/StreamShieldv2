@@ -80,6 +80,7 @@ class BackupManager(
                     JSONObject().put("videoId", it.videoId).put("title", it.title).put("channelId", it.channelId)
                         .put("channelName", it.channelName).put("durationSec", it.durationSec).put("viewCount", it.viewCount)
                         .put("isMusic", it.isMusic).put("updatedAt", it.updatedAt)
+                        .apply { if (it.isShort) put("isShort", true) }
                 )
             }
         })
@@ -163,7 +164,9 @@ class BackupManager(
             val id = o.optString("videoId").takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val incoming = VideoEntity(
                 id, o.optString("title"), o.optString("channelId"), o.optString("channelName"),
-                o.optInt("durationSec"), o.optLong("viewCount"), o.optBoolean("isMusic"), o.optLong("updatedAt", now())
+                o.optInt("durationSec"), o.optLong("viewCount"), o.optBoolean("isMusic"), o.optLong("updatedAt", now()),
+                // Backups from before Shorts were marked have none: not known to be one.
+                isShort = o.optBoolean("isShort")
             )
             val old = dao.getVideo(id)
             if (old == null) incoming else VideoEntity(
@@ -174,7 +177,8 @@ class BackupManager(
                 if (incoming.durationSec > 0) incoming.durationSec else old.durationSec,
                 maxOf(incoming.viewCount, old.viewCount),
                 incoming.isMusic || old.isMusic,
-                maxOf(incoming.updatedAt, old.updatedAt)
+                maxOf(incoming.updatedAt, old.updatedAt),
+                incoming.isShort || old.isShort
             )
         }
         dao.upsertVideos(videos)

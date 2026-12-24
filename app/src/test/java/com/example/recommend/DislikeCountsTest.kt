@@ -81,7 +81,7 @@ class DislikeCountsTest {
     fun `Settings shows the counts in plain words, and nothing before a list counted them`() {
         assertNull(dislikesLine(null, music = false))
         assertEquals(
-            "Dislikes at the last update: 3 channels lowered, 1 left out (2 or more dislikes).",
+            "Dislikes at the last update: 3 channels lowered, 1 left out (2 or more dislikes, a Short counts half).",
             dislikesLine(DislikeCounts(3, 1), music = false)
         )
         assertEquals(

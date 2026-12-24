@@ -422,6 +422,85 @@ class SyncStorageTest {
     }
 
     @Test
+    fun `a Short mark goes out with each record's next version and never comes off`() = runBlocking {
+        val (engine, repo) = syncingRepo()
+        val lib = library(engine.deviceId)
+        val v = "short000001"
+        val chan = "UCbbbbbbbbbbbbbbbbbbbbbb"
+        // Another device's watch and Watch later item, from before anyone knew it is a Short.
+        val watch = rec("""{"t":"watch","k":"$v","u":10,"d":"B","x":false,"p":20,"n":40,"f":0.5,"f0":10,"l":10,"m":false,"plays":{"B":1},"heard":{"B":20},"ti":"A Short","ci":"$chan","cn":"Band"}""")
+        val later = rec("""{"t":"pli","k":"WATCH_LATER|$v","u":11,"d":"B","x":false,"pos":0,"at":11,"ti":"A Short","ci":"$chan","cn":"Band","n":40,"m":false}""")
+        lib.apply(listOf(watch, later))
+        assertFalse(db.libraryDao().getVideo(v)!!.isShort)
+
+        // Liked here in the Shorts tab: the row is marked; the versions that came keep their content.
+        clock += 1000
+        repo.rememberVideo(v, "A Short", chan, "Band", 40, 0, false, isShort = true)
+        assertTrue(db.libraryDao().getVideo(v)!!.isShort)
+        assertSnapshotIs(listOf(watch, later), lib)
+        assertEquals(0, lib.pendingCount())
+        repo.toggleBuiltIn(BuiltInPlaylist.LIKED, v, currentlyIn = false)
+        // The watch sends it with its next version (the next progress); the item that came keeps its version.
+        repo.recordProgress(v, 30, 40, false, newSession = false)
+        val pushed = lib.preparePush(10).associateBy { it.id }
+        assertEquals(setOf("watch|$v", "pli|LIKED|$v"), pushed.keys)
+        assertEquals(true, pushed.getValue("watch|$v").body["short"])
+        assertEquals(true, pushed.getValue("pli|LIKED|$v").body["short"])
+        assertEquals(SyncLibrary.normalize(later).canonical, lib.snapshotRecords(0).first { it.id == later.id }.canonical)
+
+        // A newer version from a device that does not know (the extension) does not unmark the video.
+        val later2 = rec("""{"t":"pli","k":"WATCH_LATER|$v","u":${clock + 5000},"d":"C","x":false,"pos":0,"at":11,"ti":"A Short","ci":"$chan","cn":"Band","n":40,"m":false}""")
+        lib.apply(listOf(later2))
+        assertTrue(db.libraryDao().getVideo(v)!!.isShort)
+        assertEquals(SyncLibrary.normalize(later2).canonical, lib.snapshotRecords(0).first { it.id == later.id }.canonical)
+        // An older watch without it combines with this device's: still a Short (short = or).
+        val olderWatch = rec("""{"t":"watch","k":"$v","u":12,"d":"D","x":false,"p":5,"n":40,"f":0.1,"f0":12,"l":12,"m":false,"plays":{"D":1},"heard":{"D":5},"ti":"A Short","ci":"$chan","cn":"Band"}""")
+        lib.apply(listOf(olderWatch))
+        assertEquals(true, lib.snapshotRecords(0).first { it.id == "watch|$v" }.body["short"])
+    }
+
+    @Test
+    fun `records that say short mark the video, other values count as none`() = runBlocking {
+        val lib = library()
+        val chan = "UCbbbbbbbbbbbbbbbbbbbbbb"
+        val liked = rec("""{"t":"pli","k":"LIKED|short000001","u":10,"d":"B","x":false,"pos":0,"at":10,"ti":"A Short","ci":"$chan","cn":"Band","n":30,"m":false,"short":true}""")
+        val watched = rec("""{"t":"watch","k":"short000002","u":11,"d":"B","x":false,"p":5,"n":20,"f":0.25,"f0":11,"l":11,"m":false,"plays":{"B":1},"heard":{"B":5},"ti":"Two","ci":"$chan","cn":"Band","short":true}""")
+        val notSaid = rec("""{"t":"pli","k":"WATCH_LATER|video000001","u":12,"d":"B","x":false,"pos":0,"at":12,"ti":"A video","ci":"$chan","cn":"Band","n":600,"m":false,"short":false}""")
+        val odd = rec("""{"t":"pli","k":"WATCH_LATER|video000002","u":13,"d":"B","x":false,"pos":1,"at":13,"ti":"B video","ci":"$chan","cn":"Band","n":600,"m":false,"short":"yes"}""")
+        // On a record type without it, `short` is an unknown field like any: kept as it came.
+        val sub = rec("""{"t":"sub","k":"$chan","u":14,"d":"B","x":false,"name":"Band","at":14,"short":false}""")
+        val records = listOf(liked, watched, notSaid, odd, sub)
+        lib.apply(records)
+        val dao = db.libraryDao()
+        assertTrue(dao.getVideo("short000001")!!.isShort)
+        assertTrue(dao.getVideo("short000002")!!.isShort)
+        assertFalse(dao.getVideo("video000001")!!.isShort)
+        assertFalse(dao.getVideo("video000002")!!.isShort)
+        assertFalse(SyncLibrary.normalize(notSaid).body.containsKey("short"))
+        assertEquals(false, SyncLibrary.normalize(sub).body["short"])
+        assertSnapshotIs(records, lib)
+        assertEquals(0, lib.apply(records))
+        assertEquals(0, lib.pendingCount())
+    }
+
+    @Test
+    fun `a short an older app kept as an unknown field still goes out`() = runBlocking {
+        val lib = library()
+        val v = "short000001"
+        // As an app from before the field left it: the video's row unmarked, `short` in the row's extra.
+        lib.apply(listOf(rec("""{"t":"pli","k":"LIKED|$v","u":10,"d":"B","x":false,"pos":0,"at":10,"ti":"A Short","ci":"","cn":"Band","n":30,"m":false}""")))
+        db.libraryDao().upsertVideo(db.libraryDao().getVideo(v)!!.copy(isShort = false))
+        val row = db.syncDao().get("pli", "LIKED|$v")!!
+        db.syncDao().upsert(row.copy(extra = """{"short":true}"""))
+        assertEquals(true, lib.snapshotRecords(0).first { it.id == "pli|LIKED|$v" }.body["short"])
+        // A local change of the item keeps it.
+        lib.recordLocal(SyncTypes.PLI, "LIKED|$v")
+        val pushed = lib.preparePush(10).single()
+        assertEquals("me", pushed.d)
+        assertEquals(true, pushed.body["short"])
+    }
+
+    @Test
     fun `only a change of a video's details goes through sync`() = runBlocking {
         val calls = ArrayList<String>()
         val recorder = object : SyncRecorder {

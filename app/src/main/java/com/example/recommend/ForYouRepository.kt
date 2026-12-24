@@ -38,8 +38,13 @@ import kotlin.random.Random
  * other chips) count as shown when the next list is made. Each video's page (0 = the refresh,
  * 1.. = each "load more") and place when it was listed go to the log with it, and with its
  * opening. The file is written only when something in it changed.
+ *
+ * [database] is the app's database (tests give one of their own).
  */
-class ForYouRepository(private val context: Context) {
+class ForYouRepository(
+    private val context: Context,
+    private val database: () -> StreamShieldDatabase = { StreamShieldDatabase.getInstance(context) }
+) {
 
     /** A listed video's page (0 = the refresh, 1.. = each "load more") and its place then. */
     private data class Place(val page: Int, val place: Int)
@@ -206,7 +211,7 @@ class ForYouRepository(private val context: Context) {
         if (isStale(now)) return true
         val at = _state.value.refreshedAt
         if (now - at < KEEP_UP_MS) return false
-        val watched = StreamShieldDatabase.getInstance(context).libraryDao().latestWatchedAt(music = false) ?: 0L
+        val watched = database().libraryDao().latestWatchedAt(music = false) ?: 0L
         return watched > at
     }
 
@@ -238,7 +243,8 @@ class ForYouRepository(private val context: Context) {
             val items = ForYouRule.order(learned(ranked.videos, now, random), now, random, shares = ranked.shares)
             rememberFeatures(ranked.videos, items, fresh = true)
             rememberPlaces(items, fresh = true, from = 0)
-            // Channels a dislike lowers, and those left out of D and N (2 or more dislikes).
+            // Channels a dislike lowers (of a video or a Short), and those left out of D and N
+            // (2 or more dislikes, a Short counting half).
             val disliked = inputs.user.dislikedChannels
             val counts = DislikeCounts(disliked.size, ForYouRule.leftOutByDislikes(disliked).size)
             dislikes = counts
@@ -485,8 +491,12 @@ class ForYouRepository(private val context: Context) {
         }
     }
 
+    /** What the rule gets from the library at [now] ([readInputs]; for tests). */
+    internal suspend fun userSignals(now: Long, starred: Set<String> = emptySet()): UserSignals =
+        withContext(Dispatchers.IO) { readInputs(starred, now).user }
+
     private suspend fun readInputs(starred: Set<String>, now: Long): Inputs {
-        val dao = StreamShieldDatabase.getInstance(context).libraryDao()
+        val dao = database().libraryDao()
         val videos = dao.allVideos().associateBy { it.videoId }
         val entries = dao.allWatchEntries().associateBy { it.videoId }
         val playlists = dao.allPlaylists()
@@ -504,7 +514,7 @@ class ForYouRepository(private val context: Context) {
         val disliked = given(FeedbackType.DISLIKED)
         // Watched = time actually played (the play log of the last 90 days, through its index),
         // else the furthest point reached.
-        val plays = StreamShieldDatabase.getInstance(context).offlineDao()
+        val plays = database().offlineDao()
         val playsFrom = now - ForYouRule.PLAY_LOG_DAYS * DAY_MS
         val listened = plays.listenedTotalsSince(playsFrom).associateBy { it.videoId }
         // Plays interrupted or stalled in their first 30 s: not quick exits.
@@ -515,6 +525,12 @@ class ForYouRepository(private val context: Context) {
             val l = listened[id]
             return ForYouRule.watchedFraction(l?.listenedSec ?: 0, e.durationSec.takeIf { it > 0 } ?: l?.durationSec ?: 0, e.watchedFraction, l != null, allRead(id))
         }
+
+        val feedItems = dao.allFeedItems()
+        // Shorts: marked on the video's row (liked, disliked or saved as one), or linked as
+        // /shorts/ by the subscriptions' feeds. Their likes, saves and dislikes count half.
+        val feedShorts = feedItems.filter { it.isShort }.mapTo(HashSet()) { it.videoId }
+        fun isShort(id: String) = videos[id]?.isShort == true || id in feedShorts
 
         val watches = (entries.keys + liked + saved).mapNotNull { id ->
             val v = videos[id] ?: return@mapNotNull null
@@ -528,7 +544,8 @@ class ForYouRepository(private val context: Context) {
                 isMusic = v.isMusic || e?.isMusic == true,
                 liked = id in liked,
                 saved = id in saved,
-                watchedSec = listened[id]?.listenedSec ?: 0
+                watchedSec = listened[id]?.listenedSec ?: 0,
+                isShort = isShort(id)
             )
         }.filter { !it.isMusic }
         val watched = entries.keys.filter { fraction(it) >= ForYouRule.WATCHED_FRACTION }.toSet()
@@ -551,7 +568,7 @@ class ForYouRepository(private val context: Context) {
             }
             return out
         }
-        val dislikedChannels = byChannel(disliked.keys) { disliked.getValue(it) }
+        val dislikedChannels = byChannel(disliked.keys) { Dislike(disliked.getValue(it), isShort(it)) }
         val user = UserSignals(
             watches = watches,
             subscribed = subscribed,
@@ -563,7 +580,7 @@ class ForYouRepository(private val context: Context) {
             excludedIds = watched + notInterested.keys + disliked.keys + quickExits,
             hiddenChannels = hiddenChannels
         )
-        val uploads = dao.allFeedItems().map {
+        val uploads = feedItems.map {
             ForYouVideo(it.videoId, it.title, it.channelId, it.channelName, 0, it.viewCount, it.publishedAt, "", it.isShort, ForYouSource.SUBSCRIPTION)
         }
         // Seeds: recently watched / liked / saved videos; a new user's subscriptions instead.

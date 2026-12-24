@@ -23,14 +23,24 @@ object SyncTypes {
 
     /** Fields of each type that this version reads; any other field is "unknown" and kept. */
     val FIELDS: Map<String, Set<String>> = mapOf(
-        WATCH to setOf("p", "n", "f", "f0", "l", "m", "plays", "heard", "ti", "ci", "cn"),
+        WATCH to setOf("p", "n", "f", "f0", "l", "m", "plays", "heard", "ti", "ci", "cn", "short"),
         SUB to setOf("name", "at"),
         FB to setOf("tt", "at"),
         PL to setOf("name", "kind", "at"),
-        PLI to setOf("pos", "at", "ti", "ci", "cn", "n", "m"),
+        PLI to setOf("pos", "at", "ti", "ci", "cn", "n", "m", "short"),
         SEARCH to setOf("at"),
         CLEAR to emptySet()
     )
+
+    /**
+     * Known fields written only when `true` (SPEC 3: `short`, the video is a YouTube Short);
+     * absent means not known to be one, and any other value counts as absent. Only for the types
+     * whose [FIELDS] name them; for other types they are unknown fields like any.
+     */
+    val FLAGS: Set<String> = setOf("short")
+
+    /** True if [field] is one of [FLAGS] for type [t]. */
+    fun isFlag(t: String, field: String): Boolean = field in FLAGS && field in FIELDS[t].orEmpty()
 
     /** The 5 header fields every record has. */
     val HEADER = setOf("t", "k", "u", "d", "x")

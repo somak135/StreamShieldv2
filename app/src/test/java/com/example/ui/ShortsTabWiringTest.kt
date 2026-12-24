@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
+import com.example.data.WebVideoState
 import com.example.recommend.ChannelAvatars
 import com.example.service.PlaybackCommand
 import com.example.service.PlaybackCommands
@@ -164,5 +165,35 @@ class ShortsTabWiringTest {
         vm.setPipMode(false)
         settle()
         assertFalse("not paused after PiP", commands.contains(PlaybackCommand.PAUSE))
+    }
+
+    @Test
+    fun `a Short liked or disliked in the tab or at a shorts address is marked a Short in the library`() {
+        val vm = viewModelWith(hideShorts = false)
+        val dao = com.example.data.StreamShieldDatabase.getInstance(app).libraryDao()
+        fun video(id: String) = kotlinx.coroutines.runBlocking { dao.getVideo(id) }
+        val chan = "UC" + "s".repeat(22)
+
+        // Liked in the Shorts tab: remembered as a Short on its row (For you counts it half).
+        vm.onShortsState(WebVideoState(videoId = "shortTab001", title = "A Short", channel = "Chan", channelId = chan, isPlaying = true))
+        vm.onPageLikeTap("shortTab001", "like")
+        settle({ video("shortTab001") != null })
+        assertTrue(video("shortTab001")!!.isShort)
+
+        // "Hide Shorts" on: a Short plays in the player page at its /shorts/ address; disliked there.
+        vm.toggleHideShorts(true)
+        settle({ vm.preferences.value.hideShorts })
+        Thread.sleep(600) // taps closer than 0.5 s are taken as one
+        vm.onVideoState(WebVideoState(videoId = "shortPage01", url = "https://m.youtube.com/shorts/shortPage01", title = "Another", channel = "Chan", channelId = chan))
+        vm.onPageLikeTap("shortPage01", "dislike")
+        settle({ video("shortPage01")?.isShort == true })
+        assertTrue(video("shortPage01")!!.isShort)
+
+        // A normal video liked in the player page is not a Short.
+        Thread.sleep(600)
+        vm.onVideoState(WebVideoState(videoId = "videoPage01", url = "https://m.youtube.com/watch?v=videoPage01", title = "A video", channel = "Chan", channelId = chan))
+        vm.onPageLikeTap("videoPage01", "like")
+        settle({ video("videoPage01") != null })
+        assertFalse(video("videoPage01")!!.isShort)
     }
 }
