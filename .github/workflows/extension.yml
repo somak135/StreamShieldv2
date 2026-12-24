@@ -71,4 +71,4 @@ jobs:
             --target "$GITHUB_SHA" \
             --prerelease \
             --title "StreamShield Sync browser extension (latest build)" \
-            --notes "Built from ${GITHUB_SHA::7}. Chrome, Brave, Edge: download the -chrome zip, unzip it, open the browser's extensions page, turn on Developer mode, choose Load unpacked and pick the unzipped folder. Firefox: see extension/README.md. Then open the extension, choose Sync and enter your post box address (the one your phone shows under Settings → Sync → Post box)."
+            --notes "Built from ${GITHUB_SHA::7}. Chrome, Brave, Edge: download the -chrome zip, unzip it, open the browser's extensions page, turn on Developer mode, choose Load unpacked and pick the unzipped folder. Firefox: see extension/README.md. Then open the extension, choose Sync and enter your post box address (the one your phone shows under Settings → Sync → Post box). The extension is not in the browsers' add-on stores: if you would like it to be available there, please open an issue on GitHub (https://github.com/somak135/StreamShieldv2/issues/new) and say so."

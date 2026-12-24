@@ -62,6 +62,10 @@ The new phone needs no Cloudflare account, key or address: the code carries ever
      **Developer mode**, click **Load unpacked** and choose the unzipped folder.
    - **Firefox**: until the extension is signed by Mozilla, Firefox keeps it only until it closes
      (see the [extension's README](../extension/README.md)).
+
+   The extension is not in the browsers' add-on stores (Chrome Web Store, Microsoft Edge
+   Add-ons, Firefox Add-ons). If you would like it to be available there, please
+   [open an issue on GitHub](https://github.com/somak135/StreamShieldv2/issues/new) and say so.
 2. Click the extension's button → **Open library** → **Sync**.
 3. Enter your post box address. Your phone shows it under Settings → Sync → Post box (you can type
    it without `https://`). Click **Save**.

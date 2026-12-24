@@ -102,6 +102,10 @@ installed, the add-on must be signed by Mozilla: an unlisted add-on on addons.mo
 no public listing; `npx web-ext sign --channel=unlisted` with an AMO API key), then install the
 signed `.xpi`.
 
+The extension is not in the browsers' add-on stores (Chrome Web Store, Microsoft Edge Add-ons,
+Firefox Add-ons). If you would like it to be available there, please
+[open an issue on GitHub](https://github.com/somak135/StreamShieldv2/issues/new) and say so.
+
 Then open the library (toolbar button → Open library) → Sync. A build without `SYNC_URL` (the
 published one) first asks for the post box address: enter the one the phone shows under Settings
 → Sync → Post box (without https:// is fine), or `http://localhost:8787` for `wrangler dev`.
