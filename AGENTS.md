@@ -7,9 +7,10 @@ first for the component map; this file covers commands, conventions and pitfalls
 
 - Android app, Kotlin + Jetpack Compose, single activity (`MainActivity`), package `com.example`.
 - YouTube runs in two WebViews: the player page (`browser/BrowserController.kt`) and the browse
-  page (`browser/BrowsePageController.kt`). Ad blocking, player control, page routing, pull-down
-  gestures and Subscribe buttons are done by `app/src/main/assets/shield.js`, injected at document
-  start into both.
+  page (`browser/BrowsePageController.kt`), plus a third, made only while the Shorts tab is in
+  use (`browser/ShortsPageController.kt`, see Shorts below). Ad blocking, player control, page
+  routing, pull-down gestures and Subscribe buttons are done by `app/src/main/assets/shield.js`,
+  injected at document start into all of them (`config.role`: player, browse, shorts).
 - Native screens (Home, Music, Subscriptions, You (internally the library: `AppTab.LIBRARY`,
   `LibraryScreen`), Downloads, Settings) are Compose; state lives
   in `ui/StreamShieldViewModel.kt` (StateFlows). Preferences are in DataStore; the library,
@@ -78,8 +79,9 @@ installs on a phone over USB.
   values, `@Volatile` snapshots or parse JSON there, and `post` everything else to the main thread.
 - **Bridge changes.** When you add a native → page call, add it to `window.__streamShield` in
   `shield.js` *and* a test in `tools/shield-js-test/shield.test.mjs`. When you add a page → native
-  call, add a `@JavascriptInterface` method to **both** `BrowserController.PageBridge` and
-  `BrowsePageController.Bridge` (a no-op where it does not apply), and to the mock bridge in the
+  call, add a `@JavascriptInterface` method to **all three** `BrowserController.PageBridge`,
+  `BrowsePageController.Bridge` and `ShortsPageController.Bridge` (a no-op where it does not
+  apply; a missing one throws in the page), and to the mock bridge in the
   tests.
 - **Batching.** Counters and other high-frequency events are batched in memory; do not write
   DataStore or Room per event. Progress is written at most every 15 s.
@@ -310,13 +312,20 @@ installs on a phone over USB.
   YouTube Music's own retry, `OPEN_MUSIC_RETRY_MS`), for no page once the requests are done
   ("no data", or data but blank), for a request with no sign of life for 30 s ("stalled"; slow
   but alive requests are waited for), or for no request within 15 s. `InPageOpenFallback` then
-  loads the address: at once for "blank" / "no data" (YouTube answered), and for network /
-  stalled / timeout at once when `NetworkMonitor` is online, else when it comes back (up to
-  5 min); only for the last open, while it is still wanted. Each open is numbered and registered
-  *before* `evaluateJavascript` (offline, the report arrives ~45 ms later, before the call's
-  answer), and the late answer is ignored once the fallback loaded that open. `openInPage`
-  answers 'watching' for a second tap on the open being watched (keeps the fallback) and 'no'
-  rather than 'same' for a video whose page never came. `internals.openWatch()` shows the counts.
+  loads the address: at once for "blank" / "no data" (YouTube answered, but nothing came), and
+  for network / no answer (requests ended without any HTTP answer) / stalled / timeout at once
+  when `NetworkMonitor` is online, else when it comes back (up to 5 min); only for the last
+  open, while it is still wanted. If the page of a failed open comes after all (YouTube Music's
+  last retry, a stalled request that finished; on m.youtube once drawn), the page reports
+  `onOpenArrived` and a waiting fallback is dropped instead of reloading a playing video. On
+  YouTube Music a failed open is not reported once the page shows another song ('moved on').
+  Each open is numbered and registered *before* `evaluateJavascript` (offline, the report
+  arrives ~45 ms later, before the call's answer); the late answer and the 1.5 s address check
+  act only while that open is still the current one (`isCurrent`: a second tap within 1.5 s was
+  replaced by the first video). `openInPage` answers 'watching' for a second tap on the open
+  being watched (keeps the fallback) and 'no' rather than 'same' for a video whose page never
+  came. YouTube's own retry recovers short drops (6 s), so the fallback mostly acts on longer
+  ones (seen on the emulator with 25 s). `internals.openWatch()` shows the counts.
 - **Kotlin initialises properties in textual order.** A `BrowserController` field that a
   collector started in `init` reads must be declared before `init`; a `by lazy` declared after it
   is still null there (two start-up crashes, December 2026).
@@ -423,7 +432,10 @@ installs on a phone over USB.
   before comparing builds, open a fixed link (VIEW intent) rather than "the first History item"
   (autoplay changes it), and alternate the builds. An emulator keeps the PC's DNS servers from
   when it booted: after a VPN on the PC is turned on or off, every name lookup in it can fail
-  (`ping m.youtube.com`: unknown host) until it is cold-booted again (2026-12-24).
+  (`ping m.youtube.com`: unknown host) until it is cold-booted again (2026-12-24). Gradle's build
+  cache once packaged a debug APK with versionCode 1 despite `-PversionCode` (check with
+  `aapt2 dump badging`). The emulators' YouTube app is signed in to an account: do not swipe or
+  play there for comparisons (it adds to that account's history).
 - **Layout after PiP/fullscreen.** YouTube sizes its player in JavaScript. After PiP or fullscreen
   transitions, call `nudgeLayout()` or the player stays cropped.
 - **Two pages, one player.** Only the player page plays. The browse page refuses playback and
@@ -443,6 +455,47 @@ installs on a phone over USB.
   The page's own parts (title, channel and action area, metadata carousel, channel headers,
   Subscribe/Like holders: `SHORTS_PAGE_PARTS`) are never treated as a Short's item, a grid with
   `/watch` links keeps its videos, and `/shorts/…` and `/@x/shorts` pages are left alone.
+- **The Shorts tab** (December 2026, owner's request; `AppTab.SHORTS`, third of five, only while
+  Hide Shorts is off; rules in `ui/ShortsTab.kt`, screen `ui/screens/ShortsScreen.kt`). It is
+  m.youtube.com's own Shorts player in a third WebView (`ShortsPageController`), made the first
+  time the tab shows and let go 5 minutes off the tab, when the app goes to the background on
+  another tab, on `TRIM_MEMORY_RUNNING_LOW`, or when Hide Shorts turns on; it comes back at the
+  same Short. Sharing the player page would throw away a minimized video or song. Measured on
+  the emulator: Shorts playing = app 249 MB + renderer 310 MB PSS, against 213 + 180 MB on Home.
+  Android 14+ freezes the cached app, so the 5-minute timer then fires on return.
+  - The page: one `<video>` moved through a transform carousel (`#carousel-items`, a CSS
+    transition on release), the address replaced, not pushed; the player response is prefetched
+    for one Short ahead, which overwrote `shield.js`'s single `details` (Subscribe lost the
+    channel id), so details are kept per video (`detailsFor`, last 8). YouTube rebuilds the
+    overlay (`ytm-reel-player-overlay-renderer`) 0.1-0.3 s after each swipe; the app's Dislike
+    copy and thumbs are put back from a MutationObserver on `#carousel-player-slot
+    .video-wrapper` (childList, subtree; measured ~9 callbacks per swipe, 0 idle). Ads are
+    sequence entries with `adClientParams.isAd` (`isAdItem` drops them); the "Watch in YouTube
+    app" dialog (`bkaEnforcementMessageViewModel`) is removed from responses;
+    `adBreakHeartbeatParams` alone is not a blocked ad.
+  - `shield.js` role `shorts` (section 17): no background play, backgroundable marking, app
+    speed, autoplay, related lists, topics, whole-page tidying or missed-tap fixing (each swipe
+    must stay cheap). Like (a heart on m.youtube, shown as a thumb), the app's own Dislike, Subscribe
+    and Share are taken over by clicks only: touch and pointer events pass, or a swipe starting
+    on a button dies. In a copy of YouTube's button, `c3-icon` redraws itself empty (WebView 159):
+    use a plain svg. "Save to playlist" (an `<a role=menuitem>` to accounts.google.com) opens the
+    app's save sheet (`onSaveVideo`). `shortsBack()` closes YouTube's sheets and search box
+    (`#bottom-sheet`, `#searching` in the address) with `history.back()`.
+  - The feed starts with the newest unseen subscription Short and puts the other unseen ones at
+    the front of YouTube's first sequence (`shortsQueue`, up to 20); seen ids (400) are in
+    SharedPreferences `shorts_tab`, cleared with the watch history. Playing Shorts records no
+    history, play log or related lists; likes, dislikes and saves go to the library like any
+    video's (and so count for For you, as Shorts liked in the player page already did).
+  - One player at a time (`ShortsPlayback`): the tab coming into view pauses a playing video,
+    song or download (also one that just ended or is between songs); coming back from the
+    background, PiP or Settings never pauses it. Shorts never play in the background or PiP.
+    Cold-start Shorts links and the bottom tabs wait for the stored settings
+    (`preferencesLoaded`), or a link opened at start went to the player page and the bar
+    redrew from four to five tabs. With Hide Shorts off, Shorts tapped under videos go to the
+    tab (`PageBridge.onOpenVideo`, and `reportPage` for an address change without a link).
+  - Keep-screen-on has a 5 s grace (each swipe pauses for a moment; toggling the window flag
+    relaid out the app at every swipe), and channel pictures from the Shorts feed are not
+    recorded (each batch recomposed the app).
 - **Dubbed audio and translated titles** (found 2026-12-24). m.youtube's player starts the
   original track unless a dub was picked once; it then remembers the language (localStorage
   `yt-player-user-settings` key "484", and in memory across in-page navigation) and plays that
@@ -555,7 +608,9 @@ installs on a phone over USB.
   a chip opening ("hc", topics included) teaches the learner only when the pick was also shown
   on For you. Each list keeps the ids opened from it (`opened` in `for_you.json` /
   `music_for_you.json`), so a pick reported again when Home comes back is not counted as shown
-  and skipped.
+  and skipped; a For you pick opened from a chip before For you showed it is never logged as
+  shown afterwards (its shown line would come after the opening, and the learner would call it
+  passed over).
   Each log is pruned when it passes 4 MB, down to 3 MB by bytes (also 90 days, 20,000 lines),
   reading only each line's `"at"`. The refit and Diagnostics read it with `RecLog.readCompact`
   (flat arrays, no map per row; the fit is identical; measured on the PC with 13,564 rows:

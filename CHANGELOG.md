@@ -31,6 +31,12 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **Shorts tab.** With Hide Shorts turned off, a Shorts tab in the middle of the bar plays
+  Shorts one after another, starting with your subscriptions' new ones. Like and Dislike are
+  saved in the app, Subscribe and Share work, and Save to playlist uses your playlists. A video
+  or song pauses while you watch Shorts, and Shorts pause when you leave the tab or the app.
+  Shorts links, Shorts in your subscriptions and Shorts under videos open there. Subscribe on a
+  Short now always names the right channel.
 - **Fixed: a blank video page after the connection dropped at the tap.** Tapping a video (or a
   song in the Music tab) just as Wi-Fi or mobile data dropped could leave the player page empty,
   or playing sound with nothing on screen, until another video was opened. The video now loads
