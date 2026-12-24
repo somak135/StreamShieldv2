@@ -300,7 +300,10 @@ class ForYouRepository(private val context: Context) {
      * owner's choice, 24 December 2026). A video counts as shown when the next list is made (an
      * impression), and it is logged as shown once per list, with its list, page and place. Ids
      * not in the current list are left out, and a video opened from this list does not count as
-     * shown again.
+     * shown again. Nor is one opened from another chip before For you showed it logged as shown
+     * then: that line would come after its opening, which the learner then would not find for it
+     * (it looks for openings from the showing on), and the video would count as passed over.
+     * (A video opened from For you itself was always on screen there, and logged, first.)
      */
     fun markSeen(videoIds: Collection<String>) {
         val now = System.currentTimeMillis()
@@ -309,7 +312,8 @@ class ForYouRepository(private val context: Context) {
             for (id in videoIds) {
                 val index = state.items.indexOfFirst { it.videoId == id }
                 if (index < 0) continue
-                if (id !in openedInList && seen.add(id)) saved.changed()
+                if (id in openedInList) continue
+                if (seen.add(id)) saved.changed()
                 if (!logged.add(id)) continue
                 saved.changed()
                 val v = state.items[index]
