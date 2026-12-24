@@ -165,6 +165,24 @@ async function readQr(page) {
     return res ? res.data : null;
 }
 
+/**
+ * The extension's content script world in YouTube tab `page` of browser `b`, reached through the
+ * DevTools protocol: returns `run(expression)`, which evaluates `expression` (awaiting a promise)
+ * there and gives back its value.
+ */
+async function contentScriptOf(b, page) {
+    const cdp = await b.ctx.newCDPSession(page);
+    const contexts = [];
+    cdp.on('Runtime.executionContextCreated', (e) => contexts.push(e.context));
+    await cdp.send('Runtime.enable');
+    const isolated = contexts.find((ctx) => ctx.auxData && ctx.auxData.type === 'isolated' && /StreamShield/.test(ctx.name));
+    assert.ok(isolated, 'the content script\'s world: ' + JSON.stringify(contexts.map((ctx) => [ctx.name, ctx.auxData && ctx.auxData.type])));
+    return async (expression) => {
+        const r = await cdp.send('Runtime.evaluate', { contextId: isolated.id, awaitPromise: true, returnByValue: true, expression });
+        return r.result.value;
+    };
+}
+
 test('three browsers sync through the post box', { skip, timeout: 240000 }, async () => {
     const a = await launch('a');
     const b = await launch('b');
@@ -372,18 +390,10 @@ test('three browsers sync through the post box', { skip, timeout: 240000 }, asyn
     assert.equal(await ytb.evaluate(() => typeof (window.chrome && window.chrome.runtime && window.chrome.runtime.sendMessage)), 'undefined');
 
     // Nor can the content script's world read storage.local, where the sync code is kept.
-    const cdp = await a.ctx.newCDPSession(yt);
-    const contexts = [];
-    cdp.on('Runtime.executionContextCreated', (e) => contexts.push(e.context));
-    await cdp.send('Runtime.enable');
-    const isolated = contexts.find((ctx) => ctx.auxData && ctx.auxData.type === 'isolated' && /StreamShield/.test(ctx.name));
-    assert.ok(isolated, 'the content script\'s world: ' + JSON.stringify(contexts.map((ctx) => [ctx.name, ctx.auxData && ctx.auxData.type])));
-    const probe = await cdp.send('Runtime.evaluate', {
-        contextId: isolated.id, awaitPromise: true, returnByValue: true,
-        expression: '(async () => { try { const v = await chrome.storage.local.get(null); return "read " + Object.keys(v).join(","); }' +
-            ' catch (e) { return "refused: " + e.message; } })()'
-    });
-    assert.match(probe.result.value, /^refused/);
+    const inTab = await contentScriptOf(a, yt);
+    const probe = await inTab('(async () => { try { const v = await chrome.storage.local.get(null); return "read " + Object.keys(v).join(","); }' +
+        ' catch (e) { return "refused: " + e.message; } })()');
+    assert.match(probe, /^refused/);
     // (The probe itself works: the same code in the extension's page reads it.)
     assert.match(await a.lib.evaluate(() => chrome.storage.local.get(null).then((v) => Object.keys(v).join(','))), /sync/);
 
@@ -449,7 +459,7 @@ test('a build with no post box built in (the published one) asks for the address
     assert.deepEqual(b.errors, []);
 });
 
-test('release notices: the first for the extension, until dismissed, read once a day; About this build and Copy diagnostics', { skip, timeout: 120000 }, async () => {
+test('release notices: the first for the extension, until dismissed, read once a day; About this build and Copy diagnostics; not for YouTube tabs', { skip, timeout: 120000 }, async () => {
     noticeFile = JSON.stringify({ notices: [
         { id: 'phone-only', text: 'Only for the phone app.', platform: 'app', fixedIn: 48 },
         { id: 'ended', text: 'This one has ended.', until: '2020-01-31' },
@@ -524,6 +534,23 @@ test('release notices: the first for the extension, until dismissed, read once a
     assert.match(await area.inputValue(), /^Sync: on$/m);
     await lib.getByText('Press Ctrl+C to copy.').waitFor();
     await shot(lib, 'about', lib.locator('details.advanced .panel'));
+
+    // A YouTube tab's content script may ask only what it needs (FROM_TABS in background.js):
+    // diagnostics, notices, the sync state and an invitation (it carries the secret) are refused
+    // to it, here in a browser that syncs.
+    const yt = await n.ctx.newPage();
+    await yt.goto('https://www.youtube.com/watch?v=vidAAAAAAA01');
+    const inTab = await contentScriptOf(n, yt);
+    const fromTab = (m) => inTab('(async () => { try { return await chrome.runtime.sendMessage(' + JSON.stringify(m) + '); }' +
+        ' catch (e) { return { thrown: e.message }; } })()');
+    for (const m of [{ type: 'diagnostics' }, { type: 'notice' }, { type: 'dismissNotice', id: 'x' }, { type: 'syncState' }, { type: 'syncInvite' }]) {
+        assert.deepEqual(await fromTab(m), { error: 'not allowed' }, m.type);
+    }
+    assert.deepEqual((await lib.evaluate(() => chrome.storage.local.get('dismissedNotices'))).dismissedNotices, ['player', 'everyone']);
+    // (The way works: what a tab may ask is answered.)
+    assert.equal(typeof (await fromTab({ type: 'resumeFor', videoId: 'vidAAAAAAA01' })).at, 'number');
+    await yt.close();
+
     assert.deepEqual(n.errors, []);
     noticeFile = null;
 });

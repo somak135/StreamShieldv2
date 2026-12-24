@@ -10,9 +10,14 @@
 // shown through the end of that day, local time; a full ISO time until that moment; a date that
 // cannot be read is ignored). Unknown fields are ignored; a missing or broken file means no
 // notice. It is read at most once a day, without cookies, and the answer is kept in storage.local
-// (`notices: {checkedAt, list}`; dismissed ids in `dismissedNotices`). Failures are silent.
+// (`notices: {checkedAt, list, failedAt}`; dismissed ids in `dismissedNotices`). Failures are
+// silent. A read that got no answer (no connection, too slow, a server error) is tried again an
+// hour later rather than the next day: a library page opened offline, right after installing or
+// on a laptop just woken, would otherwise hide an urgent warning for a whole day. An answer,
+// including "no such file" (404), counts for the day.
 
 export const NOTICE_CHECK_EVERY_MS = 24 * 3600 * 1000;
+export const NOTICE_RETRY_AFTER_FAILURE_MS = 3600 * 1000;
 export const NOTICE_FETCH_TIMEOUT_MS = 15000;
 /** Larger answers are not a notice file (it holds a few sentences). */
 const MAX_FILE_CHARS = 64 * 1024;
@@ -115,26 +120,29 @@ export class Notices {
     async checkIfDue() {
         if (!this.url) return;
         const { notices } = await this.settings.get('notices');
-        const checkedAt = (notices && notices.checkedAt) || 0;
         const now = this.now();
-        // A clock set back since (checkedAt in the future) counts as due.
-        if (checkedAt && checkedAt <= now && now - checkedAt < NOTICE_CHECK_EVERY_MS) return;
+        // A clock set back since (a time in the future) counts as due.
+        const within = (at, ms) => !!at && at <= now && now - at < ms;
+        if (within(notices && notices.checkedAt, NOTICE_CHECK_EVERY_MS)) return;
+        if (within(notices && notices.failedAt, NOTICE_RETRY_AFTER_FAILURE_MS)) return;
         // Two library tabs opening together read the file once.
         if (!this.checking) this.checking = this.check(notices).finally(() => { this.checking = null; });
         await this.checking;
     }
 
     async check(cached) {
-        const checkedAt = this.now();
-        let list = (cached && Array.isArray(cached.list)) ? cached.list : [];
+        const startedAt = this.now();
+        const kept = (cached && Array.isArray(cached.list)) ? cached.list : [];
+        let text;
         try {
-            const text = await this.download();
-            list = text === null ? [] : parseNotices(text);
+            text = await this.download();
         } catch (e) {
-            // No connection, too slow or a server error: what was read before stays, and the
-            // file is read again tomorrow (at most once a day, whatever happened).
+            // No connection, too slow or a server error: what was read before stays, the last
+            // answer's time too, and the file is tried again in an hour.
+            await this.settings.set({ notices: { checkedAt: (cached && cached.checkedAt) || 0, list: kept, failedAt: startedAt } });
+            return;
         }
-        await this.settings.set({ notices: { checkedAt, list } });
+        await this.settings.set({ notices: { checkedAt: startedAt, list: text === null ? [] : parseNotices(text) } });
     }
 
     /** notice.json's text; null when the file is not there (no notices). Throws on failures. */
@@ -142,7 +150,9 @@ export class Notices {
         const stop = new AbortController();
         const timer = setTimeout(() => stop.abort(), this.timeoutMs);
         try {
-            // No cookies or credentials: GitHub learns nothing but that someone looked.
+            // Without cookies. GitHub sees the request as it sees any download: the IP address and
+            // the extension's origin (an id that stays the same for this install), so it can tell
+            // one install's daily reads apart. Nothing about the library is sent.
             const r = await this.fetch(this.url, { credentials: 'omit', cache: 'no-cache', signal: stop.signal });
             if (r.status === 404 || r.status === 410) return null;
             if (!r.ok) throw new Error('HTTP ' + r.status);

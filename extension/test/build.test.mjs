@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { GECKO_ID, build, buildCommit, extensionVersion } from '../scripts/build.mjs';
+import { GECKO_ID, build, buildCommit, extensionVersion, noticeAddress } from '../scripts/build.mjs';
 import { crc32, unzip, zip } from '../scripts/zip.mjs';
 import { NOTICE_URL } from '../src/config.js';
 
@@ -115,7 +115,10 @@ test('build: the version from the build number, the commit and the notices addre
             // Firefox's manifest has no version_name (it would warn about an unknown key); the
             // commit is only in config.js.
             assert.equal(m.version_name, undefined);
-            assert.equal(path.basename(r.zip), 'streamshield-sync-' + r.target + '-1.0.57.zip');
+            // The package's name has no version: unzipped, it makes a folder of the same name, and
+            // Chromium's unpacked extensions take their ID from the folder (a new folder, a new
+            // extension with an empty library).
+            assert.equal(path.basename(r.zip), 'streamshield-sync-' + r.target + '.zip');
             const config = readFileSync(path.join(r.dir, 'config.js'), 'utf8');
             assert.match(config, new RegExp('^export const BUILD_COMMIT = "' + SHA + '";$', 'm'));
             assert.match(config, /^export const NOTICE_URL = "https:\/\/raw\.githubusercontent\.com\/somak135\/StreamShieldv2\/main\/notice\.json";$/m);
@@ -129,6 +132,23 @@ test('build: the version from the build number, the commit and the notices addre
         assert.equal(local.version, '1.0.0');
         assert.match(readFileSync(path.join(local.results[0].dir, 'config.js'), 'utf8'), /NOTICE_URL = "http:\/\/localhost:8787\/notice\.json";/);
         assert.throws(() => build({ outDir: path.join(out, 'x'), noticeUrl: 'ftp://example.org/notice.json' }), /NOTICE_URL/);
+        assert.throws(() => build({ outDir: path.join(out, 'x'), noticeUrl: 'not an address' }), /NOTICE_URL/);
+
+        // No notices (a fork, a test that makes no outside call): '' given to build(), or
+        // NOTICE_URL=none. An empty NOTICE_URL counts as not set.
+        assert.equal(noticeAddress(' NONE '), '');
+        const configOf = (b) => readFileSync(path.join(b.results[0].dir, 'config.js'), 'utf8');
+        const off = build({ url: '', outDir: path.join(out, 'off'), commit: SHA, noticeUrl: '' });
+        assert.equal(off.noticeUrl, '');
+        assert.match(configOf(off), /^export const NOTICE_URL = "";$/m);
+        withoutBuildEnv(() => {
+            process.env.NOTICE_URL = 'none';
+            const env = build({ url: '', outDir: path.join(out, 'env-none'), commit: SHA });
+            assert.equal(env.noticeUrl, '');
+            assert.match(configOf(env), /^export const NOTICE_URL = "";$/m);
+            process.env.NOTICE_URL = '';
+            assert.equal(build({ url: '', outDir: path.join(out, 'env-empty'), commit: SHA }).noticeUrl, NOTICE_URL);
+        });
     } finally {
         rmSync(out, { recursive: true, force: true });
     }

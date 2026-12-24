@@ -1,7 +1,11 @@
 // Builds the extension for both browser families from src/:
 //   dist/chrome   (Chrome, Brave, Edge, Opera, Vivaldi: background service worker)
 //   dist/firefox  (Firefox 128+: background event page, gecko id)
-// and a store package of each: dist/streamshield-sync-<target>-<version>.zip.
+// and a package of each: dist/streamshield-sync-<target>.zip. The name stays the same from build
+// to build: Chrome, Edge and Brave give an unpacked extension an ID made from its folder's path,
+// and unzipping puts the files in a folder named after the zip, so a name with the version in it
+// gave each update a new folder: a second copy of the extension, with an empty library and not
+// syncing. The version is in the manifest, on the Sync page and in the release notes.
 //
 //   node scripts/build.mjs                                   (no post box built in)
 //   SYNC_URL=http://localhost:8787 node scripts/build.mjs    (tests with `wrangler dev`)
@@ -17,7 +21,8 @@
 // it the version is package.json's. BUILD_COMMIT (GitHub: the commit built; else `git rev-parse
 // HEAD`, else "unknown") goes into config.js for the Sync page's "About this build" and "Copy
 // diagnostics". Not into the manifest's `version_name`: Firefox's manifest has no such key.
-// NOTICE_URL replaces the release notices' address (notice.json; tests serve their own).
+// NOTICE_URL replaces the release notices' address (notice.json; tests serve their own), and
+// NOTICE_URL=none builds without notices, which then makes no request at all (forks, tests).
 
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -83,10 +88,13 @@ export function buildCommit(given = process.env.BUILD_COMMIT) {
     return 'unknown';
 }
 
-function noticeAddress(raw) {
+/** The release notices' address, or '' (no notices and no request) for '' or 'none'. */
+export function noticeAddress(raw) {
+    const given = raw === undefined || raw === null ? '' : String(raw).trim();
+    if (!given || given.toLowerCase() === 'none') return '';
     let u;
     try {
-        u = new URL(raw);
+        u = new URL(given);
     } catch (e) {
         throw new Error('NOTICE_URL is not a web address: ' + raw);
     }
@@ -148,7 +156,8 @@ function filesUnder(dir, base = dir) {
 /**
  * Builds into `outDir` (default dist/) with `url` as the default post box ('' = none), the
  * version from `buildNumber` ([extensionVersion]), `commit` ([buildCommit]) and the release
- * notices' address `noticeUrl`. Each defaults to its environment variable.
+ * notices' address `noticeUrl` ([noticeAddress]). Each defaults to its environment variable; an
+ * empty NOTICE_URL counts as not set (the repository's notice.json), 'none' as no notices.
  */
 export function build({
     url: rawUrl = process.env.SYNC_URL || '', outDir = dist, buildNumber = process.env.BUILD_NUMBER,
@@ -170,7 +179,7 @@ export function build({
             'export const NOTICE_URL = ' + JSON.stringify(noticeUrl) + ';\n');
         writeFileSync(path.join(out, 'manifest.json'), JSON.stringify(manifest(target, version), null, 2) + '\n');
         const files = filesUnder(out).map((name) => ({ name, data: readFileSync(path.join(out, name)) }));
-        const zipName = 'streamshield-sync-' + target + '-' + version + '.zip';
+        const zipName = 'streamshield-sync-' + target + '.zip';
         writeFileSync(path.join(outDir, zipName), zip(files));
         results.push({ target, dir: out, zip: path.join(outDir, zipName), files: files.length });
     }
@@ -178,8 +187,9 @@ export function build({
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-    const { url, version, commit, results } = build();
+    const { url, version, commit, noticeUrl, results } = build();
     console.log('Version ' + version + ', commit ' + commit);
     console.log('Post box: ' + (url || 'none built in (people enter their own)'));
+    console.log('Release notices: ' + (noticeUrl || 'none'));
     for (const r of results) console.log(r.target + ': ' + path.relative(root, r.dir) + ' (' + r.files + ' files), ' + path.relative(root, r.zip));
 }

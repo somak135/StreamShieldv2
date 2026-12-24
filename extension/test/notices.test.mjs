@@ -1,14 +1,15 @@
 // Release notices (notice.json): which notice the extension shows, and that the file is read at
-// most once a day, without cookies, with failures silent.
+// most once a day (a failed try again an hour later), without cookies, with failures silent.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { NOTICE_CHECK_EVERY_MS, Notices, noticeEnded, noticeToShow, parseNotices } from '../src/lib/notices.js';
+import { NOTICE_CHECK_EVERY_MS, NOTICE_RETRY_AFTER_FAILURE_MS, Notices, noticeEnded, noticeToShow, parseNotices } from '../src/lib/notices.js';
 import { MemorySettings } from '../src/lib/store.js';
 
 const URL_ = 'https://raw.githubusercontent.com/example/repo/main/notice.json';
 const DAY = 24 * 3600 * 1000;
+const HOUR = 3600 * 1000;
 
 /** A fake GitHub: answers with `answer()` ({status, body} or a thrown error) and counts calls. */
 function fakeFetch(answer) {
@@ -142,18 +143,52 @@ test('notices: failures are silent; a missing or broken file means no notice', a
     const notices = new Notices({ settings, url: URL_, fetch: gh.fetch, now: () => now });
     assert.equal((await notices.current()).id, 'n1');
 
-    // No connection or a server error: what was read stays, and it is not asked again that day.
+    // No connection or a server error: what was read stays, and it is tried again an hour later,
+    // not at every page opened in between.
     for (const fail of [() => { throw new TypeError('Failed to fetch'); }, () => ({ status: 503, body: 'busy' })]) {
         now += DAY;
         answer = fail;
         const calls = gh.calls.length;
         assert.equal((await notices.current()).id, 'n1');
         assert.equal(gh.calls.length, calls + 1);
+        now += HOUR - 1000;
         assert.equal((await notices.current()).id, 'n1');
-        assert.equal(gh.calls.length, calls + 1, 'at most once a day, failed or not');
+        assert.equal(gh.calls.length, calls + 1, 'not again within the hour');
+        now += 1000;
+        assert.equal((await notices.current()).id, 'n1');
+        assert.equal(gh.calls.length, calls + 2, 'again an hour later');
+        // The kept answer's time is not moved by a failure.
+        assert.ok((await settings.get('notices')).notices.checkedAt <= now - DAY);
     }
+    // Back online: an answer counts for the day again, and the failure is forgotten.
+    answer = () => ({ status: 200, body: file([{ id: 'n2', text: 'Back.' }]) });
+    now += HOUR;
+    assert.equal((await notices.current()).id, 'n2');
+    const calls = gh.calls.length;
+    const { notices: kept } = await settings.get('notices');
+    assert.equal(kept.checkedAt, now);
+    assert.equal(kept.failedAt, undefined);
+    now += DAY - 1000;
+    assert.equal((await notices.current()).id, 'n2');
+    assert.equal(gh.calls.length, calls, 'an answer holds for a day');
 
-    // The file removed (404), broken, or far too large: no notice.
+    // A failure on a first look (just installed, offline): no notice, again an hour later.
+    let offline = true;
+    const fresh = fakeFetch(() => {
+        if (offline) throw new TypeError('Failed to fetch');
+        return { status: 200, body: file([{ id: 'n1', text: 'Urgent.' }]) };
+    });
+    const first = new Notices({ settings: new MemorySettings(), url: URL_, fetch: fresh.fetch, now: () => now });
+    assert.equal(await first.current(), null);
+    offline = false;
+    assert.equal(await first.current(), null);
+    assert.equal(fresh.calls.length, 1);
+    now += NOTICE_RETRY_AFTER_FAILURE_MS;
+    assert.deepEqual(await first.current(), { id: 'n1', text: 'Urgent.' });
+    assert.equal(fresh.calls.length, 2);
+
+    // The file removed (404), broken, or far too large: no notice, and that answer counts for the
+    // day (no hourly retries).
     for (const gone of [
         () => ({ status: 404, body: '404: Not Found' }),
         () => ({ status: 200, body: '{"notices": [' }),
@@ -165,6 +200,10 @@ test('notices: failures are silent; a missing or broken file means no notice', a
         answer = gone;
         now += DAY;
         assert.equal(await notices.current(), null);
+        const before = gh.calls.length;
+        now += 2 * HOUR;
+        assert.equal(await notices.current(), null);
+        assert.equal(gh.calls.length, before);
     }
 
     // A call that never answers is given up after the timeout, silently.
