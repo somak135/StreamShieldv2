@@ -149,12 +149,17 @@ Two more workflows run only when their part changes (the APK build skips `extens
   the pre-release **"StreamShield Sync browser extension (latest build)"** (tag
   `extension-latest`) with the two zips, Chrome and Firefox.
 
-The post box's address goes into both the app and the extension from the repository variable
-**`SYNC_URL`** (Settings → Secrets and variables → Actions → Variables; it is an address, not a
-secret). Without it, builds have none: the app then asks for it in Settings → Sync → Post box,
-and the extension uses `http://localhost:8787`. Phones that joined with a code take the address
-from the code. Unsigned extensions stay in Firefox only until it closes; keeping it needs
-Mozilla's signature (an unlisted add-on on addons.mozilla.org, free).
+**No post box is built in.** StreamShield is used by more people than its owner, so the
+published app and extension carry no post box address (the owner's choice, 2026-12-23): each
+person enters the address of their own post box (or one someone they trust runs) on the first
+device, the app under Settings → Sync → Post box, the extension on its Sync page. Devices that
+join with a code take the address from the code. Neither workflow passes one, and none should:
+`-PsyncUrl=…` (app) and `SYNC_URL=…` (extension build) are for one's own builds and tests
+only. People get a post box from the app itself (Settings → Sync → This is my first device makes
+one in their own Cloudflare account; user guide `docs/SYNC.md`); running one by hand:
+`sync/server/README.md`. Unsigned extensions stay in Firefox only
+until it closes; keeping it needs Mozilla's signature (an unlisted add-on on addons.mozilla.org,
+free).
 
 ## Signing
 

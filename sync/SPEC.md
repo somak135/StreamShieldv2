@@ -212,8 +212,16 @@ All bodies are JSON (`Content-Type: application/json`), UTF-8. Errors are
 
 ## 6. Pairing
 
-The post box address comes with each build (Android `BuildConfig.SYNC_URL`, the extension's
-build setting) and can be changed in an advanced setting; every QR code carries it too.
+Each person's devices use their own post box. The published builds have none built in (other
+people use StreamShield); a build for one's own use or tests may have one (Android
+`BuildConfig.SYNC_URL`, the extension's `SYNC_URL` build setting), which an entered address
+replaces. The first device gets its address one of two ways: the Android app makes a post box
+in the person's Cloudflare account with an API token they paste (app/.../sync/CloudflareSetup.kt,
+docs/SYNC.md), or the person enters the address of one they have. Every QR code carries the
+address, so a phone that joins by scanning an invitation needs no setting. A browser joins by
+showing its own join code, which needs an address for the rendezvous: it asks for the address
+once (the phone shows it under Settings → Sync → Post box); the answer then names the space's
+post box (`url` below).
 
 - **Start syncing** (first device): make `S`, `PUT` the space, mark everything dirty, push.
 - **Invite** (an existing device shows a QR code; a new device scans it): the QR holds

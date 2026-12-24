@@ -16,7 +16,10 @@ first for the component map; this file covers commands, conventions and pitfalls
   downloads and listening log in Room.
 - Downloads, smart downloads and "For you" use NewPipe Extractor (JitPack, pinned commit) and
   WorkManager; downloads play in Media3 ExoPlayer (`offline/`).
-- Personal-use app: favour robustness and low battery and CPU use over feature breadth.
+- Used by the owner and by other people who install the GitHub builds (the owner, 2026-12-23):
+  never build the owner's own accounts, servers or keys into it (the sync post box is entered by
+  each person, see Library sync). Favour robustness and low battery and CPU use over feature
+  breadth.
 
 ## Start here (fork, December 2026)
 
@@ -678,9 +681,26 @@ installs on a phone over USB.
     adb's shell holds and apps cannot get: keep it so, or any app could hand the phone a code.
   - **Check code** (SPEC 6): after answering a computer's code, the phone shows six digits the
     computer must show too; the computer joins only when its user confirms they match.
-  - **Post box address**: `-PsyncUrl=https://…` puts one in the build (`BuildConfig.SYNC_URL`);
-    without it, Settings → Sync → Post box must be set on the first device (joining devices take
-    it from the code). The phone's builds take https only (Android's defaults,
+  - **Setting up a post box from the app** (`sync/CloudflareSetup.kt`, December 2026, owner's
+    plan): "This is my first device" without a post box opens Cloudflare's token page with the
+    permissions filled in (`TOKEN_PAGE`, Cloudflare's template link; in the phone's browser,
+    never a WebView), the person pastes the key (`MainActivity` reads the clipboard and clears
+    it), and the app makes the D1 database, uploads the post box's modules from
+    `assets/postbox` with the binding, sets the cron, registers a random `ss-xxxxxxxx`
+    workers.dev subdomain when the account has none, turns the Worker on there and waits for
+    `/v1/health`; then it saves the address and starts syncing. Calls as wrangler 4.177 makes
+    them (read from its bundle). The key is never stored or logged and the app forgets it after
+    setup. Running it again reuses the database and subdomain and updates the Worker.
+    `assets/postbox` must equal `sync/server/src/*.js` (PostBoxBundleTest); the post box makes
+    its own tables (`sync/server/src/schema.js`; `npm run schema` after changing a migration).
+    The user guide is `docs/SYNC.md`; its headings are the Learn more links' anchors
+    (`SyncGuide`, the extension's `SYNC_GUIDE`; SyncGuideTest). Not yet run against a real
+    Cloudflare account (December 2026: the owner's test is next).
+  - **Post box address**: the published builds have none (no `-PsyncUrl` / `SYNC_URL` in the
+    workflows, and none may be added: other people use the app, so the owner's post box must not
+    be their default). Settings → Sync → Post box is set on the first device (joining devices
+    take it from the code); the extension asks on its Sync page. `-PsyncUrl=https://…` puts one
+    in a build for one's own use or tests (`BuildConfig.SYNC_URL`). The phone's builds take https only (Android's defaults,
     `res/xml/network_security_config.xml`). Test builds (debug, or made with
     `-PwebviewDebug=true`) also reach a post box on the PC over http at 10.0.2.2, localhost or
     127.0.0.1 (`network_security_config_local.xml`, picked by a manifest placeholder in

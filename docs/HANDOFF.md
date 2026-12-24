@@ -77,7 +77,15 @@ first:
    and Firefox profiles (the owner checked Chrome and Firefox by hand): pairing with the check
    code, history and resume both ways, Subscribe/Like on signed-out desktop YouTube, removals,
    snapshots for new devices, a device that stops and joins again, and a post box that lost its
-   newest batches. Unit tests: 345 app, 111 extension, 74 post box.
+   newest batches. Unit tests: 345 app, 111 extension, 74 post box. The owner's post box runs on
+   their Cloudflare account (deployed 2026-12-23; its database id is in the git-ignored
+   `sync/server/wrangler.local.toml` on the owner's PC). **No post box address is built into the
+   published app or extension** (owner, 2026-12-23: other people use the app too). Instead the
+   app sets up a post box in each person's own Cloudflare account ("This is my first device":
+   Cloudflare's token page, Paste the key; `sync/CloudflareSetup.kt`), and the post box makes its
+   own tables. User guide: `docs/SYNC.md`. Not yet tried against a real Cloudflare account: the
+   owner's test is the next step. The owner's own phone can either use that or enter their
+   existing post box's address.
 1. **Ask about this video** (optional, with the owner's own free Gemini key): the model is
    chosen automatically from Google's price list; captions are read without switching them on
    for every video, and from the original sound on auto-dubbed videos; Settings → Ask →

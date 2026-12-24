@@ -3,6 +3,7 @@ package com.example.sync
 import com.example.data.formatAgo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /** What Settings → Sync shows. Times are ms since 1970; 0 = never. */
 data class SyncUiState(
@@ -101,7 +103,14 @@ class SyncController(
      * This device joined a library and its first sync brought records in: lists built from the
      * library before (Home's For you, Quick picks) are out of date at once.
      */
-    private val libraryArrived: () -> Unit = {}
+    private val libraryArrived: () -> Unit = {},
+    /**
+     * Makes a post box in the person's Cloudflare account with their key ([CloudflareSetup.run]);
+     * null where the app cannot (tests that do not need it). Blocking: called on an IO thread.
+     */
+    private val makePostBox: ((String, (CloudflareSetup.Step) -> Unit) -> CloudflareSetup.Result)? = null,
+    /** Keeps a post box address as Settings → Sync → Post box (the one Start syncing uses). */
+    private val saveServerUrl: (String) -> Unit = {}
 ) {
     private data class Local(
         val working: String? = null,
@@ -271,6 +280,36 @@ class SyncController(
 
     // ---- Settings → Sync -------------------------------------------------------------------------
 
+    /**
+     * "Paste the key" (This is my first device, no post box yet): makes the post box in the
+     * person's own Cloudflare account ([CloudflareSetup]), keeps its address and starts syncing.
+     * The key goes to the setup only: it is never kept or logged.
+     */
+    fun setUpPostBox(key: String) {
+        val make = makePostBox ?: return
+        if (engine.isOn) return
+        if (!CloudflareSetup.looksLikeKey(key)) {
+            say(if (key.isBlank()) NO_KEY_COPIED else CloudflareSetup.NOT_A_KEY)
+            return
+        }
+        act(CloudflareSetup.Step.CHECKING_KEY.words) {
+            val made = try {
+                withContext(Dispatchers.IO) { make(key) { step -> local.update { it.copy(working = step.words) } } }
+            } catch (e: CloudflareSetupException) {
+                return@act SyncResult(false, e.message ?: SETUP_FAILED)
+            }
+            saveServerUrl(made.url)
+            if (!made.reachable) return@act SyncResult(false, ADDRESS_NOT_READY)
+            local.update { it.copy(working = "Starting…") }
+            synchronized(lock) { startedSync() }
+            val started = engine.startNew(made.url)
+            if (started.ok) {
+                scheduleBackground(true)
+                started.copy(message = POST_BOX_READY)
+            } else started
+        }
+    }
+
     /** "Start syncing": a new library space at the post box set in Settings (or the build's). */
     fun start() {
         val url = serverUrl.value.trim()
@@ -418,6 +457,12 @@ class SyncController(
         const val TEST_SNAPSHOT_ACTION = "com.example.sync.TEST_SNAPSHOT"
 
         const val NO_POST_BOX = "Set the post box address first (Post box, below)."
+        const val NO_KEY_COPIED =
+            "Nothing to paste yet. On Cloudflare's page, tap Copy next to the new key, then Paste the key here."
+        const val SETUP_FAILED = "Setting up the post box failed. Try again."
+        const val POST_BOX_READY = "Your post box is ready and sync is on. You can delete the key on Cloudflare now."
+        const val ADDRESS_NOT_READY =
+            "Your post box is ready, but its new address doesn't answer yet. In a few minutes, tap This is my first device again."
         const val NOT_A_CODE = "This is not a StreamShield sync code."
         const val JOIN_CODE_WHILE_OFF =
             "That code adds a computer to a library that syncs. Start syncing here first, or scan an invitation."

@@ -259,16 +259,27 @@ internal fun LearnMoreLink(onClick: () -> Unit, modifier: Modifier = Modifier) {
     )
 }
 
-/** An explanation behind "Learn more": a title, the text and OK; Back closes it. */
+/**
+ * An explanation behind "Learn more": a title, the text and OK; Back closes it. [moreLabel] adds
+ * a second button (a guide to read further), which closes it too.
+ */
 @Composable
-internal fun InfoDialog(title: String, text: String, onDismiss: () -> Unit) {
+internal fun InfoDialog(title: String, text: String, onDismiss: () -> Unit, moreLabel: String? = null, onMore: () -> Unit = {}) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
             Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.verticalScroll(rememberScrollState()))
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("OK") } }
+        confirmButton = { TextButton(onClick = onDismiss) { Text("OK") } },
+        dismissButton = moreLabel?.let { label ->
+            {
+                TextButton(onClick = {
+                    onDismiss()
+                    onMore()
+                }, modifier = Modifier.testTag("info_dialog_more")) { Text(label) }
+            }
+        }
     )
 }
 

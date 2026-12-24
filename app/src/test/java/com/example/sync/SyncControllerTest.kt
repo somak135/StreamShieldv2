@@ -12,6 +12,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -442,5 +443,79 @@ class SyncControllerTest {
         assertEquals("No connection to the post box. Last synced 2 minutes ago.", syncStatusLine(on.copy(error = "No connection to the post box."), now))
         assertEquals("No connection to the post box.", syncStatusLine(SyncUiState(on = true, error = "No connection to the post box."), now))
         assertEquals("Not synced yet", syncStatusLine(SyncUiState(on = true), now))
+    }
+
+    // ---- "This is my first device" without a post box: one set up with a Cloudflare key ----------
+
+    /** A phone whose post box is set up by [make] (CloudflareSetup's run, faked here). */
+    private inner class SetUpPhone(val make: (String, (CloudflareSetup.Step) -> Unit) -> CloudflareSetup.Result) {
+        val db: StreamShieldDatabase = Room.inMemoryDatabaseBuilder(context, StreamShieldDatabase::class.java)
+            .allowMainThreadQueries().build().also { opened += it }
+        val engine = SyncEngine(db, MemorySyncStateStore(), box.client(), System::currentTimeMillis, SecureRandom(), "Phone S",
+            SyncEngine.Config(rendezvousPollMs = 20, rendezvousTimeoutMs = 5_000))
+        val notes: MutableList<String> = Collections.synchronizedList(ArrayList())
+        val saved: MutableList<String> = Collections.synchronizedList(ArrayList())
+        val keys: MutableList<String> = Collections.synchronizedList(ArrayList())
+        val workingSeen: MutableList<String> = Collections.synchronizedList(ArrayList())
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scopes += it }
+        val sync = SyncController(engine, scope, MutableStateFlow(""), {}, { notes += it }, timing = fast,
+            makePostBox = { key, progress -> keys += key; make(key, progress) },
+            saveServerUrl = { saved += it })
+        init {
+            scope.launch { sync.state.collect { st -> st.working?.let { w -> if (workingSeen.lastOrNull() != w) workingSeen += w } } }
+        }
+    }
+
+    private val goodKey = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-Kk"
+
+    @Test
+    fun `the post box made with a key - its address is kept and sync starts`() = runBlocking {
+        val p = SetUpPhone { _, progress ->
+            CloudflareSetup.Step.values().forEach { progress(it); Thread.sleep(30) }
+            CloudflareSetup.Result(url, "Somebody's Account", reachable = true, newDatabase = true)
+        }
+        p.sync.setUpPostBox(goodKey)
+        await("on") { p.sync.state.value.on && !p.sync.state.value.busy }
+        assertEquals(listOf(goodKey), p.keys)
+        assertEquals(listOf(url), p.saved)
+        assertEquals(url, p.sync.state.value.serverUrl)
+        assertTrue(p.notes.toString(), p.notes.contains(SyncController.POST_BOX_READY))
+        assertNull(p.sync.state.value.message)
+        // The steps showed as they came, then the start.
+        assertTrue(p.workingSeen.toString(), p.workingSeen.containsAll(CloudflareSetup.Step.values().map { it.words } + "Starting…"))
+        // The space is at the post box: another phone can join it.
+        assertEquals(1, synchronized(box) { box.spaces.size })
+    }
+
+    @Test
+    fun `a refusal from Cloudflare is said, and sync stays off`() = runBlocking {
+        val p = SetUpPhone { _, _ ->
+            throw CloudflareSetupException(CloudflareSetupException.Reason.CONFIRM_EMAIL, CloudflareSetup.CONFIRM_EMAIL_FIRST)
+        }
+        p.sync.setUpPostBox(goodKey)
+        await("refused") { p.sync.state.value.message == CloudflareSetup.CONFIRM_EMAIL_FIRST && !p.sync.state.value.busy }
+        assertFalse(p.sync.state.value.on)
+        assertEquals(emptyList<String>(), p.saved)
+        assertEquals(listOf(CloudflareSetup.CONFIRM_EMAIL_FIRST), p.notes)
+    }
+
+    @Test
+    fun `nothing copied, or not a key - said without asking Cloudflare`() = runBlocking {
+        val p = SetUpPhone { _, _ -> error("not asked") }
+        p.sync.setUpPostBox("")
+        await("said") { p.sync.state.value.message == SyncController.NO_KEY_COPIED }
+        p.sync.setUpPostBox("some words someone copied")
+        await("said") { p.sync.state.value.message == CloudflareSetup.NOT_A_KEY }
+        assertEquals(emptyList<String>(), p.keys)
+        assertFalse(p.sync.state.value.on)
+    }
+
+    @Test
+    fun `a post box whose new address does not answer yet - kept, sync not started, said`() = runBlocking {
+        val p = SetUpPhone { _, _ -> CloudflareSetup.Result("https://streamshield-sync.ss-abc.workers.dev", "A", reachable = false, newDatabase = true) }
+        p.sync.setUpPostBox(goodKey)
+        await("said") { p.sync.state.value.message == SyncController.ADDRESS_NOT_READY && !p.sync.state.value.busy }
+        assertEquals(listOf("https://streamshield-sync.ss-abc.workers.dev"), p.saved)
+        assertFalse(p.sync.state.value.on)
     }
 }

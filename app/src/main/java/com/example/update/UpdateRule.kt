@@ -28,7 +28,8 @@ data class LatestBuild(
  *   until an even newer build comes (Settings still shows it).
  */
 object UpdateRule {
-    private const val REPO = "https://github.com/somak135/StreamShieldv2"
+    /** StreamShield's home on GitHub (releases, the changelog, the sync guide). */
+    const val REPO = "https://github.com/somak135/StreamShieldv2"
     const val VERSION_URL = "$REPO/releases/download/latest/version.json"
     const val APK_URL = "$REPO/releases/download/latest/StreamShield.apk"
     const val CHANGES_URL = "$REPO/blob/main/CHANGELOG.md"

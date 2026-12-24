@@ -22,8 +22,13 @@ import androidx.compose.ui.test.performTextInput
 import com.example.data.ShieldPreferencesState
 import com.example.sync.SyncCodec
 import com.example.sync.SyncDevice
+import com.example.sync.SyncGuide
 import com.example.sync.SyncUiState
 import com.example.ui.screens.POST_BOX_INFO_TEXT
+import com.example.ui.screens.POST_BOX_SETUP_INTRO
+import com.example.ui.screens.POST_BOX_SETUP_STEP_1
+import com.example.ui.screens.POST_BOX_SETUP_STEP_2
+import com.example.ui.screens.POST_BOX_SETUP_STEP_3
 import com.example.ui.screens.PipStats
 import com.example.ui.screens.SYNC_CHECK_HELP
 import com.example.ui.screens.SYNC_INVITE_HELP
@@ -64,6 +69,9 @@ class SyncSettingsTest {
     private val actions = SyncSettingsActions(
         onStart = { calls += "start" },
         onJoin = { calls += "join" },
+        onOpenCloudflare = { calls += "openCloudflare" },
+        onPasteKey = { calls += "pasteKey" },
+        onOpenGuide = { calls += "guide:$it" },
         onShowInvite = { calls += "showInvite" },
         onHideInvite = { calls += "hideInvite" },
         onAddComputer = { calls += "addComputer" },
@@ -124,19 +132,79 @@ class SyncSettingsTest {
     }
 
     @Test
-    fun `off - Sync your library, with Start syncing and Join`() {
-        show(SyncUiState(serverUrl = ""))
+    fun `off - two ways in - This is my first device, and I already sync on another device`() {
+        show(SyncUiState(serverUrl = "https://sync.example.dev"))
         compose.onNodeWithText("Sync your library").assertIsDisplayed()
         compose.onNodeWithText(SYNC_OFF_DESCRIPTION).assertIsDisplayed()
-        scrollTo("sync_post_box")
-        compose.onNodeWithText("Not set").assertExists()
+        compose.onNodeWithText("This is my first device").assertIsDisplayed()
+        compose.onNodeWithText("I already sync on another device").assertExists()
+        // A post box is set: the first device starts at once.
+        compose.onNodeWithText("Start syncing with your post box").assertExists()
         compose.onNodeWithTag("sync_start").assertIsEnabled().performClick()
+        scrollTo("sync_join")
         compose.onNodeWithTag("sync_join").performClick()
         assertEquals(listOf("start", "join"), calls)
+        compose.onAllNodesWithTag("sync_setup").assertCountEquals(0)
         // Nothing of the on state.
         listOf("sync_now", "sync_add_device", "sync_devices", "sync_stop").forEach {
             compose.onAllNodesWithTag(it).assertCountEquals(0)
         }
+    }
+
+    @Test
+    fun `off without a post box - This is my first device shows how to set one up in Cloudflare`() {
+        show(SyncUiState(serverUrl = ""))
+        compose.onNodeWithText("Set up a free post box in your own Cloudflare account").assertExists()
+        compose.onAllNodesWithTag("sync_setup").assertCountEquals(0)
+        compose.onNodeWithTag("sync_start").performClick()
+        assertEquals(emptyList<String>(), calls)
+        scrollTo("sync_setup")
+        listOf(POST_BOX_SETUP_INTRO, POST_BOX_SETUP_STEP_1, POST_BOX_SETUP_STEP_2, POST_BOX_SETUP_STEP_3).forEach {
+            compose.onNodeWithText(it).assertExists()
+        }
+        scrollTo("sync_open_cloudflare")
+        compose.onNodeWithTag("sync_open_cloudflare").performClick()
+        scrollTo("sync_paste_key")
+        compose.onNodeWithTag("sync_paste_key").performClick()
+        scrollTo("sync_setup_learn_more")
+        compose.onNodeWithTag("sync_setup_learn_more").performClick()
+        assertEquals(listOf("openCloudflare", "pasteKey", "guide:${SyncGuide.SET_UP}"), calls)
+        // Tapped again: the steps fold away.
+        scrollTo("sync_start")
+        compose.onNodeWithTag("sync_start").performClick()
+        compose.onAllNodesWithTag("sync_setup").assertCountEquals(0)
+    }
+
+    @Test
+    fun `off without a post box - I have a post box address opens the address field`() {
+        show(SyncUiState(serverUrl = ""))
+        compose.onNodeWithTag("sync_start").performClick()
+        scrollTo("sync_have_address")
+        compose.onNodeWithTag("sync_have_address").performClick()
+        compose.onAllNodesWithTag("sync_setup").assertCountEquals(0)
+        scrollTo("sync_post_box_input")
+        compose.onNodeWithTag("sync_post_box_input").performTextInput("https://sync.example.dev")
+        scrollTo("sync_post_box_save")
+        compose.onNodeWithTag("sync_post_box_save").performClick()
+        assertEquals(listOf("url:https://sync.example.dev"), calls)
+    }
+
+    @Test
+    fun `off - while setting up, the steps' buttons wait and say what is happening`() {
+        show(SyncUiState(serverUrl = ""))
+        compose.onNodeWithTag("sync_start").performClick()
+        state = SyncUiState(busy = true, working = "Making the post box's database…")
+        compose.waitForIdle()
+        compose.onNodeWithText("Making the post box's database…").assertExists()
+        // Said right under Paste the key (not below the next choice), and once.
+        scrollTo("sync_paste_key")
+        compose.onAllNodesWithTag("sync_message").assertCountEquals(1)
+        val paste = compose.onNodeWithTag("sync_paste_key").getUnclippedBoundsInRoot()
+        val said = compose.onNodeWithTag("sync_message").getUnclippedBoundsInRoot()
+        assertTrue(said.top >= paste.bottom)
+        assertTrue(said.top < compose.onNodeWithTag("sync_setup_learn_more").getUnclippedBoundsInRoot().top)
+        compose.onNodeWithTag("sync_paste_key").assertIsNotEnabled()
+        compose.onNodeWithTag("sync_open_cloudflare").assertIsNotEnabled()
     }
 
     @Test
@@ -177,6 +245,11 @@ class SyncSettingsTest {
         compose.onNodeWithTag("sync_post_box_learn_more").performClick()
         compose.onNodeWithText(POST_BOX_INFO_TEXT).assertIsDisplayed()
         compose.onNodeWithText("OK").performClick()
+        compose.onNodeWithTag("sync_post_box_learn_more").performClick()
+        compose.onNodeWithTag("info_dialog_more").performClick()
+        compose.onAllNodesWithText(POST_BOX_INFO_TEXT).assertCountEquals(0)
+        assertEquals("guide:${SyncGuide.POST_BOX}", calls.last())
+        calls.removeAt(calls.lastIndex)
 
         state = on
         compose.waitForIdle()

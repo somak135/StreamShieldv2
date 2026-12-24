@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.MarkunreadMailbox
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.SyncDisabled
 import androidx.compose.material3.AlertDialog
@@ -53,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.formatAgo
 import com.example.sync.SyncCodec
 import com.example.sync.SyncDevice
+import com.example.sync.SyncGuide
 import com.example.sync.SyncUiState
 import com.example.sync.syncStatusLine
 import com.example.ui.components.InfoDialog
@@ -69,10 +71,16 @@ import java.net.URI
 
 /** What the Sync card's buttons do (the ViewModel's sync actions; the scanner is the activity's). */
 class SyncSettingsActions(
-    /** "Start syncing". */
+    /** "This is my first device" with a post box set: start syncing. */
     val onStart: () -> Unit = {},
-    /** "Join": scan an invitation shown on another phone or a computer. */
+    /** "I already sync on another device": scan an invitation shown on another phone. */
     val onJoin: () -> Unit = {},
+    /** Setting up a post box: open Cloudflare's page for a new key (the phone's browser). */
+    val onOpenCloudflare: () -> Unit = {},
+    /** Setting up a post box: "Paste the key" (the clipboard's text goes to the setup). */
+    val onPasteKey: () -> Unit = {},
+    /** A section of the sync guide on GitHub ([SyncGuide]), in the phone's browser. */
+    val onOpenGuide: (String) -> Unit = {},
     /** "Add a device" opened: show the invitation code (for 2 minutes). */
     val onShowInvite: () -> Unit = {},
     /** The invitation sheet closed: hide the code. */
@@ -100,7 +108,16 @@ internal const val POST_BOX_INFO_TEXT =
     "• The post box passes changes between your devices. They are encrypted on your devices with a key only they have, so the post box cannot read your library.\n" +
         "• It sees random numbers for your library and devices, how much is sent and when, and your IP address.\n" +
         "• There is no account: a device joins by scanning a code from one that already syncs. Show that code only to your own devices.\n" +
-        "• Change the address only to use a post box of your own. Every code carries it, so joining devices need no setting."
+        "• Each person's devices use their own post box. \"This is my first device\" sets one up in your own free Cloudflare account; or enter the address of one you run, or one run by someone you trust (Change).\n" +
+        "• Every code carries the address, so another phone needs no setting. A browser asks for it once: it is shown here, under Post box."
+
+/** "This is my first device" without a post box: what happens (the steps follow). */
+internal const val POST_BOX_SETUP_INTRO =
+    "Your library syncs through a small post box in your own free Cloudflare account. It takes about 5 minutes, and the post box can't read your library: it's encrypted first."
+internal const val POST_BOX_SETUP_STEP_1 =
+    "1. Open Cloudflare, then sign up or sign in. If you land on Cloudflare's home page (after confirming your email), come back and tap it again."
+internal const val POST_BOX_SETUP_STEP_2 = "2. On Cloudflare's page, tap Continue to summary, then Create Token, then Copy."
+internal const val POST_BOX_SETUP_STEP_3 = "3. Come back here and paste the key. StreamShield sets up the post box and then forgets the key."
 
 /**
  * Settings → Sync (library sync, `sync/`): off, "Sync your library" with Start syncing and Join;
@@ -122,6 +139,7 @@ internal fun SyncSettingsCard(
     var confirmStop by rememberSaveable { mutableStateOf(false) }
     var editPostBox by rememberSaveable { mutableStateOf(false) }
     var postBoxInfo by rememberSaveable { mutableStateOf(false) }
+    var setUpOpen by rememberSaveable { mutableStateOf(false) }
     val now = System.currentTimeMillis()
 
     SettingsSectionCard(title = "Sync") {
@@ -132,20 +150,43 @@ internal fun SyncSettingsCard(
                 subtitle = SYNC_OFF_DESCRIPTION,
                 modifier = Modifier.testTag("setting_sync_row")
             )
-            SettingBlock {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(
-                        onClick = actions.onStart,
-                        enabled = !state.busy,
-                        modifier = Modifier.weight(1f).testTag("sync_start")
-                    ) { Text("Start syncing", modifier = if (!state.busy) Modifier.flareTint() else Modifier) }
-                    OutlinedButton(
-                        onClick = actions.onJoin,
-                        enabled = !state.busy,
-                        modifier = Modifier.weight(1f).testTag("sync_join")
-                    ) { Text("Join", modifier = if (!state.busy) Modifier.flareTint() else Modifier) }
-                }
-                (state.working ?: state.message)?.let { line ->
+            // The two ways in (the owner's wording): start a library here, or join one.
+            val hasPostBox = state.serverUrl.isNotBlank()
+            SettingDivider()
+            SettingRow(
+                icon = Icons.Default.PhoneAndroid,
+                title = "This is my first device",
+                subtitle = if (hasPostBox) "Start syncing with your post box" else "Set up a free post box in your own Cloudflare account",
+                modifier = Modifier
+                    .clickable(enabled = !state.busy, role = Role.Button) {
+                        if (hasPostBox) actions.onStart() else setUpOpen = !setUpOpen
+                    }
+                    .testTag("sync_start")
+            )
+            val settingUp = setUpOpen && !hasPostBox
+            if (settingUp) {
+                PostBoxSetupBlock(
+                    busy = state.busy,
+                    // What the setup is doing, or why it stopped: under its own button.
+                    line = state.working ?: state.message,
+                    actions = actions,
+                    onHaveAddress = {
+                        setUpOpen = false
+                        editPostBox = true
+                    }
+                )
+            }
+            SettingDivider()
+            SettingRow(
+                icon = Icons.Default.QrCodeScanner,
+                title = "I already sync on another device",
+                subtitle = "Scan the code it shows under Sync → Add a device",
+                modifier = Modifier
+                    .clickable(enabled = !state.busy, role = Role.Button, onClick = actions.onJoin)
+                    .testTag("sync_join")
+            )
+            (state.working ?: state.message)?.takeIf { !settingUp }?.let { line ->
+                SettingBlock {
                     Text(line, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("sync_message"))
                 }
             }
@@ -257,7 +298,13 @@ internal fun SyncSettingsCard(
         )
     }
     if (postBoxInfo) {
-        InfoDialog(title = "About the post box", text = POST_BOX_INFO_TEXT, onDismiss = { postBoxInfo = false })
+        InfoDialog(
+            title = "About the post box",
+            text = POST_BOX_INFO_TEXT,
+            onDismiss = { postBoxInfo = false },
+            moreLabel = "Full guide",
+            onMore = { actions.onOpenGuide(SyncGuide.POST_BOX) }
+        )
     }
     state.checkCode?.let { code ->
         CheckCodeDialog(code = code, onDismiss = actions.onDismissCheckCode)
@@ -313,6 +360,35 @@ internal fun devicesSummary(state: SyncUiState): String {
 }
 
 /** The post box's address without the scheme ("sync.example.dev", "10.0.2.2:8787"), or "Not set". */
+/**
+ * "This is my first device" without a post box: the three steps (Cloudflare's page, its
+ * buttons, paste the key), with the guide and the way to enter an address one already has.
+ */
+@Composable
+private fun PostBoxSetupBlock(busy: Boolean, line: String?, actions: SyncSettingsActions, onHaveAddress: () -> Unit) {
+    SettingBlock {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("sync_setup")) {
+            Text(POST_BOX_SETUP_INTRO, style = MaterialTheme.typography.bodyMedium)
+            Text(POST_BOX_SETUP_STEP_1, style = MaterialTheme.typography.bodyMedium)
+            OutlinedButton(onClick = actions.onOpenCloudflare, enabled = !busy, modifier = Modifier.testTag("sync_open_cloudflare")) {
+                Text("Open Cloudflare", modifier = if (!busy) Modifier.flareTint() else Modifier)
+            }
+            Text(POST_BOX_SETUP_STEP_2, style = MaterialTheme.typography.bodyMedium)
+            Text(POST_BOX_SETUP_STEP_3, style = MaterialTheme.typography.bodyMedium)
+            OutlinedButton(onClick = actions.onPasteKey, enabled = !busy, modifier = Modifier.testTag("sync_paste_key")) {
+                Text("Paste the key", modifier = if (!busy) Modifier.flareTint() else Modifier)
+            }
+            line?.let { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("sync_message")) }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                LearnMoreLink(onClick = { actions.onOpenGuide(SyncGuide.SET_UP) }, modifier = Modifier.testTag("sync_setup_learn_more"))
+                TextButton(onClick = onHaveAddress, enabled = !busy, modifier = Modifier.testTag("sync_have_address")) {
+                    Text("I have a post box address")
+                }
+            }
+        }
+    }
+}
+
 internal fun postBoxLabel(url: String): String {
     val u = url.trim()
     if (u.isEmpty()) return "Not set"

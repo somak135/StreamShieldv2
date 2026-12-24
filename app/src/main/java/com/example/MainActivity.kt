@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
 import android.content.BroadcastReceiver
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -158,6 +159,7 @@ import com.example.ui.screens.PipStats
 import com.example.ui.screens.SubscriptionsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SyncSettingsActions
+import com.example.sync.CloudflareSetup
 import com.example.sync.SyncController
 import com.example.sync.SyncScanner
 import com.example.ui.theme.BrandAccent
@@ -1270,10 +1272,31 @@ fun StreamShieldApp(
                 val context = LocalContext.current
                 // Join and Add a computer both scan; the code itself says which it is.
                 val scanSyncCode = { SyncScanner.scan(context, viewModel::onSyncCodeScanned, viewModel::onSyncScanFailed) }
+                // Cloudflare's pages and the sync guide open in the phone's browser (Cloudflare's
+                // sign-in does not work in a WebView).
+                val openWebPage: (String) -> Unit = { url ->
+                    runCatching {
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
+                        )
+                    }
+                }
                 val syncActions = remember(viewModel) {
                     SyncSettingsActions(
                         onStart = viewModel::startSync,
                         onJoin = scanSyncCode,
+                        onOpenCloudflare = { openWebPage(CloudflareSetup.TOKEN_PAGE) },
+                        onPasteKey = {
+                            val clipboard = context.getSystemService(ClipboardManager::class.java)
+                            val text = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+                                ?.coerceToText(context)?.toString().orEmpty().trim()
+                            // The key must not stay where other apps and the keyboard can read it.
+                            if (CloudflareSetup.looksLikeKey(text) && Build.VERSION.SDK_INT >= 28) {
+                                runCatching { clipboard?.clearPrimaryClip() }
+                            }
+                            viewModel.setUpSyncPostBox(text)
+                        },
+                        onOpenGuide = openWebPage,
                         onShowInvite = viewModel::showSyncInvite,
                         onHideInvite = viewModel::hideSyncInvite,
                         onAddComputer = scanSyncCode,

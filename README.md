@@ -103,6 +103,17 @@ differ slightly.
 Your history then shapes "For you" on Home and Quick picks in the Music tab. Your YouTube
 playlists, liked videos and Watch later are not imported; the app keeps its own.
 
+## Sync your phones and computer
+
+Optional, off until you turn it on: your history (and where you stopped), subscriptions, likes,
+Watch later and playlists on all your phones, and on a computer with the StreamShield Sync browser
+extension. There is no StreamShield account or server: your devices pass encrypted changes through
+a small free post box in **your own** Cloudflare account, which the app sets up for you in about 5
+minutes (Settings → Sync → **This is my first device**). Other devices join by scanning a code.
+
+Step by step, what to avoid and what to do if something goes wrong:
+**[docs/SYNC.md](docs/SYNC.md)**.
+
 ## What you get
 
 - **No ads.** Video ads are removed before YouTube's player sees them; ad slots in feeds and
@@ -233,6 +244,7 @@ played; remove it if you like). Pull requests are welcome too; every pull reques
 unit-tested by GitHub Actions.
 
 - [CHANGELOG.md](CHANGELOG.md): what changed.
+- [docs/SYNC.md](docs/SYNC.md): setting up sync, for everyone.
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): building, testing, releases and signing.
 - [ARCHITECTURE.md](ARCHITECTURE.md): how the app is put together and why.
 - [AGENTS.md](AGENTS.md): conventions and pitfalls, for contributors and AI coding agents.

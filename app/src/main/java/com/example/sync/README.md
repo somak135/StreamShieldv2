@@ -283,7 +283,16 @@ off and on, its sheets and dialog, its place between App and Diagnostics) and `S
 - **Settings actions queue.** One asked while another runs (Stop confirmed during Sync now, a
   computer's code scanned meanwhile) runs right after it, in the order asked; none is dropped.
 - **"Post box" everywhere.** Messages call the server the post box, as Settings does.
-- **Post box address.** `BuildConfig.SYNC_URL` comes from `-PsyncUrl` (default empty). The
+- **Setting up a post box** (`CloudflareSetup.kt`): "This is my first device" without a post
+  box shows three steps: Open Cloudflare (its token page with the permissions filled in, in the
+  phone's browser), Continue to summary → Create Token → Copy there, then Paste the key here. With
+  the key the app makes the D1 database, uploads the post box (`assets/postbox`, equal to
+  `sync/server/src`), sets its cron and workers.dev address and waits for `/v1/health`; then
+  keeps the address and starts syncing (`SyncController.setUpPostBox`). The key is never stored
+  or logged; the clipboard is cleared after reading a key. Errors in plain words: an email not
+  confirmed (Cloudflare code 10034), a refused key, a missing permission, no connection.
+- **Post box address.** `BuildConfig.SYNC_URL` comes from `-PsyncUrl` (default empty; the
+  published builds have none, as other people use the app: each person enters their own). The
   address set in Settings → Sync → Post box (`syncServerUrl`, kept in backups) wins over it; it
   can be changed only while sync is off (the library lives at that post box). Joining devices
   take the address from the code they scan.

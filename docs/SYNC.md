@@ -1,0 +1,144 @@
+# Sync your devices
+
+StreamShield can keep your library the same on your phones and computers: watch history and where
+you stopped, subscriptions, likes, Watch later, playlists, "Not interested" and searches. There is
+no StreamShield account and no StreamShield server.
+
+Your devices pass their changes to each other through a **post box**: a small free service in
+**your own** Cloudflare account. Everything is encrypted on your devices with a key only they have,
+so the post box (and Cloudflare) cannot read your library. Nobody else's devices use your post box,
+and yours use nobody else's.
+
+What you need:
+
+- StreamShield on an Android phone.
+- A free Cloudflare account. No card is needed. The app makes the post box in it for you, once,
+  in about 5 minutes.
+- For a computer: the StreamShield Sync browser extension (Chrome, Edge, Brave and other
+  Chromium browsers, or Firefox).
+
+Sync is off until you turn it on.
+
+## Set up sync on your first phone
+
+1. In StreamShield, open **You** → the gear (Settings) → **Sync** → **This is my first device**.
+2. Tap **Open Cloudflare**. Cloudflare's page opens in your phone's browser.
+3. Sign up (or sign in if you already have an account). You can use an email and password, or
+   Google, Apple or GitHub. Cloudflare may ask you to confirm your email: open the email from
+   Cloudflare and tap its link.
+4. If you now see Cloudflare's home page instead of a page called "Create API Token", go back to
+   StreamShield and tap **Open Cloudflare** again. You are signed in now, so the right page opens.
+5. On the "Create API Token" page everything is filled in for you: the name "StreamShield post
+   box" and the permissions it needs (Workers Scripts and D1, Edit; Account Settings, Read).
+   Scroll down, tap **Continue to summary**, then **Create Token**.
+6. Cloudflare shows the new key once. Tap **Copy**.
+7. Go back to StreamShield and tap **Paste the key**.
+8. StreamShield sets up your post box. This takes about a minute and says what it is doing:
+   checking the key, making the database, putting the post box online and giving it a web
+   address. A brand-new address can take a few more minutes to start working; the app waits.
+9. "Your post box is ready and sync is on." StreamShield forgets the key right away. You can
+   now delete it on Cloudflare (recommended): open
+   [dash.cloudflare.com/profile/api-tokens](https://dash.cloudflare.com/profile/api-tokens),
+   find "StreamShield post box" and delete it. The post box keeps working without it.
+
+Your post box's address looks like `streamshield-sync.ss-k3f9q2.workers.dev`. You will see it
+under Settings → Sync → Post box. You only need it for a computer (see below).
+
+## Add another phone
+
+1. On the new phone: Settings → Sync → **I already sync on another device**. The camera opens.
+2. On a phone that already syncs: Settings → Sync → **Add a device**. It shows a code for 2
+   minutes.
+3. Scan that code with the new phone. It joins, and its own history is added to the library.
+
+The new phone needs no Cloudflare account, key or address: the code carries everything.
+
+## Add your computer
+
+1. Install the extension. Download it from the
+   [extension's latest build](https://github.com/somak135/StreamShieldv2/releases/tag/extension-latest):
+   - **Chrome, Edge, Brave**: download the `-chrome` zip and unzip it. Open the browser's
+     extensions page (`chrome://extensions`, `edge://extensions`, `brave://extensions`), turn on
+     **Developer mode**, click **Load unpacked** and choose the unzipped folder.
+   - **Firefox**: until the extension is signed by Mozilla, Firefox keeps it only until it closes
+     (see the [extension's README](../extension/README.md)).
+2. Click the extension's button → **Open library** → **Sync**.
+3. Enter your post box address. Your phone shows it under Settings → Sync → Post box (you can type
+   it without `https://`). Click **Save**.
+4. Click **Join from another device**. A code appears.
+5. On your phone: Settings → Sync → **Add a device** → **Add a computer**, and scan the code.
+6. Both show six digits. If they are the same, click **Yes, join** on the computer. If not, click
+   **No**: someone else answered the code, and you get a new one.
+
+A second computer joins the same way, or from the first computer: there, Sync → Add a device, and
+paste the code the new computer shows.
+
+## Use a post box you already have
+
+If you run a post box yourself, or someone you trust runs one for you, you don't need Cloudflare:
+Settings → Sync → **This is my first device** → **I have a post box address** (or Post box →
+**Change**), enter its address, then tap **This is my first device** again.
+
+Someone who runs a post box for you can see when and how much your devices sync, and your IP
+address. They cannot read your library.
+
+## About the post box
+
+- It passes encrypted changes between your devices. It sees random numbers for your library and
+  devices, how much is sent and when, and your IP address. Never your library.
+- It runs on Cloudflare's free plan, which charges nothing. If a free daily limit were ever
+  reached, sync would pause until the next day.
+- It holds at most 50 MB for one library, far more than a library needs.
+- A library no device has used for 180 days is deleted from the post box. Your devices keep their
+  libraries and can start syncing again.
+- Setting it up again (on a new phone, after an update) keeps the same post box, address and
+  libraries, and updates the post box's program.
+
+## Things to avoid
+
+- **Don't show your "Add a device" code to anyone.** It holds your library's key: whoever scans
+  it can read and change your library. It hides itself after 2 minutes.
+- **Don't share the Cloudflare key**, and don't paste it anywhere but StreamShield. Delete it on
+  Cloudflare once the post box is set up.
+- **Don't press "This is my first device" on a second device** that should share your library.
+  That starts a separate library. Use "I already sync on another device" (phones) or "Join from
+  another device" (computers).
+- **Don't delete or rename the post box in Cloudflare** (the Worker and the D1 database, both
+  named `streamshield-sync`) while your devices use it, and don't change your workers.dev
+  subdomain: that changes the post box's address.
+- **Don't restore the post box's database from an older copy** in Cloudflare. If it happened:
+  Stop syncing on every device, then set up again on one and join from the others. Nothing is
+  lost.
+- **Sync is not a backup.** Removing a video from your history removes it on every device. Keep a
+  backup file too: Settings → Backup & restore.
+
+## If something goes wrong
+
+- **"Cloudflare wants you to confirm your email first"**: open the email Cloudflare sent you and
+  tap its link, then tap **Paste the key** again (the same key works).
+- **"Cloudflare did not accept this key"**: it was mistyped, deleted or expired. Tap **Open
+  Cloudflare**, make a new one and paste it.
+- **"This key is missing a permission"**: the permissions were changed on Cloudflare's page. Make
+  a new key with **Open Cloudflare**; its page fills them in again.
+- **"Nothing to paste yet"** or **"That isn't a Cloudflare key"**: on Cloudflare's page, tap
+  **Copy** next to the new key, then **Paste the key**.
+- **"Its new address doesn't answer yet"**: a new web address can take a few minutes. Wait, then
+  tap **This is my first device** again.
+- **"No connection to the post box"**: your phone or computer is offline, or the post box was
+  deleted in Cloudflare. Your devices keep working and catch up when they reach it again.
+- **"This code was already used"**: make a new code on the computer and scan that.
+- **A lost phone**: if another device syncs, set up the new phone with "I already sync on another
+  device" and scan that device's code. If no other device synced, the library on the post box
+  can't be opened any more (only your devices had its key): restore a backup file instead.
+
+## Stop syncing
+
+Settings → Sync → **Stop syncing on this phone** (on a computer: Sync → Stop syncing on this
+browser). The library stays on the device; the others keep syncing. To remove the post box
+itself, delete the Worker and the D1 database named `streamshield-sync` in Cloudflare's
+dashboard.
+
+## For developers
+
+The post box's code, how to run it on your own computer and how to put it online from a terminal
+are in [sync/server/README.md](../sync/server/README.md). How sync works: [sync/SPEC.md](../sync/SPEC.md).

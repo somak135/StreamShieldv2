@@ -40,13 +40,17 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
   browser pastes), and both show the same six digits before it joins.
 - **Sync your library across your devices** (Settings → Sync, off until you start it): history and
   where you stopped, subscriptions, likes, Watch later, playlists, "Not interested" and searches,
-  on every phone and computer that joins. Still no account:
-  **Start syncing** on one phone, then **Add a device** shows a code that another phone scans with
-  **Join**; a computer shows a code that the phone scans instead, and both then show the same six
-  digits so you can check it is your computer that joins. Everything is encrypted on the
-  phone before it goes to the post box that passes it on, which cannot read it. It syncs when the
-  app opens or closes, shortly after a change, and about hourly in the background. Joining never
-  removes anything from the library you join; a phone that joins brings its own history along.
+  on every phone and computer that joins. Still no StreamShield account and no StreamShield
+  server: your devices sync through a small **post box in your own free Cloudflare account**.
+  On the first phone, **This is my first device** sets it up for you in about 5 minutes: sign up
+  or in on Cloudflare's page, tap Create Token and Copy, come back and tap **Paste the key**
+  (the app then forgets the key). Other phones tap **I already sync on another device** and scan
+  the code a syncing phone shows under **Add a device**; a computer enters the post box address
+  once and shows a code that the phone scans, and both show the same six digits so you can check
+  it is your computer that joins. Everything is encrypted on your devices before it goes to the
+  post box, which cannot read it. It syncs when the app opens or closes, shortly after a change,
+  and about hourly in the background. Joining never removes anything from the library you join;
+  a phone that joins brings its own history along. Step by step: [docs/SYNC.md](docs/SYNC.md).
 - **A gold dot on You** when a newer version is waiting (it goes with the update card).
 - **Update from inside the app.** Once a day the app looks for a newer version on GitHub (Settings
   → App → Check for updates, on by default); the You tab then shows **Update available**, and

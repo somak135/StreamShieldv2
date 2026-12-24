@@ -92,6 +92,7 @@ import kotlinx.coroutines.channels.Channel
 import com.example.service.BackgroundPlaybackService
 import com.example.service.PlaybackCommand
 import com.example.service.PlaybackCommands
+import com.example.sync.CloudflareSetup
 import com.example.sync.SyncController
 import com.example.sync.SyncEngine
 import com.example.sync.SyncUiState
@@ -2828,11 +2829,22 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         libraryArrived = {
             refreshHome()
             refreshMusicForYou(force = true)
-        }
+        },
+        // "This is my first device" without a post box: one in the person's own Cloudflare
+        // account, made with the key they paste (no post box is built into the app).
+        makePostBox = { key, progress -> postBoxSetup.run(key, progress) },
+        saveServerUrl = { url -> setSyncServerUrl(url) }
     )
     val syncState: StateFlow<SyncUiState> = sync.state
 
+    /** Made on first use: it reads the post box's modules from the app's assets. */
+    private val postBoxSetup by lazy {
+        CloudflareSetup(SyncEngine.defaultHttpClient, CloudflareSetup.assetModules(getApplication()))
+    }
+
     fun startSync() = sync.start()
+    /** "Paste the key": the Cloudflare key the person copied (never kept or logged). */
+    fun setUpSyncPostBox(key: String) = sync.setUpPostBox(key)
     /** A code from the scanner ("Join", "Add a computer") or, in test builds, the TEST_SCAN broadcast. */
     fun onSyncCodeScanned(text: String) = sync.onScanned(text)
     fun onSyncScanFailed(message: String) = sync.onScanFailed(message)
