@@ -85,7 +85,7 @@ interface WatchHistoryDao {
         OfflineItemEntity::class, PlayEventEntity::class, SmartRemovedEntity::class,
         SyncRecordEntity::class, SyncPlaylistIdEntity::class, SyncHeardEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class StreamShieldDatabase : RoomDatabase() {
@@ -213,6 +213,20 @@ abstract class StreamShieldDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Version 6 (recommendations, December 2026): the listening log is read for the last 90
+         * days through an index on `startedAt` (the log itself is kept) and notes what happened in
+         * a play's first 30 s (`flags`); `sync_heard` notes when another device's seconds last
+         * grew (`at`). Existing rows get 0 for both.
+         */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `play_events` ADD COLUMN `flags` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_play_events_startedAt` ON `play_events` (`startedAt`)")
+                db.execSQL("ALTER TABLE `sync_heard` ADD COLUMN `at` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): StreamShieldDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -220,7 +234,7 @@ abstract class StreamShieldDatabase : RoomDatabase() {
                     StreamShieldDatabase::class.java,
                     "streamshield_offline.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .fallbackToDestructiveMigration(true)
                     .build()
                     .also { INSTANCE = it }

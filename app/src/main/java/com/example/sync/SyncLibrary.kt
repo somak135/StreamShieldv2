@@ -392,10 +392,18 @@ internal class SyncLibrary(
                         isMusic = rec.bool("m")
                     )
                 )
+                val before = sync.heardFor(rec.k).associateBy { it.deviceId }
                 sync.deleteHeard(rec.k)
                 val self = selfId()
                 val duration = int(rec.long("n"))
-                sync.insertHeard(rec.counts("heard").filter { it.key != self }.map { SyncHeardEntity(rec.k, it.key, int(it.value), duration) })
+                // When a device's seconds grew (local only, for the learned ranking): the record's
+                // last-watched time; unchanged seconds keep their time.
+                val grewAt = rec.long("l").takeIf { it > 0 } ?: rec.u
+                sync.insertHeard(rec.counts("heard").filter { it.key != self }.map {
+                    val sec = int(it.value)
+                    val old = before[it.key]
+                    SyncHeardEntity(rec.k, it.key, sec, duration, if (old != null && sec <= old.sec) old.at else grewAt)
+                })
             }
             SyncTypes.SUB -> {
                 if (lib.getSubscription(rec.k) != null) {

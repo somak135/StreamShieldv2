@@ -77,6 +77,7 @@ import coil.compose.AsyncImage
 import com.example.data.WatchedVideo
 import com.example.recommend.MusicForYouRule
 import com.example.recommend.MusicShelves
+import com.example.recommend.RecLog
 import com.example.recommend.MusicSong
 import com.example.recommend.MusicSource
 import com.example.recommend.SongStat
@@ -129,7 +130,8 @@ fun MusicScreen(
     onOpenButton: (YtmButton) -> Unit = {},
     onOpenMore: (YtmLink, String) -> Unit = { _, _ -> },
     onRetryBrowse: (key: String) -> Unit = {},
-    onPlaySong: (videoId: String) -> Unit,
+    /** A song tapped, and on which shelf (RecLog.SURFACE_QUICK_PICKS ...). */
+    onPlaySong: (videoId: String, surface: String) -> Unit,
     onPlayRadio: (videoId: String) -> Unit,
     onOpenArtist: (channelId: String, name: String) -> Unit,
     onOpenYtmItem: (YtmItem) -> Unit,
@@ -208,7 +210,7 @@ fun MusicScreen(
                     item(key = "speed_dial") {
                         Column {
                             ShelfHeader("Speed dial")
-                            SpeedDial(speedDial, onPlaySong, onOpenArtist)
+                            SpeedDial(speedDial, { onPlaySong(it, RecLog.SURFACE_SPEED_DIAL) }, onOpenArtist)
                         }
                     }
                 }
@@ -240,7 +242,7 @@ fun MusicScreen(
                                             },
                                             MenuAction("Not interested", Icons.Default.ThumbDown) { onNotInterested(s) }
                                         ),
-                                        onClick = { onPlaySong(s.videoId) }
+                                        onClick = { onPlaySong(s.videoId, RecLog.SURFACE_QUICK_PICKS) }
                                     )
                                 },
                                 onVisible = onSeen,
@@ -281,7 +283,7 @@ fun MusicScreen(
                         Column {
                             ShelfHeader("Forgotten favorites")
                             TileRow(forgotten.map { s ->
-                                TileData(s.videoId, songImage(s.videoId), SONG_ZOOM, s.title, artistName(s.artist), false, false) { onPlaySong(s.videoId) }
+                                TileData(s.videoId, songImage(s.videoId), SONG_ZOOM, s.title, artistName(s.artist), false, false) { onPlaySong(s.videoId, RecLog.SURFACE_FORGOTTEN) }
                             })
                         }
                     }
@@ -291,7 +293,7 @@ fun MusicScreen(
                         Column {
                             ShelfHeader("New releases from your artists")
                             TileRow(newReleases.map { s ->
-                                TileData(s.videoId, songImage(s.videoId), SONG_ZOOM, s.title, artistName(s.artist), false, false) { onPlaySong(s.videoId) }
+                                TileData(s.videoId, songImage(s.videoId), SONG_ZOOM, s.title, artistName(s.artist), false, false) { onPlaySong(s.videoId, RecLog.SURFACE_NEW_RELEASES) }
                             })
                         }
                     }

@@ -90,11 +90,14 @@ data class ScoredSong(
 data class RankedSongs(val songs: List<ScoredSong>, val shares: Map<Int, Double>)
 
 /**
- * The Music tab's "For you" rule (songs), as agreed (version 5, December 2026; version 1 was
- * agreed in November). It follows Home's rule ([ForYouRule], version 6) with music sources:
+ * The Music tab's "For you" rule (songs), as agreed (version 6, December 2026: skips, the plays
+ * read and what the learning counts; version 5 earlier in December; version 1 was agreed in
+ * November). It follows Home's rule ([ForYouRule], version 7) with music sources:
  *
- * Listened fraction: the time actually played (all plays added up, seeks not counted) divided by
- * the length; for songs played before the app logged plays, the furthest point reached.
+ * Listened fraction: the time actually played (all plays added up, seeks not counted, other
+ * devices' included) divided by the length; for songs played before the app logged plays, the
+ * furthest point reached. As Home's, this phone's plays are read for the last 90 days: for a song
+ * first played before then, the larger of that time and the furthest point reached.
  *
  * Seeds: songs played in the app in the last 60 days for at least half their length, liked or
  * saved; strength = (listened fraction x clock x (1 + ln(play count)) + 1 if liked + 0.5 if
@@ -105,7 +108,9 @@ data class RankedSongs(val songs: List<ScoredSong>, val shares: Map<Int, Double>
  * strength 1 (0.5 next to songs of your own).
  *
  * Skipped at once: songs played in the last 30 days for less than 30 seconds and less than a
- * quarter, neither liked nor saved (as Home's quick exits).
+ * quarter, neither liked nor saved (as Home's quick exits); not a song first played before the 90
+ * days of plays read, nor one whose play was interrupted (a call or another app's sound, the
+ * screen going off) or stalled in its first 30 seconds (version 6).
  *
  * Candidates: A. YouTube Music's queue ("Up next") after a seed song, kept from the page when the
  * song was played (its radio, album or playlist; no requests to YouTube); B. YouTube Music's radio
@@ -121,9 +126,14 @@ data class RankedSongs(val songs: List<ScoredSong>, val shares: Map<Int, Double>
  *
  * Relevance: the walk of Home's rule over the songs YouTube Music relates: a seed and each song of
  * its queue, radio and "You might also like" list (place weight 1 / sqrt(1 + place)), a song and
- * its artist (0.5). R = 2.5 x the song's share / the highest share among candidates.
+ * its artist (0.5 each time the song is met: a seed, each list it is in, each upload, so a song
+ * met m times is tied to its artist by 0.5 x m). A place is counted in the list as the app keeps
+ * it: the radio and "You might also like" taking turns (radio first), repeats left out (a song
+ * this rule removes still takes its place). R = 2.5 x the song's share / the highest share among
+ * candidates.
  *
- * Score = R + C + S + popularity + artist, where C = 1.5 x 0.5^(age in days / 14); S = 1 x
+ * Score = R + C + S + popularity + artist (A and B, queue and radio songs, have no points of their
+ * own: they score through R, popularity and artist), where C = 1.5 x 0.5^(age in days / 14); S = 1 x
  * 0.5^(age / 14); popularity = 0.25 x min(1, log10(1 + views) / 7); artist = listening score
  * (+ 1 per liked song, at most 3) scaled 0..1 by the highest, - the artist's rejections (below) -
  * 0.15 per song skipped at once, kept within -1..1. A song shown on screen in k lists of the last
@@ -151,7 +161,10 @@ data class RankedSongs(val songs: List<ScoredSong>, val shares: Map<Int, Double>
  *
  * Learning (version 4): as Home's, with its own model of what makes a good pick for you here (a
  * song opened from Quick picks and listened to at least halfway, or liked). A rejected pick counts
- * twice as much as one passed over (version 5, three times before).
+ * twice as much as one passed over (version 5, three times before). What it counts (version 6) is
+ * as Home's version 7 ([ForYouRule], [RecRanker]): only songs tapped in Quick picks itself are its
+ * openings (New releases, Forgotten favorites and Speed dial taps are not), from the same list and
+ * page.
  *
  * Artists are matched by name ("- Topic" removed, case ignored): YouTube Music's queue names the
  * artist, while played songs often belong to the artist's auto-generated "- Topic" channel.

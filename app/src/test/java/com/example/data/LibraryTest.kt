@@ -23,7 +23,7 @@ class LibraryTest {
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()
 
-    /** Builds a version-1 database exactly as Room created it, then opens it with the current version (migrations 1 → 5). */
+    /** Builds a version-1 database exactly as Room created it, then opens it with the current version (migrations 1 → 6). */
     @Test
     fun `migration 1 to 2 keeps old history and matches the entities`() = runBlocking {
         val name = "migration-test.db"
@@ -54,7 +54,7 @@ class LibraryTest {
         val room = Room.databaseBuilder(context, StreamShieldDatabase::class.java, name)
             .addMigrations(
                 StreamShieldDatabase.MIGRATION_1_2, StreamShieldDatabase.MIGRATION_2_3, StreamShieldDatabase.MIGRATION_3_4,
-                StreamShieldDatabase.MIGRATION_4_5
+                StreamShieldDatabase.MIGRATION_4_5, StreamShieldDatabase.MIGRATION_5_6
             )
             .allowMainThreadQueries()
             .build()
@@ -71,6 +71,93 @@ class LibraryTest {
         assertEquals(1L, sync.localIdFor("syncid"))
         sync.insertHeard(listOf(SyncHeardEntity("abcdefghijk", "dev", 30, 60)))
         assertEquals(30, room.offlineDao().listenedTotals().single().listenedSec)
+        // Version 6: the play log's flags and index on startedAt, sync_heard's time.
+        val offline = room.offlineDao()
+        val id = offline.insertPlay(PlayEventEntity(videoId = "abcdefghijk", startedAt = 5_000, listenedSec = 10, durationSec = 60, completed = false, isMusic = false))
+        offline.updatePlay(id, 12, 60, false, flags = 1)
+        assertEquals(listOf("abcdefghijk"), offline.troubledSince(0))
+        assertEquals(42, offline.listenedTotalsSince(0).single().listenedSec)
+        assertEquals(30, offline.listenedTotalsSince(6_000).single().listenedSec)   // the other device's only
+        assertEquals(0L, sync.heardFor("abcdefghijk").single().at)
+        assertTrue(indexes(room, "play_events").contains("index_play_events_startedAt"))
+        room.close()
+    }
+
+    /** The indexes of [table] (names). */
+    private fun indexes(room: StreamShieldDatabase, table: String): List<String> {
+        val out = ArrayList<String>()
+        room.openHelper.readableDatabase.query("PRAGMA index_list(`$table`)").use { c ->
+            val name = c.getColumnIndex("name")
+            while (c.moveToNext()) out += c.getString(name)
+        }
+        return out
+    }
+
+    /**
+     * A version-5 database with plays and other devices' seconds (made by the migrations up to 5,
+     * as on the phones), opened with version 6: everything is kept, the new columns are 0, the
+     * index is there (Room checks the rest against the entities).
+     */
+    @Test
+    fun `migration 5 to 6 keeps the play log and adds flags, the index and the heard time`() = runBlocking {
+        val name = "migration-5-6.db"
+        context.deleteDatabase(name)
+        val config = androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(name)
+            .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(5) {
+                override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `downloads` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `videoId` TEXT NOT NULL, " +
+                            "`title` TEXT NOT NULL, `channelName` TEXT NOT NULL, `thumbnailUrl` TEXT NOT NULL, `qualityOptionId` TEXT NOT NULL, " +
+                            "`qualityBadge` TEXT NOT NULL, `formatContainer` TEXT NOT NULL, `fileExtension` TEXT NOT NULL, " +
+                            "`isAudioOnly` INTEGER NOT NULL, `durationSeconds` INTEGER NOT NULL, `totalBytes` INTEGER NOT NULL, " +
+                            "`downloadedBytes` INTEGER NOT NULL, `storageSavedBytes` INTEGER NOT NULL, `status` TEXT NOT NULL, " +
+                            "`localFilePath` TEXT NOT NULL, `sourceStreamUrl` TEXT NOT NULL, `sourcePageUrl` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)"
+                    )
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `bookmarks` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, " +
+                            "`url` TEXT NOT NULL, `category` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)"
+                    )
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `watch_history` (`videoUrl` TEXT NOT NULL, `title` TEXT NOT NULL, `channelName` TEXT NOT NULL, " +
+                            "`playbackSpeedUsed` REAL NOT NULL, `visitedAt` INTEGER NOT NULL, PRIMARY KEY(`videoUrl`))"
+                    )
+                    StreamShieldDatabase.MIGRATION_1_2.migrate(db)
+                    StreamShieldDatabase.MIGRATION_2_3.migrate(db)
+                    StreamShieldDatabase.MIGRATION_3_4.migrate(db)
+                    StreamShieldDatabase.MIGRATION_4_5.migrate(db)
+                    db.execSQL("INSERT INTO play_events (videoId, startedAt, listenedSec, durationSec, completed, isMusic) VALUES ('song0000001', 1000, 200, 240, 1, 1)")
+                    db.execSQL("INSERT INTO play_events (videoId, startedAt, listenedSec, durationSec, completed, isMusic) VALUES ('video000001', 2000, 15, 600, 0, 0)")
+                    db.execSQL("INSERT INTO sync_heard (videoId, deviceId, sec, durationSec) VALUES ('video000001', 'laptop', 120, 600)")
+                }
+
+                override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+            })
+            .build()
+        androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory().create(config).let { helper ->
+            helper.writableDatabase.version
+            helper.close()
+        }
+
+        val room = Room.databaseBuilder(context, StreamShieldDatabase::class.java, name)
+            .addMigrations(StreamShieldDatabase.MIGRATION_5_6)
+            .allowMainThreadQueries()
+            .build()
+        val offline = room.offlineDao()
+        val plays = offline.playsSince(0).sortedBy { it.startedAt }
+        assertEquals(listOf("song0000001", "video000001"), plays.map { it.videoId })
+        assertEquals(listOf(0, 0), plays.map { it.flags })
+        assertEquals(listOf(200, 15), plays.map { it.listenedSec })
+        assertEquals(listOf(SyncHeardEntity("video000001", "laptop", 120, 600, at = 0L)), room.syncDao().heardFor("video000001"))
+        assertEquals(135, offline.listenedTotalsSince(0).first { it.videoId == "video000001" }.listenedSec)
+        assertTrue(offline.troubledSince(0).isEmpty())
+        assertTrue(indexes(room, "play_events").contains("index_play_events_startedAt"))
+        // The index serves the 90-day read.
+        val plan = StringBuilder()
+        room.openHelper.readableDatabase.query("EXPLAIN QUERY PLAN SELECT * FROM play_events WHERE startedAt >= 1500").use { c ->
+            while (c.moveToNext()) plan.append(c.getString(c.columnCount - 1))
+        }
+        assertTrue(plan.toString(), plan.contains("index_play_events_startedAt"))
         room.close()
     }
 
