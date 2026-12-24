@@ -6,8 +6,10 @@
 # (v1.0.0, v1.1.0, ...) publishes a permanent release named after the tag instead.
 # The "latest" release also carries version.json, which the app's update check reads
 # (update/UpdateRule.kt); pushes that only change documentation, the sync post box
-# (sync/server, its own workflow) or the browser extension (extension/, its own workflow) build
-# nothing, so phones are not offered an "update" with the same app.
+# (sync/server and its own workflow) or the browser extension (extension/ and its own workflow)
+# build nothing, so phones are not offered an "update" with the same app. (Those two workflow
+# files were missing from the list until December 2026: a change to the extension's release
+# notes started an app build.)
 # The app is built with no sync post box address: StreamShield is used by more people than the
 # owner, so each person enters their own post box in Settings → Sync (sync/server/README.md).
 # Do not pass -PsyncUrl here.
@@ -17,7 +19,8 @@ on:
   push:
     branches: [main]
     tags: ['v*']
-    paths-ignore: ['*.md', '**/*.md', 'docs/**', 'extension/**', 'sync/server/**']
+    paths-ignore: ['*.md', '**/*.md', 'docs/**', 'extension/**', 'sync/server/**',
+                   '.github/workflows/extension.yml', '.github/workflows/sync-server.yml']
   pull_request:
   workflow_dispatch:
 
