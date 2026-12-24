@@ -1,8 +1,10 @@
 // The library page: Home, History, Watch later, Liked videos, Playlists, Subscriptions and Sync.
 // All library data comes from the background; this page never writes the store itself.
 
+import { BUILD_COMMIT } from '../config.js';
 import { toBase64Url } from '../lib/b64.js';
 import { joinCode, newJoinKeys, openJoinAnswer, randomId } from '../lib/crypto.js';
+import { diagnosticsText, readEnvironment } from '../lib/diagnostics.js';
 import { JOIN_POLL_MS, PostBox, PostBoxError, describeError, joinPollDelay, typedPostBoxUrl } from '../lib/postbox.js';
 import { encodeQr } from '../vendor/qr.js';
 import {
@@ -60,8 +62,40 @@ async function render() {
     }[name] || renderHome;
     const [content, banner] = await Promise.all([view(), accessBanner()]);
     if (token !== renderToken) return;
-    main.replaceChildren(...[banner].concat(content).filter(Boolean));
+    main.replaceChildren(...[noticeSlot, banner].concat(content).filter(Boolean));
 }
+
+// ---- Release notices --------------------------------------------------------------------------
+
+/**
+ * The owner's notice about a YouTube breakage (notice.json, read by the background at most once
+ * a day), at the top of every section until dismissed. It is filled when the answer comes, so a
+ * slow or failed read never holds the page up; failures show nothing.
+ */
+const noticeSlot = h('div', { class: 'notice-slot' });
+
+function showNotice(notice) {
+    if (!notice || !notice.id || !notice.text) {
+        delete noticeSlot.dataset.id;
+        noticeSlot.replaceChildren();
+        return;
+    }
+    if (noticeSlot.dataset.id === notice.id) return;
+    noticeSlot.dataset.id = notice.id;
+    const dismiss = h('button', { class: 'btn', type: 'button', onclick: async () => {
+        dismiss.disabled = true;
+        const r = await ask({ type: 'dismissNotice', id: notice.id });
+        // The next notice, if there is one.
+        showNotice(r && !r.error ? r.notice : null);
+    } }, 'Dismiss');
+    noticeSlot.replaceChildren(h('div', { class: 'panel notice', role: 'status' },
+        icon('info', 22),
+        // Text only: the file is read from the network, so it never becomes markup.
+        h('p', { text: notice.text }),
+        dismiss));
+}
+
+ask({ type: 'notice' }).then((r) => showNotice(r && !r.error ? r.notice : null));
 
 const YOUTUBE = { origins: ['https://www.youtube.com/*'] };
 
@@ -381,15 +415,69 @@ function addressPart(st) {
     ];
 }
 
+/** "Version 1.0.57 · commit 0123abc · sync format 1". */
+function buildLine(st) {
+    let version = '';
+    try {
+        version = api.runtime.getManifest().version;
+    } catch (e) {}
+    const commit = BUILD_COMMIT && BUILD_COMMIT !== 'unknown' ? BUILD_COMMIT.slice(0, 7) : 'unknown';
+    return 'Version ' + (version || 'unknown') + ' · commit ' + commit + (st.syncFormat ? ' · sync format ' + st.syncFormat : '');
+}
+
+/**
+ * This build, and "Copy diagnostics" for a bug report: the build, browser, system and how sync
+ * stands (lib/diagnostics.js; never the post box address, secret or device names). Where the
+ * clipboard refuses, the text is shown selected to copy by hand.
+ */
+function aboutPart(st) {
+    const msg = h('div', { class: 'msg' });
+    const manual = h('div');
+    const copy = h('button', { class: 'btn', type: 'button', onclick: async () => {
+        copy.disabled = true;
+        manual.replaceChildren();
+        message(msg, '');
+        let version = '';
+        try {
+            version = api.runtime.getManifest().version;
+        } catch (e) {}
+        const [info, env] = await Promise.all([ask({ type: 'diagnostics' }), readEnvironment(api)]);
+        const text = diagnosticsText({ version, commit: BUILD_COMMIT, browser: env.browser, os: env.os, info });
+        copy.disabled = false;
+        try {
+            await navigator.clipboard.writeText(text);
+            message(msg, 'Copied. Paste it into your message or bug report.', 'ok');
+        } catch (e) {
+            const area = h('textarea', { class: 'diagnostics', readonly: true, rows: text.split('\n').length, spellcheck: 'false', 'aria-label': 'Diagnostics' });
+            area.value = text;
+            manual.replaceChildren(area);
+            area.focus();
+            area.select();
+            message(msg, 'Press Ctrl+C to copy.');
+        }
+    } }, 'Copy diagnostics');
+    return [
+        h('h3', { text: 'About this build', style: 'margin-top:6px' }),
+        h('p', { class: 'build-line', text: buildLine(st) }),
+        h('p', { text: 'Diagnostics for a bug report: this version, your browser and system, how sync stands and how many items the library holds. Never your post box address, sync code or device names.' }),
+        h('div', { class: 'btns' }, copy),
+        msg,
+        manual
+    ];
+}
+
+/**
+ * Sync settings and this build. Without a post box address its part is left out: the page then
+ * asks for the address at the top.
+ */
 function advancedPanel(st) {
     const nameInput = h('input', { type: 'text', value: st.deviceName, maxlength: 60, 'aria-label': 'This browser\'s name' });
     const nameMsg = h('div', { class: 'msg' });
     return h('details', { class: 'advanced' },
         h('summary', {}, 'Advanced'),
         h('div', { class: 'panel' },
-            h('h3', { text: 'Post box address' }),
-            addressPart(st),
-            h('h3', { text: 'This browser\'s name', style: 'margin-top:18px' }),
+            st.url ? [h('h3', { text: 'Post box address' }), ...addressPart(st)] : null,
+            h('h3', { text: 'This browser\'s name', style: st.url ? 'margin-top:18px' : null }),
             h('p', { text: 'How your other devices list this browser.' }),
             h('div', { class: 'field' }, nameInput,
                 h('button', { class: 'btn', type: 'button', onclick: async () => {
@@ -399,7 +487,8 @@ function advancedPanel(st) {
             nameMsg,
             st.skipped ? h('p', { class: 'small', style: 'margin-top:14px', text: st.skipped + ' synced changes could not be read and were skipped.' }) : null,
             // A snapshot needs more than four parts (SPEC 4): changes still go as deltas.
-            st.snapshotTooLargeAt ? h('p', { class: 'small', style: 'margin-top:14px', text: 'The library is too big for a snapshot (tried ' + timeAgo(st.snapshotTooLargeAt) + '). Changes still sync.' }) : null));
+            st.snapshotTooLargeAt ? h('p', { class: 'small', style: 'margin-top:14px', text: 'The library is too big for a snapshot (tried ' + timeAgo(st.snapshotTooLargeAt) + '). Changes still sync.' }) : null,
+            aboutPart(st)));
 }
 
 function notSyncingView(st) {
@@ -446,7 +535,7 @@ function notSyncingView(st) {
                     : 'Start syncing here, then add your phone or another browser.' }),
                 h('div', { class: 'btns' }, startBtn),
                 startMsg)),
-        noAddress ? null : advancedPanel(st)
+        advancedPanel(st)
     ];
 }
 

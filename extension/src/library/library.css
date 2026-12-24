@@ -275,3 +275,32 @@ dialog .btns { display: flex; justify-content: flex-end; gap: 8px; }
 }
 
 .panel.access { max-width: 980px; margin-bottom: 20px; background: var(--wash); }
+
+/* A release notice (notice.json) at the top of every section until dismissed. */
+.panel.notice {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    max-width: 980px;
+    margin-bottom: 20px;
+    padding: 14px 16px 14px 20px;
+    background: var(--wash);
+}
+.panel.notice .icon { fill: var(--accent); }
+.panel.notice p { flex: 1; min-width: 0; margin: 0; color: var(--text); }
+
+/* About this build (Sync → Advanced). */
+.panel p.build-line { color: var(--text); font-variant-numeric: tabular-nums; margin-bottom: 6px; }
+textarea.diagnostics {
+    display: block;
+    width: 100%;
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--outline);
+    background: var(--bg);
+    color: var(--text);
+    font: 12px/18px ui-monospace, Consolas, monospace;
+    resize: vertical;
+}
+textarea.diagnostics:focus { outline: 2px solid var(--accent); outline-offset: -1px; }

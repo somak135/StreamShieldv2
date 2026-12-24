@@ -39,10 +39,22 @@ let extDir;
 let work;
 let clip;
 const browsers = [];
+// The release notices (notice.json) the test server answers with, as raw.githubusercontent.com
+// does (text/plain, CORS for any origin); null = 404.
+let noticeFile = null;
+let noticeRequests = 0;
+const BUILD_NUMBER = '57';
+const COMMIT = '0123456789abcdef0123456789abcdef01234567';
 
 before(async () => {
     if (!chromium) return;
     server = http.createServer(async (req, res) => {
+        if (req.url.startsWith('/notice.json')) {
+            noticeRequests++;
+            res.writeHead(noticeFile ? 200 : 404, { 'Content-Type': 'text/plain; charset=utf-8', 'Access-Control-Allow-Origin': '*' });
+            res.end(noticeFile || '404: Not Found');
+            return;
+        }
         const chunks = [];
         for await (const c of req) chunks.push(c);
         const body = Buffer.concat(chunks).toString('utf8');
@@ -53,7 +65,8 @@ before(async () => {
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     url = 'http://localhost:' + server.address().port;
     work = mkdtempSync(path.join(tmpdir(), 'ss-ext-'));
-    extDir = build({ url, outDir: path.join(work, 'dist') }).results.find((r) => r.target === 'chrome').dir;
+    extDir = build({ url, outDir: path.join(work, 'dist'), buildNumber: BUILD_NUMBER, commit: COMMIT, noticeUrl: url + '/notice.json' })
+        .results.find((r) => r.target === 'chrome').dir;
     const file = path.join(work, 'clip.webm');
     execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=160x90:rate=10',
         '-f', 'lavfi', '-i', 'sine=frequency=440', '-t', '30', '-c:v', 'libvpx', '-b:v', '100k',
@@ -108,12 +121,12 @@ async function launch(name, dir = extDir) {
     return b;
 }
 
-// With SS_SCREENSHOTS=<folder>, the check code views are saved there in light and dark, to look at.
+// With SS_SCREENSHOTS=<folder>, the check code views, the release notice and About this build are
+// saved there in light and dark, to look at.
 const SHOTS = process.env.SS_SCREENSHOTS || '';
 
-async function shot(page, name) {
+async function shot(page, name, panel = page.locator('.panel', { has: page.locator('.check') }).first()) {
     if (!SHOTS) return;
-    const panel = page.locator('.panel', { has: page.locator('.check') }).first();
     for (const scheme of ['light', 'dark']) {
         await page.emulateMedia({ colorScheme: scheme });
         await page.waitForTimeout(300);   // buttons fade their colour (120 ms)
@@ -150,6 +163,24 @@ async function readQr(page) {
     });
     const res = jsQR(new Uint8ClampedArray(img.data), img.w, img.h);
     return res ? res.data : null;
+}
+
+/**
+ * The extension's content script world in YouTube tab `page` of browser `b`, reached through the
+ * DevTools protocol: returns `run(expression)`, which evaluates `expression` (awaiting a promise)
+ * there and gives back its value.
+ */
+async function contentScriptOf(b, page) {
+    const cdp = await b.ctx.newCDPSession(page);
+    const contexts = [];
+    cdp.on('Runtime.executionContextCreated', (e) => contexts.push(e.context));
+    await cdp.send('Runtime.enable');
+    const isolated = contexts.find((ctx) => ctx.auxData && ctx.auxData.type === 'isolated' && /StreamShield/.test(ctx.name));
+    assert.ok(isolated, 'the content script\'s world: ' + JSON.stringify(contexts.map((ctx) => [ctx.name, ctx.auxData && ctx.auxData.type])));
+    return async (expression) => {
+        const r = await cdp.send('Runtime.evaluate', { contextId: isolated.id, awaitPromise: true, returnByValue: true, expression });
+        return r.result.value;
+    };
 }
 
 test('three browsers sync through the post box', { skip, timeout: 240000 }, async () => {
@@ -359,18 +390,10 @@ test('three browsers sync through the post box', { skip, timeout: 240000 }, asyn
     assert.equal(await ytb.evaluate(() => typeof (window.chrome && window.chrome.runtime && window.chrome.runtime.sendMessage)), 'undefined');
 
     // Nor can the content script's world read storage.local, where the sync code is kept.
-    const cdp = await a.ctx.newCDPSession(yt);
-    const contexts = [];
-    cdp.on('Runtime.executionContextCreated', (e) => contexts.push(e.context));
-    await cdp.send('Runtime.enable');
-    const isolated = contexts.find((ctx) => ctx.auxData && ctx.auxData.type === 'isolated' && /StreamShield/.test(ctx.name));
-    assert.ok(isolated, 'the content script\'s world: ' + JSON.stringify(contexts.map((ctx) => [ctx.name, ctx.auxData && ctx.auxData.type])));
-    const probe = await cdp.send('Runtime.evaluate', {
-        contextId: isolated.id, awaitPromise: true, returnByValue: true,
-        expression: '(async () => { try { const v = await chrome.storage.local.get(null); return "read " + Object.keys(v).join(","); }' +
-            ' catch (e) { return "refused: " + e.message; } })()'
-    });
-    assert.match(probe.result.value, /^refused/);
+    const inTab = await contentScriptOf(a, yt);
+    const probe = await inTab('(async () => { try { const v = await chrome.storage.local.get(null); return "read " + Object.keys(v).join(","); }' +
+        ' catch (e) { return "refused: " + e.message; } })()');
+    assert.match(probe, /^refused/);
     // (The probe itself works: the same code in the extension's page reads it.)
     assert.match(await a.lib.evaluate(() => chrome.storage.local.get(null).then((v) => Object.keys(v).join(','))), /sync/);
 
@@ -405,7 +428,7 @@ test('three browsers sync through the post box', { skip, timeout: 240000 }, asyn
 });
 
 test('a build with no post box built in (the published one) asks for the address first; the join code then carries it', { skip, timeout: 120000 }, async () => {
-    const bareDir = build({ url: '', outDir: path.join(work, 'dist-bare') }).results.find((r) => r.target === 'chrome').dir;
+    const bareDir = build({ url: '', outDir: path.join(work, 'dist-bare'), noticeUrl: url + '/notice.json' }).results.find((r) => r.target === 'chrome').dir;
     const b = await launch('bare', bareDir);
     const lib = b.lib;
     await lib.getByText('First, your post box address').waitFor({ timeout: 15000 });
@@ -434,4 +457,100 @@ test('a build with no post box built in (the published one) asks for the address
     const code = await waitFor(() => lib.locator('input[aria-label="Join code"]').inputValue().catch(() => ''), 'the join code');
     assert.equal(parseCode(code).url, url);
     assert.deepEqual(b.errors, []);
+});
+
+test('release notices: the first for the extension, until dismissed, read once a day; About this build and Copy diagnostics; not for YouTube tabs', { skip, timeout: 120000 }, async () => {
+    noticeFile = JSON.stringify({ notices: [
+        { id: 'phone-only', text: 'Only for the phone app.', platform: 'app', fixedIn: 48 },
+        { id: 'ended', text: 'This one has ended.', until: '2020-01-31' },
+        { id: 'player', text: 'YouTube changed its player: resume points may not work until the next update.', platform: 'extension', colour: 'red' },
+        { id: 'everyone', text: 'A second notice <b>for everyone</b>.' }
+    ] });
+    const requestsBefore = noticeRequests;
+    const n = await launch('notices');
+    const lib = n.lib;
+    const banner = lib.locator('.notice');
+    await banner.getByText('YouTube changed its player', { exact: false }).waitFor({ timeout: 15000 });
+    assert.equal(await banner.count(), 1);
+    await shot(lib, 'notice', banner);
+    // The file's text stays text.
+    await banner.getByRole('button', { name: 'Dismiss' }).click();
+    await banner.getByText('A second notice <b>for everyone</b>.').waitFor();
+    assert.equal(await banner.locator('b').count(), 0);
+    // On every section, and kept: opened again, the page does not read the file again that day.
+    await lib.reload();
+    await lib.getByRole('heading', { name: 'Sync', exact: true }).waitFor();
+    await banner.getByText('A second notice', { exact: false }).waitFor();
+    await n.open('history');
+    await lib.getByRole('heading', { name: 'History', exact: true }).waitFor();
+    assert.equal(await banner.count(), 1);
+    assert.equal(noticeRequests - requestsBefore, 1, 'read once');
+    await banner.getByRole('button', { name: 'Dismiss' }).click();
+    await waitFor(async () => (await banner.count()) === 0, 'the banner gone');
+    await lib.reload();
+    await lib.getByRole('heading', { name: 'History', exact: true }).waitFor();
+    assert.equal((await n.msg({ type: 'notice' })).notice, null);
+    assert.equal(await banner.count(), 0);
+    // No host permission was needed for it (CORS).
+    const manifest = await lib.evaluate(() => chrome.runtime.getManifest());
+    assert.deepEqual(manifest.host_permissions, ['https://www.youtube.com/*']);
+    assert.equal(manifest.version, '1.0.' + BUILD_NUMBER);
+
+    // About this build, then Copy diagnostics while syncing.
+    await n.open('sync');
+    await lib.getByRole('button', { name: 'Start syncing' }).click();
+    await lib.getByText(/^Synced /).first().waitFor();
+    await n.msg({ type: 'progress', videoId: 'vidAAAAAAA01', title: 'First video', channelId: CHANNEL_A, channelName: 'Channel A',
+        duration: 30, position: 15, newSession: true, heard: 15 });
+    await lib.locator('summary', { hasText: 'Advanced' }).click();
+    assert.equal((await lib.locator('.build-line').textContent()).trim(), 'Version 1.0.' + BUILD_NUMBER + ' · commit 0123456 · sync format 1');
+    await lib.evaluate(() => {
+        window.__copied = null;
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { window.__copied = t; } } });
+    });
+    await lib.getByRole('button', { name: 'Copy diagnostics' }).click();
+    await lib.getByText('Copied.', { exact: false }).waitFor();
+    const text = await lib.evaluate(() => window.__copied);
+    assert.match(text, /^StreamShield Sync diagnostics, \d{4}-\d{2}-\d{2}T/);
+    assert.match(text, new RegExp('^Extension: 1\\.0\\.' + BUILD_NUMBER + ', commit ' + COMMIT + ', sync format 1$', 'm'));
+    assert.match(text, /^Browser: (Chromium|Google Chrome|Chrome) \d+/m);
+    assert.match(text, /^OS: \S+/m);
+    assert.match(text, /^Sync: on$/m);
+    assert.match(text, /^Last sync: \d{4}-\d{2}-\d{2}T[\d:]+Z$/m);
+    assert.match(text, /^Last error: none$/m);
+    assert.match(text, /^Records: watch 1$/m);
+    const st = await n.msg({ type: 'syncState' });
+    const { sync } = await lib.evaluate(() => chrome.storage.local.get('sync'));
+    for (const secret of [url, 'localhost', st.deviceName, st.deviceId, sync.s]) {
+        assert.ok(!text.includes(secret), 'not copied: ' + secret);
+    }
+    // Where the clipboard refuses, the text is shown selected to copy by hand.
+    await lib.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('denied'); } } });
+    });
+    await lib.getByRole('button', { name: 'Copy diagnostics' }).click();
+    const area = lib.getByLabel('Diagnostics');
+    await area.waitFor();
+    assert.match(await area.inputValue(), /^Sync: on$/m);
+    await lib.getByText('Press Ctrl+C to copy.').waitFor();
+    await shot(lib, 'about', lib.locator('details.advanced .panel'));
+
+    // A YouTube tab's content script may ask only what it needs (FROM_TABS in background.js):
+    // diagnostics, notices, the sync state and an invitation (it carries the secret) are refused
+    // to it, here in a browser that syncs.
+    const yt = await n.ctx.newPage();
+    await yt.goto('https://www.youtube.com/watch?v=vidAAAAAAA01');
+    const inTab = await contentScriptOf(n, yt);
+    const fromTab = (m) => inTab('(async () => { try { return await chrome.runtime.sendMessage(' + JSON.stringify(m) + '); }' +
+        ' catch (e) { return { thrown: e.message }; } })()');
+    for (const m of [{ type: 'diagnostics' }, { type: 'notice' }, { type: 'dismissNotice', id: 'x' }, { type: 'syncState' }, { type: 'syncInvite' }]) {
+        assert.deepEqual(await fromTab(m), { error: 'not allowed' }, m.type);
+    }
+    assert.deepEqual((await lib.evaluate(() => chrome.storage.local.get('dismissedNotices'))).dismissedNotices, ['player', 'everyone']);
+    // (The way works: what a tab may ask is answered.)
+    assert.equal(typeof (await fromTab({ type: 'resumeFor', videoId: 'vidAAAAAAA01' })).at, 'number');
+    await yt.close();
+
+    assert.deepEqual(n.errors, []);
+    noticeFile = null;
 });

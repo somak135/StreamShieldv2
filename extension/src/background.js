@@ -4,12 +4,13 @@
 // talk to it with runtime messages. It syncs on an alarm every 15 minutes, when a YouTube page
 // or the library opens (at most every 2 minutes), and about 30 s after a local change.
 
-import { DEFAULT_SYNC_URL } from './config.js';
+import { DEFAULT_SYNC_URL, NOTICE_URL } from './config.js';
 import { fromBase64Url, randomId } from './lib/b64.js';
 import { parseCode } from './lib/crypto.js';
 import { SyncEngine, deviceNameFrom } from './lib/engine.js';
 import { feedsStale, homeFeed, refreshFeeds } from './lib/feeds.js';
 import { LIKED, Library, WATCH_LATER } from './lib/library.js';
+import { Notices } from './lib/notices.js';
 import { PostBox, PostBoxError, describeError, normalizeUrl } from './lib/postbox.js';
 import { ExtensionSettings, IdbStore } from './lib/store.js';
 
@@ -27,6 +28,9 @@ try {
 
 const settings = new ExtensionSettings(api.storage.local);
 const store = new IdbStore();
+// The owner's warnings about YouTube breakages (notice.json), for the library page. Read from
+// GitHub like a web page reads it (CORS), so no host permission is needed.
+const notices = new Notices({ settings, url: NOTICE_URL });
 const OPEN_SYNC_EVERY_MS = 2 * 60 * 1000;
 /** A join code someone (or this browser) already answered (SPEC 6). The page adds no full stop. */
 const CODE_ALREADY_USED = 'This code was already used. Make a new one on the other browser';
@@ -276,6 +280,24 @@ async function handle(msg, sender) {
         }
         case 'defaults':
             return { defaultUrl: DEFAULT_SYNC_URL ? normalizeUrl(DEFAULT_SYNC_URL) : '' };
+        case 'diagnostics': {
+            // "Copy diagnostics" (Sync → Advanced): whether there is a post box address, not the
+            // address; no secret, device id or device names.
+            const st = await engine.state();
+            return {
+                syncing: st.syncing, running: st.running, postBox: !!st.url, syncFormat: st.syncFormat,
+                lastOk: st.lastOk, lastError: st.lastError, lastErrorAt: st.lastErrorAt, pending: st.pending,
+                newer: st.newer, skipped: st.skipped, snapshotTooLargeAt: st.snapshotTooLargeAt,
+                counts: await library.counts()
+            };
+        }
+
+        // Release notices (the library page's banner).
+        case 'notice':
+            return { notice: await notices.current() };
+        case 'dismissNotice':
+            await notices.dismiss(String(msg.id || '').slice(0, 100));
+            return { notice: await notices.current() };
         default:
             return { error: 'unknown message' };
     }

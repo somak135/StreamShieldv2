@@ -52,7 +52,9 @@ SYNC_URL=http://localhost:8787 node scripts/build.mjs    # tests with `wrangler 
 PowerShell: `$env:SYNC_URL = 'http://localhost:8787'; node scripts/build.mjs`.
 
 This writes `dist/chrome/` and `dist/firefox/` (load these unpacked) and the store packages
-`dist/streamshield-sync-chrome-<version>.zip` and `dist/streamshield-sync-firefox-<version>.zip`.
+`dist/streamshield-sync-chrome.zip` and `dist/streamshield-sync-firefox.zip` (no version in the
+name: unzipped, each update lands in the same folder, which Chromium needs to keep the same
+extension; a new folder is a new extension with an empty library).
 `SYNC_URL` is the post box a build uses until the person enters another. The published builds
 (`.github/workflows/extension.yml`) have none: StreamShield is used by more people than its
 owner, so each person enters the address of their own post box on the Sync page (the one their
