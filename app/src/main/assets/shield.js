@@ -29,6 +29,10 @@
  *      a spinner turns, and YouTube's scheduler waited out 3 s timeouts to finish a video page.
  *  12. Less like a browser: no tap highlight, no text selection or dragging of links and images
  *      (text fields and the video description stay selectable), no scrollbars.
+ *  13. Hide Shorts (config.hideShorts): Shorts shelves and items on m.youtube.com's pages.
+ *  14. Original audio and titles (config.originalAudio): dubs are taken out of the player
+ *      response; titles YouTube translated show the original again.
+ *  15. YouTube's bot check ("Sign in to confirm you're not a bot") is reported to the app.
  *
  * Native side talks to this script through window.__streamShield.* and receives events through
  * window.StreamShieldBridge (an @JavascriptInterface object).
@@ -46,8 +50,9 @@
     // appVisible: false while the app is in the background (the heartbeat then skips page tidying
     // and slows down; playback state is still reported for the notification and autoplay).
     // pull: what a pull-down from the top of the page does in the app: 'refresh', 'minimize'
-    // (the video page shrinks to the mini-player) or 'off'.
-    var config = { adBlock: true, bgPlay: true, speed: 1.0, pip: false, sponsorSkip: true, autoplay: true, role: 'player', appVisible: true, pull: 'off', hold: false, ask: false };
+    // (the video page shrinks to the mini-player) or 'off'. hideShorts and originalAudio are the
+    // app's "Hide Shorts" and "Original audio and titles" settings (both on unless turned off).
+    var config = { adBlock: true, bgPlay: true, speed: 1.0, pip: false, sponsorSkip: true, autoplay: true, role: 'player', appVisible: true, pull: 'off', hold: false, ask: false, hideShorts: false, originalAudio: false };
     try {
         if (bridge && bridge.getConfig) {
             var initial = JSON.parse(String(bridge.getConfig()));
@@ -424,9 +429,21 @@
             if (obj.response) captureNextVideo(obj.response);
             if (obj.watchNextResponse) captureNextVideo(obj.watchNextResponse);
         } catch (e) {}
+        if (config.hideShorts) try {
+            noteShortsTabs(obj);
+            if (obj.response) noteShortsTabs(obj.response);
+        } catch (e) {}
+        if (!isBrowsePage()) try { checkPlayability(obj); } catch (e) {}
         var pr = obj.videoDetails ? obj : (obj.playerResponse && obj.playerResponse.videoDetails ? obj.playerResponse : null);
         if (pr) allowBackgroundPlay(pr);
         var vd = pr && pr.videoDetails;
+        if (config.originalAudio) try {
+            // The player response first: a wrapper can hold both, and the title needs it.
+            if (pr) keepOriginalAudio(pr);
+            if (vd && vd.videoId) noteOriginalTitle(vd);
+            restoreWatchTitle(obj);
+            if (obj.response) restoreWatchTitle(obj.response);
+        } catch (e) {}
         if (!vd || !vd.videoId) return;
         var mf = pr.microformat && pr.microformat.playerMicroformatRenderer;
         details = {
@@ -454,6 +471,323 @@
         report('onVideoTopics', JSON.stringify({
             id: d.videoId, cat: d.category, kw: d.keywords || [], ch: d.channelId, chn: d.author
         }));
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Original audio and titles (config.originalAudio, the app's setting of that name; on by
+    // default). YouTube dubs many videos (people's dubs and AI voices, "auto-dubbed") and
+    // translates titles automatically for viewers in other languages.
+    //
+    // Audio (checked on the emulator, 2026-12-24): each audio format names its track
+    // (audioTrack.id "es-US.4", "en-US.10"; displayName "Spanish (US) original") and its kind in
+    // xtags, a base64 protobuf of key/value pairs ("acont" = original, dubbed, dubbed-auto).
+    // m.youtube's player starts the original by itself, but once a dub is chosen (YouTube's
+    // audio track menu) it remembers the language ("484" in localStorage yt-player-user-settings,
+    // and in memory for in-page navigation) and starts every later video that has that dub in it:
+    // an English listener who once picked English got AI voices on every Spanish video. So the
+    // player response keeps only the original's audio formats (and caption audio list), before
+    // the player reads it; a video without a recognisable original is left as it is.
+    //
+    // Titles: the player response's videoDetails.title is the original, the watch-next response
+    // (the title under the video) carries the translation. The translation is replaced there by
+    // the original when the player response came first (it does on in-page navigation), else on
+    // the page itself once both are known (fixWatchTitle). Lists (search, related videos) carry
+    // only the translation: their originals come from YouTube's oEmbed address, one small request
+    // per video shown (restoreListTitles, section 3), and only once a translated title was seen
+    // under a video on this phone (titlesTranslatedRecently): most people never get one, and
+    // their lists then cost nothing.
+    // ---------------------------------------------------------------------------------------
+    var originalTitles = {};          // videoId -> original title (player responses)
+    var originalTitleIds = [];
+    var translatedTitles = {};        // videoId -> title the watch-next response showed
+    var watchTitleFix = null;         // {id, from, to, until}: the page still shows the translation
+    var audioStats = { kept: 0, dropped: 0, titles: 0 };
+
+    // When YouTube last translated a title here: in m.youtube's localStorage, which both pages
+    // share, so the browse page's lists follow what the player page saw. Lists are looked up for
+    // 30 days after.
+    var TITLES_TRANSLATED_KEY = 'ss-titles-translated';
+    var TITLES_TRANSLATED_MS = 30 * 24 * 3600 * 1000;
+    var titlesTranslatedAt = 0;
+    var titlesTranslatedReadAt = 0;
+
+    function sameTitle(a, b) {
+        return String(a).replace(/\s+/g, ' ').trim() === String(b).replace(/\s+/g, ' ').trim();
+    }
+
+    function noteTitleTranslated() {
+        titlesTranslatedAt = Date.now();
+        try { localStorage.setItem(TITLES_TRANSLATED_KEY, String(titlesTranslatedAt)); } catch (e) {}
+    }
+
+    function titlesTranslatedRecently() {
+        var now = Date.now();
+        // Read again now and then: the other page may have seen one.
+        if (!titlesTranslatedReadAt || now - titlesTranslatedReadAt > 30000) {
+            titlesTranslatedReadAt = now;
+            var saved = 0;
+            try { saved = Number(localStorage.getItem(TITLES_TRANSLATED_KEY)) || 0; } catch (e) {}
+            if (saved > titlesTranslatedAt) titlesTranslatedAt = saved;
+        }
+        return titlesTranslatedAt > 0 && now - titlesTranslatedAt < TITLES_TRANSLATED_MS;
+    }
+
+    function trackKind(format) {
+        var x = '';
+        try { x = atob(String(format.xtags || '').replace(/-/g, '+').replace(/_/g, '/')); } catch (e) { return ''; }
+        // ...\x05acont\x12<length><value>...
+        var m = /acont\x12([\s\S])([\s\S]*)/.exec(x);
+        return m ? m[2].slice(0, m[1].charCodeAt(0)) : '';
+    }
+
+    function isOriginalTrack(format) {
+        var kind = trackKind(format);
+        if (kind) return kind === 'original';
+        var t = format.audioTrack;
+        // Without xtags: the original's id ends in .4 (a person's dub .3, an automatic one .10).
+        return /\.4$/.test(String(t.id || ''));
+    }
+
+    function keepOriginalAudio(pr) {
+        var sd = pr && pr.streamingData;
+        var formats = sd && sd.adaptiveFormats;
+        if (!Array.isArray(formats)) return;
+        var original = '';
+        var tracks = {};
+        var count = 0;
+        for (var i = 0; i < formats.length; i++) {
+            var t = formats[i] && formats[i].audioTrack;
+            if (!t || !t.id) continue;
+            if (!tracks[t.id]) { tracks[t.id] = 1; count++; }
+            if (!original && isOriginalTrack(formats[i])) original = String(t.id);
+        }
+        if (!original || count < 2) return;
+        var before = formats.length;
+        sd.adaptiveFormats = formats.filter(function (f) {
+            return !(f && f.audioTrack && f.audioTrack.id && String(f.audioTrack.id) !== original);
+        });
+        sd.adaptiveFormats.forEach(function (f) { if (f && f.audioTrack) f.audioTrack.audioIsDefault = true; });
+        var list = pr.captions && pr.captions.playerCaptionsTracklistRenderer;
+        if (list && Array.isArray(list.audioTracks)) {
+            var mine = list.audioTracks.filter(function (a) { return a && a.audioTrackId === original; });
+            if (mine.length) {
+                list.audioTracks = mine;
+                list.defaultAudioTrackIndex = 0;
+            }
+        }
+        audioStats.kept++;
+        audioStats.dropped += before - sd.adaptiveFormats.length;
+    }
+
+    function noteOriginalTitle(vd) {
+        var id = String(vd.videoId);
+        var title = String(vd.title || '');
+        if (!title) return;
+        if (!(id in originalTitles)) {
+            originalTitleIds.push(id);
+            if (originalTitleIds.length > 40) delete originalTitles[originalTitleIds.shift()];
+        }
+        originalTitles[id] = title;
+        // The watch-next response came first: the page shows the translation until fixed.
+        var shown = translatedTitles[id];
+        if (shown && !sameTitle(shown, title)) {
+            watchTitleFix = { id: id, from: shown, to: title, until: Date.now() + 20000 };
+            noteTitleTranslated();
+        }
+    }
+
+    // The title the watch-next response shows under the video (two shapes seen in December 2026).
+    function shownWatchTitle(obj) {
+        var found = '';
+        (function walk(node, depth) {
+            if (found || !node || typeof node !== 'object' || depth > 24) return;
+            if (Array.isArray(node)) {
+                for (var i = 0; i < node.length && !found; i++) walk(node[i], depth + 1);
+                return;
+            }
+            var vm = node.videoMetadataViewModel;
+            if (vm && vm.title && typeof vm.title.content === 'string') { found = vm.title.content; return; }
+            var slim = node.slimVideoInformationRenderer;
+            if (slim && slim.title) { found = runsText(slim.title) || String(slim.title.simpleText || ''); return; }
+            for (var key in node) {
+                if (key !== 'frameworkUpdates' && node[key] && typeof node[key] === 'object') walk(node[key], depth + 1);
+            }
+        })(obj, 0);
+        return found;
+    }
+
+    // Replaces the translated title [from] by [to] in the response: texts that are the title
+    // (under the video, overlays, the description's header) and accessibility labels that hold it.
+    // Ranges into a replaced text (links on its hashtags) no longer match it and go.
+    var TITLE_TEXT_KEYS = { content: 1, text: 1, simpleText: 1, title: 1 };
+    function replaceTitle(node, from, to, depth) {
+        if (!node || typeof node !== 'object' || depth > 40) return 0;
+        var n = 0;
+        for (var key in node) {
+            if (!Object.prototype.hasOwnProperty.call(node, key)) continue;
+            var value = node[key];
+            if (typeof value === 'string') {
+                if (value === from && TITLE_TEXT_KEYS[key]) {
+                    node[key] = to;
+                    n++;
+                    if (key === 'content') { delete node.commandRuns; delete node.styleRuns; }
+                } else if (key === 'label' && from.length >= 12 && value.indexOf(from) >= 0) {
+                    node[key] = value.split(from).join(to);
+                }
+            } else if (value && typeof value === 'object') {
+                if (key === 'runs' && Array.isArray(value) && value.length > 1 && runsText(node) === from) {
+                    node.runs = [{ text: to }];
+                    n++;
+                } else {
+                    n += replaceTitle(value, from, to, depth + 1);
+                }
+            }
+        }
+        return n;
+    }
+
+    function restoreWatchTitle(obj) {
+        var next = obj && obj.contents && obj.contents.singleColumnWatchNextResults ? obj : null;
+        if (!next) return;
+        var ep = next.currentVideoEndpoint && next.currentVideoEndpoint.watchEndpoint;
+        var id = ep && ep.videoId ? String(ep.videoId) : '';
+        if (!id) return;
+        var shown = shownWatchTitle(next);
+        if (!shown) return;
+        var original = originalTitles[id];
+        if (!original) {
+            translatedTitles = {};
+            translatedTitles[id] = shown;   // the player response is still to come
+            return;
+        }
+        if (sameTitle(original, shown)) return;
+        noteTitleTranslated();
+        if (replaceTitle(next, shown, original, 0) > 0) audioStats.titles++;
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // YouTube's bot check: "Sign in to confirm you're not a bot" (playabilityStatus
+    // LOGIN_REQUIRED; reported with "unusual traffic" too). It refuses playback for an address
+    // YouTube distrusts (VPNs, proxies, shared networks) and a signed-out app cannot answer it.
+    // Taken from the player response, else from the player's error screen (botCheckOnPage), and
+    // reported once per video (onBotCheck); the app explains what to do.
+    //
+    // In the response it is a LOGIN_REQUIRED status that is not an age check (those carry
+    // desktopLegacyAgeGateReason, as MWEB sends them in December 2026) with the check's help
+    // link, which reads the same in every language, or its words (English). The help link is
+    // YouTube's general "Troubleshoot video errors" article opened at its sign-in section: the
+    // article alone, or another status, is some other error. The link can sit deep in the error
+    // screen (MWEB's interstitialViewModel: description.commandRuns[].onTap...url, 12 levels), so
+    // it is looked for in the status as text; a status other than OK is rare, so that is cheap.
+    // The error screen on the page is a fallback for responses the hooks did not see: its link or
+    // the check's own phrase, never a single word ("Robot Records" blocking a video in a
+    // copyright notice is not a bot check).
+    // ---------------------------------------------------------------------------------------
+    var BOT_CHECK_LINK = /answer\/3037019[^"'\s<>]*signed-?in-?to-?youtube/;
+    var BOT_CHECK_WORDS = /\bbots?\b|\brobots?\b|unusual traffic|confirm you.re not/i;
+    var BOT_CHECK_PHRASE = /\bnot an? (?:ro)?bot\b|unusual traffic|confirm you.re not/i;
+    var botCheck = null;              // {id, how, reason, at}: seen, waiting to be reported
+    var botCheckReportedFor = '';
+    var botChecksSeen = 0;
+    var playabilityJudged = { id: '', bot: false };   // the last refusal the hooks saw
+
+    // The status's texts, without addresses and tracking values (words only).
+    function playabilityTexts(ps) {
+        var out = [];
+        (function walk(node, depth) {
+            if (!node || depth > 16 || out.length > 80) return;
+            if (typeof node === 'string') {
+                if (!/^(?:https?:|\/|intent:)/.test(node)) out.push(node);
+                return;
+            }
+            if (typeof node !== 'object') return;
+            for (var key in node) {
+                if (key !== 'thumbnail' && key !== 'trackingParams' && key !== 'clickTrackingParams') walk(node[key], depth + 1);
+            }
+        })(ps, 0);
+        return out.join(' ');
+    }
+
+    function isBotCheck(ps) {
+        if (!ps || typeof ps !== 'object' || ps.status !== 'LOGIN_REQUIRED') return false;
+        // Age checks ask to sign in too.
+        if (ps.desktopLegacyAgeGateReason) return false;
+        var raw = '';
+        try { raw = JSON.stringify(ps).slice(0, 20000); } catch (e) {}
+        if (BOT_CHECK_LINK.test(raw)) return true;
+        return BOT_CHECK_WORDS.test(playabilityTexts(ps));
+    }
+
+    function checkPlayability(obj) {
+        var pr = obj.playabilityStatus ? obj : (obj.playerResponse && obj.playerResponse.playabilityStatus ? obj.playerResponse : null);
+        var ps = pr && pr.playabilityStatus;
+        if (!ps || typeof ps !== 'object' || !ps.status || ps.status === 'OK') return;
+        var vd = pr.videoDetails;
+        var bot = isBotCheck(ps);
+        if (vd && vd.videoId) playabilityJudged = { id: String(vd.videoId), bot: bot };
+        if (!bot) return;
+        botChecksSeen++;
+        botCheck = {
+            id: vd && vd.videoId ? String(vd.videoId) : '',
+            how: 'response',
+            reason: String(ps.reason || ps.status).slice(0, 200),
+            at: Date.now()
+        };
+        setTimeout(confirmBotCheck, 0);
+    }
+
+    // Reported when it is the video on the page and it is not playing (a check for a video
+    // loaded ahead, or one that plays after all, is not).
+    function confirmBotCheck() {
+        if (!botCheck || isBrowsePage()) return;
+        if (Date.now() - botCheck.at > 30000) { botCheck = null; return; }
+        var id = currentVideoId() || (isMusicSite() && details ? details.videoId : '');
+        if (!id || (botCheck.id && botCheck.id !== id)) return;
+        var v = hookedVideo || findVideo();
+        if (v && !v.paused && !v.ended && v.currentTime > 0) {
+            // The video it was about plays after all; another (the one before, still in the
+            // address) is left to finish its change.
+            if (botCheck.id === id) botCheck = null;
+            return;
+        }
+        var check = botCheck;
+        botCheck = null;
+        if (botCheckReportedFor === id) return;
+        botCheckReportedFor = id;
+        report('onBotCheck', JSON.stringify({ videoId: id, how: check.how, reason: check.reason, url: location.href }));
+    }
+
+    // The player's own error screen (a response the hooks did not see): the check's help link or
+    // its phrase. A refusal the hooks saw for this video was judged from the response already.
+    function botCheckOnPage() {
+        if (isBrowsePage() || botCheck) return;
+        var id = currentVideoId();
+        if (!id || botCheckReportedFor === id) return;
+        if (playabilityJudged.id === id && !playabilityJudged.bot) return;
+        // m.youtube's error overlay (December 2026: div.player-error-overlay holding a
+        // yt-interstitial-view-model), and the older player's .ytp-error.
+        var screen = document.querySelector('.player-error-overlay, yt-interstitial-view-model, .ytp-error, ytm-player-error-message-renderer');
+        if (!screen) return;
+        var text = (screen.textContent || '').replace(/\s+/g, ' ');
+        if (!BOT_CHECK_PHRASE.test(text) && !BOT_CHECK_LINK.test(screen.innerHTML || '')) return;
+        botChecksSeen++;
+        botCheck = { id: id, how: 'page', reason: text.trim().slice(0, 200), at: Date.now() };
+        confirmBotCheck();
+    }
+
+    // A channel's Shorts tab (hidden with Shorts, section 3): its title as the page shows it, from
+    // the tab whose address ends in /shorts (the title is a word, the address is not).
+    var shortsTabTitles = { Shorts: 1 };
+    function noteShortsTabs(obj) {
+        var tabs = obj && obj.contents && obj.contents.singleColumnBrowseResultsRenderer &&
+            obj.contents.singleColumnBrowseResultsRenderer.tabs;
+        if (!Array.isArray(tabs)) return;
+        tabs.forEach(function (tab) {
+            var t = tab && tab.tabRenderer;
+            var ep = t && t.endpoint;
+            var url = ep && ep.commandMetadata && ep.commandMetadata.webCommandMetadata && ep.commandMetadata.webCommandMetadata.url;
+            if (t && t.title && /\/shorts\/?$/.test(String(url || ''))) shortsTabTitles[String(t.title)] = 1;
+        });
     }
 
     // ---------------------------------------------------------------------------------------
@@ -911,6 +1245,7 @@
                     var result = original.apply(this, arguments);
                     if (location.href !== before) {
                         try { markWatchPage(); } catch (e) {}
+                        try { markShortsPage(); } catch (e) {}
                         try { onUrlChanged(); } catch (e) {}
                     }
                     return result;
@@ -919,6 +1254,7 @@
         });
         window.addEventListener('popstate', function () {
             try { markWatchPage(); } catch (e) {}
+            try { markShortsPage(); } catch (e) {}
             try { onUrlChanged(); } catch (e) {}
         });
     })();
@@ -1176,9 +1512,248 @@
         ensureStyle('streamshield-native-feel', NATIVE_FEEL_CSS, true);
         ensureStyle('streamshield-watch-top', WATCH_TOP_CSS, isMobileYouTube && !isBrowsePage());
         ensureStyle('streamshield-ask', ASK_CSS, isMobileYouTube && !isBrowsePage() && !!config.ask);
+        ensureStyle('streamshield-shorts', SHORTS_CSS, !!config.hideShorts && !isMusicSite());
         markWatchPage();
+        markShortsPage();
         updateSoundLabel();
     }
+
+    // ---------------------------------------------------------------------------------------
+    // Hide Shorts (config.hideShorts, the app's "Hide Shorts" setting; on unless turned off).
+    // m.youtube.com shows Shorts as shelves (search results: grid-shelf-view-model of
+    // ytm-shorts-lockup-view-model, December 2026; elsewhere ytm-reel-shelf-renderer) and as
+    // single items. The stylesheet hides those elements, and list items holding a link to
+    // /shorts/; the tidy pass (markShorts) hides any other item whose only video is a Short, and
+    // the channel tab that lists them. Matched by elements and links, not by labels. A Shorts page
+    // the person opens (a shared link, a channel's /shorts address) is left alone, and so is
+    // YouTube Music. Separate rules: a selector the WebView did not know would drop a whole list.
+    // ---------------------------------------------------------------------------------------
+    var SHORTS_LINK = 'a[href^="/shorts/"], a[href*="youtube.com/shorts/"]';
+    var SHORTS_CSS = [
+        'ytm-reel-shelf-renderer',
+        'ytm-shorts-lockup-view-model',
+        'ytm-shorts-lockup-view-model-v2',
+        'ytm-reel-item-renderer',
+        // A grid of Shorts; a grid that mixes them with videos keeps its videos (the items' own
+        // rules hide its Shorts).
+        'grid-shelf-view-model:has(ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, ' + SHORTS_LINK + '):not(:has(a[href*="/watch?"]))',
+        'ytm-rich-section-renderer:has(ytm-reel-shelf-renderer, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2)',
+        'ytm-item-section-renderer:has(> lazy-list > ytm-reel-shelf-renderer:only-child)',
+        'ytm-video-with-context-renderer:has(' + SHORTS_LINK + ')',
+        'ytm-compact-video-renderer:has(' + SHORTS_LINK + ')',
+        'ytm-rich-item-renderer:has(' + SHORTS_LINK + ')',
+        'ytm-video-card-renderer:has(' + SHORTS_LINK + ')',
+        'yt-lockup-view-model:has(' + SHORTS_LINK + ')',
+        'yt-tab-shape[tab-title="Shorts"]',
+        '.ss-short'
+    ].map(function (sel) { return 'html.ss-hide-shorts ' + sel + ' { display: none !important; }'; }).join('\n');
+
+    function isShortsPage() {
+        // /shorts/<id> and a channel's Shorts tab (/@name/shorts).
+        return /^\/shorts(\/|$)/.test(location.pathname) || /\/shorts\/?$/.test(location.pathname);
+    }
+
+    function markShortsPage() {
+        var root = document.documentElement;
+        if (!root || !root.classList) return;
+        var on = !!config.hideShorts && !isMusicSite() && !isShortsPage();
+        if (root.classList.contains('ss-hide-shorts') !== on) root.classList.toggle('ss-hide-shorts', on);
+    }
+
+    // Where a Short sits in a list: below these the page is built of items.
+    var SHORTS_LISTS = 'lazy-list, ytm-section-list-renderer, ytm-rich-grid-renderer, ytm-single-column-watch-next-results-renderer, ytm-browse, ytm-search, body';
+    // The page's own parts: the video's title, channel and buttons under the video (December
+    // 2026: ytm-slim-video-metadata-section-renderer holding yt-video-metadata-view-model and
+    // yt-compactify-video-action-bar-view-model, then the yt-video-metadata-carousel-view-model),
+    // a channel's header, and their older forms. Never an item to hide, nor inside one.
+    var SHORTS_PAGE_PARTS = 'ytm-slim-video-metadata-section-renderer, yt-video-metadata-view-model, ' +
+        'yt-compactify-video-action-bar-view-model, yt-video-metadata-carousel-view-model, ytm-slim-owner-renderer, ' +
+        'ytm-slim-video-action-bar-renderer, ytm-slim-video-information-renderer, yt-page-header-renderer, ' +
+        'yt-page-header-view-model, ytm-c4-tabbed-header-renderer, ytm-subscribe-button-renderer, ' +
+        'yt-subscribe-button-view-model, like-button-view-model, ytm-like-button-renderer';
+    // Text that may link a Short (a description, comments) and the page's own parts.
+    var SHORTS_NOT_ITEMS = 'ytm-expandable-video-description-body-renderer, ytm-structured-description-content-renderer, ' +
+        'ytm-comment-thread-renderer, ytm-comment-renderer, ytm-engagement-panel-section-list-renderer, ' +
+        '#player-container-id, .yt-core-attributed-string, .ytAttributedStringHost, ' + SHORTS_PAGE_PARTS;
+    var THUMBNAIL = 'img, ytm-thumbnail-cover, yt-thumbnail-view-model, .video-thumbnail-img, .ytThumbnailViewModelImage';
+    var shortsStats = { items: 0, tabs: 0 };
+
+    // The item a Short's link belongs to: the highest element below the list that holds a
+    // picture, no other video and none of the page's own parts.
+    function shortsItemOf(link) {
+        if (link.closest(SHORTS_NOT_ITEMS)) return null;
+        var item = null;
+        for (var el = link.parentElement, depth = 0; el && depth < 10; el = el.parentElement, depth++) {
+            if (el.matches(SHORTS_LISTS)) break;
+            if (el.querySelector('a[href*="/watch?"], a[href^="/live/"]')) break;
+            if (el.querySelector(SHORTS_PAGE_PARTS)) {
+                // Holds part of the page: the item is below it, if any; with none, the link is
+                // not looked at again.
+                if (!item) link.__ssShort = true;
+                break;
+            }
+            item = el;
+        }
+        return item && item.querySelector(THUMBNAIL) ? item : null;
+    }
+
+    function markShorts() {
+        var root = document.documentElement;
+        if (!root.classList.contains('ss-hide-shorts')) return;
+        // Marked before but no longer a Short (YouTube reused the element): shown again.
+        var marked = document.querySelectorAll('.ss-short');
+        for (var m = 0; m < marked.length; m++) {
+            var el = marked[m];
+            if (el.tagName !== 'YT-TAB-SHAPE' && !el.querySelector(SHORTS_LINK)) el.classList.remove('ss-short');
+        }
+        var links = document.querySelectorAll(SHORTS_LINK);
+        for (var i = 0; i < links.length && i < 400; i++) {
+            var a = links[i];
+            if (a.__ssShort || a.closest('.ss-short')) continue;
+            var item = shortsItemOf(a);
+            if (item) {
+                item.classList.add('ss-short');
+                shortsStats.items++;
+            }
+            // Looked at again next time while its item may still be drawing its picture.
+            if (item || a.closest(SHORTS_NOT_ITEMS)) a.__ssShort = true;
+        }
+        var tabs = document.querySelectorAll('yt-tab-shape[tab-title]');
+        for (var t = 0; t < tabs.length; t++) {
+            if (shortsTabTitles[tabs[t].getAttribute('tab-title')] && !tabs[t].classList.contains('ss-short')) {
+                tabs[t].classList.add('ss-short');
+                shortsStats.tabs++;
+            }
+        }
+    }
+    internals.shorts = function () { return shortsStats; };
+
+    // ---- Original titles in lists (config.originalAudio, see section 1) ----
+    // Search results and related videos carry only YouTube's translation; the original comes from
+    // YouTube's oEmbed address (~0.5 KB a video, asked only for items on or near the screen, at
+    // most 4 at a time, remembered for the page's life), and only within 30 days of a translated
+    // title under a video (titlesTranslatedRecently, section 1).
+    var TITLE_ITEMS = 'ytm-video-with-context-renderer, ytm-compact-video-renderer, ytm-video-card-renderer, yt-lockup-view-model, ytm-playlist-video-renderer';
+    var TITLE_FETCH_MAX = 4;
+    var TITLE_CACHE_MAX = 1500;
+    var listTitles = {};              // videoId -> original title ('' if unknown)
+    var listTitleCount = 0;
+    var listTitleQueue = [];
+    var listTitleQueued = {};
+    var listTitleFetching = 0;
+    var listTitleStats = { asked: 0, restored: 0 };
+
+    function itemVideoId(item) {
+        var a = item.querySelector('a[href*="watch?v="]');
+        var m = a && /[?&]v=([A-Za-z0-9_-]{11})/.exec(a.getAttribute('href') || '');
+        return m ? m[1] : '';
+    }
+
+    // The element holding the item's title text (its heading's text span).
+    function itemTitleElement(item) {
+        var heading = item.querySelector('.media-item-headline, h3, h4');
+        if (!heading) return null;
+        var span = heading.querySelector('.ytAttributedStringHost, .yt-core-attributed-string');
+        return span || heading;
+    }
+
+    function pumpListTitles() {
+        while (listTitleFetching < TITLE_FETCH_MAX && listTitleQueue.length) {
+            fetchListTitle(listTitleQueue.shift());
+        }
+    }
+
+    function fetchListTitle(id) {
+        listTitleFetching++;
+        listTitleStats.asked++;
+        var done = function (title) {
+            delete listTitleQueued[id];
+            if (listTitleCount > TITLE_CACHE_MAX) { listTitles = {}; listTitleCount = 0; }
+            if (!(id in listTitles)) listTitleCount++;
+            listTitles[id] = title;
+            listTitleFetching--;
+            pumpListTitles();
+        };
+        fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + id),
+            { credentials: 'omit' })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (o) { done(o && typeof o.title === 'string' ? o.title : ''); }, function () { done(''); });
+    }
+
+    // Shows [text] in [el] by changing the text nodes YouTube put there, never replacing them:
+    // YouTube keeps those nodes and writes into them when it reuses the element for another video,
+    // which must then show. The first text gets [text]; any others (a hashtag's link) are emptied.
+    function setShownText(el, text) {
+        var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        var first = null;
+        for (var node = walker.nextNode(); node; node = walker.nextNode()) {
+            if (first) {
+                if (node.nodeValue) node.nodeValue = '';
+            } else if (node.nodeValue.trim()) {
+                first = node;
+                node.nodeValue = text;
+            }
+        }
+        return !!first;
+    }
+
+    function restoreListTitles() {
+        if (!config.originalAudio || !isMobileYouTube || !titlesTranslatedRecently()) return;
+        var items = document.querySelectorAll(TITLE_ITEMS);
+        var screen = window.innerHeight || 800;
+        for (var i = 0; i < items.length; i++) {
+            var item = items[i];
+            if (item.classList.contains('ss-short')) continue;
+            var id = itemVideoId(item);
+            if (!id) continue;
+            var original = originalTitles[id] || listTitles[id];
+            if (original === undefined) {
+                if (listTitleQueued[id]) continue;
+                var r = item.getBoundingClientRect();
+                if (r.height === 0 || r.bottom < -screen || r.top > 2 * screen) continue;
+                listTitleQueued[id] = true;
+                listTitleQueue.push(id);
+                continue;
+            }
+            if (!original) continue;
+            var el = itemTitleElement(item);
+            if (!el) continue;
+            var shown = (el.textContent || '').trim();
+            if (!shown || sameTitle(shown, original)) continue;
+            var label = el.getAttribute('aria-label');
+            if (!setShownText(el, original)) continue;
+            if (label && label.indexOf(shown) >= 0) el.setAttribute('aria-label', label.split(shown).join(original));
+            listTitleStats.restored++;
+        }
+        pumpListTitles();
+    }
+
+    // The watch-next response came before the player response, so the page shows the
+    // translation under the video: replaced in the page once both are known (section 1).
+    function fixWatchTitle() {
+        var fix = watchTitleFix;
+        if (!fix) return;
+        if (Date.now() > fix.until || !config.originalAudio) { watchTitleFix = null; return; }
+        if (currentVideoId() !== fix.id) return;
+        var area = document.querySelector('ytm-single-column-watch-next-results-renderer, ytm-slim-video-metadata-section-renderer');
+        if (!area) return;
+        var found = 0;
+        var candidates = area.querySelectorAll('h1, h2, h3, .slim-video-information-title, [class*="Title"]');
+        for (var i = 0; i < candidates.length && i < 60; i++) {
+            var el = candidates[i];
+            if (!sameTitle(el.textContent || '', fix.from)) continue;
+            var span = el.querySelector('.ytAttributedStringHost, .yt-core-attributed-string') || el;
+            if (setShownText(span, fix.to)) found++;
+        }
+        if (found) {
+            audioStats.titles++;
+            watchTitleFix = null;
+        }
+    }
+    internals.originalAudio = function () {
+        return { audio: audioStats, lists: listTitleStats, titles: listTitles, original: originalTitles };
+    };
+    internals.botCheck = function () { return { seen: botChecksSeen, reportedFor: botCheckReportedFor }; };
 
     // The YouTube logo in m.youtube's top bar opens the app's Home tab rather than YouTube's
     // signed-out home page. Registered on window in the capture phase at document start, so it
@@ -2627,6 +3202,9 @@
             markSubscribeButtons();
             markLikeButtons();
             try { markAskButton(); } catch (e) {}
+            try { markShorts(); } catch (e) {}
+            try { restoreListTitles(); } catch (e) {}
+            try { fixWatchTitle(); } catch (e) {}
         } else if (inForeground()) {
             // Styles stay applied (the PiP layout among them); a prompt could hold playback.
             applyStyles();
@@ -2637,6 +3215,7 @@
             dismissAppUpsell();
         }
         if (isBrowsePage()) return;
+        try { confirmBotCheck(); botCheckOnPage(); } catch (e) {}
         trackNavigation();
         hookPlayer();
         applyPendingSeek();

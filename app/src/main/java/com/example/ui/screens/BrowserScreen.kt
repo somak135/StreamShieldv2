@@ -87,7 +87,9 @@ fun BrowserScreen(
     /** Replaces the player controls (the Music tab shows the app's bottom navigation here). */
     bottomBar: (@Composable () -> Unit)? = null,
     /** "Ask about this video": shown below the video, over the rest of the page and the controls. */
-    askSheet: (@Composable () -> Unit)? = null
+    askSheet: (@Composable () -> Unit)? = null,
+    /** A message over the page, above the controls (YouTube's bot check: BotCheckMessage). */
+    notice: (@Composable () -> Unit)? = null
 ) {
     // Only while the page is shown full screen; with the tabs on top, Back belongs to them.
     BackHandler(enabled = backEnabled && !isInPipMode, onBack = onBack)
@@ -139,6 +141,7 @@ fun BrowserScreen(
                     progress = (refreshPull?.distance ?: 0f) * PULL_DRAG_RATE / PULL_REFRESH_THRESHOLD_DP,
                     refreshing = refreshing
                 )
+                notice?.invoke()
             }
         }
 
