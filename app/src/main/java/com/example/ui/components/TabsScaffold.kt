@@ -11,6 +11,7 @@ import com.example.ui.theme.FlareGold
 import com.example.ui.theme.FlareGoldDeep
 import androidx.compose.foundation.border
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -76,21 +77,32 @@ private val TABS by lazy {
 }
 
 /**
- * The Shorts tab's icon, the app's own drawing (not YouTube's Shorts logo): an upright video frame
- * with a play mark, outlined, or filled when the tab is shown.
+ * The Shorts tab's icon, the app's own drawing (not YouTube's Shorts logo; the owner chose it on
+ * 24 December 2026): a stack of clips, an upright clip with a play mark in front of the outline of
+ * the next one. Outlined, or with the front clip filled (the play mark cut out) when the tab is
+ * shown. Lines are 2 units wide, as in Material's outlined icons beside it.
  */
-private const val SHORTS_FRAME = "M8.5 2h7a3 3 0 0 1 3 3v14a3 3 0 0 1 -3 3h-7a3 3 0 0 1 -3 -3v-14a3 3 0 0 1 3 -3z"
-private const val SHORTS_FRAME_INSIDE = "M9 4h6a1.5 1.5 0 0 1 1.5 1.5v13a1.5 1.5 0 0 1 -1.5 1.5h-6a1.5 1.5 0 0 1 -1.5 -1.5v-13a1.5 1.5 0 0 1 1.5 -1.5z"
-private const val SHORTS_PLAY = "M10.25 9v6l5 -3z"
+private const val SHORTS_BACK_CLIP = "M9 4.5V4a2 2 0 0 1 2 -2h7a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-0.5"
+private const val SHORTS_FRONT_CLIP = "M6.2 6h7.1a2.2 2.2 0 0 1 2.2 2.2v11.6a2.2 2.2 0 0 1 -2.2 2.2h-7.1a2.2 2.2 0 0 1 -2.2 -2.2v-11.6a2.2 2.2 0 0 1 2.2 -2.2z"
+private const val SHORTS_PLAY = "M8 11L12.5 14L8 17z"
 
-private fun shortsIcon(name: String, vararg paths: String): ImageVector =
+private fun shortsIcon(name: String, filled: Boolean): ImageVector =
     ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
-        // Even-odd: the frame's inside and the play mark take turns, so they show as rings and holes.
-        addPath(PathParser().parsePathString(paths.joinToString(" ")).toNodes(), fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd)
+        val ink = SolidColor(Color.Black)
+        fun nodes(vararg paths: String) = PathParser().parsePathString(paths.joinToString(" ")).toNodes()
+        // The next clip behind: an outline only, in both states.
+        addPath(nodes(SHORTS_BACK_CLIP), stroke = ink, strokeLineWidth = 2f, strokeLineJoin = StrokeJoin.Round)
+        if (filled) {
+            // Even-odd: the play mark is a hole in the filled clip.
+            addPath(nodes(SHORTS_FRONT_CLIP, SHORTS_PLAY), fill = ink, pathFillType = PathFillType.EvenOdd)
+        } else {
+            addPath(nodes(SHORTS_FRONT_CLIP), stroke = ink, strokeLineWidth = 2f, strokeLineJoin = StrokeJoin.Round)
+            addPath(nodes(SHORTS_PLAY), fill = ink)
+        }
     }.build()
 
-private val ShortsIconOutlined: ImageVector by lazy { shortsIcon("ShortsOutlined", SHORTS_FRAME, SHORTS_FRAME_INSIDE, SHORTS_PLAY) }
-private val ShortsIconFilled: ImageVector by lazy { shortsIcon("ShortsFilled", SHORTS_FRAME, SHORTS_PLAY) }
+private val ShortsIconOutlined: ImageVector by lazy { shortsIcon("ShortsOutlined", filled = false) }
+private val ShortsIconFilled: ImageVector by lazy { shortsIcon("ShortsFilled", filled = true) }
 
 /**
  * The native tabs, drawn opaquely over the (still attached) player page: tab content, the
