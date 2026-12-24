@@ -234,6 +234,37 @@ class RecHousekeepingTest {
     }
 
     @Test
+    fun `a pick seen in a chip counts as shown in for you and an opening from the chip matches it`() = runBlocking<Unit> {
+        val file = File(context.filesDir, "for_you.json")
+        file.writeText(
+            JSONObject().put("v", 2).put("at", System.currentTimeMillis()).put("gen", 5)
+                .put("items", JSONArray().put(videoJson("videoAAAAAA", "UCaaaaaaaaaaaaaaaaaaaaaa")).put(videoJson("videoBBBBBB", "UCbbbbbbbbbbbbbbbbbbbbbb")))
+                .toString()
+        )
+        RecLog(context, RecLog.HOME_FILE).clear()
+        val repo = ForYouRepository(context)
+        repo.load()
+        // On screen only in Recent, next to a subscription upload that is not in For you.
+        repo.markSeen(listOf("uploadCCCCC", "videoBBBBBB"))
+        repo.markSeen(listOf("videoBBBBBB"))   // seen again (For you itself): one shown line
+        repo.persist()
+        val seen = JSONObject(file.readText()).getJSONArray("seen")
+        assertEquals("an impression for the next list, the upload left out", listOf("videoBBBBBB"), (0 until seen.length()).map { seen.getString(it) })
+
+        repo.opened("videoBBBBBB", RecLog.SURFACE_HOME_CHIP)
+        val (shown, opened) = repo.readLog(0L)
+        val s = shown.single()
+        assertEquals("videoBBBBBB", s.id)
+        assertEquals("the list, page and place it has in For you", listOf(5, 0, 1), listOf(s.generation, s.page, s.position))
+        val o = opened.single()
+        assertEquals(listOf(5, 0, 1), listOf(o.generation, o.page, o.place))
+        // The learner finds the chip's opening for that shown line.
+        assertEquals(o, RecRanker.Openings(opened, RecLog.SURFACE_HOME).match(s.id, s.at, s.generation, s.page))
+        repo.clearLog()
+        file.delete()
+    }
+
+    @Test
     fun `two saves at once never leave the older snapshot written`() {
         val dir = File(context.filesDir, "saved_test").also { it.deleteRecursively(); it.mkdirs() }
         val saved = SavedFile(dir, "list.json")

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import com.example.ui.components.rememberTabListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -103,7 +104,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
  * newest first; Watched is videos to watch again; New to you is For you without channels already
  * watched or subscribed. Explore opens YouTube's topic pages (in the app) and its pages without
  * plain videos (Movies & TV, Charts; on YouTube). Continue watching and history are in the
- * You tab, as in the app.
+ * You tab, as in the app. For you's videos in the other chips' lists (Recent, New to you,
+ * Watched, a topic) count as For you's when they are on screen and when they are opened.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -204,8 +206,9 @@ fun HomeScreen(
                         top = top,
                         cards = cards,
                         empty = { EmptyState(Icons.Default.NewReleases, "No new videos", "Videos of the last $RECENT_DAYS days from For you and your subscriptions show up here.") },
-                        forYou = forYou, onOpenVideo = onOpenVideo, onOpenChannel = onOpenChannel,
-                        onDownload = onDownload, onNotInterested = onNotInterested, onHideChannel = onHideChannel, onForYouOpened = onForYouOpened
+                        forYou = forYou, forYouGeneration = forYouGeneration, onOpenVideo = onOpenVideo, onOpenChannel = onOpenChannel,
+                        onDownload = onDownload, onNotInterested = onNotInterested, onHideChannel = onHideChannel, onForYouOpened = onForYouOpened,
+                        onForYouSeen = onForYouSeen
                     )
                 }
                 HomeChipKind.WATCHED -> {
@@ -223,8 +226,9 @@ fun HomeScreen(
                         top = top,
                         cards = cards,
                         empty = { EmptyState(Icons.Default.History, "Nothing to watch again yet", "Videos you finished or played twice show up here, from the next day on.") },
-                        forYou = forYou, onOpenVideo = onOpenVideo, onOpenChannel = onOpenChannel,
-                        onDownload = onDownload, onNotInterested = onNotInterested, onHideChannel = onHideChannel, onForYouOpened = onForYouOpened
+                        forYou = forYou, forYouGeneration = forYouGeneration, onOpenVideo = onOpenVideo, onOpenChannel = onOpenChannel,
+                        onDownload = onDownload, onNotInterested = onNotInterested, onHideChannel = onHideChannel, onForYouOpened = onForYouOpened,
+                        onForYouSeen = onForYouSeen
                     )
                 }
                 HomeChipKind.NEW -> {
@@ -238,11 +242,18 @@ fun HomeScreen(
                         top = top,
                         cards = cards,
                         empty = { EmptyState(Icons.Default.AutoAwesome, "Nothing new yet", "Videos in For you from channels you have not watched yet show up here.") },
-                        forYou = forYou, onOpenVideo = onOpenVideo, onOpenChannel = onOpenChannel,
-                        onDownload = onDownload, onNotInterested = onNotInterested, onHideChannel = onHideChannel, onForYouOpened = onForYouOpened
+                        forYou = forYou, forYouGeneration = forYouGeneration, onOpenVideo = onOpenVideo, onOpenChannel = onOpenChannel,
+                        onDownload = onDownload, onNotInterested = onNotInterested, onHideChannel = onHideChannel, onForYouOpened = onForYouOpened,
+                        onForYouSeen = onForYouSeen
                     )
                 }
-                HomeChipKind.TOPIC, HomeChipKind.PAGE -> ChipFeedPage(top, selected, chipFeed, onOpenVideo, onOpenChannel, onDownload)
+                HomeChipKind.TOPIC, HomeChipKind.PAGE -> ChipFeedPage(
+                    top, selected, chipFeed, onOpenVideo, onOpenChannel, onDownload,
+                    // A topic is For you and YouTube's results for it: its For you videos count as
+                    // For you's. A topic page is YouTube's own.
+                    forYou = if (selected.kind == HomeChipKind.TOPIC) forYou else emptyList(),
+                    forYouGeneration = forYouGeneration, onForYouOpened = onForYouOpened, onForYouSeen = onForYouSeen
+                )
             }
         }
         if (searching) {
@@ -476,16 +487,55 @@ private fun CardList(
     cards: List<Card>,
     empty: @Composable () -> Unit,
     forYou: List<ForYouVideo>,
+    /** The For you list its videos come from (see [ReportSeenPicks]). */
+    forYouGeneration: Int,
     onOpenVideo: (String, Int) -> Unit,
     onOpenChannel: (String) -> Unit,
     onDownload: (DownloadTarget) -> Unit,
     onNotInterested: (ForYouVideo) -> Unit,
     onHideChannel: (ForYouVideo) -> Unit,
-    onForYouOpened: (String, String) -> Unit
+    onForYouOpened: (String, String) -> Unit,
+    onForYouSeen: (Collection<String>) -> Unit
 ) {
-    LazyColumn(state = rememberTabListState(), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = top + 8.dp, bottom = 16.dp)) {
+    val listState = rememberTabListState()
+    ReportSeenPicks(listState, CARD_KEY, forYou, forYouGeneration, onForYouSeen)
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = top + 8.dp, bottom = 16.dp)) {
         if (cards.isEmpty()) item { empty() }
         else cardItems(cards, forYou, onOpenVideo, onOpenChannel, onDownload, onNotInterested, onForYouOpened, onHideChannel)
+    }
+}
+
+/**
+ * Reports the For you videos on screen in a chip's list ([listState], items keyed [keyPrefix] +
+ * video id) as seen ([onSeen]), each once per For you list ([generation]). A chip that shows For
+ * you's videos (Recent, New to you, Watched, a topic) shows For you filtered: a pick on screen
+ * there counts as shown, as on For you itself (an impression for the next list, and the shown
+ * line, with its For you list, page and place, that an opening from the chip is matched with).
+ */
+@Composable
+private fun ReportSeenPicks(
+    listState: LazyListState,
+    keyPrefix: String,
+    forYou: List<ForYouVideo>,
+    generation: Int,
+    onSeen: (Collection<String>) -> Unit
+) {
+    val picks = remember(forYou) { forYou.mapTo(HashSet()) { it.videoId } }
+    val currentPicks by rememberUpdatedState(picks)
+    val seenCallback by rememberUpdatedState(onSeen)
+    LaunchedEffect(listState, generation, keyPrefix) {
+        val reported = HashSet<String>()
+        snapshotFlow {
+            val inList = currentPicks
+            listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
+                (info.key as? String)?.takeIf { it.startsWith(keyPrefix) }?.removePrefix(keyPrefix)?.takeIf { it in inList }
+            }
+        }
+            .distinctUntilChanged()
+            .collect { visible ->
+                val fresh = visible.filter { reported.add(it) }
+                if (fresh.isNotEmpty()) seenCallback(fresh)
+            }
     }
 }
 
@@ -507,7 +557,7 @@ private fun LazyListScope.cardItems(
     onForYouOpened: ((String, String) -> Unit)?,
     onHideChannel: ((ForYouVideo) -> Unit)? = null
 ) {
-    items(cards, key = { "card_" + it.videoId }) { c ->
+    items(cards, key = { CARD_KEY + it.videoId }) { c ->
         val fromForYou = forYou.firstOrNull { it.videoId == c.videoId }
         FeedVideoCard(
             videoId = c.videoId,
@@ -542,8 +592,15 @@ private fun Spinner(label: String) {
 
 /** Key prefix of "For you" cards (also how on-screen cards are recognised). */
 private const val FOR_YOU_KEY = "foryou_"
+/** Key prefixes of the cards in the other chips' lists (Recent, Watched, New to you; topics and topic pages). */
+private const val CARD_KEY = "card_"
+private const val CHIP_KEY = "chip_"
 
-/** A topic or topic-page chip's list (loaded by the view model, see ChipFeedState). */
+/**
+ * A topic or topic-page chip's list (loaded by the view model, see ChipFeedState). Its videos
+ * that are in [forYou] (a topic's are For you and YouTube's results) count as For you's when
+ * shown and opened.
+ */
 @Composable
 private fun ChipFeedPage(
     top: Dp,
@@ -551,10 +608,16 @@ private fun ChipFeedPage(
     state: ChipFeedState,
     onOpenVideo: (String, Int) -> Unit,
     onOpenChannel: (String) -> Unit,
-    onDownload: (DownloadTarget) -> Unit
+    onDownload: (DownloadTarget) -> Unit,
+    forYou: List<ForYouVideo> = emptyList(),
+    forYouGeneration: Int = 0,
+    onForYouOpened: (String, String) -> Unit = { _, _ -> },
+    onForYouSeen: (Collection<String>) -> Unit = {}
 ) {
     val feed = if (state.key == chip.key) state else ChipFeedState(chip.key, loading = true)
     val listState = rememberTabListState()
+    ReportSeenPicks(listState, CHIP_KEY, forYou, forYouGeneration, onForYouSeen)
+    val picks = remember(forYou) { forYou.mapTo(HashSet()) { it.videoId } }
     // Another chip's list starts at the top (the same one keeps its place, see rememberTabListState).
     var listChip by rememberSaveable { mutableStateOf(chip.key) }
     LaunchedEffect(chip.key) {
@@ -586,7 +649,7 @@ private fun ChipFeedPage(
                 )
             }
         } else {
-            items(feed.videos, key = { "chip_" + it.videoId }) { v ->
+            items(feed.videos, key = { CHIP_KEY + it.videoId }) { v ->
                 FeedVideoCard(
                     videoId = v.videoId,
                     channelId = v.channelId,
@@ -596,7 +659,10 @@ private fun ChipFeedPage(
                     meta = listOf(v.channelName, v.meta).filter { it.isNotBlank() }.joinToString(" · "),
                     durationSec = v.durationSec,
                     badge = if (v.live) "LIVE" else "",
-                    onClick = { onOpenVideo(v.videoId, 0) },
+                    onClick = {
+                        if (v.videoId in picks) onForYouOpened(v.videoId, RecLog.SURFACE_HOME_CHIP)
+                        onOpenVideo(v.videoId, 0)
+                    },
                     onChannelClick = v.channelId.takeIf { it.startsWith("UC") }?.let { id -> { onOpenChannel(id) } },
                     menu = emptyList()
                 )

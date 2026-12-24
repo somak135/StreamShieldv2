@@ -33,9 +33,11 @@ import kotlin.random.Random
  * was opened from the same list (generation), page and surface ([RecLog.Opened]), within a day
  * of being shown. Surfaces: the Music tab's Quick picks count only taps in Quick picks (Music's
  * other shelves are lists of their own); Home's For you counts taps on its videos in For you and
- * in Home's chips that show them (Recent, New to you are For you filtered). Openings logged before
- * lists were (no list, page or surface; for up to 90 days after the update) match by video id
- * within a day, for any surface, as they did then. Then, in this order:
+ * in Home's chips that show them (Recent, New to you, Watched and the topics show For you
+ * filtered; a pick on screen there is logged as shown with its For you list, page and place, so
+ * the tap matches it). Openings logged before lists were (no list, page or surface; for up to 90
+ * days after the update) match by video id within a day, for any surface, as they did then.
+ * Then, in this order:
  * - rejected (weight [FEEDBACK_WEIGHT]): "Not interested" or a dislike of the pick within
  *   [REJECT_WINDOW_MS] (24 h) after it was shown, counted once: against the latest showing of the
  *   video at or before it (the card it was given on; earlier showings are judged as usual); or
@@ -370,8 +372,9 @@ class RecRanker(
         companion object {
             /**
              * A tap on [tapped] is an opening of the list whose own surface is [list]: the same
-             * surface, or Home's chips for For you (Recent and New to you show For you's videos;
-             * Music's other shelves are lists of their own), or a line from before surfaces.
+             * surface, or Home's chips for For you (Recent, New to you, Watched and the topics
+             * show For you's videos; Music's other shelves are lists of their own), or a line
+             * from before surfaces.
              */
             fun countsFor(tapped: String, list: String): Boolean =
                 tapped.isEmpty() || tapped == list || (list == RecLog.SURFACE_HOME && tapped == RecLog.SURFACE_HOME_CHIP)

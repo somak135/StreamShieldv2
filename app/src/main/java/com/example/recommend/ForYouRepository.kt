@@ -34,10 +34,10 @@ import kotlin.random.Random
  * the cache and what was shown in a file so Home shows the last list at once on the next start.
  *
  * A list (generation) is ordered once per refresh; Home shows it page by page and asks for
- * more ([extend]) at the end. Videos that were on screen ([markSeen]) count as shown when the
- * next list is made. Each video's page (0 = the refresh, 1.. = each "load more") and place when
- * it was listed go to the log with it, and with its opening. The file is written only when
- * something in it changed.
+ * more ([extend]) at the end. Videos that were on screen ([markSeen]: on For you, or in Home's
+ * chips that show its videos) count as shown when the next list is made. Each video's page (0 =
+ * the refresh, 1.. = each "load more") and place when it was listed go to the log with it, and
+ * with its opening. The file is written only when something in it changed.
  */
 class ForYouRepository(private val context: Context) {
 
@@ -288,17 +288,24 @@ class ForYouRepository(private val context: Context) {
         }
     }
 
-    /** Videos that were on screen in Home (counted as shown when the next list is made). */
+    /**
+     * Videos of the list that were on screen in Home: on For you itself, or in a chip's list that
+     * shows For you's videos (Recent, New to you, Watched, a topic: For you filtered). Wherever it
+     * was seen, a video counts as shown when the next list is made (an impression), and it is
+     * logged as shown once per list, with the list, page and place it has in For you, so an
+     * opening from a chip ([opened], [RecLog.SURFACE_HOME_CHIP]) matches it. Ids not in the
+     * current list are left out.
+     */
     fun markSeen(videoIds: Collection<String>) {
         val now = System.currentTimeMillis()
         val state = _state.value
         synchronized(this) {
-            if (seen.addAll(videoIds)) saved.changed()
             for (id in videoIds) {
-                if (!logged.add(id)) continue
-                saved.changed()
                 val index = state.items.indexOfFirst { it.videoId == id }
                 if (index < 0) continue
+                if (seen.add(id)) saved.changed()
+                if (!logged.add(id)) continue
+                saved.changed()
                 val v = state.items[index]
                 // Its place when its page was made, not where it is now (removals move it).
                 val p = places[id]
