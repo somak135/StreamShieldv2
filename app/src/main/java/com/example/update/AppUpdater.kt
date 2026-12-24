@@ -79,8 +79,8 @@ data class UpdateUiState(
  * Looks for a newer build on GitHub, downloads it and installs it (Settings → "Check for updates"
  * and the You tab's card; [UpdateRule] says when). It looks in the chosen [UpdateChannel]:
  * releases, or every push with Settings → App → Test builds ([setChannel]). The channel is also
- * recorded here, so the first state after start is already the right channel's; the first start
- * of a build with channels decides it once ([UpdateRule.startChannel]). Only a copy signed with
+ * recorded here, so the first state after start is already the right channel's; until the
+ * switch is used it is releases ([UpdateRule.startChannel]). Only a copy signed with
  * StreamShield's key ([AppSigning]) is offered updates. The download must match the published
  * size and SHA-256 and be StreamShield signed with that key (Android itself also only installs it
  * over this app if it is signed with the same key). The same check fetches the release notices
@@ -115,16 +115,11 @@ class AppUpdater(
     private var notices: List<ReleaseNotice> = prefs.getString(KEY_NOTICES, null)?.let(NoticeRule::parse).orEmpty()
 
     /**
-     * The channel looked in (main thread). Decided once, before this build's first check can keep
-     * a version.json of its own: a phone whose earlier build kept one from the "latest"
-     * pre-release has been getting every push and stays on test builds.
+     * The channel looked in: changed on the main thread ([setChannel]), also read by a download
+     * on its own thread (a download from a channel left meanwhile stops, [update]).
      */
-    private var channel: UpdateChannel = run {
-        val recorded = UpdateChannel.of(prefs.getString(KEY_CHANNEL, null))
-        UpdateRule.startChannel(recorded, keptTestBuild = prefs.contains(KEY_LATEST)).also {
-            if (recorded == null) prefs.edit().putString(KEY_CHANNEL, it.key).apply()
-        }
-    }
+    @Volatile
+    private var channel: UpdateChannel = UpdateRule.startChannel(UpdateChannel.of(prefs.getString(KEY_CHANNEL, null)))
 
     /** The channel changed during a check or a download: look again once that is over. */
     private var lookAgain = false
@@ -139,7 +134,7 @@ class AppUpdater(
             channel = channel,
             latest = kept(channel),
             nothingReleased = prefs.getString(latestKey(channel), null) == NOTHING_PUBLISHED,
-            dismissedCode = prefs.getInt(KEY_DISMISSED, 0),
+            dismissedCode = prefs.getInt(dismissedKey(channel), 0),
             lastCheckAt = prefs.getLong(KEY_LAST_CHECK, 0L)
         )
     )
@@ -246,9 +241,11 @@ class AppUpdater(
 
     /**
      * Settings → App → Test builds: [nightly] takes every push, else releases. A change shows what
-     * is known of the new channel at once and looks at it now (or once the check or download
-     * going on is over). Never offers an older build: a test build newer than the newest release
-     * stays until a newer release comes ([UpdateUiState.aheadOfRelease]).
+     * is known of the new channel at once and looks at it now (or once the check going on is
+     * over). A download from the channel left stops and is not installed, and the new one is
+     * looked at then ([update]); an APK already handed to Android is left to it. Never offers an
+     * older build: a test build newer than the newest release stays until a newer release comes
+     * ([UpdateUiState.aheadOfRelease]). "Later" is kept per channel.
      */
     fun setChannel(nightly: Boolean) {
         val next = if (nightly) UpdateChannel.NIGHTLY else UpdateChannel.STABLE
@@ -260,6 +257,7 @@ class AppUpdater(
                 channel = next,
                 latest = kept(next),
                 nothingReleased = prefs.getString(latestKey(next), null) == NOTHING_PUBLISHED,
+                dismissedCode = prefs.getInt(dismissedKey(next), 0),
                 checkFailed = false,
                 error = if (it.busy) it.error else "",
                 needsPermission = false
@@ -295,10 +293,10 @@ class AppUpdater(
         return official
     }
 
-    /** "Later": the card goes until a newer build comes. */
+    /** "Later": the card goes until a newer build comes (in this channel: the other keeps its own). */
     fun later() {
         val code = _state.value.latest?.versionCode ?: return
-        prefs.edit().putInt(KEY_DISMISSED, code).apply()
+        prefs.edit().putInt(dismissedKey(channel), code).apply()
         _state.update { it.copy(dismissedCode = code, error = "", needsPermission = false) }
     }
 
@@ -323,23 +321,38 @@ class AppUpdater(
             return
         }
         _state.update { it.copy(needsPermission = false, error = "", progress = 0f) }
-        // The APK of the channel [latest] came from, even if the switch moves meanwhile.
-        val apkUrl = UpdateRule.apkUrl(channel, baseUrl)
+        // The APK of the channel [latest] came from. Test builds switched meanwhile: the download
+        // stops (or, finished, is not installed) and the chosen channel is looked at instead.
+        val from = channel
+        val apkUrl = UpdateRule.apkUrl(from, baseUrl)
         job = scope.launch {
             val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    val apk = download(latest, apkUrl) { p -> _state.update { s -> s.copy(progress = p) } }
+                val apk = withContext(Dispatchers.IO) {
+                    val apk = download(latest, apkUrl, wanted = { channel == from }) { p -> _state.update { s -> s.copy(progress = p) } }
                     // Size and SHA-256 matched what GitHub published; it must also be StreamShield
                     // signed with its key (a replaced release file would fail here).
                     if (!apkIsOfficial(apk)) {
                         apk.delete()
                         throw UpdateException(NOT_OFFICIAL)
                     }
-                    _state.update { it.copy(progress = -1f, installing = true) }
-                    install(apk)
+                    apk
                 }
+                // On the main thread, as setChannel: once installing, the switch leaves it to Android.
+                if (channel != from) {
+                    apk.delete()
+                    throw ChannelLeft()
+                }
+                _state.update { it.copy(progress = -1f, installing = true) }
+                withContext(Dispatchers.IO) { install(apk) }
             }
             result.onFailure { e ->
+                if (e is ChannelLeft) {
+                    android.util.Log.i("StreamShield", "Update from ${from.key} set aside: the channel changed")
+                    _state.update { it.copy(progress = -1f, installing = false, error = "") }
+                    lookAgain = false
+                    check()
+                    return@onFailure
+                }
                 android.util.Log.w("StreamShield", "Update failed: ${e.javaClass.simpleName}: ${e.message?.take(160)}")
                 val message = (e as? UpdateException)?.message ?: "The update couldn't be downloaded. Check the connection and try again."
                 _state.update { it.copy(progress = -1f, installing = false, error = message) }
@@ -396,8 +409,11 @@ class AppUpdater(
         }
     }
 
-    /** Downloads the published APK into the cache; it must match [latest]'s size and SHA-256. */
-    private fun download(latest: LatestBuild, url: String, onProgress: (Float) -> Unit): File {
+    /**
+     * Downloads the published APK into the cache; it must match [latest]'s size and SHA-256. Stops
+     * (the partial file deleted, [ChannelLeft]) as soon as it is no longer [wanted].
+     */
+    private fun download(latest: LatestBuild, url: String, wanted: () -> Boolean, onProgress: (Float) -> Unit): File {
         val dir = File(context.cacheDir, "update").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
         val file = File(dir, "StreamShield-${latest.versionCode}.apk")
@@ -408,10 +424,15 @@ class AppUpdater(
             val digest = MessageDigest.getInstance("SHA-256")
             var read = 0L
             var shown = -1
+            var left = false
             body.byteStream().use { input ->
                 file.outputStream().use { output ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
+                        if (!wanted()) {
+                            left = true
+                            break
+                        }
                         val n = input.read(buffer)
                         if (n < 0) break
                         output.write(buffer, 0, n)
@@ -425,6 +446,10 @@ class AppUpdater(
                         }
                     }
                 }
+            }
+            if (left) {
+                file.delete()
+                throw ChannelLeft()
             }
             val hash = digest.digest().joinToString("") { "%02x".format(it) }
             if (read != latest.size || hash != latest.sha256) {
@@ -468,20 +493,22 @@ class AppUpdater(
 
     private class UpdateException(message: String, val recheck: Boolean = false) : IOException(message)
 
+    /** Test builds were switched during a download: its build is not installed ([update]). */
+    private class ChannelLeft : IOException("the update channel changed")
+
     companion object {
         private const val PREFS = "app_update"
-        /**
-         * The newest test build last seen: the key builds before channels kept it under, so a
-         * phone that had one is known to have been getting every push ([UpdateRule.startChannel]).
-         */
+        /** The newest test build last seen (the key builds before channels kept it under), or [NOTHING_PUBLISHED]. */
         private const val KEY_LATEST = "latest"
         /** The newest release last seen, or [NOTHING_PUBLISHED]. */
         private const val KEY_LATEST_STABLE = "latest_stable"
         /** "Checked, nothing published" (no release before the first version tag). */
         private const val NOTHING_PUBLISHED = ""
-        /** The channel ([UpdateChannel.key]): absent until a build with channels first starts. */
+        /** The channel ([UpdateChannel.key]): absent (releases) until Test builds is first switched. */
         private const val KEY_CHANNEL = "channel"
+        /** "Later" on test builds (the key builds before channels used) and on releases. */
         private const val KEY_DISMISSED = "dismissed_code"
+        private const val KEY_DISMISSED_STABLE = "dismissed_code_stable"
         private const val KEY_LAST_CHECK = "last_check_at"
         private const val KEY_STARTED_AT = "install_started_at"
         private const val KEY_UPDATED_TO = "updated_to"
@@ -513,6 +540,9 @@ class AppUpdater(
         private fun latestKey(channel: UpdateChannel): String =
             if (channel == UpdateChannel.NIGHTLY) KEY_LATEST else KEY_LATEST_STABLE
 
+        private fun dismissedKey(channel: UpdateChannel): String =
+            if (channel == UpdateChannel.NIGHTLY) KEY_DISMISSED else KEY_DISMISSED_STABLE
+
         private fun latestJson(b: LatestBuild): String = org.json.JSONObject()
             .put("versionCode", b.versionCode).put("commit", b.commit).put("builtAt", b.builtAt)
             .put("notes", b.notes).put("size", b.size).put("sha256", b.sha256).toString()
@@ -521,7 +551,7 @@ class AppUpdater(
         internal fun onPackageReplaced(context: Context) {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val started = prefs.getLong(KEY_STARTED_AT, 0L)
-            prefs.edit().remove(KEY_STARTED_AT).remove(KEY_DISMISSED).apply()
+            prefs.edit().remove(KEY_STARTED_AT).remove(KEY_DISMISSED).remove(KEY_DISMISSED_STABLE).apply()
             File(context.cacheDir, "update").listFiles()?.forEach { it.delete() }
             if (started <= 0L || System.currentTimeMillis() - started > UPDATED_NOTICE_WINDOW_MS) return
             // The app is open already (Android may reopen it by itself): the short note instead.

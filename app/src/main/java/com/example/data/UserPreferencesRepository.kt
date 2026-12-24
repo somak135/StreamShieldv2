@@ -67,9 +67,9 @@ data class ShieldPreferencesState(
     val updateChecks: Boolean = true,
     /**
      * "Test builds": updates from every push to main instead of numbered releases
-     * (update/UpdateRule.kt, UpdateChannel). Off for a new install; on for a phone that had been
-     * updating from every push before channels existed (decided once at the first start,
-     * [UserPreferencesRepository.settleNightlyUpdates]).
+     * (update/UpdateRule.kt, UpdateChannel). Off by default on every phone, also one that had been
+     * updating from every push before channels existed: test builds are opt-in (the owner's
+     * decision, December 2026).
      */
     val nightlyUpdates: Boolean = false,
     /**
@@ -316,15 +316,6 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setNightlyUpdates(enabled: Boolean) {
         context.dataStore.edit { it[Keys.NIGHTLY_UPDATES] = enabled }
-    }
-
-    /**
-     * The first start of a build with update channels: the channel the updater decided (on for a
-     * phone that had been getting every push, [com.example.update.UpdateRule.startChannel])
-     * becomes the setting. A setting already there (chosen before, or from a backup) stays.
-     */
-    suspend fun settleNightlyUpdates(nightly: Boolean) {
-        context.dataStore.edit { if (Keys.NIGHTLY_UPDATES !in it) it[Keys.NIGHTLY_UPDATES] = nightly }
     }
 
     /** Library sync's post box address; blank = the build's own. */

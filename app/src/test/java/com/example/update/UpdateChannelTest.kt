@@ -125,12 +125,11 @@ class UpdateChannelTest {
     }
 
     @Test
-    fun `a new install takes releases, a phone that took every push keeps test builds`() {
-        assertEquals(UpdateChannel.STABLE, UpdateRule.startChannel(null, keptTestBuild = false))
-        assertEquals(UpdateChannel.NIGHTLY, UpdateRule.startChannel(null, keptTestBuild = true))
-        // Once recorded, the record decides.
-        assertEquals(UpdateChannel.STABLE, UpdateRule.startChannel(UpdateChannel.STABLE, keptTestBuild = true))
-        assertEquals(UpdateChannel.NIGHTLY, UpdateRule.startChannel(UpdateChannel.NIGHTLY, keptTestBuild = false))
+    fun `every phone takes releases until test builds are switched on`() {
+        assertEquals(UpdateChannel.STABLE, UpdateRule.startChannel(null))
+        // Once switched, the record decides.
+        assertEquals(UpdateChannel.STABLE, UpdateRule.startChannel(UpdateChannel.STABLE))
+        assertEquals(UpdateChannel.NIGHTLY, UpdateRule.startChannel(UpdateChannel.NIGHTLY))
         assertEquals(UpdateChannel.STABLE, UpdateChannel.of("stable"))
         assertEquals(UpdateChannel.NIGHTLY, UpdateChannel.of("nightly"))
         assertNull(UpdateChannel.of("beta"))
@@ -138,27 +137,92 @@ class UpdateChannelTest {
     }
 
     @Test
-    fun `the channel is decided once, at the first start, and kept`() {
+    fun `a phone that took every push before channels takes releases too, and the switch is kept`() {
         val github = FakeGitHub()
-        // A new install: releases, recorded at once.
+        // A new install: releases.
         assertEquals(UpdateChannel.STABLE, updater(github, 905).state.value.channel)
-        assertEquals("stable", prefs.getString("channel", null))
 
-        // An update from a build before channels that had looked for updates: it kept the
-        // "latest" pre-release's version.json under "latest". Test builds, with that build known.
-        prefs.edit().clear().putString("latest", versionJson(46)).putLong("last_check_at", 1L).commit()
+        // An update from a build before channels that had looked for updates (it kept the
+        // "latest" pre-release's version.json under "latest"): releases as well (test builds are
+        // opt-in, the owner's decision), and nothing older is offered from what it kept.
+        prefs.edit().clear().putString("latest", versionJson(46)).putLong("last_check_at", 1L)
+            .putInt("dismissed_code", 46).commit()
         val old = updater(github, 46)
-        assertEquals(UpdateChannel.NIGHTLY, old.state.value.channel)
-        assertEquals("nightly", prefs.getString("channel", null))
-        assertEquals(46, old.state.value.latest?.versionCode)
+        assertEquals(UpdateChannel.STABLE, old.state.value.channel)
+        assertNull(old.state.value.latest)
+        assertFalse(old.state.value.available)
 
-        // Switched to releases: later starts stay there, although "latest" is still kept.
-        old.setChannel(nightly = false)
+        // Test builds on: kept for later starts, with what the earlier build had seen.
+        old.setChannel(nightly = true)
+        assertEquals("nightly", prefs.getString("channel", null))
+        updater(github, 46).state.value.let { s ->
+            assertEquals(UpdateChannel.NIGHTLY, s.channel)
+            assertEquals(46, s.latest?.versionCode)
+            assertEquals(46, s.dismissedCode)
+        }
+        // Off again: kept as well.
+        updater(github, 46).setChannel(nightly = false)
         assertEquals(UpdateChannel.STABLE, updater(github, 46).state.value.channel)
-        // And a new install that took test builds later stays on them.
-        prefs.edit().clear().commit()
-        updater(github, 905).setChannel(nightly = true)
-        assertEquals(UpdateChannel.NIGHTLY, updater(github, 905).state.value.channel)
+    }
+
+    @Test
+    fun `Later is kept per channel`() {
+        val github = FakeGitHub().apply {
+            routes[UpdateRule.STABLE_VERSION_URL] = 200 to versionJson(920).toByteArray()
+            routes[UpdateRule.VERSION_URL] = 200 to versionJson(925).toByteArray()
+        }
+        val updater = updater(github, 915)
+        updater.setChannel(nightly = true)
+        waitUntil { !updater.state.value.checking && updater.state.value.latest != null }
+        assertTrue(updater.state.value.showCard)
+        // "Later" on test build 925, then releases: release 920 is newer than 915, and its card shows.
+        updater.later()
+        assertFalse(updater.state.value.showCard)
+        updater.setChannel(nightly = false)
+        waitUntil { !updater.state.value.checking && updater.state.value.latest?.versionCode == 920 }
+        updater.state.value.let { s ->
+            assertEquals(0, s.dismissedCode)
+            assertTrue(s.available && s.showCard)
+        }
+        // Back on test builds, 925 stays set aside.
+        updater.setChannel(nightly = true)
+        waitUntil { !updater.state.value.checking }
+        assertEquals(925, updater.state.value.dismissedCode)
+        assertFalse(updater.state.value.showCard)
+    }
+
+    @Test
+    fun `a download from the channel left is not installed, and the chosen one is looked at`() {
+        val base = "http://10.0.2.2:8766"
+        val latch = CountDownLatch(1)
+        val github = FakeGitHub().apply {
+            routes["$base/stable/version.json"] = 200 to versionJson(910).toByteArray()
+            routes["$base/nightly/version.json"] = 200 to versionJson(920).toByteArray()
+            routes["$base/nightly/StreamShield.apk"] = 200 to apkBytes
+            // The test build's APK is slow to come.
+            slow = "$base/nightly/StreamShield.apk" to latch
+        }
+        shadowOf(context.packageManager).setCanRequestPackageInstalls(true)
+        val updater = updater(github, 905, base = base)
+        updater.setChannel(nightly = true)
+        waitUntil { !updater.state.value.checking && updater.state.value.latest?.versionCode == 920 }
+        updater.update()
+        waitUntil { "$base/nightly/StreamShield.apk" in github.asked }
+        assertTrue(updater.state.value.busy)
+        // Test builds off while it downloads.
+        github.asked.clear()
+        updater.setChannel(nightly = false)
+        latch.countDown()
+        waitUntil { "$base/stable/version.json" in github.asked && !updater.state.value.checking && !updater.state.value.busy }
+        updater.state.value.let { s ->
+            assertFalse(s.busy || s.installing)
+            assertEquals("", s.error)
+            assertEquals(UpdateChannel.STABLE, s.channel)
+            assertEquals(910, s.latest?.versionCode)
+        }
+        // Never handed to Android, and nothing left in the cache.
+        assertTrue(context.packageManager.packageInstaller.allSessions.isEmpty())
+        assertTrue(java.io.File(context.cacheDir, "update").listFiles().orEmpty().isEmpty())
     }
 
     @Test
@@ -239,7 +303,7 @@ class UpdateChannelTest {
         after.state.value.let { s ->
             assertTrue(s.aheadOfRelease)
             assertFalse(s.available || s.showCard)
-            assertEquals("Newer than the latest release; updates with the next one", appUpdateStatus(s))
+            assertEquals("Newer than the latest release", appUpdateStatus(s))
         }
         // The next release is offered.
         github.routes[UpdateRule.STABLE_VERSION_URL] = 200 to versionJson(930).toByteArray()
@@ -315,15 +379,10 @@ class UpdateChannelTest {
     }
 
     @Test
-    fun `test builds are off for a new install, a choice made stays, and it survives a backup`() = runBlocking {
+    fun `test builds are off until switched on, a choice made stays, and it survives a backup`() = runBlocking {
         assertFalse(ShieldPreferencesState().nightlyUpdates)
         val repo = UserPreferencesRepository(context)
-        // The first-start decision does not override a setting already there (chosen, or restored).
-        repo.setNightlyUpdates(false)
-        repo.settleNightlyUpdates(true)
-        assertFalse(repo.preferencesFlow.first().nightlyUpdates)
         repo.setNightlyUpdates(true)
-        repo.settleNightlyUpdates(false)
         assertTrue(repo.preferencesFlow.first().nightlyUpdates)
         val backup = repo.toBackupJson(repo.preferencesFlow.first())
         assertTrue(backup.getBoolean("nightlyUpdates"))

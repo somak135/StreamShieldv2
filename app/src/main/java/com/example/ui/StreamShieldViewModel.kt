@@ -3182,13 +3182,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     val updateState: StateFlow<com.example.update.UpdateUiState> = updater.state
 
     init {
-        // The channel (Settings → App → Test builds). The first start of a build with channels
-        // makes the updater's decision the setting (on for a phone that had been getting every
-        // push); from then on the setting leads, and a change looks at the new channel at once.
+        // The channel (Settings → App → Test builds; off, releases, until switched): the setting
+        // leads, also after a backup is restored, and a change looks at the new channel at once.
         // Read from DataStore itself, not `preferences` (its first value is the default, not
         // what is stored).
         viewModelScope.launch {
-            prefsRepo.settleNightlyUpdates(updater.state.value.channel == com.example.update.UpdateChannel.NIGHTLY)
             prefsRepo.preferencesFlow.map { it.nightlyUpdates }.distinctUntilChanged().collect { updater.setChannel(it) }
         }
         // Once a day: first 10 s after start (not to slow the first video), then looked at hourly.

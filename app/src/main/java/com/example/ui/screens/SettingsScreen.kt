@@ -1182,8 +1182,8 @@ internal fun appUpdateStatus(state: com.example.update.UpdateUiState, now: Long 
         state.available -> "Version ${state.latest?.versionCode} is available"
         state.checkFailed -> "Couldn't reach GitHub just now; tries again later"
         // A test build after switching to releases: kept until a newer release, never replaced
-        // by an older one.
-        state.aheadOfRelease -> "Newer than the latest release; updates with the next one"
+        // by an older one. One line beside Check now (the longer wording took two on the emulator).
+        state.aheadOfRelease -> "Newer than the latest release"
         state.nothingReleased && state.channel == com.example.update.UpdateChannel.STABLE && state.lastCheckAt > 0L ->
             "No release yet · checked ${formatAgo(state.lastCheckAt, now)}"
         state.lastCheckAt > 0L -> "Up to date · checked ${formatAgo(state.lastCheckAt, now)}"

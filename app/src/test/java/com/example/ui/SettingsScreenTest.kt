@@ -429,7 +429,7 @@ class SettingsScreenTest {
         // Never an older build: the version row says why nothing is offered.
         scrollTo("setting_app_version")
         compose.onNodeWithText("Version 920 · dev-abcdef1").assertExists()
-        compose.onNodeWithText("Newer than the latest release; updates with the next one").assertExists()
+        compose.onNodeWithText("Newer than the latest release").assertExists()
         compose.onNodeWithText("Check now").assertExists()
         compose.onAllNodesWithText("Update").assertCountEquals(0)
         // A release named after its tag, with nothing published yet.

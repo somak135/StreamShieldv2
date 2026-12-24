@@ -9,9 +9,11 @@
 # used before there were two channels, so keep it), the others GitHub's newest release marked
 # "latest" (.../releases/latest/download/version.json, the newest version tag's). The versionCode
 # is the run number in both, one counter, so a build is always newer than every build before it,
-# whichever channel either came from (the app never offers an older one). Pushes to main that only
-# change documentation, the sync post box (sync/server and its own workflow) or the browser
-# extension (extension/ and its own workflow) build nothing, so phones are not offered an
+# whichever channel either came from (the app never offers an older one). That holds for the code
+# too only because a version tag must hold the newest test build (tag the tip of main; the publish
+# job refuses an older commit, "Check that the tag holds the newest test build"). Pushes to main
+# that only change documentation, the sync post box (sync/server and its own workflow) or the
+# browser extension (extension/ and its own workflow) build nothing, so phones are not offered an
 # "update" with the same app (GitHub does not apply paths-ignore to tags: a version tag always
 # builds). (Those two workflow files were missing from the list until December 2026: a change to
 # the extension's release notes started an app build.) The same goes for notice.json, the notice
@@ -251,6 +253,33 @@ jobs:
             --prerelease \
             --title "StreamShield (latest build)" \
             --notes "$notes"
+
+      # A version tag must hold the newest test build (tag the tip of main). Every build's
+      # versionCode is its run number, so a tag on an older commit (an earlier build "that was
+      # tested", a hotfix branch) would get a higher code than newer test builds: phones on
+      # releases running a newer test build would be offered older code, which Android 12+
+      # installs without asking, and an older database version wipes the library (Room's
+      # destructive fallback also covers downgrades). The "latest" pre-release is made with
+      # --target "$GITHUB_SHA", so its targetCommitish is the commit it was built from. None (a
+      # new fork, or the seconds it is replaced): nothing to compare.
+      - name: Check that the tag holds the newest test build
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          nightly=$(gh release view latest --repo "$GITHUB_REPOSITORY" --json targetCommitish -q .targetCommitish 2>/dev/null || true)
+          if [ -z "$nightly" ]; then
+            echo "No \"latest\" test build to compare with."
+            exit 0
+          fi
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$nightly...$GITHUB_SHA" -q .status)
+          case "$status" in
+            identical|ahead)
+              echo "$GITHUB_REF_NAME (${GITHUB_SHA::7}) holds the newest test build (${nightly::7}): $status." ;;
+            *)
+              echo "::error::$GITHUB_REF_NAME (${GITHUB_SHA::7}) does not hold the newest test build (${nightly::7}; GitHub says \"$status\"). Its versionCode would be higher than that newer build's, so phones would be offered older code. Delete the tag and tag the tip of main. Nothing is published."
+              exit 1 ;;
+          esac
 
       # A version tag: a permanent release, marked as the repository's latest release, so
       # .../releases/latest leads to it. Its notes are GitHub's generated ones, with the signing

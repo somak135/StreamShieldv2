@@ -48,7 +48,9 @@ enum class UpdateChannel(val key: String) {
  * - Offered only to a copy signed with StreamShield's key ([AppSigning]): a copy signed with
  *   another key gets its updates from wherever it came from (AppUpdater checks that).
  * - From the chosen [UpdateChannel]. Never an older build: a phone that took test builds and
- *   switches to releases keeps its build until a newer release is out ([aheadOfRelease]).
+ *   switches to releases keeps its build until a newer release is out ([aheadOfRelease]). A
+ *   higher versionCode is also newer code: the workflow refuses a version tag on a commit older
+ *   than the newest test build (its code, the run number, would be higher than theirs).
  */
 object UpdateRule {
     /** StreamShield's home on GitHub (releases, the changelog, the sync guide). */
@@ -104,13 +106,12 @@ object UpdateRule {
     }
 
     /**
-     * The channel a phone takes when none is recorded yet: decided once, at the first start of a
-     * build that knows channels, and kept. A phone whose earlier build had already looked for
-     * updates ([keptTestBuild]: it kept a `version.json` from the "latest" pre-release) has been
-     * getting every push, and stays on test builds; a new install takes releases.
+     * The channel a phone takes until Test builds is switched: releases, for every phone, a new
+     * install as well as one that had been getting every push before channels existed (the
+     * owner's decision: test builds are opt-in, numbered releases for everyone else; the owner
+     * turns them on for his own phone). Once switched, the [recorded] channel.
      */
-    fun startChannel(recorded: UpdateChannel?, keptTestBuild: Boolean): UpdateChannel =
-        recorded ?: if (keptTestBuild) UpdateChannel.NIGHTLY else UpdateChannel.STABLE
+    fun startChannel(recorded: UpdateChannel?): UpdateChannel = recorded ?: UpdateChannel.STABLE
 
     /**
      * Whether an answer means "nothing published here", which is no update and no failure:
