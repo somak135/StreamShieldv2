@@ -34,9 +34,8 @@ import kotlin.random.Random
  * of being shown. Surfaces: the Music tab's Quick picks count only taps in Quick picks (Music's
  * other shelves are lists of their own); Home's For you counts taps on its videos in For you and
  * in Home's chips that show them (Recent, New to you, Watched and the topics show For you
- * filtered; a pick on screen there is logged as shown with its For you list, page and place, so
- * the tap matches it; the line also says it was first seen in a chip, `sf`, where its place on
- * screen is not that place: not used in the fit yet). Openings logged before lists were (no
+ * filtered; what those chips show is not logged, by the owner's choice of 24 December 2026, so
+ * such a tap counts only against the pick's showing on For you). Openings logged before lists were (no
  * list, page or surface; for up to 90 days after the update) match by video id within a day,
  * for any surface, as they did then. Then, in this order:
  * - rejected (weight [FEEDBACK_WEIGHT]): "Not interested" or a dislike of the pick within

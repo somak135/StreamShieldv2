@@ -234,7 +234,7 @@ class RecHousekeepingTest {
     }
 
     @Test
-    fun `a pick seen in a chip counts as shown in for you and an opening from the chip matches it`() = runBlocking<Unit> {
+    fun `an opening from a chip matches the pick's showing on for you`() = runBlocking<Unit> {
         val file = File(context.filesDir, "for_you.json")
         file.writeText(
             JSONObject().put("v", 2).put("at", System.currentTimeMillis()).put("gen", 5)
@@ -244,27 +244,19 @@ class RecHousekeepingTest {
         RecLog(context, RecLog.HOME_FILE).clear()
         val repo = ForYouRepository(context)
         repo.load()
-        // On screen only in Recent, next to a subscription upload that is not in For you.
-        repo.markSeen(listOf("uploadCCCCC", "videoBBBBBB"), RecLog.SURFACE_HOME_CHIP)
-        repo.markSeen(listOf("videoBBBBBB"))   // seen again (For you itself): one shown line
-        repo.markSeen(listOf("videoAAAAAA"))   // seen on For you first
+        // On screen in For you; an id that is not in the list is left out.
+        repo.markSeen(listOf("uploadCCCCC", "videoBBBBBB"))
         repo.persist()
         val seen = JSONObject(file.readText()).getJSONArray("seen")
-        assertEquals("impressions for the next list, the upload left out", listOf("videoAAAAAA", "videoBBBBBB"),
-            (0 until seen.length()).map { seen.getString(it) }.sorted())
+        assertEquals(listOf("videoBBBBBB"), (0 until seen.length()).map { seen.getString(it) })
 
+        // Then opened from Recent or New to you (Home's chips report nothing as shown themselves).
         repo.opened("videoBBBBBB", RecLog.SURFACE_HOME_CHIP)
         val (shown, opened) = repo.readLog(0L)
-        val s = shown.single { it.id == "videoBBBBBB" }
+        val s = shown.single()
         assertEquals("the list, page and place it has in For you", listOf(5, 0, 1), listOf(s.generation, s.page, s.position))
-        assertEquals("first seen in a chip", RecLog.SURFACE_HOME_CHIP, s.surface)
-        assertEquals("seen on For you: no surface written", "", shown.single { it.id == "videoAAAAAA" }.surface)
         val lines = File(context.filesDir, RecLog.HOME_FILE).readLines().filter { it.contains("\"t\":\"s\"") }
-        assertEquals(1, lines.count { it.contains("\"sf\":\"hc\"") })
-        // The compact reader still reads the line (the learner).
-        val (rows, _) = RecLog(context, RecLog.HOME_FILE).readCompact(0L, RecRanker.home())
-        assertEquals(setOf("videoAAAAAA", "videoBBBBBB"), rows.ids.toSet())
-        assertEquals(1, rows.position[rows.ids.indexOf("videoBBBBBB")])
+        assertEquals("no surface on shown lines", 0, lines.count { it.contains("\"sf\"") })
         val o = opened.single()
         assertEquals(listOf(5, 0, 1), listOf(o.generation, o.page, o.place))
         // The learner finds the chip's opening for that shown line.
@@ -286,9 +278,8 @@ class RecHousekeepingTest {
         repo.load()
         repo.markSeen(listOf("videoAAAAAA", "videoBBBBBB"))
         repo.opened("videoBBBBBB")
-        // Home comes back from the video and reports what is on screen again (For you and a chip).
+        // Home comes back from the video and reports what is on screen again.
         repo.markSeen(listOf("videoAAAAAA", "videoBBBBBB"))
-        repo.markSeen(listOf("videoBBBBBB"), RecLog.SURFACE_HOME_CHIP)
         repo.persist()
         fun seenIn(f: File) = JSONObject(f.readText()).getJSONArray("seen").let { a -> (0 until a.length()).map { a.getString(it) } }
         assertEquals("no impression for the opened pick in the next list", listOf("videoAAAAAA"), seenIn(file))

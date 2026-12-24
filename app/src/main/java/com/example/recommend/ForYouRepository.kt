@@ -34,10 +34,10 @@ import kotlin.random.Random
  * the cache and what was shown in a file so Home shows the last list at once on the next start.
  *
  * A list (generation) is ordered once per refresh; Home shows it page by page and asks for
- * more ([extend]) at the end. Videos that were on screen ([markSeen]: on For you, or in Home's
- * chips that show its videos) count as shown when the next list is made. Each video's page (0 =
- * the refresh, 1.. = each "load more") and place when it was listed go to the log with it, and
- * with its opening. The file is written only when something in it changed.
+ * more ([extend]) at the end. Videos that were on screen in For you ([markSeen]; not Home's
+ * other chips) count as shown when the next list is made. Each video's page (0 = the refresh,
+ * 1.. = each "load more") and place when it was listed go to the log with it, and with its
+ * opening. The file is written only when something in it changed.
  */
 class ForYouRepository(private val context: Context) {
 
@@ -296,16 +296,13 @@ class ForYouRepository(private val context: Context) {
     }
 
     /**
-     * Videos of the list that were on screen in Home: on For you itself, or in a chip's list that
-     * shows For you's videos (Recent, New to you, Watched, a topic: For you filtered). Wherever it
-     * was seen, a video counts as shown when the next list is made (an impression), and it is
-     * logged as shown once per list, with the list, page and place it has in For you, so an
-     * opening from a chip ([opened], [RecLog.SURFACE_HOME_CHIP]) matches it; [surface] says where
-     * it was on screen first (written in the shown line when not For you itself: there its place
-     * on screen is not its place in For you). Ids not in the current list are left out, and a
-     * video opened from this list does not count as shown again.
+     * Videos of the list that were on screen in For you (Home's other chips report none: the
+     * owner's choice, 24 December 2026). A video counts as shown when the next list is made (an
+     * impression), and it is logged as shown once per list, with its list, page and place. Ids
+     * not in the current list are left out, and a video opened from this list does not count as
+     * shown again.
      */
-    fun markSeen(videoIds: Collection<String>, surface: String = RecLog.SURFACE_HOME) {
+    fun markSeen(videoIds: Collection<String>) {
         val now = System.currentTimeMillis()
         val state = _state.value
         synchronized(this) {
@@ -320,8 +317,7 @@ class ForYouRepository(private val context: Context) {
                 val p = places[id]
                 log.shown(
                     id, now, state.generation, p?.place ?: index, itemFeatures[id].orEmpty(), v.title, v.channelName,
-                    page = p?.page ?: -1, channelKey = v.channelKey,
-                    surface = if (surface == RecLog.SURFACE_HOME) "" else surface
+                    page = p?.page ?: -1, channelKey = v.channelKey
                 )
             }
         }
