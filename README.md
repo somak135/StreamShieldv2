@@ -97,18 +97,23 @@ com.aistudio.streamshield.vytkzp
 CA:5B:D1:DC:4C:F8:05:F1:1F:A4:C1:6A:E1:F9:8A:07:E8:4B:9C:EF:AE:B7:94:14:F1:4F:33:C6:83:B6:C0:86
 ```
 
-**On a computer**, before installing, with `apksigner` from the Android SDK's build tools:
+**On a computer**, before installing, with `apksigner` from the Android SDK's build tools
+(the SDK's `build-tools/<version>` folder; on Windows it is `apksigner.bat`):
 
 ```sh
 apksigner verify --print-certs StreamShield.apk
 ```
 
+`apksigner` needs Java: without it, it stops with "JAVA_HOME is not set". Android Studio's own
+Java works: set `JAVA_HOME` to its `jbr` folder. Newer Java may print a few warnings first;
+they do not matter.
+
 The line `Signer #1 certificate SHA-256 digest` must read
 `ca5bd1dc4cf805f11fa4c16ae1f98a07e84b9cefaeb79414f14f33c683b6c086` (the same value, without the
-colons). The release notes on the download page give it too. If it does not match, do not
-install the file: it was not built by this project. Copies built elsewhere (Google AI Studio,
-someone else's build of this project) carry another key, which is why they do not install over
-this one.
+colons). The release notes on the download page give it too, read from that very APK: the
+build publishes nothing signed with another key. If it does not match, do not install the file:
+it was not built by this project. Copies built elsewhere (Google AI Studio, someone else's build
+of this project) carry another key, which is why they do not install over this one.
 
 ## Bring your YouTube subscriptions and history
 
@@ -209,12 +214,14 @@ Step by step, what to avoid and what to do if something goes wrong:
     ready;
   - the SponsorBlock API (`sponsor.ajay.app`), which receives the ID of each video you open, while
     SponsorBlock is on;
-  - this project's GitHub page (`github.com`), once a day while **Check for updates** is on
-    (Settings → App), to see whether a newer version exists, and to download it when you tap
-    **Update**;
-  - this project's notice file (`notice.json` on GitHub's `raw.githubusercontent.com`), once a
-    day: the same short file for everyone, in which the project warns when a change on YouTube's
-    side has broken something and says what to do; a notice shows until you dismiss it;
+  - this project's GitHub page, once a day while **Check for updates** is on (Settings → App)
+    and when you tap **Check now** there: `github.com` and GitHub's file servers under
+    `githubusercontent.com`, which its downloads come from, to see whether a newer version
+    exists and to download it when you tap **Update**; and, in the same check, the notice file
+    (`notice.json` on `raw.githubusercontent.com`), the same short file for everyone, in which
+    the project warns when a change on YouTube's side has broken something and says what to do
+    (a notice shows until you dismiss it). With **Check for updates** off, none of these is
+    asked unless you tap **Check now**;
   - only if you turn on Ask (off by default): Google's Gemini API
     (`generativelanguage.googleapis.com`), with your own key. For each video you open Ask on, it
     receives the video's title, channel, description and captions (or its link, when it has none,
@@ -227,14 +234,16 @@ Step by step, what to avoid and what to do if something goes wrong:
     phone with a key only your devices have (it travels in the code you scan) before anything is
     sent, so the post box cannot read it. It sees random numbers for your library and devices,
     how much is sent and when, and your IP address. Stopping sync on a phone keeps its library on
-    the phone. When the phone's own lookup cannot find the post box's address (a brand-new post
-    box can take a while to be known), the app asks Cloudflare's DNS over HTTPS
-    (`cloudflare-dns.com`) for that address alone.
+    the phone.
   - only while you set up a post box from the app (Settings → Sync → **This is my first
     device**): Cloudflare's page for making a key (`dash.cloudflare.com`), opened in your
     browser, and Cloudflare's API (`api.cloudflare.com`), which the app calls with the key you
     paste to make the post box in your own Cloudflare account. The key is never saved: the app
     forgets it once the post box is made, or 30 minutes after a setup that stopped.
+  - for sync and post box setup only, when the phone's own lookup cannot find a name (a
+    brand-new post box can take a while to be known): Cloudflare's DNS over HTTPS
+    (`cloudflare-dns.com`), asked for that name alone, which is the post box's address or,
+    during setup, one of Cloudflare's own.
 
 ## Limitations
 
@@ -282,12 +291,13 @@ download link above points to; nothing is published when a test fails.
 ## Contributing and documentation
 
 Found a problem? [Open an issue](https://github.com/somak135/StreamShieldv2/issues/new/choose)
-and pick **Something is not working**. It asks what you did and what happened, and for the
-first line of **Settings** → **Diagnostics** (at the bottom) → **Copy**, which names your
-version; the whole copy gives the numbers that help find out why (it includes the title of the
-last video you played; remove it if you like). Ideas go under **Idea or request**. Pull requests
-are welcome too: GitHub Actions builds every pull request and runs the app's unit and
-page-script tests, and the extension's or post box's own tests when those change.
+and pick **Something is not working**. It asks what you did and what happened, and for the top
+lines of **Settings** → **Diagnostics** (at the bottom) → **Copy**, which name your version,
+phone, Android and WebView; the whole copy gives the numbers that help find out why (it
+includes the title of the last video you played; remove it if you like). Ideas go under
+**Idea or request**. Pull requests are welcome too: GitHub Actions builds every pull request
+and runs the app's unit and page-script tests, and the extension's or post box's own tests when
+those change.
 
 - [CHANGELOG.md](CHANGELOG.md): what changed.
 - [docs/SYNC.md](docs/SYNC.md): setting up sync, for everyone.

@@ -63,8 +63,9 @@ build will be number 48 or higher. `main` is the only branch: the PC work was me
 and the tag `before-youtube-feel` marks `main` before it (`f9aedca`). The fork has no version
 tag yet.
 
-**The owner's phone** (Pixel 9 Pro, WebView 159) runs the `eba6773` build from GitHub, installed
-2026-12-22.
+**The owner's phone** (Pixel 9 Pro, WebView 159) runs a GitHub build from 45 on: on 2026-12-24
+it set up the owner's post box with **This is my first device**, which came with build 45, and
+syncs with the owner's laptop. The exact number was not checked (Settings → App shows it).
 
 ## 2. What changed in the PC phase (2026-12-20 to 12-22)
 
@@ -113,10 +114,12 @@ first:
 
 Tests (2026-12-24, at `5cfc2a9`): 328 `shield.js` checks (`tools/shield-js-test/shield.test.mjs`),
 375 JVM/Robolectric app unit tests (passed in build 46; no app code changed since), 116
-extension tests and 81 post box tests pass. GitHub
-Actions runs the app's unit tests and the `shield.js` checks on every push to `main` that
-changes the app and on every pull request, and publishes nothing if they fail; the extension's
-and the post box's workflows run their own tests when those parts change.
+extension tests and 81 post box tests pass. GitHub Actions runs the app's unit tests and the
+`shield.js` checks on every push to `main` that changes the app and on every pull request, and
+publishes nothing if they fail or if the APK is not signed with the shared key; the extension's
+and the post box's workflows run their own tests when those parts change. Until that workflow
+change reaches GitHub, the `shield.js` checks have run only on Windows PCs: watch their first
+runs on GitHub's Linux machines for checks that fail on timing.
 
 The PC's emulator (Google Play image, Android 17) plays YouTube, unlike AI Studio's; changes
 were checked there as they were made (measurements in AGENTS and the CHANGELOG). It shows Doze
