@@ -33,8 +33,9 @@
  *  14. Original audio and titles (config.originalAudio): dubs are taken out of the player
  *      response; titles YouTube translated show the original again.
  *  15. YouTube's bot check ("Sign in to confirm you're not a bot") is reported to the app.
- *  16. The Shorts tab (role 'shorts'): the app's Shorts first, Like / Dislike as thumbs, nothing
- *      that slows the swipe, Back closes YouTube's panels.
+ *  16. The Shorts tab (role 'shorts'): the app's Shorts first, Like / Dislike as thumbs, Save in the
+ *      app's playlists, nothing that slows the swipe, Back closes YouTube's panels; Shorts tapped
+ *      on video pages go to the Shorts tab while "Hide Shorts" is off.
  *
  * Native side talks to this script through window.__streamShield.* and receives events through
  * window.StreamShieldBridge (an @JavascriptInterface object).
@@ -1881,6 +1882,14 @@
             report('onOpenVideo', link.url);
             return;
         }
+        // Player page with "Hide Shorts" off (the Shorts shelf under videos): a Short plays in
+        // the app's Shorts tab, not in this page (where a swipe down would minimize it).
+        if (isPlayerRole() && config.hideShorts === false && !isMusicSite() && /^https:\/\/[^\/]+\/shorts\/[A-Za-z0-9_-]{11}/.test(link.url)) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            report('onOpenVideo', link.url);
+            return;
+        }
         if (isBrowsePage() && link.video) {
             e.preventDefault();
             e.stopImmediatePropagation();
@@ -2454,7 +2463,10 @@
         lastPointerAt = Date.now();
         lastPointerTarget = e.target;
         pendingPlayTap = null;
-        if (isBrowsePage() || e.isPrimary === false) return;
+        // Not on the Shorts tab: every swipe starts with a pointerdown there, and the search
+        // below (the whole carousel, boxes and styles) could force a layout as the drag begins;
+        // a tap on a Short pauses through YouTube's own reel player.
+        if (isBrowsePage() || isShortsRole() || e.isPrimary === false) return;
         var control = playPauseControlAt(e.clientX, e.clientY);
         var v = control && findVideo();
         if (!v || v.ended || adActive) return;
@@ -3684,8 +3696,12 @@
         ', button[aria-label*="like this video" i]';
     var LIKE_LABEL = /^(i )?like this video\b|^like$/i;
     var DISLIKE_LABEL = /^(i )?dislike this video\b|^dislike$/i;
+    // Comments (their Like stays YouTube's), also in the newer panels Shorts open (December 2026:
+    // engagement-panel-view-model, comment-view-model); a label naming a comment is one too.
     var COMMENT_AREA = 'ytm-comment-renderer, ytm-comment-thread-renderer, ytm-comments-entry-point-header-renderer, ' +
-        'ytm-engagement-panel-section-list-renderer, ytm-comment-action-buttons-renderer';
+        'ytm-engagement-panel-section-list-renderer, ytm-comment-action-buttons-renderer, ' +
+        'engagement-panel-view-model, comment-view-model, ytm-comment-view-model, ytm-comment-thread-view-model';
+    var COMMENT_LABEL = /\bcomment|\breply\b/i;
     var LIKED_CSS = '[data-ss-like="1"], [data-ss-like="1"] * { color: #3ea6ff !important; fill: #3ea6ff !important; }';
     var likeCache = { id: '', value: null, at: 0 };
     var lastLikeTap = 0;
@@ -3705,9 +3721,10 @@
         if (location.pathname !== '/watch' && !/^\/shorts\//.test(location.pathname)) return null;
         var btn = target && target.closest && target.closest('button, [role="button"]');
         if (!btn || btn.closest(COMMENT_AREA)) return null;
+        var label = (btn.getAttribute('aria-label') || '').trim();
+        if (COMMENT_LABEL.test(label)) return null;
         var kind = likeKindOf(btn);
         if (!kind) return null;
-        var label = (btn.getAttribute('aria-label') || '').trim();
         if (!/this video/i.test(label) && !btn.closest(LIKE_HOSTS)) return null;
         return { btn: btn, kind: kind };
     }
@@ -4366,9 +4383,12 @@
         setIconPath(dislike.querySelector('button'), state === 'dislike' ? THUMB_DOWN_ON : THUMB_DOWN);
     }
 
-    // YouTube builds the Short's overlay anew ~0.1-0.3 s after each swipe. Watching only the
-    // part of the page that holds it (its childList, not the whole document nor attributes)
-    // puts the app's buttons in within the same frame, with no flash of YouTube's own.
+    // YouTube builds the Short's overlay anew ~0.1-0.3 s after each swipe. Watching the part of
+    // the page that holds it (.video-wrapper: the player and the overlay; elements added or
+    // removed below it, not attributes or text, not the whole document) puts the app's buttons
+    // in within the same frame, with no flash of YouTube's own. Measured on the emulator
+    // (December 2026): no callback in 30 s of playback, about 9 per swipe (batched into one
+    // microtask each, a query or two; the buttons are made once per Short).
     var overlayWatched = null;
     var overlayObserver = null;
     var overlayMarkPending = false;
@@ -4416,6 +4436,45 @@
             if (!id || Date.now() - lastShortShare < 600) return;
             lastShortShare = Date.now();
             report('onShareLink', 'https://www.youtube.com/shorts/' + id);
+        }, true);
+    });
+
+    // "Save to playlist" in the Short's menu (YouTube's top bar "More actions" sheet) asks to sign
+    // in: the app's own playlist sheet opens instead (onSaveVideo), and YouTube's menu closes.
+    // Found by the item's text (a list item of a few words), not by YouTube's class names.
+    var SAVE_ITEM_LABEL = /^save( to playlist)?$/i;
+    var lastShortSave = 0;
+
+    function shortsSaveItemAt(target) {
+        if (!isShortsRole() || !target || target.nodeType !== 1 || !target.closest) return null;
+        // A Short's own title or channel line that happens to read "Save" is not the menu item.
+        if (target.closest('yt-shorts-video-title-view-model, yt-reel-channel-bar-view-model')) return null;
+        var el = target;
+        for (var d = 0; d < 6 && el && el !== document.body; d++, el = el.parentElement) {
+            var t = spacedText(el);
+            if (t.length > 40) return null;
+            if (t && SAVE_ITEM_LABEL.test(t)) {
+                // The whole item (its parents with the same text), as the share item is found.
+                while (el.parentElement && el.parentElement !== document.body && spacedText(el.parentElement) === t) el = el.parentElement;
+                return el;
+            }
+        }
+        return null;
+    }
+
+    ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'click'].forEach(function (type) {
+        window.addEventListener(type, function (e) {
+            if (swipeMayStartHere(e)) return;
+            var item = shortsSaveItemAt(e.target);
+            if (!item) return;
+            e.stopImmediatePropagation();
+            if (e.type !== 'click') return;
+            e.preventDefault();
+            var id = currentVideoId();
+            if (!id || Date.now() - lastShortSave < 600) return;
+            lastShortSave = Date.now();
+            report('onSaveVideo', id);
+            closeMenuOf(item);
         }, true);
     });
 

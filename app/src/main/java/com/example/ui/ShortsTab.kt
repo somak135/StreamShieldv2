@@ -59,30 +59,55 @@ object ShortsTab {
 enum class ShortsCommand { PLAY_SHORTS, PAUSE_SHORTS, PAUSE_PLAYER }
 
 /**
- * One thing plays at a time, as in the YouTube app: the Shorts tab coming into view pauses a
- * video or song that plays (its mini-player waits, paused, on the other tabs), and Shorts play
- * only while the tab is in view (not behind a video, a page, Settings, in the background, with
- * the screen off or in picture-in-picture). A Short that played when the tab was left plays
- * again when it comes back; one paused stays paused. Whichever starts last wins: the player
- * started from the notification or a headset pauses the Short, and the reverse.
+ * The app's player (a video, a song or a download) as [ShortsPlayback] needs it: [playing] now,
+ * and [goesOn]: it has something loaded that plays or would go on by itself (autoplay of the next
+ * video, YouTube Music's next song), i.e. it was not paused by the person.
+ */
+data class ShortsPlayerNow(val playing: Boolean, val goesOn: Boolean = playing) {
+    companion object {
+        /** From the player's state: loaded and playing, or loaded and not paused by the person. */
+        fun of(videoId: String, playing: Boolean, userPaused: Boolean): ShortsPlayerNow =
+            ShortsPlayerNow(playing, videoId.isNotBlank() && (playing || !userPaused))
+    }
+}
+
+/**
+ * One thing plays at a time, as in the YouTube app. Two separate inputs:
+ * - the Shorts tab coming into view ([update]'s `shown`: the tab tapped, a video minimized over
+ *   it, a channel page closed): the app's player pauses if it plays or would go on by itself
+ *   (its mini-player waits, paused, on the other tabs; a video that just ended does not autoplay
+ *   the next one behind the Short), and a Short that played when the tab was left plays again;
+ * - the app around it (`visible`: on screen, not in picture-in-picture, no Settings over it).
+ *   Leaving pauses the Short; coming back plays it again only if it played when left and the
+ *   player is not playing now. Coming back never pauses the player: a song started from the lock
+ *   screen, the notification, a headset or a car while the app was away goes on, and so does a
+ *   video expanded from picture-in-picture.
+ * Shorts play only while both hold. Whichever starts last wins: the player started from the
+ * notification or a headset pauses the Short, and a Short started pauses the player.
  */
 class ShortsPlayback {
-    private var active = false
+    private var shown = false
+    private var visible = false
     /** The Short played when the tab was left (a new page starts by itself). */
     private var resumeOnReturn = false
 
-    /** The tab came into view ([active]) or went out of it. */
-    fun onActiveChanged(active: Boolean, playerPlaying: Boolean, shortsPlaying: Boolean): List<ShortsCommand> {
-        if (active == this.active) return emptyList()
-        this.active = active
-        return if (active) {
-            buildList {
-                if (playerPlaying) add(ShortsCommand.PAUSE_PLAYER)
-                if (resumeOnReturn) add(ShortsCommand.PLAY_SHORTS)
+    private val active get() = shown && visible
+
+    /** The tab's page came into view or went ([shown]), or the app around it ([visible]). */
+    fun update(shown: Boolean, visible: Boolean, player: ShortsPlayerNow, shortsPlaying: Boolean): List<ShortsCommand> {
+        val wasActive = active
+        val cameIntoView = shown && !this.shown
+        this.shown = shown
+        this.visible = visible
+        return buildList {
+            if (cameIntoView && player.goesOn) add(ShortsCommand.PAUSE_PLAYER)
+            if (active && !wasActive) {
+                if (resumeOnReturn && (cameIntoView || !player.playing)) add(ShortsCommand.PLAY_SHORTS)
+                resumeOnReturn = false
+            } else if (!active && wasActive) {
+                resumeOnReturn = shortsPlaying
+                add(ShortsCommand.PAUSE_SHORTS)
             }
-        } else {
-            resumeOnReturn = shortsPlaying
-            listOf(ShortsCommand.PAUSE_SHORTS)
         }
     }
 

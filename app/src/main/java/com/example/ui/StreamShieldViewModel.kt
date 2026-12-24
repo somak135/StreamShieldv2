@@ -120,6 +120,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -404,8 +405,17 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     private val backup = BackupManager(database, prefsRepo, syncEngine.recorder)
     private val offlineDao = database.offlineDao()
 
+    private val _preferencesLoaded = MutableStateFlow(false)
+    /**
+     * The stored preferences have been read; until then [preferences] holds the defaults (e.g.
+     * "Hide Shorts" on), so what depends on a setting that is often changed waits for this: the
+     * bottom tabs (no fifth tab popping in) and a Shorts link opened at a cold start.
+     */
+    val preferencesLoaded: StateFlow<Boolean> = _preferencesLoaded.asStateFlow()
+
     // Eager: the page script reads the current config synchronously at document start.
     val preferences: StateFlow<ShieldPreferencesState> = prefsRepo.preferencesFlow
+        .onEach { _preferencesLoaded.value = true }
         .stateIn(viewModelScope, SharingStarted.Eagerly, ShieldPreferencesState())
 
     /** The stored theme setting (not [preferences]' default before it is read), and each change. */
@@ -754,17 +764,25 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             tab == AppTab.SHORTS && !expanded && browse != AppTab.SHORTS && !hide
         }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
-    /** ... and can be watched: the app on screen, not in picture-in-picture, no Settings over it. */
+    /** The app around the Shorts tab can be watched: on screen, not in picture-in-picture, no Settings over it. */
+    private val shortsWatchable: Flow<Boolean> =
+        combine(_appVisible, _isInPipMode, _showSettings) { visible, pip, settings -> visible && !pip && !settings }
+            .distinctUntilChanged()
+
+    /** ... and can be watched ([shortsShown] and [shortsWatchable]). */
     val shortsActive: StateFlow<Boolean> =
-        combine(shortsShown, _appVisible, _isInPipMode, _showSettings) { shown, visible, pip, settings ->
-            shown && visible && !pip && !settings
-        }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, false)
+        combine(shortsShown, shortsWatchable) { shown, watchable -> shown && watchable }
+            .distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     init {
+        // Two inputs, not one: the tab coming into view pauses the player, the app coming back
+        // (from the background, PiP or Settings) never does (ShortsPlayback).
         viewModelScope.launch {
-            shortsActive.collect { active ->
-                runShortsCommands(shortsPlayback.onActiveChanged(active, _videoState.value.isPlaying, _shortsPlaying.value))
-                if (!active) saveShortsSeen()
+            combine(shortsShown, shortsWatchable) { shown, watchable -> shown to watchable }.collect { (shown, watchable) ->
+                val video = _videoState.value
+                val player = ShortsPlayerNow.of(video.videoId, video.isPlaying, video.pageUserPaused)
+                runShortsCommands(shortsPlayback.update(shown, watchable, player, _shortsPlaying.value))
+                if (!shown || !watchable) saveShortsSeen()
             }
         }
         // Whichever starts last wins: the player started (notification, headset, a video opened).
@@ -837,6 +855,59 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     }
 
     /**
+     * The watch history was cleared (here, or another device's clear arrived by sync): the
+     * Shorts seen in the tab are viewing history too and go with it (main thread).
+     */
+    private fun forgetShortsSeen() {
+        shortsSeen.clear()
+        shortsSeenSnapshot = emptySet()
+        shortsSeenDirty = false
+        viewModelScope.launch(Dispatchers.IO) {
+            getApplication<Application>().getSharedPreferences(SHORTS_PREFS, android.content.Context.MODE_PRIVATE)
+                .edit().remove(SHORTS_SEEN_KEY).apply()
+        }
+    }
+
+    /**
+     * [videoId] is a Short (liked, disliked or saved in the Shorts tab): kept with the Shorts seen
+     * there and written now, so the library opens it in the tab later, also after a crash.
+     */
+    private fun rememberShort(videoId: String) {
+        if (shortsSeen.add(videoId)) {
+            while (shortsSeen.size > ShortsTab.SEEN_MAX) shortsSeen.remove(shortsSeen.first())
+            shortsSeenSnapshot = shortsSeen.toSet()
+            shortsSeenDirty = true
+        }
+        saveShortsSeen()
+    }
+
+    /** A Short the app knows as one: in the subscriptions' feed, or played in the Shorts tab. */
+    private fun isKnownShort(videoId: String): Boolean =
+        videoId in shortsSeenSnapshot || feed.value.any { it.videoId == videoId && it.isShort }
+
+    private val _shortsSaveTarget = MutableStateFlow<DownloadTarget?>(null)
+    /** "Save to playlist" in a Short's menu: the app's playlist sheet for this Short (null: closed). */
+    val shortsSaveTarget: StateFlow<DownloadTarget?> = _shortsSaveTarget.asStateFlow()
+
+    /** "Save to playlist" was tapped in YouTube's menu of the Short on screen (no sign-in prompt). */
+    fun onShortsSave(videoId: String) {
+        if (videoId.isBlank()) return
+        val short = lastShort?.takeIf { it.videoId == videoId }
+        rememberShort(videoId)
+        _shortsSaveTarget.value = DownloadTarget(
+            videoId = videoId,
+            title = short?.title.orEmpty(),
+            channelName = short?.channel.orEmpty(),
+            channelId = short?.channelId.orEmpty(),
+            durationSec = short?.bestDurationSec ?: 0
+        )
+    }
+
+    fun closeShortsSave() {
+        _shortsSaveTarget.value = null
+    }
+
+    /**
      * Where the Shorts page starts ([resumeId]: the Short it was left on, after the page was let
      * go) and the app's own Shorts to show first (ShortsTab.startQueue).
      */
@@ -851,8 +922,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
      * app (with "Hide Shorts" on, the player page does, as before). Back returns to the tab it
      * came from. Returns false if [url] is not for the tab.
      */
-    private fun openShort(url: String): Boolean {
-        if (preferences.value.hideShorts || ShortsTab.shortId(url) == null) return false
+    private fun openShort(url: String, hideShorts: Boolean = preferences.value.hideShorts): Boolean {
+        if (hideShorts || ShortsTab.shortId(url) == null) return false
         _showSettings.value = false
         _showActionsSheet.value = false
         _playerExpanded.value = false
@@ -1809,6 +1880,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     // ---------------------------------------------------------------------------------------
 
     fun clearWatchHistory() {
+        forgetShortsSeen()
         viewModelScope.launch(Dispatchers.IO) {
             library.clearHistory()
             homeTopics.clear()
@@ -1829,6 +1901,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         homeTopics.removeBefore(before)
         forYou.clearLogBefore(before)
         musicForYou.clearLogBefore(before)
+        // The Shorts seen in the tab have no times: all of them go.
+        viewModelScope.launch(Dispatchers.Main) { forgetShortsSeen() }
     }
 
     fun deleteHistoryEntry(videoId: String) {
@@ -1854,7 +1928,20 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
      * (results, channels, playlists) in the browse page.
      */
     fun openInPlayer(url: String) {
+        if (ShortsTab.shortId(url) != null && !_preferencesLoaded.value) {
+            // A Shorts link opened at a cold start arrives before the settings are read (the
+            // defaults have "Hide Shorts" on): where it plays waits for the stored setting.
+            viewModelScope.launch {
+                val hideShorts = prefsRepo.preferencesFlow.first().hideShorts
+                if (!openShort(url, hideShorts)) openInPlayerNow(url)
+            }
+            return
+        }
         if (openShort(url)) return
+        openInPlayerNow(url)
+    }
+
+    private fun openInPlayerNow(url: String) {
         if (!isYouTubeVideoPage(url) && !url.startsWith(MUSIC_HOME_URL)) {
             openBrowse(url)
             return
@@ -1942,9 +2029,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun openVideo(videoId: String, startSec: Int = 0) {
-        // A Short from the app's lists (the subscriptions' feed) plays in the Shorts tab, as in
-        // the YouTube app, while that tab is there.
-        if (startSec == 0 && feed.value.any { it.videoId == videoId && it.isShort } && openShort("${ShortsTab.FEED_URL}/$videoId")) return
+        // A Short from the app's lists (the subscriptions' feed, or one played in the Shorts tab
+        // and then liked or saved) plays in the Shorts tab, as in the YouTube app, while that
+        // tab is there.
+        if (startSec == 0 && isKnownShort(videoId) && openShort("${ShortsTab.FEED_URL}/$videoId")) return
         _miniPlayerDismissedFor.value = ""
         openInPlayer(watchUrl(videoId, startSec))
     }
@@ -3224,6 +3312,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         // The video's title and channel for the library: the player's video, or the Short on
         // screen in the Shorts tab.
         val video = _videoState.value.takeIf { it.videoId == videoId } ?: lastShort?.takeIf { it.videoId == videoId }
+        // A Short liked or disliked in the Shorts tab opens there again from the library.
+        if (video != null && video !== _videoState.value) rememberShort(videoId)
         viewModelScope.launch(Dispatchers.IO) {
             if (video != null) rememberCurrent(video)
             val liked = videoId in likedSnapshot

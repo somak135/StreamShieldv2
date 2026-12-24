@@ -156,6 +156,7 @@ function bridgeInit(config) {
       onVideoTopics: function (j) { window.__bridgeLog.push(['topics', JSON.parse(j)]); },
       onChannelAvatars: function (j) { window.__bridgeLog.push(['avatars', JSON.parse(j)]); },
       onShareLink: function (u) { window.__bridgeLog.push(['share', u]); },
+      onSaveVideo: function (id) { window.__bridgeLog.push(['saveVideo', id]); },
       onAsk: function (id) { window.__bridgeLog.push(['ask', id]); },
       onAskTranscript: function (j) { window.__bridgeLog.push(['askTranscript', JSON.parse(j)]); },
       onBotCheck: function (j) { window.__bridgeLog.push(['botCheck', JSON.parse(j)]); },
@@ -3433,6 +3434,74 @@ async function openShortsPage(config = {}) {
     const panel = await page.evaluate(() => window.__streamShield.shortsBack());
     check('Back closes the comments panel', panel === true && (await page.evaluate(() => !document.querySelector('ytm-engagement-panel-section-list-renderer'))));
 
+    // "Save to playlist" in YouTube's menu of the Short: the app's sheet, not YouTube's sign-in.
+    await page.evaluate(() => {
+        window.__ytSave = 0; window.__ytCaptions = 0;
+        history.pushState({}, '', location.pathname + '#bottom-sheet');
+        const menu = document.createElement('div');
+        menu.id = 'ytMenu';
+        menu.setAttribute('role', 'dialog');
+        const item = (id, text, counter) => {
+            const el = document.createElement('yt-list-item-view-model');
+            el.id = id;
+            el.style.cssText = 'display:block;height:48px';
+            const inner = document.createElement('div');
+            const label = document.createElement('span');
+            label.className = 'label';
+            label.textContent = text;
+            inner.appendChild(label);
+            el.appendChild(inner);
+            el.addEventListener('click', () => { window[counter]++; });
+            return el;
+        };
+        menu.appendChild(item('saveItem', 'Save to playlist', '__ytSave'));
+        menu.appendChild(item('captionsItem', 'Captions', '__ytCaptions'));
+        document.body.appendChild(menu);
+    });
+    await page.click('#saveItem .label');
+    await sleep(250);
+    await page.click('#captionsItem .label');
+    await sleep(50);
+    const saved = await page.evaluate(() => ({ log: window.__bridgeLog.filter((e) => e[0] === 'saveVideo').map((e) => e[1]),
+        yt: window.__ytSave, captions: window.__ytCaptions, hash: location.hash }));
+    check("Save to playlist in a Short's menu opens the app's sheet for that Short, and the menu closes",
+        saved.log.length === 1 && saved.log[0] === SHORT_ID && saved.yt === 0 && saved.hash === '', saved);
+    check("the menu's other items stay YouTube's", saved.captions === 1, saved);
+    await page.evaluate(() => document.getElementById('ytMenu').remove());
+
+    // A comment's Like in the panel Shorts open stays YouTube's (it would have liked the Short).
+    await page.evaluate(() => {
+        window.__commentLikes = 0;
+        const panel = document.createElement('engagement-panel-view-model');
+        panel.style.cssText = 'display:block';
+        const comment = document.createElement('comment-view-model');
+        const host = document.createElement('like-button-view-model');
+        const b = document.createElement('button');
+        b.id = 'commentLike';
+        b.textContent = 'like';
+        b.addEventListener('click', () => { window.__commentLikes++; });
+        host.appendChild(b);
+        comment.appendChild(host);
+        panel.appendChild(comment);
+        document.body.appendChild(panel);
+        // Elsewhere, but labelled as a comment's.
+        const other = document.createElement('like-button-view-model');
+        const b2 = document.createElement('button');
+        b2.id = 'replyLike';
+        b2.setAttribute('aria-label', 'Like this comment along with 3 other people');
+        b2.addEventListener('click', () => { window.__commentLikes++; });
+        other.appendChild(b2);
+        document.body.appendChild(other);
+    });
+    const likesBefore = (await taps()).length;
+    await page.click('#commentLike');
+    await sleep(700);
+    await page.click('#replyLike');
+    await sleep(100);
+    const commentLikes = await page.evaluate(() => window.__commentLikes);
+    check("a comment's Like on a Short stays YouTube's", (await taps()).length === likesBefore && commentLikes === 2, { taps: await taps(), commentLikes });
+    await page.evaluate(() => { document.querySelector('engagement-panel-view-model').remove(); document.getElementById('replyLike').parentNode.remove(); });
+
     // In-page opening of another Short; a video is not opened here.
     const opens = await page.evaluate(() => [
         window.__streamShield.openInPage('https://m.youtube.com/shorts/shortAAAAA1'),
@@ -3453,6 +3522,51 @@ async function openShortsPage(config = {}) {
     check('no topics, related lists or speed reports from Shorts', !quiet.kinds.includes('topics') && !quiet.kinds.includes('related') && !quiet.kinds.includes('speed'), quiet.kinds);
     check("YouTube's speed is left as it is", quiet.rate === 1.5, quiet.rate);
     check('the state names the Short and its channel', !!quiet.state && quiet.state.videoId === SHORT_ID && quiet.state.channelId === 'UCshortchannel0000000001', quiet.state);
+    await context.close();
+}
+for (const role of ['shorts', 'player']) {
+    // A play/pause control tap the page "missed": the player page applies it (section 7), the
+    // Shorts tab leaves taps to YouTube's reel player (no search of the carousel at each swipe).
+    const { context, page } = await openShortsPage({ role, shortsQueue: [] });
+    await page.evaluate(() => {
+        const v = document.querySelector('video');
+        v.muted = true;
+        const b = document.createElement('button');
+        b.className = 'play-pause';
+        b.setAttribute('aria-label', 'Pause video');
+        b.style.cssText = 'position:fixed;left:10px;top:10px;width:60px;height:60px;z-index:99';
+        document.getElementById('movie_player').appendChild(b);
+        return v.play().catch(() => {});
+    });
+    await sleep(300);
+    await page.mouse.click(40, 40);
+    await sleep(700);
+    const paused = await page.evaluate(() => document.querySelector('video').paused);
+    if (role === 'shorts') check('the Shorts tab does not apply missed play/pause taps (YouTube does)', paused === false, paused);
+    else check('the player page still applies a missed play/pause tap', paused === true, paused);
+    await context.close();
+}
+for (const hideShorts of [false, true]) {
+    // A Short in the shelf under a video (player page): with "Hide Shorts" off it goes to the
+    // app (the Shorts tab), with it on it stays YouTube's (plays in this page, as before).
+    const { context, page } = await openWatchPage({ role: 'player', hideShorts });
+    await page.evaluate(() => {
+        window.__routedShort = '';
+        const a = document.createElement('a');
+        a.id = 'shelfShort';
+        a.href = '/shorts/shelfShort1';
+        a.textContent = 'A Short';
+        a.style.cssText = 'display:block;height:40px';
+        document.body.appendChild(a);
+        // Stands for YouTube's router.
+        a.addEventListener('click', (e) => { e.preventDefault(); window.__routedShort = a.getAttribute('href'); });
+    });
+    await page.click('#shelfShort');
+    await sleep(100);
+    const r = await page.evaluate(() => ({ open: window.__bridgeLog.filter((e) => e[0] === 'openVideo').map((e) => e[1]), routed: window.__routedShort }));
+    if (!hideShorts) check('Hide Shorts off: a Short under a video opens in the Shorts tab',
+        r.open.length === 1 && /\/shorts\/shelfShort1$/.test(r.open[0]) && r.routed === '', r);
+    else check('Hide Shorts on: a Short under a video stays in the player page', r.open.length === 0 && r.routed === '/shorts/shelfShort1', r);
     await context.close();
 }
 {

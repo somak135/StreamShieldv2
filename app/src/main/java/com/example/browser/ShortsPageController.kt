@@ -41,12 +41,16 @@ import org.json.JSONObject
 /**
  * The third WebView: the Shorts tab ([ShortsTab]), YouTube's own Shorts player
  * (m.youtube.com/shorts) with the page script in its 'shorts' role. Made the first time the tab
- * is shown and let go when it is not used ([RELEASE_AFTER_MS] off the tab, the app put away on
- * another tab, memory running low, "Hide Shorts" turned on), so people who never open the tab
- * pay nothing for it. A plain WebView: Android pauses it with the app, and the tab pauses it
+ * is shown and let go when it is not used ([RELEASE_AFTER_MS] off the tab or in the background
+ * with the tab in front, at once when the app is put away on another tab, "Hide Shorts" turned
+ * on), so people who never open the tab pay nothing for it; a page let go starts again at the
+ * Short it was on. A plain WebView: Android pauses it with the app, and the tab pauses it
  * whenever it is out of view, so Shorts never play in the background, in picture-in-picture or
  * the notification. Videos, channels and searches opened from a Short go to the player page and
  * the browse page; the YouTube app keeps Shorts apart from its main player the same way.
+ * Playing a Short records nothing (no history, play log or For you seed); Like, Dislike, Save
+ * and Subscribe go to the app's library as on video pages, so a liked Short counts like any
+ * liked video there.
  */
 @SuppressLint("SetJavaScriptEnabled")
 class ShortsPageController(
@@ -72,7 +76,8 @@ class ShortsPageController(
     private var startJob: Job? = null
     /** The page's own coroutines (its load retries), ended with it. */
     private var pageScope: CoroutineScope? = null
-    private val releaseLater = Runnable { if (!viewModel.shortsShown.value) release() }
+    /** Off the tab, or in the background with the tab in front, the page goes after a while. */
+    private val releaseLater = Runnable { if (!viewModel.shortsShown.value || !viewModel.appVisible.value) release() }
 
     init {
         activity.lifecycleScope.launch {
@@ -166,19 +171,47 @@ class ShortsPageController(
         viewModel.onShortsReleased()
     }
 
-    /** The app went to the background: with another tab shown, the page is let go at once. */
+    /**
+     * The app went to the background: with another tab shown, the page is let go at once; with
+     * the Shorts tab in front, after [RELEASE_AFTER_MS] (a quick look at another app keeps the
+     * Short where it was; a page left for longer does not keep its memory for the app's life).
+     */
     fun onAppHidden() {
         _webView.value?.onPause()
-        if (!viewModel.shortsShown.value) release()
+        if (!viewModel.shortsShown.value) {
+            release()
+        } else if (_webView.value != null) {
+            mainHandler.removeCallbacks(releaseLater)
+            mainHandler.postDelayed(releaseLater, RELEASE_AFTER_MS)
+        }
     }
 
     fun onAppShown() {
-        if (viewModel.shortsShown.value) _webView.value?.onResume()
+        if (!viewModel.shortsShown.value) return
+        mainHandler.removeCallbacks(releaseLater)
+        // Let go in the background: made again at the Short it was on.
+        if (_webView.value == null) ensurePage() else _webView.value?.onResume()
     }
 
-    /** Memory is running low: the page goes unless it is on screen. */
+    /**
+     * Android asks for memory back. On Android 14 and later only UI_HIDDEN and BACKGROUND
+     * arrive (the app put away), so this mostly repeats [onAppHidden]: the page goes unless the
+     * tab is in front (that one goes after [RELEASE_AFTER_MS] in the background).
+     */
     fun onTrimMemory() {
         if (!viewModel.shortsShown.value) release()
+    }
+
+    /**
+     * The app's theme changed ([YouTubePageTheme]): YouTube's sheets and panels on the page are
+     * drawn in the theme of its load, so a loaded page loads again at the Short it is on.
+     */
+    fun onPageThemeChanged() {
+        val view = _webView.value ?: return
+        if (destroyed) return
+        val url = view.url.orEmpty()
+        if (url.isBlank() || url == "about:blank") return
+        view.loadUrl(currentShortId?.let { "${ShortsTab.FEED_URL}/$it" } ?: url)
     }
 
     fun destroy() {
@@ -351,6 +384,13 @@ class ShortsPageController(
             mainHandler.post { BrowserController.sharePageLink(activity, url) }
         }
 
+        /** "Save to playlist" in the Short's menu: the app's playlist sheet (no sign-in prompt). */
+        @JavascriptInterface
+        fun onSaveVideo(videoId: String?) {
+            if (videoId.isNullOrBlank()) return
+            mainHandler.post { viewModel.onShortsSave(videoId) }
+        }
+
         /** A regular video linked from a Short: it plays in the player page (this page pauses). */
         @JavascriptInterface
         fun onOpenVideo(url: String?) {
@@ -370,8 +410,8 @@ class ShortsPageController(
             mainHandler.post { viewModel.onHomeLogoTapped() }
         }
 
-        // Shorts stay out of the app's recommendations, history and player: these keep the
-        // bridge surface identical to the other pages'.
+        // Playing Shorts stays out of the app's history, related lists and player: these keep
+        // the bridge surface identical to the other pages'.
 
         /**
          * Not kept: every Short brings a new channel's picture, and each batch redrew the app

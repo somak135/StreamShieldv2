@@ -1,0 +1,168 @@
+package com.example.ui
+
+import android.app.Application
+import android.os.Looper
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.testing.WorkManagerTestInitHelper
+import com.example.recommend.ChannelAvatars
+import com.example.service.PlaybackCommand
+import com.example.service.PlaybackCommands
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.util.Collections
+
+/**
+ * How the ViewModel wires the Shorts tab ([ShortsTab], [ShortsPlayback]): the tab with the
+ * setting, Back, Shorts opened from elsewhere, a Shorts link at a cold start, and the player
+ * paused only when the tab comes into view (not when the app comes back).
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class ShortsTabWiringTest {
+
+    private val app: Application get() = ApplicationProvider.getApplicationContext()
+    private val commands: MutableList<PlaybackCommand> = Collections.synchronizedList(ArrayList())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    private val stores = ArrayList<ViewModelStore>()
+
+    @Before
+    fun setUp() {
+        WorkManagerTestInitHelper.initializeTestWorkManager(app)
+        scope.launch { PlaybackCommands.flow.collect { commands.add(it) } }
+    }
+
+    @After
+    fun tearDown() {
+        scope.cancel()
+        // The ViewModels' work ends with them, and the process-wide channel pictures forget this
+        // test's files folder (each Robolectric test has its own; ChannelAvatarsTest loads its own).
+        stores.forEach { it.clear() }
+        ChannelAvatars::class.java.getDeclaredField("file").apply { isAccessible = true }.set(ChannelAvatars, null)
+    }
+
+    /** A ViewModel as the activity gets it (cleared after the test). */
+    private fun newViewModel(): StreamShieldViewModel {
+        val store = ViewModelStore().also { stores.add(it) }
+        return ViewModelProvider(store, ViewModelProvider.AndroidViewModelFactory.getInstance(app))[StreamShieldViewModel::class.java]
+    }
+
+    /** Runs the main looper (and waits for the IO threads) until [done] or 5 s. */
+    private fun settle(done: () -> Boolean = { false }, maxMs: Long = 5_000) {
+        val until = System.currentTimeMillis() + maxMs
+        while (System.currentTimeMillis() < until) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (done()) return
+            Thread.sleep(10)
+        }
+    }
+
+    private fun viewModelWith(hideShorts: Boolean): StreamShieldViewModel {
+        val vm = newViewModel()
+        settle({ vm.preferencesLoaded.value })
+        assertTrue("settings read", vm.preferencesLoaded.value)
+        vm.toggleHideShorts(!hideShorts)
+        vm.toggleHideShorts(hideShorts)
+        settle({ vm.preferences.value.hideShorts == hideShorts })
+        assertEquals(hideShorts, vm.preferences.value.hideShorts)
+        return vm
+    }
+
+    @Test
+    fun `the Shorts tab follows the setting, Back and Shorts opened elsewhere`() {
+        val vm = viewModelWith(hideShorts = true)
+        // Hidden: the tab cannot be chosen, and a Short opened plays in the player page.
+        vm.selectTab(AppTab.SHORTS)
+        settle()
+        assertEquals(AppTab.HOME, vm.currentTab.value)
+        vm.openVideoUrl("https://www.youtube.com/shorts/abcdefghijk")
+        settle()
+        assertEquals(AppTab.HOME, vm.currentTab.value)
+        assertTrue(vm.playerExpanded.value)
+        vm.collapsePlayer()
+
+        // On: the tab is there; Back from it goes Home.
+        vm.toggleHideShorts(false)
+        settle({ !vm.preferences.value.hideShorts })
+        vm.selectTab(AppTab.SHORTS)
+        settle()
+        assertEquals(AppTab.SHORTS, vm.currentTab.value)
+        assertTrue(vm.shortsShown.value)
+        assertTrue(vm.navigateBackInTabs())
+        assertEquals(AppTab.HOME, vm.currentTab.value)
+
+        // A Short opened from the Subscriptions tab plays in the Shorts tab; Back returns there.
+        vm.selectTab(AppTab.SUBSCRIPTIONS)
+        vm.openVideoUrl("https://youtube.com/shorts/abcdefghijk?si=x")
+        settle()
+        assertEquals(AppTab.SHORTS, vm.currentTab.value)
+        assertFalse(vm.playerExpanded.value)
+        assertTrue(vm.navigateBackInTabs())
+        assertEquals(AppTab.SUBSCRIPTIONS, vm.currentTab.value)
+
+        // Turned on while the tab shows: the tab goes and Home shows.
+        vm.selectTab(AppTab.SHORTS)
+        settle()
+        assertEquals(AppTab.SHORTS, vm.currentTab.value)
+        vm.toggleHideShorts(true)
+        settle({ vm.currentTab.value != AppTab.SHORTS })
+        assertEquals(AppTab.HOME, vm.currentTab.value)
+        assertFalse(vm.shortsShown.value)
+    }
+
+    @Test
+    fun `a Shorts link at a cold start waits for the stored setting`() {
+        viewModelWith(hideShorts = false)
+        // A new process: the link arrives before the settings are read.
+        val vm = newViewModel()
+        vm.openInPlayer("https://www.youtube.com/shorts/abcdefghijk")
+        settle({ vm.currentTab.value == AppTab.SHORTS })
+        assertEquals(AppTab.SHORTS, vm.currentTab.value)
+        assertFalse("not in the player page", vm.playerExpanded.value)
+    }
+
+    @Test
+    fun `the player pauses when the tab comes into view, not when the app comes back`() {
+        val vm = viewModelWith(hideShorts = false)
+        vm.onVideoState(com.example.data.WebVideoState(videoId = "videoAAAAA1", isPlaying = true))
+        vm.setAppVisible(true)
+        settle()
+        commands.clear()
+        vm.selectTab(AppTab.SHORTS)
+        settle({ commands.isNotEmpty() })
+        assertEquals(listOf(PlaybackCommand.PAUSE), commands.toList())
+        vm.onVideoState(com.example.data.WebVideoState(videoId = "videoAAAAA1", isPlaying = false, pageUserPaused = true))
+        settle()
+
+        // The screen locks; Play on the lock screen; unlocked on the Shorts tab: it goes on.
+        vm.setAppVisible(false)
+        settle()
+        vm.onVideoState(com.example.data.WebVideoState(videoId = "videoAAAAA1", isPlaying = true))
+        settle()
+        commands.clear()
+        vm.setAppVisible(true)
+        settle()
+        assertFalse("not paused on coming back", commands.contains(PlaybackCommand.PAUSE))
+
+        // Picture-in-picture expanded on the tab: not paused either.
+        vm.setPipMode(true)
+        settle()
+        vm.setPipMode(false)
+        settle()
+        assertFalse("not paused after PiP", commands.contains(PlaybackCommand.PAUSE))
+    }
+}

@@ -61,6 +61,7 @@ import com.example.ui.components.LocalTabReselects
 import com.example.ui.components.LocalTabsCover
 import com.example.ui.components.LocalVideoMenuActions
 import com.example.ui.components.VideoMenuActions
+import com.example.ui.components.ItemMenuSheet
 import com.example.ui.components.TabsCover
 import com.example.ui.components.Motion
 import com.example.ui.components.remainingMs
@@ -173,6 +174,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -302,6 +304,7 @@ class MainActivity : ComponentActivity() {
                 if (YouTubePageTheme.apply(darkTheme)) {
                     browser.onPageThemeChanged()
                     browsePage.onPageThemeChanged()
+                    shortsPage.onPageThemeChanged()
                 }
             }
 
@@ -422,7 +425,12 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    /** Memory is short: the Shorts tab's page goes unless it is on screen (it is made again). */
+    /**
+     * Android asks for memory back: the Shorts tab's page goes unless its tab is in front (it is
+     * made again). On Android 14 and later only UI_HIDDEN and BACKGROUND arrive (both above
+     * RUNNING_LOW), i.e. when the app is put away, which onStop already handles; older versions
+     * also send the RUNNING_* levels while the app is in use.
+     */
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
@@ -545,10 +553,12 @@ class MainActivity : ComponentActivity() {
             // A Short stops for a moment at every swipe (YouTube moves its one video to the next
             // Short): only a pause of a few seconds lets the screen go off, or every swipe would
             // change the window's flags (a relayout) right while the Shorts slide.
+            // The first value comes at once (combine waits for every source: a delayed first
+            // "false" held back keep-screen-on and the PiP params for 5 s after start).
             val shortPlaying = viewModel.shortsPlaying.transformLatest { playing ->
                 if (!playing) delay(SHORTS_SCREEN_ON_GRACE_MS)
                 emit(playing)
-            }.distinctUntilChanged()
+            }.onStart { emit(false) }.distinctUntilChanged()
             combine(viewModel.videoState, viewModel.preferences, shortPlaying, viewModel.shortsActive) { video, prefs, short, shortsActive ->
                 PipInputs(showsVideo(video), video.videoWidth, video.videoHeight, prefs.autoPipOnLeave, short && shortsActive)
             }.distinctUntilChanged().collect { inputs ->
@@ -630,6 +640,9 @@ fun StreamShieldApp(
     // Hidden bottom tabs (the search): the floating card sits lower.
     val tabsCover = LocalTabsCover.current
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+    // The bottom tabs wait for the stored settings: with "Hide Shorts" off they are five, and
+    // drawn from the defaults first they would be four, then five.
+    val tabsReady by viewModel.preferencesLoaded.collectAsStateWithLifecycle()
     val browserState by viewModel.browserState.collectAsStateWithLifecycle()
     val videoState by viewModel.videoState.collectAsStateWithLifecycle()
     val showSettings by viewModel.showSettings.collectAsStateWithLifecycle()
@@ -958,7 +971,8 @@ fun StreamShieldApp(
                                 currentTab = currentTab,
                                 onSelectTab = viewModel::selectTab,
                                 updateDot = updateState.showCard,
-                                showShorts = !preferences.hideShorts
+                                showShorts = !preferences.hideShorts,
+                                tabsReady = tabsReady
                             )
                         }
                     }
@@ -1073,6 +1087,7 @@ fun StreamShieldApp(
                     onSelectTab = viewModel::selectTab,
                     updateDot = updateState.showCard,
                     showShorts = !preferences.hideShorts,
+                    tabsReady = tabsReady,
                     dark = shortsOverPlayer,
                     miniPlayer = if (showMini) {
                         {
@@ -1586,6 +1601,21 @@ fun StreamShieldApp(
                 viewModel.openSleepSheet()
             }
         )
+    }
+
+    // "Save to playlist" in a Short's menu (the Shorts tab): the app's playlist sheet, not
+    // YouTube's sign-in prompt.
+    val shortsSaveTarget by viewModel.shortsSaveTarget.collectAsStateWithLifecycle()
+    shortsSaveTarget?.let { target ->
+        if (!isInPipMode) {
+            ItemMenuSheet(
+                actions = emptyList(),
+                onDismiss = viewModel::closeShortsSave,
+                video = target,
+                canDownload = false,
+                startWithPlaylists = true
+            )
+        }
     }
 
     if (showSleepSheet && !isInPipMode) {

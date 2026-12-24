@@ -75,6 +75,19 @@ class ShortsTabTest {
     }
 
     @Test
+    fun `the tabs wait for the stored settings, so they are not laid out twice`() {
+        var ready by mutableStateOf(false)
+        compose.setContent {
+            MaterialTheme { AppNavigationBar(currentTab = AppTab.HOME, onSelectTab = {}, showShorts = true, tabsReady = ready) }
+        }
+        compose.onNodeWithTag("tab_home").assertDoesNotExist()
+        ready = true
+        compose.waitForIdle()
+        compose.onNodeWithTag("tab_home").assertExists()
+        compose.onNodeWithTag("tab_shorts").assertExists()
+    }
+
+    @Test
     fun `the Shorts tab shows as selected`() {
         compose.setContent {
             MaterialTheme { AppNavigationBar(currentTab = AppTab.SHORTS, onSelectTab = {}, showShorts = true, dark = true) }
@@ -117,38 +130,99 @@ class ShortsTabTest {
         assertNull(ShortsTab.shortId("https://m.youtube.com/watch?v=abcdefghijk"))
     }
 
+    private val idle = ShortsPlayerNow(playing = false, goesOn = false)
+    private val playing = ShortsPlayerNow(playing = true)
+
     @Test
     fun `entering the tab pauses the player, leaving it pauses the Short`() {
         val p = ShortsPlayback()
         // First time in, a video playing: it pauses; the new page starts by itself.
-        assertEquals(listOf(ShortsCommand.PAUSE_PLAYER), p.onActiveChanged(true, playerPlaying = true, shortsPlaying = false))
+        assertEquals(listOf(ShortsCommand.PAUSE_PLAYER), p.update(shown = true, visible = true, player = playing, shortsPlaying = false))
         // The same state again does nothing.
-        assertEquals(emptyList<ShortsCommand>(), p.onActiveChanged(true, playerPlaying = false, shortsPlaying = true))
-        // Leaving (another tab, the background, the screen off): the Short pauses...
-        assertEquals(listOf(ShortsCommand.PAUSE_SHORTS), p.onActiveChanged(false, playerPlaying = false, shortsPlaying = true))
+        assertEquals(emptyList<ShortsCommand>(), p.update(shown = true, visible = true, player = idle, shortsPlaying = true))
+        // Leaving for another tab: the Short pauses...
+        assertEquals(listOf(ShortsCommand.PAUSE_SHORTS), p.update(shown = false, visible = true, player = idle, shortsPlaying = true))
         // ...and plays again on coming back; nothing of the player's plays, so it is left alone.
-        assertEquals(listOf(ShortsCommand.PLAY_SHORTS), p.onActiveChanged(true, playerPlaying = false, shortsPlaying = false))
+        assertEquals(listOf(ShortsCommand.PLAY_SHORTS), p.update(shown = true, visible = true, player = idle, shortsPlaying = false))
+    }
+
+    @Test
+    fun `the app going away pauses the Short and coming back plays it again`() {
+        val p = ShortsPlayback()
+        p.update(shown = true, visible = true, player = idle, shortsPlaying = true)
+        // The background, the screen off, PiP or Settings over it.
+        assertEquals(listOf(ShortsCommand.PAUSE_SHORTS), p.update(shown = true, visible = false, player = idle, shortsPlaying = true))
+        assertEquals(listOf(ShortsCommand.PLAY_SHORTS), p.update(shown = true, visible = true, player = idle, shortsPlaying = false))
+    }
+
+    @Test
+    fun `a song started from the lock screen while on the Shorts tab keeps playing when the app returns`() {
+        val p = ShortsPlayback()
+        p.update(shown = true, visible = true, player = idle, shortsPlaying = true)
+        // The screen locks: the Short pauses.
+        assertEquals(listOf(ShortsCommand.PAUSE_SHORTS), p.update(shown = true, visible = false, player = idle, shortsPlaying = true))
+        // Play on the lock screen (or a headset, a car): the app is away, nothing to pause.
+        assertEquals(emptyList<ShortsCommand>(), p.onPlayerStarted())
+        // Unlocked with the Shorts tab in front: the song goes on, the Short stays paused.
+        assertEquals(emptyList<ShortsCommand>(), p.update(shown = true, visible = true, player = playing, shortsPlaying = false))
+        // Leaving and coming back to the tab later is a new visit: the song pauses then.
+        p.update(shown = false, visible = true, player = playing, shortsPlaying = false)
+        assertEquals(listOf(ShortsCommand.PAUSE_PLAYER), p.update(shown = true, visible = true, player = playing, shortsPlaying = false))
+    }
+
+    @Test
+    fun `expanding picture-in-picture on the Shorts tab does not pause the video`() {
+        val p = ShortsPlayback()
+        p.update(shown = true, visible = true, player = idle, shortsPlaying = false)
+        // A video started from the notification while on the tab, then the app went to PiP.
+        p.onPlayerStarted()
+        assertEquals(listOf(ShortsCommand.PAUSE_SHORTS), p.update(shown = true, visible = false, player = playing, shortsPlaying = false))
+        // The PiP window expanded again: nothing is paused.
+        assertEquals(emptyList<ShortsCommand>(), p.update(shown = true, visible = true, player = playing, shortsPlaying = false))
+    }
+
+    @Test
+    fun `entering the tab stops a video that would autoplay the next one, not one paused by hand`() {
+        // A video that just ended (autoplay of the next one pending) or a song between songs.
+        val ended = ShortsPlayerNow.of("abcdefghijk", playing = false, userPaused = false)
+        assertTrue(ended.goesOn)
+        assertEquals(listOf(ShortsCommand.PAUSE_PLAYER), ShortsPlayback().update(shown = true, visible = true, player = ended, shortsPlaying = false))
+        // Paused by the person: left alone.
+        val paused = ShortsPlayerNow.of("abcdefghijk", playing = false, userPaused = true)
+        assertFalse(paused.goesOn)
+        assertEquals(emptyList<ShortsCommand>(), ShortsPlayback().update(shown = true, visible = true, player = paused, shortsPlaying = false))
+        // Nothing loaded.
+        assertFalse(ShortsPlayerNow.of("", playing = false, userPaused = false).goesOn)
+        assertTrue(ShortsPlayerNow.of("abcdefghijk", playing = true, userPaused = true).goesOn)
+    }
+
+    @Test
+    fun `the tab shown while the app is away pauses the player and plays once seen`() {
+        val p = ShortsPlayback()
+        // A shared Shorts link opened while the app was in the background.
+        assertEquals(listOf(ShortsCommand.PAUSE_PLAYER), p.update(shown = true, visible = false, player = playing, shortsPlaying = false))
+        assertEquals(emptyList<ShortsCommand>(), p.update(shown = true, visible = true, player = idle, shortsPlaying = false))
     }
 
     @Test
     fun `a Short paused by hand stays paused when the tab comes back`() {
         val p = ShortsPlayback()
-        p.onActiveChanged(true, playerPlaying = false, shortsPlaying = false)
-        assertEquals(listOf(ShortsCommand.PAUSE_SHORTS), p.onActiveChanged(false, playerPlaying = false, shortsPlaying = false))
-        assertEquals(emptyList<ShortsCommand>(), p.onActiveChanged(true, playerPlaying = false, shortsPlaying = false))
+        p.update(shown = true, visible = true, player = idle, shortsPlaying = false)
+        assertEquals(listOf(ShortsCommand.PAUSE_SHORTS), p.update(shown = false, visible = true, player = idle, shortsPlaying = false))
+        assertEquals(emptyList<ShortsCommand>(), p.update(shown = true, visible = true, player = idle, shortsPlaying = false))
     }
 
     @Test
     fun `whichever starts last wins`() {
         val p = ShortsPlayback()
-        p.onActiveChanged(true, playerPlaying = false, shortsPlaying = false)
+        p.update(shown = true, visible = true, player = idle, shortsPlaying = false)
         // Play from the notification or a headset while a Short plays: the Short pauses.
         assertEquals(listOf(ShortsCommand.PAUSE_SHORTS), p.onPlayerStarted())
         // A Short started (a tap, a swipe) while the player plays: the player pauses.
         assertEquals(listOf(ShortsCommand.PAUSE_PLAYER), p.onShortsStarted(playerPlaying = true))
         assertEquals(emptyList<ShortsCommand>(), p.onShortsStarted(playerPlaying = false))
         // Off the tab, the player starting changes nothing, and a Short must not play.
-        p.onActiveChanged(false, playerPlaying = true, shortsPlaying = false)
+        p.update(shown = false, visible = true, player = playing, shortsPlaying = false)
         assertEquals(emptyList<ShortsCommand>(), p.onPlayerStarted())
         assertEquals(listOf(ShortsCommand.PAUSE_SHORTS), p.onShortsStarted(playerPlaying = false))
     }
@@ -156,11 +230,11 @@ class ShortsTabTest {
     @Test
     fun `a page let go starts afresh`() {
         val p = ShortsPlayback()
-        p.onActiveChanged(true, playerPlaying = false, shortsPlaying = true)
-        p.onActiveChanged(false, playerPlaying = false, shortsPlaying = true)
+        p.update(shown = true, visible = true, player = idle, shortsPlaying = true)
+        p.update(shown = false, visible = true, player = idle, shortsPlaying = true)
         p.onReleased()
         // The new page plays its first Short by itself: no extra play command.
-        assertEquals(emptyList<ShortsCommand>(), p.onActiveChanged(true, playerPlaying = false, shortsPlaying = false))
+        assertEquals(emptyList<ShortsCommand>(), p.update(shown = true, visible = true, player = idle, shortsPlaying = false))
     }
 
     @Test

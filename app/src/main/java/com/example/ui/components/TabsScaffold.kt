@@ -105,6 +105,8 @@ fun TabsScaffold(
     updateDot: Boolean = false,
     /** "Hide Shorts" is off: the Shorts tab is there. */
     showShorts: Boolean = false,
+    /** The stored settings are read (until then the bar is empty: see [AppNavigationBar]). */
+    tabsReady: Boolean = true,
     /** The Shorts tab's page shows: the bar is black, as in the YouTube app. */
     dark: Boolean = false,
     content: @Composable (Modifier) -> Unit
@@ -116,7 +118,7 @@ fun TabsScaffold(
                 content(Modifier.fillMaxSize())
             }
             miniPlayer?.invoke()
-            if (!covered) AppNavigationBar(currentTab = currentTab, onSelectTab = onSelectTab, updateDot = updateDot, showShorts = showShorts, dark = dark)
+            if (!covered) AppNavigationBar(currentTab = currentTab, onSelectTab = onSelectTab, updateDot = updateDot, showShorts = showShorts, dark = dark, tabsReady = tabsReady)
         }
     }
 }
@@ -153,7 +155,9 @@ fun HideTabsWhileShown() {
  * YouTube app's (2026-12-21): 56 dp tall (Material's bar is 80 dp), 24 dp icons, small labels,
  * no indicator pill; the selected tab shows a filled icon, the others an outlined one. Shorts is
  * the third of five while [showShorts] ("Hide Shorts" off); [dark]: black with white, under the
- * Shorts tab's page, as in the YouTube app.
+ * Shorts tab's page, as in the YouTube app. Until [tabsReady] (the stored settings read, a moment
+ * at a cold start) the bar is there without its tabs, so they are not laid out as four and then
+ * as five.
  */
 @Composable
 fun AppNavigationBar(
@@ -161,7 +165,8 @@ fun AppNavigationBar(
     onSelectTab: (AppTab) -> Unit,
     updateDot: Boolean = false,
     showShorts: Boolean = false,
-    dark: Boolean = false
+    dark: Boolean = false,
+    tabsReady: Boolean = true
 ) {
     val shown = ShortsTab.tabs(hideShorts = !showShorts)
     val background = if (dark) Color.Black else MaterialTheme.colorScheme.background
@@ -170,7 +175,7 @@ fun AppNavigationBar(
         Column {
             HorizontalDivider(thickness = 0.5.dp, color = if (dark) Color.White.copy(alpha = 0.15f) else MaterialTheme.colorScheme.outlineVariant)
             Row(modifier = Modifier.fillMaxWidth().height(56.dp)) {
-                TABS.filter { it.tab in shown }.forEach { spec ->
+                if (tabsReady) TABS.filter { it.tab in shown }.forEach { spec ->
                     val selected = spec.tab == currentTab
                     val dot = updateDot && spec.tab == AppTab.LIBRARY
                     Column(
