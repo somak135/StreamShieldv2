@@ -76,6 +76,10 @@ class LibraryTest {
         val id = offline.insertPlay(PlayEventEntity(videoId = "abcdefghijk", startedAt = 5_000, listenedSec = 10, durationSec = 60, completed = false, isMusic = false))
         offline.updatePlay(id, 12, 60, false, flags = 1)
         assertEquals(listOf("abcdefghijk"), offline.troubledSince(0))
+        // Flags are written as they are learned and add up; progress keeps them.
+        offline.addPlayFlags(id, 2)
+        offline.updatePlay(id, 12, 60, false)
+        assertEquals(3, offline.playsSince(0).single().flags)
         assertEquals(42, offline.listenedTotalsSince(0).single().listenedSec)
         assertEquals(30, offline.listenedTotalsSince(6_000).single().listenedSec)   // the other device's only
         assertEquals(0L, sync.heardFor("abcdefghijk").single().at)

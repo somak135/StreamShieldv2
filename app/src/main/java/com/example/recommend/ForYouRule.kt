@@ -134,9 +134,10 @@ data class RankedVideos(val videos: List<ScoredVideo>, val shares: Map<Int, Doub
  * quarter, neither liked nor saved, last opened more than 10 minutes ago ([isQuickExit]). Not a
  * quick exit (version 7, December 2026): a video first watched before the 90 days of plays read
  * (its time played is not all known), and one whose play in those 30 days was interrupted (a call
- * or another app's sound took the audio, or the screen went off) or stalled in its first 30
- * seconds. A video that never started has no play and is not one either. Leaving the app is not
- * an interruption.
+ * or another app's sound took the audio, or it stopped by itself with the screen off) or stalled
+ * in its first 30 seconds ([PlayInterruptions]: not a slow start, but one left while still
+ * starting). A video that never played has no play and is not one either. Leaving the app, or a
+ * skip or pause from the lock screen, is not an interruption.
  *
  * Candidates: A. new uploads of subscribed channels (30 days); B. the seeds' related videos;
  * C. related videos of the 4 best-scoring B videos not expanded in the last 24 hours (2 more when
@@ -311,7 +312,7 @@ object ForYouRule {
      * Opened and left at once: played less than [QUICK_EXIT_SEC] seconds and less than
      * [QUICK_EXIT_FRACTION] (play log), neither liked nor saved, opened in the last
      * [QUICK_EXIT_DAYS] days but not in the last [QUICK_EXIT_SETTLE_MIN] minutes (it may still play).
-     * Not when a play of it then was [interrupted] (audio taken, screen off) or stalled in its
+     * Not when a play of it then was [interrupted] (audio taken, stopped with the screen off) or stalled in its
      * first 30 s, nor when not all its plays were read ([allPlaysRead], see [watchedFraction]).
      */
     fun isQuickExit(

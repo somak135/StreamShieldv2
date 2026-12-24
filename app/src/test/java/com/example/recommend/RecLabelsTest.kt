@@ -60,8 +60,12 @@ class RecLabelsTest {
         assertEquals(listOf(Outcome.IGNORED), outcomes(picks, listOf(fromNewReleases), ev, RecLog.SURFACE_QUICK_PICKS))
         val fromQuickPicks = open("songAAAAAAA", sf = RecLog.SURFACE_QUICK_PICKS)
         assertEquals(listOf(Outcome.GOOD), outcomes(picks, listOf(fromQuickPicks), ev, RecLog.SURFACE_QUICK_PICKS))
-        // Home: a For you video opened from another chip's list is not an opening of For you.
-        assertEquals(listOf(Outcome.IGNORED), outcomes(picks, listOf(open("songAAAAAAA", sf = RecLog.SURFACE_HOME_CHIP)), ev))
+        // Home: a For you video opened in a chip that shows For you's videos (Recent, New to
+        // you) is an opening of For you, as it was before surfaces were logged.
+        assertEquals(listOf(Outcome.GOOD), outcomes(picks, listOf(open("songAAAAAAA", sf = RecLog.SURFACE_HOME_CHIP)), ev))
+        // But not of Quick picks, nor a Music shelf's tap of For you.
+        assertEquals(listOf(Outcome.IGNORED), outcomes(picks, listOf(open("songAAAAAAA", sf = RecLog.SURFACE_HOME_CHIP)), ev, RecLog.SURFACE_QUICK_PICKS))
+        assertEquals(listOf(Outcome.IGNORED), outcomes(picks, listOf(open("songAAAAAAA", sf = RecLog.SURFACE_FORGOTTEN)), ev))
     }
 
     // ---- L3: label corrections -------------------------------------------------------------------
@@ -79,6 +83,31 @@ class RecLabelsTest {
         )
         val out = outcomes(picks, listOf(open("videoCCCCCC")), ev)
         assertEquals(listOf(Outcome.REJECTED, Outcome.IGNORED, Outcome.GOOD), out)
+    }
+
+    @Test
+    fun `a - a rejection counts once, against the latest showing before it`() {
+        // Three lists of the day showed it; "Not interested" was given on the third's card.
+        val picks = listOf(
+            shown("videoAAAAAA", at = t, g = 5),
+            shown("videoAAAAAA", at = t + 2 * hour, g = 6),
+            shown("videoAAAAAA", at = t + 4 * hour, g = 7),
+            shown("videoAAAAAA", at = t + 6 * hour, g = 8)     // shown after it (left out anyway)
+        )
+        val ev = RecRanker.Evidence(rejected = mapOf("videoAAAAAA" to listOf(t + 5 * hour)))
+        val out = outcomes(picks, emptyList(), ev)
+        assertEquals(listOf(Outcome.IGNORED, Outcome.IGNORED, Outcome.REJECTED, Outcome.IGNORED), out)
+        // One row of weight 2, not three.
+        val rows = RecRanker.home().rows(picks.zip(out))
+        assertEquals(1, rows.count { it.weight == RecRanker.FEEDBACK_WEIGHT })
+        // The compact path counts it the same way.
+        val r = RecRanker.home()
+        val compact = RecLog.ShownRows(
+            picks.size, r.width, picks.map { it.id }.toTypedArray(), picks.map { it.at }.toLongArray(),
+            picks.map { it.generation }.toIntArray(), IntArray(picks.size), IntArray(picks.size), LongArray(picks.size),
+            DoubleArray(picks.size * r.width)
+        )
+        assertEquals(out, RecRanker.outcomes(compact, RecRanker.Openings(emptyList(), RecLog.SURFACE_HOME), ev, now).toList())
     }
 
     @Test
@@ -121,7 +150,8 @@ class RecLabelsTest {
             listOf(
                 // A call took the audio after 10 s; never played again.
                 play("videoAAAAAA", 10, flags = RecRanker.INTERRUPTED),
-                // Screen off after 8 s; played again 3 hours later for 400 s of 600.
+                // Stopped by itself with the screen off after 8 s; played again 3 hours later
+                // for 400 s of 600.
                 play("videoBBBBBB", 8, flags = RecRanker.INTERRUPTED),
                 play("videoBBBBBB", 400, at = opened + 3 * hour),
                 // Interrupted, but it had played 45 s first: judged as usual.
@@ -137,6 +167,45 @@ class RecLabelsTest {
         // Without the flag the same 10 s is a pick left at once.
         val plain = RecRanker.Evidence(listOf(play("videoAAAAAA", 10)))
         assertEquals(Outcome.LEFT_AT_ONCE, outcomes(picks.take(1), listOf(open("videoAAAAAA", at = opened)), plain).single())
+    }
+
+    @Test
+    fun `d - played again within minutes counts as played again`() {
+        val opened = t + hour
+        val pick = listOf(shown("videoAAAAAA"))
+        val open = listOf(open("videoAAAAAA", at = opened))
+        // A call after 10 s; played again 5 minutes later and left after 6 s: left at once.
+        val short = RecRanker.Evidence(
+            listOf(
+                play("videoAAAAAA", 10, flags = RecRanker.INTERRUPTED),
+                play("videoAAAAAA", 6, at = opened + 5 * minute)
+            )
+        )
+        assertEquals(Outcome.LEFT_AT_ONCE, outcomes(pick, open, short).single())
+        // Played again 5 minutes later for 400 s of 600: good.
+        val long = RecRanker.Evidence(
+            listOf(
+                play("videoAAAAAA", 10, flags = RecRanker.INTERRUPTED),
+                play("videoAAAAAA", 400, at = opened + 5 * minute)
+            )
+        )
+        assertEquals(Outcome.GOOD, outcomes(pick, open, long).single())
+        // Played again but stalled again after 5 s: still nothing to judge.
+        val twice = RecRanker.Evidence(
+            listOf(
+                play("videoAAAAAA", 10, flags = RecRanker.INTERRUPTED),
+                play("videoAAAAAA", 5, at = opened + 2 * minute, flags = RecRanker.FAILED)
+            )
+        )
+        assertEquals(Outcome.NO_LABEL, outcomes(pick, open, twice).single())
+        // Played again 3 hours later for 300 s, a stall in its first seconds: judged by it.
+        val later = RecRanker.Evidence(
+            listOf(
+                play("videoAAAAAA", 10, flags = RecRanker.INTERRUPTED),
+                play("videoAAAAAA", 300, at = opened + 3 * hour, flags = RecRanker.FAILED)
+            )
+        )
+        assertEquals(Outcome.GOOD, outcomes(pick, open, later).single())
     }
 
     @Test

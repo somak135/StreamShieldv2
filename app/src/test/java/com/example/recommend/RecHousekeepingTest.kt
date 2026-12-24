@@ -56,6 +56,48 @@ class RecHousekeepingTest {
     }
 
     @Test
+    fun `newton stops only on a full step, at the same estimate on hard rows`() {
+        // Large values and weights: Newton's first steps from the prior overshoot and are halved.
+        val now = 1_000L * day
+        for (r in listOf(RecRanker.home(), RecRanker.music())) {
+            val random = Random(7)
+            val rows = (1..400).map {
+                val rel = random.nextDouble() * 40 - 20
+                val x = r.vector(mapOf("rel" to rel, "pop" to random.nextDouble() * 30, "imp" to random.nextInt(8).toDouble()), random.nextInt(60))
+                RecRanker.Row(x, if (rel > 0 || random.nextInt(20) == 0) 1 else 0, if (random.nextInt(3) == 0) 2.0 else 1.5)
+            }
+            val early = r.fit(rows, now)!!
+            val full = r.fit(rows, now, maxIterations = 200, tolerance = 0.0)!!
+            for (i in early.theta.indices) assertEquals(full.theta[i], early.theta[i], 1e-6)
+            for (i in early.chol.indices) assertEquals(full.chol[i], early.chol[i], 1e-6)
+        }
+    }
+
+    @Test
+    fun `clearing the history fits again at once, also after a failed fit`() = runBlocking<Unit> {
+        val now = System.currentTimeMillis()
+        val r = RecRanker.home()
+        val name = "rec_model_clear_test.json"
+        File(context.filesDir, name).delete()
+        val log = RecLog(context, "rec_clear_test.jsonl").also { it.clear() }
+        val learner = RecLearner(context, r, name, music = false)
+        var calls = 0
+        learner.fitter = { _, _ -> calls++; null }
+        learner.current(log, now)
+        assertEquals(1, calls)
+        // Not tried again within 6 h ...
+        learner.current(log, now + hour)
+        assertEquals(1, calls)
+        // ... unless the history was cleared.
+        learner.clear()
+        learner.fitter = { d, t -> calls++; r.fit(d, t) }
+        learner.current(log, now + hour)
+        assertEquals(2, calls)
+        learner.clear()
+        log.clear()
+    }
+
+    @Test
     fun `a fit that cannot be solved gives nothing instead of the prior`() {
         val r = RecRanker.home()
         val rows = synthetic(r, 50, Random(1)).map { RecRanker.Row(it.x.copyOf().also { x -> x[2] = Double.NaN }, it.y, it.weight) }
@@ -189,6 +231,49 @@ class RecHousekeepingTest {
         assertEquals(RecLog.SURFACE_HOME_CHIP, opened.single { it.id == "videoCCCCCC" }.surface)
         repo.clearLog()
         file.delete()
+    }
+
+    @Test
+    fun `two saves at once never leave the older snapshot written`() {
+        val dir = File(context.filesDir, "saved_test").also { it.deleteRecursively(); it.mkdirs() }
+        val saved = SavedFile(dir, "list.json")
+        assertNull("nothing changed", saved.begin())
+        saved.read("""{"v":0}""")
+        // An unchanged text is not written again.
+        saved.changed()
+        assertTrue(!saved.write(saved.begin()!!, """{"v":0}""") && !saved.file.exists() && !saved.dirty)
+
+        // Save A takes its snapshot, a change comes, save B takes a newer one and writes first:
+        // A's older snapshot must not overwrite it, and nothing is left unwritten.
+        saved.changed()
+        val a = saved.begin()!!
+        saved.changed()
+        val b = saved.begin()!!
+        assertTrue(saved.write(b, """{"v":2}"""))
+        assertTrue(!saved.write(a, """{"v":1}"""))
+        assertEquals("""{"v":2}""", saved.file.readText())
+        assertTrue(!saved.dirty)
+
+        // A writes first, then the change after its snapshot is still to be written.
+        saved.changed()
+        val c = saved.begin()!!
+        saved.changed()
+        assertTrue(saved.write(c, """{"v":3}"""))
+        assertTrue(saved.dirty)
+        assertTrue(saved.write(saved.begin()!!, """{"v":4}"""))
+        assertEquals("""{"v":4}""", saved.file.readText())
+        assertNull(saved.begin())
+
+        // A write that fails leaves it changed (the next save tries again).
+        val broken = SavedFile(File(dir, "missing/dir"), "list.json")
+        broken.changed()
+        val d = broken.begin()!!
+        assertTrue(runCatching { broken.write(d, "{}") }.isFailure)
+        assertTrue(broken.dirty)
+        // The hash is 64-bit FNV-1a: texts of the same length and String hash differ.
+        assertEquals("Aa".hashCode(), "BB".hashCode())
+        assertTrue(SavedFile.textHash("Aa") != SavedFile.textHash("BB"))
+        dir.deleteRecursively()
     }
 
     @Test

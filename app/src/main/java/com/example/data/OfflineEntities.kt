@@ -86,8 +86,10 @@ data class PlayEventEntity(
     val isMusic: Boolean,
     /**
      * What happened in the play's first 30 s (version 6): 1 = interrupted (a call or another
-     * app's sound took the audio, or the screen went off), 2 = stalled waiting for data
-     * ([com.example.recommend.RecRanker.INTERRUPTED], [com.example.recommend.RecRanker.FAILED]).
+     * app's sound took the audio, or it stopped by itself with the screen off), 2 = stalled
+     * waiting for data, or left while still starting
+     * ([com.example.recommend.RecRanker.INTERRUPTED], [com.example.recommend.RecRanker.FAILED],
+     * [com.example.recommend.PlayInterruptions]).
      */
     @ColumnInfo(defaultValue = "0") val flags: Int = 0
 )

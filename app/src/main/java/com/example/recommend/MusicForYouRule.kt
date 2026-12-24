@@ -109,8 +109,9 @@ data class RankedSongs(val songs: List<ScoredSong>, val shares: Map<Int, Double>
  *
  * Skipped at once: songs played in the last 30 days for less than 30 seconds and less than a
  * quarter, neither liked nor saved (as Home's quick exits); not a song first played before the 90
- * days of plays read, nor one whose play was interrupted (a call or another app's sound, the
- * screen going off) or stalled in its first 30 seconds (version 6).
+ * days of plays read, nor one whose play was interrupted (a call or another app's sound, or it
+ * stopped by itself with the screen off; a skip from the lock screen is a skip) or stalled in its
+ * first 30 seconds (version 6, [PlayInterruptions]).
  *
  * Candidates: A. YouTube Music's queue ("Up next") after a seed song, kept from the page when the
  * song was played (its radio, album or playlist; no requests to YouTube); B. YouTube Music's radio

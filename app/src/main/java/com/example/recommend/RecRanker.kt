@@ -22,20 +22,25 @@ import kotlin.random.Random
  * near the top get opened more for being there; it is learned and then left out when scoring.
  *
  * Fitted by Newton's method (maximum a posteriori): at most [MAX_ITERATIONS] steps, stopping once
- * the largest change of a weight is below [STEP_TOLERANCE]; a step that would raise the negative
- * log-posterior is halved until it does not. Its uncertainty is the inverse Hessian at the final
- * estimate (Laplace), which gives Thompson sampling: each new list ranks with weights drawn from
- * that posterior, so a part the model is unsure about is sometimes tried, and learned about. When
- * a solve or inversion fails, the fit gives nothing ([fit] returns null) and [RecLearner] keeps
- * the last model it had.
+ * a full Newton step changes no weight by [STEP_TOLERANCE] or more; a step that would raise the
+ * negative log-posterior is halved until it does not. Its uncertainty is the inverse Hessian at
+ * the final estimate (Laplace), which gives Thompson sampling: each new list ranks with weights
+ * drawn from that posterior, so a part the model is unsure about is sometimes tried, and learned
+ * about. When a solve or inversion fails, the fit gives nothing ([fit] returns null) and
+ * [RecLearner] keeps the last model it had.
  *
  * Labels (version 7 / 6, December 2026; [outcomes]). An opening counts for a pick only when it
- * was opened from the same list (generation), page and list ([RecLog.Opened]: Home's For you,
- * the Music tab's Quick picks; taps on Music's other shelves or Home's chips are not openings of
- * the list), within a day of being shown. Then, in this order:
+ * was opened from the same list (generation), page and surface ([RecLog.Opened]), within a day
+ * of being shown. Surfaces: the Music tab's Quick picks count only taps in Quick picks (Music's
+ * other shelves are lists of their own); Home's For you counts taps on its videos in For you and
+ * in Home's chips that show them (Recent, New to you are For you filtered). Openings logged before
+ * lists were (no list, page or surface; for up to 90 days after the update) match by video id
+ * within a day, for any surface, as they did then. Then, in this order:
  * - rejected (weight [FEEDBACK_WEIGHT]): "Not interested" or a dislike of the pick within
- *   [REJECT_WINDOW_MS] (24 h) after it was shown, or "Don't recommend channel" for its channel
- *   within 24 h after it was shown (matched by the hash of the channel key);
+ *   [REJECT_WINDOW_MS] (24 h) after it was shown, counted once: against the latest showing of the
+ *   video at or before it (the card it was given on; earlier showings are judged as usual); or
+ *   "Don't recommend channel" for its channel within 24 h after it was shown (matched by the hash
+ *   of the channel key; every pick of the channel shown in that day);
  * - not opened: judged [SETTLE_MS] after it was shown (passed over, 0);
  * - opened: judged [OPEN_PLAY_MS] after the opening. Good (1) when liked within a day after it
  *   was shown, or played at least half its length or [GOOD_SEC] seconds: the play on this phone
@@ -44,9 +49,11 @@ import kotlin.random.Random
  *   played less than 30 s and less than a quarter of its length (as a quick exit,
  *   [ForYouRule.isQuickExit]); else opened, not good (0).
  * - no label at all: the video never started, or a play shorter than 30 s was interrupted (a call
- *   or another app's sound took the audio, or the screen went off) or stalled ([Play.flags]) in
- *   its first 30 s; if it was played again within a day (here or on another device), it is judged
- *   by everything played of it in that day instead. Leaving the app is not an interruption.
+ *   or another app's sound took the audio, or it stopped by itself with the screen off) or stalled
+ *   ([Play.flags], [PlayInterruptions]) in its first 30 s; if it was played again within a day
+ *   (here, also within minutes, without trouble or for 30 s or more; or on another device), it is
+ *   judged by everything played of it in that day instead. Leaving the app, or a skip or pause
+ *   from the lock screen, is not an interruption.
  *
  * A rejection weighs 2 (version 6 / 5; it was 3): it says more than a pick passed over, but it
  * is one reaction to one video, which the rule already acts on (the video is left out and its
@@ -228,6 +235,8 @@ class RecRanker(
             gradientAndHessian(d, theta, mu, precision, grad, hessian)
             val step = solve(hessian, grad) ?: return null
             if (step.any { !it.isFinite() }) return null
+            var largest = 0.0
+            for (i in 0 until k) largest = maxOf(largest, abs(step[i]))
             // Halve a step that would raise the negative log-posterior (rounding aside).
             var scale = 1.0
             var accepted = false
@@ -242,13 +251,11 @@ class RecRanker(
                 scale *= 0.5
             }
             if (!accepted) break   // no step lowers it: at the optimum as far as numbers go
-            var largest = 0.0
-            for (i in 0 until k) {
-                largest = maxOf(largest, abs(trial[i] - theta[i]))
-                theta[i] = trial[i]
-            }
+            System.arraycopy(trial, 0, theta, 0, k)
             iterations++
-            if (largest < tolerance) break
+            // Converged: a full Newton step this small. (A halved step says nothing about it:
+            // after many halvings the change made is tiny however far the optimum still is.)
+            if (scale == 1.0 && largest < tolerance) break
         }
         // The covariance at the final estimate.
         gradientAndHessian(d, theta, mu, precision, grad, hessian)
@@ -339,11 +346,11 @@ class RecRanker(
 
     /**
      * The openings of one list, for matching ([match]): only those tapped on the list's own
-     * [surface] (or logged before surfaces were), by video id, oldest first.
+     * [surface] ([countsFor]; or logged before surfaces were), by video id, oldest first.
      */
     class Openings(opened: List<RecLog.Opened>, surface: String) {
         private val byId: Map<String, List<RecLog.Opened>> = opened
-            .filter { it.surface.isEmpty() || it.surface == surface }
+            .filter { countsFor(it.surface, surface) }
             .groupBy { it.id }
             .mapValues { (_, l) -> l.sortedBy { it.at } }
 
@@ -359,6 +366,44 @@ class RecRanker(
 
         /** All of them (the list's own openings). */
         val all: List<RecLog.Opened> get() = byId.values.flatten()
+
+        companion object {
+            /**
+             * A tap on [tapped] is an opening of the list whose own surface is [list]: the same
+             * surface, or Home's chips for For you (Recent and New to you show For you's videos;
+             * Music's other shelves are lists of their own), or a line from before surfaces.
+             */
+            fun countsFor(tapped: String, list: String): Boolean =
+                tapped.isEmpty() || tapped == list || (list == RecLog.SURFACE_HOME && tapped == RecLog.SURFACE_HOME_CHIP)
+        }
+    }
+
+    /**
+     * When the rejected videos were shown ([outcome], (a)): a rejection counts once, against the
+     * latest showing of the video at or before it (the card it was given on).
+     */
+    class Showings private constructor(private val times: Map<String, LongArray>) {
+        /** [id] was shown again after [at], up to and including [until]. */
+        fun shownAgain(id: String, at: Long, until: Long): Boolean {
+            val t = times[id] ?: return false
+            for (s in t) if (s > at && s <= until) return true
+            return false
+        }
+
+        companion object {
+            val NONE = Showings(emptyMap())
+
+            /** The [count] showings ([id], [at]) of the videos in [rejected]. */
+            fun of(count: Int, rejected: Set<String>, id: (Int) -> String, at: (Int) -> Long): Showings {
+                if (rejected.isEmpty()) return NONE
+                val lists = HashMap<String, ArrayList<Long>>()
+                for (i in 0 until count) {
+                    val v = id(i)
+                    if (v in rejected) lists.getOrPut(v) { ArrayList(2) }.add(at(i))
+                }
+                return Showings(lists.mapValues { (_, l) -> l.toLongArray() })
+            }
+        }
     }
 
     companion object {
@@ -393,9 +438,9 @@ class RecRanker(
         const val STEP_TOLERANCE = 1e-6
         private const val MAX_HALVINGS = 30
 
-        /** [Play.flags]: audio focus lost (a call, another app's sound) or the screen went off in the first 30 s. */
+        /** [Play.flags]: paused in the first 30 s by a call or another app's sound, or by itself with the screen off ([PlayInterruptions]). */
         const val INTERRUPTED = 1
-        /** [Play.flags]: the play stalled (waiting for data) in its first 30 s. */
+        /** [Play.flags]: the play stalled (waiting for data) in its first 30 s, or was left while still starting ([PlayInterruptions]). */
         const val FAILED = 2
 
         /** Home's model: the parts of [ForYouRule]'s score (version 4). */
@@ -432,19 +477,35 @@ class RecRanker(
             surface: String
         ): List<Pair<RecLog.Shown, Outcome>> {
             val opens = Openings(opened, surface)
-            return shown.map { s -> s to outcome(s.id, s.at, s.generation, s.page, s.channel, opens, evidence, now) }
+            val showings = Showings.of(shown.size, evidence.rejected.keys, { shown[it].id }, { shown[it].at })
+            return shown.map { s -> s to outcome(s.id, s.at, s.generation, s.page, s.channel, opens, evidence, now, showings) }
         }
 
         /** As [outcomes], for what was shown read compactly. */
-        fun outcomes(shown: RecLog.ShownRows, opens: Openings, evidence: Evidence, now: Long): Array<Outcome> =
-            Array(shown.size) { i ->
-                outcome(shown.ids[i], shown.at[i], shown.generation[i], shown.page[i], shown.channel[i], opens, evidence, now)
+        fun outcomes(shown: RecLog.ShownRows, opens: Openings, evidence: Evidence, now: Long): Array<Outcome> {
+            val showings = Showings.of(shown.size, evidence.rejected.keys, { shown.ids[it] }, { shown.at[it] })
+            return Array(shown.size) { i ->
+                outcome(shown.ids[i], shown.at[i], shown.generation[i], shown.page[i], shown.channel[i], opens, evidence, now, showings)
             }
+        }
 
-        /** One pick shown at [at] (see the class). */
-        fun outcome(id: String, at: Long, generation: Int, page: Int, channel: Long, opens: Openings, ev: Evidence, now: Long): Outcome {
-            // (a) A rejection within a day after it was shown; (b) its channel hidden then.
-            ev.rejected[id]?.let { times -> if (times.any { it >= at && it <= at + REJECT_WINDOW_MS }) return Outcome.REJECTED }
+        /** One pick shown at [at] (see the class); [showings]: when the rejected videos were shown. */
+        fun outcome(
+            id: String,
+            at: Long,
+            generation: Int,
+            page: Int,
+            channel: Long,
+            opens: Openings,
+            ev: Evidence,
+            now: Long,
+            showings: Showings = Showings.NONE
+        ): Outcome {
+            // (a) A rejection within a day after it was shown, if this was its latest showing
+            // then; (b) its channel hidden then.
+            ev.rejected[id]?.let { times ->
+                if (times.any { it >= at && it <= at + REJECT_WINDOW_MS && !showings.shownAgain(id, at, it) }) return Outcome.REJECTED
+            }
             if (channel != 0L) {
                 ev.hiddenChannels[channel]?.let { times -> if (times.any { it >= at && it <= at + REJECT_WINDOW_MS }) return Outcome.REJECTED }
             }
@@ -465,11 +526,13 @@ class RecRanker(
             val duration = maxOf(own.maxOf { it.durationSec }, heard.maxOfOrNull { it.durationSec } ?: 0)
             val longest = own.maxOf { it.listenedSec }
             // (d), (f) Interrupted or stalled in its first 30 s and left then: judged only by
-            // what was played of it within a day, if it was played again.
+            // what was played of it within a day, if it was played again: a play without
+            // trouble or of 30 s or more (also one within minutes), or on another device.
             val troubled = own.any { it.flags and (INTERRUPTED or FAILED) != 0 }
             if (troubled && longest < ForYouRule.QUICK_EXIT_SEC) {
                 val day = plays.filter { it.startedAt >= open.at - SLACK_MS && it.startedAt <= open.at + RESUME_WINDOW_MS }
-                val resumed = day.size > own.size || other > 0
+                val resumed = other > 0 ||
+                    day.any { it.flags and (INTERRUPTED or FAILED) == 0 || it.listenedSec >= ForYouRule.QUICK_EXIT_SEC }
                 if (!resumed) return if (now - open.at < RESUME_WINDOW_MS) Outcome.PENDING else Outcome.NO_LABEL
                 return judged(day.sumOf { it.listenedSec } + other, duration)
             }

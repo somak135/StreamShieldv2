@@ -314,10 +314,11 @@ private val CHANNEL_ID_PATTERN = Regex("^UC[A-Za-z0-9_-]{22}$")
 private sealed interface PlayLogOp {
     data class Start(val videoId: String, val at: Long, val position: Int, val duration: Int, val isMusic: Boolean) : PlayLogOp
     data class Progress(val videoId: String, val position: Int, val duration: Int, val ended: Boolean) : PlayLogOp
-    /** What happened in the current play's first 30 s ([PlayInterruptions]); written with its next update. */
+    /**
+     * What happened in the current play's first 30 s ([PlayInterruptions]): written at once (at
+     * most one write per flag and play), so a refit never reads a play without what was learned.
+     */
     data class Flags(val videoId: String, val flags: Int) : PlayLogOp
-    /** Write flags that wait now (the app goes to the background). */
-    data object Flush : PlayLogOp
 }
 
 /** Screens inside the You tab ([AppTab.LIBRARY]). */
@@ -568,11 +569,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             loadYtmHome(force = false)
         }
         if (!visible) {
-            // The screen going off in a play's first 30 s interrupts it (leaving the app does not).
-            val screenOff = getApplication<Application>().getSystemService(PowerManager::class.java)?.isInteractive == false
-            val flags = interruptions.onHidden(screenOff, System.currentTimeMillis())
+            // A stall going on in a play's first 30 s is noted now. (The screen going off is not
+            // an interruption by itself: playback goes on; see PlayInterruptions.)
+            val flags = interruptions.onHidden(System.currentTimeMillis())
             if (flags != 0) playLog.trySend(PlayLogOp.Flags(playLogVideo, flags))
-            playLog.trySend(PlayLogOp.Flush)
         }
         if (!visible) viewModelScope.launch(Dispatchers.IO) {
             forYou.persist()
@@ -1187,21 +1187,36 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         val id = state.videoId
         if (id != playLogVideo) return
         val flags = interruptions.onState(
-            id, previous.videoId == id && previous.isPlaying, state.isPlaying, state.pageUserPaused, state.ended,
-            state.stallAt, System.currentTimeMillis(), ::otherSoundOn
+            id, previous.videoId == id && previous.isPlaying, state.isPlaying, state.frameShown, state.pageUserPaused,
+            state.ended, state.stallAt, System.currentTimeMillis(), ::pauseExplained
         )
         if (flags != 0) playLog.trySend(PlayLogOp.Flags(id, flags))
-        if (interruptions.awaitingRecheck) viewModelScope.launch {
+        // One recheck per pause (reports during the wait do not start another).
+        val pauseAt = interruptions.takeRecheck()
+        if (pauseAt != 0L) viewModelScope.launch {
             delay(PlayInterruptions.RECHECK_MS)
-            val later = interruptions.recheck(id, otherSoundOn())
+            val later = interruptions.recheck(id, pauseAt, audioTaken())
             if (later != 0) playLog.trySend(PlayLogOp.Flags(id, later))
         }
     }
 
-    /** A call (ringing or going on) or another app's sound has the audio. */
-    private fun otherSoundOn(): Boolean {
+    /** At a pause the page did not ask for: a call has the audio (ringing or going on), or the screen is off. */
+    private fun pauseExplained(): Boolean {
+        val app = getApplication<Application>()
+        val audio = app.getSystemService(AudioManager::class.java)
+        if (audio != null && audio.mode != AudioManager.MODE_NORMAL) return true
+        return app.getSystemService(PowerManager::class.java)?.isInteractive == false
+    }
+
+    /**
+     * [PlayInterruptions.RECHECK_MS] after such a pause: a call, or another app's sound. Other
+     * sound is asked only then, as this app's own stream can still count as playing just after
+     * the page paused, and not while the offline player (this app's too) plays.
+     */
+    private fun audioTaken(): Boolean {
         val audio = getApplication<Application>().getSystemService(AudioManager::class.java) ?: return false
-        return audio.mode != AudioManager.MODE_NORMAL || audio.isMusicActive
+        return audio.mode != AudioManager.MODE_NORMAL ||
+            (audio.isMusicActive && _playbackSource.value != PlaybackSource.OFFLINE)
     }
 
     /**
@@ -1213,19 +1228,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         var playVideo = ""
         var lastPosition = 0
         var listened = 0
-        // Flags of the current play not written yet (batched with its next update).
-        var flags = 0
         for (op in playLog) {
             try {
                 when (op) {
-                    is PlayLogOp.Flags -> if (op.videoId == playVideo && playId >= 0) flags = flags or op.flags
-                    PlayLogOp.Flush -> if (flags != 0 && playId >= 0) {
-                        offlineDao.addPlayFlags(playId, flags)
-                        flags = 0
-                    }
+                    is PlayLogOp.Flags -> if (op.videoId == playVideo && playId >= 0) offlineDao.addPlayFlags(playId, op.flags)
                     is PlayLogOp.Start -> {
-                        if (flags != 0 && playId >= 0) offlineDao.addPlayFlags(playId, flags)
-                        flags = 0
                         playVideo = op.videoId
                         lastPosition = op.position
                         listened = 0
@@ -1250,8 +1257,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                         val completed = (op.duration > 0 && listened >= 0.8 * op.duration) ||
                             (op.ended && op.duration > 0 && listened >= 0.5 * op.duration)
                         val counted = if (op.duration > 0) minOf(listened, op.duration) else listened
-                        offlineDao.updatePlay(playId, counted, op.duration, completed, flags)
-                        flags = 0
+                        offlineDao.updatePlay(playId, counted, op.duration, completed)
                     }
                 }
             } catch (_: Exception) {

@@ -76,7 +76,10 @@ class RecLearner(
     private var failedAt = 0L
     private val file: File get() = File(context.filesDir, fileName)
 
-    /** The list's own openings ([RecRanker.Openings]): For you's on Home, Quick picks' in Music. */
+    /**
+     * The list's own openings ([RecRanker.Openings.countsFor]): For you's on Home (For you and the
+     * chips that show its videos), Quick picks' in Music.
+     */
     val surface: String get() = if (music) RecLog.SURFACE_QUICK_PICKS else RecLog.SURFACE_HOME
 
     /** The fit (tests make it fail). */
@@ -209,8 +212,10 @@ class RecLearner(
         )
     }
 
+    /** Forgets the model; the next [current] fits again from what is left (also after a failed fit). */
     fun clear() {
         model = null
+        failedAt = 0L
         file.delete()
     }
 
