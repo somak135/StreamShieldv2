@@ -1775,6 +1775,20 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         return null
     }
 
+    /**
+     * The player page loads [videoId] after all: it was opened inside the loaded page, but its
+     * page did not arrive (BrowserController, InPageOpenFallback). As in [startOpening], the
+     * start is timed anew and the placeholder covers the page until the first frame.
+     */
+    fun onReopening(videoId: String) {
+        lastOpen = OpenRequest(videoId, android.os.SystemClock.elapsedRealtime())
+        val known = knownVideo(videoId)
+        pendingVideoJob?.cancel()
+        pendingClearAt = Long.MAX_VALUE
+        _pendingVideo.value = PendingVideo(videoId, known?.first.orEmpty(), known?.second.orEmpty())
+        schedulePendingClear(PENDING_MAX_MS)
+    }
+
     /** Hides the placeholder after [afterMs], unless it is already due to go sooner. */
     private fun schedulePendingClear(afterMs: Long) {
         val at = android.os.SystemClock.uptimeMillis() + afterMs

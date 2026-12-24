@@ -197,6 +197,7 @@ class BrowserController(
     fun load(url: String) {
         sessionStartIndex = webView.copyBackForwardList().currentIndex + 1
         pageThemeStale = false
+        openFallback.cancel()
         webView.loadUrl(url)
     }
 
@@ -217,11 +218,13 @@ class BrowserController(
      * loaded, opens inside that page, as the site's own links do (shield.js `openInPage`), which
      * skips reloading the whole site (a song: sound after 1.3 s instead of ~3 s, and far less to
      * fetch on a slow connection); anything else, or if that does not get going within
-     * [IN_PAGE_FALLBACK_MS], loads as before. A song the app opens is started once it can play
-     * if YouTube Music leaves it unstarted (shield.js `startWhenReady`).
+     * [IN_PAGE_FALLBACK_MS], loads as before, and so does an in-page open whose page did not
+     * arrive (the page reports it, [InPageOpenFallback]). A song the app opens is started once it
+     * can play if YouTube Music leaves it unstarted (shield.js `startWhenReady`).
      */
     fun open(url: String) {
         if (destroyed) return
+        openFallback.cancel()
         val current = webView.url.orEmpty()
         val targetId = extractYouTubeVideoId(url)
         val currentHost = RequestFilter.hostOf(current)
@@ -243,7 +246,8 @@ class BrowserController(
                 "ok" -> {
                     // Back from the web page stops here, as after a load.
                     sessionStartIndex = indexBefore + 1
-                    viewModel.onOpenedInPage(targetId!!, navigated = true)
+                    openFallback.started(InPageOpenFallback.Open(targetId!!, url, musicSong))
+                    viewModel.onOpenedInPage(targetId, navigated = true)
                     if (musicSong) runPageCommand("startWhenReady(${JSONObject.quote(targetId)})")
                     mainHandler.postDelayed({
                         if (!destroyed && extractYouTubeVideoId(webView.url.orEmpty()) != targetId) {
@@ -267,6 +271,37 @@ class BrowserController(
 
     /** A YouTube Music song the app loaded: started once it can play (shield.js `startWhenReady`). */
     private var startSongAfterLoad: String? = null
+
+    /** The last in-page open, loaded instead if its page does not arrive ([InPageOpenFallback]). */
+    private val openFallback = InPageOpenFallback()
+
+    /** The video or song still wants to play: its mini-player not closed, no download playing instead. */
+    private fun stillWanted(videoId: String): Boolean =
+        viewModel.playbackSource.value == PlaybackSource.WEB && viewModel.miniPlayerDismissedFor.value != videoId
+
+    /** The page reports that the in-page open of [videoId] did not arrive ([why]: network, no data, blank, timeout). */
+    private fun onInPageOpenFailed(videoId: String, why: String, ms: Long) {
+        if (destroyed) return
+        val shown = extractYouTubeVideoId(webView.url.orEmpty())
+        val decision = openFallback.failed(
+            videoId, shown, stillWanted(videoId), viewModel.networkOnline.value, SystemClock.elapsedRealtime()
+        )
+        android.util.Log.i("StreamShield", "In-page open of $videoId did not arrive ($why after $ms ms): ${decision.javaClass.simpleName}")
+        if (decision is InPageOpenFallback.Decision.Load) loadFailedOpen(decision.open)
+    }
+
+    /** The network is back: an in-page open that failed while it was down is loaded now. */
+    private fun onNetworkBack() {
+        if (destroyed || !openFallback.isWaiting) return
+        val shown = extractYouTubeVideoId(webView.url.orEmpty())
+        openFallback.networkBack(shown, SystemClock.elapsedRealtime(), ::stillWanted)?.let(::loadFailedOpen)
+    }
+
+    private fun loadFailedOpen(open: InPageOpenFallback.Open) {
+        startSongAfterLoad = if (open.musicSong) open.videoId else null
+        if (!open.musicSong) viewModel.onReopening(open.videoId)
+        load(open.url)
+    }
 
     /** True if Back can stay inside the current visit (see [sessionStartIndex]). */
     fun canGoBackInSession(): Boolean =
@@ -292,6 +327,7 @@ class BrowserController(
         } else {
             null
         }
+        openFallback.cancel()
         webView.reload()
     }
 
@@ -589,6 +625,9 @@ class BrowserController(
             viewModel.subscriptionsChanged.collect { runPageCommand("refreshSubscribeButtons()") }
         }
         activity.lifecycleScope.launch {
+            viewModel.networkOnline.collect { online -> if (online) onNetworkBack() }
+        }
+        activity.lifecycleScope.launch {
             viewModel.likesChanged.collect { runPageCommand("refreshLikeButtons()") }
         }
         activity.lifecycleScope.launch {
@@ -855,6 +894,17 @@ class BrowserController(
         fun onBotCheck(json: String?) {
             val notice = BotCheck.parse(json) ?: return
             mainHandler.post { viewModel.onBotCheck(notice) }
+        }
+
+        /** A video or song opened inside the page did not arrive ({videoId, why, ms}): it is loaded instead. */
+        @JavascriptInterface
+        fun onOpenFailed(json: String?) {
+            val o = try { JSONObject(json ?: return) } catch (_: Exception) { return }
+            val id = o.optString("videoId")
+            if (id.isBlank()) return
+            val why = o.optString("why")
+            val ms = o.optLong("ms")
+            mainHandler.post { onInPageOpenFailed(id, why, ms) }
         }
     }
 

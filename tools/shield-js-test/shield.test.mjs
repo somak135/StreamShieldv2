@@ -159,6 +159,7 @@ function bridgeInit(config) {
       onAsk: function (id) { window.__bridgeLog.push(['ask', id]); },
       onAskTranscript: function (j) { window.__bridgeLog.push(['askTranscript', JSON.parse(j)]); },
       onBotCheck: function (j) { window.__bridgeLog.push(['botCheck', JSON.parse(j)]); },
+      onOpenFailed: function (j) { window.__bridgeLog.push(['openFailed', JSON.parse(j)]); },
       likeState: function (id) { return (window.__likeStates && window.__likeStates[id]) || ''; },
       resumeAt: function (id) { return (window.__resumeAt && window.__resumeAt[id]) || 0; }
     };`;
@@ -1515,6 +1516,208 @@ console.log('Opening a song inside the loaded YouTube Music page');
         last.videoId === 'other123456' && last.playlistId === 'PLabc' && last.startTimeSeconds === 42, { ok, navs });
     check('the page was not reloaded', await page.evaluate(() => location.href.includes('other123456') && !!window.__navigations));
     check('a YouTube video from the YouTube Music page is loaded instead', (await open('https://m.youtube.com/watch?v=other123456')) === 'no');
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log('An in-page open whose page does not arrive is reported (section 16)');
+{
+    const OTHER = 'other123456';
+    const openedPlayer = (id) => ({ responseContext: {}, playabilityStatus: { status: 'OK' }, streamingData: { formats: [] },
+        videoDetails: { videoId: id, title: 'Opened ' + id, author: 'C', channelId: 'UCtestchannel000000000BB', lengthSeconds: '30' } });
+    const failures = (page) => page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'openFailed').map((e) => e[1]));
+    const watch = (page) => page.evaluate(() => window.__streamShield.internals.openWatch());
+    // m.youtube.com's in-page navigation as seen on the live site (2026-12-24, desktop Chromium
+    // with a phone's agent): a click on a /watch link changes the address at once, then one XHR
+    // fetches the video's page (/watch?v=…&pbj=1). When that fails YouTube empties the page (the
+    // player 0x0, no text) and leaves it so.
+    async function mobilePage(mode) {
+        const { context, page } = await openWatchPage();
+        const state = { mode };
+        await page.route((url) => url.searchParams.get('pbj') === '1', async (route) => {
+            const id = new URL(route.request().url()).searchParams.get('v');
+            if (state.mode === 'fail') return route.abort('internetdisconnected');
+            if (state.mode === '503') return route.fulfill({ status: 503, body: '' });
+            if (state.mode === 'refused') {
+                // A video YouTube refuses: no video details, the page shows YouTube's message.
+                return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{ playerResponse: {
+                    responseContext: {}, playabilityStatus: { status: 'UNPLAYABLE', reason: 'Video unavailable' } } }]) });
+            }
+            if (state.mode === 'slow') {
+                await sleep(1500);
+                if (state.mode === 'fail') return route.abort('internetdisconnected');
+            }
+            return route.fulfill({ status: 200, contentType: 'application/json',
+                body: JSON.stringify([{ playerResponse: openedPlayer(id) }, { response: { responseContext: {}, contents: {} } }]) });
+        });
+        await page.evaluate(() => {
+            document.body.appendChild(document.createElement('ytm-app'));
+            window.__blank = () => {
+                document.getElementById('movie_player').style.display = 'none';
+                Array.from(document.body.children).forEach((el) => {
+                    if (el.id !== 'movie_player' && el.tagName !== 'SCRIPT' && el.tagName !== 'YTM-APP') el.remove();
+                });
+            };
+            document.addEventListener('click', (e) => {
+                const a = e.target.closest && e.target.closest('a');
+                const href = a && a.getAttribute('href');
+                if (!href || !href.startsWith('/watch')) return;
+                e.preventDefault();
+                history.pushState({}, '', href);
+                const xhr = new XMLHttpRequest();
+                xhr.open('GET', href + '&pbj=1');
+                xhr.onload = () => {
+                    if (xhr.status !== 200) { window.__blank(); return; }
+                    JSON.parse(xhr.responseText);
+                    if (window.__blankAnyway) window.__blank();
+                };
+                xhr.onerror = () => window.__blank();
+                xhr.send();
+            });
+            window.__streamShield.internals.setOpenTimes(300, 600, 2500, 6000);
+        });
+        return { context, page, state };
+    }
+    const open = (page, url) => page.evaluate((u) => window.__streamShield.openInPage(u), url);
+
+    let { context, page, state } = await mobilePage('fail');
+    let r = await open(page, 'https://m.youtube.com/watch?v=' + OTHER);
+    await sleep(400);
+    let f = await failures(page);
+    check('m.youtube: the page request fails on the network: reported at once', r === 'ok' && f.length === 1 &&
+        f[0].videoId === OTHER && f[0].why === 'network' && f[0].ms < 300, { r, f });
+    check('m.youtube: the same video again while its page is empty: the app loads it', (await open(page, 'https://m.youtube.com/watch?v=' + OTHER)) === 'no');
+    await context.close();
+
+    ({ context, page, state } = await mobilePage('ok'));
+    await page.evaluate(() => document.querySelector('video').pause());
+    r = await open(page, 'https://m.youtube.com/watch?v=' + OTHER);
+    await sleep(1500);
+    let w = await watch(page);
+    check('m.youtube: the page arrives: nothing reported, the watch ends (the video need not play yet)', r === 'ok' &&
+        (await failures(page)).length === 0 && !w.watching && w.stats.arrived === 1, { r, w });
+    check('m.youtube: the same video again: same', (await open(page, 'https://m.youtube.com/watch?v=' + OTHER)) === 'same');
+    // Requests while no open is watched are not looked at.
+    state.mode = 'fail';
+    await page.evaluate(() => new Promise((res) => {
+        const x = new XMLHttpRequest();
+        x.open('GET', '/watch?v=third123456&pbj=1');
+        x.onloadend = res;
+        x.send();
+    }));
+    check('m.youtube: requests while no open is watched: nothing reported', (await failures(page)).length === 0);
+    await context.close();
+
+    ({ context, page, state } = await mobilePage('503'));
+    await open(page, 'https://m.youtube.com/watch?v=' + OTHER);
+    await sleep(500);
+    const early = (await failures(page)).length;
+    await sleep(1200);
+    f = await failures(page);
+    check('m.youtube: an answer without the page (HTTP 503): reported once the checks find no page', early === 0 &&
+        f.length === 1 && f[0].why === 'no data', { early, f });
+    await context.close();
+
+    ({ context, page, state } = await mobilePage('refused'));
+    await open(page, 'https://m.youtube.com/watch?v=' + OTHER);
+    await sleep(1500);
+    w = await watch(page);
+    check('m.youtube: a video YouTube refuses (answered, its message shown): not reported', (await failures(page)).length === 0 &&
+        !w.watching && w.stats.arrived === 1, w);
+    await context.close();
+
+    ({ context, page, state } = await mobilePage('ok'));
+    await page.evaluate(() => { window.__blankAnyway = true; });
+    await open(page, 'https://m.youtube.com/watch?v=' + OTHER);
+    await sleep(1500);
+    f = await failures(page);
+    check('m.youtube: the data came but nothing was drawn: reported as blank', f.length === 1 && f[0].why === 'blank', f);
+    await context.close();
+
+    ({ context, page, state } = await mobilePage('slow'));
+    await open(page, 'https://m.youtube.com/watch?v=' + OTHER);
+    await sleep(800);
+    w = await watch(page);
+    check('m.youtube: a slow answer is waited for', (await failures(page)).length === 0 && w.watching && w.watching.inFlight === 1, w);
+    // The viewer taps another video in the page meanwhile, and the slow answer then fails.
+    state.mode = 'fail';
+    await page.evaluate(() => history.pushState({}, '', '/watch?v=third123456'));
+    await sleep(1500);
+    w = await watch(page);
+    check('m.youtube: the page moved on to another video: the open is no longer watched', (await failures(page)).length === 0 && !w.watching, w);
+    await context.close();
+
+    // YouTube Music: yt-navigate changes the address, then /youtubei/v1/player and /next are
+    // fetched (POST, the video id in the body). On failure: "Oops, something went wrong" and the
+    // song never starts.
+    async function musicPage(mode) {
+        const { context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45');
+        const state = { mode, failIds: [] };
+        await page.route((url) => url.pathname === '/youtubei/v1/player' || url.pathname === '/youtubei/v1/next', async (route) => {
+            const body = JSON.parse(route.request().postData() || '{}');
+            const isPlayer = route.request().url().includes('/player');
+            if (isPlayer && (state.mode === 'fail' || state.failIds.includes(body.videoId))) return route.abort('internetdisconnected');
+            return route.fulfill({ status: 200, contentType: 'application/json',
+                body: JSON.stringify(isPlayer ? openedPlayer(body.videoId) : { responseContext: {} }) });
+        });
+        await page.evaluate(() => {
+            const app = document.createElement('ytmusic-app');
+            document.body.appendChild(app);
+            const post = (path, id) => fetch(path, { method: 'POST', body: JSON.stringify({ videoId: id }) }).then((res) => res.json()).catch(() => null);
+            app.addEventListener('yt-navigate', (e) => {
+                const id = e.detail.endpoint.watchEndpoint.videoId;
+                history.pushState({}, '', '/watch?v=' + id);
+                post('/youtubei/v1/player?prettyPrint=false', id);
+                post('/youtubei/v1/next?prettyPrint=false', id);
+            });
+            window.__post = post;
+            window.__streamShield.internals.setOpenTimes(300, 600, 2500, 6000);
+        });
+        return { context, page, state };
+    }
+    ({ context, page, state } = await musicPage('fail'));
+    r = await open(page, 'https://music.youtube.com/watch?v=' + OTHER);
+    await sleep(400);
+    f = await failures(page);
+    check('YouTube Music: the player request fails on the network: reported at once', r === 'ok' && f.length === 1 &&
+        f[0].videoId === OTHER && f[0].why === 'network', { r, f });
+    check('YouTube Music: the same song again after it failed: the app loads it', (await open(page, 'https://music.youtube.com/watch?v=' + OTHER)) === 'no');
+    await context.close();
+
+    ({ context, page, state } = await musicPage('ok'));
+    r = await open(page, 'https://music.youtube.com/watch?v=' + OTHER);
+    // Another song's player request failing meanwhile (e.g. the next song prepared) is not the open's.
+    state.failIds.push('nextSong123');
+    await page.evaluate(() => window.__post('/youtubei/v1/player', 'nextSong123'));
+    await sleep(1200);
+    w = await watch(page);
+    check("YouTube Music: the song's data arrives: nothing reported, another song's failed request ignored", r === 'ok' &&
+        (await failures(page)).length === 0 && !w.watching && w.stats.arrived === 1, { r, w });
+    check('YouTube Music: the same song again: same', (await open(page, 'https://music.youtube.com/watch?v=' + OTHER)) === 'same');
+    await context.close();
+
+    // Cost: the page's own fetch and XHR still behave as without the script.
+    ({ context, page } = await openWatchPage());
+    const plain = await page.evaluate(async () => {
+        const res = await fetch('/youtubei/v1/browse', { method: 'POST', body: '{}' });
+        const viaFetch = (await res.json()).responseContext !== undefined;
+        const viaXhr = await new Promise((resolve) => {
+            const x = new XMLHttpRequest();
+            x.open('GET', '/youtubei/v1/browse');
+            x.onload = () => resolve(x.status);
+            x.send();
+        });
+        let aborted = '';
+        try {
+            const c = new AbortController();
+            const p = fetch('/youtubei/v1/browse', { signal: c.signal });
+            c.abort();
+            await p;
+        } catch (e) { aborted = e.name; }
+        return { viaFetch, viaXhr, aborted, native: /native code/.test(String(window.fetch)) && /native code/.test(String(XMLHttpRequest.prototype.open)) };
+    });
+    check("the page's own fetch and XHR work as before (and still look native)", plain.viaFetch && plain.viaXhr === 200 &&
+        plain.aborted === 'AbortError' && plain.native, plain);
     await context.close();
 }
 
