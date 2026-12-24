@@ -267,7 +267,9 @@ export class SyncEngine {
             newer: !!sync && sync.skippedFrom != null,
             skipped: status.skipped || 0,
             snapshotTooLargeAt: status.snapshotTooLargeAt || 0,
-            joinedFrom: sync && sync.joinedFrom || ''
+            joinedFrom: sync && sync.joinedFrom || '',
+            // The batch format this build reads and writes (SPEC 2 `v`), for "About this build".
+            syncFormat: this.version
         };
     }
 

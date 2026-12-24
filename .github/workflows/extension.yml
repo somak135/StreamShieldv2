@@ -35,7 +35,13 @@ jobs:
           cache-dependency-path: extension/package-lock.json
       - run: npm ci
 
+      # Version 1.0.<run number>: each build higher than the last, as browsers and add-on stores
+      # require. The commit goes into config.js for the Sync page's "About this build" and "Copy
+      # diagnostics" (a pull request's own head, not the merge commit GitHub builds).
       - name: Build
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+          BUILD_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: node scripts/build.mjs
 
       # The page-script and end-to-end tests drive Chromium through Playwright (found through
@@ -65,10 +71,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          version=$(node -p "require('./dist/chrome/manifest.json').version")
           gh release delete extension-latest --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
           gh release create extension-latest dist/*.zip \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --prerelease \
             --title "StreamShield Sync browser extension (latest build)" \
-            --notes "Built from ${GITHUB_SHA::7}. Chrome, Brave, Edge: download the -chrome zip, unzip it, open the browser's extensions page, turn on Developer mode, choose Load unpacked and pick the unzipped folder. Firefox: see extension/README.md. Then open the extension, choose Sync and enter your post box address (the one your phone shows under Settings → Sync → Post box). The extension is not in the browsers' add-on stores: if you would like it to be available there, please open an issue on GitHub (https://github.com/somak135/StreamShieldv2/issues/new) and say so."
+            --notes "Version ${version}, built from ${GITHUB_SHA::7}. Chrome, Brave, Edge: download the -chrome zip, unzip it, open the browser's extensions page, turn on Developer mode, choose Load unpacked and pick the unzipped folder. Firefox: see extension/README.md. Then open the extension, choose Sync and enter your post box address (the one your phone shows under Settings → Sync → Post box). The extension is not in the browsers' add-on stores: if you would like it to be available there, please open an issue on GitHub (https://github.com/somak135/StreamShieldv2/issues/new) and say so."

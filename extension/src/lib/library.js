@@ -297,4 +297,18 @@ export class Library {
             watch: await this.watchRecord(videoId)
         };
     }
+
+    /**
+     * How many records of each type this browser holds, `{type: {live, removed}}`, for "Copy
+     * diagnostics" (counts only, nothing about what they are).
+     */
+    async counts() {
+        const out = {};
+        for (const e of await this.store.listAll()) {
+            const c = out[e.t] || (out[e.t] = { live: 0, removed: 0 });
+            if (isLive(e.rec)) c.live++;
+            else c.removed++;
+        }
+        return out;
+    }
 }

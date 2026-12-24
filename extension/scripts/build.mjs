@@ -11,10 +11,19 @@
 // owner, so each person enters their own post box on the Sync page. Only builds for one's own
 // use or tests set it. The manifest asks for no access to a post box: it answers CORS
 // (sync/SPEC.md section 5).
+//
+// BUILD_NUMBER (GitHub: the workflow's run number) makes the version 1.0.<BUILD_NUMBER>, so every
+// published build has a higher one than the last, as browsers and add-on stores require; without
+// it the version is package.json's. BUILD_COMMIT (GitHub: the commit built; else `git rev-parse
+// HEAD`, else "unknown") goes into config.js for the Sync page's "About this build" and "Copy
+// diagnostics". Not into the manifest's `version_name`: Firefox's manifest has no such key.
+// NOTICE_URL replaces the release notices' address (notice.json; tests serve their own).
 
+import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { NOTICE_URL as DEFAULT_NOTICE_URL } from '../src/config.js';
 import { zip } from './zip.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -40,13 +49,58 @@ function postBoxUrl(raw) {
     return (u.origin + u.pathname).replace(/\/+$/, '');
 }
 
-export function manifest(target) {
+/**
+ * The manifest version: package.json's major.minor and the build number (1.0.57), or
+ * package.json's version when there is none (builds on a computer).
+ */
+export function extensionVersion(buildNumber = process.env.BUILD_NUMBER) {
+    const n = buildNumber === undefined || buildNumber === null ? '' : String(buildNumber).trim();
+    if (!n) return pkg.version;
+    // Chrome and Firefox take whole numbers up to 65535 without leading zeros in each part.
+    if (!/^(0|[1-9]\d{0,4})$/.test(n) || Number(n) > 65535) {
+        throw new Error('BUILD_NUMBER must be a whole number from 0 to 65535: ' + buildNumber);
+    }
+    return pkg.version.split('.').slice(0, 2).join('.') + '.' + n;
+}
+
+const COMMIT = /^[0-9a-f]{7,64}$/i;
+
+/** The commit built: `given` (BUILD_COMMIT), else the checkout's HEAD, else 'unknown'. */
+export function buildCommit(given = process.env.BUILD_COMMIT) {
+    const c = given === undefined || given === null ? '' : String(given).trim();
+    if (c) {
+        if (!COMMIT.test(c)) throw new Error('BUILD_COMMIT must be a commit hash: ' + given);
+        return c.toLowerCase();
+    }
+    try {
+        const head = execFileSync('git', ['rev-parse', 'HEAD'], {
+            cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10000
+        }).trim();
+        if (COMMIT.test(head)) return head.toLowerCase();
+    } catch (e) {
+        // No git, or not a checkout (a source archive): the commit is not known.
+    }
+    return 'unknown';
+}
+
+function noticeAddress(raw) {
+    let u;
+    try {
+        u = new URL(raw);
+    } catch (e) {
+        throw new Error('NOTICE_URL is not a web address: ' + raw);
+    }
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('NOTICE_URL must be http(s): ' + raw);
+    return u.href;
+}
+
+export function manifest(target, version = pkg.version) {
     const icons = { 16: 'icons/icon-16.png', 32: 'icons/icon-32.png', 48: 'icons/icon-48.png', 128: 'icons/icon-128.png' };
     const m = {
         manifest_version: 3,
         name: 'StreamShield Sync',
         short_name: 'StreamShield',
-        version: pkg.version,
+        version,
         description: 'Your StreamShield library on desktop YouTube: history, resume points, subscriptions and likes, synced without an account.',
         icons,
         action: {
@@ -91,28 +145,41 @@ function filesUnder(dir, base = dir) {
     return out;
 }
 
-/** Builds into `outDir` (default dist/) with `url` as the default post box ('' = none). */
-export function build({ url: rawUrl = process.env.SYNC_URL || '', outDir = dist } = {}) {
+/**
+ * Builds into `outDir` (default dist/) with `url` as the default post box ('' = none), the
+ * version from `buildNumber` ([extensionVersion]), `commit` ([buildCommit]) and the release
+ * notices' address `noticeUrl`. Each defaults to its environment variable.
+ */
+export function build({
+    url: rawUrl = process.env.SYNC_URL || '', outDir = dist, buildNumber = process.env.BUILD_NUMBER,
+    commit: rawCommit = process.env.BUILD_COMMIT, noticeUrl: rawNoticeUrl = process.env.NOTICE_URL || DEFAULT_NOTICE_URL
+} = {}) {
     const url = postBoxUrl(rawUrl);
+    const version = extensionVersion(buildNumber);
+    const commit = buildCommit(rawCommit);
+    const noticeUrl = noticeAddress(rawNoticeUrl);
     rmSync(outDir, { recursive: true, force: true });
     const results = [];
     for (const target of ['chrome', 'firefox']) {
         const out = path.join(outDir, target);
         mkdirSync(out, { recursive: true });
         cpSync(src, out, { recursive: true });
-        writeFileSync(path.join(out, 'config.js'),
-            '// Written by scripts/build.mjs.\nexport const DEFAULT_SYNC_URL = ' + JSON.stringify(url) + ';\n');
-        writeFileSync(path.join(out, 'manifest.json'), JSON.stringify(manifest(target), null, 2) + '\n');
+        writeFileSync(path.join(out, 'config.js'), '// Written by scripts/build.mjs.\n' +
+            'export const DEFAULT_SYNC_URL = ' + JSON.stringify(url) + ';\n' +
+            'export const BUILD_COMMIT = ' + JSON.stringify(commit) + ';\n' +
+            'export const NOTICE_URL = ' + JSON.stringify(noticeUrl) + ';\n');
+        writeFileSync(path.join(out, 'manifest.json'), JSON.stringify(manifest(target, version), null, 2) + '\n');
         const files = filesUnder(out).map((name) => ({ name, data: readFileSync(path.join(out, name)) }));
-        const zipName = 'streamshield-sync-' + target + '-' + pkg.version + '.zip';
+        const zipName = 'streamshield-sync-' + target + '-' + version + '.zip';
         writeFileSync(path.join(outDir, zipName), zip(files));
         results.push({ target, dir: out, zip: path.join(outDir, zipName), files: files.length });
     }
-    return { url, results };
+    return { url, version, commit, noticeUrl, results };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-    const { url, results } = build();
+    const { url, version, commit, results } = build();
+    console.log('Version ' + version + ', commit ' + commit);
     console.log('Post box: ' + (url || 'none built in (people enter their own)'));
     for (const r of results) console.log(r.target + ': ' + path.relative(root, r.dir) + ' (' + r.files + ' files), ' + path.relative(root, r.zip));
 }
