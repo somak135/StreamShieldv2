@@ -1,0 +1,94 @@
+# The bug report form (GitHub issue forms). Asks first for what a report cannot do without:
+# which part, which build and what happened; the full diagnostics and screenshots are optional.
+# Its wording follows Settings → Diagnostics → Copy in the app (the first line names the build).
+name: Something is not working
+description: Report a problem with the Android app, the browser extension or the sync post box.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. Please never paste your **sync code** (the text in the QR
+        code, starting `ss-sync:`), your **Gemini key** or a **Cloudflare key** here: anyone
+        could read them.
+
+  - type: dropdown
+    id: affects
+    attributes:
+      label: What does it affect?
+      description: Pick all that apply.
+      multiple: true
+      options:
+        - Android app
+        - Browser extension in Chrome
+        - Browser extension in Edge
+        - Browser extension in Brave
+        - Browser extension in Firefox
+        - Browser extension in another browser (say which below)
+        - Sync post box
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: build
+    attributes:
+      label: Which version?
+      description: |
+        **Android app:** in **Settings** (the gear on the You tab) → **Diagnostics** (at the
+        bottom) → **Copy**, then paste only the first line here (it starts with "StreamShield").
+        **Browser extension:** the first line of the extension's **Copy diagnostics** (or, if you
+        cannot find it, the version on your browser's extensions page), and the browser's name
+        and version.
+        **Post box:** whether the app set it up (**This is my first device**) or you did by hand,
+        and roughly when.
+      placeholder: StreamShield dev-78892a3 (46), Android 16, 2026-12-24 10:30
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you do?
+      description: Step by step, so someone else can do the same. A link to the video or song helps, if you don't mind sharing it.
+      placeholder: |
+        1. Opened a video from Home
+        2. Pulled it down to the mini-player
+        3. Locked the phone
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead?
+      description: Any message you saw, word for word, and whether it happens every time.
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: The whole diagnostics copy (optional)
+      description: |
+        The app: **Settings** → **Diagnostics** → **Copy**, pasted whole. It shows timings and
+        counts that help find out why; it also has the title of the last video you played, which
+        you can remove. The extension: its **Copy diagnostics**.
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots or a screen recording (optional)
+      description: Drag them into this box, or paste them. Cover anything private first.
+    validations:
+      required: false

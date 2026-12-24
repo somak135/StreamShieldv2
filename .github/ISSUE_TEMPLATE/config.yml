@@ -1,0 +1,14 @@
+# The "New issue" page: the two forms (bug_report.yml, feature_request.yml) and links to the
+# guides that answer the most common questions.
+# Blank issues stay allowed. Most people who install StreamShield are not developers, and a
+# question, a thank-you or a note that fits neither form should not be turned away; the release
+# notes and docs/SYNC.md link to "open an issue" for things such as asking for the extension in
+# the add-on stores. The forms come first on the page, so most reports still use them.
+blank_issues_enabled: true
+contact_links:
+  - name: Help with installing or updating the app
+    url: https://github.com/somak135/StreamShieldv2#install
+    about: '"App not installed", moving your library from another copy, updates, and checking a download.'
+  - name: Help with sync
+    url: https://github.com/somak135/StreamShieldv2/blob/main/docs/SYNC.md#if-something-goes-wrong
+    about: Setting up the post box, adding a phone or computer, and what to do when sync stops.
