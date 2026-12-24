@@ -410,6 +410,41 @@ installs on a phone over USB.
   `[StreamShield] subscribe tap {…}` with the button's ancestry to the console (logcat), which
   shows what to match when a channel cannot be identified.
 - **Shorts.** RSS feeds link Shorts as `/shorts/…`; `feed_items.isShort` keeps them out of For you.
+  Home's lists always drop them; the Subscriptions tab and YouTube's pages follow Hide Shorts
+  (`config.hideShorts`, on by default). On m.youtube (December 2026) search shows Shorts as
+  `grid-shelf-view-model > ytm-shorts-lockup-view-model`, and channel tabs are
+  `yt-tab-shape[tab-title]` without a link (the Shorts tab's address is only in the browse
+  response, ending in `/shorts`). `shield.js` hides them by stylesheet under
+  `html.ss-hide-shorts`, plus `.ss-short` marks from `markShorts` (only when `pageSeen()`).
+  The page's own parts (title, channel and action area, metadata carousel, channel headers,
+  Subscribe/Like holders: `SHORTS_PAGE_PARTS`) are never treated as a Short's item, a grid with
+  `/watch` links keeps its videos, and `/shorts/…` and `/@x/shorts` pages are left alone.
+- **Dubbed audio and translated titles** (found 2026-12-24). m.youtube's player starts the
+  original track unless a dub was picked once; it then remembers the language (localStorage
+  `yt-player-user-settings` key "484", and in memory across in-page navigation) and plays that
+  dub on every later video that has it, AI dubs included. Clearing localStorage does not help
+  in-page. With "Original audio and titles" on (`config.originalAudio`, default), `keepOriginalAudio`
+  leaves only the original track's formats in the player response. Track kinds are in
+  `adaptiveFormats[].xtags`, a base64url protobuf (`acont` = original / dubbed / dubbed-auto);
+  ids end in `.4` original, `.3` human dub, `.10` auto-dub; `audioIsDefault` and
+  `defaultAudioTrackIndex` do not decide the player's choice. Titles: the player response's
+  `videoDetails.title` is the original, the watch-next response carries the translation, and
+  lists carry only the translation. `https://www.youtube.com/oembed` gives the original and
+  allows requests from m.youtube.com; list titles are looked up only within 30 days of a
+  translated title seen under a video (localStorage `ss-titles-translated`, shared by both
+  pages), at most 4 at a time, for items near the screen. Restored titles change YouTube's own
+  text nodes (`setShownText`), never replace them: YouTube reuses list items.
+- **YouTube's bot check** (`BotCheck.kt`, `BotCheckMessage.kt`, `onBotCheck`). m.youtube's errors
+  now come as `errorScreen.playerInterstitialRenderer.content.interstitialViewModel`, with the
+  "Learn more" link in `description.commandRuns` about 12 levels deep. `answer/3037019` is
+  YouTube's general "Troubleshoot video errors" article, not a bot-check page. So a response
+  counts only with status `LOGIN_REQUIRED`, no `desktopLegacyAgeGateReason` (the age gate), and
+  either that article's sign-in section (searched as text, at any depth) or bot/unusual-traffic
+  wording; the error-overlay fallback (`div.player-error-overlay`) needs the check's own phrase.
+  The message shows only over the video it is about (`BotCheck.shownOn`) and only full size;
+  Retry opens the video as a tap does, then reloads the page. The emulator never gets a real
+  bot check: to test, `JSON.parse` a fake `LOGIN_REQUIRED` response over CDP with the video
+  paused.
 - **For you budget.** A related list is one light InnerTube `next` request
   (`recommend/RelatedLists.kt`, client MWEB, ~30 KB, 12 videos; measured 21 Dec 2026), not
   NewPipe's video lookup (5 requests, ~80 KB, two of them for the streams; still the fallback).

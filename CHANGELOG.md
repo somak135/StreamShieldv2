@@ -31,6 +31,19 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **Hide Shorts** (Settings → Playback, on by default): no Shorts in search, on channels (no
+  Shorts tab), under videos or in the Subscriptions tab. A Shorts link you open still plays.
+  Home's lists never show Shorts, as before, whatever the setting.
+- **Original audio and titles** (Settings → Playback, on by default): videos play their own
+  sound rather than a dub or an AI voice, even after a dub was chosen once, and show their own
+  titles rather than YouTube's translation. Titles in lists are looked up only after a
+  translated title has been seen under a video, so phones that never see translations make no
+  extra requests. While it is on, YouTube's audio-track menu offers only the original; turn it
+  off to choose a dub.
+- **"Confirm you're not a bot", explained.** When YouTube refuses a video with its bot check,
+  the app says what that means and what usually helps (turn off a VPN or proxy, switch between
+  Wi-Fi and mobile data, wait a few minutes), with Retry and Close. Settings → Diagnostics counts
+  these checks.
 - **Reporting a problem is easier.** Settings → Diagnostics → Copy now starts with the app's
   version and commit, the phone, Android and WebView versions, where the app was installed from
   and whether it carries the official signing key (never a key, secret or post box address).
