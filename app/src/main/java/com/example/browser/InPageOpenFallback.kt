@@ -5,18 +5,23 @@ package com.example.browser
  * ([BrowserController.open], shield.js `openInPage`) did not arrive. Found 2026-12-24 on the
  * emulator: the network went at the moment a video was tapped; m.youtube.com had already changed
  * the address, its request for the video's page failed, and the page stayed empty for good (the
- * player 0x0, no text; once the sound played with nothing on screen). YouTube Music showed "Oops,
- * something went wrong" and never started the song. The app's own check (has the address
- * changed within 1.5 s?) passed, and [PageLoadRetry] only sees page loads.
+ * player 0x0, no text; once the sound played with nothing on screen). YouTube Music tries a
+ * failed song twice more (~5 and ~10 s later), then gives up ("Oops, something went wrong") and
+ * never starts the song. The app's own check (has the address changed within 1.5 s?) passed, and
+ * [PageLoadRetry] only sees page loads.
  *
  * The page script watches each in-page open and reports one whose page did not come
- * (`onOpenFailed`: its request failed on the network, or nothing was drawn once its requests
- * were done). Then the address is loaded instead, as any page the app opens: at once if the
- * network is up ([PageLoadRetry] takes over if that load fails too), else as soon as it is back,
- * for up to [WAIT_MAX_MS]. Only the open the app made last counts (looked after from before it
- * is sent to the page: with the network down its failure comes within ~50 ms), only while the
- * page still shows that video, and only if it is still wanted (not closed, no download playing
- * instead).
+ * (`onOpenFailed` with a reason, [failed]). Then the address is loaded instead, as any page the
+ * app opens: at once if the network is up ([PageLoadRetry] takes over if that load fails too),
+ * else, for a failure that says nothing reached YouTube ([waitsForNetwork]), as soon as it is
+ * back, for up to [WAIT_MAX_MS]. A failure whose answer came (nothing drawn, or an answer without
+ * the page) is loaded at once even when Android does not see a working network: Android's
+ * check can fail on networks YouTube works on. Only the open the app made last counts (looked
+ * after from before it is sent to the page: with the network down its failure comes within
+ * ~50 ms, before the page's answer to the open), only while the page still shows that video,
+ * and only if it is still wanted (not closed, no download playing instead). Each open has a
+ * number ([started]), so the app can tell that its answer from the page came after the open was
+ * already loaded ([loadedAlready]).
  * An open that works costs nothing here.
  *
  * Main thread only. Times are elapsed realtime (ms).
@@ -36,17 +41,30 @@ class InPageOpenFallback {
     }
 
     private var open: Open? = null
+    private var openNumber = 0
     private var waiting: Open? = null
+    private var waitingNumber = 0
     private var waitingSince = 0L
+    private var lastNumber = 0
+    /** The number of the last open this loaded ([Decision.Load], [networkBack]). */
+    private var loadedNumber = 0
 
     /** An open is waiting for the network. */
     val isWaiting: Boolean get() = waiting != null
 
-    /** The app opened [open] inside the page (it replaces any earlier one). */
-    fun started(open: Open) {
+    /**
+     * The app opened [open] inside the page (it replaces any earlier one). Returns the open's
+     * number, for [loadedAlready].
+     */
+    fun started(open: Open): Int {
         this.open = open
         waiting = null
+        openNumber = ++lastNumber
+        return openNumber
     }
+
+    /** The open numbered [number] ([started]) was loaded instead already. */
+    fun loadedAlready(number: Int): Boolean = number != 0 && number == loadedNumber
 
     /** The app loads a page or opens something else: an earlier open is no longer looked after. */
     fun cancel() {
@@ -55,23 +73,26 @@ class InPageOpenFallback {
     }
 
     /**
-     * The page reports that [videoId]'s page did not arrive. [wanted]: the video is still to be
-     * played (not closed, the web player still the one playing); [online]: the app sees a working
-     * network. (The page reports only while its address shows the video; WebView's own address
-     * can still lag behind then: the report may come ~50 ms after the open.)
+     * The page reports that [videoId]'s page did not arrive, because of [why] (shield.js:
+     * network, stalled, timeout, no data, blank). [wanted]: the video is still to be played (not
+     * closed, the web player still the one playing); [online]: the app sees a working network.
+     * (The page reports only while its address shows the video; WebView's own address can still
+     * lag behind then: the report may come ~50 ms after the open.)
      */
-    fun failed(videoId: String, wanted: Boolean, online: Boolean, now: Long): Decision {
+    fun failed(videoId: String, why: String, wanted: Boolean, online: Boolean, now: Long): Decision {
         val o = open ?: return Decision.Ignore
         if (o.videoId != videoId) return Decision.Ignore
         if (!wanted) {
             cancel()
             return Decision.Ignore
         }
-        if (online) {
+        if (online || !waitsForNetwork(why)) {
+            loadedNumber = openNumber
             cancel()
             return Decision.Load(o)
         }
         waiting = o
+        waitingNumber = openNumber
         waitingSince = now
         return Decision.WaitForNetwork
     }
@@ -83,13 +104,25 @@ class InPageOpenFallback {
     fun networkBack(shownId: String?, now: Long, wanted: (String) -> Boolean): Open? {
         val o = waiting ?: return null
         val since = waitingSince
+        val number = waitingNumber
         cancel()
         if (now - since > WAIT_MAX_MS) return null
-        return if (shownId == o.videoId && wanted(o.videoId)) o else null
+        if (shownId != o.videoId || !wanted(o.videoId)) return null
+        loadedNumber = number
+        return o
     }
 
     companion object {
         /** A video that waited this long for the network is not started by itself any more. */
         const val WAIT_MAX_MS = 5 * 60_000L
+
+        /**
+         * Reasons (shield.js `openFailed`) that say nothing reached YouTube: a network error, a
+         * request without any answer, no request at all. With them a load waits for the network
+         * when Android sees none; "no data" and "blank" had an answer, so the network works.
+         */
+        private val NETWORK_REASONS = setOf("network", "stalled", "timeout")
+
+        fun waitsForNetwork(why: String): Boolean = why in NETWORK_REASONS
     }
 }

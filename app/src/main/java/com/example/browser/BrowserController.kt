@@ -245,11 +245,12 @@ class BrowserController(
         val indexBefore = webView.copyBackForwardList().currentIndex
         // Looked after from before the call: with the network down the page reports the failed
         // open (onOpenFailed) ~50 ms later, before this call's answer arrives.
-        openFallback.started(InPageOpenFallback.Open(targetId!!, url, musicSong))
+        val openNumber = openFallback.started(InPageOpenFallback.Open(targetId!!, url, musicSong))
         webView.evaluateJavascript(
             "window.__streamShield && window.__streamShield.openInPage ? window.__streamShield.openInPage(${JSONObject.quote(url)}) : 'no'"
         ) { result ->
-            if (destroyed) return@evaluateJavascript
+            // Its failure came first and it is being loaded already: this answer changes nothing.
+            if (destroyed || openFallback.loadedAlready(openNumber)) return@evaluateJavascript
             when (result?.trim('"')) {
                 "ok" -> {
                     // Back from the web page stops here, as after a load.
@@ -257,7 +258,9 @@ class BrowserController(
                     viewModel.onOpenedInPage(targetId, navigated = true)
                     if (musicSong) runPageCommand("startWhenReady(${JSONObject.quote(targetId)})")
                     mainHandler.postDelayed({
-                        if (!destroyed && extractYouTubeVideoId(webView.url.orEmpty()) != targetId) {
+                        if (!destroyed && !openFallback.loadedAlready(openNumber) &&
+                            extractYouTubeVideoId(webView.url.orEmpty()) != targetId
+                        ) {
                             startSongAfterLoad = if (musicSong) targetId else null
                             load(url)
                         }
@@ -268,6 +271,13 @@ class BrowserController(
                     openFallback.cancel()
                     viewModel.onOpenedInPage(targetId, navigated = false)
                     runPageCommand("play()")
+                }
+                "watching" -> {
+                    // Tapped again while the page still brings it from the last open: that open
+                    // goes on and stays looked after (openFallback keeps it); the placeholder
+                    // stays until its first frame.
+                    viewModel.onOpenedInPage(targetId, navigated = true)
+                    if (musicSong) runPageCommand("startWhenReady(${JSONObject.quote(targetId)})")
                 }
                 else -> {
                     startSongAfterLoad = if (musicSong) targetId else null
@@ -284,10 +294,10 @@ class BrowserController(
     private fun stillWanted(videoId: String): Boolean =
         viewModel.playbackSource.value == PlaybackSource.WEB && viewModel.miniPlayerDismissedFor.value != videoId
 
-    /** The page reports that the in-page open of [videoId] did not arrive ([why]: network, no data, blank, timeout). */
+    /** The page reports that the in-page open of [videoId] did not arrive ([why]: network, stalled, timeout, no data, blank). */
     private fun onInPageOpenFailed(videoId: String, why: String, ms: Long) {
         if (destroyed) return
-        val decision = openFallback.failed(videoId, stillWanted(videoId), viewModel.networkOnline.value, SystemClock.elapsedRealtime())
+        val decision = openFallback.failed(videoId, why, stillWanted(videoId), viewModel.networkOnline.value, SystemClock.elapsedRealtime())
         android.util.Log.i("StreamShield", "In-page open of $videoId did not arrive ($why after $ms ms): ${decision.javaClass.simpleName}")
         if (decision is InPageOpenFallback.Decision.Load) loadFailedOpen(decision.open)
     }

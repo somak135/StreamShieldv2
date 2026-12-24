@@ -16,16 +16,16 @@ class InPageOpenFallbackTest {
     fun `a failed open is loaded at once when the network is up, once`() {
         val f = InPageOpenFallback()
         f.started(video)
-        assertEquals(Decision.Load(video), f.failed(video.videoId, wanted = true, online = true, now = 0L))
+        assertEquals(Decision.Load(video), f.failed(video.videoId, "network", wanted = true, online = true, now = 0L))
         // A second report of the same open (or a late one) does nothing.
-        assertEquals(Decision.Ignore, f.failed(video.videoId, wanted = true, online = true, now = 10L))
+        assertEquals(Decision.Ignore, f.failed(video.videoId, "network", wanted = true, online = true, now = 10L))
     }
 
     @Test
     fun `with the network down it waits and loads when the network is back`() {
         val f = InPageOpenFallback()
         f.started(video)
-        assertEquals(Decision.WaitForNetwork, f.failed(video.videoId, wanted = true, online = false, now = 1_000L))
+        assertEquals(Decision.WaitForNetwork, f.failed(video.videoId, "network", wanted = true, online = false, now = 1_000L))
         assertTrue(f.isWaiting)
         assertEquals(video, f.networkBack(video.videoId, now = 7_000L, wanted = always))
         assertFalse(f.isWaiting)
@@ -36,21 +36,21 @@ class InPageOpenFallbackTest {
     fun `a report about another video than the last open is ignored`() {
         val f = InPageOpenFallback()
         f.started(video)
-        assertEquals(Decision.Ignore, f.failed("otherVideo1", wanted = true, online = true, now = 0L))
+        assertEquals(Decision.Ignore, f.failed("otherVideo1", "network", wanted = true, online = true, now = 0L))
         // The open itself is still looked after.
-        assertEquals(Decision.Load(video), f.failed(video.videoId, wanted = true, online = true, now = 0L))
+        assertEquals(Decision.Load(video), f.failed(video.videoId, "network", wanted = true, online = true, now = 0L))
     }
 
     @Test
     fun `nothing happens without an open, or after another load or open`() {
         val f = InPageOpenFallback()
-        assertEquals(Decision.Ignore, f.failed(video.videoId, wanted = true, online = true, now = 0L))
+        assertEquals(Decision.Ignore, f.failed(video.videoId, "network", wanted = true, online = true, now = 0L))
         f.started(video)
         f.cancel()
-        assertEquals(Decision.Ignore, f.failed(video.videoId, wanted = true, online = true, now = 0L))
+        assertEquals(Decision.Ignore, f.failed(video.videoId, "network", wanted = true, online = true, now = 0L))
         // Waiting for the network, then the app opens something else: nothing is loaded later.
         f.started(video)
-        f.failed(video.videoId, wanted = true, online = false, now = 0L)
+        f.failed(video.videoId, "network", wanted = true, online = false, now = 0L)
         val song = InPageOpenFallback.Open("song0000001", "https://music.youtube.com/watch?v=song0000001", musicSong = true)
         f.started(song)
         assertFalse(f.isWaiting)
@@ -62,7 +62,7 @@ class InPageOpenFallbackTest {
         // (At the failure itself the page reports only while it shows the video.)
         val f = InPageOpenFallback()
         f.started(video)
-        f.failed(video.videoId, wanted = true, online = false, now = 0L)
+        f.failed(video.videoId, "network", wanted = true, online = false, now = 0L)
         assertNull(f.networkBack("tappedInPage", now = 1_000L, wanted = always))
         assertFalse(f.isWaiting)
     }
@@ -72,9 +72,9 @@ class InPageOpenFallbackTest {
         val f = InPageOpenFallback()
         f.started(video)
         // Closed, or downloaded songs play instead.
-        assertEquals(Decision.Ignore, f.failed(video.videoId, wanted = false, online = true, now = 0L))
+        assertEquals(Decision.Ignore, f.failed(video.videoId, "network", wanted = false, online = true, now = 0L))
         f.started(video)
-        f.failed(video.videoId, wanted = true, online = false, now = 0L)
+        f.failed(video.videoId, "network", wanted = true, online = false, now = 0L)
         assertNull(f.networkBack(video.videoId, now = 1_000L, wanted = { false }))
     }
 
@@ -82,11 +82,71 @@ class InPageOpenFallbackTest {
     fun `a video that waited too long for the network is not started by itself`() {
         val f = InPageOpenFallback()
         f.started(video)
-        f.failed(video.videoId, wanted = true, online = false, now = 0L)
+        f.failed(video.videoId, "network", wanted = true, online = false, now = 0L)
         assertNull(f.networkBack(video.videoId, now = InPageOpenFallback.WAIT_MAX_MS + 1, wanted = always))
         f.started(video)
-        f.failed(video.videoId, wanted = true, online = false, now = 0L)
+        f.failed(video.videoId, "network", wanted = true, online = false, now = 0L)
         assertEquals(video, f.networkBack(video.videoId, now = InPageOpenFallback.WAIT_MAX_MS, wanted = always))
+    }
+
+    @Test
+    fun `a failure whose answer came is loaded at once even when android sees no network`() {
+        // Android's check (VALIDATED) can fail on a network YouTube works on: "blank" and
+        // "no data" had YouTube's answer, so they never wait for it.
+        for (why in listOf("blank", "no data")) {
+            val f = InPageOpenFallback()
+            f.started(video)
+            assertEquals(why, Decision.Load(video), f.failed(video.videoId, why, wanted = true, online = false, now = 0L))
+            assertFalse(f.isWaiting)
+        }
+        // Nothing reached YouTube: wait for the network.
+        for (why in listOf("network", "stalled", "timeout")) {
+            val f = InPageOpenFallback()
+            f.started(video)
+            assertEquals(why, Decision.WaitForNetwork, f.failed(video.videoId, why, wanted = true, online = false, now = 0L))
+            assertTrue(InPageOpenFallback.waitsForNetwork(why))
+        }
+        // Online, every reason loads at once.
+        for (why in listOf("network", "stalled", "timeout", "blank", "no data")) {
+            val f = InPageOpenFallback()
+            f.started(video)
+            assertEquals(why, Decision.Load(video), f.failed(video.videoId, why, wanted = true, online = true, now = 0L))
+        }
+    }
+
+    @Test
+    fun `the page's late answer to an open already loaded is recognised`() {
+        // With the network down the failure can come before the answer to the open: the answer
+        // must then not act as if the open went on in the page.
+        val f = InPageOpenFallback()
+        val first = f.started(video)
+        assertFalse(f.loadedAlready(first))
+        f.failed(video.videoId, "network", wanted = true, online = true, now = 0L)
+        f.cancel()   // load() cancels
+        assertTrue(f.loadedAlready(first))
+        // The next open is a new one.
+        val second = f.started(video)
+        assertFalse(f.loadedAlready(second))
+        // Loaded when the network came back: recognised too.
+        f.failed(video.videoId, "network", wanted = true, online = false, now = 0L)
+        assertFalse(f.loadedAlready(second))
+        assertEquals(video, f.networkBack(video.videoId, now = 1_000L, wanted = always))
+        assertTrue(f.loadedAlready(second))
+        // Not loaded (no longer wanted): not marked.
+        val third = f.started(video)
+        f.failed(video.videoId, "network", wanted = false, online = true, now = 0L)
+        assertFalse(f.loadedAlready(third))
+        assertFalse(f.loadedAlready(0))
+    }
+
+    @Test
+    fun `tapped again while the page still brings it, the open stays looked after`() {
+        // The page answers "watching": the app started the same open again and keeps it.
+        val f = InPageOpenFallback()
+        f.started(video)
+        val again = f.started(video)
+        assertEquals(Decision.Load(video), f.failed(video.videoId, "stalled", wanted = true, online = true, now = 0L))
+        assertTrue(f.loadedAlready(again))
     }
 
     @Test
@@ -94,7 +154,7 @@ class InPageOpenFallbackTest {
         val f = InPageOpenFallback()
         val song = InPageOpenFallback.Open("song0000001", "https://music.youtube.com/watch?v=song0000001&list=RDAMVMsong0000001", musicSong = true)
         f.started(song)
-        val d = f.failed(song.videoId, wanted = true, online = true, now = 0L)
+        val d = f.failed(song.videoId, "network", wanted = true, online = true, now = 0L)
         assertEquals(Decision.Load(song), d)
         assertTrue((d as Decision.Load).open.musicSong)
     }

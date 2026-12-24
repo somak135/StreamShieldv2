@@ -3027,7 +3027,8 @@
     // (the yt-navigate event its links send), instead of the app reloading the whole site. Measured
     // 2026-12-22 on the emulator: sound after 1.3 s instead of ~3 s, the address changes within
     // ~50 ms, the page's queue and player bar follow. A playlist (&list=, e.g. a radio) and a start
-    // time (&t=) go along. 'same': this song is already the page's (and no other list was asked).
+    // time (&t=) go along. 'same': this song is already the page's (and no other list was asked);
+    // 'watching': it is, but still coming from an earlier open (section 16).
     function openMusicInPage(target) {
         var app = document.querySelector('ytmusic-app');
         if (!app || target.pathname !== '/watch') return 'no';
@@ -3036,8 +3037,12 @@
         var list = target.searchParams.get('list') || '';
         var currentList = '';
         try { currentList = new URL(location.href).searchParams.get('list') || ''; } catch (e) {}
-        // The song is the page's, but it never came (section 16): load it.
-        if (id === currentVideoId() && (!list || list === currentList)) return id === failedOpenId ? 'no' : 'same';
+        if (id === currentVideoId() && (!list || list === currentList)) {
+            // Still coming from an earlier open (a second tap while it loads): the app keeps
+            // looking after that open. It never came (section 16): the app loads it.
+            if (openWatch && openWatch.id === id) return 'watching';
+            return id === failedOpenId ? 'no' : 'same';
+        }
         var endpoint = { videoId: id };
         if (list) endpoint.playlistId = list;
         var start = parseInt(target.searchParams.get('t') || '', 10);
@@ -4193,31 +4198,40 @@
     // at once and then fetches the video's page (one XHR, /watch?v=…&pbj=1); YouTube Music fetches
     // /youtubei/v1/player and /next. When that fetch failed (the network went at the moment of the
     // tap, found 2026-12-24 on the emulator) m.youtube's page stayed empty for good (the player
-    // 0x0, no text, the old video cued), and YouTube Music showed "Oops, something went wrong"
-    // with the song never starting. Neither tries again, and the app's own check (has the address
-    // changed?) passed. So each in-page open is watched until its page is there: a network error
-    // on the request for it, or no page once its requests are done (or after OPEN_DEADLINE_MS
-    // with none seen), is reported (onOpenFailed) and the app loads the address instead, once
-    // the network is back. Only those requests are looked at, and only while an open is watched;
-    // an open that works ends its watch ~1.5 s after its data arrived. A video that is only slow
-    // to play (a stripped pre-roll's ~5 s server wait) has its page, so it is not reloaded.
+    // 0x0, no text, the old video cued), and the app's own check (has the address changed?)
+    // passed. YouTube Music tries a failed player request again after ~5 and ~10 s, then gives up
+    // ("Oops, something went wrong", the song never starts; measured 2026-12-24). So each in-page
+    // open is watched until its page is there: a network error on the request for it (on YouTube
+    // Music: on its retry too), no page once its requests are done (or after OPEN_DEADLINE_MS with
+    // none seen), or a request that shows no sign of life for OPEN_STALL_MS, is reported
+    // (onOpenFailed) and the app loads the address instead, once the network is back. A request
+    // that is slow but alive (a weak network) is waited for: a reload would only be slower. Only
+    // those requests are looked at, only on the player page and only while an open is watched; an
+    // open that works ends its watch ~1.5 s after its data arrived. A video that is only slow to
+    // play (a stripped pre-roll's ~5 s server wait) has its page, so it is not reloaded.
     var OPEN_PAGE_REQUEST = /\/watch\?(?:[^#]*&)?pbj=1(?:[&#]|$)/;
-    var OPEN_PLAYER_REQUEST = /\/youtubei\/v1\/player(?:[/?#]|$)/;
-    var OPEN_NEXT_REQUEST = /\/youtubei\/v1\/next(?:[/?#]|$)/;
-    var OPEN_CHECK_MS = 1500;      // after the data arrived or the requests ended: time to draw
-    var OPEN_RECHECK_MS = 4000;    // not there yet: once more before calling it failed
-    var OPEN_DEADLINE_MS = 15000;  // no request seen at all
-    var OPEN_MAX_MS = 45000;       // requests still hanging
+    // The player request itself (/player/heartbeat and /player/ad_break carry the video id too).
+    var OPEN_PLAYER_REQUEST = /\/youtubei\/v1\/player(?:[?#]|$)/;
+    var OPEN_NEXT_REQUEST = /\/youtubei\/v1\/next(?:[?#]|$)/;
+    var OPEN_CHECK_MS = 1500;       // after the data arrived or the requests ended: time to draw
+    var OPEN_RECHECK_MS = 4000;     // not there yet: once more before calling it failed
+    var OPEN_DEADLINE_MS = 15000;   // no request seen at all
+    var OPEN_STALL_MS = 30000;      // a request in flight without headers or data for this long
+    var OPEN_MUSIC_RETRY_MS = 7000; // YouTube Music's retry of a failed player request (~5 s later)
     var openWatch = null;
     var openStats = { watched: 0, arrived: 0, failed: 0, last: '' };
-    // The last open reported as failed, until its data arrives after all (YouTube Music tries
-    // its player request once more): opening it again then loads it (openInPage 'no', not 'same').
+    // The last open reported as failed, until its data arrives after all (YouTube Music's retry):
+    // opening it again then loads it (openInPage 'no', not 'same').
     var failedOpenId = '';
 
     function watchOpen(id, music) {
         endOpenWatch();
         openStats.watched++;
-        openWatch = { id: id, music: music, at: Date.now(), inFlight: 0, seen: 0, data: false, answered: false, rechecked: false, timer: 0 };
+        var now = Date.now();
+        openWatch = {
+            id: id, music: music, at: now, aliveAt: now, inFlight: 0, seen: 0, fatalSeen: 0,
+            data: false, answered: false, netFailed: false, rechecked: false, timer: 0
+        };
         scheduleOpenCheck(openWatch, OPEN_DEADLINE_MS);
     }
 
@@ -4246,20 +4260,39 @@
     }
 
     function openRequestStarted(kind) {
-        kind.w.inFlight++;
-        kind.w.seen++;
+        var w = kind.w;
+        w.inFlight++;
+        w.seen++;
+        if (kind.fatal) w.fatalSeen++;
+        w.aliveAt = Date.now();
     }
 
-    // [failed]: a network error (not an abort: YouTube cancels requests itself); [ok]: answered
-    // with HTTP 2xx (the page's or player's answer came, whatever it says: a video YouTube
-    // refuses, e.g. with its bot check, has no video details but shows its own message).
-    function openRequestEnded(kind, failed, ok) {
+    // Headers or data of a request came: it is alive.
+    function openRequestAlive(kind) {
+        kind.w.aliveAt = Date.now();
+    }
+
+    // [outcome]: 'ok' (answered with HTTP 2xx: the page's or player's answer came, whatever it
+    // says; a video YouTube refuses, e.g. with its bot check, has no video details but shows its
+    // own message), 'bad' (another status), 'network' (a network error) or 'abort' (YouTube
+    // cancels requests itself).
+    function openRequestEnded(kind, outcome) {
         var w = kind.w;
         w.inFlight = Math.max(0, w.inFlight - 1);
+        w.aliveAt = Date.now();
         if (w !== openWatch) return;
-        if (failed && kind.fatal && !w.data && !w.answered) { openFailed(w, 'network'); return; }
-        if (ok && kind.fatal) w.answered = true;
-        if (w.inFlight === 0) scheduleOpenCheck(w, OPEN_CHECK_MS);
+        if (kind.fatal && outcome === 'ok') w.answered = true;
+        if (kind.fatal && outcome === 'network' && !w.data && !w.answered) {
+            // m.youtube.com does not try again: its page stays empty. YouTube Music tries again
+            // ~5 s later: its retry is waited for, and its failure reported.
+            if (!w.music || w.netFailed) { openFailed(w, 'network'); return; }
+            w.netFailed = true;
+            scheduleOpenCheck(w, OPEN_MUSIC_RETRY_MS);
+            return;
+        }
+        if (w.inFlight > 0) return;
+        if (w.netFailed && !w.data && !w.answered) return;   // its check waits for the retry
+        scheduleOpenCheck(w, OPEN_CHECK_MS);
     }
 
     // noteDetails saw a player response for [videoId].
@@ -4301,16 +4334,15 @@
         return !!(b && String(b.innerText || '').trim());
     }
 
+    // The player holding the video counts only when no page or player request was sent for it
+    // (a song YouTube Music had ready, the next in its queue): YouTube Music's player takes the
+    // new id at once, before its data, and keeps it when the request fails (measured).
     function openArrived(w) {
-        if (w.music) {
-            // The song's data came, or it plays.
-            if (w.data || w.answered) return true;
-            var v = hookedVideo || findVideo();
-            return !!(v && !v.paused && playerVideoId() === w.id);
-        }
-        // The video's data came and the page shows something (once the sound played with
-        // nothing on screen).
-        var data = w.data || w.answered || playerVideoId() === w.id;
+        var data = w.data || w.answered || (w.fatalSeen === 0 && playerVideoId() === w.id);
+        // YouTube Music: the song's data is enough (starting it is startWhenReady's job).
+        if (w.music) return data;
+        // m.youtube: the page must show something too (once the sound played with nothing on
+        // screen).
         return data && watchPageDrawn();
     }
 
@@ -4322,9 +4354,13 @@
             endOpenWatch();
             return;
         }
-        var age = Date.now() - w.at;
-        if (age < OPEN_MAX_MS && w.inFlight > 0) { scheduleOpenCheck(w, OPEN_RECHECK_MS); return; }
-        if (age < OPEN_MAX_MS && !w.rechecked) {
+        if (w.inFlight > 0) {
+            if (Date.now() - w.aliveAt < OPEN_STALL_MS) scheduleOpenCheck(w, OPEN_RECHECK_MS);
+            else openFailed(w, 'stalled');
+            return;
+        }
+        if (w.netFailed) { openFailed(w, 'network'); return; }
+        if (!w.rechecked) {
             w.rechecked = true;
             scheduleOpenCheck(w, OPEN_RECHECK_MS);
             return;
@@ -4342,6 +4378,16 @@
     }
 
     (function hookOpenRequests() {
+        // Only the player page opens videos inside itself.
+        if (isBrowsePage()) return;
+        // The wrappers keep the name, length and text of what they wrap.
+        function likeNative(fn, native) {
+            try {
+                Object.defineProperty(fn, 'name', { value: native.name, configurable: true });
+                Object.defineProperty(fn, 'length', { value: native.length, configurable: true });
+            } catch (e) {}
+            try { fn.toString = function () { return native.toString(); }; } catch (e) {}
+        }
         var nativeFetch = window.fetch;
         if (typeof nativeFetch === 'function') {
             var wrapped = function (input, init) {
@@ -4352,16 +4398,38 @@
                         var kind = openRequestKind(url, init && init.body);
                         if (kind) {
                             openRequestStarted(kind);
-                            result.then(function (res) { openRequestEnded(kind, false, !!(res && res.ok)); }, function (e) {
-                                openRequestEnded(kind, !(e && e.name === 'AbortError'), false);
+                            result.then(function (res) { openRequestEnded(kind, res && res.ok ? 'ok' : 'bad'); }, function (e) {
+                                openRequestEnded(kind, e && e.name === 'AbortError' ? 'abort' : 'network');
                             });
                         }
                     } catch (e) {}
                 }
                 return result;
             };
-            try { wrapped.toString = function () { return nativeFetch.toString(); }; } catch (e) {}
+            likeNative(wrapped, nativeFetch);
             window.fetch = wrapped;
+        }
+        // An XHR counts from its send() (loadstart): one opened and never sent ends nothing.
+        function watchXhr(xhr, kind) {
+            var started = false;
+            var outcome = '';
+            var alive = function () { if (started) openRequestAlive(kind); };
+            var onNetwork = function () { outcome = 'network'; };
+            var onAbort = function () { outcome = 'abort'; };
+            xhr.addEventListener('loadstart', function () { started = true; openRequestStarted(kind); }, { once: true });
+            xhr.addEventListener('readystatechange', alive);
+            xhr.addEventListener('progress', alive);
+            xhr.addEventListener('error', onNetwork, { once: true });
+            xhr.addEventListener('timeout', onNetwork, { once: true });
+            xhr.addEventListener('abort', onAbort, { once: true });
+            xhr.addEventListener('loadend', function () {
+                xhr.removeEventListener('readystatechange', alive);
+                xhr.removeEventListener('progress', alive);
+                xhr.removeEventListener('error', onNetwork);
+                xhr.removeEventListener('timeout', onNetwork);
+                xhr.removeEventListener('abort', onAbort);
+                if (started) openRequestEnded(kind, outcome || (xhr.status >= 200 && xhr.status < 300 ? 'ok' : 'bad'));
+            }, { once: true });
         }
         var xhrProto = window.XMLHttpRequest && XMLHttpRequest.prototype;
         var nativeOpen = xhrProto && xhrProto.open;
@@ -4370,36 +4438,28 @@
                 if (openWatch) {
                     try {
                         var kind = openRequestKind(String(url), null);
-                        if (kind) {
-                            var xhr = this;
-                            var failed = false;
-                            var fail = function () { failed = true; };
-                            openRequestStarted(kind);
-                            xhr.addEventListener('error', fail, { once: true });
-                            xhr.addEventListener('timeout', fail, { once: true });
-                            xhr.addEventListener('loadend', function () {
-                                xhr.removeEventListener('error', fail);
-                                xhr.removeEventListener('timeout', fail);
-                                openRequestEnded(kind, failed, !failed && xhr.status >= 200 && xhr.status < 300);
-                            }, { once: true });
-                        }
+                        if (kind) watchXhr(this, kind);
                     } catch (e) {}
                 }
                 return nativeOpen.apply(this, arguments);
             };
-            try { wrappedOpen.toString = function () { return nativeOpen.toString(); }; } catch (e) {}
+            likeNative(wrappedOpen, nativeOpen);
             xhrProto.open = wrappedOpen;
         }
     })();
     internals.openWatch = function () {
         var w = openWatch;
-        return { watching: w ? { id: w.id, music: w.music, inFlight: w.inFlight, seen: w.seen, data: w.data, answered: w.answered } : null, stats: openStats };
+        return {
+            watching: w ? { id: w.id, music: w.music, inFlight: w.inFlight, seen: w.seen, fatalSeen: w.fatalSeen, data: w.data, answered: w.answered, netFailed: w.netFailed } : null,
+            stats: openStats
+        };
     };
-    internals.setOpenTimes = function (check, recheck, deadline, max) {
+    internals.setOpenTimes = function (check, recheck, deadline, stall, musicRetry) {
         OPEN_CHECK_MS = check;
         OPEN_RECHECK_MS = recheck;
         OPEN_DEADLINE_MS = deadline;
-        OPEN_MAX_MS = max;
+        OPEN_STALL_MS = stall;
+        if (musicRetry) OPEN_MUSIC_RETRY_MS = musicRetry;
     };
 
     if (document.readyState === 'loading') {
@@ -4593,8 +4653,9 @@
         // reloading the whole site: it plays ~0.4 s and shows its title ~1 s sooner. The link
         // keeps the app's &t= (YouTube honours it, so resuming needs nothing more).
         // 'ok': navigating (watched until its page is there, section 16); 'same': this video is
-        // already the page's; 'no': not possible here (another site, no YouTube app shell yet, not
-        // a watch link, or this video's page never came) - the app loads the page.
+        // already the page's; 'watching': it is still coming from an earlier open (watched); 'no':
+        // not possible here (another site, no YouTube app shell yet, not a watch link, or this
+        // video's page never came) - the app loads the page.
         openInPage: function (url) {
             // The app opens a video here only when the page is its player again.
             config.hold = false;
@@ -4609,8 +4670,13 @@
                 if (target.pathname !== '/watch') return 'no';
                 var id = target.searchParams.get('v');
                 if (!id) return 'no';
-                // The video is the page's, but its page never came (section 16): load it.
-                if (id === currentVideoId()) return watchPageDrawn() && id !== failedOpenId ? 'same' : 'no';
+                if (id === currentVideoId()) {
+                    // Still coming from an earlier open (a second tap while it loads): the app
+                    // keeps looking after that open; clicking again would only start it over.
+                    if (openWatch && openWatch.id === id) return 'watching';
+                    // Its page never came (section 16): the app loads it.
+                    return watchPageDrawn() && id !== failedOpenId ? 'same' : 'no';
+                }
                 var a = document.createElement('a');
                 a.href = '/watch' + target.search;
                 a.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none';

@@ -1547,8 +1547,11 @@ console.log('An in-page open whose page does not arrive is reported (section 16)
                 await sleep(1500);
                 if (state.mode === 'fail') return route.abort('internetdisconnected');
             }
+            // A weak network: the answer takes long (alive or not is up to the page's events).
+            if (state.mode === 'long') await sleep(2500);
+            // (The test may have closed the page meanwhile.)
             return route.fulfill({ status: 200, contentType: 'application/json',
-                body: JSON.stringify([{ playerResponse: openedPlayer(id) }, { response: { responseContext: {}, contents: {} } }]) });
+                body: JSON.stringify([{ playerResponse: openedPlayer(id) }, { response: { responseContext: {}, contents: {} } }]) }).catch(() => {});
         });
         await page.evaluate(() => {
             document.body.appendChild(document.createElement('ytm-app'));
@@ -1573,6 +1576,13 @@ console.log('An in-page open whose page does not arrive is reported (section 16)
                 };
                 xhr.onerror = () => window.__blank();
                 xhr.send();
+                // Data trickling in on a weak network (stands for the browser's progress events).
+                if (window.__trickle) {
+                    const t = setInterval(() => {
+                        if (xhr.readyState === 4) { clearInterval(t); return; }
+                        xhr.dispatchEvent(new ProgressEvent('progress'));
+                    }, 150);
+                }
             });
             window.__streamShield.internals.setOpenTimes(300, 600, 2500, 6000);
         });
@@ -1639,6 +1649,22 @@ console.log('An in-page open whose page does not arrive is reported (section 16)
     await sleep(800);
     w = await watch(page);
     check('m.youtube: a slow answer is waited for', (await failures(page)).length === 0 && w.watching && w.watching.inFlight === 1, w);
+    // Tapped again while it loads: the open goes on (watched), nothing is clicked again.
+    const clicks = await page.evaluate(() => window.__streamShield.internals.openWatch().stats.watched);
+    r = await open(page, 'https://m.youtube.com/watch?v=' + OTHER);
+    w = await watch(page);
+    check('m.youtube: the same video again while its page still loads: watching (the open goes on)', r === 'watching' &&
+        w.watching && w.watching.inFlight === 1 && w.stats.watched === clicks, { r, w });
+    // ... and its failure is still reported.
+    state.mode = 'fail';
+    await sleep(1200);
+    f = await failures(page);
+    check('m.youtube: that open failing is still reported', f.length === 1 && f[0].why === 'network', f);
+    await context.close();
+
+    ({ context, page, state } = await mobilePage('slow'));
+    await open(page, 'https://m.youtube.com/watch?v=' + OTHER);
+    await sleep(800);
     // The viewer taps another video in the page meanwhile, and the slow answer then fails.
     state.mode = 'fail';
     await page.evaluate(() => history.pushState({}, '', '/watch?v=third123456'));
@@ -1647,56 +1673,142 @@ console.log('An in-page open whose page does not arrive is reported (section 16)
     check('m.youtube: the page moved on to another video: the open is no longer watched', (await failures(page)).length === 0 && !w.watching, w);
     await context.close();
 
+    // A weak network: the answer takes longer than the stall time but data keeps coming.
+    ({ context, page, state } = await mobilePage('long'));
+    await page.evaluate(() => { window.__trickle = true; window.__streamShield.internals.setOpenTimes(300, 300, 600, 1000); });
+    await open(page, 'https://m.youtube.com/watch?v=' + OTHER);
+    await sleep(3500);
+    w = await watch(page);
+    check('m.youtube: a slow answer that keeps sending data is waited for, however long: not reloaded',
+        (await failures(page)).length === 0 && !w.watching && w.stats.arrived === 1, w);
+    await context.close();
+
+    // A request that shows no sign of life (no headers, no data) for the stall time.
+    ({ context, page, state } = await mobilePage('long'));
+    await page.evaluate(() => window.__streamShield.internals.setOpenTimes(300, 300, 600, 1000));
+    await open(page, 'https://m.youtube.com/watch?v=' + OTHER);
+    await sleep(1800);
+    f = await failures(page);
+    check('m.youtube: a request without any sign of life for the stall time: reported as stalled', f.length === 1 &&
+        f[0].why === 'stalled' && f[0].ms >= 1000 && f[0].ms < 2000, f);
+    await context.close();
+
+    // An XHR opened and never sent is not a request in flight: the page's answer (HTTP 503) is
+    // judged as usual, not waited for until the stall time.
+    ({ context, page, state } = await mobilePage('503'));
+    await page.evaluate(() => {
+        window.__streamShield.internals.setOpenTimes(300, 300, 600, 1000);
+        window.__unsent = new XMLHttpRequest();
+        document.addEventListener('click', () => { window.__unsent.open('GET', '/watch?v=other123456&pbj=1'); }, true);
+    });
+    await open(page, 'https://m.youtube.com/watch?v=' + OTHER);
+    await sleep(900);
+    f = await failures(page);
+    check('m.youtube: an XHR opened but never sent is not counted', f.length === 1 && f[0].why === 'no data' && f[0].ms < 1000, f);
+    await context.close();
+
     // YouTube Music: yt-navigate changes the address, then /youtubei/v1/player and /next are
-    // fetched (POST, the video id in the body). On failure: "Oops, something went wrong" and the
-    // song never starts.
-    async function musicPage(mode) {
+    // fetched (POST, the video id in the body). A failed player request is tried again ~5 s and
+    // ~10 s later (measured 2026-12-24; here [retryMs] apart), then YouTube Music gives up:
+    // "Oops, something went wrong" and the song never starts.
+    async function musicPage(mode, opts = {}) {
         const { context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45');
-        const state = { mode, failIds: [] };
-        await page.route((url) => url.pathname === '/youtubei/v1/player' || url.pathname === '/youtubei/v1/next', async (route) => {
+        const state = { mode, failIds: [], failFirst: opts.failFirst || 0, playerDelay: opts.playerDelay || 0 };
+        await page.route((url) => url.pathname.startsWith('/youtubei/v1/player') || url.pathname === '/youtubei/v1/next', async (route) => {
             const body = JSON.parse(route.request().postData() || '{}');
-            const isPlayer = route.request().url().includes('/player');
+            const path = new URL(route.request().url()).pathname;
+            // /player/heartbeat and /player/ad_break: not the player request (they fail here).
+            if (path !== '/youtubei/v1/player' && path !== '/youtubei/v1/next') return route.abort('internetdisconnected');
+            const isPlayer = path === '/youtubei/v1/player';
+            if (isPlayer && state.failFirst > 0 && body.videoId === OTHER) { state.failFirst--; return route.abort('internetdisconnected'); }
             if (isPlayer && (state.mode === 'fail' || state.failIds.includes(body.videoId))) return route.abort('internetdisconnected');
+            if (isPlayer && state.playerDelay) await sleep(state.playerDelay);
             return route.fulfill({ status: 200, contentType: 'application/json',
                 body: JSON.stringify(isPlayer ? openedPlayer(body.videoId) : { responseContext: {} }) });
         });
-        await page.evaluate(() => {
+        await page.evaluate(({ retries, retryMs, prepared }) => {
             const app = document.createElement('ytmusic-app');
             document.body.appendChild(app);
-            const post = (path, id) => fetch(path, { method: 'POST', body: JSON.stringify({ videoId: id }) }).then((res) => res.json()).catch(() => null);
+            const player = document.getElementById('movie_player');
+            player.getVideoData = () => ({ video_id: window.__playerId || '' });
+            const post = (path, id) => fetch(path, { method: 'POST', body: JSON.stringify({ videoId: id }) }).then((res) => res.json());
+            const loadSong = (id, left) => post('/youtubei/v1/player?prettyPrint=false', id).catch(() => {
+                if (left > 0) setTimeout(() => loadSong(id, left - 1), retryMs);
+            });
             app.addEventListener('yt-navigate', (e) => {
                 const id = e.detail.endpoint.watchEndpoint.videoId;
                 history.pushState({}, '', '/watch?v=' + id);
-                post('/youtubei/v1/player?prettyPrint=false', id);
-                post('/youtubei/v1/next?prettyPrint=false', id);
+                // The player takes the new id at once, before its data (as YouTube Music's does).
+                window.__playerId = id;
+                // A song it had ready (the next in its queue): no player request.
+                if (!prepared) loadSong(id, retries);
+                post('/youtubei/v1/next?prettyPrint=false', id).catch(() => null);
             });
-            window.__post = post;
-            window.__streamShield.internals.setOpenTimes(300, 600, 2500, 6000);
-        });
+            window.__post = (path, id) => post(path, id).catch(() => null);
+            window.__streamShield.internals.setOpenTimes(300, 600, 2500, 6000, 800);
+        }, { retries: opts.retries || 0, retryMs: opts.retryMs || 300, prepared: !!opts.prepared });
         return { context, page, state };
     }
     ({ context, page, state } = await musicPage('fail'));
     r = await open(page, 'https://music.youtube.com/watch?v=' + OTHER);
     await sleep(400);
+    const before = (await failures(page)).length;
+    await sleep(700);
     f = await failures(page);
-    check('YouTube Music: the player request fails on the network: reported at once', r === 'ok' && f.length === 1 &&
-        f[0].videoId === OTHER && f[0].why === 'network', { r, f });
+    check('YouTube Music: the player request fails and no retry comes: reported once the retry time passed', r === 'ok' &&
+        before === 0 && f.length === 1 && f[0].videoId === OTHER && f[0].why === 'network' && f[0].ms >= 800, { r, before, f });
     check('YouTube Music: the same song again after it failed: the app loads it', (await open(page, 'https://music.youtube.com/watch?v=' + OTHER)) === 'no');
     await context.close();
 
-    ({ context, page, state } = await musicPage('ok'));
+    ({ context, page, state } = await musicPage('fail', { retries: 2, retryMs: 300 }));
+    await open(page, 'https://music.youtube.com/watch?v=' + OTHER);
+    await sleep(600);
+    f = await failures(page);
+    check("YouTube Music: its retry fails too: reported at the retry's failure", f.length === 1 && f[0].why === 'network' &&
+        f[0].ms >= 300 && f[0].ms < 600, f);
+    await context.close();
+
+    ({ context, page, state } = await musicPage('ok', { retries: 2, retryMs: 300, failFirst: 1 }));
     r = await open(page, 'https://music.youtube.com/watch?v=' + OTHER);
-    // Another song's player request failing meanwhile (e.g. the next song prepared) is not the open's.
-    state.failIds.push('nextSong123');
-    await page.evaluate(() => window.__post('/youtubei/v1/player', 'nextSong123'));
-    await sleep(1200);
+    await sleep(1500);
     w = await watch(page);
-    check("YouTube Music: the song's data arrives: nothing reported, another song's failed request ignored", r === 'ok' &&
+    check("YouTube Music: the first player request fails, its retry brings the song: nothing reported (no reload)", r === 'ok' &&
+        (await failures(page)).length === 0 && !w.watching && w.stats.arrived === 1, { r, w });
+    await context.close();
+
+    ({ context, page, state } = await musicPage('ok', { playerDelay: 400 }));
+    r = await open(page, 'https://music.youtube.com/watch?v=' + OTHER);
+    // Another song's player request failing meanwhile (e.g. the next song prepared) is not the open's,
+    // nor are the opened song's own /player/heartbeat and /player/ad_break requests.
+    state.failIds.push('nextSong123');
+    await page.evaluate((id) => {
+        window.__post('/youtubei/v1/player', 'nextSong123');
+        window.__post('/youtubei/v1/player/heartbeat?alt=json', id);
+        window.__post('/youtubei/v1/player/ad_break?prettyPrint=false', id);
+    }, OTHER);
+    await sleep(150);
+    const during = await watch(page);
+    check('YouTube Music: /player/heartbeat and /player/ad_break are not the player request', during.watching &&
+        during.watching.fatalSeen === 1 && !during.watching.netFailed, during);
+    // Tapped again while it loads: watching.
+    check('YouTube Music: the same song again while it still loads: watching', (await open(page, 'https://music.youtube.com/watch?v=' + OTHER)) === 'watching');
+    await sleep(1500);
+    w = await watch(page);
+    check("YouTube Music: the song's data arrives: nothing reported, other requests' failures ignored", r === 'ok' &&
         (await failures(page)).length === 0 && !w.watching && w.stats.arrived === 1, { r, w });
     check('YouTube Music: the same song again: same', (await open(page, 'https://music.youtube.com/watch?v=' + OTHER)) === 'same');
     await context.close();
 
-    // Cost: the page's own fetch and XHR still behave as without the script.
+    ({ context, page, state } = await musicPage('ok', { prepared: true }));
+    await page.evaluate(() => document.querySelector('video').pause());
+    r = await open(page, 'https://music.youtube.com/watch?v=' + OTHER);
+    await sleep(1500);
+    w = await watch(page);
+    check('YouTube Music: a song it had ready (no player request), not started yet: arrived, not reported', r === 'ok' &&
+        (await failures(page)).length === 0 && !w.watching && w.stats.arrived === 1, { r, w });
+    await context.close();
+
+    // Cost: the page's own fetch and XHR still behave as without the script, and look native.
     ({ context, page } = await openWatchPage());
     const plain = await page.evaluate(async () => {
         const res = await fetch('/youtubei/v1/browse', { method: 'POST', body: '{}' });
@@ -1714,10 +1826,18 @@ console.log('An in-page open whose page does not arrive is reported (section 16)
             c.abort();
             await p;
         } catch (e) { aborted = e.name; }
-        return { viaFetch, viaXhr, aborted, native: /native code/.test(String(window.fetch)) && /native code/.test(String(XMLHttpRequest.prototype.open)) };
+        const open = XMLHttpRequest.prototype.open;
+        return { viaFetch, viaXhr, aborted, native: /native code/.test(String(window.fetch)) && /native code/.test(String(open)),
+            names: [window.fetch.name, window.fetch.length, open.name, open.length] };
     });
-    check("the page's own fetch and XHR work as before (and still look native)", plain.viaFetch && plain.viaXhr === 200 &&
-        plain.aborted === 'AbortError' && plain.native, plain);
+    check("the page's own fetch and XHR work as before (and still look native: text, name, length)", plain.viaFetch && plain.viaXhr === 200 &&
+        plain.aborted === 'AbortError' && plain.native && JSON.stringify(plain.names) === JSON.stringify(['fetch', 1, 'open', 2]), plain);
+    await context.close();
+    // The browse page never opens videos inside itself: its fetch and XHR are not wrapped.
+    ({ context, page } = await openWatchPage({ role: 'browse' }));
+    const browse = await page.evaluate(() => /native code/.test(Function.prototype.toString.call(window.fetch)) &&
+        /native code/.test(Function.prototype.toString.call(XMLHttpRequest.prototype.open)));
+    check('the browse page: fetch and XHR are left as they are', browse);
     await context.close();
 }
 
