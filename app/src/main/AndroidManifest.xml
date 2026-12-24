@@ -14,6 +14,12 @@
          GitHub; on Android 12+ its own update needs no confirmation once installs are allowed. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- Scanning a sync code (Settings → Sync): asked only when a scan starts. The camera is not
+         required to install the app. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
 
     <!-- StreamShieldApplication sets up the local crash reports (diagnostics/CrashReports.kt). -->
     <application
@@ -88,13 +94,21 @@
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
 
-        <!-- ML Kit (from the sync QR code scanner, play-services-code-scanner) would set itself up
-             at every app start through this provider. The scanner is used rarely, so the provider
-             is removed and SyncScanner sets ML Kit up right before it scans
-             (MlKitContext.initializeIfNeeded). -->
-        <provider
-            android:name="com.google.mlkit.common.internal.MlKitInitProvider"
-            android:authorities="${applicationId}.mlkitinitprovider"
+        <!-- The sync code scanner's camera screen (zxing-android-embedded, open source), upright.
+             It replaced Google's code scanner in December 2026, and with it the ML Kit start-up
+             provider this file used to remove. -->
+        <activity
+            android:name=".sync.SyncScanActivity"
+            android:clearTaskOnLaunch="true"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:stateNotNeeded="true"
+            android:theme="@style/zxing_CaptureTheme"
+            android:windowSoftInputMode="stateAlwaysHidden"
+            tools:ignore="DiscouragedApi,LockedOrientationActivity" />
+        <!-- The library's own landscape screen: not used (SyncScanner names the one above). -->
+        <activity
+            android:name="com.journeyapps.barcodescanner.CaptureActivity"
             tools:node="remove" />
     </application>
 

@@ -512,9 +512,10 @@ the choices where the SPEC leaves room: [app/src/main/java/com/example/sync/READ
   stream of changes, on leaving when something waits) and Settings → Sync's state and actions
   (`SyncUiState`; the invitation QR code is shown for 2 minutes; after answering a computer's
   code, the check code both must show; actions queue, one at a time). `SyncWorker`: the hourly
-  WorkManager job (with a network). `SyncScanner`: Google's code scanner (no camera
-  permission). The card is `ui/screens/SyncSettings.kt`, the QR drawing `ui/components/QrCode.kt`
-  (zxing).
+  WorkManager job (with a network). `SyncScanner`: the code scanner, ZXing's open-source camera
+  screen (zxing-android-embedded, `SyncScanActivity`), opened by `MainActivity` after asking for
+  the camera (only then). The card is `ui/screens/SyncSettings.kt`, the QR drawing
+  `ui/components/QrCode.kt` (zxing).
 
 ## Key flows
 

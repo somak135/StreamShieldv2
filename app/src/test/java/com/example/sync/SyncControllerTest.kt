@@ -189,9 +189,9 @@ class SyncControllerTest {
     @Test
     fun `the scanner's failure is shown in plain words`() = runBlocking {
         val p = Phone("Phone A")
-        p.sync.onScanFailed(SyncScanner.SETTING_UP)
-        await("message") { p.sync.state.value.message == SyncScanner.SETTING_UP }
-        assertEquals(listOf(SyncScanner.SETTING_UP), p.notes)
+        p.sync.onScanFailed(SyncScanner.CAMERA_OFF)
+        await("message") { p.sync.state.value.message == SyncScanner.CAMERA_OFF }
+        assertEquals(listOf(SyncScanner.CAMERA_OFF), p.notes)
     }
 
     @Test
