@@ -161,6 +161,7 @@ function bridgeInit(config) {
       onAskTranscript: function (j) { window.__bridgeLog.push(['askTranscript', JSON.parse(j)]); },
       onBotCheck: function (j) { window.__bridgeLog.push(['botCheck', JSON.parse(j)]); },
       onOpenFailed: function (j) { window.__bridgeLog.push(['openFailed', JSON.parse(j)]); },
+      onOpenArrived: function (j) { window.__bridgeLog.push(['openArrived', JSON.parse(j)]); },
       likeState: function (id) { return (window.__likeStates && window.__likeStates[id]) || ''; },
       resumeAt: function (id) { return (window.__resumeAt && window.__resumeAt[id]) || 0; }
     };`;
@@ -1527,6 +1528,7 @@ console.log('An in-page open whose page does not arrive is reported (section 16)
     const openedPlayer = (id) => ({ responseContext: {}, playabilityStatus: { status: 'OK' }, streamingData: { formats: [] },
         videoDetails: { videoId: id, title: 'Opened ' + id, author: 'C', channelId: 'UCtestchannel000000000BB', lengthSeconds: '30' } });
     const failures = (page) => page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'openFailed').map((e) => e[1]));
+    const arrivals = (page) => page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'openArrived').map((e) => e[1]));
     const watch = (page) => page.evaluate(() => window.__streamShield.internals.openWatch());
     // m.youtube.com's in-page navigation as seen on the live site (2026-12-24, desktop Chromium
     // with a phone's agent): a click on a /watch link changes the address at once, then one XHR
@@ -1577,6 +1579,8 @@ console.log('An in-page open whose page does not arrive is reported (section 16)
                 };
                 xhr.onerror = () => window.__blank();
                 xhr.send();
+                // YouTube's own timeout cancelling the request on a dead network.
+                if (window.__abortAfter) setTimeout(() => xhr.abort(), window.__abortAfter);
                 // Data trickling in on a weak network (stands for the browser's progress events).
                 if (window.__trickle) {
                     const t = setInterval(() => {
@@ -1598,6 +1602,7 @@ console.log('An in-page open whose page does not arrive is reported (section 16)
     check('m.youtube: the page request fails on the network: reported at once', r === 'ok' && f.length === 1 &&
         f[0].videoId === OTHER && f[0].why === 'network' && f[0].ms < 300, { r, f });
     check('m.youtube: the same video again while its page is empty: the app loads it', (await open(page, 'https://m.youtube.com/watch?v=' + OTHER)) === 'no');
+    check('m.youtube: its page never comes: no arrival reported', (await arrivals(page)).length === 0);
     await context.close();
 
     ({ context, page, state } = await mobilePage('ok'));
@@ -1692,6 +1697,25 @@ console.log('An in-page open whose page does not arrive is reported (section 16)
     f = await failures(page);
     check('m.youtube: a request without any sign of life for the stall time: reported as stalled', f.length === 1 &&
         f[0].why === 'stalled' && f[0].ms >= 1000 && f[0].ms < 2000, f);
+    // It finishes after all (at 2.5 s) and the page shows the video: the app is told, so an open
+    // it keeps waiting for the network is not loaded over the playing video.
+    check('m.youtube: before its page came: no arrival reported', (await arrivals(page)).length === 0);
+    await sleep(1600);
+    let late = await arrivals(page);
+    w = await watch(page);
+    check('m.youtube: the stalled request finishes after all and the page shows it: reported as arrived', late.length === 1 &&
+        late[0].videoId === OTHER && w.failedOpenId === '' && w.stats.last === 'arrived late', { late, w });
+    await context.close();
+
+    // YouTube's own timeout cancels the page request on a dead network: no answer came, so the
+    // app may wait for the network (as after a network error) rather than load at once.
+    ({ context, page, state } = await mobilePage('long'));
+    await page.evaluate(() => { window.__abortAfter = 200; });
+    await open(page, 'https://m.youtube.com/watch?v=' + OTHER);
+    await sleep(1500);
+    f = await failures(page);
+    check('m.youtube: the page request cancelled without an answer: reported as no answer (not no data)', f.length === 1 &&
+        f[0].why === 'no answer', f);
     await context.close();
 
     // An XHR opened and never sent is not a request in flight: the page's answer (HTTP 503) is
@@ -1767,6 +1791,46 @@ console.log('An in-page open whose page does not arrive is reported (section 16)
     f = await failures(page);
     check("YouTube Music: its retry fails too: reported at the retry's failure", f.length === 1 && f[0].why === 'network' &&
         f[0].ms >= 300 && f[0].ms < 600, f);
+    await context.close();
+
+    // Its last retry brings the song after all (the network back before Android saw it): the app
+    // is told, so an open it keeps waiting for the network is not loaded over the song.
+    ({ context, page, state } = await musicPage('ok', { retries: 2, retryMs: 300, failFirst: 2 }));
+    await open(page, 'https://music.youtube.com/watch?v=' + OTHER);
+    await sleep(1200);
+    f = await failures(page);
+    let a = await arrivals(page);
+    w = await watch(page);
+    check("YouTube Music: reported at the first retry's failure, then the last retry brings the song: reported as arrived",
+        f.length === 1 && f[0].why === 'network' && a.length === 1 && a[0].videoId === OTHER && w.failedOpenId === '', { f, a, w });
+    check('YouTube Music: that song opened again: same (not loaded)', (await open(page, 'https://music.youtube.com/watch?v=' + OTHER)) === 'same');
+    await context.close();
+
+    // The open's player request fails, and the viewer taps another song in YouTube Music's own
+    // page, which plays (the network back): the failed open must not be loaded over it.
+    ({ context, page, state } = await musicPage('ok'));
+    state.failIds.push(OTHER);
+    await open(page, 'https://music.youtube.com/watch?v=' + OTHER);
+    await sleep(150);
+    await page.evaluate(() => document.querySelector('ytmusic-app').dispatchEvent(new CustomEvent('yt-navigate', {
+        detail: { endpoint: { watchEndpoint: { videoId: 'third123456' } } } })));
+    await sleep(1200);
+    f = await failures(page);
+    w = await watch(page);
+    check('YouTube Music: the open failed after the page moved on to another song: not reported (no reload over that song)',
+        f.length === 0 && !w.watching && w.stats.last === 'moved on' && w.stats.failed === 0, { f, w });
+    await context.close();
+
+    // ... but an artist or album page shows no song in its address while the queue plays: still reported.
+    ({ context, page, state } = await musicPage('ok'));
+    state.failIds.push(OTHER);
+    await open(page, 'https://music.youtube.com/watch?v=' + OTHER);
+    await sleep(150);
+    await page.evaluate(() => history.pushState({}, '', '/channel/UCartist0000000000000000'));
+    await sleep(1200);
+    f = await failures(page);
+    check('YouTube Music: the open failed while an artist page is shown: reported', f.length === 1 && f[0].videoId === OTHER &&
+        f[0].why === 'network', f);
     await context.close();
 
     ({ context, page, state } = await musicPage('ok', { retries: 2, retryMs: 300, failFirst: 1 }));

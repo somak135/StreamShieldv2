@@ -472,6 +472,10 @@ class ShortsPageController(
         /** Only the player page watches its in-page opens (a Short's open is not watched). */
         @JavascriptInterface
         fun onOpenFailed(json: String?) = Unit
+
+        /** As [onOpenFailed]: only the player page's opens are watched. */
+        @JavascriptInterface
+        fun onOpenArrived(json: String?) = Unit
     }
 
     private inner class Client(owner: WebView, scope: CoroutineScope) : WebViewClient() {

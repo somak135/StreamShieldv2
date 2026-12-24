@@ -21,7 +21,10 @@ package com.example.browser
  * ~50 ms, before the page's answer to the open), only while the page still shows that video,
  * and only if it is still wanted (not closed, no download playing instead). Each open has a
  * number ([started]), so the app can tell that its answer from the page came after the open was
- * already loaded ([loadedAlready]).
+ * already loaded ([loadedAlready]), and that a check scheduled for it is about an open a newer
+ * open or load has replaced ([isCurrent]: two quick taps loaded the first video over the second).
+ * An open waiting for the network whose page came after all (YouTube Music's later retry, a
+ * stalled request that finished; the page reports it, [arrived]) is not loaded over it.
  * An open that works costs nothing here.
  *
  * Main thread only. Times are elapsed realtime (ms).
@@ -66,6 +69,12 @@ class InPageOpenFallback {
     /** The open numbered [number] ([started]) was loaded instead already. */
     fun loadedAlready(number: Int): Boolean = number != 0 && number == loadedNumber
 
+    /**
+     * The open numbered [number] is still the one looked after: no newer open or load replaced
+     * it ([started], [cancel]), and it was not loaded instead already.
+     */
+    fun isCurrent(number: Int): Boolean = number != 0 && open != null && openNumber == number
+
     /** The app loads a page or opens something else: an earlier open is no longer looked after. */
     fun cancel() {
         open = null
@@ -74,10 +83,11 @@ class InPageOpenFallback {
 
     /**
      * The page reports that [videoId]'s page did not arrive, because of [why] (shield.js:
-     * network, stalled, timeout, no data, blank). [wanted]: the video is still to be played (not
-     * closed, the web player still the one playing); [online]: the app sees a working network.
-     * (The page reports only while its address shows the video; WebView's own address can still
-     * lag behind then: the report may come ~50 ms after the open.)
+     * network, stalled, timeout, no answer, no data, blank). [wanted]: the video is still to be
+     * played (not closed, the web player still the one playing); [online]: the app sees a working
+     * network. (The page reports only while its address shows the video, or no video at all on
+     * YouTube Music, whose address can show other pages while a song plays; WebView's own address
+     * can still lag behind then: the report may come ~50 ms after the open.)
      */
     fun failed(videoId: String, why: String, wanted: Boolean, online: Boolean, now: Long): Decision {
         val o = open ?: return Decision.Ignore
@@ -95,6 +105,17 @@ class InPageOpenFallback {
         waitingNumber = openNumber
         waitingSince = now
         return Decision.WaitForNetwork
+    }
+
+    /**
+     * The page reports that [videoId]'s page came after all, after it was reported failed: an
+     * open of it waiting for the network is dropped (loading it would start it over). True if
+     * one was dropped.
+     */
+    fun arrived(videoId: String): Boolean {
+        if (waiting?.videoId != videoId) return false
+        cancel()
+        return true
     }
 
     /**
@@ -118,10 +139,11 @@ class InPageOpenFallback {
 
         /**
          * Reasons (shield.js `openFailed`) that say nothing reached YouTube: a network error, a
-         * request without any answer, no request at all. With them a load waits for the network
-         * when Android sees none; "no data" and "blank" had an answer, so the network works.
+         * request without any answer (still in flight: "stalled"; ended without one, e.g.
+         * cancelled: "no answer"), no request at all. With them a load waits for the network
+         * when Android sees none; "no data" and "blank" had YouTube's answer, so the network works.
          */
-        private val NETWORK_REASONS = setOf("network", "stalled", "timeout")
+        private val NETWORK_REASONS = setOf("network", "stalled", "timeout", "no answer")
 
         fun waitsForNetwork(why: String): Boolean = why in NETWORK_REASONS
     }

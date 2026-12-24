@@ -298,6 +298,42 @@ class RecHousekeepingTest {
     }
 
     @Test
+    fun `a pick opened from a chip before for you showed it is not logged as shown afterwards`() = runBlocking<Unit> {
+        val file = File(context.filesDir, "for_you.json")
+        file.writeText(
+            JSONObject().put("v", 2).put("at", System.currentTimeMillis()).put("gen", 5)
+                .put("items", JSONArray().put(videoJson("videoAAAAAA", "UCaaaaaaaaaaaaaaaaaaaaaa")).put(videoJson("videoBBBBBB", "UCbbbbbbbbbbbbbbbbbbbbbb")))
+                .toString()
+        )
+        RecLog(context, RecLog.HOME_FILE).clear()
+        val repo = ForYouRepository(context)
+        repo.load()
+        // Opened from New to you (Home's chips report nothing as shown), then For you shows it.
+        repo.opened("videoBBBBBB", RecLog.SURFACE_HOME_CHIP)
+        repo.markSeen(listOf("videoAAAAAA", "videoBBBBBB"))
+        repo.persist()
+        fun seenIn(f: File) = JSONObject(f.readText()).getJSONArray("seen").let { a -> (0 until a.length()).map { a.getString(it) } }
+        assertEquals("no impression for it", listOf("videoAAAAAA"), seenIn(file))
+        // A shown line after the opening would never match it (openings count from the showing
+        // on): the learner would take the opened video as passed over.
+        val (shown, opened) = repo.readLog(0L)
+        assertEquals("no shown line for it", listOf("videoAAAAAA"), shown.map { it.id })
+        assertEquals(RecLog.SURFACE_HOME_CHIP, opened.single().surface)
+        val later = System.currentTimeMillis() + 2 * day
+        val outcomes = RecRanker.outcomes(shown, opened, RecRanker.Evidence(), later, RecLog.SURFACE_HOME)
+        assertEquals(listOf("videoAAAAAA" to RecRanker.Outcome.IGNORED), outcomes.map { it.first.id to it.second })
+        // Also after the app was restarted.
+        val again = ForYouRepository(context)
+        again.load()
+        again.markSeen(listOf("videoBBBBBB"))
+        again.persist()
+        assertEquals(listOf("videoAAAAAA"), seenIn(file))
+        assertEquals(listOf("videoAAAAAA"), again.readLog(0L).first.map { it.id })
+        again.clearLog()
+        file.delete()
+    }
+
+    @Test
     fun `a song opened from quick picks is not counted as shown again when the home reports it once more`() = runBlocking<Unit> {
         val file = File(context.filesDir, "music_for_you.json")
         fun song(id: String) = JSONObject().put("id", id).put("title", "S").put("artist", "Artist").put("channelId", "UCaaaaaaaaaaaaaaaaaaaaaa")
