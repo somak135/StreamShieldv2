@@ -83,8 +83,9 @@ first:
    published app or extension** (owner, 2026-12-23: other people use the app too). Instead the
    app sets up a post box in each person's own Cloudflare account ("This is my first device":
    Cloudflare's token page, Paste the key; `sync/CloudflareSetup.kt`), and the post box makes its
-   own tables. User guide: `docs/SYNC.md`. Not yet tried against a real Cloudflare account: the
-   owner's test is the next step. The owner's own phone can either use that or enter their
+   own tables. User guide: `docs/SYNC.md`. Tested end to end with a new throwaway Cloudflare
+   account on the emulator (2026-12-23); it needed the subdomain before the cron and a DNS
+   fallback for the brand-new address (AGENTS.md, Library sync). The owner's own phone can either use that or enter their
    existing post box's address.
 1. **Ask about this video** (optional, with the owner's own free Gemini key): the model is
    chosen automatically from Google's price list; captions are read without switching them on

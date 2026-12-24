@@ -72,6 +72,8 @@ class SyncSettingsTest {
         onOpenCloudflare = { calls += "openCloudflare" },
         onPasteKey = { calls += "pasteKey" },
         onOpenGuide = { calls += "guide:$it" },
+        onRetrySetup = { calls += "retry" },
+        onOpenWorkersPage = { calls += "workersPage" },
         onShowInvite = { calls += "showInvite" },
         onHideInvite = { calls += "hideInvite" },
         onAddComputer = { calls += "addComputer" },
@@ -393,5 +395,20 @@ class SyncSettingsTest {
         assertTrue(items.none { it is DiagnosticItem.Value && it.label == "Library too big for a snapshot" })
         val big = diagnosticItems(lastStart = null, sync = on.copy(snapshotTooLargeAt = System.currentTimeMillis() - 3 * 86_400_000L))
         assertTrue(big.contains(DiagnosticItem.Value("Library too big for a snapshot", "3 days ago")))
+    }
+
+    @Test
+    fun `off - after a fixable stop, Try again and the Workers page button show under the steps`() {
+        show(SyncUiState(serverUrl = ""))
+        compose.onNodeWithTag("sync_start").performClick()
+        compose.onAllNodesWithTag("sync_setup_retry").assertCountEquals(0)
+        compose.onAllNodesWithTag("sync_open_workers_page").assertCountEquals(0)
+        state = SyncUiState(serverUrl = "", message = "Cloudflare wants you to open its Workers page once", setupCanRetry = true, setupOpenWorkersPage = true)
+        compose.waitForIdle()
+        scrollTo("sync_open_workers_page")
+        compose.onNodeWithTag("sync_open_workers_page").performClick()
+        scrollTo("sync_setup_retry")
+        compose.onNodeWithTag("sync_setup_retry").performClick()
+        assertEquals(listOf("workersPage", "retry"), calls)
     }
 }

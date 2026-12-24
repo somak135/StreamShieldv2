@@ -13,9 +13,16 @@ import java.io.IOException
 import java.net.URLEncoder
 import java.security.SecureRandom
 
-/** Setting up a post box failed; [message] is in plain words for the screen (never the key). */
-class CloudflareSetupException(val reason: Reason, message: String, cause: Throwable? = null) : IOException(message, cause) {
-    enum class Reason { NO_CONNECTION, KEY_REFUSED, MISSING_PERMISSION, CONFIRM_EMAIL, BUSY, OTHER }
+/**
+ * Setting up a post box failed; [message] is in plain words for the screen (never the key).
+ * [detail]: which call Cloudflare refused and how ("PUT workers/subdomain: HTTP 403, code 10000
+ * Authentication error"), for the screen's last line and the log; never the key either.
+ */
+class CloudflareSetupException(val reason: Reason, message: String, cause: Throwable? = null, val detail: String = "") : IOException(message, cause) {
+    enum class Reason { NO_CONNECTION, KEY_REFUSED, MISSING_PERMISSION, CONFIRM_EMAIL, OPEN_WORKERS_PAGE, BUSY, OTHER }
+
+    /** Whether the same key can be tried again (the person fixes something on Cloudflare's side). */
+    val keyStillGood: Boolean get() = reason != Reason.KEY_REFUSED && reason != Reason.MISSING_PERMISSION
 }
 
 /**
@@ -50,18 +57,20 @@ class CloudflareSetup(
     private val reachable: (String) -> Boolean = { url -> SyncClient(url, http).health() },
     /** How long to wait for a new address to answer before giving up for now. */
     private val waitForAddressMs: Long = 5 * 60_000L,
-    private val checkEveryMs: Long = 5_000L
+    private val checkEveryMs: Long = 5_000L,
+    /** One line per stopped setup (never the key); the app's log by default. */
+    private val log: (String) -> Unit = { line -> runCatching { android.util.Log.i("StreamShield", line) } }
 ) {
     /** One file of the post box (an ES module). */
     class Module(val name: String, val content: String)
 
     /** Where the setup is, for the screen. */
-    enum class Step(val words: String) {
-        CHECKING_KEY("Checking the key…"),
-        DATABASE("Making the post box's database…"),
-        UPLOADING("Putting the post box online…"),
-        ADDRESS("Giving it a web address…"),
-        WAITING("Waiting for the new address to work (this can take a few minutes)…")
+    enum class Step(val words: String, val where: String) {
+        CHECKING_KEY("Checking the key…", "checking the key"),
+        DATABASE("Making the post box's database…", "making the database"),
+        UPLOADING("Putting the post box online…", "putting the post box online"),
+        ADDRESS("Giving it a web address…", "giving it a web address"),
+        WAITING("Waiting for the new address to work (this can take a few minutes)…", "waiting for the address")
     }
 
     /**
@@ -73,8 +82,22 @@ class CloudflareSetup(
     fun run(key: String, progress: (Step) -> Unit = {}): Result {
         val token = key.trim()
         if (!looksLikeKey(token)) throw CloudflareSetupException(CloudflareSetupException.Reason.KEY_REFUSED, NOT_A_KEY)
-        val calls = Calls(token)
+        var step = Step.CHECKING_KEY
+        try {
+            return run(Calls(token)) { s ->
+                step = s
+                progress(s)
+            }
+        } catch (e: CloudflareSetupException) {
+            // Which step and which call, with Cloudflare's code: the person can say it, the log
+            // keeps it (never the key: it is only in the Authorization header).
+            val where = "${step.where}" + (if (e.detail.isNotBlank()) ": ${e.detail}" else "")
+            log("Post box setup stopped while $where (${e.reason})")
+            throw CloudflareSetupException(e.reason, "${e.message} (While $where.)", e, e.detail)
+        }
+    }
 
+    private fun run(calls: Calls, progress: (Step) -> Unit): Result {
         progress(Step.CHECKING_KEY)
         val accounts = calls.get("/accounts?per_page=50", checkingKey = true).optJSONArray("result") ?: JSONArray()
         val account = accounts.optJSONObject(0)
@@ -99,8 +122,9 @@ class CloudflareSetup(
         val form = MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("metadata", metadata.toString())
         for (m in modules) form.addFormDataPart(m.name, m.name, m.content.toRequestBody(MODULE))
         calls.send("PUT", "$base/workers/scripts/$NAME?excludeScript=true", form.build())
-        calls.send("PUT", "$base/workers/scripts/$NAME/schedules", JSONArray().put(JSONObject().put("cron", CRON)).toString().toRequestBody(JSON))
 
+        // The account's workers.dev subdomain before the schedule: Cloudflare refuses a cron on an
+        // account without one (code 10063, found with a new account, December 2026).
         progress(Step.ADDRESS)
         val subdomain = accountSubdomain(calls, base)
         calls.send(
@@ -108,6 +132,7 @@ class CloudflareSetup(
             JSONObject().put("enabled", true).put("previews_enabled", false).toString().toRequestBody(JSON),
             mapOf("Cloudflare-Workers-Script-Api-Date" to "2025-08-01")
         )
+        calls.send("PUT", "$base/workers/scripts/$NAME/schedules", JSONArray().put(JSONObject().put("cron", CRON)).toString().toRequestBody(JSON))
         val url = "https://$NAME.$subdomain.workers.dev"
 
         progress(Step.WAITING)
@@ -148,9 +173,19 @@ class CloudflareSetup(
     }
 
     /** An answer of Cloudflare's API that was not a success: its HTTP status and error codes. */
-    private class CloudflareApiException(val status: Int, val codes: Set<Int>, val firstMessage: String) : IOException("Cloudflare API $status $codes") {
-        fun plain(checkingKey: Boolean): CloudflareSetupException = when {
+    private class CloudflareApiException(val call: String, val status: Int, val codes: Set<Int>, val firstMessage: String) : IOException("Cloudflare API $status $codes") {
+        /** "PUT workers/subdomain: HTTP 403, code 10000 Authentication error" (no ids, no key). */
+        val detail: String
+            get() = "$call: HTTP $status" + (codes.firstOrNull()?.let { ", code $it" } ?: "") +
+                (firstMessage.takeIf { it.isNotBlank() }?.let { " " + it.take(120) } ?: "")
+
+        fun plain(checkingKey: Boolean): CloudflareSetupException = plainOf(checkingKey).let {
+            CloudflareSetupException(it.reason, it.message ?: "", this, detail)
+        }
+
+        private fun plainOf(checkingKey: Boolean): CloudflareSetupException = when {
             CONFIRM_EMAIL in codes -> CloudflareSetupException(CloudflareSetupException.Reason.CONFIRM_EMAIL, CONFIRM_EMAIL_FIRST)
+            NEEDS_SUBDOMAIN in codes -> CloudflareSetupException(CloudflareSetupException.Reason.OPEN_WORKERS_PAGE, OPEN_WORKERS_PAGE_FIRST)
             status == 429 -> CloudflareSetupException(CloudflareSetupException.Reason.BUSY, CLOUDFLARE_BUSY)
             // The first call refused: the key itself is wrong (mistyped, deleted, expired).
             checkingKey && (status == 400 || status == 401 || status == 403) ->
@@ -194,7 +229,9 @@ class CloudflareSetup(
                 val errors = json?.optJSONArray("errors") ?: JSONArray()
                 val codes = (0 until errors.length()).mapNotNull { i -> errors.optJSONObject(i)?.optInt("code")?.takeIf { c -> c != 0 } }.toSet()
                 val message = errors.optJSONObject(0)?.optString("message").orEmpty()
-                val error = CloudflareApiException(it.code, codes, message)
+                // The call without the account id and the query: "PUT workers/scripts/streamshield-sync".
+                val call = method + " " + path.substringBefore('?').replace(Regex("^/accounts/[^/]+/?"), "").ifBlank { "accounts" }
+                val error = CloudflareApiException(call, it.code, codes, message)
                 // The subdomain calls handle their own codes ("none yet", "taken").
                 if (path.endsWith("/workers/subdomain")) throw error
                 throw error.plain(checkingKey)
@@ -237,6 +274,8 @@ class CloudflareSetup(
         private const val NO_SUBDOMAIN = 10007
         private const val SUBDOMAIN_TAKEN = 10031
         private const val CONFIRM_EMAIL = 10034
+        /** "You need a workers.dev subdomain in order to proceed. Please go to the dashboard and open the Workers menu." */
+        private const val NEEDS_SUBDOMAIN = 10063
         private const val AUTHENTICATION_ERROR = 10000
 
         /** A Cloudflare API token: one word of letters, digits and a few signs (today 40 characters). */
@@ -251,6 +290,11 @@ class CloudflareSetup(
         const val CONFIRM_EMAIL_FIRST =
             "Cloudflare wants you to confirm your email first: tap the link in the email Cloudflare sent you, then paste the key again."
         const val CLOUDFLARE_BUSY = "Cloudflare is busy. Try again in a minute."
+        const val OPEN_WORKERS_PAGE_FIRST =
+            "Cloudflare wants you to open its Workers page once: tap Open the Workers page, then come back and tap Try again."
+
+        /** Cloudflare's Workers page; opening it once gives a new account its workers.dev subdomain. */
+        const val WORKERS_PAGE = "https://dash.cloudflare.com/?to=/:account/workers-and-pages"
 
         /** The post box's modules from the app's assets (assets/postbox). */
         fun assetModules(context: Context): List<Module> = MODULE_FILES.map { name ->

@@ -289,8 +289,13 @@ off and on, its sheets and dialog, its place between App and Diagnostics) and `S
   the key the app makes the D1 database, uploads the post box (`assets/postbox`, equal to
   `sync/server/src`), sets its cron and workers.dev address and waits for `/v1/health`; then
   keeps the address and starts syncing (`SyncController.setUpPostBox`). The key is never stored
-  or logged; the clipboard is cleared after reading a key. Errors in plain words: an email not
-  confirmed (Cloudflare code 10034), a refused key, a missing permission, no connection.
+  or logged; the clipboard is cleared after reading a key. Errors in plain words (an email not
+  confirmed, code 10034; the Workers page to open, code 10063; a refused key; a missing
+  permission; no connection), each with where it stopped and Cloudflare's code; "Try again"
+  reuses the key, kept in memory only for 30 minutes. The account's workers.dev subdomain is
+  made before the cron (Cloudflare refuses a cron without one). Sync's OkHttp client resolves
+  with `FallbackDns` (Cloudflare's DNS over HTTPS when the phone's DNS cannot find a name: a new
+  workers.dev address looked up too early stays "unknown" on Android for up to 30 minutes).
 - **Post box address.** `BuildConfig.SYNC_URL` comes from `-PsyncUrl` (default empty; the
   published builds have none, as other people use the app: each person enters their own). The
   address set in Settings → Sync → Post box (`syncServerUrl`, kept in backups) wins over it; it

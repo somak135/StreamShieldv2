@@ -115,7 +115,9 @@ address. They cannot read your library.
 ## If something goes wrong
 
 - **"Cloudflare wants you to confirm your email first"**: open the email Cloudflare sent you and
-  tap its link, then tap **Paste the key** again (the same key works).
+  tap its link, then tap **Try again** (it uses the same key).
+- **"Cloudflare wants you to open its Workers page once"**: tap **Open the Workers page**, look at
+  the page for a moment, then come back and tap **Try again**.
 - **"Cloudflare did not accept this key"**: it was mistyped, deleted or expired. Tap **Open
   Cloudflare**, make a new one and paste it.
 - **"This key is missing a permission"**: the permissions were changed on Cloudflare's page. Make
@@ -124,6 +126,8 @@ address. They cannot read your library.
   **Copy** next to the new key, then **Paste the key**.
 - **"Its new address doesn't answer yet"**: a new web address can take a few minutes. Wait, then
   tap **This is my first device** again.
+- Every message about Cloudflare ends with where it stopped and Cloudflare's own code, in
+  brackets. If you ask for help, include that part.
 - **"No connection to the post box"**: your phone or computer is offline, or the post box was
   deleted in Cloudflare. Your devices keep working and catch up when they reach it again.
 - **"This code was already used"**: make a new code on the computer and scan that.

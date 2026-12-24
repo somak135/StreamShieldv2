@@ -694,8 +694,20 @@ installs on a phone over USB.
     `assets/postbox` must equal `sync/server/src/*.js` (PostBoxBundleTest); the post box makes
     its own tables (`sync/server/src/schema.js`; `npm run schema` after changing a migration).
     The user guide is `docs/SYNC.md`; its headings are the Learn more links' anchors
-    (`SyncGuide`, the extension's `SYNC_GUIDE`; SyncGuideTest). Not yet run against a real
-    Cloudflare account (December 2026: the owner's test is next).
+    (`SyncGuide`, the extension's `SYNC_GUIDE`; SyncGuideTest). Tested end to end on
+    2026-12-23 with a brand-new throwaway Cloudflare account on the emulator; what it taught:
+    - **Subdomain before cron.** Cloudflare refuses a cron schedule on an account without a
+      workers.dev subdomain (403, code 10063 "You need a workers.dev subdomain"): register the
+      subdomain first. 10063 elsewhere means "open the Workers page once"
+      (`OPEN_WORKERS_PAGE`, with a button).
+    - **A new address and the phone's DNS.** Checked seconds after Cloudflare made it, the new
+      workers.dev name was not published yet, and Android then answered "no such name" for up to
+      30 minutes (workers.dev's negative TTL) while the PC reached it. Sync's OkHttp client uses
+      `FallbackDns`: the phone's DNS, then Cloudflare's DNS over HTTPS when it fails.
+    - **Errors say where.** A failure names the step and Cloudflare's answer ("While giving it a
+      web address: PUT workers/subdomain: HTTP 403, code ..."), also one log line (never the key).
+    - **Try again** reuses the key after a fixable stop (email, Workers page, connection): kept in
+      memory only, 30 minutes, dropped on success or a refused key; the clipboard was cleared.
   - **Post box address**: the published builds have none (no `-PsyncUrl` / `SYNC_URL` in the
     workflows, and none may be added: other people use the app, so the owner's post box must not
     be their default). Settings → Sync → Post box is set on the first device (joining devices

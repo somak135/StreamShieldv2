@@ -90,6 +90,9 @@ class CloudflareSetupTest {
                     scriptMetadata = JSONObject(script!!.getValue("metadata"))
                     200 to ok(JSONObject().put("id", "streamshield-sync"))
                 }
+                // As Cloudflare answered a new account (December 2026): no cron without a subdomain.
+                method == "PUT" && path == "$acc/workers/scripts/streamshield-sync/schedules" && subdomain == null ->
+                    403 to error(10063, "You need a workers.dev subdomain in order to proceed. Please go to the dashboard and open the Workers menu.")
                 method == "PUT" && path == "$acc/workers/scripts/streamshield-sync/schedules" -> {
                     schedules = JSONArray(body)
                     200 to ok(JSONObject().put("schedules", schedules))
@@ -144,15 +147,19 @@ class CloudflareSetupTest {
         checkEveryMs = 5_000L
     )
 
-    private fun failsWith(reason: CloudflareSetupException.Reason, message: String? = null, block: () -> Unit) {
+    private fun failsWith(reason: CloudflareSetupException.Reason, message: String? = null, block: () -> Unit): CloudflareSetupException {
         try {
             block()
-            fail("expected $reason")
         } catch (e: CloudflareSetupException) {
             assertEquals(reason, e.reason)
-            if (message != null) assertEquals(message, e.message)
-            assertFalse("the key in a message", e.message!!.contains(key))
+            // The plain words first, then where it stopped ("(While …)").
+            if (message != null) assertTrue(e.message, e.message!!.startsWith(message))
+            assertFalse("the key in a message", e.message!!.contains(key) || e.detail.contains(key))
+            assertFalse("the account id in a message", e.message!!.contains("acc1"))
+            return e
         }
+        fail("expected $reason")
+        throw AssertionError()
     }
 
     @Test
@@ -181,6 +188,9 @@ class CloudflareSetupTest {
         assertEquals(listOf(url, url, url), healthChecks)
         assertEquals(CloudflareSetup.Step.values().toList(), steps)
         assertEquals(emptyList<String>(), cf.leaks)
+        // The account's address before the schedule (Cloudflare refuses a cron without one).
+        val order = cf.requests.map { it.substringBefore('?') }
+        assertTrue(order.toString(), order.indexOf("PUT /accounts/acc1/workers/subdomain") < order.indexOf("PUT /accounts/acc1/workers/scripts/streamshield-sync/schedules"))
     }
 
     @Test
@@ -221,7 +231,10 @@ class CloudflareSetupTest {
     @Test
     fun `an email not confirmed yet - said in plain words`() {
         cf.failures["/accounts/acc1/workers/scripts/streamshield-sync?"] = 403 to 10034
-        failsWith(CloudflareSetupException.Reason.CONFIRM_EMAIL, CloudflareSetup.CONFIRM_EMAIL_FIRST) { setup().run(key) }
+        val e = failsWith(CloudflareSetupException.Reason.CONFIRM_EMAIL, CloudflareSetup.CONFIRM_EMAIL_FIRST) { setup().run(key) }
+        // Where it stopped and Cloudflare's answer, for the person to say and for the log.
+        assertEquals("PUT workers/scripts/streamshield-sync: HTTP 403, code 10034 failure 10034", e.detail)
+        assertTrue(e.message, e.message!!.endsWith("(While putting the post box online: PUT workers/scripts/streamshield-sync: HTTP 403, code 10034 failure 10034.)"))
     }
 
     @Test
@@ -295,5 +308,15 @@ class CloudflareSetupTest {
         assertEquals("all", params["zoneId"])
         assertEquals("StreamShield post box", params["name"])
         assertFalse(page.contains(' '))
+    }
+
+    @Test
+    fun `Cloudflare wants its Workers page opened first - said, and the same key can be tried again`() {
+        cf.failures["/accounts/acc1/workers/subdomain"] = 403 to 10063
+        val e = failsWith(CloudflareSetupException.Reason.OPEN_WORKERS_PAGE, CloudflareSetup.OPEN_WORKERS_PAGE_FIRST) { setup().run(key) }
+        assertTrue(e.keyStillGood)
+        assertTrue(e.message, e.message!!.contains("(While giving it a web address: "))
+        assertFalse(CloudflareSetupException(CloudflareSetupException.Reason.KEY_REFUSED, "x").keyStillGood)
+        assertFalse(CloudflareSetupException(CloudflareSetupException.Reason.MISSING_PERMISSION, "x").keyStillGood)
     }
 }

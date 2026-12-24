@@ -518,4 +518,29 @@ class SyncControllerTest {
         assertEquals(listOf("https://streamshield-sync.ss-abc.workers.dev"), p.saved)
         assertFalse(p.sync.state.value.on)
     }
+
+    @Test
+    fun `Try again reuses the key after something fixable, and forgets it after success or a refused key`() = runBlocking {
+        val answers = ArrayDeque<() -> CloudflareSetup.Result>()
+        answers += { throw CloudflareSetupException(CloudflareSetupException.Reason.OPEN_WORKERS_PAGE, CloudflareSetup.OPEN_WORKERS_PAGE_FIRST) }
+        answers += { CloudflareSetup.Result(url, "A", reachable = true, newDatabase = false) }
+        val p = SetUpPhone { _, _ -> answers.removeFirst()() }
+        p.sync.setUpPostBox(goodKey)
+        await("stopped") { p.sync.state.value.setupCanRetry && !p.sync.state.value.busy }
+        assertTrue(p.sync.state.value.setupOpenWorkersPage)
+        p.sync.retryPostBoxSetup()
+        await("on") { p.sync.state.value.on && !p.sync.state.value.busy }
+        assertEquals(listOf(goodKey, goodKey), p.keys)
+        assertFalse(p.sync.state.value.setupCanRetry)
+        assertFalse(p.sync.state.value.setupOpenWorkersPage)
+
+        // A refused key is not kept: Try again asks for a new one.
+        val q = SetUpPhone { _, _ -> throw CloudflareSetupException(CloudflareSetupException.Reason.KEY_REFUSED, CloudflareSetup.KEY_REFUSED) }
+        q.sync.setUpPostBox(goodKey)
+        await("refused") { q.sync.state.value.message?.startsWith(CloudflareSetup.KEY_REFUSED) == true && !q.sync.state.value.busy }
+        assertFalse(q.sync.state.value.setupCanRetry)
+        q.sync.retryPostBoxSetup()
+        await("said") { q.sync.state.value.message == SyncController.NO_KEY_TO_RETRY }
+        assertEquals(listOf(goodKey), q.keys)
+    }
 }

@@ -1297,6 +1297,8 @@ fun StreamShieldApp(
                             viewModel.setUpSyncPostBox(text)
                         },
                         onOpenGuide = openWebPage,
+                        onRetrySetup = viewModel::retrySyncPostBoxSetup,
+                        onOpenWorkersPage = { openWebPage(CloudflareSetup.WORKERS_PAGE) },
                         onShowInvite = viewModel::showSyncInvite,
                         onHideInvite = viewModel::hideSyncInvite,
                         onAddComputer = scanSyncCode,

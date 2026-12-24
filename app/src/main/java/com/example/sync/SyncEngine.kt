@@ -792,6 +792,8 @@ class SyncEngine(
 
         val defaultHttpClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
+                // A new post box's address the phone looked up too early (FallbackDns).
+                .dns(FallbackDns())
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(30, TimeUnit.SECONDS)
                 .writeTimeout(30, TimeUnit.SECONDS)

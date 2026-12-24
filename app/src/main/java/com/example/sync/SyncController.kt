@@ -52,7 +52,11 @@ data class SyncUiState(
      * After a computer's join code was answered: the check code it must show too ("752 218",
      * SPEC 6), until the person closes the dialog.
      */
-    val checkCode: String? = null
+    val checkCode: String? = null,
+    /** Setting up a post box stopped for something fixable on Cloudflare's side: "Try again" reuses the key. */
+    val setupCanRetry: Boolean = false,
+    /** ... and Cloudflare wants its Workers page opened once first (a new account's subdomain). */
+    val setupOpenWorkersPage: Boolean = false
 )
 
 /**
@@ -119,7 +123,9 @@ class SyncController(
         val devicesLoading: Boolean = false,
         val invite: String? = null,
         val inviteUntil: Long = 0L,
-        val checkCode: String? = null
+        val checkCode: String? = null,
+        val setupCanRetry: Boolean = false,
+        val setupOpenWorkersPage: Boolean = false
     )
 
     private val local = MutableStateFlow(Local())
@@ -143,7 +149,9 @@ class SyncController(
             skippedBatches = status.skippedBatches,
             newerVersionSeen = status.newerVersionSeen,
             snapshotTooLargeAt = status.snapshotTooLargeAt,
-            checkCode = l.checkCode
+            checkCode = l.checkCode,
+            setupCanRetry = l.setupCanRetry && !status.on,
+            setupOpenWorkersPage = l.setupOpenWorkersPage && !status.on
         )
     }.stateIn(scope, SharingStarted.Eagerly, SyncUiState(on = engine.isOn))
 
@@ -163,6 +171,13 @@ class SyncController(
     private var syncJob: Job? = null
     private var syncAgain = false
     private var inviteJob: Job? = null
+    /**
+     * The key of a setup that stopped for something the person fixes on Cloudflare's side (an
+     * email to confirm, the Workers page to open): kept in memory only, for [RETRY_KEY_MS], so
+     * "Try again" needs no new key (the clipboard was cleared). Never stored or logged.
+     */
+    @Volatile private var retryKey: String? = null
+    @Volatile private var retryKeyUntil = 0L
 
     private val localChange: () -> Unit = { onLocalChange() }
     private val clearedElsewhere: (Long) -> Unit = { before -> historyCleared(before) }
@@ -280,6 +295,18 @@ class SyncController(
 
     // ---- Settings → Sync -------------------------------------------------------------------------
 
+    /** "Try again" after a setup stopped for something fixable: the same key, if still kept. */
+    fun retryPostBoxSetup() {
+        val key = retryKey?.takeIf { now() < retryKeyUntil }
+        if (key == null) {
+            retryKey = null
+            local.update { it.copy(setupCanRetry = false, setupOpenWorkersPage = false) }
+            say(NO_KEY_TO_RETRY)
+            return
+        }
+        setUpPostBox(key)
+    }
+
     /**
      * "Paste the key" (This is my first device, no post box yet): makes the post box in the
      * person's own Cloudflare account ([CloudflareSetup]), keeps its address and starts syncing.
@@ -292,12 +319,21 @@ class SyncController(
             say(if (key.isBlank()) NO_KEY_COPIED else CloudflareSetup.NOT_A_KEY)
             return
         }
+        local.update { it.copy(setupCanRetry = false, setupOpenWorkersPage = false) }
         act(CloudflareSetup.Step.CHECKING_KEY.words) {
             val made = try {
                 withContext(Dispatchers.IO) { make(key) { step -> local.update { it.copy(working = step.words) } } }
             } catch (e: CloudflareSetupException) {
+                val again = e.keyStillGood
+                retryKey = if (again) key else null
+                retryKeyUntil = if (again) now() + RETRY_KEY_MS else 0L
+                local.update {
+                    it.copy(setupCanRetry = again, setupOpenWorkersPage = e.reason == CloudflareSetupException.Reason.OPEN_WORKERS_PAGE)
+                }
                 return@act SyncResult(false, e.message ?: SETUP_FAILED)
             }
+            retryKey = null
+            retryKeyUntil = 0L
             saveServerUrl(made.url)
             if (!made.reachable) return@act SyncResult(false, ADDRESS_NOT_READY)
             local.update { it.copy(working = "Starting…") }
@@ -460,6 +496,9 @@ class SyncController(
         const val NO_KEY_COPIED =
             "Nothing to paste yet. On Cloudflare's page, tap Copy next to the new key, then Paste the key here."
         const val SETUP_FAILED = "Setting up the post box failed. Try again."
+        const val NO_KEY_TO_RETRY = "Make a new key with Open Cloudflare, then Paste the key."
+        /** How long a key is kept for "Try again" (in memory only). */
+        const val RETRY_KEY_MS = 30 * 60_000L
         const val POST_BOX_READY = "Your post box is ready and sync is on. You can delete the key on Cloudflare now."
         const val ADDRESS_NOT_READY =
             "Your post box is ready, but its new address doesn't answer yet. In a few minutes, tap This is my first device again."

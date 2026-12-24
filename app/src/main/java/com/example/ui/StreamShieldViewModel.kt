@@ -2845,6 +2845,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     fun startSync() = sync.start()
     /** "Paste the key": the Cloudflare key the person copied (never kept or logged). */
     fun setUpSyncPostBox(key: String) = sync.setUpPostBox(key)
+    /** "Try again" with the key kept from a setup that stopped for something fixable. */
+    fun retrySyncPostBoxSetup() = sync.retryPostBoxSetup()
     /** A code from the scanner ("Join", "Add a computer") or, in test builds, the TEST_SCAN broadcast. */
     fun onSyncCodeScanned(text: String) = sync.onScanned(text)
     fun onSyncScanFailed(message: String) = sync.onScanFailed(message)

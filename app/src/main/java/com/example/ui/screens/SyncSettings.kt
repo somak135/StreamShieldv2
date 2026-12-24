@@ -81,6 +81,10 @@ class SyncSettingsActions(
     val onPasteKey: () -> Unit = {},
     /** A section of the sync guide on GitHub ([SyncGuide]), in the phone's browser. */
     val onOpenGuide: (String) -> Unit = {},
+    /** Setting up stopped for something fixable: the same key again. */
+    val onRetrySetup: () -> Unit = {},
+    /** Cloudflare's Workers page (a new account's subdomain), in the phone's browser. */
+    val onOpenWorkersPage: () -> Unit = {},
     /** "Add a device" opened: show the invitation code (for 2 minutes). */
     val onShowInvite: () -> Unit = {},
     /** The invitation sheet closed: hide the code. */
@@ -167,6 +171,8 @@ internal fun SyncSettingsCard(
             if (settingUp) {
                 PostBoxSetupBlock(
                     busy = state.busy,
+                    canRetry = state.setupCanRetry,
+                    openWorkersPage = state.setupOpenWorkersPage,
                     // What the setup is doing, or why it stopped: under its own button.
                     line = state.working ?: state.message,
                     actions = actions,
@@ -365,7 +371,14 @@ internal fun devicesSummary(state: SyncUiState): String {
  * buttons, paste the key), with the guide and the way to enter an address one already has.
  */
 @Composable
-private fun PostBoxSetupBlock(busy: Boolean, line: String?, actions: SyncSettingsActions, onHaveAddress: () -> Unit) {
+private fun PostBoxSetupBlock(
+    busy: Boolean,
+    canRetry: Boolean,
+    openWorkersPage: Boolean,
+    line: String?,
+    actions: SyncSettingsActions,
+    onHaveAddress: () -> Unit
+) {
     SettingBlock {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("sync_setup")) {
             Text(POST_BOX_SETUP_INTRO, style = MaterialTheme.typography.bodyMedium)
@@ -375,10 +388,22 @@ private fun PostBoxSetupBlock(busy: Boolean, line: String?, actions: SyncSetting
             }
             Text(POST_BOX_SETUP_STEP_2, style = MaterialTheme.typography.bodyMedium)
             Text(POST_BOX_SETUP_STEP_3, style = MaterialTheme.typography.bodyMedium)
-            OutlinedButton(onClick = actions.onPasteKey, enabled = !busy, modifier = Modifier.testTag("sync_paste_key")) {
-                Text("Paste the key", modifier = if (!busy) Modifier.flareTint() else Modifier)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = actions.onPasteKey, enabled = !busy, modifier = Modifier.testTag("sync_paste_key")) {
+                    Text("Paste the key", modifier = if (!busy) Modifier.flareTint() else Modifier)
+                }
+                if (canRetry) {
+                    OutlinedButton(onClick = actions.onRetrySetup, enabled = !busy, modifier = Modifier.testTag("sync_setup_retry")) {
+                        Text("Try again", modifier = if (!busy) Modifier.flareTint() else Modifier)
+                    }
+                }
             }
             line?.let { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("sync_message")) }
+            if (openWorkersPage) {
+                OutlinedButton(onClick = actions.onOpenWorkersPage, enabled = !busy, modifier = Modifier.testTag("sync_open_workers_page")) {
+                    Text("Open the Workers page", modifier = if (!busy) Modifier.flareTint() else Modifier)
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 LearnMoreLink(onClick = { actions.onOpenGuide(SyncGuide.SET_UP) }, modifier = Modifier.testTag("sync_setup_learn_more"))
                 TextButton(onClick = onHaveAddress, enabled = !busy, modifier = Modifier.testTag("sync_have_address")) {
