@@ -18,7 +18,11 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
  */
 object SyncScanner {
 
-    const val NOT_AVAILABLE = "The code scanner is not available on this phone. It needs Google Play services."
+    /**
+     * The scanner did not start. Not "no Play services": a Pixel showed the old wording when the
+     * fast build's R8 had removed parts of ML Kit (proguard-rules.pro); the log says why.
+     */
+    const val NOT_AVAILABLE = "The code scanner could not start. Check that Google Play services is up to date, then try again."
     const val SETTING_UP = "The code scanner is still being set up by Google Play services. Try again in a minute."
     const val NOT_READ = "The code could not be read. Try again."
 
@@ -31,16 +35,26 @@ object SyncScanner {
                 .build()
             GmsBarcodeScanning.getClient(context, options)
         } catch (e: Exception) {
+            log("set-up", e)
             onError(NOT_AVAILABLE)
             return
         }
         try {
             scanner.startScan()
                 .addOnSuccessListener { code -> code.rawValue?.takeIf { it.isNotBlank() }?.let(onCode) ?: onError(NOT_READ) }
-                .addOnFailureListener { e -> onError(message(e)) }
+                .addOnFailureListener { e ->
+                    log("scan", e)
+                    onError(message(e))
+                }
         } catch (e: Exception) {
+            log("start", e)
             onError(NOT_AVAILABLE)
         }
+    }
+
+    /** Why the scanner failed, for logcat: the exception's kind and message (never a code read). */
+    private fun log(where: String, e: Exception) {
+        runCatching { android.util.Log.w("StreamShield", "Code scanner failed at $where: ${e.javaClass.name}: ${e.message?.take(200)}") }
     }
 
     /**

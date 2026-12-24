@@ -223,6 +223,12 @@ installs on a phone over USB.
   needs its Rhino and time-ago rules. After touching reflection-reached code (NewPipe, Room
   entities, WorkManager workers, bridges), test the `fast` build, not only `debug`. Its WebView is
   inspectable only when built with `-PwebviewDebug=true`.
+- **The code scanner in the fast build.** ML Kit creates its parts from class names in the
+  manifest; R8 removed their constructors and the scanner failed only in the fast build ("Could
+  not instantiate ...CommonComponentRegistrar"; the owner's Pixel said "needs Google Play
+  services", December 2026). `proguard-rules.pro` keeps every `ComponentRegistrar`'s
+  constructor. Test the scanner itself in a fast build (the emulator has Play services: Add a
+  device → Add a computer must open Google's camera screen), not only the TEST_SCAN broadcast.
 - **ML Kit is not set up at start.** The sync QR scanner (`play-services-code-scanner`) brings
   ML Kit's `MlKitInitProvider`, which ran at every app start; the manifest removes it and
   `SyncScanner` calls `MlKitContext.initializeIfNeeded` right before a scan. Any other ML Kit use

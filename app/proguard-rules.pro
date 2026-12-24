@@ -31,3 +31,10 @@
     private void writeObject(java.io.ObjectOutputStream);
     private void readObject(java.io.ObjectInputStream);
 }
+
+# The sync code scanner (Google's code scanner, ML Kit) builds its parts from class names listed in
+# the manifest (ComponentRegistrar meta-data) and creates them with their no-argument constructor.
+# R8 removed those constructors: in the fast build the scanner failed with "Could not instantiate
+# com.google.mlkit.common.internal.CommonComponentRegistrar" (found on the owner's phone, December
+# 2026; debug builds were fine).
+-keep class * implements com.google.firebase.components.ComponentRegistrar { public <init>(); }
