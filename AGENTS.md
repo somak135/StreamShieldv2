@@ -520,6 +520,32 @@ installs on a phone over USB.
   safe" → Install, it installed, StreamShield became its own installer of record, and Android
   reopened the app by itself. A short note ("updated to version N") replaces the notification
   when the app is up already (`uiStarted`).
+- **Updates only for the official key** (December 2026). `AppSigning.OFFICIAL_CERT_SHA256` is the
+  SHA-256 of the shared signing certificate (public); the "Build APK" workflow's
+  `SIGNING_CERT_SHA256` must be the same value (its "Check the signing key" step stops a build in
+  this repository signed with anything else). An update is offered only when the installed copy
+  is officially signed (`officialKey == true`; null means "not known yet", so nothing is offered),
+  and the downloaded APK's signer is checked before installing. Read the downloaded file's
+  signers with `GET_SIGNING_CERTIFICATES | GET_SIGNATURES` (`archiveFlags`): Android 9, 10 and
+  the first Android 13 release read an archive's certificates only with `GET_SIGNATURES`, and
+  the other flag alone refused every genuine update there.
+- **Crash reports stay on the phone** (`diagnostics/CrashReports.kt`). The handler is set in
+  `StreamShieldApplication.attachBaseContext` (content providers and WorkManager start before
+  `onCreate`), chains to the previous handler, and writes at most the last 3 reports to
+  `noBackupFilesDir/crash/` (out of Auto Backup), redacted (`redact`: file paths keep only the
+  file type, links only a known host, the post box and any workers.dev address, e-mail addresses
+  and long key-like values are replaced). Android 11+ adds `ApplicationExitInfo`. Nothing is
+  sent: the You tab offers Copy report and "Report on GitHub", which opens the issue forms only.
+- **Notices** (`update/ReleaseNotices.kt`, the extension's `lib/notices.js`): `notice.json` at the
+  repository root, read from raw.githubusercontent.com with the daily update check, shape
+  `{"notices":[{"id","text","platform":"app"|"extension"|"all","fixedIn":versionCode,"until":"yyyy-MM-dd"}]}`.
+  A notice shows only to builds older than `fixedIn` (0: all), until the end of `until`, and
+  hides once dismissed (by id); one without id or text, or with an `until` that is not a date,
+  is skipped.
+  Changing only `notice.json` does not start a build.
+- **Diagnostics Copy** (`diagnostics/AppReport.kt`) starts with version, commit
+  (`BuildConfig.GIT_COMMIT`), phone, Android, WebView, installer and official key yes/no; never a
+  key, secret or post box address (AppReportTest).
 - **Like / Dislike buttons** follow the Subscribe pattern (capture-phase stop, sync state call).
   Comments have Like buttons too ("Like this comment …"); they must stay YouTube's.
 - **Fast start warm-up.** `BrowserController.warmUp` must only load while the player page is

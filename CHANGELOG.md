@@ -31,6 +31,25 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **Reporting a problem is easier.** Settings → Diagnostics → Copy now starts with the app's
+  version and commit, the phone, Android and WebView versions, where the app was installed from
+  and whether it carries the official signing key (never a key, secret or post box address).
+  Settings → App shows the version and commit. If the app stopped unexpectedly, the You tab says
+  so the next time, with **Copy report** (the crash details, kept only on the phone, at most the
+  last 3) and **Report on GitHub**, which opens the issue forms without sending anything.
+- **Notices about known problems.** When a build has a known problem, a short notice can appear
+  on the You tab and in Settings (dismissed once read); it is read with the daily update check
+  from `notice.json` in this repository.
+- **Updates only for the official build.** The in-app update is offered only to copies signed
+  with the published key, and the downloaded file's signer is checked before it is installed;
+  copies built elsewhere are told to update the way they were installed. The release page lists
+  the key's fingerprint, and README → "Verify your download" says how to check it.
+- **The browser extension** shows its build number and commit (About this build) with a Copy
+  diagnostics button, and the same notices.
+- **GitHub:** the page-script tests run on every build before it is published, the build stops if
+  it was not signed with the official key, and new issues use short forms (bug report, feature
+  request).
+
 - **StreamShield Sync, a browser extension** for Chrome, Brave, Edge (and other Chromium
   browsers) and Firefox: desktop YouTube with the phone's library. Videos continue where you
   stopped on any device, what you watch joins the history, and when nobody is signed in to
