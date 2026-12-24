@@ -705,7 +705,10 @@ fun StreamShieldApp(
     val ask by viewModel.ask.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val askShown = ask.open && preferences.askEnabled && videoPage && !isInPipMode && ask.videoId == videoState.videoId
-    val botCheck by viewModel.botCheck.collectAsStateWithLifecycle()
+    val botCheckReported by viewModel.botCheck.collectAsStateWithLifecycle()
+    // YouTube's bot check: its message shows only over the video it is about (another page may
+    // have been loaded since, e.g. YouTube Music from the Music tab).
+    val botCheck = remember(botCheckReported, browserState.url) { com.example.browser.BotCheck.shownOn(botCheckReported, browserState.url) }
     // A YouTube video (not a song, download, Short or a closed one) minimizes into the live
     // floating card; everything else to the mini-player bar.
     val canFloat = playbackSource == PlaybackSource.WEB && FloatingPlayer.isWatchPage(webPageUrl) &&

@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.browser.BotCheck
 import com.example.browser.BotCheckNotice
 import com.example.browser.BotCheckStats
 import com.example.data.AutoBackupWorker
@@ -948,6 +949,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     fun onPageChanged(url: String, loading: Boolean) {
         val previousUrl = _browserState.value.url
         _browserState.value = BrowserUiState(url = url, isLoading = loading)
+        // Another page starts loading in the player page: the bot check's message was about the old one.
+        _botCheck.value?.let { if (loading && BotCheck.shownOn(it, url) == null) _botCheck.value = null }
         lastOpen?.let { open ->
             if (loading && open.pageStartedAt == 0L && extractYouTubeVideoId(url) == open.videoId) {
                 lastOpen = open.copy(pageStartedAt = android.os.SystemClock.elapsedRealtime())
@@ -1569,11 +1572,22 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         _botCheck.value = null
     }
 
-    /** Retry: the message goes and the page to load again is returned (the player page reloads it). */
+    /**
+     * Retry: the message goes and the video opens again as when it was tapped (a YouTube video
+     * expanded, with its placeholder; a song on the Music tab). Returns the address the player
+     * page must load afresh: opening it inside the page would find the video already there and
+     * only press play.
+     */
     fun retryBotCheck(): String? {
         val notice = _botCheck.value ?: return null
         _botCheck.value = null
-        return notice.url
+        _miniPlayerDismissedFor.value = ""
+        _showSettings.value = false
+        if (notice.url.startsWith(MUSIC_HOME_URL)) {
+            showMusicLink(notice.url)
+            return notice.url
+        }
+        return startOpening(notice.url)
     }
 
     fun toggleAutoPip(enabled: Boolean) {
@@ -1638,6 +1652,15 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             openBrowse(url)
             return
         }
+        _openUrlRequests.tryEmit(startOpening(url))
+    }
+
+    /**
+     * The app's side of opening [url] (a video page or YouTube Music) in the player page: the
+     * player expands, the opening placeholder shows and the start is timed. Returns the address
+     * for the player page (with the resume point).
+     */
+    private fun startOpening(url: String): String {
         switchToWebPlayback()
         _showSettings.value = false
         _botCheck.value = null
@@ -1657,7 +1680,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         }
         _playerExpanded.value = true
         _webPageUrl.value = target
-        _openUrlRequests.tryEmit(target)
+        return target
     }
 
     /**
@@ -1808,16 +1831,22 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         _showSettings.value = false
         when {
             url.startsWith(MUSIC_HOME_URL) -> {
-                switchToWebPlayback()
-                _webPageUrl.value = url
-                _currentTab.value = AppTab.MUSIC
-                _musicPageShown.value = true
-                _playerExpanded.value = false
+                showMusicLink(url)
                 _openUrlRequests.tryEmit(url)
             }
             isYouTubeVideoPage(url) -> openInPlayer(url)
             else -> openBrowse(url)
         }
+    }
+
+    /** The app's side of opening a YouTube Music [url] in the player page: the Music tab shows it. */
+    private fun showMusicLink(url: String) {
+        switchToWebPlayback()
+        _botCheck.value = null
+        _webPageUrl.value = url
+        _currentTab.value = AppTab.MUSIC
+        _musicPageShown.value = true
+        _playerExpanded.value = false
     }
 
     fun deleteSearch(query: String) {
@@ -1860,7 +1889,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         _musicPageShown.value = true
         val video = _videoState.value
         val songLoaded = _browserState.value.url.startsWith(MUSIC_HOME_URL) && video.isMusicPage && video.videoId.isNotBlank()
-        if (!songLoaded) _openUrlRequests.tryEmit(MUSIC_HOME_URL)
+        if (!songLoaded) {
+            _botCheck.value = null
+            _openUrlRequests.tryEmit(MUSIC_HOME_URL)
+        }
     }
 
     /** Back to YouTube Music's page as it is (the song's player): the music mini-player's tap. */

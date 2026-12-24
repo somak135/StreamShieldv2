@@ -500,7 +500,6 @@ fun SettingsScreen(
                         lastStart = lastStart,
                         pipStats = pipStats,
                         tapFixes = tapFixes,
-                        botChecks = botChecks,
                         autoplay = autoplayDiagnostics,
                         upNext = upNextStats,
                         fallback = fallbackDiagnostics,
@@ -509,7 +508,8 @@ fun SettingsScreen(
                         recentBlocked = recentBlocked,
                         sync = sync,
                         showStartTime = preferences.showStartTime,
-                        onToggleShowStartTime = onToggleShowStartTime
+                        onToggleShowStartTime = onToggleShowStartTime,
+                        botChecks = botChecks
                     )
                 }
             }
@@ -718,14 +718,14 @@ internal fun diagnosticItems(
     lastStart: StartDiagnostics?,
     pipStats: PipStats = PipStats(0, 0, 0),
     tapFixes: Pair<Int, String> = 0 to "",
-    botChecks: BotCheckStats = BotCheckStats(),
     autoplay: AutoplayDiagnostics = AutoplayDiagnostics(),
     upNext: UpNextCache.Stats = UpNextCache.Stats(),
     fallback: FallbackDiagnostics = FallbackDiagnostics(),
     recStats: Pair<RecStats, RecStats>? = null,
     askTrace: List<String> = emptyList(),
     recentBlocked: List<String> = emptyList(),
-    sync: SyncUiState = SyncUiState()
+    sync: SyncUiState = SyncUiState(),
+    botChecks: BotCheckStats = BotCheckStats()
 ): List<DiagnosticItem> = buildList {
     fun seconds(ms: Int, missing: String = "?") =
         if (ms >= 0) String.format(Locale.US, "%.1f s", ms / 1000.0) else missing
@@ -854,7 +854,6 @@ private fun DiagnosticsCard(
     lastStart: StartDiagnostics?,
     pipStats: PipStats,
     tapFixes: Pair<Int, String>,
-    botChecks: BotCheckStats,
     autoplay: AutoplayDiagnostics,
     upNext: UpNextCache.Stats,
     fallback: FallbackDiagnostics,
@@ -863,7 +862,8 @@ private fun DiagnosticsCard(
     recentBlocked: List<String>,
     sync: SyncUiState,
     showStartTime: Boolean,
-    onToggleShowStartTime: (Boolean) -> Unit
+    onToggleShowStartTime: (Boolean) -> Unit,
+    botChecks: BotCheckStats = BotCheckStats()
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
     // Counts taps that opened the card. Not saved: a card still open when it is scrolled back
@@ -917,7 +917,7 @@ private fun DiagnosticsCard(
                 )
                 SettingFullDivider()
                 DiagnosticsData(
-                    diagnosticItems(lastStart, pipStats, tapFixes, botChecks, autoplay, upNext, fallback, recStats, askTrace, recentBlocked, sync)
+                    diagnosticItems(lastStart, pipStats, tapFixes, autoplay, upNext, fallback, recStats, askTrace, recentBlocked, sync, botChecks = botChecks)
                 )
             }
         }

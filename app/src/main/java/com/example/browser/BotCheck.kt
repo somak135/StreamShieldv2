@@ -1,5 +1,6 @@
 package com.example.browser
 
+import com.example.data.extractYouTubeVideoId
 import com.example.data.isYouTubeVideoPage
 import org.json.JSONObject
 
@@ -16,6 +17,14 @@ data class BotCheckStats(val count: Int = 0, val lastAt: Long = 0L)
 
 object BotCheck {
     private val VIDEO_ID = Regex("^[A-Za-z0-9_-]{6,20}$")
+
+    /**
+     * [notice] if it is about the video the player page shows at [pageUrl], else null: the
+     * message never stays over another page (YouTube Music opened from the Music tab, another
+     * video loaded since).
+     */
+    fun shownOn(notice: BotCheckNotice?, pageUrl: String): BotCheckNotice? =
+        notice?.takeIf { extractYouTubeVideoId(pageUrl) == it.videoId }
 
     /** The page's report ({videoId, how, reason, url}); null if it is not one. Any thread. */
     fun parse(json: String?): BotCheckNotice? {

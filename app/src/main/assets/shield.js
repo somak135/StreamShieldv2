@@ -493,13 +493,44 @@
     // the original when the player response came first (it does on in-page navigation), else on
     // the page itself once both are known (fixWatchTitle). Lists (search, related videos) carry
     // only the translation: their originals come from YouTube's oEmbed address, one small request
-    // per video shown (restoreListTitles, section 3).
+    // per video shown (restoreListTitles, section 3), and only once a translated title was seen
+    // under a video on this phone (titlesTranslatedRecently): most people never get one, and
+    // their lists then cost nothing.
     // ---------------------------------------------------------------------------------------
     var originalTitles = {};          // videoId -> original title (player responses)
     var originalTitleIds = [];
     var translatedTitles = {};        // videoId -> title the watch-next response showed
     var watchTitleFix = null;         // {id, from, to, until}: the page still shows the translation
     var audioStats = { kept: 0, dropped: 0, titles: 0 };
+
+    // When YouTube last translated a title here: in m.youtube's localStorage, which both pages
+    // share, so the browse page's lists follow what the player page saw. Lists are looked up for
+    // 30 days after.
+    var TITLES_TRANSLATED_KEY = 'ss-titles-translated';
+    var TITLES_TRANSLATED_MS = 30 * 24 * 3600 * 1000;
+    var titlesTranslatedAt = 0;
+    var titlesTranslatedReadAt = 0;
+
+    function sameTitle(a, b) {
+        return String(a).replace(/\s+/g, ' ').trim() === String(b).replace(/\s+/g, ' ').trim();
+    }
+
+    function noteTitleTranslated() {
+        titlesTranslatedAt = Date.now();
+        try { localStorage.setItem(TITLES_TRANSLATED_KEY, String(titlesTranslatedAt)); } catch (e) {}
+    }
+
+    function titlesTranslatedRecently() {
+        var now = Date.now();
+        // Read again now and then: the other page may have seen one.
+        if (!titlesTranslatedReadAt || now - titlesTranslatedReadAt > 30000) {
+            titlesTranslatedReadAt = now;
+            var saved = 0;
+            try { saved = Number(localStorage.getItem(TITLES_TRANSLATED_KEY)) || 0; } catch (e) {}
+            if (saved > titlesTranslatedAt) titlesTranslatedAt = saved;
+        }
+        return titlesTranslatedAt > 0 && now - titlesTranslatedAt < TITLES_TRANSLATED_MS;
+    }
 
     function trackKind(format) {
         var x = '';
@@ -559,7 +590,10 @@
         originalTitles[id] = title;
         // The watch-next response came first: the page shows the translation until fixed.
         var shown = translatedTitles[id];
-        if (shown && shown !== title) watchTitleFix = { id: id, from: shown, to: title, until: Date.now() + 20000 };
+        if (shown && !sameTitle(shown, title)) {
+            watchTitleFix = { id: id, from: shown, to: title, until: Date.now() + 20000 };
+            noteTitleTranslated();
+        }
     }
 
     // The title the watch-next response shows under the video (two shapes seen in December 2026).
@@ -626,7 +660,8 @@
             translatedTitles[id] = shown;   // the player response is still to come
             return;
         }
-        if (original === shown) return;
+        if (sameTitle(original, shown)) return;
+        noteTitleTranslated();
         if (replaceTitle(next, shown, original, 0) > 0) audioStats.titles++;
     }
 
@@ -634,43 +669,63 @@
     // YouTube's bot check: "Sign in to confirm you're not a bot" (playabilityStatus
     // LOGIN_REQUIRED; reported with "unusual traffic" too). It refuses playback for an address
     // YouTube distrusts (VPNs, proxies, shared networks) and a signed-out app cannot answer it.
-    // Taken from the player response (its status and help link; the reason's words only as a
-    // second sign), else from the player's error screen (botCheckOnPage), and reported once per
-    // video (onBotCheck); the app explains what to do.
+    // Taken from the player response, else from the player's error screen (botCheckOnPage), and
+    // reported once per video (onBotCheck); the app explains what to do.
+    //
+    // In the response it is a LOGIN_REQUIRED status that is not an age check (those carry
+    // desktopLegacyAgeGateReason, as MWEB sends them in December 2026) with the check's help
+    // link, which reads the same in every language, or its words (English). The help link is
+    // YouTube's general "Troubleshoot video errors" article opened at its sign-in section: the
+    // article alone, or another status, is some other error. The link can sit deep in the error
+    // screen (MWEB's interstitialViewModel: description.commandRuns[].onTap...url, 12 levels), so
+    // it is looked for in the status as text; a status other than OK is rare, so that is cheap.
+    // The error screen on the page is a fallback for responses the hooks did not see: its link or
+    // the check's own phrase, never a single word ("Robot Records" blocking a video in a
+    // copyright notice is not a bot check).
     // ---------------------------------------------------------------------------------------
-    var BOT_CHECK_LINK = /answer\/3037019|check-that-youre-signed-into-youtube/;
-    var BOT_CHECK_WORDS = /\bbot\b|\brobot|unusual traffic|confirm you.re not/i;
+    var BOT_CHECK_LINK = /answer\/3037019[^"'\s<>]*signed-?in-?to-?youtube/;
+    var BOT_CHECK_WORDS = /\bbots?\b|\brobots?\b|unusual traffic|confirm you.re not/i;
+    var BOT_CHECK_PHRASE = /\bnot an? (?:ro)?bot\b|unusual traffic|confirm you.re not/i;
     var botCheck = null;              // {id, how, reason, at}: seen, waiting to be reported
     var botCheckReportedFor = '';
     var botChecksSeen = 0;
+    var playabilityJudged = { id: '', bot: false };   // the last refusal the hooks saw
 
+    // The status's texts, without addresses and tracking values (words only).
     function playabilityTexts(ps) {
         var out = [];
         (function walk(node, depth) {
-            if (!node || depth > 10 || out.length > 40) return;
-            if (typeof node === 'string') { out.push(node); return; }
+            if (!node || depth > 16 || out.length > 80) return;
+            if (typeof node === 'string') {
+                if (!/^(?:https?:|\/|intent:)/.test(node)) out.push(node);
+                return;
+            }
             if (typeof node !== 'object') return;
             for (var key in node) {
-                if (key !== 'thumbnail' && key !== 'trackingParams') walk(node[key], depth + 1);
+                if (key !== 'thumbnail' && key !== 'trackingParams' && key !== 'clickTrackingParams') walk(node[key], depth + 1);
             }
         })(ps, 0);
         return out.join(' ');
     }
 
     function isBotCheck(ps) {
-        if (!ps || typeof ps !== 'object' || !ps.status || ps.status === 'OK') return false;
+        if (!ps || typeof ps !== 'object' || ps.status !== 'LOGIN_REQUIRED') return false;
         // Age checks ask to sign in too.
-        if (ps.desktopLegacyAgeGateReason || /AGE_/.test(String(ps.status))) return false;
-        var text = playabilityTexts(ps);
-        if (BOT_CHECK_LINK.test(text)) return true;
-        return (ps.status === 'LOGIN_REQUIRED' || ps.status === 'UNPLAYABLE' || ps.status === 'ERROR') && BOT_CHECK_WORDS.test(text);
+        if (ps.desktopLegacyAgeGateReason) return false;
+        var raw = '';
+        try { raw = JSON.stringify(ps).slice(0, 20000); } catch (e) {}
+        if (BOT_CHECK_LINK.test(raw)) return true;
+        return BOT_CHECK_WORDS.test(playabilityTexts(ps));
     }
 
     function checkPlayability(obj) {
         var pr = obj.playabilityStatus ? obj : (obj.playerResponse && obj.playerResponse.playabilityStatus ? obj.playerResponse : null);
-        if (!pr || !isBotCheck(pr.playabilityStatus)) return;
+        var ps = pr && pr.playabilityStatus;
+        if (!ps || typeof ps !== 'object' || !ps.status || ps.status === 'OK') return;
         var vd = pr.videoDetails;
-        var ps = pr.playabilityStatus;
+        var bot = isBotCheck(ps);
+        if (vd && vd.videoId) playabilityJudged = { id: String(vd.videoId), bot: bot };
+        if (!bot) return;
         botChecksSeen++;
         botCheck = {
             id: vd && vd.videoId ? String(vd.videoId) : '',
@@ -702,17 +757,19 @@
         report('onBotCheck', JSON.stringify({ videoId: id, how: check.how, reason: check.reason, url: location.href }));
     }
 
-    // The player's own error screen (a response the hooks did not see): its words only.
+    // The player's own error screen (a response the hooks did not see): the check's help link or
+    // its phrase. A refusal the hooks saw for this video was judged from the response already.
     function botCheckOnPage() {
         if (isBrowsePage() || botCheck) return;
         var id = currentVideoId();
         if (!id || botCheckReportedFor === id) return;
+        if (playabilityJudged.id === id && !playabilityJudged.bot) return;
         // m.youtube's error overlay (December 2026: div.player-error-overlay holding a
         // yt-interstitial-view-model), and the older player's .ytp-error.
         var screen = document.querySelector('.player-error-overlay, yt-interstitial-view-model, .ytp-error, ytm-player-error-message-renderer');
         if (!screen) return;
         var text = (screen.textContent || '').replace(/\s+/g, ' ');
-        if (!BOT_CHECK_WORDS.test(text) && !BOT_CHECK_LINK.test(screen.innerHTML || '')) return;
+        if (!BOT_CHECK_PHRASE.test(text) && !BOT_CHECK_LINK.test(screen.innerHTML || '')) return;
         botChecksSeen++;
         botCheck = { id: id, how: 'page', reason: text.trim().slice(0, 200), at: Date.now() };
         confirmBotCheck();
@@ -1477,7 +1534,9 @@
         'ytm-shorts-lockup-view-model',
         'ytm-shorts-lockup-view-model-v2',
         'ytm-reel-item-renderer',
-        'grid-shelf-view-model:has(ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, ' + SHORTS_LINK + ')',
+        // A grid of Shorts; a grid that mixes them with videos keeps its videos (the items' own
+        // rules hide its Shorts).
+        'grid-shelf-view-model:has(ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, ' + SHORTS_LINK + '):not(:has(a[href*="/watch?"]))',
         'ytm-rich-section-renderer:has(ytm-reel-shelf-renderer, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2)',
         'ytm-item-section-renderer:has(> lazy-list > ytm-reel-shelf-renderer:only-child)',
         'ytm-video-with-context-renderer:has(' + SHORTS_LINK + ')',
@@ -1503,21 +1562,36 @@
 
     // Where a Short sits in a list: below these the page is built of items.
     var SHORTS_LISTS = 'lazy-list, ytm-section-list-renderer, ytm-rich-grid-renderer, ytm-single-column-watch-next-results-renderer, ytm-browse, ytm-search, body';
-    // Text that may link a Short (a description, comments): never an item to hide.
-    var SHORTS_TEXT = 'ytm-expandable-video-description-body-renderer, ytm-structured-description-content-renderer, ' +
+    // The page's own parts: the video's title, channel and buttons under the video (December
+    // 2026: ytm-slim-video-metadata-section-renderer holding yt-video-metadata-view-model and
+    // yt-compactify-video-action-bar-view-model, then the yt-video-metadata-carousel-view-model),
+    // a channel's header, and their older forms. Never an item to hide, nor inside one.
+    var SHORTS_PAGE_PARTS = 'ytm-slim-video-metadata-section-renderer, yt-video-metadata-view-model, ' +
+        'yt-compactify-video-action-bar-view-model, yt-video-metadata-carousel-view-model, ytm-slim-owner-renderer, ' +
+        'ytm-slim-video-action-bar-renderer, ytm-slim-video-information-renderer, yt-page-header-renderer, ' +
+        'yt-page-header-view-model, ytm-c4-tabbed-header-renderer, ytm-subscribe-button-renderer, ' +
+        'yt-subscribe-button-view-model, like-button-view-model, ytm-like-button-renderer';
+    // Text that may link a Short (a description, comments) and the page's own parts.
+    var SHORTS_NOT_ITEMS = 'ytm-expandable-video-description-body-renderer, ytm-structured-description-content-renderer, ' +
         'ytm-comment-thread-renderer, ytm-comment-renderer, ytm-engagement-panel-section-list-renderer, ' +
-        '#player-container-id, .yt-core-attributed-string, .ytAttributedStringHost';
+        '#player-container-id, .yt-core-attributed-string, .ytAttributedStringHost, ' + SHORTS_PAGE_PARTS;
     var THUMBNAIL = 'img, ytm-thumbnail-cover, yt-thumbnail-view-model, .video-thumbnail-img, .ytThumbnailViewModelImage';
     var shortsStats = { items: 0, tabs: 0 };
 
     // The item a Short's link belongs to: the highest element below the list that holds a
-    // picture and no other video.
+    // picture, no other video and none of the page's own parts.
     function shortsItemOf(link) {
-        if (link.closest(SHORTS_TEXT)) return null;
+        if (link.closest(SHORTS_NOT_ITEMS)) return null;
         var item = null;
         for (var el = link.parentElement, depth = 0; el && depth < 10; el = el.parentElement, depth++) {
             if (el.matches(SHORTS_LISTS)) break;
             if (el.querySelector('a[href*="/watch?"], a[href^="/live/"]')) break;
+            if (el.querySelector(SHORTS_PAGE_PARTS)) {
+                // Holds part of the page: the item is below it, if any; with none, the link is
+                // not looked at again.
+                if (!item) link.__ssShort = true;
+                break;
+            }
             item = el;
         }
         return item && item.querySelector(THUMBNAIL) ? item : null;
@@ -1542,7 +1616,7 @@
                 shortsStats.items++;
             }
             // Looked at again next time while its item may still be drawing its picture.
-            if (item || a.closest(SHORTS_TEXT)) a.__ssShort = true;
+            if (item || a.closest(SHORTS_NOT_ITEMS)) a.__ssShort = true;
         }
         var tabs = document.querySelectorAll('yt-tab-shape[tab-title]');
         for (var t = 0; t < tabs.length; t++) {
@@ -1557,7 +1631,8 @@
     // ---- Original titles in lists (config.originalAudio, see section 1) ----
     // Search results and related videos carry only YouTube's translation; the original comes from
     // YouTube's oEmbed address (~0.5 KB a video, asked only for items on or near the screen, at
-    // most 4 at a time, remembered for the page's life).
+    // most 4 at a time, remembered for the page's life), and only within 30 days of a translated
+    // title under a video (titlesTranslatedRecently, section 1).
     var TITLE_ITEMS = 'ytm-video-with-context-renderer, ytm-compact-video-renderer, ytm-video-card-renderer, yt-lockup-view-model, ytm-playlist-video-renderer';
     var TITLE_FETCH_MAX = 4;
     var TITLE_CACHE_MAX = 1500;
@@ -1605,8 +1680,25 @@
             .then(function (o) { done(o && typeof o.title === 'string' ? o.title : ''); }, function () { done(''); });
     }
 
+    // Shows [text] in [el] by changing the text nodes YouTube put there, never replacing them:
+    // YouTube keeps those nodes and writes into them when it reuses the element for another video,
+    // which must then show. The first text gets [text]; any others (a hashtag's link) are emptied.
+    function setShownText(el, text) {
+        var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        var first = null;
+        for (var node = walker.nextNode(); node; node = walker.nextNode()) {
+            if (first) {
+                if (node.nodeValue) node.nodeValue = '';
+            } else if (node.nodeValue.trim()) {
+                first = node;
+                node.nodeValue = text;
+            }
+        }
+        return !!first;
+    }
+
     function restoreListTitles() {
-        if (!config.originalAudio || !isMobileYouTube) return;
+        if (!config.originalAudio || !isMobileYouTube || !titlesTranslatedRecently()) return;
         var items = document.querySelectorAll(TITLE_ITEMS);
         var screen = window.innerHeight || 800;
         for (var i = 0; i < items.length; i++) {
@@ -1627,9 +1719,9 @@
             var el = itemTitleElement(item);
             if (!el) continue;
             var shown = (el.textContent || '').trim();
-            if (!shown || shown === original) continue;
+            if (!shown || sameTitle(shown, original)) continue;
             var label = el.getAttribute('aria-label');
-            el.textContent = original;
+            if (!setShownText(el, original)) continue;
             if (label && label.indexOf(shown) >= 0) el.setAttribute('aria-label', label.split(shown).join(original));
             listTitleStats.restored++;
         }
@@ -1649,10 +1741,9 @@
         var candidates = area.querySelectorAll('h1, h2, h3, .slim-video-information-title, [class*="Title"]');
         for (var i = 0; i < candidates.length && i < 60; i++) {
             var el = candidates[i];
-            if ((el.textContent || '').trim() !== fix.from) continue;
+            if (!sameTitle(el.textContent || '', fix.from)) continue;
             var span = el.querySelector('.ytAttributedStringHost, .yt-core-attributed-string') || el;
-            span.textContent = fix.to;
-            found++;
+            if (setShownText(span, fix.to)) found++;
         }
         if (found) {
             audioStats.titles++;

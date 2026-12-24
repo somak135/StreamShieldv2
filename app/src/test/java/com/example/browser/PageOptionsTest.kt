@@ -88,6 +88,19 @@ class PageOptionsTest {
     }
 
     @Test
+    fun `the bot check's message shows only over the video it is about`() {
+        val video = BotCheckNotice("_1nIX3q6nHo", "response", "", "https://m.youtube.com/watch?v=_1nIX3q6nHo")
+        assertEquals(video, BotCheck.shownOn(video, "https://m.youtube.com/watch?v=_1nIX3q6nHo&t=12"))
+        // YouTube Music opened from the Music tab, or another video loaded since.
+        assertNull(BotCheck.shownOn(video, "https://music.youtube.com/"))
+        assertNull(BotCheck.shownOn(video, "https://m.youtube.com/watch?v=abcdefghijk"))
+        assertNull(BotCheck.shownOn(video, ""))
+        assertNull(BotCheck.shownOn(null, "https://m.youtube.com/watch?v=_1nIX3q6nHo"))
+        val song = BotCheckNotice("abcdefghijk", "page", "", "https://music.youtube.com/watch?v=abcdefghijk")
+        assertEquals(song, BotCheck.shownOn(song, "https://music.youtube.com/watch?v=abcdefghijk&list=RDAMVMabcdefghijk"))
+    }
+
+    @Test
     fun `bot checks get one line in diagnostics`() {
         val none = diagnosticItems(lastStart = null)
         assertTrue(none.none { it is DiagnosticItem.Value && it.label == "YouTube bot checks" })

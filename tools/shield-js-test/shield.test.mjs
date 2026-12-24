@@ -2793,7 +2793,22 @@ console.log('Hide Shorts');
     <div id="mixedItem"><a href="/watch?v=regular0002"><img alt=""></a><a href="/shorts/short000005">and a Short</a></div>
   </lazy-list></ytm-item-section-renderer>
   <ytm-item-section-renderer id="reelSection"><lazy-list><ytm-reel-shelf-renderer id="reelShelf"><a href="/shorts/short000002"><img alt=""></a></ytm-reel-shelf-renderer></lazy-list></ytm-item-section-renderer>
+  <ytm-item-section-renderer><lazy-list>
+    <grid-shelf-view-model id="mixedGrid">
+      <ytm-video-with-context-renderer id="gridVideo"><a href="/watch?v=regular0003"><img alt=""></a><h3>A video in the grid</h3></ytm-video-with-context-renderer>
+      <ytm-shorts-lockup-view-model id="gridShort"><a href="/shorts/short000007"><img alt=""></a></ytm-shorts-lockup-view-model>
+    </grid-shelf-view-model>
+    <div id="ownerRow"><img alt=""><a href="/shorts/short000010">A Short beside a channel's Subscribe</a><ytm-subscribe-button-renderer><button>Subscribe</button></ytm-subscribe-button-renderer></div>
+  </lazy-list></ytm-item-section-renderer>
 </lazy-list></ytm-section-list-renderer></ytm-search>
+<ytm-single-column-watch-next-results-renderer>
+  <ytm-slim-video-metadata-section-renderer id="metaSection">
+    <yt-video-metadata-view-model><h2>The video's title</h2></yt-video-metadata-view-model>
+    <yt-compactify-video-action-bar-view-model><img alt="" id="ownerAvatar"><a id="metaShort" href="/shorts/short000008"><span>Remixed from a Short</span></a><button>Subscribe</button></yt-compactify-video-action-bar-view-model>
+  </ytm-slim-video-metadata-section-renderer>
+  <ytm-item-section-renderer><lazy-list><yt-video-metadata-carousel-view-model id="metaCarousel"><img alt=""><a href="/shorts/short000009">Shorts remixing this video</a></yt-video-metadata-carousel-view-model></lazy-list></ytm-item-section-renderer>
+</ytm-single-column-watch-next-results-renderer>
+<yt-page-header-view-model id="channelHeader"><img alt=""><div><a href="/shorts/short000011">A Short in the channel's header</a></div></yt-page-header-view-model>
 <ytm-expandable-video-description-body-renderer id="desc"><span class="yt-core-attributed-string">See <a id="descShort" href="/shorts/short000006">this Short</a></span></ytm-expandable-video-description-body-renderer>
 <div id="tabs"><yt-tab-shape id="tabVideos" tab-title="Videos">Videos</yt-tab-shape><yt-tab-shape id="tabShorts" tab-title="Shorts">Shorts</yt-tab-shape><yt-tab-shape id="tabCortos" tab-title="Cortos">Cortos</yt-tab-shape><yt-tab-shape id="tabVideosEs" tab-title="Vídeos">Vídeos</yt-tab-shape></div>`;
         document.body.appendChild(box);
@@ -2804,12 +2819,17 @@ console.log('Hide Shorts');
         ] } } }));
     });
     await tickNow(page);
-    const ids = ['regularItem', 'gridShelf', 'lockup', 'shortItem', 'genericItem', 'mixedItem', 'reelShelf', 'reelSection', 'desc', 'descShort', 'tabVideos', 'tabShorts', 'tabCortos', 'tabVideosEs'];
+    const ids = ['regularItem', 'gridShelf', 'lockup', 'shortItem', 'genericItem', 'mixedItem', 'reelShelf', 'reelSection', 'desc', 'descShort', 'tabVideos', 'tabShorts', 'tabCortos', 'tabVideosEs',
+        'mixedGrid', 'gridVideo', 'gridShort', 'ownerRow', 'metaSection', 'metaShort', 'ownerAvatar', 'metaCarousel', 'channelHeader'];
     const on = await hidden(page, ids);
     check('Shorts shelves are hidden (search grid shelf, reel shelf and its section)', on.gridShelf === true && on.reelShelf === true && on.reelSection === true, on);
     check('a list item linking a Short is hidden', on.shortItem === true, on);
     check('an unknown item whose only video is a Short is hidden by the tidy pass', on.genericItem === true, on);
     check('regular videos stay, also an item with a Short beside a video', on.regularItem === false && on.mixedItem === false, on);
+    check('a grid mixing videos and a Short keeps its videos, only the Short goes', on.mixedGrid === false && on.gridVideo === false && on.gridShort === true, on);
+    check("a Short linked in the video's title area, the carousel under it or a channel's header leaves them alone",
+        on.metaSection === false && on.metaShort === false && on.ownerAvatar === false && on.metaCarousel === false && on.channelHeader === false, on);
+    check('nothing holding a Subscribe button is taken for a Short', on.ownerRow === false, on);
     check('a Short linked in a description stays (text, not an item)', on.desc === false && on.descShort === false, on);
     check("the channel's Shorts tab is hidden, also by its title in another language", on.tabShorts === true && on.tabCortos === true, on);
     check('other channel tabs stay', on.tabVideos === false && on.tabVideosEs === false, on);
@@ -2969,6 +2989,8 @@ function watchNextResponse(id, shown) {
             `<a href="/watch?v=${id}"><h3 class="media-item-headline"><span class="ytAttributedStringHost" aria-label="${title} by X 5 views">${title}</span></h3></a></ytm-video-with-context-renderer>`;
         box.innerHTML = item('listVid0001', 'Translated title') + item('listVid0002', 'Same title') + item('listVid0003', 'Private video');
         document.body.insertBefore(box, document.body.firstChild);
+        // The text node YouTube rendered (and keeps, to write the title of a video it reuses the item for).
+        window.__ytTitleNode = document.querySelector("#item_listVid0001 span").firstChild;
     });
     await tickNow(page);
     await sleep(400);
@@ -2982,7 +3004,80 @@ function watchNextResponse(id, shown) {
     await tickNow(page);
     await sleep(200);
     check('each video is asked once', asked.length === 3 && new Set(asked).size === 3, asked);
+
+    // YouTube reuses the item for another video and writes its title into the text node it kept:
+    // that title shows (the original's text went into the same node, it was not replaced).
+    const reused = await page.evaluate(async () => {
+        const item = document.getElementById('item_listVid0001');
+        const span = item.querySelector('span');
+        const kept = window.__ytTitleNode;
+        const sameNode = span.firstChild === kept && kept.nodeValue === 'Título original';
+        item.querySelectorAll('a').forEach((a) => a.setAttribute('href', '/watch?v=listVid0004'));
+        kept.nodeValue = 'The next video, translated';
+        return { sameNode };
+    });
+    await tickNow(page);
+    await sleep(300);
+    await tickNow(page);
+    const afterReuse = await page.evaluate(() => document.querySelector('#item_listVid0001 span').textContent);
+    check("the original title goes into YouTube's own text node, so a reused item shows its new video",
+        reused.sameNode && afterReuse === 'The next video, translated', { reused, afterReuse });
     await context.close();
+}
+{
+    // Nobody saw a translated title on this phone yet: lists cost no requests.
+    const { context, page } = await openWatchPage({ originalAudio: true });
+    const asked = [];
+    await page.route(/www\.youtube\.com\/oembed/, (route) => {
+        asked.push(route.request().url());
+        return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': 'https://m.youtube.com' },
+            body: JSON.stringify({ title: 'Título original' }) });
+    });
+    await page.evaluate(() => {
+        const box = document.createElement('div');
+        box.innerHTML = '<ytm-video-with-context-renderer id="quietItem"><a href="/watch?v=quietVid001"><img alt=""></a>' +
+            '<h3 class="media-item-headline"><span class="ytAttributedStringHost">Translated title</span></h3></ytm-video-with-context-renderer>';
+        document.body.insertBefore(box, document.body.firstChild);
+    });
+    await tickNow(page);
+    await sleep(300);
+    await tickNow(page);
+    check('no oEmbed requests before a translated title was seen', asked.length === 0, asked);
+    // A video whose title YouTube translated is opened: from then on lists are looked up.
+    await page.evaluate(({ pr, next }) => { JSON.parse(JSON.stringify(pr)); JSON.parse(JSON.stringify(next)); },
+        { pr: dubbedPlayerResponse('seenVid0001'), next: watchNextResponse('seenVid0001', 'A recipe with bananas') });
+    await tickNow(page);
+    await sleep(300);
+    await tickNow(page);
+    const seen = await page.evaluate(() => ({ text: document.querySelector('#quietItem span').textContent,
+        saved: Number(localStorage.getItem('ss-titles-translated')) }));
+    check('after a translated title: lists are looked up, and that is remembered for the other page',
+        asked.length === 1 && seen.text === 'Título original' && Date.now() - seen.saved < 60000, { asked, seen });
+    await context.close();
+}
+{
+    // The browse page saw nothing itself, but the player page did (shared localStorage); a
+    // translation seen over 30 days ago no longer counts.
+    for (const [age, want] of [[3600e3, 1], [31 * 86400e3, 0]]) {
+        const { context, page } = await openWatchPage({ originalAudio: true, role: 'browse' }, undefined,
+            `localStorage.setItem('ss-titles-translated', String(Date.now() - ${age}));`);
+        const asked = [];
+        await page.route(/www\.youtube\.com\/oembed/, (route) => {
+            asked.push(route.request().url());
+            return route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': 'https://m.youtube.com' }, body: '' });
+        });
+        await page.evaluate(() => {
+            const box = document.createElement('div');
+            box.innerHTML = '<ytm-video-with-context-renderer><a href="/watch?v=storedVid01"><img alt=""></a>' +
+                '<h3 class="media-item-headline"><span class="ytAttributedStringHost">Some title</span></h3></ytm-video-with-context-renderer>';
+            document.body.insertBefore(box, document.body.firstChild);
+        });
+        await tickNow(page);
+        await sleep(300);
+        check(want ? 'a translation the other page saw an hour ago: lists are looked up' : 'one seen over 30 days ago: not any more',
+            asked.length === want, asked);
+        await context.close();
+    }
 }
 {
     const { context, page } = await openWatchPage({ originalAudio: false });
@@ -2999,6 +3094,19 @@ function botResponse(id, reason, link = BOT_LINK, status = 'LOGIN_REQUIRED', ext
     return { responseContext: {}, playabilityStatus: Object.assign({ status, reason,
         errorScreen: { playerErrorMessageRenderer: { reason: { simpleText: reason },
             subreason: { runs: [{ text: 'This helps protect our community. ' }, link ? { text: 'Learn more', navigationEndpoint: { urlEndpoint: { url: link } } } : { text: '' }] } } } }, extra),
+        videoDetails: id ? { videoId: id, title: 'Some video' } : undefined };
+}
+// The bot check in the error screen m.youtube uses now (the shape of its age check and "Video
+// unavailable", fetched 2026-12-24): the help link in the description's commandRuns.
+function interstitialBotResponse(id, reason, description) {
+    const tap = { innertubeCommand: { clickTrackingParams: 'CAEQ', commandMetadata: { webCommandMetadata: { url: BOT_LINK, webPageType: 'WEB_PAGE_TYPE_UNKNOWN', rootVe: 83769 } },
+        urlEndpoint: { url: BOT_LINK } } };
+    return { responseContext: {}, playabilityStatus: { status: 'LOGIN_REQUIRED', reason,
+        errorScreen: { playerInterstitialRenderer: { content: { interstitialViewModel: {
+            title: { content: reason },
+            description: { content: description, commandRuns: [{ startIndex: description.length - 10, length: 10, onTap: tap }] },
+            loggingDirectives: { trackingParams: 'CAEQ4NYU', visibility: { types: '12' } } } }, stateEntityStoreKey: '' } },
+        contextParams: 'Q0FBU0FnZ0E=' },
         videoDetails: id ? { videoId: id, title: 'Some video' } : undefined };
 }
 const botReports = (page) => page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'botCheck').map((e) => e[1]));
@@ -3026,12 +3134,13 @@ const botReports = (page) => page.evaluate(() => window.__bridgeLog.filter((e) =
         first[0].videoId === 'abc123def45' && first[0].how === 'response' && /not a bot/.test(first[0].reason) &&
         first[0].url === 'https://m.youtube.com/watch?v=abc123def45', first);
 
-    // In another language: the help link is enough.
+    // In another language: the help link is enough, also 12 levels deep in m.youtube's current
+    // error screen (the interstitialViewModel its age check and "Video unavailable" use).
     await page.evaluate(() => history.pushState({}, '', '/watch?v=ptBotVideo1'));
-    await parse(botResponse('ptBotVideo1', 'Faça login para confirmar que você não é um robô'));
+    await parse(interstitialBotResponse('ptBotVideo1', 'Faça login para confirmar que você não é um robô', 'Isso ajuda a proteger nossa comunidade. Saiba mais'));
     await sleep(100);
     const pt = await botReports(page);
-    check('reported in another language by its help link', pt.length === 2 && pt[1].videoId === 'ptBotVideo1', pt);
+    check('reported in another language by its help link (current error screen)', pt.length === 2 && pt[1].videoId === 'ptBotVideo1', pt);
 
     // Another error on the player's screen is not a bot check.
     await page.evaluate(() => {
@@ -3060,6 +3169,73 @@ const botReports = (page) => page.evaluate(() => window.__bridgeLog.filter((e) =
     const screen = await botReports(page);
     check("reported from the player's error screen as a fallback", screen.length === 3 && screen[2].videoId === 'screenBot01' && screen[2].how === 'page', screen);
     check('counted', (await page.evaluate(() => window.__streamShield.internals.botCheck().seen)) >= 3);
+
+    // The older error screen in another language: its link is found too.
+    await page.evaluate(() => history.pushState({}, '', '/watch?v=jaBotVideo1'));
+    await parse(botResponse('jaBotVideo1', 'ロボットではないことを確認するにはログインしてください'));
+    await sleep(100);
+    const ja = await botReports(page);
+    check('reported in another language by its help link (older error screen)', ja.length === 4 && ja[3].videoId === 'jaBotVideo1', ja);
+    await context.close();
+}
+{
+    // Other refusals are not bot checks: not reported, not counted.
+    const { context, page } = await openWatchPage();
+    await page.evaluate(() => document.querySelector('video').pause());
+    const parse = (o) => page.evaluate((o) => { JSON.parse(JSON.stringify(o)); }, o);
+    const article = 'https://support.google.com/youtube/answer/3037019';
+    const playerError = (status, reason, sub, url) => ({ responseContext: {}, playabilityStatus: { status, reason,
+        errorScreen: { playerErrorMessageRenderer: { reason: { simpleText: reason },
+            subreason: { runs: [{ text: sub }].concat(url ? [{ text: 'Learn more', navigationEndpoint: { urlEndpoint: { url } } }] : []) } } } },
+        videoDetails: { videoId: 'abc123def45', title: 'Some video' } });
+    const cases = [
+        ['a general error linking the troubleshooting article', playerError('ERROR', 'Something went wrong', 'Refresh or try again later. ', article)],
+        ['an error linking its sign-in section, without LOGIN_REQUIRED', playerError('UNPLAYABLE', 'Video unavailable', '', BOT_LINK)],
+        ['a copyright block naming a robot company', playerError('UNPLAYABLE', 'Video unavailable',
+            'This video contains content from RobotCache, who has blocked it on copyright grounds', null)],
+        ['a copyright block naming "Robot Records"', playerError('UNPLAYABLE', 'Video unavailable',
+            'This video contains content from Robot Records, who has blocked it on copyright grounds', null)],
+        ['a private video', playerError('LOGIN_REQUIRED', 'This video is private', 'Sign in if you\'ve been granted access to this video', null)],
+        ['a private video linking the article', playerError('LOGIN_REQUIRED', 'This video is private', '', article)],
+        ["m.youtube's \"not available on your mobile browser\"", { responseContext: {}, playabilityStatus: { status: 'UNPLAYABLE',
+            reason: 'This content isn\u2019t available on your mobile browser', errorScreen: { playerErrorMessageRenderer: {
+                reason: { simpleText: 'This content isn\u2019t available on your mobile browser' },
+                subreason: { runs: [{ text: 'Open the YouTube app', navigationEndpoint: { urlEndpoint: {
+                    url: 'intent://www.youtube.com/watch?v=abc123def45#Intent;package=com.google.android.youtube;scheme=https;end' } } }] } } } },
+            videoDetails: { videoId: 'abc123def45' } }],
+        // As MWEB sends its age check (fetched 2026-12-24, in Portuguese).
+        ['an age check (MWEB interstitial)', { responseContext: {}, playabilityStatus: { status: 'LOGIN_REQUIRED', reason: 'Faça login para confirmar sua idade',
+            errorScreen: { playerInterstitialRenderer: { content: { interstitialViewModel: {
+                title: { content: 'Faça login para confirmar sua idade' },
+                description: { content: 'Este vídeo pode ser impróprio para alguns usuários.' },
+                primaryButton: { buttonViewModel: { onTap: { innertubeCommand: { commandMetadata: { webCommandMetadata: {
+                    url: 'https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true', webPageType: 'WEB_PAGE_TYPE_UNKNOWN' } },
+                    signInEndpoint: { nextEndpoint: { urlEndpoint: { url: '' } } } } }, titleFormatted: { content: 'Fazer login' } } } } } } },
+            desktopLegacyAgeGateReason: 1 }, videoDetails: { videoId: 'abc123def45' } }]
+    ];
+    for (const [, response] of cases) await parse(response);
+    await sleep(100);
+    await tickNow(page);
+    check('not reported: ' + cases.map((c) => c[0]).join('; '), (await botReports(page)).length === 0, await botReports(page));
+    check('and not counted', (await page.evaluate(() => window.__streamShield.internals.botCheck().seen)) === 0);
+
+    // Error screens whose responses the hooks did not see: a copyright notice naming a robot, the
+    // troubleshooting article alone.
+    for (const [id, html] of [
+        ['robotScreen', 'Video unavailable <span>This video contains content from Robot Records, who has blocked it on copyright grounds</span>'],
+        ['linkScreen1', 'Something went wrong <a href="' + article + '">Learn more</a>']
+    ]) {
+        await page.evaluate(({ id, html }) => {
+            history.pushState({}, '', '/watch?v=' + id);
+            document.querySelectorAll('.player-error-overlay').forEach((e) => e.remove());
+            const err = document.createElement('div');
+            err.className = 'player-error-overlay';
+            err.innerHTML = html;
+            document.getElementById('movie_player').appendChild(err);
+        }, { id, html });
+        await tickNow(page);
+    }
+    check('error screens that are not the bot check are not reported', (await botReports(page)).length === 0, await botReports(page));
     await context.close();
 }
 {
