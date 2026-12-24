@@ -2403,6 +2403,81 @@ console.log('First frame (the app keeps its opening placeholder until then)');
 }
 
 // ---------------------------------------------------------------------------------------------
+console.log('A player built after the page started (the first video after app start)');
+{
+    // m.youtube.com builds its player in script once the page has started, so the first video
+    // the app opens (from its empty or warmed-up player page) gets a new video element. It used
+    // to be hooked only at the next tick (1.5 s), after it had loaded and started: no start
+    // times in Diagnostics and no first frame for the app's placeholder.
+    const SHELL = '<!doctype html><html><head><title>YouTube</title></head><body><ytm-app>' +
+        '<button id="other">x</button><div id="playerHost"></div></ytm-app></body></html>';
+    async function openShell(path) {
+        const context = await browser.newContext();
+        const page = await context.newPage();
+        await page.route('**/*', (route) => {
+            const url = new URL(route.request().url());
+            if (url.pathname === '/clip.webm') {
+                return route.fulfill({ status: 200, headers: { 'Content-Type': 'video/webm', 'Accept-Ranges': 'bytes' }, body: clip });
+            }
+            if (url.pathname === '/watch' || url.pathname === '/feed/library') {
+                return route.fulfill({ status: 200, contentType: 'text/html', body: SHELL });
+            }
+            return route.fulfill({ status: 404, body: '' });
+        });
+        await page.addInitScript(bridgeInit({ adBlock: true, bgPlay: true, speed: 1.0, pip: false }));
+        await page.addInitScript(shieldJs);
+        await page.goto('https://m.youtube.com' + path);
+        await page.waitForFunction(() => document.readyState === 'complete' && !!window.__streamShield);
+        return { context, page };
+    }
+    // YouTube's script makes the player and starts the video, well before the next tick.
+    const buildPlayer = (page) => page.evaluate(() => new Promise((resolve) => {
+        const player = document.createElement('div');
+        player.id = 'movie_player';
+        player.className = 'html5-video-player';
+        const video = document.createElement('video');
+        video.muted = true;
+        video.playsInline = true;
+        video.addEventListener('playing', () => resolve(Date.now()), { once: true });
+        player.appendChild(video);
+        document.getElementById('playerHost').appendChild(player);
+        video.src = '/clip.webm';
+        video.play();
+    }));
+    const timing = (page) => page.evaluate(() => {
+        const d = window.__streamShield.internals.diag();
+        const states = window.__bridgeLog.filter((e) => e[0] === 'state').map((e) => e[1]);
+        return { videoId: d.videoId, navAt: d.navAt, loadMs: d.loadMs, startMs: d.startMs, fresh: d.fresh, last: states[states.length - 1] };
+    });
+
+    let { context, page } = await openShell('/watch?v=abc123def45');
+    let playingAt = await buildPlayer(page);
+    await sleep(400);
+    let t = await timing(page);
+    check("a loaded page whose player came later: its start is timed from the page's start",
+        t.videoId === 'abc123def45' && t.fresh === true && t.loadMs >= 0 && t.startMs >= t.loadMs &&
+        Math.abs(t.navAt + t.startMs - playingAt) < 250, { ...t, playingAt });
+    check('… and the page reports its start time and first frame itself',
+        !!t.last && t.last.frame === true && t.last.startMs === t.startMs && t.last.fresh === true, t.last);
+    await context.close();
+
+    ({ context, page } = await openShell('/feed/library'));
+    const tapAt = await page.evaluate(() => {
+        document.getElementById('other').click();
+        history.pushState({}, '', '/watch?v=yyyyyyyyyyy');
+        return Date.now();
+    });
+    playingAt = await buildPlayer(page);
+    await sleep(400);
+    t = await timing(page);
+    check('the first video opened in a page without a player (the warmed-up page): timed from the tap',
+        t.videoId === 'yyyyyyyyyyy' && t.fresh === false && Math.abs(t.navAt - tapAt) < 100 && t.loadMs >= 0 &&
+        t.startMs >= t.loadMs && Math.abs(t.navAt + t.startMs - playingAt) < 250, { ...t, playingAt, tapAt });
+    check('… and the page reports its first frame', !!t.last && t.last.frame === true && t.last.videoId === 'yyyyyyyyyyy', t.last);
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
 console.log("YouTube's muted autoplay");
 {
     // The page starts the video muted, as m.youtube.com does when it was opened without a tap.

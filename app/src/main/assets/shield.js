@@ -2914,6 +2914,9 @@
         // A page opened by autoplay may have loaded the video before this hook was attached.
         resumeAfterAdvance(video);
         startIfPending();
+        // Hooked while it already plays (a script injected late): its 'playing' went unseen, but
+        // the app's placeholder still gets the first frame.
+        if (!video.paused && !video.ended) watchFirstFrame(video);
         reportState();
     }
 
@@ -3180,6 +3183,23 @@
         var video = findVideo();
         if (video) hookVideo(video);
     }
+
+    // A video the page made since the last tick is hooked at its first media event. YouTube builds
+    // its player in script after the page started (a loaded video page, or the first video opened
+    // in a page that had none: the app's empty or warmed-up player page), and that first video
+    // often loaded and played before the next tick (1.5 s): its 'loadedmetadata' and 'playing'
+    // went unseen, so Diagnostics had no start times for the first video after app start and the
+    // app's placeholder waited for its fallback instead of the first frame (found 2026-12-24).
+    // Media events do not bubble, but a capture listener on the document gets them before the
+    // video does, and the listeners hookVideo adds there still receive the same event.
+    function hookOnMediaEvent(e) {
+        var target = e.target;
+        if (!target || target.tagName !== 'VIDEO' || target === hookedVideo || isBrowsePage()) return;
+        hookPlayer();
+    }
+    ['loadstart', 'loadedmetadata', 'playing'].forEach(function (type) {
+        document.addEventListener(type, hookOnMediaEvent, true);
+    });
 
     function trackNavigation() {
         var id = currentVideoId();

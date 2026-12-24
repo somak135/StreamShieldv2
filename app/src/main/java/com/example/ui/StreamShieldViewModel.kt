@@ -193,11 +193,15 @@ data class StartDiagnostics(
     /** Opened from the app: from the tap until the page started loading (ms; -1: unknown). */
     val tapToPageMs: Int = -1,
     /** Opened from the app: how long the app had been open at the tap (ms; -1: unknown). */
-    val appOpenMs: Long = -1L
+    val appOpenMs: Long = -1L,
+    /**
+     * Opened from the app, measured by the app the same way for every open (a loaded page or one
+     * opened inside the loaded page, [OpenTiming]): from the tap until the page said the video
+     * plays, and until its first frame was drawn (ms; -1: not seen).
+     */
+    val tapToPlayingMs: Int = -1,
+    val tapToFrameMs: Int = -1
 )
-
-/** A video the app asked the player page to open (Diagnostics; elapsed realtime, ms). */
-internal data class OpenRequest(val videoId: String, val at: Long, val pageStartedAt: Long = 0L)
 
 /**
  * Bottom navigation tabs. They stay on screen for every browsing page (native screens, YouTube
@@ -704,6 +708,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     /** Diagnostics: when the app was opened, and the last video it asked the player page to open. */
     private val appStartedAt = android.os.SystemClock.elapsedRealtime()
     private var lastOpen: OpenRequest? = null
+    /** The open [lastOpen] replaced: kept if the new tap only showed the video it had opened ([OpenTiming.afterSameVideo]). */
+    private var openBefore: OpenRequest? = null
 
     private val _pendingVideo = MutableStateFlow<PendingVideo?>(null)
     val pendingVideo: StateFlow<PendingVideo?> = _pendingVideo.asStateFlow()
@@ -1211,9 +1217,14 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
      * had that video already and nothing new is coming, so the placeholder goes now.
      */
     fun onOpenedInPage(videoId: String, navigated: Boolean) {
-        lastOpen?.let { open ->
-            if (open.videoId == videoId && open.pageStartedAt == 0L) {
-                lastOpen = open.copy(pageStartedAt = android.os.SystemClock.elapsedRealtime())
+        if (!navigated) {
+            // Nothing started: Diagnostics keep the times of the open that did start it.
+            lastOpen = OpenTiming.afterSameVideo(lastOpen, openBefore, videoId)
+        } else {
+            lastOpen?.let { open ->
+                if (open.videoId == videoId && open.pageStartedAt == 0L) {
+                    lastOpen = open.copy(pageStartedAt = android.os.SystemClock.elapsedRealtime())
+                }
             }
         }
         if (!navigated && _pendingVideo.value?.videoId == videoId) clearPendingVideo()
@@ -1320,8 +1331,12 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         }
 
         // Settings > Diagnostics: the last video's start, kept up to date as later times arrive
-        // (YouTube's page can finish drawing after the video plays).
-        val hasTimes = state.loadMs >= 0 || state.startMs >= 0 || state.controlsMs >= 0 || state.pageMs >= 0
+        // (YouTube's page can finish drawing after the video plays). The app's own times of a
+        // video it opened: when the page first said it plays and drew its first frame.
+        val openWas = lastOpen
+        lastOpen = OpenTiming.afterReport(openWas, state.videoId, state.isPlaying, state.frameShown, android.os.SystemClock.elapsedRealtime())
+        val openTimed = lastOpen != null && lastOpen != openWas
+        val hasTimes = state.loadMs >= 0 || state.startMs >= 0 || state.controlsMs >= 0 || state.pageMs >= 0 || openTimed
         if (state.videoId.isNotBlank() && hasTimes) _lastStart.value = startDiagnostics(state)
         if (state.startMs >= 0 && (state.videoId != previous.videoId || previous.startMs < 0)) {
             if (preferences.value.showStartTime && !_isInPipMode.value && !state.isMusicPage) {
@@ -1701,7 +1716,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     /** The last video's start times for Settings > Diagnostics (and the start-time note). */
     private fun startDiagnostics(state: WebVideoState): StartDiagnostics {
-        val open = lastOpen?.takeIf { it.videoId == state.videoId && state.freshLoad }
+        val open = lastOpen?.takeIf { it.videoId == state.videoId }
         return StartDiagnostics(
             title = state.title,
             loadMs = state.loadMs,
@@ -1715,8 +1730,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             domMs = state.domMs,
             controlsMs = state.controlsMs,
             pageMs = state.pageMs,
-            tapToPageMs = open?.let { if (it.pageStartedAt > 0L) (it.pageStartedAt - it.at).toInt() else -1 } ?: -1,
-            appOpenMs = open?.let { it.at - appStartedAt } ?: -1L
+            // "Tap to page start" only for a page that was loaded (in the page there is no load).
+            tapToPageMs = open?.takeIf { state.freshLoad }?.tapToPageMs ?: -1,
+            appOpenMs = open?.let { it.at - appStartedAt } ?: -1L,
+            tapToPlayingMs = open?.tapToPlayingMs ?: -1,
+            tapToFrameMs = open?.tapToFrameMs ?: -1
         )
     }
 
@@ -1966,6 +1984,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         val id = extractYouTubeVideoId(url)
         val target = withResume(url)
         if (id != null && isYouTubeVideoPage(url)) {
+            openBefore = lastOpen
             lastOpen = OpenRequest(id, android.os.SystemClock.elapsedRealtime())
         }
         // The page reloads even for the video already loaded (e.g. after closing the
