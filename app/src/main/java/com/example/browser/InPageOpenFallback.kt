@@ -13,8 +13,10 @@ package com.example.browser
  * (`onOpenFailed`: its request failed on the network, or nothing was drawn once its requests
  * were done). Then the address is loaded instead, as any page the app opens: at once if the
  * network is up ([PageLoadRetry] takes over if that load fails too), else as soon as it is back,
- * for up to [WAIT_MAX_MS]. Only the open the app made last counts, only while the page still
- * shows that video, and only if it is still wanted (not closed, no download playing instead).
+ * for up to [WAIT_MAX_MS]. Only the open the app made last counts (looked after from before it
+ * is sent to the page: with the network down its failure comes within ~50 ms), only while the
+ * page still shows that video, and only if it is still wanted (not closed, no download playing
+ * instead).
  * An open that works costs nothing here.
  *
  * Main thread only. Times are elapsed realtime (ms).
@@ -53,14 +55,15 @@ class InPageOpenFallback {
     }
 
     /**
-     * The page reports that [videoId]'s page did not arrive. [shownId]: the video the page's
-     * address shows now; [wanted]: the video is still to be played (not closed, the web player
-     * still the one playing); [online]: the app sees a working network.
+     * The page reports that [videoId]'s page did not arrive. [wanted]: the video is still to be
+     * played (not closed, the web player still the one playing); [online]: the app sees a working
+     * network. (The page reports only while its address shows the video; WebView's own address
+     * can still lag behind then: the report may come ~50 ms after the open.)
      */
-    fun failed(videoId: String, shownId: String?, wanted: Boolean, online: Boolean, now: Long): Decision {
+    fun failed(videoId: String, wanted: Boolean, online: Boolean, now: Long): Decision {
         val o = open ?: return Decision.Ignore
         if (o.videoId != videoId) return Decision.Ignore
-        if (shownId != videoId || !wanted) {
+        if (!wanted) {
             cancel()
             return Decision.Ignore
         }
