@@ -594,14 +594,15 @@ internal fun recStatsLines(s: RecStats, music: Boolean): List<String> = buildLis
 
 /**
  * How dislikes acted on the list when it was last made, counts only (the measure of the softer
- * dislikes: a channel is lowered by its dislikes and left out of new suggestions only after 2);
- * null before a list has counted them.
+ * dislikes: a channel is lowered by its dislikes and left out of new suggestions only after 2;
+ * for Home a disliked Short counts half, ForYouRule version 8); null before a list has counted them.
  */
 internal fun dislikesLine(d: DislikeCounts?, music: Boolean): String? {
     d ?: return null
     val what = if (music) "artist" else "channel"
+    val rule = if (music) "2 or more dislikes" else "2 or more dislikes, a Short counts half"
     return "Dislikes at the last update: ${d.lowered} $what${if (d.lowered == 1) "" else "s"} lowered, " +
-        "${d.leftOut} left out (2 or more dislikes)."
+        "${d.leftOut} left out ($rule)."
 }
 
 /** Smart download size and refresh, the up-next cache, and the remembered download qualities. */

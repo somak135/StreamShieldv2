@@ -500,6 +500,125 @@
     "d": "A",
     "x": true
    }
+  },
+  {
+   "name": "watch: short (a YouTube Short) from either version stays",
+   "local": {
+    "t": "watch",
+    "k": "short000001",
+    "x": false,
+    "p": 20,
+    "n": 30,
+    "f": 0.6666666666666666,
+    "f0": 500,
+    "l": 1000,
+    "m": false,
+    "plays": {
+     "A": 1
+    },
+    "heard": {
+     "A": 20
+    },
+    "ti": "A Short",
+    "ci": "UC1",
+    "cn": "One",
+    "short": true,
+    "u": 1000,
+    "d": "A"
+   },
+   "incoming": {
+    "t": "watch",
+    "k": "short000001",
+    "x": false,
+    "p": 30,
+    "n": 30,
+    "f": 1,
+    "f0": 900,
+    "l": 2000,
+    "m": false,
+    "plays": {
+     "B": 1
+    },
+    "heard": {
+     "B": 30
+    },
+    "ti": "A Short",
+    "ci": "UC1",
+    "cn": "One",
+    "u": 2000,
+    "d": "B"
+   },
+   "expected": {
+    "t": "watch",
+    "k": "short000001",
+    "x": false,
+    "p": 30,
+    "n": 30,
+    "f": 1,
+    "f0": 500,
+    "l": 2000,
+    "m": false,
+    "plays": {
+     "A": 1,
+     "B": 1
+    },
+    "heard": {
+     "A": 20,
+     "B": 30
+    },
+    "ti": "A Short",
+    "ci": "UC1",
+    "cn": "One",
+    "short": true,
+    "u": 2000,
+    "d": "B"
+   }
+  },
+  {
+   "name": "pli: the newer version as it is, with or without short",
+   "local": {
+    "t": "pli",
+    "k": "LIKED|short000002",
+    "x": false,
+    "pos": 3,
+    "at": 5000,
+    "ti": "Another Short",
+    "ci": "UC2",
+    "cn": "Two",
+    "n": 45,
+    "m": false,
+    "u": 5000,
+    "d": "A"
+   },
+   "incoming": {
+    "t": "pli",
+    "k": "LIKED|short000002",
+    "x": false,
+    "pos": 1,
+    "at": 4000,
+    "ti": "Another Short",
+    "ci": "UC2",
+    "cn": "Two",
+    "n": 45,
+    "m": false,
+    "short": true,
+    "u": 4000,
+    "d": "B"
+   },
+   "expected": {
+    "t": "pli",
+    "k": "LIKED|short000002",
+    "x": false,
+    "pos": 3,
+    "at": 5000,
+    "ti": "Another Short",
+    "ci": "UC2",
+    "cn": "Two",
+    "n": 45,
+    "m": false,
+    "u": 5000,
+    "d": "A"
+   }
   }
  ],
  "clears": [
@@ -872,6 +991,57 @@
     "x": false
    },
    {
+    "t": "watch",
+    "k": "Zx4pQ_3Lm0s",
+    "u": 1797990001000,
+    "d": "Rjj4yXrwie3MpYFCPACqWQ",
+    "x": false,
+    "p": 38,
+    "n": 41,
+    "f": 1,
+    "f0": 1797989900000,
+    "l": 1797990001000,
+    "m": false,
+    "plays": {
+     "Rjj4yXrwie3MpYFCPACqWQ": 2
+    },
+    "heard": {
+     "Rjj4yXrwie3MpYFCPACqWQ": 79
+    },
+    "ti": "Ocean Waves in 40 Seconds",
+    "ci": "UCnx8nUWhbII5lxjeTS9M_oA",
+    "cn": "Terrain Explained"
+   },
+   {
+    "t": "pli",
+    "k": "LIKED|Zx4pQ_3Lm0s",
+    "u": 1797990002000,
+    "d": "y08JWa7SF86jZW8D6ruiNw",
+    "x": false,
+    "pos": 2,
+    "at": 1797990002000,
+    "ti": "Ocean Waves in 40 Seconds",
+    "ci": "UCnx8nUWhbII5lxjeTS9M_oA",
+    "cn": "Terrain Explained",
+    "n": 41,
+    "m": false,
+    "short": true
+   },
+   {
+    "t": "pli",
+    "k": "WATCH_LATER|Zx4pQ_3Lm0s",
+    "u": 1797989950000,
+    "d": "y08JWa7SF86jZW8D6ruiNw",
+    "x": false,
+    "pos": 3,
+    "at": 1797989950000,
+    "ti": "Ocean Waves in 40 Seconds",
+    "ci": "UCnx8nUWhbII5lxjeTS9M_oA",
+    "cn": "Terrain Explained",
+    "n": 41,
+    "m": false
+   },
+   {
     "t": "future",
     "k": "kh6jdiSJbYs#754",
     "u": 1797892272845,
@@ -923,6 +1093,9 @@
     "search|piano cover 夜に駆ける",
     "search|how to fix a bike chain",
     "clear|search",
+    "watch|Zx4pQ_3Lm0s",
+    "pli|LIKED|Zx4pQ_3Lm0s",
+    "pli|WATCH_LATER|Zx4pQ_3Lm0s",
     "future|kh6jdiSJbYs#754"
    ],
    "notBack": {
@@ -953,7 +1126,10 @@
     "search|piano cover 夜に駆ける": "Newer than the clear: it stays live and comes back. The key has letters outside ASCII and spaces.",
     "search|how to fix a bike chain": "A tombstone newer than the clear: it comes back as it came (the clear does not change its u or d).",
     "clear|search": "Comes back as it came. It arrives after the searches; only the older search is covered by it.",
-    "future|kh6jdiSJbYs#754": "A record of a type this version does not know: kept as it came, with every field, and included in snapshots (SPEC 2), so a snapshot of an older device never erases what a newer one sent."
+    "future|kh6jdiSJbYs#754": "A record of a type this version does not know: kept as it came, with every field, and included in snapshots (SPEC 2), so a snapshot of an older device never erases what a newer one sent.",
+    "watch|Zx4pQ_3Lm0s": "A YouTube Short watched on a device that did not know it was one: no short. It comes back without short although pli|LIKED|Zx4pQ_3Lm0s (liked as a Short) marks the video as one where the library keeps one row per video (SPEC 3, short: each version keeps its own content).",
+    "pli|LIKED|Zx4pQ_3Lm0s": "Liked as a YouTube Short: short is true and comes back true.",
+    "pli|WATCH_LATER|Zx4pQ_3Lm0s": "Saved to Watch later where it was not known to be a Short (the extension does not set short): it comes back without short."
    }
   }
  }

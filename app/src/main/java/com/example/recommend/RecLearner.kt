@@ -35,9 +35,12 @@ data class RecStats(
  * can show whether the softer dislikes (For you version 6, Quick picks version 5) work.
  */
 data class DislikeCounts(
-    /** Channels (Music: artists) with a disliked video, each lowered by it. */
+    /** Channels (Music: artists) with a disliked video (Home: or Short), each lowered by it. */
     val lowered: Int,
-    /** Of those, the ones with 2 or more dislikes: no longer followed or suggested as new. */
+    /**
+     * Of those, the ones with 2 or more dislikes (Home: a disliked Short counts half, ForYouRule
+     * version 8): no longer followed or suggested as new.
+     */
     val leftOut: Int
 ) {
     /** For the list's saved file, so Settings has the counts after a restart too. */

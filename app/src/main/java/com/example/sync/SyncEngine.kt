@@ -345,6 +345,7 @@ class SyncEngine(
         val client = SyncClient(url, http)
         val auth = auth(keys)
         val pass = Pass()
+        markLegacyShortsOnce()
         return try {
             var received: Int
             var sent: Int
@@ -379,6 +380,23 @@ class SyncEngine(
     private class Pass {
         /** Everything was pulled again from 0 because the post box had lost batches (SPEC 7). */
         var startedAgain = false
+    }
+
+    /**
+     * Once after the update that knows `short` (SPEC 3): videos whose records an older version
+     * kept it for are marked as Shorts ([SyncLibrary.markLegacyShorts]). A failure only means the
+     * next sync tries again; the sync itself goes on.
+     */
+    private suspend fun markLegacyShortsOnce() {
+        if (state.legacyShortsMarked) return
+        try {
+            library.markLegacyShorts()
+            state.legacyShortsMarked = true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Tried again at the next sync.
+        }
     }
 
     /**

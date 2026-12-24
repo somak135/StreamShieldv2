@@ -23,7 +23,7 @@ class LibraryTest {
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()
 
-    /** Builds a version-1 database exactly as Room created it, then opens it with the current version (migrations 1 → 6). */
+    /** Builds a version-1 database exactly as Room created it, then opens it with the current version (migrations 1 → 7). */
     @Test
     fun `migration 1 to 2 keeps old history and matches the entities`() = runBlocking {
         val name = "migration-test.db"
@@ -54,7 +54,7 @@ class LibraryTest {
         val room = Room.databaseBuilder(context, StreamShieldDatabase::class.java, name)
             .addMigrations(
                 StreamShieldDatabase.MIGRATION_1_2, StreamShieldDatabase.MIGRATION_2_3, StreamShieldDatabase.MIGRATION_3_4,
-                StreamShieldDatabase.MIGRATION_4_5, StreamShieldDatabase.MIGRATION_5_6
+                StreamShieldDatabase.MIGRATION_4_5, StreamShieldDatabase.MIGRATION_5_6, StreamShieldDatabase.MIGRATION_6_7
             )
             .allowMainThreadQueries()
             .build()
@@ -63,6 +63,8 @@ class LibraryTest {
         assertEquals("abcdefghijk", history[0].videoId)
         assertEquals("Old video", history[0].title)
         assertEquals("Old channel", history[0].channelName)
+        // Version 7: the old video is not known to be a Short.
+        assertFalse(room.libraryDao().getVideo("abcdefghijk")!!.isShort)
         // Version 5's sync tables are there and work (Room checked them against the entities).
         val sync = room.syncDao()
         sync.upsert(SyncRecordEntity("watch", "abcdefghijk", 1000, "dev", x = false, dirty = true))
@@ -144,7 +146,7 @@ class LibraryTest {
         }
 
         val room = Room.databaseBuilder(context, StreamShieldDatabase::class.java, name)
-            .addMigrations(StreamShieldDatabase.MIGRATION_5_6)
+            .addMigrations(StreamShieldDatabase.MIGRATION_5_6, StreamShieldDatabase.MIGRATION_6_7)
             .allowMainThreadQueries()
             .build()
         val offline = room.offlineDao()
@@ -163,6 +165,132 @@ class LibraryTest {
         }
         assertTrue(plan.toString(), plan.contains("index_play_events_startedAt"))
         room.close()
+    }
+
+    /**
+     * A version-6 database with videos (made by the migrations up to 6, as on the phones), opened
+     * with version 7: the videos are kept and not known to be Shorts; a Short can then be marked
+     * (Room checks the rest against the entities).
+     */
+    @Test
+    fun `migration 6 to 7 keeps the videos and adds the Short mark`() = runBlocking {
+        val name = "migration-6-7.db"
+        context.deleteDatabase(name)
+        val config = androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(name)
+            .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(6) {
+                override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `downloads` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `videoId` TEXT NOT NULL, " +
+                            "`title` TEXT NOT NULL, `channelName` TEXT NOT NULL, `thumbnailUrl` TEXT NOT NULL, `qualityOptionId` TEXT NOT NULL, " +
+                            "`qualityBadge` TEXT NOT NULL, `formatContainer` TEXT NOT NULL, `fileExtension` TEXT NOT NULL, " +
+                            "`isAudioOnly` INTEGER NOT NULL, `durationSeconds` INTEGER NOT NULL, `totalBytes` INTEGER NOT NULL, " +
+                            "`downloadedBytes` INTEGER NOT NULL, `storageSavedBytes` INTEGER NOT NULL, `status` TEXT NOT NULL, " +
+                            "`localFilePath` TEXT NOT NULL, `sourceStreamUrl` TEXT NOT NULL, `sourcePageUrl` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)"
+                    )
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `bookmarks` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, " +
+                            "`url` TEXT NOT NULL, `category` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)"
+                    )
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `watch_history` (`videoUrl` TEXT NOT NULL, `title` TEXT NOT NULL, `channelName` TEXT NOT NULL, " +
+                            "`playbackSpeedUsed` REAL NOT NULL, `visitedAt` INTEGER NOT NULL, PRIMARY KEY(`videoUrl`))"
+                    )
+                    StreamShieldDatabase.MIGRATION_1_2.migrate(db)
+                    StreamShieldDatabase.MIGRATION_2_3.migrate(db)
+                    StreamShieldDatabase.MIGRATION_3_4.migrate(db)
+                    StreamShieldDatabase.MIGRATION_4_5.migrate(db)
+                    StreamShieldDatabase.MIGRATION_5_6.migrate(db)
+                    db.execSQL(
+                        "INSERT INTO videos (videoId, title, channelId, channelName, durationSec, viewCount, isMusic, updatedAt) " +
+                            "VALUES ('video000001', 'A video', 'UCaaaaaaaaaaaaaaaaaaaaaa', 'Chan', 600, 10, 0, 1000)"
+                    )
+                    db.execSQL(
+                        "INSERT INTO videos (videoId, title, channelId, channelName, durationSec, viewCount, isMusic, updatedAt) " +
+                            "VALUES ('short000001', 'A Short', 'UCaaaaaaaaaaaaaaaaaaaaaa', 'Chan', 30, 0, 0, 2000)"
+                    )
+                }
+
+                override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+            })
+            .build()
+        androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory().create(config).let { helper ->
+            helper.writableDatabase.version
+            helper.close()
+        }
+
+        val room = Room.databaseBuilder(context, StreamShieldDatabase::class.java, name)
+            .addMigrations(StreamShieldDatabase.MIGRATION_6_7)
+            .allowMainThreadQueries()
+            .build()
+        val dao = room.libraryDao()
+        val videos = dao.allVideos().sortedBy { it.videoId }
+        assertEquals(listOf("short000001", "video000001"), videos.map { it.videoId })
+        assertEquals(listOf("A Short", "A video"), videos.map { it.title })
+        assertEquals(listOf(false, false), videos.map { it.isShort })
+        // Liked in the Shorts tab: marked, and a later write that does not know keeps the mark.
+        val repo = LibraryRepository(dao) { 5_000L }
+        repo.rememberVideo("short000001", "A Short", "", "", 0, 0, false, isShort = true)
+        repo.rememberVideo("short000001", "A Short (renamed)", "", "", 31, 0, false)
+        val short = dao.getVideo("short000001")!!
+        assertTrue(short.isShort)
+        assertEquals("A Short (renamed)", short.title)
+        assertFalse(dao.getVideo("video000001")!!.isShort)
+        room.close()
+    }
+
+    @Test
+    fun `a video a subscription feed links as a Short is marked when its row is written`() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(context, StreamShieldDatabase::class.java).allowMainThreadQueries().build()
+        val repo = LibraryRepository(db.libraryDao()) { 10_000L }
+        val chan = "UCaaaaaaaaaaaaaaaaaaaaaa"
+        repo.saveChannelFeed(
+            chan, "Chan",
+            listOf(
+                FeedItemEntity("short000001", chan, "Chan", "A Short", 5_000L, 0, isShort = true),
+                FeedItemEntity("video000001", chan, "Chan", "A video", 5_000L, 0)
+            )
+        )
+        repo.rememberVideo("short000001", "A Short", chan, "Chan", 30, 0, false)
+        repo.rememberVideo("video000001", "A video", chan, "Chan", 600, 0, false)
+        assertTrue(db.libraryDao().getVideo("short000001")!!.isShort)
+        assertFalse(db.libraryDao().getVideo("video000001")!!.isShort)
+        // markShort marks a row the library has, and makes none for a video it does not have.
+        repo.markShort("video000001")
+        repo.markShort("unknown0001")
+        assertTrue(db.libraryDao().getVideo("video000001")!!.isShort)
+        assertEquals(null, db.libraryDao().getVideo("unknown0001"))
+        db.close()
+    }
+
+    @Test
+    fun `backups keep the Short mark, older backups restore without it`() = runBlocking {
+        val prefs = UserPreferencesRepository(context)
+        val from = Room.inMemoryDatabaseBuilder(context, StreamShieldDatabase::class.java).allowMainThreadQueries().build()
+        val repo = LibraryRepository(from.libraryDao()) { 10_000L }
+        repo.rememberVideo("short000001", "A Short", "UCaaaaaaaaaaaaaaaaaaaaaa", "Chan", 30, 0, false, isShort = true)
+        repo.rememberVideo("video000001", "A video", "UCaaaaaaaaaaaaaaaaaaaaaa", "Chan", 600, 0, false)
+        val json = BackupManager(from, prefs) { 10_000L }.export()
+        from.close()
+        val videos = org.json.JSONObject(json).getJSONArray("videos")
+        val byId = (0 until videos.length()).map { videos.getJSONObject(it) }.associateBy { it.getString("videoId") }
+        assertTrue(byId.getValue("short000001").getBoolean("isShort"))
+        // Written only for Shorts, as older apps never wrote it.
+        assertFalse(byId.getValue("video000001").has("isShort"))
+
+        val to = Room.inMemoryDatabaseBuilder(context, StreamShieldDatabase::class.java).allowMainThreadQueries().build()
+        BackupManager(to, prefs) { 20_000L }.import(json, ImportMode.REPLACE)
+        assertTrue(to.libraryDao().getVideo("short000001")!!.isShort)
+        assertFalse(to.libraryDao().getVideo("video000001")!!.isShort)
+
+        // A backup from before the mark: not known to be a Short; merged in, it never unmarks one.
+        val older = """{"app":"StreamShield","format":1,"videos":[
+            {"videoId":"short000001","title":"A Short","channelId":"","channelName":"","durationSec":30,"viewCount":0,"isMusic":false,"updatedAt":1},
+            {"videoId":"short000002","title":"Another","channelId":"","channelName":"","durationSec":20,"viewCount":0,"isMusic":false,"updatedAt":1}]}"""
+        BackupManager(to, prefs) { 30_000L }.import(older, ImportMode.MERGE)
+        assertTrue(to.libraryDao().getVideo("short000001")!!.isShort)
+        assertFalse(to.libraryDao().getVideo("short000002")!!.isShort)
+        to.close()
     }
 
     @Test

@@ -22,7 +22,7 @@ package com.example.sync
 object SyncMerge {
 
     /** `watch` fields combined from both versions rather than taken from the newer one. */
-    private val WATCH_COMBINED = setOf("f", "f0", "m", "plays", "heard", "ti", "ci", "cn")
+    private val WATCH_COMBINED = setOf("f", "f0", "m", "short", "plays", "heard", "ti", "ci", "cn")
 
     /** Positive if [a] is the newer version, negative if [b] is, 0 if they are the same. */
     fun compare(a: SyncRecord, b: SyncRecord): Int {
@@ -50,7 +50,8 @@ object SyncMerge {
 
     /**
      * Two live watches: `p`, `n`, `l`, `u`, `d` from the newer ([w]); `f` the larger; `f0` the
-     * smaller non-zero; `m` either; `plays` and `heard` the larger count per device; `ti`, `ci`,
+     * smaller non-zero; `m` either; `short` either (written only when true, absent otherwise);
+     * `plays` and `heard` the larger count per device; `ti`, `ci`,
      * `cn` the newer's unless empty (two copies of one version: the larger). Unknown fields follow
      * the newer, as in last-writer-wins (falling back to an older version's would depend on the
      * order versions arrive in).
@@ -68,6 +69,9 @@ object SyncMerge {
             }
         }
         if (has(w, o, "m")) body["m"] = w.bool("m") || o.bool("m")
+        if (has(w, o, "short")) {
+            if (w.bool("short") || o.bool("short")) body["short"] = true else body.remove("short")
+        }
         for (field in listOf("plays", "heard")) {
             if (!has(w, o, field)) continue
             val merged = LinkedHashMap<String, Long>(w.counts(field))

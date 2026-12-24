@@ -23,7 +23,13 @@ data class VideoEntity(
     val durationSec: Int,
     val viewCount: Long,
     val isMusic: Boolean,
-    val updatedAt: Long
+    val updatedAt: Long,
+    /**
+     * A YouTube Short (liked, disliked or saved in the Shorts tab or at a /shorts/ address, or a
+     * feed item linked as /shorts/). Once true it stays true. For you counts a Short's like and
+     * dislike half (ForYouRule version 8). Added in database version 7.
+     */
+    @ColumnInfo(defaultValue = "0") val isShort: Boolean = false
 )
 
 /** One row per watched video: resume position and how much of it was watched. */

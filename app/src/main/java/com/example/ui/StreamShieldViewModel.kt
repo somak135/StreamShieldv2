@@ -235,7 +235,9 @@ data class DownloadTarget(
     val channelName: String,
     val channelId: String = "",
     val durationSec: Int = 0,
-    val isMusic: Boolean = false
+    val isMusic: Boolean = false,
+    /** A Short (saved from the Shorts tab): its library row is marked as one. */
+    val isShort: Boolean = false
 )
 
 /** The quality sheet: options load from YouTube when it opens. */
@@ -813,6 +815,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                 shortsSeen.addAll(newer)
                 shortsSeenSnapshot = shortsSeen.toSet()
             }
+            // The library's rows of these Shorts (liked, disliked or saved before rows were marked,
+            // or written by sync without the mark) are marked now: For you counts them half.
+            library.markShorts(saved)
         }
     }
 
@@ -885,6 +890,17 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     private fun isKnownShort(videoId: String): Boolean =
         videoId in shortsSeenSnapshot || feed.value.any { it.videoId == videoId && it.isShort }
 
+    /**
+     * The player's [video] is a Short: the player page shows it at its /shorts/ address, or the
+     * app knows it as one ([isKnownShort]). Its library row is then marked as a Short, which For
+     * you counts half when liked or disliked (ForYouRule version 8). Any thread.
+     */
+    private fun isPlayerShort(video: WebVideoState): Boolean {
+        val id = video.videoId
+        if (id.isBlank()) return false
+        return ShortsTab.shortId(video.url) == id || ShortsTab.shortId(_webPageUrl.value) == id || isKnownShort(id)
+    }
+
     private val _shortsSaveTarget = MutableStateFlow<DownloadTarget?>(null)
     /** "Save to playlist" in a Short's menu: the app's playlist sheet for this Short (null: closed). */
     val shortsSaveTarget: StateFlow<DownloadTarget?> = _shortsSaveTarget.asStateFlow()
@@ -899,7 +915,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             title = short?.title.orEmpty(),
             channelName = short?.channel.orEmpty(),
             channelId = short?.channelId.orEmpty(),
-            durationSec = short?.bestDurationSec ?: 0
+            durationSec = short?.bestDurationSec ?: 0,
+            isShort = true
         )
     }
 
@@ -1389,6 +1406,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         val writeMetadata = newSession || (state.channelId.isNotBlank() && metadataWrittenFor != state.videoId)
         if (state.channelId.isNotBlank()) metadataWrittenFor = state.videoId
         val snapshot = state
+        val isShort = writeMetadata && isPlayerShort(state)
         viewModelScope.launch(Dispatchers.IO) { progressMutex.withLock {
             if (writeMetadata) {
                 library.rememberVideo(
@@ -1398,7 +1416,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                     channelName = snapshot.channel,
                     durationSec = duration,
                     viewCount = snapshot.viewCount,
-                    isMusic = snapshot.isMusic
+                    isMusic = snapshot.isMusic,
+                    isShort = isShort
                 )
             }
             library.recordProgress(snapshot.videoId, position, duration, snapshot.isMusic, newSession)
@@ -3328,11 +3347,15 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         lastLikeTap = now
         // The video's title and channel for the library: the player's video, or the Short on
         // screen in the Shorts tab.
-        val video = _videoState.value.takeIf { it.videoId == videoId } ?: lastShort?.takeIf { it.videoId == videoId }
+        val player = _videoState.value.takeIf { it.videoId == videoId }
+        val video = player ?: lastShort?.takeIf { it.videoId == videoId }
         // A Short liked or disliked in the Shorts tab opens there again from the library.
-        if (video != null && video !== _videoState.value) rememberShort(videoId)
+        val fromShortsTab = video != null && player == null
+        if (fromShortsTab) rememberShort(videoId)
+        // Kept on its row too (the Shorts tab forgets): For you counts a Short's like or dislike half.
+        val isShort = fromShortsTab || (player?.let(::isPlayerShort) ?: isKnownShort(videoId))
         viewModelScope.launch(Dispatchers.IO) {
-            if (video != null) rememberCurrent(video)
+            if (video != null) rememberCurrent(video, isShort) else if (isShort) library.markShort(videoId)
             val liked = videoId in likedSnapshot
             val disliked = videoId in dislikedSnapshot
             if (kind == "like") {
@@ -3606,12 +3629,17 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     }
 
     private suspend fun rememberTarget(video: DownloadTarget) {
-        library.rememberVideo(video.videoId, video.title, video.channelId, video.channelName, video.durationSec, 0L, video.isMusic)
+        library.rememberVideo(
+            video.videoId, video.title, video.channelId, video.channelName, video.durationSec, 0L, video.isMusic,
+            isShort = video.isShort || isKnownShort(video.videoId)
+        )
     }
 
-    private suspend fun rememberCurrent(video: WebVideoState) {
+    /** Keeps [video]'s details in the library ([isShort]: a Short, e.g. the Shorts tab's; else [isPlayerShort]). */
+    private suspend fun rememberCurrent(video: WebVideoState, isShort: Boolean = isPlayerShort(video)) {
         library.rememberVideo(
-            video.videoId, video.title, video.channelId, video.channel, video.bestDurationSec, video.viewCount, video.isMusic
+            video.videoId, video.title, video.channelId, video.channel, video.bestDurationSec, video.viewCount, video.isMusic,
+            isShort = isShort
         )
     }
 

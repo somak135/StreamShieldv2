@@ -189,10 +189,13 @@ internal class SyncLibrary(
                 val local = resolvePlaylist(playlistId, src) ?: return null
                 val item = src.playlistItem(local, videoId) ?: return null
                 val v = src.video(videoId)
-                table = mapOf(
-                    "pos" to item.position.toLong(), "at" to item.addedAt,
-                    "ti" to (v?.title ?: ""), "ci" to (v?.channelId ?: ""), "cn" to (v?.channelName ?: ""),
-                    "n" to (v?.durationSec ?: 0).toLong(), "m" to (v?.isMusic == true)
+                table = withShort(
+                    mapOf(
+                        "pos" to item.position.toLong(), "at" to item.addedAt,
+                        "ti" to (v?.title ?: ""), "ci" to (v?.channelId ?: ""), "cn" to (v?.channelName ?: ""),
+                        "n" to (v?.durationSec ?: 0).toLong(), "m" to (v?.isMusic == true)
+                    ),
+                    v
                 )
                 own = item.addedAt
             }
@@ -205,11 +208,23 @@ internal class SyncLibrary(
         }
         val known = SyncTypes.FIELDS[t].orEmpty()
         val body = LinkedHashMap<String, Any?>()
-        for ((key, value) in extra) if (key !in known && key !in LOCAL_KEYS) body[key] = value
+        for ((key, value) in extra) if (key !in LOCAL_KEYS && (key !in known || isLegacyFlag(t, key, value))) body[key] = value
         body.putAll(table)
-        (extra[EXACT] as? Map<*, *>)?.forEach { (key, value) -> if (key is String && key in known) body[key] = value }
+        (extra[EXACT] as? Map<*, *>)?.forEach { (key, value) ->
+            if (key !is String || key !in known) return@forEach
+            // A flag's exact value says whether the version has it (true) or not (false).
+            if (SyncTypes.isFlag(t, key)) {
+                if (value == true) body[key] = true else body.remove(key)
+            } else {
+                body[key] = value
+            }
+        }
         return Live(body, own)
     }
+
+    /** [table] plus `short` when the video's row marks it as a Short (SPEC 3: written only when true). */
+    private fun withShort(table: Map<String, Any?>, v: VideoEntity?): Map<String, Any?> =
+        if (v?.isShort == true) table + ("short" to true) else table
 
     /** A watch's fields from the tables; [ownHeard] is this device's listening since the video was last removed. */
     private fun watchFields(
@@ -227,13 +242,16 @@ internal class SyncLibrary(
         val heardMap = TreeMap<String, Long>()
         for (h in heard) if (h.deviceId != self) heardMap[h.deviceId] = h.sec.toLong()
         if (ownHeard > 0) heardMap[self] = ownHeard
-        return mapOf(
-            "p" to w.positionSec.toLong(), "n" to w.durationSec.toLong(),
-            // Float → its shortest text → Double: 0.6f reads back as 0.6, not 0.6000000238.
-            "f" to w.watchedFraction.toString().toDouble(),
-            "f0" to w.firstWatchedAt, "l" to w.lastWatchedAt, "m" to w.isMusic,
-            "plays" to plays, "heard" to heardMap,
-            "ti" to (v?.title ?: ""), "ci" to (v?.channelId ?: ""), "cn" to (v?.channelName ?: "")
+        return withShort(
+            mapOf(
+                "p" to w.positionSec.toLong(), "n" to w.durationSec.toLong(),
+                // Float → its shortest text → Double: 0.6f reads back as 0.6, not 0.6000000238.
+                "f" to w.watchedFraction.toString().toDouble(),
+                "f0" to w.firstWatchedAt, "l" to w.lastWatchedAt, "m" to w.isMusic,
+                "plays" to plays, "heard" to heardMap,
+                "ti" to (v?.title ?: ""), "ci" to (v?.channelId ?: ""), "cn" to (v?.channelName ?: "")
+            ),
+            v
         )
     }
 
@@ -369,7 +387,13 @@ internal class SyncLibrary(
         val back = liveBody(rec.t, rec.k, base, s.src)?.body ?: return base
         val exact = TreeMap<String, Any?>()
         for (field in SyncTypes.FIELDS[rec.t].orEmpty()) {
-            if (field in rec.body && SyncJson.canonical(rec.body[field]) != SyncJson.canonical(back[field])) exact[field] = rec.body[field]
+            if (SyncTypes.isFlag(rec.t, field)) {
+                // Absent in the version but set on the video's row (or the other way): kept as false (true).
+                val has = rec.body[field] == true
+                if (has != (back[field] == true)) exact[field] = has
+            } else if (field in rec.body && SyncJson.canonical(rec.body[field]) != SyncJson.canonical(back[field])) {
+                exact[field] = rec.body[field]
+            }
         }
         if (exact.isNotEmpty()) base[EXACT] = exact
         return base
@@ -378,7 +402,7 @@ internal class SyncLibrary(
     private suspend fun writeLive(rec: SyncRecord, s: Session) {
         when (rec.t) {
             SyncTypes.WATCH -> {
-                rememberVideo(rec.k, rec.str("ti"), rec.str("ci"), rec.str("cn"), int(rec.long("n")), rec.bool("m"), rec.u, rec.id, s)
+                rememberVideo(rec.k, rec.str("ti"), rec.str("ci"), rec.str("cn"), int(rec.long("n")), rec.bool("m"), rec.bool("short"), rec.u, rec.id, s)
                 val plays = rec.counts("plays")
                 lib.upsertWatchEntry(
                     WatchEntryEntity(
@@ -433,7 +457,7 @@ internal class SyncLibrary(
             SyncTypes.PLI -> {
                 val (playlistId, videoId) = SyncRecord.splitPliKey(rec.k) ?: return
                 val local = resolvePlaylist(playlistId, s.src) ?: return
-                rememberVideo(videoId, rec.str("ti"), rec.str("ci"), rec.str("cn"), int(rec.long("n")), rec.bool("m"), rec.u, rec.id, s)
+                rememberVideo(videoId, rec.str("ti"), rec.str("ci"), rec.str("cn"), int(rec.long("n")), rec.bool("m"), rec.bool("short"), rec.u, rec.id, s)
                 val pos = rec.double("pos")
                 // A whole number is the position itself; anything else is ordered by normalizeOrder.
                 val position = if (pos == Math.rint(pos) && pos >= Int.MIN_VALUE && pos <= Int.MAX_VALUE) pos.toInt() else 0
@@ -529,7 +553,8 @@ internal class SyncLibrary(
      * before it, or without a title, only fills what the row lacks. So the title shown does not
      * depend on the order records arrive in. "YouTube" / "YouTube Music" are page titles from
      * before the real one is known, as for this device's own
-     * [com.example.data.LibraryRepository.rememberVideo]: no title.
+     * [com.example.data.LibraryRepository.rememberVideo]: no title. A video marked as a Short
+     * ([isShort], a record's `short`) stays one.
      */
     private suspend fun rememberVideo(
         videoId: String,
@@ -538,6 +563,7 @@ internal class SyncLibrary(
         channelName: String,
         durationSec: Int,
         isMusic: Boolean,
+        isShort: Boolean,
         madeAt: Long,
         except: String,
         s: Session
@@ -556,7 +582,8 @@ internal class SyncLibrary(
             durationSec = if (durationSec > 0 && (newer || oldDuration <= 0)) durationSec else oldDuration,
             viewCount = old?.viewCount ?: 0L,
             isMusic = isMusic || old?.isMusic == true,
-            updatedAt = if (newer) madeAt else old?.updatedAt ?: 0L
+            updatedAt = if (newer) madeAt else old?.updatedAt ?: 0L,
+            isShort = isShort || old?.isShort == true
         )
         if (new == old) return
         // Without a row nothing reads it yet (records write the video before their own row).
@@ -568,7 +595,7 @@ internal class SyncLibrary(
     /** True if records of the video would read back other details from [new] than from [old]. */
     private fun showsDifferently(old: VideoEntity, new: VideoEntity) =
         old.title != new.title || old.channelId != new.channelId || old.channelName != new.channelName ||
-            old.durationSec != new.durationSec || old.isMusic != new.isMusic
+            old.durationSec != new.durationSec || old.isMusic != new.isMusic || old.isShort != new.isShort
 
     /** The live versions that read [videoId]'s row (its watch and playlist items) but [except], as they read now. */
     private suspend fun recordsShowing(videoId: String, except: String, s: Session): List<Pair<SyncRecordEntity, SyncRecord>> {
@@ -596,6 +623,12 @@ internal class SyncLibrary(
         val after = read(row.type, row.key, row, s.src) ?: return
         var extra = row.extra
         for (field in SyncTypes.FIELDS[row.type].orEmpty()) {
+            if (SyncTypes.isFlag(row.type, field)) {
+                // Written only when true: a version without it keeps "absent" as false.
+                val had = before.body[field] == true
+                if (had != (after.body[field] == true)) extra = withExact(extra, field, had)
+                continue
+            }
             if (field !in before.body) continue
             if (SyncJson.canonical(before.body[field]) != SyncJson.canonical(after.body[field])) extra = withExact(extra, field, before.body[field])
         }
@@ -613,6 +646,36 @@ internal class SyncLibrary(
         val result = write()
         for ((row, before) in shown) keepShown(row, before, s)
         result
+    }
+
+    /**
+     * Marks the videos whose records carry a `short` (SPEC 3) that an app version from before the
+     * field kept as an unknown field ([isLegacyFlag]): that version never marked the video's row,
+     * so For you would count its like or dislike in full. Each record keeps its content, as in
+     * [keepingRecords]; the flag stays in `extra` (the row now says the same). Returns how many
+     * videos were marked. Run once after the update ([SyncEngine]); a video without a row is left
+     * alone (its record marks it when it is applied again, or a later version does).
+     */
+    suspend fun markLegacyShorts(): Int = db.withTransaction {
+        val videoIds = LinkedHashSet<String>()
+        for (t in listOf(SyncTypes.WATCH, SyncTypes.PLI)) {
+            for (row in sync.ofType(t)) {
+                // Most rows have no `short` at all: their extra is not parsed.
+                if (row.x || !row.extra.contains("\"short\"")) continue
+                if (!isLegacyFlag(t, "short", parseExtra(row.extra)["short"])) continue
+                videoIds += if (t == SyncTypes.WATCH) row.key else SyncRecord.splitPliKey(row.key)?.second ?: continue
+            }
+        }
+        val s = Session(DbSource())
+        var marked = 0
+        for (videoId in videoIds) {
+            val old = lib.getVideo(videoId)?.takeIf { !it.isShort } ?: continue
+            val shown = recordsShowing(videoId, except = "", s)
+            lib.upsertVideo(old.copy(isShort = true))
+            for ((row, before) in shown) keepShown(row, before, s)
+            marked++
+        }
+        marked
     }
 
     private suspend fun ensureBuiltIns() {
@@ -672,11 +735,16 @@ internal class SyncLibrary(
         recordLocal(SyncTypes.FB, k)
     }
 
-    /** After a local change the tables are the truth: keep only unknown fields, others' plays and [HEARD_BEFORE]. */
+    /**
+     * After a local change the tables are the truth: keep only unknown fields, others' plays and
+     * [HEARD_BEFORE] (and a flag an older version kept as unknown, [isLegacyFlag]: it stays set).
+     */
     private fun localExtra(t: String, extra: Map<String, Any?>): Map<String, Any?> {
         val known = SyncTypes.FIELDS[t].orEmpty()
         val out = LinkedHashMap<String, Any?>()
-        for ((key, value) in extra) if (key !in known && key != EXACT && key != AT_STOP) out[key] = value
+        for ((key, value) in extra) {
+            if (key != EXACT && key != AT_STOP && (key !in known || isLegacyFlag(t, key, value))) out[key] = value
+        }
         if (t == SyncTypes.WATCH) extra["plays"]?.let { out["plays"] = it }
         return out
     }
@@ -1023,6 +1091,13 @@ internal class SyncLibrary(
         /** Keys in `extra` that are this device's own and never part of a record. */
         private val LOCAL_KEYS = setOf(EXACT, HEARD_BEFORE, AT_STOP)
 
+        /**
+         * A flag ([SyncTypes.FLAGS], e.g. `short`) set at the top of a row's `extra`: kept there as
+         * an unknown field by an app version from before it knew the field. Still part of the
+         * record's content (the video's row was never marked), so it is read back and kept.
+         */
+        private fun isLegacyFlag(t: String, key: String, value: Any?): Boolean = value == true && SyncTypes.isFlag(t, key)
+
         /** A short fingerprint of a record's body (SHA-256 of its canonical JSON, 12 bytes, base64url). */
         fun fingerprint(body: Map<String, Any?>): String {
             val digest = MessageDigest.getInstance("SHA-256").digest(SyncJson.canonical(body).toByteArray(Charsets.UTF_8))
@@ -1086,12 +1161,18 @@ internal class SyncLibrary(
             SyncTypes.SEARCH to mapOf("at" to 0L)
         )
 
+        /**
+         * Every known field present ([DEFAULTS]); a flag ([SyncTypes.FLAGS]) only when true, so a
+         * version without it and one with any other value read the same (SPEC 3).
+         */
         fun normalize(r: SyncRecord): SyncRecord {
             if (r.x) return r
             val defaults = DEFAULTS[r.t] ?: return r
-            if (defaults.keys.all { it in r.body }) return r
+            val strayFlag = r.body.any { (key, value) -> value != true && SyncTypes.isFlag(r.t, key) }
+            if (!strayFlag && defaults.keys.all { it in r.body }) return r
             val body = LinkedHashMap(r.body)
             for ((key, value) in defaults) if (key !in body) body[key] = value
+            if (strayFlag) body.entries.removeAll { (key, value) -> value != true && SyncTypes.isFlag(r.t, key) }
             return r.with(body = body)
         }
     }
