@@ -26,6 +26,8 @@ data class LatestBuild(
  * - At most once a day while "Check for updates" is on (Settings), and when asked ("Check now").
  * - Offered when the published build is newer than this one; "Later" hides the You tab's card
  *   until an even newer build comes (Settings still shows it).
+ * - Offered only to a copy signed with StreamShield's key ([AppSigning]): a copy signed with
+ *   another key gets its updates from wherever it came from (AppUpdater checks that).
  */
 object UpdateRule {
     /** StreamShield's home on GitHub (releases, the changelog, the sync guide). */
@@ -33,6 +35,8 @@ object UpdateRule {
     const val VERSION_URL = "$REPO/releases/download/latest/version.json"
     const val APK_URL = "$REPO/releases/download/latest/StreamShield.apk"
     const val CHANGES_URL = "$REPO/blob/main/CHANGELOG.md"
+    /** Where problems are reported (the crash card's "Report on GitHub"; nothing is put in the link). */
+    const val NEW_ISSUE_URL = "$REPO/issues/new/choose"
 
     const val CHECK_EVERY_MS = 24 * 60 * 60 * 1000L
     /** A downloaded APK larger than this is not ours (the app is about 4-5 MB). */
@@ -68,6 +72,21 @@ object UpdateRule {
         }
     } catch (_: Exception) {
         null
+    }
+
+    /**
+     * Settings → App's title: the version code, then the version name with the commit. GitHub's
+     * builds are named after their commit already ("Version 46 · dev-78892a3"); other builds get
+     * it added ("Version 1 · 1.0 (abc1234)"), and none when it is unknown (AI Studio).
+     */
+    fun versionTitle(code: Int, name: String, commit: String): String {
+        val short = commit.trim().lowercase().takeIf { it.matches(Regex("[0-9a-f]{7,40}")) }?.take(7).orEmpty()
+        val label = when {
+            name.isBlank() -> short
+            short.isEmpty() || name.contains(short) -> name.trim()
+            else -> "${name.trim()} ($short)"
+        }
+        return "Version $code" + if (label.isNotEmpty()) " · $label" else ""
     }
 
     /** "Dec 23" from the build time ("2026-12-23T03:21:22Z"), or "" if it can't be read. */

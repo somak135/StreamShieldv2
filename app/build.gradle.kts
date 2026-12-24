@@ -11,6 +11,24 @@ plugins {
 // -PwebviewDebug=true: a test build (WebView inspection, sync test codes, a post box on the PC).
 val webviewDebug = (project.findProperty("webviewDebug") as String?) == "true"
 
+/**
+ * The commit this build was made from (Settings → App, Diagnostics, crash reports): GitHub's
+ * GITHUB_SHA on CI, else `git rev-parse` on the PC; AI Studio has no git, so "unknown" there.
+ * 12 hex characters; anything else (no git, not a repository) also gives "unknown".
+ */
+val gitCommit: String = run {
+  val hex = Regex("[0-9a-f]{7,40}")
+  val fromCi = providers.environmentVariable("GITHUB_SHA").orNull?.trim()?.lowercase()
+  val fromGit = if (fromCi != null && hex.matches(fromCi)) null else runCatching {
+    providers.exec {
+      commandLine("git", "rev-parse", "--short=12", "HEAD")
+      workingDir = rootDir
+      isIgnoreExitValue = true
+    }.standardOutput.asText.get().trim().lowercase()
+  }.getOrNull()
+  listOfNotNull(fromCi, fromGit).firstOrNull { hex.matches(it) }?.take(12) ?: "unknown"
+}
+
 /** The network security config: Android's defaults, or plain http to the PC as well (test builds). */
 fun syncNetworkConfig(localPostBox: Boolean) =
   if (localPostBox) "@xml/network_security_config_local" else "@xml/network_security_config"
@@ -32,6 +50,8 @@ android {
     // chrome://inspect on the YouTube pages in builds that are not debuggable (the fast build):
     // off unless the build is run with -PwebviewDebug=true (measuring on the emulator).
     buildConfigField("boolean", "WEBVIEW_DEBUG", webviewDebug.toString())
+    // The commit (see gitCommit above), shown next to the version and in reports.
+    buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")
     // Library sync's post box (sync/server/), e.g. -PsyncUrl=https://sync.example.workers.dev.
     // Empty: the address is typed in Settings → Sync → Post box (every sync QR code carries it too).
     buildConfigField(

@@ -2798,6 +2798,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     /** Settings → "Check now". */
     fun checkForUpdates() = updater.check()
 
+    /** "Dismiss" on a release notice (the You tab's card, Settings → App): not shown again. */
+    fun dismissReleaseNotice(id: String) = updater.dismissNotice(id)
+
     fun toggleUpdateChecks(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setUpdateChecks(enabled) }
     }
@@ -2836,6 +2839,42 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         saveServerUrl = { url -> setSyncServerUrl(url) }
     )
     val syncState: StateFlow<SyncUiState> = sync.state
+
+    // -------------------------------------------------------------------------------------------
+    // Local crash reports (diagnostics/CrashReports.kt): the You tab's card after a crash and
+    // Diagnostics' lines. Kept on the phone, never sent anywhere.
+    // -------------------------------------------------------------------------------------------
+
+    private val _crashState = MutableStateFlow(com.example.diagnostics.CrashState())
+    val crashState: StateFlow<com.example.diagnostics.CrashState> = _crashState.asStateFlow()
+
+    init {
+        // What a crash report needs from here, copied as plain strings whenever it changes: the
+        // settings line, and the post box address the report must leave out. Strings, not
+        // lambdas reading this ViewModel: those kept a cleared ViewModel alive for the rest of
+        // the process (a download worker, the playback service), and the copies outlive it.
+        viewModelScope.launch {
+            combine(preferences, syncState) { p, s ->
+                com.example.diagnostics.AppReport.settingsLine(p, s.on) to s.serverUrl.ifBlank { p.syncServerUrl }
+            }.distinctUntilChanged().collect { (line, postBox) ->
+                com.example.diagnostics.AppReport.settingsSnapshot = line
+                com.example.diagnostics.CrashReports.postBox = postBox.ifBlank { null }
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            // Worked out once here, so Diagnostics' Copy and a crash need no package manager calls.
+            runCatching { com.example.diagnostics.AppReport.info(getApplication()) }
+            _crashState.value = runCatching { com.example.diagnostics.CrashReports.load(getApplication()) }
+                .getOrDefault(com.example.diagnostics.CrashState())
+        }
+    }
+
+    /** "Dismiss" on the crash card: it comes back only after another crash. */
+    fun dismissCrashNotice() {
+        val at = _crashState.value.notice?.at ?: return
+        _crashState.update { it.copy(notice = null) }
+        viewModelScope.launch(Dispatchers.IO) { com.example.diagnostics.CrashReports.dismiss(getApplication(), at) }
+    }
 
     /** Made on first use: it reads the post box's modules from the app's assets. */
     private val postBoxSetup by lazy {

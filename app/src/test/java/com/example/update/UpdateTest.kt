@@ -113,7 +113,7 @@ class UpdateTest {
     fun `the You tab shows a newer build with Update and Later`() {
         var updates = 0
         var laters = 0
-        showYouTab(UpdateUiState(installedCode = 40, latest = UpdateRule.parse(json(42))), { updates++ }, { laters++ })
+        showYouTab(UpdateUiState(installedCode = 40, officialKey = true, latest = UpdateRule.parse(json(42))), { updates++ }, { laters++ })
         compose.onNodeWithTag("update_card").assertIsDisplayed()
         compose.onNodeWithText("Update available").assertIsDisplayed()
         compose.onNodeWithText("Version 42 · Dec 23").assertIsDisplayed()
@@ -125,8 +125,8 @@ class UpdateTest {
     }
 
     @Test
-    fun `no card when up to date, set aside, or built outside GitHub`() {
-        var state by androidx.compose.runtime.mutableStateOf(UpdateUiState(installedCode = 42, latest = UpdateRule.parse(json(42))))
+    fun `no card when up to date, set aside, built outside GitHub or signed with another key`() {
+        var state by androidx.compose.runtime.mutableStateOf(UpdateUiState(installedCode = 42, officialKey = true, latest = UpdateRule.parse(json(42))))
         compose.setContent {
             MaterialTheme {
                 LibraryScreen(
@@ -140,10 +140,17 @@ class UpdateTest {
             }
         }
         compose.onAllNodesWithTag("update_card").assertCountEquals(0)
-        state = UpdateUiState(installedCode = 40, latest = UpdateRule.parse(json(42)), dismissedCode = 42)
+        state = UpdateUiState(installedCode = 40, officialKey = true, latest = UpdateRule.parse(json(42)), dismissedCode = 42)
         compose.waitForIdle()
         compose.onAllNodesWithTag("update_card").assertCountEquals(0)
-        state = UpdateUiState(installedCode = 1, latest = UpdateRule.parse(json(42)))
+        state = UpdateUiState(installedCode = 1, officialKey = true, latest = UpdateRule.parse(json(42)))
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("update_card").assertCountEquals(0)
+        // Signed with another key (or not known yet): updates come from where that copy came from.
+        state = UpdateUiState(installedCode = 40, officialKey = false, latest = UpdateRule.parse(json(42)))
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("update_card").assertCountEquals(0)
+        state = UpdateUiState(installedCode = 40, officialKey = null, latest = UpdateRule.parse(json(42)))
         compose.waitForIdle()
         compose.onAllNodesWithTag("update_card").assertCountEquals(0)
     }
@@ -159,7 +166,7 @@ class UpdateTest {
         val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
         context.getSharedPreferences("app_update", android.content.Context.MODE_PRIVATE).edit().clear().commit()
         val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
-        val updater = AppUpdater(context, scope, http, installedCode = 40, installedName = "dev")
+        val updater = AppUpdater(context, scope, http, installedCode = 40, installedName = "dev", official = true)
         updater.check()
         waitUntil { !updater.state.value.checking }
         assertTrue(updater.state.value.checkFailed)
@@ -174,7 +181,7 @@ class UpdateTest {
         assertEquals(42, s.latest?.versionCode)
         assertTrue(s.available && s.showCard && s.lastCheckAt > 0L)
         // Remembered: a new start shows the card without looking again.
-        assertEquals(42, AppUpdater(context, scope, http, installedCode = 40, installedName = "dev").state.value.latest?.versionCode)
+        assertEquals(42, AppUpdater(context, scope, http, installedCode = 40, installedName = "dev", official = true).state.value.latest?.versionCode)
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
 
@@ -189,7 +196,7 @@ class UpdateTest {
 
     @Test
     fun `a gold dot on You while an update waits, gone after Later`() {
-        var state by androidx.compose.runtime.mutableStateOf(UpdateUiState(installedCode = 40, latest = UpdateRule.parse(json(42))))
+        var state by androidx.compose.runtime.mutableStateOf(UpdateUiState(installedCode = 40, officialKey = true, latest = UpdateRule.parse(json(42))))
         compose.setContent {
             MaterialTheme {
                 com.example.ui.components.AppNavigationBar(
@@ -212,7 +219,7 @@ class UpdateTest {
 
     @Test
     fun `while downloading the card shows how far, without buttons`() {
-        showYouTab(UpdateUiState(installedCode = 40, latest = UpdateRule.parse(json(42)), progress = 0.42f))
+        showYouTab(UpdateUiState(installedCode = 40, officialKey = true, latest = UpdateRule.parse(json(42)), progress = 0.42f))
         compose.onNodeWithText("Downloading… 42%").assertIsDisplayed()
         compose.onAllNodesWithTag("update_now").assertCountEquals(0)
     }
