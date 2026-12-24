@@ -245,21 +245,83 @@ class RecHousekeepingTest {
         val repo = ForYouRepository(context)
         repo.load()
         // On screen only in Recent, next to a subscription upload that is not in For you.
-        repo.markSeen(listOf("uploadCCCCC", "videoBBBBBB"))
+        repo.markSeen(listOf("uploadCCCCC", "videoBBBBBB"), RecLog.SURFACE_HOME_CHIP)
         repo.markSeen(listOf("videoBBBBBB"))   // seen again (For you itself): one shown line
+        repo.markSeen(listOf("videoAAAAAA"))   // seen on For you first
         repo.persist()
         val seen = JSONObject(file.readText()).getJSONArray("seen")
-        assertEquals("an impression for the next list, the upload left out", listOf("videoBBBBBB"), (0 until seen.length()).map { seen.getString(it) })
+        assertEquals("impressions for the next list, the upload left out", listOf("videoAAAAAA", "videoBBBBBB"),
+            (0 until seen.length()).map { seen.getString(it) }.sorted())
 
         repo.opened("videoBBBBBB", RecLog.SURFACE_HOME_CHIP)
         val (shown, opened) = repo.readLog(0L)
-        val s = shown.single()
-        assertEquals("videoBBBBBB", s.id)
+        val s = shown.single { it.id == "videoBBBBBB" }
         assertEquals("the list, page and place it has in For you", listOf(5, 0, 1), listOf(s.generation, s.page, s.position))
+        assertEquals("first seen in a chip", RecLog.SURFACE_HOME_CHIP, s.surface)
+        assertEquals("seen on For you: no surface written", "", shown.single { it.id == "videoAAAAAA" }.surface)
+        val lines = File(context.filesDir, RecLog.HOME_FILE).readLines().filter { it.contains("\"t\":\"s\"") }
+        assertEquals(1, lines.count { it.contains("\"sf\":\"hc\"") })
+        // The compact reader still reads the line (the learner).
+        val (rows, _) = RecLog(context, RecLog.HOME_FILE).readCompact(0L, RecRanker.home())
+        assertEquals(setOf("videoAAAAAA", "videoBBBBBB"), rows.ids.toSet())
+        assertEquals(1, rows.position[rows.ids.indexOf("videoBBBBBB")])
         val o = opened.single()
         assertEquals(listOf(5, 0, 1), listOf(o.generation, o.page, o.place))
         // The learner finds the chip's opening for that shown line.
         assertEquals(o, RecRanker.Openings(opened, RecLog.SURFACE_HOME).match(s.id, s.at, s.generation, s.page))
+        repo.clearLog()
+        file.delete()
+    }
+
+    @Test
+    fun `a pick opened from home is not counted as shown again when home reports it once more`() = runBlocking<Unit> {
+        val file = File(context.filesDir, "for_you.json")
+        file.writeText(
+            JSONObject().put("v", 2).put("at", System.currentTimeMillis()).put("gen", 5)
+                .put("items", JSONArray().put(videoJson("videoAAAAAA", "UCaaaaaaaaaaaaaaaaaaaaaa")).put(videoJson("videoBBBBBB", "UCbbbbbbbbbbbbbbbbbbbbbb")))
+                .toString()
+        )
+        RecLog(context, RecLog.HOME_FILE).clear()
+        val repo = ForYouRepository(context)
+        repo.load()
+        repo.markSeen(listOf("videoAAAAAA", "videoBBBBBB"))
+        repo.opened("videoBBBBBB")
+        // Home comes back from the video and reports what is on screen again (For you and a chip).
+        repo.markSeen(listOf("videoAAAAAA", "videoBBBBBB"))
+        repo.markSeen(listOf("videoBBBBBB"), RecLog.SURFACE_HOME_CHIP)
+        repo.persist()
+        fun seenIn(f: File) = JSONObject(f.readText()).getJSONArray("seen").let { a -> (0 until a.length()).map { a.getString(it) } }
+        assertEquals("no impression for the opened pick in the next list", listOf("videoAAAAAA"), seenIn(file))
+        // Also after the app was restarted.
+        val again = ForYouRepository(context)
+        again.load()
+        again.markSeen(listOf("videoBBBBBB"))
+        again.persist()
+        assertEquals(listOf("videoAAAAAA"), seenIn(file))
+        // Still logged as shown once, and opened.
+        val (shown, opened) = again.readLog(0L)
+        assertEquals(listOf("videoAAAAAA", "videoBBBBBB"), shown.map { it.id }.sorted())
+        assertEquals(listOf("videoBBBBBB"), opened.map { it.id })
+        again.clearLog()
+        file.delete()
+    }
+
+    @Test
+    fun `a song opened from quick picks is not counted as shown again when the home reports it once more`() = runBlocking<Unit> {
+        val file = File(context.filesDir, "music_for_you.json")
+        fun song(id: String) = JSONObject().put("id", id).put("title", "S").put("artist", "Artist").put("channelId", "UCaaaaaaaaaaaaaaaaaaaaaa")
+            .put("dur", 200).put("views", 10).put("pub", 0).put("short", false).put("src", "ARTIST")
+        file.writeText(JSONObject().put("v", 1).put("at", System.currentTimeMillis()).put("gen", 7)
+            .put("items", JSONArray().put(song("songAAAAAAA")).put(song("songBBBBBBB"))).toString())
+        RecLog(context, RecLog.MUSIC_FILE).clear()
+        val repo = MusicForYouRepository(context)
+        repo.load()
+        repo.markSeen(listOf("songAAAAAAA", "songBBBBBBB"))
+        repo.opened("songBBBBBBB")
+        repo.markSeen(listOf("songAAAAAAA", "songBBBBBBB"))
+        repo.persist()
+        val seen = JSONObject(file.readText()).getJSONArray("seen")
+        assertEquals(listOf("songAAAAAAA"), (0 until seen.length()).map { seen.getString(it) })
         repo.clearLog()
         file.delete()
     }

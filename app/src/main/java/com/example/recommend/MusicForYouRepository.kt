@@ -98,6 +98,11 @@ class MusicForYouRepository(private val context: Context) {
     private val itemFeatures = HashMap<String, Map<String, Double>>()
     /** Songs of the current list already logged as shown. */
     private val logged = HashSet<String>()
+    /**
+     * Songs of the current list opened from the music home: not counted as shown again when the
+     * home reports them on screen once more (it reports everything again each time it comes back).
+     */
+    private val openedInList = HashSet<String>()
     /** The current list's songs: their page and place when listed (for the log). */
     private val places = HashMap<String, Place>()
     /** The current list's last page. */
@@ -161,6 +166,7 @@ class MusicForYouRepository(private val context: Context) {
                 }
                 root.optJSONArray("seen")?.let { a -> for (i in 0 until a.length()) seen.add(a.optString(i)) }
                 root.optJSONArray("logged")?.let { a -> for (i in 0 until a.length()) logged.add(a.optString(i)) }
+                root.optJSONArray("opened")?.let { a -> for (i in 0 until a.length()) openedInList.add(a.optString(i)) }
                 dislikes = DislikeCounts.fromJson(root.optJSONArray("dislikes"))
                 root.optJSONObject("features")?.let { o ->
                     o.keys().forEach { id ->
@@ -304,12 +310,15 @@ class MusicForYouRepository(private val context: Context) {
         }
     }
 
-    /** Songs that were on screen (counted as shown when the next list is made). */
+    /**
+     * Songs that were on screen (counted as shown when the next list is made, except songs opened
+     * from this list).
+     */
     fun markSeen(videoIds: Collection<String>) {
         val now = System.currentTimeMillis()
         val state = _state.value
         synchronized(this) {
-            if (seen.addAll(videoIds)) saved.changed()
+            if (seen.addAll(videoIds.filter { it !in openedInList })) saved.changed()
             for (id in videoIds) {
                 if (!logged.add(id)) continue
                 saved.changed()
@@ -336,6 +345,7 @@ class MusicForYouRepository(private val context: Context) {
         val fromList = state.items.any { it.videoId == videoId }
         val p = synchronized(this) {
             seen.remove(videoId)
+            if (fromList) openedInList.add(videoId)
             impressions.remove(videoId)
             saved.changed()
             places[videoId]
@@ -386,6 +396,7 @@ class MusicForYouRepository(private val context: Context) {
             if (fresh) {
                 itemFeatures.clear()
                 logged.clear()
+                openedInList.clear()
             }
             scored.forEach { if (it.song.videoId in ids) itemFeatures[it.song.videoId] = it.features }
         }
@@ -740,6 +751,7 @@ class MusicForYouRepository(private val context: Context) {
                 })
                 root.put("seen", JSONArray(seen.toList()))
                 root.put("logged", JSONArray(logged.toList()))
+                root.put("opened", JSONArray(openedInList.toList()))
                 root.put("features", JSONObject().apply {
                     itemFeatures.forEach { (id, f) -> put(id, JSONObject(f.mapValues { (_, v) -> if (v.isFinite()) Math.round(v * 1000) / 1000.0 else 0.0 })) }
                 })

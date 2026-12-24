@@ -39,6 +39,9 @@ class HomeChipsSeenTest {
     )
 
     private val forYou = listOf(pick("forYouAAAAA", "a", 1), pick("forYouBBBBB", "b", 2), pick("forYouOLDDD", "c", 30))
+    /** Where each seen report came from. */
+    private val surfaces = ArrayList<String>()
+
     private val upload = FeedItemEntity("uploadCCCCC", "UCsubscribedchannel00000", "Subscribed", "An upload", now - day, 10)
 
     private fun show(chip: HomeChip, chipFeed: ChipFeedState = ChipFeedState(), seen: MutableList<String>, opened: MutableList<Pair<String, String>>) {
@@ -53,7 +56,7 @@ class HomeChipsSeenTest {
                     onSearch = {}, onDeleteSearch = {}, onOpenVideo = { _, _ -> }, onOpenChannel = {},
                     onOpenSubscriptions = {}, onDownload = {}, onNotInterested = {},
                     onForYouOpened = { id, surface -> opened += id to surface },
-                    onForYouSeen = { seen += it }, onLoadMore = {}
+                    onForYouSeen = { ids, surface -> seen += ids; surfaces += surface }, onLoadMore = {}
                 )
             }
         }
@@ -66,6 +69,7 @@ class HomeChipsSeenTest {
         val opened = ArrayList<Pair<String, String>>()
         show(HomeChip(HomeChipKind.RECENT, "Recently uploaded"), seen = seen, opened = opened)
         assertEquals(listOf("forYouAAAAA", "forYouBBBBB"), seen.sorted())
+        assertEquals("reported as seen in a chip", setOf(RecLog.SURFACE_HOME_CHIP), surfaces.toSet())
         compose.onNodeWithText("Pick forYouAAAAA").performClick()
         compose.onNodeWithText("An upload").performClick()
         assertEquals(listOf("forYouAAAAA" to RecLog.SURFACE_HOME_CHIP), opened)
@@ -93,6 +97,7 @@ class HomeChipsSeenTest {
         )
         show(topic, feed, seen, opened)
         assertEquals(listOf("forYouBBBBB"), seen)
+        assertEquals(setOf(RecLog.SURFACE_HOME_CHIP), surfaces.toSet())
         compose.onNodeWithText("A search result").performClick()
         compose.onNodeWithText("Pick forYouBBBBB").performClick()
         assertEquals(listOf("forYouBBBBB" to RecLog.SURFACE_HOME_CHIP), opened)

@@ -105,6 +105,12 @@ class ForYouRepository(private val context: Context) {
     private val itemFeatures = HashMap<String, Map<String, Double>>()
     /** Videos of the current list already logged as shown. */
     private val logged = HashSet<String>()
+    /**
+     * Videos of the current list opened from Home: not counted as shown again when Home reports
+     * them on screen once more (it leaves the composition behind an open video and reports
+     * everything again when it comes back).
+     */
+    private val openedInList = HashSet<String>()
     /** The current list's videos: their page and place when listed (for the log). */
     private val places = HashMap<String, Place>()
     /** The current list's last page. */
@@ -153,6 +159,7 @@ class ForYouRepository(private val context: Context) {
                 root.optJSONArray("seen")?.let { a -> for (i in 0 until a.length()) seen.add(a.optString(i)) }
                 root.optJSONArray("pageLists")?.let { a -> for (i in 0 until a.length()) pageLists.add(a.optString(i)) }
                 root.optJSONArray("logged")?.let { a -> for (i in 0 until a.length()) logged.add(a.optString(i)) }
+                root.optJSONArray("opened")?.let { a -> for (i in 0 until a.length()) openedInList.add(a.optString(i)) }
                 dislikes = DislikeCounts.fromJson(root.optJSONArray("dislikes"))
                 root.optJSONObject("features")?.let { o ->
                     o.keys().forEach { id ->
@@ -293,17 +300,19 @@ class ForYouRepository(private val context: Context) {
      * shows For you's videos (Recent, New to you, Watched, a topic: For you filtered). Wherever it
      * was seen, a video counts as shown when the next list is made (an impression), and it is
      * logged as shown once per list, with the list, page and place it has in For you, so an
-     * opening from a chip ([opened], [RecLog.SURFACE_HOME_CHIP]) matches it. Ids not in the
-     * current list are left out.
+     * opening from a chip ([opened], [RecLog.SURFACE_HOME_CHIP]) matches it; [surface] says where
+     * it was on screen first (written in the shown line when not For you itself: there its place
+     * on screen is not its place in For you). Ids not in the current list are left out, and a
+     * video opened from this list does not count as shown again.
      */
-    fun markSeen(videoIds: Collection<String>) {
+    fun markSeen(videoIds: Collection<String>, surface: String = RecLog.SURFACE_HOME) {
         val now = System.currentTimeMillis()
         val state = _state.value
         synchronized(this) {
             for (id in videoIds) {
                 val index = state.items.indexOfFirst { it.videoId == id }
                 if (index < 0) continue
-                if (seen.add(id)) saved.changed()
+                if (id !in openedInList && seen.add(id)) saved.changed()
                 if (!logged.add(id)) continue
                 saved.changed()
                 val v = state.items[index]
@@ -311,7 +320,8 @@ class ForYouRepository(private val context: Context) {
                 val p = places[id]
                 log.shown(
                     id, now, state.generation, p?.place ?: index, itemFeatures[id].orEmpty(), v.title, v.channelName,
-                    page = p?.page ?: -1, channelKey = v.channelKey
+                    page = p?.page ?: -1, channelKey = v.channelKey,
+                    surface = if (surface == RecLog.SURFACE_HOME) "" else surface
                 )
             }
         }
@@ -322,9 +332,11 @@ class ForYouRepository(private val context: Context) {
      * another chip's list): it was not skipped. Logged with its list, page and place.
      */
     fun opened(videoId: String, surface: String = RecLog.SURFACE_HOME) {
-        val generation = _state.value.generation
+        val state = _state.value
+        val generation = state.generation
         val p = synchronized(this) {
             seen.remove(videoId)
+            if (state.items.any { it.videoId == videoId }) openedInList.add(videoId)
             impressions.remove(videoId)
             saved.changed()
             places[videoId]
@@ -400,6 +412,7 @@ class ForYouRepository(private val context: Context) {
             if (fresh) {
                 itemFeatures.clear()
                 logged.clear()
+                openedInList.clear()
             }
             scored.forEach { if (it.video.videoId in ids) itemFeatures[it.video.videoId] = it.features }
         }
@@ -746,6 +759,7 @@ class ForYouRepository(private val context: Context) {
                 root.put("seen", JSONArray(seen.toList()))
                 root.put("pageLists", JSONArray(pageLists.toList()))
                 root.put("logged", JSONArray(logged.toList()))
+                root.put("opened", JSONArray(openedInList.toList()))
                 root.put("features", JSONObject().apply {
                     itemFeatures.forEach { (id, f) -> put(id, JSONObject(f.mapValues { (_, v) -> if (v.isFinite()) Math.round(v * 1000) / 1000.0 else 0.0 })) }
                 })

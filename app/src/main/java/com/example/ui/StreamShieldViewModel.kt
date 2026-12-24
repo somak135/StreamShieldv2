@@ -2221,8 +2221,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    /** "For you" videos that were on screen (they count as shown in the next list). */
-    fun forYouSeen(videoIds: Collection<String>) = forYou.markSeen(videoIds)
+    /** "For you" videos that were on screen (they count as shown in the next list); [surface]: For you itself or another chip's list. */
+    fun forYouSeen(videoIds: Collection<String>, surface: String = RecLog.SURFACE_HOME) = forYou.markSeen(videoIds, surface)
 
     /** A "For you" video was opened (so it was not skipped); [surface]: For you itself or another chip's list. */
     fun forYouOpened(videoId: String, surface: String = RecLog.SURFACE_HOME) = forYou.opened(videoId, surface)

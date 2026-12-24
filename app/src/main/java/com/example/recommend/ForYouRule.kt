@@ -110,8 +110,8 @@ data class RankedVideos(val videos: List<ScoredVideo>, val shares: Map<Int, Doub
 
 /**
  * The "For you" rule (videos; songs stay in the Music tab), as agreed (version 7, December 2026:
- * quick exits, the plays read and what the learning counts; version 6 earlier in December;
- * version 2 was reviewed in November):
+ * quick exits, the plays read and what the learning counts, and on 24 December Home's chips
+ * counting as shown; version 6 earlier in December; version 2 was reviewed in November):
  *
  * Watched fraction: the time actually played (all plays added up, seeks not counted, other
  * devices' included) divided by the length; for videos played before the app logged plays, the
@@ -167,9 +167,10 @@ data class RankedVideos(val videos: List<ScoredVideo>, val shares: Map<Int, Doub
  * video, at most 3) - the channel's rejections (below) - 0.15 per quick exit, kept within -1..1.
  * B and C (related videos) have no points of their own: a related video scores through R,
  * popularity and channel (plus A, D, N, E or F when it is also in those lists).
- * A video shown on screen in k lists of the last 3 days without being opened scores x 0.6^k
- * (on screen on For you or in Home's chips that show For you's videos: Recent, New to you,
- * Watched and the topic chips show For you filtered). Videos scoring 0 or less are left out.
+ * A video shown on screen in k lists of the last 3 days without being opened scores x 0.6^k.
+ * On screen means on For you, or (version 7, from 24 December 2026) in Home's chips that show
+ * For you's videos: Recent, New to you, Watched and the topic chips show For you filtered.
+ * Videos scoring 0 or less are left out.
  *
  * Rejections (version 6, "softer dislikes"): each video of the channel disliked or marked "Not
  * interested" takes 0.25 x 0.5^(days since / 90) off the channel (half after about 3 months), all
@@ -209,13 +210,14 @@ data class RankedVideos(val videos: List<ScoredVideo>, val shares: Map<Int, Doub
  * What the learning counts (version 7, December 2026; [RecRanker] has the details): an opening
  * counts only for the list and page it was tapped in, on For you itself or in a Home chip that
  * shows For you's videos (there a pick on screen is logged as shown with its For you list, page
- * and place, and counts as shown as above); a rejection only within a day after the pick was
- * shown, and "Don't recommend channel" then counts against the channel's picks shown in the day
- * before it; "left at once" is under 30 seconds and under a quarter, like a quick exit; a like
- * makes a pick good only if given within a day after it was shown; other devices' playing within
- * a day counts; an opening that never started, or was interrupted or stalled in its first 30
- * seconds, is not counted (unless it was played again within a day: then all of that counts).
- * The place logged with a pick is its place when its page was made.
+ * and place, marked with the chip's surface, and counts as shown as above); a rejection only
+ * within a day after the pick was shown, and "Don't recommend channel" then counts against the
+ * channel's picks shown in the day before it; "left at once" is under 30 seconds and under a
+ * quarter, like a quick exit; a like makes a pick good only if given within a day after it was
+ * shown; other devices' playing within a day counts; an opening that never started, or was
+ * interrupted or stalled in its first 30 seconds, is not counted (unless it was played again
+ * within a day: then all of that counts). The place logged with a pick is its place when its
+ * page was made (in For you, also for a pick first seen in a chip).
  */
 object ForYouRule {
     const val WATCHED_FRACTION = 0.5f

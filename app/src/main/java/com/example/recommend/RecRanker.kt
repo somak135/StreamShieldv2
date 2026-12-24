@@ -35,9 +35,10 @@ import kotlin.random.Random
  * other shelves are lists of their own); Home's For you counts taps on its videos in For you and
  * in Home's chips that show them (Recent, New to you, Watched and the topics show For you
  * filtered; a pick on screen there is logged as shown with its For you list, page and place, so
- * the tap matches it). Openings logged before lists were (no list, page or surface; for up to 90
- * days after the update) match by video id within a day, for any surface, as they did then.
- * Then, in this order:
+ * the tap matches it; the line also says it was first seen in a chip, `sf`, where its place on
+ * screen is not that place: not used in the fit yet). Openings logged before lists were (no
+ * list, page or surface; for up to 90 days after the update) match by video id within a day,
+ * for any surface, as they did then. Then, in this order:
  * - rejected (weight [FEEDBACK_WEIGHT]): "Not interested" or a dislike of the pick within
  *   [REJECT_WINDOW_MS] (24 h) after it was shown, counted once: against the latest showing of the
  *   video at or before it (the card it was given on; earlier showings are judged as usual); or

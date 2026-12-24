@@ -143,7 +143,8 @@ fun HomeScreen(
     onHideChannel: (ForYouVideo) -> Unit = {},
     /** A For you video opened: its id and where (RecLog.SURFACE_HOME on For you itself, SURFACE_HOME_CHIP on another chip). */
     onForYouOpened: (videoId: String, surface: String) -> Unit,
-    onForYouSeen: (Collection<String>) -> Unit,
+    /** For you videos on screen: their ids and where (as for onForYouOpened). */
+    onForYouSeen: (videoIds: Collection<String>, surface: String) -> Unit,
     onLoadMore: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -334,7 +335,7 @@ private fun ForYouPage(
     onNotInterested: (ForYouVideo) -> Unit,
     onHideChannel: (ForYouVideo) -> Unit,
     onOpened: (String, String) -> Unit,
-    onSeen: (Collection<String>) -> Unit,
+    onSeen: (Collection<String>, String) -> Unit,
     onLoadMore: () -> Unit
 ) {
     val listState = rememberTabListState()
@@ -367,7 +368,7 @@ private fun ForYouPage(
             .collect { visible ->
                 // On screen = shown (counted when the next list is made, unless opened).
                 val fresh = visible.filter { reported.add(it) }
-                if (fresh.isNotEmpty()) seenCallback(fresh)
+                if (fresh.isNotEmpty()) seenCallback(fresh, RecLog.SURFACE_HOME)
                 val list = currentList
                 val last = visible.maxOfOrNull { id -> list.indexOfFirst { it.videoId == id } } ?: -1
                 if (last >= minOf(shown, list.size) - 3) {
@@ -495,7 +496,7 @@ private fun CardList(
     onNotInterested: (ForYouVideo) -> Unit,
     onHideChannel: (ForYouVideo) -> Unit,
     onForYouOpened: (String, String) -> Unit,
-    onForYouSeen: (Collection<String>) -> Unit
+    onForYouSeen: (Collection<String>, String) -> Unit
 ) {
     val listState = rememberTabListState()
     ReportSeenPicks(listState, CARD_KEY, forYou, forYouGeneration, onForYouSeen)
@@ -510,7 +511,8 @@ private fun CardList(
  * video id) as seen ([onSeen]), each once per For you list ([generation]). A chip that shows For
  * you's videos (Recent, New to you, Watched, a topic) shows For you filtered: a pick on screen
  * there counts as shown, as on For you itself (an impression for the next list, and the shown
- * line, with its For you list, page and place, that an opening from the chip is matched with).
+ * line, with its For you list, page and place, that an opening from the chip is matched with;
+ * the line says it was seen in a chip, RecLog.SURFACE_HOME_CHIP).
  */
 @Composable
 private fun ReportSeenPicks(
@@ -518,7 +520,7 @@ private fun ReportSeenPicks(
     keyPrefix: String,
     forYou: List<ForYouVideo>,
     generation: Int,
-    onSeen: (Collection<String>) -> Unit
+    onSeen: (Collection<String>, String) -> Unit
 ) {
     val picks = remember(forYou) { forYou.mapTo(HashSet()) { it.videoId } }
     val currentPicks by rememberUpdatedState(picks)
@@ -534,7 +536,7 @@ private fun ReportSeenPicks(
             .distinctUntilChanged()
             .collect { visible ->
                 val fresh = visible.filter { reported.add(it) }
-                if (fresh.isNotEmpty()) seenCallback(fresh)
+                if (fresh.isNotEmpty()) seenCallback(fresh, RecLog.SURFACE_HOME_CHIP)
             }
     }
 }
@@ -612,7 +614,7 @@ private fun ChipFeedPage(
     forYou: List<ForYouVideo> = emptyList(),
     forYouGeneration: Int = 0,
     onForYouOpened: (String, String) -> Unit = { _, _ -> },
-    onForYouSeen: (Collection<String>) -> Unit = {}
+    onForYouSeen: (Collection<String>, String) -> Unit = { _, _ -> }
 ) {
     val feed = if (state.key == chip.key) state else ChipFeedState(chip.key, loading = true)
     val listState = rememberTabListState()

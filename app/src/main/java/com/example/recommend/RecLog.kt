@@ -17,9 +17,11 @@ import java.io.File
  *   the list's page `pg` (0 = made by a refresh, 1, 2 ... = each "load more"), at its place `p0`
  *   when the page was made (later removals do not move it), with a 64-bit hash of its channel or
  *   artist key `ch` ([channelHash] in 16 hex digits, [hashText]; for "Don't recommend channel")
- *   and the numbers the ranking
- *   used for it (`f`, [features]). Lines written before December 2026 have the place in `p` (the
- *   index in the list as it then was) and no `pg` or `ch`.
+ *   and the numbers the ranking used for it (`f`, [features]). A pick first on screen somewhere
+ *   other than the list's own place (Home's chips, [SURFACE_HOME_CHIP]) has that surface in `sf`
+ *   (from 24 December 2026); its `p0` is still its place in the list, not where it was on screen.
+ *   Lines written before December 2026 have the place in `p` (the index in the list as it then
+ *   was) and no `pg` or `ch`.
  * - opened (`o`): it was opened, with the list (`g`), page (`pg`) and place (`p0`) it was opened
  *   from and where on screen (`sf`, [SURFACE_HOME] ...). Older lines have none of these.
  *
@@ -39,7 +41,9 @@ class RecLog(private val context: Context, private val name: String) {
         /** The page of the list (0 = the refresh, 1.. = each "load more"); -1 = not logged. */
         val page: Int = -1,
         /** [channelHash] of the channel or artist key; 0 = not logged. */
-        val channel: Long = 0L
+        val channel: Long = 0L,
+        /** Where it was first on screen when not the list's own place (`sf`, [SURFACE_HOME_CHIP]); "" = there. */
+        val surface: String = ""
     )
 
     data class Opened(
@@ -89,8 +93,9 @@ class RecLog(private val context: Context, private val name: String) {
 
     /**
      * A pick on screen for the first time in a list: [position] is its place when its [page] was
-     * made; [channelKey] the channel (or artist) key, logged as a hash. Its [title] and [channel]
-     * (or artist) name go to [titles] only.
+     * made; [channelKey] the channel (or artist) key, logged as a hash; [surface] where it was on
+     * screen when not the list's own place ("" there). Its [title] and [channel] (or artist) name
+     * go to [titles] only.
      */
     @Synchronized
     fun shown(
@@ -102,13 +107,15 @@ class RecLog(private val context: Context, private val name: String) {
         title: String = "",
         channel: String = "",
         page: Int = 0,
-        channelKey: String = ""
+        channelKey: String = "",
+        surface: String = ""
     ) {
         val f = JSONObject()
         features.forEach { (k, v) -> if (v.isFinite()) f.put(k, Math.round(v * 1000) / 1000.0) }
         val o = JSONObject().put("t", "s").put("id", id).put("at", at).put("g", generation).put("pg", page).put("p0", position)
         val ch = channelHash(channelKey)
         if (ch != 0L) o.put("ch", hashText(ch))
+        if (surface.isNotBlank()) o.put("sf", surface)
         pending.add(o.put("f", f).toString())
         titles.shown(id, at, title, channel)
     }
@@ -167,7 +174,7 @@ class RecLog(private val context: Context, private val name: String) {
                             f?.keys()?.forEach { k -> features[k] = f.optDouble(k) }
                             val position = if (o.has("p0")) o.optInt("p0") else o.optInt("p")
                             val ch = o.optString("ch").takeIf { it.isNotEmpty() }?.let(::parseHash) ?: 0L
-                            shown.add(Shown(o.optString("id"), at, o.optInt("g"), position, features, o.optInt("pg", -1), ch))
+                            shown.add(Shown(o.optString("id"), at, o.optInt("g"), position, features, o.optInt("pg", -1), ch, o.optString("sf")))
                         }
                         "o" -> opened.add(openedFrom(o, at))
                     }
