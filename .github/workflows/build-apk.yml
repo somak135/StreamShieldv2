@@ -140,10 +140,22 @@ jobs:
       - name: Check the signing key
         id: signing
         run: |
-          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
-          got=$("$BT/apksigner" verify --print-certs dist/StreamShield.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          # Newest build-tools first, each with this job's Java (17), then the runner's Java 21 and
+          # 25 if it has them. A version whose apksigner gives no digest (on 24 Dec 2026 the newest
+          # one on the runner gave nothing while the APK verified fine on a PC; perhaps made for a
+          # newer Java) is skipped, with the end of its output in the log.
+          got=""
+          for v in $(ls "$ANDROID_HOME/build-tools" | sort -Vr); do
+            for jh in "$JAVA_HOME" "${JAVA_HOME_21_X64:-}" "${JAVA_HOME_25_X64:-}"; do
+              [ -n "$jh" ] || continue
+              out=$(JAVA_HOME="$jh" PATH="$jh/bin:$PATH" "$ANDROID_HOME/build-tools/$v/apksigner" verify --print-certs dist/StreamShield.apk 2>&1) || true
+              got=$(printf '%s\n' "$out" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+              if [ -n "$got" ]; then echo "Signature read with build-tools $v (Java at $jh)"; break 2; fi
+              echo "build-tools $v with Java at $jh: no signature digest ($(printf '%s' "$out" | tail -n 3 | tr '\n' ' '))"
+            done
+          done
           if [ -z "$got" ]; then
-            echo "::error::apksigner could not read the APK's signature."
+            echo "::error::apksigner could not read the APK's signature with any installed build-tools."
             exit 1
           fi
           want=$(echo "$SIGNING_CERT_SHA256" | tr -d ':' | tr 'A-F' 'a-f')
