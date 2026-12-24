@@ -933,13 +933,13 @@ fun StreamShieldApp(
                 onOpenActions = viewModel::openActionsSheet,
                 onOpenSpeedSheet = viewModel::openSpeedSheet,
                 onDownload = viewModel::downloadCurrent,
-                notice = botCheck?.let {
+                // Only while the page is open full size: minimized, the floating card would show
+                // a shrunken copy of the message (and Back belongs to the tabs).
+                notice = botCheck?.takeIf { playerExpanded || musicMode }?.let {
                     {
                         com.example.ui.components.BotCheckMessage(
                             onRetry = { viewModel.retryBotCheck()?.let(browser::load) },
-                            onClose = viewModel::dismissBotCheck,
-                            // Under the tabs (minimized), Back is theirs.
-                            handleBack = playerExpanded || musicMode
+                            onClose = viewModel::dismissBotCheck
                         )
                     }
                 },
