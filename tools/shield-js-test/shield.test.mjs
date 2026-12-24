@@ -3690,7 +3690,7 @@ function shortsPage() {
 });</script>
 </body></html>`;
 }
-async function openShortsPage(config = {}) {
+async function openShortsPage(config = {}, beforeShield = null) {
     const context = await browser.newContext();
     const page = await context.newPage();
     await page.route('**/*', async (route) => {
@@ -3701,6 +3701,7 @@ async function openShortsPage(config = {}) {
     });
     await page.addInitScript(bridgeInit({ adBlock: true, bgPlay: false, speed: 1.0, pip: false, sponsorSkip: false, autoplay: false,
         role: 'shorts', appVisible: true, pageShown: true, pull: 'off', nativePull: false, hideShorts: false, originalAudio: true, ...config }));
+    if (beforeShield) await page.addInitScript(beforeShield);
     await page.addInitScript(shieldJs);
     await page.goto('https://m.youtube.com/shorts/' + SHORT_ID);
     await page.waitForFunction(() => !!document.getElementById('ss-dislike'), null, { timeout: 5000 }).catch(() => {});
@@ -3931,6 +3932,64 @@ for (const role of ['shorts', 'player']) {
     const paused = await page.evaluate(() => document.querySelector('video').paused);
     if (role === 'shorts') check('the Shorts tab does not apply missed play/pause taps (YouTube does)', paused === false, paused);
     else check('the player page still applies a missed play/pause tap', paused === true, paused);
+    await context.close();
+}
+for (const pausedAgain of [false, true]) {
+    // Back to the app on the Shorts tab: YouTube's Shorts player lets go of the video while the
+    // page is hidden and loads it again, paused, when it is shown. The app's play, sent before
+    // the page shows, plays it once YouTube has it again (it stayed paused at 0:00 on the
+    // emulator); a pause from the app before that keeps it paused.
+    const fakeVisibility = () => {
+        // Stands for Chromium's page visibility (read through Document.prototype, as shield.js does).
+        window.__vis = 'visible';
+        Object.defineProperty(Document.prototype, 'visibilityState', { configurable: true, get() { return window.__vis; } });
+        Object.defineProperty(Document.prototype, 'hidden', { configurable: true, get() { return window.__vis === 'hidden'; } });
+    };
+    const { context, page } = await openShortsPage({ shortsQueue: [] }, fakeVisibility);
+    await page.evaluate(async () => {
+        const v = document.querySelector('video');
+        // Stands for YouTube's Shorts player: hidden, the video goes; shown, it is loaded again
+        // at the same point and left paused.
+        window.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'hidden') {
+                window.__savedAt = v.currentTime;
+                v.removeAttribute('src');
+                v.load();
+            } else {
+                v.addEventListener('loadedmetadata', () => { v.currentTime = window.__savedAt; }, { once: true });
+                v.src = '/clip.webm';
+            }
+        }, true);
+        v.muted = true;
+        await v.play().catch(() => {});
+    });
+    await sleep(600);
+    const hidden = await page.evaluate((pauseAfter) => {
+        const v = document.querySelector('video');
+        window.__vis = 'hidden';
+        document.dispatchEvent(new Event('visibilitychange'));
+        // The app: the Short pauses as the app goes, and plays as it comes back (onStart, before
+        // the page is shown); or pauses once more.
+        window.__streamShield.pause();
+        window.__streamShield.play();
+        if (pauseAfter) window.__streamShield.pause();
+        return { paused: v.paused, saved: window.__savedAt };
+    }, pausedAgain);
+    await sleep(300);
+    const whileHidden = await page.evaluate(() => ({ paused: document.querySelector('video').paused, wait: window.__streamShield.internals.shortsPlay() }));
+    await page.evaluate(() => { window.__vis = 'visible'; document.dispatchEvent(new Event('visibilitychange')); });
+    await sleep(1500);
+    const shown = await page.evaluate(() => {
+        const v = document.querySelector('video');
+        return { paused: v.paused, t: v.currentTime, wait: window.__streamShield.internals.shortsPlay() };
+    });
+    if (!pausedAgain) {
+        check('Shorts tab: a play sent while hidden waits (nothing plays hidden)', hidden.saved > 0 && whileHidden.paused && whileHidden.wait.pending, { hidden, whileHidden });
+        check('Shorts tab: ... and plays once the page is shown and YouTube has the video again',
+            !shown.paused && shown.t >= hidden.saved && !shown.wait.pending && shown.wait.started === 1, { hidden, shown });
+    } else {
+        check("Shorts tab: the app's pause after it keeps the Short paused", shown.paused && !whileHidden.wait.pending && !shown.wait.pending, { whileHidden, shown });
+    }
     await context.close();
 }
 for (const hideShorts of [false, true]) {

@@ -4428,6 +4428,70 @@
     }
     internals.reels = function () { return { steered: reelStats.steered, marked: reelStats.marked, observed: reelStats.observed, dialogs: appDialogsDropped }; };
 
+    // The app's play (coming back to the app or to the tab) waits until the page is shown and
+    // YouTube has the video again. YouTube's Shorts player lets go of the video when the page is
+    // hidden and, when it is shown, loads it anew at the same point, paused. The app sends its
+    // play when it comes back, before Chromium shows the page, and YouTube's reload undid it
+    // (found 2026-12-24 on the emulator: Home key on the Shorts tab, back to the app, the Short
+    // stayed paused at 0:00 until tapped). So the play is applied once the page is visible and the
+    // video can play, within SHORTS_PLAY_WAIT_MS of being shown; the app's pause or a touch on
+    // the page ends the wait.
+    var SHORTS_PLAY_WAIT_MS = 4000;
+    var SHORTS_PLAY_CHECK_MS = 250;
+    var shortsPlay = { pending: false, until: 0, timer: 0, started: 0 };
+
+    function playShortWhenShown() {
+        shortsPlay.pending = true;
+        shortsPlay.until = 0;
+        checkShortPlay();
+    }
+
+    function endShortPlayWait() {
+        shortsPlay.pending = false;
+        if (shortsPlay.timer) {
+            clearInterval(shortsPlay.timer);
+            shortsPlay.timer = 0;
+        }
+    }
+
+    function checkShortPlay() {
+        if (!shortsPlay.pending) return;
+        if (userPaused) return endShortPlayWait();
+        // Hidden: nothing runs until the page is shown (the visibilitychange below).
+        if (document.visibilityState === 'hidden') {
+            if (shortsPlay.timer) {
+                clearInterval(shortsPlay.timer);
+                shortsPlay.timer = 0;
+            }
+            return;
+        }
+        var now = Date.now();
+        if (!shortsPlay.until) shortsPlay.until = now + SHORTS_PLAY_WAIT_MS;
+        if (now > shortsPlay.until) return endShortPlayWait();
+        if (!shortsPlay.timer) shortsPlay.timer = setInterval(checkShortPlay, SHORTS_PLAY_CHECK_MS);
+        var v = findVideo();
+        if (!v) return;
+        if (!v.paused && v.readyState >= 3) {
+            shortsPlay.started++;
+            return endShortPlayWait();
+        }
+        if (v.paused && v.readyState >= 2 && !v.seeking) resumeVideo(v);
+    }
+
+    document.addEventListener('visibilitychange', function () {
+        if (isShortsRole()) checkShortPlay();
+    });
+    // Media events do not bubble; a capture listener still sees them.
+    ['loadeddata', 'canplay', 'seeked'].forEach(function (type) {
+        document.addEventListener(type, function () {
+            if (isShortsRole() && shortsPlay.pending) checkShortPlay();
+        }, true);
+    });
+    window.addEventListener('pointerdown', function () {
+        if (shortsPlay.pending) endShortPlayWait();
+    }, { capture: true, passive: true });
+    internals.shortsPlay = function () { return { pending: shortsPlay.pending, started: shortsPlay.started }; };
+
     // The Short's Share opens Android's share sheet with the Short's link, as the YouTube app
     // does (YouTube's web sheet offers websites to share on, which would open inside the app).
     function shortsShareButtonFor(target) {
@@ -4994,10 +5058,13 @@
             // The app sends this only when the page is its player again.
             config.hold = false;
             userPaused = false;
+            // The Shorts tab: applied once the page is shown and YouTube has the video (section 17).
+            if (isShortsRole()) return playShortWhenShown();
             resumeVideo(findVideo());
         },
         pause: function () {
             userPaused = true;
+            endShortPlayWait();
             cancelAutoAdvance();
             clearAdvanceFlag();
             var v = findVideo();
