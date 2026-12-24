@@ -9,7 +9,11 @@
 # (sync/server and its own workflow) or the browser extension (extension/ and its own workflow)
 # build nothing, so phones are not offered an "update" with the same app. (Those two workflow
 # files were missing from the list until December 2026: a change to the extension's release
-# notes started an app build.)
+# notes started an app build.) The same goes for notice.json, the notice the apps show when
+# YouTube breaks something (docs/DEVELOPMENT.md, "Notices"): the owner edits it on GitHub, and it
+# reaches phones without a build. And for the issue forms (.github/ISSUE_TEMPLATE).
+# Both the JVM unit tests and the page-script tests (shield.js in headless Chromium) must pass
+# before anything is published.
 # The app is built with no sync post box address: StreamShield is used by more people than the
 # owner, so each person enters their own post box in Settings → Sync (sync/server/README.md).
 # Do not pass -PsyncUrl here.
@@ -20,7 +24,8 @@ on:
     branches: [main]
     tags: ['v*']
     paths-ignore: ['*.md', '**/*.md', 'docs/**', 'extension/**', 'sync/server/**',
-                   '.github/workflows/extension.yml', '.github/workflows/sync-server.yml']
+                   '.github/workflows/extension.yml', '.github/workflows/sync-server.yml',
+                   '.github/ISSUE_TEMPLATE/**', 'notice.json']
   pull_request:
   workflow_dispatch:
 
@@ -34,6 +39,12 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: write   # replace the "latest" release
+    env:
+      # The SHA-256 of the certificate GitHub's APKs are signed with (the shared debug.keystore,
+      # "CN=Android Debug"; public, not secret), written into the release notes so people can
+      # check a download. The README's "Verify your download" gives the same value: change both
+      # together (a fork signing with its own key has its own).
+      SIGNING_CERT_SHA256: 'CA:5B:D1:DC:4C:F8:05:F1:1F:A4:C1:6A:E1:F9:8A:07:E8:4B:9C:EF:AE:B7:94:14:F1:4F:33:C6:83:B6:C0:86'
     steps:
       - uses: actions/checkout@v5
 
@@ -73,6 +84,23 @@ jobs:
       - name: Unit tests
         run: gradle --no-daemon testDebugUnitTest
 
+      # The page-script tests, also before anything is published: shield.js (ad blocking,
+      # background play, the bridge to the app) against mock YouTube pages in headless Chromium.
+      # They find Playwright through NODE_PATH, as on a developer's machine, and make their test
+      # clip with ffmpeg. Same Playwright version as the extension's workflow.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+
+      - name: Page-script test tools
+        run: |
+          npm install -g playwright@1.66.1
+          playwright install --with-deps chromium
+          command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+
+      - name: Page-script tests
+        run: NODE_PATH="$(npm root -g)" node tools/shield-js-test/shield.test.mjs
+
       - name: Name the APK
         run: |
           mkdir -p dist
@@ -100,22 +128,26 @@ jobs:
           if-no-files-found: error
 
       # One fixed link for phones: Releases -> latest -> StreamShield.apk. Recreated each time so
-      # the tag points at the commit that was built.
+      # the tag points at the commit that was built. The notes end with the signing certificate,
+      # in a paragraph of its own.
       - name: Publish the "latest" release
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          notes="Optimized build from ${GITHUB_SHA::7} (${GITHUB_REF_NAME}). On the phone: download StreamShield.apk, open it, and allow installing from this source. It installs over an earlier build from this page and keeps your library. For a copy installed another way, see \"Had StreamShield before?\" in the README: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY#had-streamshield-before"
+          notes+=$'\n\n'"Signing certificate SHA-256: $SIGNING_CERT_SHA256 (package com.aistudio.streamshield.vytkzp). How to check a download: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY#verify-your-download"
           gh release delete latest --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
           gh release create latest dist/StreamShield.apk dist/version.json \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --prerelease \
             --title "StreamShield (latest build)" \
-            --notes "Optimized build from ${GITHUB_SHA::7} (${GITHUB_REF_NAME}). On the phone: download StreamShield.apk, open it, and allow installing from this source. It installs over an earlier build from this page and keeps your library. For a copy installed another way, see \"Had StreamShield before?\" in the README: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY#had-streamshield-before"
+            --notes "$notes"
 
       # A version tag: a permanent release, marked as the repository's latest release, so
-      # .../releases/latest leads to it.
+      # .../releases/latest leads to it. Its notes are GitHub's generated ones, with the signing
+      # certificate put before them (gh puts --notes before generated notes).
       - name: Publish the version release
         if: github.ref_type == 'tag'
         env:
@@ -127,6 +159,7 @@ jobs:
             --verify-tag \
             --latest \
             --title "StreamShield $GITHUB_REF_NAME" \
+            --notes "Signing certificate SHA-256: $SIGNING_CERT_SHA256 (package com.aistudio.streamshield.vytkzp). How to check a download: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY#verify-your-download" \
             --generate-notes
 
       - name: Upload test report
