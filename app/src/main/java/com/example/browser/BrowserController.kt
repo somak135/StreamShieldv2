@@ -294,9 +294,14 @@ class BrowserController(
     /** A YouTube Music song the app loaded: started once it can play (shield.js `startWhenReady`). */
     private var startSongAfterLoad: String? = null
 
-    /** The video or song still wants to play: its mini-player not closed, no download playing instead. */
+    /** The video or song still wants to play ([InPageOpenFallback.stillWanted]). */
     private fun stillWanted(videoId: String): Boolean =
-        viewModel.playbackSource.value == PlaybackSource.WEB && viewModel.miniPlayerDismissedFor.value != videoId
+        InPageOpenFallback.stillWanted(
+            videoId,
+            webPlayback = viewModel.playbackSource.value == PlaybackSource.WEB,
+            closedFor = viewModel.miniPlayerDismissedFor.value,
+            shortsShown = viewModel.shortsShown.value
+        )
 
     /** The page reports that the in-page open of [videoId] did not arrive ([why]: network, stalled, timeout, no answer, no data, blank). */
     private fun onInPageOpenFailed(videoId: String, why: String, ms: Long) {
@@ -656,6 +661,14 @@ class BrowserController(
             viewModel.networkOnline.collect { online -> if (online) onNetworkBack() }
         }
         activity.lifecycleScope.launch {
+            // The Shorts tab came into view: its Short plays and the player waits, paused. An
+            // in-page open still looked after (waiting for the network, or not arrived yet) is
+            // dropped, or its page would be loaded later and play behind the Short. (No open
+            // starts while the tab is in front: opening a video leaves it. A video whose page
+            // never came is loaded when it is tapped again: the page answers 'no'.)
+            viewModel.shortsShown.collect { shown -> if (shown) openFallback.cancel() }
+        }
+        activity.lifecycleScope.launch {
             viewModel.likesChanged.collect { runPageCommand("refreshLikeButtons()") }
         }
         activity.lifecycleScope.launch {
@@ -736,7 +749,9 @@ class BrowserController(
             !viewModel.preferences.value.hideShorts
         ) {
             // Went from a video to a Short by a route the page script did not catch (no link):
-            // with "Hide Shorts" off it plays in the Shorts tab, and this page goes back.
+            // with "Hide Shorts" off it plays in the Shorts tab, and this page goes back. An
+            // in-page open looked after is over (its 1.5 s check would see another video and load it).
+            openFallback.cancel()
             viewModel.openVideoUrl(url)
             mainHandler.post { if (!destroyed && webView.canGoBack()) webView.goBack() }
             return

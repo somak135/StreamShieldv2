@@ -79,6 +79,37 @@ class InPageOpenFallbackTest {
     }
 
     @Test
+    fun `the Shorts tab in front, a failed open is not loaded behind the Short`() {
+        // As BrowserController asks it: the web player playing, the mini-player not closed.
+        fun wanted(shortsShown: Boolean) = { id: String ->
+            InPageOpenFallback.stillWanted(id, webPlayback = true, closedFor = "", shortsShown = shortsShown)
+        }
+        assertTrue(wanted(false)(video.videoId))
+        assertFalse("Shorts tab in front", wanted(true)(video.videoId))
+        assertFalse("closed", InPageOpenFallback.stillWanted(video.videoId, webPlayback = true, closedFor = video.videoId, shortsShown = false))
+        assertFalse("a download plays", InPageOpenFallback.stillWanted(video.videoId, webPlayback = false, closedFor = "", shortsShown = false))
+
+        // Failed while offline; the person goes to the Shorts tab (its coming into view drops
+        // the open); the network comes back: nothing is loaded.
+        val f = InPageOpenFallback()
+        f.started(video)
+        assertEquals(Decision.WaitForNetwork, f.failed(video.videoId, "network", wanted = wanted(false)(video.videoId), online = false, now = 0L))
+        f.cancel()
+        assertFalse(f.isWaiting)
+        assertNull(f.networkBack(video.videoId, now = 5_000L, wanted = wanted(false)))
+        // Waiting, the network comes back while the tab is still in front: not loaded either.
+        f.started(video)
+        f.failed(video.videoId, "network", wanted = true, online = false, now = 0L)
+        assertNull(f.networkBack(video.videoId, now = 5_000L, wanted = wanted(true)))
+        // A failure reported online after the tab came into view (no data, blank; YouTube
+        // Music's later retry): not loaded at once.
+        val n = f.started(video)
+        assertEquals(Decision.Ignore, f.failed(video.videoId, "no data", wanted = wanted(true)(video.videoId), online = true, now = 0L))
+        assertFalse(f.loadedAlready(n))
+        assertFalse(f.isCurrent(n))
+    }
+
+    @Test
     fun `a video that waited too long for the network is not started by itself`() {
         val f = InPageOpenFallback()
         f.started(video)

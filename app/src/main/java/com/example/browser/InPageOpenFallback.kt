@@ -19,7 +19,8 @@ package com.example.browser
  * check can fail on networks YouTube works on. Only the open the app made last counts (looked
  * after from before it is sent to the page: with the network down its failure comes within
  * ~50 ms, before the page's answer to the open), only while the page still shows that video,
- * and only if it is still wanted (not closed, no download playing instead). Each open has a
+ * and only if it is still wanted (not closed, no download playing instead, the Shorts tab not in
+ * front: [stillWanted]; the tab coming into view drops the open, [cancel]). Each open has a
  * number ([started]), so the app can tell that its answer from the page came after the open was
  * already loaded ([loadedAlready]), and that a check scheduled for it is about an open a newer
  * open or load has replaced ([isCurrent]: two quick taps loaded the first video over the second).
@@ -146,5 +147,15 @@ class InPageOpenFallback {
         private val NETWORK_REASONS = setOf("network", "stalled", "timeout", "no answer")
 
         fun waitsForNetwork(why: String): Boolean = why in NETWORK_REASONS
+
+        /**
+         * [videoId] still wants to play, so its failed open may be loaded: the web player is the
+         * one playing ([webPlayback], no download instead), its mini-player was not closed
+         * ([closedFor]: the video it was closed on) and the Shorts tab is not in front
+         * ([shortsShown]: its Short plays there and the player waits, paused; a load would
+         * start the video behind it).
+         */
+        fun stillWanted(videoId: String, webPlayback: Boolean, closedFor: String, shortsShown: Boolean): Boolean =
+            webPlayback && closedFor != videoId && !shortsShown
     }
 }
