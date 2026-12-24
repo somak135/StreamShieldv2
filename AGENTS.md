@@ -99,7 +99,11 @@ installs on a phone over USB.
 - **Database.** Never bump the Room version without a `Migration`
   (`fallbackToDestructiveMigration` would wipe the library). New columns need a default in both the
   entity (`@ColumnInfo(defaultValue = …)`) and the `ALTER TABLE`. Add the migration to the
-  migration test in `LibraryTest`.
+  migration test in `LibraryTest`. Going back is not covered: once a phone or emulator has run a
+  build with a newer database version, installing an older build over it wipes the library
+  (destructive migration also applies to downgrades). Version 7 (24 Dec 2026) adds
+  `videos.isShort`; back up an emulator's app data (`run-as … tar`) before installing an older
+  build on it.
 - **Reviewed rules.** `SmartRule`, `ForYouRule` and `MusicForYouRule` implement rules the owner
   reviewed; their KDoc is the specification. Change them only with the owner's agreement, and keep their tests in step.
 - **Gradle.** Keep the `signingConfigs` blocks in `app/build.gradle.kts` unchanged; AI Studio
@@ -572,6 +576,20 @@ installs on a phone over USB.
   neighbour / similar artist, one dislike only lowers it; the disliked video itself never shows
   again. Diagnostics shows "Dislikes at the last update: N lowered, M left out" per list
   (`DislikeCounts`, saved with the lists).
+- **Shorts count half** (`ForYouRule` version 8, 24 Dec 2026, the owner's decision: "make the
+  contribution from like/dislike in a short be half of that in a non-short video"). A liked Short
+  adds 0.5 instead of 1 to its seed strength and to its channel's score (likes still at most 3); a
+  disliked Short takes 0.125 x the fade off its channel (the 0.5 limit stays) and counts as half a
+  disliked video towards the 2 that leave a channel out (`SHORT_WEIGHT`). Saves count in full (the
+  decision names likes and dislikes); "Not interested", quick exits, music and `RecRanker` are
+  unchanged. A video is a Short when the library marks it (`videos.isShort`, never cleared): set
+  from the Shorts tab, a /shorts/ address in the player page, a feed item with `isShort` (also at
+  each feed save), the Shorts tab's seen list at every start (`markShorts`), and once from a sync
+  field an older app kept (`markLegacyShorts`). Library sync carries an optional `"short": true`
+  on watch and pli records (SPEC 3; watch merges it with OR); `fb` records carry none, so a Short
+  disliked in the Shorts tab lowers For you only on that device. In Robolectric,
+  `AndroidViewModelFactory.getInstance(app)` keeps the first test's Application: use
+  `AndroidViewModelFactory(app)` when a test writes preferences first.
 - **Learned ranking** (`RecRanker`, `RecLearner`; Home rule version 6, music version 5). A Bayesian
   logistic regression per list on the logged score parts, prior = the rule (each part's weight
   centred on 1, impressions on -0.5, sd 0.5), fitted by Newton's method every 6 h at a refresh

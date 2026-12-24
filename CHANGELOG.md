@@ -31,6 +31,10 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **Shorts count half in For you.** Liking or disliking a Short (in the Shorts tab or on a Shorts
+  page) moves Home's For you half as much as a normal video's like or dislike. The library
+  remembers which videos are Shorts; backups and library sync carry it. The library database
+  moves to version 7 by itself on the first start (nothing is lost).
 - **Shorts tab.** With Hide Shorts turned off, a Shorts tab in the middle of the bar plays
   Shorts one after another, starting with your subscriptions' new ones. Like and Dislike are
   saved in the app, Subscribe and Share work, and Save to playlist uses your playlists. A video
