@@ -31,6 +31,21 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **For you and Quick picks learn from fairer signals.** Picks are chosen the same way; what the
+  learning counts as a good or bad pick is corrected:
+  - a tap counts only for the list (and page) it was made in; taps in New releases, Forgotten
+    favorites or Speed dial no longer count as Quick picks;
+  - a call, another app's sound, a stall or a video that never started no longer counts as
+    "left at once"; skipping from the lock screen still does;
+  - "Not interested" and dislikes count only within a day of the pick being shown, once, and
+    "Don't recommend channel" now counts too;
+  - likes count only when given within a day of the pick being shown;
+  - playing a pick on your other devices counts.
+
+  Learning takes about half the time and a quarter of the memory (measured on a computer), a
+  failed update keeps the last thing learned, the recommendation logs stay under 4 MB each, and
+  the saved lists are written only when they change. The library database moves to version 6 by
+  itself on the first start (nothing is lost).
 - **Hide Shorts** (Settings → Playback, on by default): no Shorts in search, on channels (no
   Shorts tab), under videos or in the Subscriptions tab. A Shorts link you open still plays.
   Home's lists never show Shorts, as before, whatever the setting.

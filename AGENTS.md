@@ -493,11 +493,47 @@ installs on a phone over USB.
   left at once 1.5. Feature names in `RecRanker.home()/music()` must match the keys the rules
   put in `features`; a saved model with other names is ignored and fitted again. Settings →
   Diagnostics shows each list's last 7 days and what was learned (`RecLearner.stats`).
+  **Labels version 7 / 6** (December 2026, the owner approved these fixes from
+  docs/RECOMMENDER-STUDY.md 4.2/4.3 and dropped the study itself; `RecRanker`'s KDoc is the
+  specification): an opening counts only for the same list (`g`), page (`pg`) and surface
+  (Quick picks: only taps in Quick picks; For you: taps in For you and in Home's chips that show
+  its videos); openings logged before this match by id for any surface, for up to 90 days.
+  "Not interested" / dislike count only within 24 h after showing, once (against the latest
+  showing); "Don't recommend channel" weighs 2 against that channel's picks shown in the day
+  before (`ch`). Left at once needs < 30 s and < 25 %. Likes count only within 24 h after
+  showing. Other devices' playing within 24 h counts (`sync_heard.at`, local only). A video that
+  never started, or a short play that was interrupted or stalled (`PlayInterruptions`), gets no
+  label unless played again that day. Newton stops when a full step is < 1e-6 (step halving,
+  Laplace at the final estimate); a failed fit keeps the last model (one log line, no retry for
+  6 h, `clear()` resets that).
+- **Play interruptions** (`recommend/PlayInterruptions.kt`, `play_events.flags`, database version
+  6 with `MIGRATION_5_6`: `flags`, an index on `startedAt`, `sync_heard.at`). Bit
+  `INTERRUPTED`: a pause the user did not ask for in the first 30 s while a call had the audio or
+  the screen was off (so the system stopped it), or while another app's sound had it 1.5 s later
+  (not while the offline player plays: `isMusicActive` also sees this app). A skip or pause from
+  the lock screen, notification or headset, and leaving the app, are the user's own reactions.
+  Bit `FAILED`: a wait for data of 3 s or more after the play really started (first frame, or
+  playing and not waiting); a slow start is not a stall (a stripped pre-roll alone waits ~5 s)
+  unless it took 15 s, or the play was left while starting for 3 s. Flags are written at once
+  (`addPlayFlags`, at most once per flag and play). Quick exits and Music skips leave out plays
+  flagged in the last 30 days. Recommendations read 90 days of plays through the index
+  (`listenedTotalsSince`); `play_events` is kept whole for Music Recap.
 - **What lists showed is logged** (`recommend/RecLog.kt`, `rec_home.jsonl` / `rec_music.jsonl`):
   each video or song the first time it is on screen in a list, with its place and score parts,
   and each one opened from the list. Batched in memory, appended on save, cleared with the
-  watch history. "Watched" for recommendations is the time actually played (play log,
-  `listenedTotals`), not the furthest point reached. Each shown pick's title and channel/artist
+  watch history. Shown (`s`) lines carry the page (`pg`), the place when the page was made
+  (`p0`; old lines have `p`) and a 64-bit FNV-1a hash of the channel/artist key (`ch`); opened
+  (`o`) lines carry the list (`g`), `pg`, `p0` and the surface (`sf`: `h` For you, `hc` Home's
+  other chips, `q` Quick picks, `nr` New releases, `ff` Forgotten favorites, `sd` Speed dial).
+  Each log is pruned when it passes 4 MB, down to 3 MB by bytes (also 90 days, 20,000 lines),
+  reading only each line's `"at"`. The refit and Diagnostics read it with `RecLog.readCompact`
+  (flat arrays, no map per row; the fit is identical; measured on the PC with 13,564 rows:
+  16.6 ms and 5.8 MB live instead of 41.9 ms and 22.3 MB). `for_you.json` /
+  `music_for_you.json` (with each pick's page and place) are written only when changed
+  (`SavedFile`: a change counter and a 64-bit hash). "Watched" for recommendations is the time
+  actually played (play log, the last 90 days: `listenedTotalsSince`), not the furthest point
+  reached; for a video first watched before those 90 days it is the larger of the two, and it
+  cannot be a quick exit. Each shown pick's title and channel/artist
   also go to `RecTitleLog` (`rec_home_titles.jsonl` / `rec_music_titles.jsonl`) in
   `noBackupFilesDir` (filesDir is uploaded by Android Auto Backup): newest line per video, 90
   days, at most 20,000 videos, cleared with the watch history, never in logcat. Nothing reads it
