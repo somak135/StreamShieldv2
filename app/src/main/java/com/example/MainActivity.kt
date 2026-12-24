@@ -702,6 +702,8 @@ fun StreamShieldApp(
     // "Ask about this video" (optional): its sheet lies under the open video.
     val ask by viewModel.ask.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    // Local crash reports: the You tab's card and Diagnostics (diagnostics/CrashReports.kt).
+    val crashState by viewModel.crashState.collectAsStateWithLifecycle()
     val askShown = ask.open && preferences.askEnabled && videoPage && !isInPipMode && ask.videoId == videoState.videoId
     // A YouTube video (not a song, download, Short or a closed one) minimizes into the live
     // floating card; everything else to the mini-player bar.
@@ -1218,6 +1220,9 @@ fun StreamShieldApp(
                                             update = updateState,
                                             onUpdate = viewModel::startUpdate,
                                             onUpdateLater = viewModel::updateLater,
+                                            onDismissNotice = viewModel::dismissReleaseNotice,
+                                            crash = crashState.notice,
+                                            onDismissCrash = viewModel::dismissCrashNotice,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     }
@@ -1349,6 +1354,8 @@ fun StreamShieldApp(
                     onToggleUpdateChecks = viewModel::toggleUpdateChecks,
                     onCheckForUpdates = viewModel::checkForUpdates,
                     onStartUpdate = viewModel::startUpdate,
+                    onDismissNotice = viewModel::dismissReleaseNotice,
+                    crashState = crashState,
                     onRefreshSmart = viewModel::refreshSmartNow,
                     onResetDownloadQuality = viewModel::resetDownloadQuality,
                     onExportBackup = { exportBackupLauncher.launch(BackupManager.defaultFileName()) },

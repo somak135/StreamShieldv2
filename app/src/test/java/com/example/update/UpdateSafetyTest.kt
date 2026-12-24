@@ -1,0 +1,225 @@
+package com.example.update
+
+import android.content.Context
+import android.content.pm.PackageInfo
+import android.content.pm.Signature
+import android.content.pm.SigningInfo
+import android.os.Looper
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import okhttp3.Interceptor
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowSigningInfo
+import java.io.File
+import java.security.MessageDigest
+
+/**
+ * Safer updates: only a copy signed with StreamShield's key is offered one, a download must be
+ * StreamShield signed with that key too, and the release notices come with the same check.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class UpdateSafetyTest {
+
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    /** A stand-in certificate (the real one is public too, but its bytes are not needed here). */
+    private val cert = "a certificate".toByteArray()
+    private val certHash = AppSigning.sha256Hex(cert)
+
+    @Before
+    fun clean() {
+        context.getSharedPreferences("app_update", Context.MODE_PRIVATE).edit().clear().commit()
+    }
+
+    @After
+    fun stop() {
+        scope.coroutineContext[Job]?.cancel()
+    }
+
+    @Test
+    fun `the official fingerprint is the published key's, in one form`() {
+        assertTrue(AppSigning.OFFICIAL_CERT_SHA256.matches(Regex("[0-9a-f]{64}")))
+        assertEquals(
+            AppSigning.OFFICIAL_CERT_SHA256,
+            AppSigning.normalize("CA:5B:D1:DC:4C:F8:05:F1:1F:A4:C1:6A:E1:F9:8A:07:E8:4B:9C:EF:AE:B7:94:14:F1:4F:33:C6:83:B6:C0:86")
+        )
+    }
+
+    @Test
+    fun `signers match only when every one is the expected certificate`() {
+        assertTrue(AppSigning.isOfficial(listOf(cert), certHash))
+        assertTrue(AppSigning.isOfficial(listOf(cert), certHash.uppercase()))
+        assertFalse(AppSigning.isOfficial(listOf("another".toByteArray()), certHash))
+        assertFalse(AppSigning.isOfficial(emptyList(), certHash))
+        assertFalse(AppSigning.isOfficial(listOf(cert, "another".toByteArray()), certHash))
+        // Any other certificate is not the official key.
+        assertFalse(AppSigning.isOfficial(listOf(cert)))
+    }
+
+    private fun signed(packageName: String, vararg certs: ByteArray): PackageInfo = PackageInfo().apply {
+        this.packageName = packageName
+        signingInfo = Shadow.newInstanceOf(SigningInfo::class.java).also { info ->
+            Shadow.extract<ShadowSigningInfo>(info).setSignatures(certs.map { Signature(it) }.toTypedArray())
+        }
+    }
+
+    @Test
+    fun `this copy's key is read from Android`() {
+        shadowOf(context.packageManager).getInternalMutablePackageInfo(context.packageName).signingInfo =
+            signed(context.packageName, cert).signingInfo
+        assertEquals(true, AppSigning.installedIsOfficial(context, certHash))
+        assertEquals(false, AppSigning.installedIsOfficial(context))
+    }
+
+    @Test
+    fun `a downloaded APK must be StreamShield signed with the key`() {
+        val apk = File(context.cacheDir, "test.apk").apply { writeText("not really an apk") }
+        assertFalse("Android can't read it as an APK", AppSigning.apkIsOfficial(context, apk, certHash))
+        shadowOf(context.packageManager).setPackageArchiveInfo(apk.absolutePath, signed(context.packageName, cert))
+        assertTrue(AppSigning.apkIsOfficial(context, apk, certHash))
+        assertFalse(AppSigning.apkIsOfficial(context, apk, AppSigning.sha256Hex("another".toByteArray())))
+        shadowOf(context.packageManager).setPackageArchiveInfo(apk.absolutePath, signed("com.someone.else", cert))
+        assertFalse("another app, even with the right key", AppSigning.apkIsOfficial(context, apk, certHash))
+    }
+
+    /** Answers by address; anything else is a 404. Records what was asked for. */
+    private class FakeGitHub {
+        val routes = mutableMapOf<String, Pair<Int, ByteArray>>()
+        val asked = mutableListOf<String>()
+        val client: OkHttpClient = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+            val url = chain.request().url.toString()
+            synchronized(asked) { asked += url }
+            val (code, body) = routes[url] ?: (404 to "Not Found".toByteArray())
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("x")
+                .body(body.toResponseBody()).build()
+        }).build()
+    }
+
+    private val apkBytes = ByteArray(5000) { (it % 251).toByte() }
+    private fun versionJson(code: Int = 42) = """{"versionCode":$code,"commit":"170f2ff","builtAt":"2026-12-23T03:21:22Z",""" +
+        """"notes":"x","size":${apkBytes.size},"sha256":"${MessageDigest.getInstance("SHA-256").digest(apkBytes).joinToString("") { "%02x".format(it) }}"}"""
+    private val noticeJson = """{"notices":[{"id":"n1","text":"Videos may not start; fixed in 48.","fixedIn":48},{"id":"n2","text":"Second note."}]}"""
+
+    private fun waitUntil(condition: () -> Boolean) {
+        val end = System.currentTimeMillis() + 3000
+        while (!condition() && System.currentTimeMillis() < end) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(20)
+        }
+    }
+
+    @Test
+    fun `a copy signed with another key checks the notices but is never offered an update`() {
+        val github = FakeGitHub().apply {
+            routes[UpdateRule.VERSION_URL] = 200 to versionJson().toByteArray()
+            routes[NoticeRule.NOTICE_URL] = 200 to noticeJson.toByteArray()
+        }
+        val updater = AppUpdater(context, scope, github.client, installedCode = 40, installedName = "dev", official = false)
+        updater.check()
+        waitUntil { !updater.state.value.checking }
+        val s = updater.state.value
+        assertFalse(UpdateRule.VERSION_URL in github.asked)
+        assertTrue(NoticeRule.NOTICE_URL in github.asked)
+        assertEquals("n1", s.notice?.id)
+        assertFalse(s.available || s.showCard)
+        assertFalse(s.checkFailed)
+        assertTrue(s.lastCheckAt > 0L)
+        updater.update()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(updater.state.value.busy)
+        assertFalse(UpdateRule.APK_URL in github.asked)
+    }
+
+    @Test
+    fun `notices are shown, dismissed for good, kept on failure and cleared when the file goes`() {
+        val github = FakeGitHub().apply {
+            routes[UpdateRule.VERSION_URL] = 200 to versionJson(40).toByteArray()
+            routes[NoticeRule.NOTICE_URL] = 200 to noticeJson.toByteArray()
+        }
+        val updater = AppUpdater(context, scope, github.client, installedCode = 40, installedName = "dev", official = true)
+        updater.check()
+        waitUntil { !updater.state.value.checking }
+        assertEquals("n1", updater.state.value.notice?.id)
+        updater.dismissNotice("n1")
+        assertEquals("n2", updater.state.value.notice?.id)
+        // A new start: the list and the dismissal were kept.
+        val again = AppUpdater(context, scope, github.client, installedCode = 40, installedName = "dev", official = true)
+        assertEquals("n2", again.state.value.notice?.id)
+        // GitHub answering badly: silent, the last list stays.
+        github.routes[NoticeRule.NOTICE_URL] = 500 to "oops".toByteArray()
+        again.check()
+        waitUntil { !again.state.value.checking }
+        assertEquals("n2", again.state.value.notice?.id)
+        // The file removed: no notice.
+        github.routes.remove(NoticeRule.NOTICE_URL)
+        again.check()
+        waitUntil { !again.state.value.checking }
+        assertNull(again.state.value.notice)
+        // Fixed in this build: the first notice is not shown to version 48.
+        github.routes[NoticeRule.NOTICE_URL] = 200 to noticeJson.toByteArray()
+        context.getSharedPreferences("app_update", Context.MODE_PRIVATE).edit().clear().commit()
+        val fixed = AppUpdater(context, scope, github.client, installedCode = 48, installedName = "dev", official = true)
+        fixed.check()
+        waitUntil { !fixed.state.value.checking }
+        assertEquals("n2", fixed.state.value.notice?.id)
+    }
+
+    private fun updateWith(apkCheck: (File) -> Boolean): Pair<AppUpdater, FakeGitHub> {
+        val github = FakeGitHub().apply {
+            routes[UpdateRule.VERSION_URL] = 200 to versionJson(42).toByteArray()
+            routes[UpdateRule.APK_URL] = 200 to apkBytes
+        }
+        shadowOf(context.packageManager).setCanRequestPackageInstalls(true)
+        val updater = AppUpdater(context, scope, github.client, installedCode = 40, installedName = "dev", official = true, apkIsOfficial = apkCheck)
+        updater.check()
+        waitUntil { !updater.state.value.checking }
+        assertTrue(updater.state.value.available)
+        updater.update()
+        waitUntil { !updater.state.value.busy || updater.state.value.installing }
+        return updater to github
+    }
+
+    @Test
+    fun `a download signed with another key is not installed`() {
+        var checked: File? = null
+        val (updater, github) = updateWith { checked = it; false }
+        assertTrue(UpdateRule.APK_URL in github.asked)
+        // The size and SHA-256 matched, so the signature was looked at, and refused.
+        assertTrue(checked != null)
+        waitUntil { !updater.state.value.busy }
+        assertEquals(AppUpdater.NOT_OFFICIAL, updater.state.value.error)
+        assertFalse(updater.state.value.installing)
+        assertFalse("the refused download is deleted", checked!!.exists())
+        assertTrue(context.packageManager.packageInstaller.allSessions.isEmpty())
+    }
+
+    @Test
+    fun `a download signed with the key goes to Android's installer`() {
+        var checked: File? = null
+        val (updater, _) = updateWith { checked = it; true }
+        waitUntil { context.packageManager.packageInstaller.allSessions.isNotEmpty() || updater.state.value.error.isNotEmpty() }
+        assertEquals(apkBytes.size.toLong(), checked?.length())
+        assertEquals("", updater.state.value.error)
+        assertTrue(updater.state.value.installing)
+        assertEquals(1, context.packageManager.packageInstaller.allSessions.size)
+    }
+}

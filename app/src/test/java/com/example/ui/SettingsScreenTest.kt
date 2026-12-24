@@ -22,12 +22,17 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.ai.AskUiState
 import com.example.ai.GeminiClient
 import com.example.data.ShieldPreferencesState
 import com.example.data.UserPreferencesRepository
+import com.example.diagnostics.AppExit
+import com.example.diagnostics.CrashReport
+import com.example.diagnostics.CrashReports
+import com.example.diagnostics.CrashState
 import com.example.offline.UpNextCache
 import com.example.recommend.DislikeCounts
 import com.example.recommend.RecStats
@@ -64,7 +69,7 @@ class SettingsScreenTest {
     private var askLanguage: String? = null
     private var context: Context? = null
 
-    private fun show(preferences: ShieldPreferencesState = ShieldPreferencesState()) {
+    private fun show(preferences: ShieldPreferencesState = ShieldPreferencesState(), crashState: CrashState = CrashState()) {
         compose.setContent {
             context = LocalContext.current
             MaterialTheme {
@@ -104,7 +109,8 @@ class SettingsScreenTest {
                     onImportTakeoutHistory = {},
                     onSetAskLanguage = { askLanguage = it },
                     hiddenChannels = 2,
-                    recStats = RecStats(shown = 116, opened = 1, dislikes = DislikeCounts(3, 1)) to RecStats(shown = 40, opened = 2)
+                    recStats = RecStats(shown = 116, opened = 1, dislikes = DislikeCounts(3, 1)) to RecStats(shown = 40, opened = 2),
+                    crashState = crashState
                 )
             }
         }
@@ -222,6 +228,60 @@ class SettingsScreenTest {
     }
 
     @Test
+    fun `Copy heads the numbers with the build, phone, WebView, installer, key and settings, never the post box`() {
+        show(ShieldPreferencesState(syncServerUrl = "https://ss-1a2b3c4d.workers.dev", sponsorSkipEnabled = false))
+        scrollTo("settings_diagnostics_row")
+        compose.onNodeWithTag("settings_diagnostics_row").performClick()
+        scrollTo("diagnostics_copy")
+        compose.onNodeWithTag("diagnostics_copy").performClick()
+        compose.waitForIdle()
+        val text = context!!.getSystemService(ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.toString()
+        val header = text.substringBefore("\nLast video start")
+        listOf(
+            "StreamShield ${com.example.BuildConfig.VERSION_NAME} (${com.example.BuildConfig.VERSION_CODE}), commit ${com.example.BuildConfig.GIT_COMMIT}",
+            "\nPhone: ",
+            "(API 35)",
+            "\nWebView: ",
+            "\nInstalled by: ",
+            "\nSigned with StreamShield's key: ",
+            "\nSettings: ad blocking on · SponsorBlock off · background play on · auto PiP on · autoplay on · speed 1.0x kept · theme match device · sync off",
+            "\nCopied: "
+        ).forEach { assertTrue("missing: $it\n$header", header.contains(it)) }
+        assertFalse(text.contains("workers.dev"))
+    }
+
+    @Test
+    fun `crash reports and Android's records are in Diagnostics, and the last report can be copied whole`() {
+        val at = 1_766_570_000_000L
+        show(
+            crashState = CrashState(
+                reports = listOf(CrashReport(at, "IllegalStateException at MainActivity.kt:123", "THE WHOLE REPORT")),
+                exits = listOf(AppExit(at, android.app.ApplicationExitInfo.REASON_ANR, 100, ""))
+            )
+        )
+        scrollTo("settings_diagnostics_row")
+        compose.onNodeWithTag("settings_diagnostics_row").performClick()
+        scrollTo("diagnostics_copy_crash")
+        compose.onNodeWithText("Crash reports on this phone").assertExists()
+        compose.onNodeWithText("${CrashReports.shortTime(at)} · IllegalStateException at MainActivity.kt:123").assertExists()
+        compose.onNodeWithText("App stops recorded by Android").assertExists()
+        compose.onNodeWithText("${CrashReports.shortTime(at)} · not responding (ANR), on screen").assertExists()
+        val clipboard = context!!.getSystemService(ClipboardManager::class.java)
+        // The card is taller than the screen: bring the button itself into view.
+        compose.onNodeWithTag("diagnostics_copy_crash").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals("THE WHOLE REPORT", clipboard.primaryClip!!.getItemAt(0).text.toString())
+        // The numbers' Copy lists the crashes but leaves the whole report to its own button.
+        scrollTo("diagnostics_copy")
+        compose.onNodeWithTag("diagnostics_copy").performClick()
+        compose.waitForIdle()
+        val text = clipboard.primaryClip!!.getItemAt(0).text.toString()
+        assertTrue(text, text.contains("Crash reports on this phone\n${CrashReports.shortTime(at)} · IllegalStateException"))
+        assertTrue(text, text.contains("App stops recorded by Android\n"))
+        assertFalse(text.contains("THE WHOLE REPORT"))
+    }
+
+    @Test
     fun `the still-watching row shows its time and opens its choices`() {
         show(ShieldPreferencesState(stillWatchingMinutes = 45))
         scrollTo("setting_still_watching_row")
@@ -305,7 +365,7 @@ class SettingsScreenTest {
         compose.onNodeWithText("Not checked yet").assertExists()
         compose.onNodeWithTag("setting_update_action").performClick()
         assertEquals(1, checks)
-        state = com.example.update.UpdateUiState(installedCode = 40, latest = newer, lastCheckAt = System.currentTimeMillis())
+        state = com.example.update.UpdateUiState(installedCode = 40, officialKey = true, latest = newer, lastCheckAt = System.currentTimeMillis())
         compose.waitForIdle()
         compose.onNodeWithText("Version 42 is available").assertExists()
         compose.onNodeWithTag("setting_update_action").performClick()
@@ -316,6 +376,57 @@ class SettingsScreenTest {
         compose.waitForIdle()
         compose.onNodeWithText("Built outside GitHub: no updates from here").assertExists()
         compose.onAllNodesWithTag("setting_update_checks").assertCountEquals(0)
+    }
+
+    @Test
+    fun `the App card names the commit, and a copy signed with another key is not offered GitHub's updates`() {
+        val dismissed = mutableListOf<String>()
+        val newer = com.example.update.UpdateRule.parse(
+            """{"versionCode":48,"builtAt":"2026-12-23T03:21:22Z","notes":"x","size":10,"sha256":"${"ab".repeat(32)}"}"""
+        )
+        var state by androidx.compose.runtime.mutableStateOf(
+            com.example.update.UpdateUiState(
+                installedCode = 46, installedName = "dev-78892a3", installedCommit = "78892a3c1d2e",
+                officialKey = false, latest = newer,
+                notice = com.example.update.ReleaseNotice("n1", "Videos may not start; fixed in 48.")
+            )
+        )
+        compose.setContent {
+            MaterialTheme {
+                SettingsScreen(
+                    preferences = ShieldPreferencesState(),
+                    blockCounts = BlockCounts(ads = 0, requests = 0),
+                    lastStart = null,
+                    pipStats = PipStats(0, 0, 0),
+                    recentBlocked = emptyList(),
+                    onClose = {}, onToggleAdBlock = {}, onToggleSponsorSkip = {}, onToggleBackgroundPlay = {},
+                    onToggleAutoPip = {}, onOpenSpeedSheet = {}, onSetThemeMode = {}, onResetCounts = {},
+                    onToggleAutoplay = {}, onToggleShowStartTime = {}, onSetSmartSize = {}, onRefreshSmart = {},
+                    onResetDownloadQuality = {}, onExportBackup = {}, onImportBackup = {}, onToggleAutoBackup = {},
+                    onChooseBackupFolder = {}, onBackupNow = {}, onImportTakeoutHistory = {},
+                    updateState = state,
+                    onDismissNotice = { id -> dismissed += id; state = state.copy(notice = null) }
+                )
+            }
+        }
+        scrollTo("setting_app_version")
+        compose.onNodeWithText("Version 46 · dev-78892a3").assertExists()
+        compose.onNodeWithText("Signed with another key: updates come from where this copy came from").assertExists()
+        compose.onAllNodesWithTag("setting_update_action").assertCountEquals(0)
+        compose.onAllNodesWithText("Version 48 is available").assertCountEquals(0)
+        // The note from StreamShield, as on the You tab.
+        scrollTo("setting_notice")
+        compose.onNodeWithText("Videos may not start; fixed in 48.").assertExists()
+        compose.onNodeWithTag("setting_notice_dismiss").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("n1"), dismissed)
+        compose.onAllNodesWithTag("setting_notice").assertCountEquals(0)
+        // Signed with the key: the same newer build is offered.
+        state = state.copy(officialKey = true)
+        compose.waitForIdle()
+        scrollTo("setting_app_version")
+        compose.onNodeWithText("Version 48 is available").assertExists()
+        compose.onNodeWithTag("setting_update_action").assertExists()
     }
 
     @Test

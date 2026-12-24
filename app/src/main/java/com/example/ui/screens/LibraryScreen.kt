@@ -71,7 +71,9 @@ import com.example.data.formatAgo
 import com.example.ui.DownloadTarget
 import com.example.ui.LibraryRoute
 import com.example.ui.theme.BrandAccent
+import com.example.ui.components.CrashCard
 import com.example.ui.components.EmptyState
+import com.example.ui.components.ReleaseNoticeCard
 import com.example.ui.components.MenuAction
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.VideoCard
@@ -111,6 +113,11 @@ fun LibraryScreen(
     update: com.example.update.UpdateUiState = com.example.update.UpdateUiState(),
     onUpdate: () -> Unit = {},
     onUpdateLater: () -> Unit = {},
+    /** A note from StreamShield (update/ReleaseNotices.kt) is [update]'s notice; Dismiss hides it. */
+    onDismissNotice: (String) -> Unit = {},
+    /** The last crash's report, until dismissed (diagnostics/CrashReports.kt). */
+    crash: com.example.diagnostics.CrashReport? = null,
+    onDismissCrash: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     when (route) {
@@ -126,6 +133,9 @@ fun LibraryScreen(
             update = update,
             onUpdate = onUpdate,
             onUpdateLater = onUpdateLater,
+            onDismissNotice = onDismissNotice,
+            crash = crash,
+            onDismissCrash = onDismissCrash,
             modifier = modifier
         )
         // Shown by the activity (DownloadsScreen); nothing to draw here.
@@ -173,6 +183,9 @@ private fun LibraryRoot(
     update: com.example.update.UpdateUiState,
     onUpdate: () -> Unit,
     onUpdateLater: () -> Unit,
+    onDismissNotice: (String) -> Unit,
+    crash: com.example.diagnostics.CrashReport?,
+    onDismissCrash: () -> Unit,
     modifier: Modifier
 ) {
     var creating by remember { mutableStateOf(false) }
@@ -193,8 +206,15 @@ private fun LibraryRoot(
             }
         }
 
+        // A note about a YouTube breakage first, then the update that may fix it, then a crash.
+        update.notice?.let { notice ->
+            item(key = "notice_card") { ReleaseNoticeCard(notice, onDismiss = { onDismissNotice(notice.id) }) }
+        }
         if (update.showCard) {
             item(key = "update_card") { UpdateCard(update, onUpdate = onUpdate, onLater = onUpdateLater) }
+        }
+        if (crash != null) {
+            item(key = "crash_card") { CrashCard(crash, onDismiss = onDismissCrash) }
         }
 
         item {

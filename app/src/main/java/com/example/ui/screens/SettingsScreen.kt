@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AvTimer
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.ExpandMore
@@ -99,6 +100,9 @@ import com.example.data.durationLabel
 import com.example.data.formatAgo
 import com.example.data.formatCount
 import com.example.data.formatSpeedBadge
+import com.example.diagnostics.AppReport
+import com.example.diagnostics.CrashReports
+import com.example.diagnostics.CrashState
 import com.example.download.SmartDownloads
 import com.example.offline.UpNextCache
 import com.example.recommend.DislikeCounts
@@ -191,6 +195,10 @@ fun SettingsScreen(
     onToggleUpdateChecks: (Boolean) -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
     onStartUpdate: () -> Unit = {},
+    /** "Dismiss" on the release notice shown in the App card ([updateState]'s notice). */
+    onDismissNotice: (String) -> Unit = {},
+    /** Crash reports kept on this phone and Android's records of crashes (Diagnostics). */
+    crashState: CrashState = CrashState(),
     /** Library sync (sync/SyncController.kt): the Sync card and its Diagnostics lines. */
     sync: SyncUiState = SyncUiState(),
     syncActions: SyncSettingsActions = SyncSettingsActions(),
@@ -457,7 +465,8 @@ fun SettingsScreen(
                         checksOn = preferences.updateChecks,
                         onToggleChecks = onToggleUpdateChecks,
                         onCheckNow = onCheckForUpdates,
-                        onUpdate = onStartUpdate
+                        onUpdate = onStartUpdate,
+                        onDismissNotice = onDismissNotice
                     )
                 }
 
@@ -482,6 +491,9 @@ fun SettingsScreen(
                         askTrace = askTrace,
                         recentBlocked = recentBlocked,
                         sync = sync,
+                        crashes = crashState,
+                        // The Copy header's settings line (never the post box or keys).
+                        settingsLine = AppReport.settingsLine(preferences, sync.on),
                         showStartTime = preferences.showStartTime,
                         onToggleShowStartTime = onToggleShowStartTime
                     )
@@ -680,13 +692,16 @@ internal sealed interface DiagnosticItem {
     data class Value(val label: String, val value: String) : DiagnosticItem
     /** A line of its own: [strong] for a video's title; [oneLine] is cut on screen, copied whole. */
     data class Line(val text: String, val strong: Boolean = false, val oneLine: Boolean = false) : DiagnosticItem
+    /** A button that copies [text] (a crash report); on screen only, not in the copied text. */
+    data class Copy(val label: String, val text: String, val tag: String) : DiagnosticItem
 }
 
 /**
  * Everything Diagnostics shows: how the last video started (helps tell ad-related delays from
  * other ones), picture-in-picture, missed taps, background autoplay, the up-next cache and
- * downloaded songs, the recommendation lists' week, the last Ask answers and recently blocked
- * requests. The first item is always the "Last video start" heading.
+ * downloaded songs, the recommendation lists' week, the last Ask answers, crashes (the reports
+ * kept on this phone and Android's own records) and recently blocked requests. The first item is
+ * always the "Last video start" heading.
  */
 internal fun diagnosticItems(
     lastStart: StartDiagnostics?,
@@ -698,7 +713,8 @@ internal fun diagnosticItems(
     recStats: Pair<RecStats, RecStats>? = null,
     askTrace: List<String> = emptyList(),
     recentBlocked: List<String> = emptyList(),
-    sync: SyncUiState = SyncUiState()
+    sync: SyncUiState = SyncUiState(),
+    crashes: CrashState = CrashState()
 ): List<DiagnosticItem> = buildList {
     fun seconds(ms: Int, missing: String = "?") =
         if (ms >= 0) String.format(Locale.US, "%.1f s", ms / 1000.0) else missing
@@ -792,6 +808,17 @@ internal fun diagnosticItems(
         // SPEC 4: a library that needs more than 4 parts sends no snapshot (changes still sync).
         if (sync.snapshotTooLargeAt > 0) add(DiagnosticItem.Value("Library too big for a snapshot", formatAgo(sync.snapshotTooLargeAt)))
     }
+    if (crashes.reports.isNotEmpty()) {
+        // Kept on this phone only (diagnostics/CrashReports.kt); the newest can be copied whole.
+        add(DiagnosticItem.Heading("Crash reports on this phone"))
+        crashes.reports.forEach { add(DiagnosticItem.Line("${CrashReports.shortTime(it.at)} · ${it.summary}", oneLine = true)) }
+        add(DiagnosticItem.Copy("Copy last report", crashes.reports.first().text, "diagnostics_copy_crash"))
+    }
+    if (crashes.exits.isNotEmpty()) {
+        // Android 11+: how the app's process ended lately, the notable kinds only.
+        add(DiagnosticItem.Heading("App stops recorded by Android"))
+        crashes.exits.forEach { add(DiagnosticItem.Line(CrashReports.exitLine(it), oneLine = true)) }
+    }
     if (recentBlocked.isNotEmpty()) {
         add(DiagnosticItem.Heading("Recently blocked"))
         recentBlocked.take(8).forEach { add(DiagnosticItem.Line(it, oneLine = true)) }
@@ -806,6 +833,7 @@ internal fun diagnosticsText(header: String, items: List<DiagnosticItem>): Strin
             is DiagnosticItem.Heading -> append("\n\n").append(item.text)
             is DiagnosticItem.Value -> append('\n').append(item.label).append(": ").append(item.value)
             is DiagnosticItem.Line -> append('\n').append(item.text)
+            is DiagnosticItem.Copy -> Unit
         }
     }
 }
@@ -833,6 +861,8 @@ private fun DiagnosticsCard(
     askTrace: List<String>,
     recentBlocked: List<String>,
     sync: SyncUiState,
+    crashes: CrashState,
+    settingsLine: String,
     showStartTime: Boolean,
     onToggleShowStartTime: (Boolean) -> Unit
 ) {
@@ -888,7 +918,8 @@ private fun DiagnosticsCard(
                 )
                 SettingFullDivider()
                 DiagnosticsData(
-                    diagnosticItems(lastStart, pipStats, tapFixes, autoplay, upNext, fallback, recStats, askTrace, recentBlocked, sync)
+                    diagnosticItems(lastStart, pipStats, tapFixes, autoplay, upNext, fallback, recStats, askTrace, recentBlocked, sync, crashes),
+                    settingsLine = settingsLine
                 )
             }
         }
@@ -897,10 +928,11 @@ private fun DiagnosticsCard(
 
 /**
  * The numbers, across the card (they need the width): not on the rows' text column. The first
- * heading shares its line with Copy.
+ * heading shares its line with Copy, which copies them under a header saying which build, phone,
+ * Android and WebView they come from ([AppReport.header], with [settingsLine]).
  */
 @Composable
-private fun DiagnosticsData(items: List<DiagnosticItem>) {
+private fun DiagnosticsData(items: List<DiagnosticItem>, settingsLine: String) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     Column(modifier = Modifier.fillMaxWidth().padding(start = SettingRowSpec.Edge, end = SettingRowSpec.Edge, bottom = 8.dp)) {
@@ -915,9 +947,8 @@ private fun DiagnosticsData(items: List<DiagnosticItem>) {
             SettingTextAction(
                 text = "Copy",
                 onClick = {
-                    val header = "StreamShield ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}), " +
-                        "Android ${Build.VERSION.RELEASE}, " +
-                        java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(java.util.Date())
+                    // Worked out at start (the ViewModel warms it up), so this is quick.
+                    val header = AppReport.diagnosticsHeader(context, settingsLine)
                     clipboard.setText(AnnotatedString(diagnosticsText(header, items)))
                     // Android 13 and later show their own note when something is copied.
                     if (Build.VERSION.SDK_INT < 33) Toast.makeText(context, "Diagnostics copied", Toast.LENGTH_SHORT).show()
@@ -936,6 +967,16 @@ private fun DiagnosticsData(items: List<DiagnosticItem>) {
                     )
                 }
                 is DiagnosticItem.Value -> DiagnosticLine(item.label, item.value)
+                is DiagnosticItem.Copy -> Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                    SettingTextAction(
+                        text = item.label,
+                        onClick = {
+                            clipboard.setText(AnnotatedString(item.text))
+                            if (Build.VERSION.SDK_INT < 33) Toast.makeText(context, "Report copied", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.testTag(item.tag)
+                    )
+                }
                 is DiagnosticItem.Line -> Text(
                     text = item.text,
                     style = if (item.strong) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodySmall,
@@ -1071,8 +1112,10 @@ private fun AskSettingsCard(
 }
 
 /**
- * Settings' "App" card: this version, "Check for updates" (once a day, from GitHub) and Check now /
- * Update. Builds made elsewhere than GitHub (versionCode 1) do not look for updates.
+ * Settings' "App" card: this version with its commit, "Check for updates" (once a day, from
+ * GitHub) and Check now / Update, and a note from StreamShield when there is one (also on the You
+ * tab). Builds made elsewhere than GitHub (versionCode 1) do not look for updates, and a copy
+ * signed with another key is not offered GitHub's (it updates from where it came from).
  */
 @Composable
 private fun AppUpdateCard(
@@ -1080,12 +1123,15 @@ private fun AppUpdateCard(
     checksOn: Boolean,
     onToggleChecks: (Boolean) -> Unit,
     onCheckNow: () -> Unit,
-    onUpdate: () -> Unit
+    onUpdate: () -> Unit,
+    onDismissNotice: (String) -> Unit
 ) {
     val looks = com.example.update.UpdateRule.looksForUpdates(state.installedCode)
+    val otherKey = looks && state.officialKey == false
     SettingsSectionCard(title = "App") {
         val status = when {
             !looks -> "Built outside GitHub: no updates from here"
+            otherKey -> "Signed with another key: updates come from where this copy came from"
             state.progress >= 0f -> "Downloading the update… ${(state.progress * 100).toInt()}%"
             state.installing -> "Installing the update…"
             state.checking -> "Checking…"
@@ -1096,10 +1142,10 @@ private fun AppUpdateCard(
         }
         SettingRow(
             icon = Icons.Default.SystemUpdate,
-            title = "Version ${state.installedCode}",
+            title = state.versionTitle,
             subtitle = status,
             modifier = Modifier.testTag("setting_app_version"),
-            trailing = if (looks && !state.busy) {
+            trailing = if (looks && !otherKey && !state.busy) {
                 {
                     SettingTextAction(
                         text = if (state.available) "Update" else "Check now",
@@ -1118,6 +1164,24 @@ private fun AppUpdateCard(
                 checked = checksOn,
                 onCheckedChange = onToggleChecks,
                 testTag = "setting_update_checks"
+            )
+        }
+        state.notice?.let { notice ->
+            SettingDivider()
+            SettingRow(
+                icon = Icons.Default.Campaign,
+                title = "From StreamShield",
+                subtitle = notice.text,
+                subtitleMaxLines = 6,
+                alignTop = true,
+                modifier = Modifier.testTag("setting_notice"),
+                trailing = {
+                    SettingTextAction(
+                        text = "Dismiss",
+                        onClick = { onDismissNotice(notice.id) },
+                        modifier = Modifier.testTag("setting_notice_dismiss")
+                    )
+                }
             )
         }
     }

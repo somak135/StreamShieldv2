@@ -18,6 +18,7 @@ import com.example.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,6 +36,15 @@ import java.util.concurrent.TimeUnit
 data class UpdateUiState(
     val installedCode: Int = 0,
     val installedName: String = "",
+    /** The commit this build was made from (BuildConfig.GIT_COMMIT; "unknown" in AI Studio). */
+    val installedCommit: String = "",
+    /**
+     * This copy is signed with StreamShield's key ([AppSigning]); null until known. Updates are
+     * offered only when true: a copy signed with another key updates from where it came from.
+     */
+    val officialKey: Boolean? = null,
+    /** A release notice for this build (`notice.json`, [NoticeRule]) not dismissed; null for none. */
+    val notice: ReleaseNotice? = null,
     val latest: LatestBuild? = null,
     val dismissedCode: Int = 0,
     val lastCheckAt: Long = 0L,
@@ -48,21 +58,27 @@ data class UpdateUiState(
     val needsPermission: Boolean = false,
     val error: String = ""
 ) {
-    val available: Boolean get() = UpdateRule.isNewer(latest, installedCode)
+    val available: Boolean get() = officialKey == true && UpdateRule.isNewer(latest, installedCode)
     val busy: Boolean get() = progress >= 0f || installing
     /** The You tab's card: an update not set aside, or one being fetched or installed. */
     val showCard: Boolean get() =
-        UpdateRule.showCard(latest, installedCode, dismissedCode) || busy || (available && (needsPermission || error.isNotEmpty()))
+        (officialKey == true && UpdateRule.showCard(latest, installedCode, dismissedCode)) || busy ||
+            (available && (needsPermission || error.isNotEmpty()))
+    /** "Version 46 · dev-78892a3" (Settings → App). */
+    val versionTitle: String get() = UpdateRule.versionTitle(installedCode, installedName, installedCommit)
 }
 
 /**
  * Looks for a newer build on GitHub, downloads it and installs it (Settings → "Check for updates"
- * and the You tab's card; [UpdateRule] says when). The download must match the published size
- * and SHA-256, and Android itself only installs it over this app if it is signed with the same
- * key. The install goes through Android's [PackageInstaller]: once StreamShield may install apps
- * (Android's "Install unknown apps", asked the first time), Android 12+ installs its own update
- * without asking again ([PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED] with the
- * UPDATE_PACKAGES_WITHOUT_USER_ACTION permission); older versions show their own confirmation.
+ * and the You tab's card; [UpdateRule] says when). Only a copy signed with StreamShield's key
+ * ([AppSigning]) is offered updates. The download must match the published size and SHA-256 and
+ * be StreamShield signed with that key (Android itself also only installs it over this app if it
+ * is signed with the same key). The same check fetches the release notices ([NoticeRule]); their
+ * failures are silent. The install goes through Android's [PackageInstaller]: once StreamShield
+ * may install apps (Android's "Install unknown apps", asked the first time), Android 12+ installs
+ * its own update without asking again ([PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED]
+ * with the UPDATE_PACKAGES_WITHOUT_USER_ACTION permission); older versions show their own
+ * confirmation.
  * Android then stops the app; [PackageReplacedReceiver] posts "StreamShield updated".
  *
  * Main thread, except the network and file work (on [Dispatchers.IO]).
@@ -72,14 +88,25 @@ class AppUpdater(
     private val scope: CoroutineScope,
     private val http: OkHttpClient = DEFAULT_HTTP,
     private val installedCode: Int = BuildConfig.VERSION_CODE,
-    private val installedName: String = BuildConfig.VERSION_NAME
+    private val installedName: String = BuildConfig.VERSION_NAME,
+    installedCommit: String = BuildConfig.GIT_COMMIT,
+    /** Whether this copy carries StreamShield's key; null: ask Android (off the main thread). */
+    official: Boolean? = null,
+    /** Whether a downloaded APK is StreamShield signed with its key ([AppSigning]; a stand-in in tests). */
+    private val apkIsOfficial: (File) -> Boolean = { AppSigning.apkIsOfficial(context, it) }
 ) {
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    /** The last notice list fetched (kept between starts, so a notice shows without a new check). */
+    private var notices: List<ReleaseNotice> = prefs.getString(KEY_NOTICES, null)?.let(NoticeRule::parse).orEmpty()
 
     private val _state = MutableStateFlow(
         UpdateUiState(
             installedCode = installedCode,
             installedName = installedName,
+            installedCommit = installedCommit,
+            officialKey = official,
+            notice = pickNotice(),
             latest = prefs.getString(KEY_LATEST, null)?.let(UpdateRule::parse),
             dismissedCode = prefs.getInt(KEY_DISMISSED, 0),
             lastCheckAt = prefs.getLong(KEY_LAST_CHECK, 0L)
@@ -89,7 +116,18 @@ class AppUpdater(
 
     private var job: Job? = null
 
+    /** The notice request: short timeouts, it must never hold up the update check. */
+    private val noticeHttp: OkHttpClient by lazy {
+        http.newBuilder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .callTimeout(8, TimeUnit.SECONDS)
+            .build()
+    }
+
     init {
+        // Which key signed this copy: a package manager call, so not on the main thread.
+        if (official == null) scope.launch { resolveOfficial() }
         // Just updated by this app: a short note, and "StreamShield updated" is no longer needed
         // (Android may reopen the app by itself; the notification is for when it does not).
         uiStarted = true
@@ -114,25 +152,60 @@ class AppUpdater(
         if (UpdateRule.shouldCheck(now, _state.value.lastCheckAt, enabled, installedCode)) check()
     }
 
-    /** Looks now ("Check now" in Settings, or when due). */
+    /**
+     * Looks now ("Check now" in Settings, or when due): the release notices, and the newest build
+     * when this copy is signed with StreamShield's key (other copies are never offered one).
+     */
     fun check() {
         if (_state.value.checking || _state.value.busy || !UpdateRule.looksForUpdates(installedCode)) return
         _state.update { it.copy(checking = true) }
         scope.launch {
-            val latest = runCatching { withContext(Dispatchers.IO) { fetchLatest() } }
+            val official = _state.value.officialKey ?: resolveOfficial()
+            // Side by side: the notice request has short timeouts of its own.
+            val noticesAsk = async(Dispatchers.IO) { runCatching { fetchNotices() }.getOrNull() }
+            val latest = if (!official) null else runCatching { withContext(Dispatchers.IO) { fetchLatest() } }
                 .onFailure { android.util.Log.w("StreamShield", "Update check failed: ${it.javaClass.simpleName}: ${it.message?.take(120)}") }
                 .getOrNull()
+            // A failed notice request is silent and keeps the last list.
+            val fetched = noticesAsk.await()
+            if (fetched != null) {
+                notices = fetched
+                prefs.edit().putString(KEY_NOTICES, NoticeRule.toJson(fetched)).apply()
+            }
+            // Only a check that worked counts for "once a day": a failed one is tried again at
+            // the next hourly look. Without updates to offer, the notices were the check.
+            val now = System.currentTimeMillis()
             if (latest != null) {
-                // Only a check that worked counts for "once a day": a failed one is tried again
-                // at the next hourly look.
-                val now = System.currentTimeMillis()
                 prefs.edit().putLong(KEY_LAST_CHECK, now).putString(KEY_LATEST, latestJson(latest)).apply()
                 android.util.Log.i("StreamShield", "Update check: newest ${latest.versionCode}, this is $installedCode")
-                _state.update { it.copy(checking = false, checkFailed = false, lastCheckAt = now, latest = latest) }
+                _state.update { it.copy(checking = false, checkFailed = false, lastCheckAt = now, latest = latest, notice = pickNotice()) }
+            } else if (!official && fetched != null) {
+                prefs.edit().putLong(KEY_LAST_CHECK, now).apply()
+                _state.update { it.copy(checking = false, checkFailed = false, lastCheckAt = now, notice = pickNotice()) }
             } else {
-                _state.update { it.copy(checking = false, checkFailed = true) }
+                _state.update { it.copy(checking = false, checkFailed = true, notice = pickNotice()) }
             }
         }
+    }
+
+    /** "Dismiss" on a release notice: it is not shown again (remembered by its id). */
+    fun dismissNotice(id: String) {
+        val kept = (dismissedNotices() - id + id).takeLast(NoticeRule.KEEP_DISMISSED)
+        prefs.edit().putString(KEY_DISMISSED_NOTICES, kept.joinToString("\n")).apply()
+        _state.update { it.copy(notice = pickNotice()) }
+    }
+
+    private fun dismissedNotices(): List<String> =
+        prefs.getString(KEY_DISMISSED_NOTICES, null)?.split('\n')?.filter { it.isNotBlank() }.orEmpty()
+
+    private fun pickNotice(): ReleaseNotice? =
+        NoticeRule.pick(notices, installedCode, NoticeRule.today(), dismissedNotices())
+
+    /** Which key signed this copy (Android's answer; one it won't give counts as not ours). */
+    private suspend fun resolveOfficial(): Boolean {
+        val official = withContext(Dispatchers.IO) { AppSigning.installedIsOfficial(context) } ?: false
+        _state.update { it.copy(officialKey = official) }
+        return official
     }
 
     /** "Later": the card goes until a newer build comes. */
@@ -148,7 +221,8 @@ class AppUpdater(
      */
     fun update() {
         val latest = _state.value.latest ?: return
-        if (_state.value.busy || !UpdateRule.isNewer(latest, installedCode)) return
+        // available: newer, and this copy is signed with StreamShield's key.
+        if (_state.value.busy || !_state.value.available) return
         if (!canInstall()) {
             _state.update { it.copy(needsPermission = true, error = "") }
             try {
@@ -166,6 +240,12 @@ class AppUpdater(
             val result = runCatching {
                 withContext(Dispatchers.IO) {
                     val apk = download(latest) { p -> _state.update { s -> s.copy(progress = p) } }
+                    // Size and SHA-256 matched what GitHub published; it must also be StreamShield
+                    // signed with its key (a replaced release file would fail here).
+                    if (!apkIsOfficial(apk)) {
+                        apk.delete()
+                        throw UpdateException(NOT_OFFICIAL)
+                    }
                     _state.update { it.copy(progress = -1f, installing = true) }
                     install(apk)
                 }
@@ -182,6 +262,9 @@ class AppUpdater(
 
     /** The app is in front again: after Android's "Install unknown apps" page, go on. */
     fun onAppShown() {
+        // A notice past its last day goes (the app may have stayed open overnight).
+        val notice = pickNotice()
+        if (notice != _state.value.notice) _state.update { it.copy(notice = notice) }
         if (_state.value.needsPermission && canInstall()) {
             _state.update { it.copy(needsPermission = false) }
             update()
@@ -190,6 +273,21 @@ class AppUpdater(
 
     private fun canInstall(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
+
+    /**
+     * `notice.json`: its notices (none when the file is gone or broken); other failures throw,
+     * and the last list stays.
+     */
+    private fun fetchNotices(): List<ReleaseNotice> {
+        val request = Request.Builder().url(NoticeRule.NOTICE_URL).header("Cache-Control", "no-cache").build()
+        noticeHttp.newCall(request).execute().use { response ->
+            if (response.code == 404) return emptyList()
+            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+            val body = response.peekBody(NoticeRule.MAX_BYTES + 1).string()
+            if (body.length > NoticeRule.MAX_BYTES) return emptyList()
+            return NoticeRule.parse(body)
+        }
+    }
 
     private fun fetchLatest(): LatestBuild? {
         val request = Request.Builder().url(UpdateRule.VERSION_URL).header("Cache-Control", "no-cache").build()
@@ -279,8 +377,11 @@ class AppUpdater(
         private const val KEY_LAST_CHECK = "last_check_at"
         private const val KEY_STARTED_AT = "install_started_at"
         private const val KEY_UPDATED_TO = "updated_to"
+        private const val KEY_NOTICES = "notices"
+        private const val KEY_DISMISSED_NOTICES = "dismissed_notices"
         const val ACTION_INSTALL_STATUS = "com.example.update.INSTALL_STATUS"
         private const val MISMATCH = "The download didn't match the published update. Try again."
+        internal const val NOT_OFFICIAL = "The download isn't signed with StreamShield's key, so it wasn't installed."
         private const val CHANNEL_ID = "app_updates"
         private const val NOTIFICATION_ID = 7301
         /** "StreamShield updated" only shortly after an install started from the app. */
