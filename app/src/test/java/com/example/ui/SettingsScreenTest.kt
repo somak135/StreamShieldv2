@@ -120,6 +120,17 @@ class SettingsScreenTest {
         compose.onNodeWithTag("settings_list").performScrollToNode(hasTestTag(tag))
     }
 
+    /**
+     * What Diagnostics' Copy put on the clipboard. The header's package manager calls go off the
+     * main thread when they were not made at start yet, so the text can arrive a moment later.
+     */
+    private fun copiedDiagnostics(): String {
+        val clipboard = context!!.getSystemService(ClipboardManager::class.java)
+        fun current() = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+        compose.waitUntil(timeoutMillis = 5_000) { current()?.startsWith("StreamShield ") == true }
+        return current()!!
+    }
+
     @Test
     fun `Diagnostics is the last row, folded until it is tapped`() {
         show()
@@ -209,10 +220,7 @@ class SettingsScreenTest {
         compose.onNodeWithTag("settings_diagnostics_row").performClick()
         scrollTo("diagnostics_copy")
         compose.onNodeWithTag("diagnostics_copy").assertIsDisplayed().performClick()
-        compose.waitForIdle()
-        val clipboard = context!!.getSystemService(ClipboardManager::class.java)
-        val text = clipboard.primaryClip!!.getItemAt(0).text.toString()
-        assertTrue(text, text.startsWith("StreamShield "))
+        val text = copiedDiagnostics()
         listOf(
             "Last video start",
             "A video",
@@ -234,8 +242,7 @@ class SettingsScreenTest {
         compose.onNodeWithTag("settings_diagnostics_row").performClick()
         scrollTo("diagnostics_copy")
         compose.onNodeWithTag("diagnostics_copy").performClick()
-        compose.waitForIdle()
-        val text = context!!.getSystemService(ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.toString()
+        val text = copiedDiagnostics()
         val header = text.substringBefore("\nLast video start")
         listOf(
             "StreamShield ${com.example.BuildConfig.VERSION_NAME} (${com.example.BuildConfig.VERSION_CODE}), commit ${com.example.BuildConfig.GIT_COMMIT}",
@@ -274,8 +281,7 @@ class SettingsScreenTest {
         // The numbers' Copy lists the crashes but leaves the whole report to its own button.
         scrollTo("diagnostics_copy")
         compose.onNodeWithTag("diagnostics_copy").performClick()
-        compose.waitForIdle()
-        val text = clipboard.primaryClip!!.getItemAt(0).text.toString()
+        val text = copiedDiagnostics()
         assertTrue(text, text.contains("Crash reports on this phone\n${CrashReports.shortTime(at)} · IllegalStateException"))
         assertTrue(text, text.contains("App stops recorded by Android\n"))
         assertFalse(text.contains("THE WHOLE REPORT"))

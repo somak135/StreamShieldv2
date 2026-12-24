@@ -2,10 +2,12 @@ package com.example.update
 
 import android.content.Context
 import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.content.pm.Signature
 import android.content.pm.SigningInfo
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
+import com.example.ui.screens.appUpdateStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -99,6 +101,92 @@ class UpdateSafetyTest {
         assertFalse(AppSigning.apkIsOfficial(context, apk, AppSigning.sha256Hex("another".toByteArray())))
         shadowOf(context.packageManager).setPackageArchiveInfo(apk.absolutePath, signed("com.someone.else", cert))
         assertFalse("another app, even with the right key", AppSigning.apkIsOfficial(context, apk, certHash))
+    }
+
+    @Test
+    fun `an archive's certificates are asked for the way every Android version reads them`() {
+        // Android 9, 10 and the first Android 13 release read an archive's certificates only for
+        // GET_SIGNATURES; GET_SIGNING_CERTIFICATES alone gave no signingInfo there.
+        @Suppress("DEPRECATION")
+        val signatures = PackageManager.GET_SIGNATURES
+        listOf(24, 26, 27, 28, 29, 30, 31, 33, 34, 35, 36).forEach { sdk ->
+            assertTrue("API $sdk", AppSigning.archiveFlags(sdk) and signatures != 0)
+        }
+        listOf(28, 29, 33, 36).forEach { sdk ->
+            assertTrue("API $sdk", AppSigning.archiveFlags(sdk) and PackageManager.GET_SIGNING_CERTIFICATES != 0)
+        }
+        assertEquals(0, AppSigning.archiveFlags(27) and PackageManager.GET_SIGNING_CERTIFICATES)
+    }
+
+    @Test
+    fun `without signingInfo the signatures Android gave are read`() {
+        @Suppress("DEPRECATION")
+        val info = PackageInfo().apply {
+            packageName = context.packageName
+            signatures = arrayOf(Signature(cert))
+        }
+        assertNull(info.signingInfo)
+        assertEquals(listOf(certHash), AppSigning.signers(info)?.map { AppSigning.sha256Hex(it) })
+        val apk = File(context.cacheDir, "old-android.apk").apply { writeText("x") }
+        shadowOf(context.packageManager).setPackageArchiveInfo(apk.absolutePath, info)
+        assertTrue(AppSigning.apkIsOfficial(context, apk, certHash))
+        assertFalse(AppSigning.apkIsOfficial(context, apk))
+        // Neither: Android said nothing about the signers.
+        assertNull(AppSigning.signers(PackageInfo()))
+    }
+
+    @Test
+    fun `when Android won't say which key signed this copy, nothing is offered and the next check asks again`() {
+        val github = FakeGitHub().apply {
+            routes[UpdateRule.VERSION_URL] = 200 to versionJson(42).toByteArray()
+            routes[NoticeRule.NOTICE_URL] = 200 to noticeJson.toByteArray()
+        }
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        val answer = java.util.concurrent.atomic.AtomicReference<Boolean?>(null)
+        val updater = AppUpdater(
+            context, scope, github.client, installedCode = 40, installedName = "dev",
+            installedKey = { asked.incrementAndGet(); answer.get() }
+        )
+        waitUntil { asked.get() >= 1 }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(updater.state.value.officialKey)
+        // Known of from an earlier start: still not "Up to date" while the key is unknown.
+        val newer = UpdateRule.parse(versionJson(42))
+        assertEquals("Checking…", appUpdateStatus(updater.state.value.copy(latest = newer, lastCheckAt = 1L)))
+
+        updater.check()
+        waitUntil { !updater.state.value.checking }
+        updater.state.value.let { s ->
+            assertNull(s.officialKey)
+            assertTrue(asked.get() >= 2)
+            assertFalse(UpdateRule.VERSION_URL in github.asked)
+            assertFalse(s.available || s.showCard)
+            // Not counted as the day's check: the next hourly look tries again.
+            assertTrue(s.checkFailed)
+            assertEquals(0L, s.lastCheckAt)
+            assertEquals("n1", s.notice?.id)
+            assertEquals("Couldn't tell which key signed this copy; tries again later", appUpdateStatus(s))
+        }
+
+        answer.set(true)
+        updater.check()
+        waitUntil { !updater.state.value.checking }
+        updater.state.value.let { s ->
+            assertEquals(true, s.officialKey)
+            assertTrue(s.available)
+            assertEquals("Version 42 is available", appUpdateStatus(s))
+        }
+    }
+
+    @Test
+    fun `Settings never says up to date while the key is not known`() {
+        val newer = UpdateRule.parse(versionJson(42))
+        val unknown = UpdateUiState(installedCode = 40, officialKey = null, latest = newer, lastCheckAt = 1L)
+        assertEquals("Checking…", appUpdateStatus(unknown))
+        assertEquals("Version 42 is available", appUpdateStatus(unknown.copy(officialKey = true)))
+        assertEquals("Signed with another key: updates come from where this copy came from", appUpdateStatus(unknown.copy(officialKey = false)))
+        assertTrue(appUpdateStatus(unknown.copy(officialKey = true, latest = UpdateRule.parse(versionJson(40)))).startsWith("Up to date · checked "))
+        assertEquals("Built outside GitHub: no updates from here", appUpdateStatus(unknown.copy(installedCode = 1)))
     }
 
     /** Answers by address; anything else is a 404. Records what was asked for. */

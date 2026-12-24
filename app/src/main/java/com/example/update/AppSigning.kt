@@ -58,27 +58,39 @@ object AppSigning {
      * Anything Android cannot read as an APK is not.
      */
     fun apkIsOfficial(context: Context, apk: File, expected: String = OFFICIAL_CERT_SHA256): Boolean = try {
-        val pm = context.packageManager
-        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            @Suppress("DEPRECATION")
-            pm.getPackageArchiveInfo(apk.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
-        } else {
-            @Suppress("DEPRECATION")
-            pm.getPackageArchiveInfo(apk.absolutePath, PackageManager.GET_SIGNATURES)
-        }
+        val info = context.packageManager.getPackageArchiveInfo(apk.absolutePath, archiveFlags())
         info != null && info.packageName == context.packageName &&
             signers(info)?.let { isOfficial(it, expected) } == true
     } catch (_: Exception) {
         false
     }
 
-    /** The certificates the package is signed with now (not past ones of a key rotation). */
+    /**
+     * What to ask [PackageManager.getPackageArchiveInfo] for. GET_SIGNATURES always, also on
+     * Android 9+: Android 9, 10 and the first Android 13 release read an archive's certificates
+     * only when that flag is set (AOSP's getPackageArchiveInfo), so GET_SIGNING_CERTIFICATES alone
+     * left `signingInfo` null there and every genuine update was refused. Android 11, 12, 13 QPR3
+     * and later honour either flag; asking for both is what works everywhere.
+     */
+    @Suppress("DEPRECATION")
+    internal fun archiveFlags(sdk: Int = Build.VERSION.SDK_INT): Int =
+        if (sdk >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+
+    /**
+     * The certificates the package is signed with now (not past ones of a key rotation). Falls
+     * back to the old `signatures` when Android gave no `signingInfo` (see [archiveFlags]); the
+     * two agree here, StreamShield's key has never been rotated.
+     */
     internal fun signers(info: PackageInfo?): List<ByteArray>? {
         info ?: return null
+        @Suppress("DEPRECATION")
         val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            info.signingInfo?.apkContentsSigners
+            info.signingInfo?.apkContentsSigners ?: info.signatures
         } else {
-            @Suppress("DEPRECATION")
             info.signatures
         }
         return signatures?.map { it.toByteArray() }

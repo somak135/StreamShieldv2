@@ -2849,13 +2849,17 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     val crashState: StateFlow<com.example.diagnostics.CrashState> = _crashState.asStateFlow()
 
     init {
-        // Read live when a crash is written (StateFlow values only, safe on any thread): the
-        // settings line, and the post box address the report must leave out.
-        com.example.diagnostics.AppReport.settingsSource = {
-            com.example.diagnostics.AppReport.settingsLine(preferences.value, syncState.value.on)
-        }
-        com.example.diagnostics.CrashReports.postBoxSource = {
-            syncState.value.serverUrl.ifBlank { preferences.value.syncServerUrl }
+        // What a crash report needs from here, copied as plain strings whenever it changes: the
+        // settings line, and the post box address the report must leave out. Strings, not
+        // lambdas reading this ViewModel: those kept a cleared ViewModel alive for the rest of
+        // the process (a download worker, the playback service), and the copies outlive it.
+        viewModelScope.launch {
+            combine(preferences, syncState) { p, s ->
+                com.example.diagnostics.AppReport.settingsLine(p, s.on) to s.serverUrl.ifBlank { p.syncServerUrl }
+            }.distinctUntilChanged().collect { (line, postBox) ->
+                com.example.diagnostics.AppReport.settingsSnapshot = line
+                com.example.diagnostics.CrashReports.postBox = postBox.ifBlank { null }
+            }
         }
         viewModelScope.launch(Dispatchers.IO) {
             // Worked out once here, so Diagnostics' Copy and a crash need no package manager calls.

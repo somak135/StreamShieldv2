@@ -109,7 +109,7 @@ class AppReportTest {
                 "speed 1.25x reset each video · theme dark · sync on",
             line
         )
-        val header = AppReport.diagnosticsHeader(context, line)
+        val header = AppReport.diagnosticsHeader(AppReport.info(context), line)
         assertFalse(header.contains("workers.dev"))
         assertTrue(header.lines().last().matches(Regex("Copied: \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}")))
     }

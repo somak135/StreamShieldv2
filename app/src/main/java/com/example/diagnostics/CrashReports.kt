@@ -64,17 +64,24 @@ object CrashReports {
     private val FILE_NAME = Regex("^crash-(\\d+)\\.txt$")
 
     /**
-     * The post box in use, to take out of reports (set by the ViewModel; reads a StateFlow only).
+     * The post box in use, to take out of reports. A copy of the address, kept up to date by the
+     * ViewModel: a plain string, so it holds nothing of the ViewModel once that is gone, and a
+     * crash later in the process (a worker, the playback service) still leaves the address out.
      * Any `*.workers.dev` address is taken out anyway.
      */
     @Volatile
-    var postBoxSource: (() -> String?)? = null
+    var postBox: String? = null
 
-    /** Sets the handler up (idempotent: a second call replaces the first, it does not stack). */
+    /**
+     * Sets the handler up (idempotent: a second call replaces the first, it does not stack).
+     * Called from `Application.attachBaseContext`, before Android starts the content providers
+     * (WorkManager's start-up among them), when `applicationContext` is still null: then the
+     * context itself is kept (it is the Application).
+     */
     fun install(context: Context) {
         val current = Thread.getDefaultUncaughtExceptionHandler()
         val previous = (current as? Handler)?.previous ?: current
-        Thread.setDefaultUncaughtExceptionHandler(Handler(context.applicationContext, previous))
+        Thread.setDefaultUncaughtExceptionHandler(Handler(context.applicationContext ?: context, previous))
     }
 
     /** Writes the report, then hands the crash on: the process still ends as it would have. */
@@ -107,7 +114,7 @@ object CrashReports {
 
     /** Writes a report for [error] and keeps the newest [KEEP]; returns the file. */
     fun write(context: Context, threadName: String, error: Throwable, now: Long): File {
-        val text = reportText(header(context), threadName, error, now, postBox())
+        val text = reportText(header(context), threadName, error, now, postBox)
         return save(context, now, text)
     }
 
@@ -131,20 +138,9 @@ object CrashReports {
             .sortedByDescending { it.first }
 
     private fun header(context: Context): String = try {
-        val settings = try {
-            AppReport.settingsSource?.invoke()
-        } catch (_: Throwable) {
-            null
-        }
-        AppReport.header(AppReport.info(context), settings)
+        AppReport.header(AppReport.info(context), AppReport.settingsSnapshot)
     } catch (_: Throwable) {
         "StreamShield ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}), commit ${BuildConfig.GIT_COMMIT}"
-    }
-
-    private fun postBox(): String? = try {
-        postBoxSource?.invoke()
-    } catch (_: Throwable) {
-        null
     }
 
     /**
@@ -157,7 +153,8 @@ object CrashReports {
             append(TITLE).append('\n')
             append("What: ").append(summary(error)).append('\n')
             append("When: ").append(stamp(now)).append('\n')
-            append("Thread: ").append(threadName.take(60)).append('\n')
+            // Redacted too: OkHttp names its threads after the request ("OkHttp https://<host>/...").
+            append("Thread: ").append(redact(threadName.take(200), postBox).take(60)).append('\n')
             append('\n').append(header).append('\n').append('\n')
             var current: Throwable? = error
             var depth = 0
@@ -212,6 +209,17 @@ object CrashReports {
     private val EMAIL = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+")
     /** Key- and token-like runs: 32+ letters, digits, - and _, with both letters and digits. */
     private val LONG_VALUE = Regex("(?<![A-Za-z0-9_-])(?=[A-Za-z_-]*[0-9])(?=[0-9_-]*[A-Za-z])[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_-])")
+    /**
+     * A file on the phone's storage or in an app's data: its name can be a song's or video's
+     * title ("/storage/emulated/0/Music/<title>.m4a: open failed: ENOENT"). Titles contain
+     * spaces, brackets and commas, but never ':' or quotes (OfflineStorage replaces them), so a
+     * path runs to ": ", a quote or the line's end; taking a little too much is the safe side.
+     */
+    private val FILE_PATH = Regex(
+        "(?<![A-Za-z0-9_.-])/(?:storage|sdcard|mnt|data/(?:user(?:_de)?|data|media))/(?:(?!: )[^\"'<>\\r\\n])*"
+    )
+    /** The kind of file ("…/<title>.m4a (Permission denied)" → ".m4a"). */
+    private val EXTENSION = Regex("\\.[A-Za-z0-9]{1,5}(?=\\s|$)")
 
     private fun plainHost(host: String): Boolean {
         val h = host.lowercase()
@@ -220,12 +228,17 @@ object CrashReports {
 
     /**
      * Takes out of an exception's message what could say who the person is or open their
-     * things: links (only a known host's name is kept, never the rest), the post box ([postBox]
-     * and any workers.dev address), e-mail addresses and key-like values.
+     * things: files on the phone (only the kind of file is kept: "<file>.m4a"), links (only a
+     * known host's name is kept, never the rest), the post box ([postBox] and any workers.dev
+     * address), e-mail addresses and key-like values.
      */
     fun redact(text: String, postBox: String? = null): String {
-        // Links first: a post box's whole address (its path too) goes with its link.
-        var out = URL.replace(text) { m ->
+        var out = FILE_PATH.replace(text) { m ->
+            val name = m.value.trimEnd().substringAfterLast('/')
+            "<file>" + (EXTENSION.findAll(name).lastOrNull()?.value ?: "")
+        }
+        // Then links: a post box's whole address (its path too) goes with its link.
+        out = URL.replace(out) { m ->
             val host = m.groupValues[1]
             if (plainHost(host)) "https://$host/…" else "<link>"
         }
@@ -338,7 +351,7 @@ object CrashReports {
             } else {
                 null
             }
-            return exitReportText(header(context), exit, main, postBox())
+            return exitReportText(header(context), exit, main, postBox)
         }
     }
 

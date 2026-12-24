@@ -37,8 +37,8 @@ class CrashReportsTest {
     @After
     fun restore() {
         Thread.setDefaultUncaughtExceptionHandler(original)
-        AppReport.settingsSource = null
-        CrashReports.postBoxSource = null
+        AppReport.settingsSnapshot = null
+        CrashReports.postBox = null
     }
 
     @Test
@@ -52,8 +52,8 @@ class CrashReportsTest {
         val handler = Thread.getDefaultUncaughtExceptionHandler() as CrashReports.Handler
         assertSame(before, handler.previous)
 
-        AppReport.settingsSource = { "ad blocking on · sync on" }
-        CrashReports.postBoxSource = { "https://sync.my-domain.example" }
+        AppReport.settingsSnapshot = "ad blocking on · sync on"
+        CrashReports.postBox = "https://sync.my-domain.example"
         val crash = IllegalStateException(
             "Player gone", RuntimeException("Unable to resolve host \"sync.my-domain.example\": No address")
         )
@@ -101,6 +101,71 @@ class CrashReportsTest {
         val report = CrashReports.reportText("HEADER", "main", long, 0L)
         assertTrue(report.contains("x".repeat(CrashReports.MAX_MESSAGE) + "…\n"))
         assertFalse(report.contains("x".repeat(CrashReports.MAX_MESSAGE + 1)))
+    }
+
+    @Test
+    fun `files on the phone keep only their kind, since their names are titles`() {
+        // Android's own wording (libcore): "<path>: open failed: ENOENT (No such file or directory)".
+        val song = CrashReports.redact(
+            "/storage/emulated/0/Music/StreamShield/Secret Song (Live), Part 2.m4a: open failed: ENOENT (No such file or directory)"
+        )
+        assertEquals("<file>.m4a: open failed: ENOENT (No such file or directory)", song)
+        val inside = CrashReports.redact(
+            "copy /data/user/0/com.aistudio.streamshield.vytkzp/files/smart/Another Title.webm failed; " +
+                "\"/sdcard/Download/My Video.mp4\" and file:///data/data/pkg/cache/update/StreamShield-42.apk"
+        )
+        assertFalse(inside, inside.contains("Title") || inside.contains("My Video") || inside.contains("vytkzp"))
+        assertTrue(inside, inside.startsWith("copy <file>"))
+        assertTrue(inside, inside.contains("\"<file>.mp4\""))
+        assertTrue(inside, inside.contains("file://<file>.apk"))
+        // A path without a ": " after it is taken to the end of the line, its kind still kept.
+        assertEquals("open <file>.m4a\nnext line", CrashReports.redact("open /storage/emulated/0/Music/A (Official).m4a (Permission denied)\nnext line"))
+        // Not a path on the phone: left as it is.
+        assertEquals("in /v1/push and app/src/x.kt", CrashReports.redact("in /v1/push and app/src/x.kt"))
+    }
+
+    @Test
+    fun `the crashing thread's name is cleaned too`() {
+        // OkHttp names its threads after the request.
+        val report = CrashReports.reportText(
+            "HEADER", "OkHttp https://sync.my-domain.example/v1/space/abc", RuntimeException("x"), 0L,
+            postBox = "https://sync.my-domain.example"
+        )
+        assertTrue(report, report.contains("\nThread: OkHttp <link>\n"))
+        assertFalse(report, report.contains("my-domain"))
+        assertTrue(CrashReports.reportText("HEADER", "OkHttp sync.my-domain.example", RuntimeException("x"), 0L, postBox = "https://sync.my-domain.example")
+            .contains("\nThread: OkHttp <post box>\n"))
+    }
+
+    @Test
+    fun `the post box kept for redaction is a plain copy, used for any crash in the process`() {
+        // The ViewModel keeps it up to date; a crash after it is gone still leaves the address out.
+        CrashReports.postBox = "https://sync.my-domain.example"
+        CrashReports.write(context, "main", RuntimeException("Failed to connect to sync.my-domain.example/104.21.3.4:443"), 1L)
+        val text = CrashReports.saved(context).single().text
+        assertTrue(text, text.contains("Failed to connect to <post box>/104.21.3.4:443"))
+    }
+
+    @Test
+    fun `the handler is set up before Android starts the content providers`() {
+        val passedOn = mutableListOf<Throwable>()
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> passedOn += e }
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        // attachBaseContext runs before the providers (WorkManager's start-up among them); the
+        // application context is still null there.
+        val app = com.example.StreamShieldApplication()
+        val attach = android.content.ContextWrapper::class.java.getDeclaredMethod("attachBaseContext", Context::class.java)
+        attach.isAccessible = true
+        attach.invoke(app, object : android.content.ContextWrapper(context) {
+            override fun getApplicationContext(): Context? = null
+        })
+        val handler = Thread.getDefaultUncaughtExceptionHandler() as CrashReports.Handler
+        assertSame(before, handler.previous)
+        // A crash from there leaves a report and still goes on to the handler before.
+        val crash = IllegalStateException("provider failed")
+        handler.uncaughtException(Thread.currentThread(), crash)
+        assertEquals(listOf<Throwable>(crash), passedOn)
+        assertTrue(CrashReports.saved(context).single().text.contains("IllegalStateException: provider failed"))
     }
 
     @Test

@@ -92,6 +92,8 @@ class AppUpdater(
     installedCommit: String = BuildConfig.GIT_COMMIT,
     /** Whether this copy carries StreamShield's key; null: ask Android (off the main thread). */
     official: Boolean? = null,
+    /** Android's answer about this copy's key ([AppSigning]; null when it would not say; a stand-in in tests). */
+    private val installedKey: () -> Boolean? = { AppSigning.installedIsOfficial(context) },
     /** Whether a downloaded APK is StreamShield signed with its key ([AppSigning]; a stand-in in tests). */
     private val apkIsOfficial: (File) -> Boolean = { AppSigning.apkIsOfficial(context, it) }
 ) {
@@ -160,10 +162,12 @@ class AppUpdater(
         if (_state.value.checking || _state.value.busy || !UpdateRule.looksForUpdates(installedCode)) return
         _state.update { it.copy(checking = true) }
         scope.launch {
+            // Asked again while unknown: a package manager call that failed once must not stop
+            // this copy from being offered updates until the next start.
             val official = _state.value.officialKey ?: resolveOfficial()
             // Side by side: the notice request has short timeouts of its own.
             val noticesAsk = async(Dispatchers.IO) { runCatching { fetchNotices() }.getOrNull() }
-            val latest = if (!official) null else runCatching { withContext(Dispatchers.IO) { fetchLatest() } }
+            val latest = if (official != true) null else runCatching { withContext(Dispatchers.IO) { fetchLatest() } }
                 .onFailure { android.util.Log.w("StreamShield", "Update check failed: ${it.javaClass.simpleName}: ${it.message?.take(120)}") }
                 .getOrNull()
             // A failed notice request is silent and keeps the last list.
@@ -172,14 +176,15 @@ class AppUpdater(
                 notices = fetched
                 prefs.edit().putString(KEY_NOTICES, NoticeRule.toJson(fetched)).apply()
             }
-            // Only a check that worked counts for "once a day": a failed one is tried again at
-            // the next hourly look. Without updates to offer, the notices were the check.
+            // Only a check that worked counts for "once a day": a failed one (no answer from
+            // GitHub, or none from Android about the key) is tried again at the next hourly look.
+            // Without updates to offer, the notices were the check.
             val now = System.currentTimeMillis()
             if (latest != null) {
                 prefs.edit().putLong(KEY_LAST_CHECK, now).putString(KEY_LATEST, latestJson(latest)).apply()
                 android.util.Log.i("StreamShield", "Update check: newest ${latest.versionCode}, this is $installedCode")
                 _state.update { it.copy(checking = false, checkFailed = false, lastCheckAt = now, latest = latest, notice = pickNotice()) }
-            } else if (!official && fetched != null) {
+            } else if (official == false && fetched != null) {
                 prefs.edit().putLong(KEY_LAST_CHECK, now).apply()
                 _state.update { it.copy(checking = false, checkFailed = false, lastCheckAt = now, notice = pickNotice()) }
             } else {
@@ -201,10 +206,13 @@ class AppUpdater(
     private fun pickNotice(): ReleaseNotice? =
         NoticeRule.pick(notices, installedCode, NoticeRule.today(), dismissedNotices())
 
-    /** Which key signed this copy (Android's answer; one it won't give counts as not ours). */
-    private suspend fun resolveOfficial(): Boolean {
-        val official = withContext(Dispatchers.IO) { AppSigning.installedIsOfficial(context) } ?: false
-        _state.update { it.copy(officialKey = official) }
+    /**
+     * Which key signed this copy. Only Android's real answer is kept; when it would not say, the
+     * key stays unknown (no update is offered meanwhile) and the next check asks again.
+     */
+    private suspend fun resolveOfficial(): Boolean? {
+        val official = withContext(Dispatchers.IO) { runCatching { installedKey() }.getOrNull() }
+        if (official != null) _state.update { it.copy(officialKey = official) }
         return official
     }
 

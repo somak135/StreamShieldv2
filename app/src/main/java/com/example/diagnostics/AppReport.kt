@@ -40,17 +40,21 @@ object AppReport {
     private var cached: AppInfo? = null
 
     /**
-     * The settings line as it is now, for crash reports (written on whichever thread crashed, so
-     * it cannot wait for DataStore). Set by the ViewModel; reads only StateFlow values.
+     * The settings line ([settingsLine]) as it is now, for crash reports (written on whichever
+     * thread crashed, so it cannot wait for DataStore). A copy kept up to date by the ViewModel:
+     * a plain string holds nothing of the ViewModel once that is gone.
      */
     @Volatile
-    var settingsSource: (() -> String)? = null
+    var settingsSnapshot: String? = null
 
     /**
      * This copy's [AppInfo] (worked out once per process: a few package manager calls, so the
      * first call belongs off the main thread; nothing in it changes while the process lives).
      */
-    fun info(context: Context): AppInfo = cached ?: collect(context.applicationContext).also { cached = it }
+    fun info(context: Context): AppInfo = cached ?: collect(context.applicationContext ?: context).also { cached = it }
+
+    /** [info] if it was worked out already (no package manager calls: fine on the main thread). */
+    fun cachedInfo(): AppInfo? = cached
 
     /** Works the information out now (each part on its own: one failing leaves the others). */
     fun collect(context: Context): AppInfo {
@@ -143,6 +147,6 @@ object AppReport {
     }
 
     /** The header for Diagnostics' Copy: [header] and when it was copied. */
-    fun diagnosticsHeader(context: Context, settings: String?, now: Long = System.currentTimeMillis()): String =
-        header(info(context), settings) + "\nCopied: " + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(now))
+    fun diagnosticsHeader(info: AppInfo, settings: String?, now: Long = System.currentTimeMillis()): String =
+        header(info, settings) + "\nCopied: " + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(now))
 }

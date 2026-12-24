@@ -1,6 +1,7 @@
 package com.example
 
 import android.app.Application
+import android.content.Context
 import com.example.diagnostics.CrashReports
 
 /**
@@ -9,8 +10,12 @@ import com.example.diagnostics.CrashReports
  * CrashReports.kt), first, so a crash in an activity, a worker or a receiver leaves a report.
  */
 class StreamShieldApplication : Application() {
-    override fun onCreate() {
-        super.onCreate()
+    /**
+     * Not in onCreate: Android starts the content providers (androidx.startup's, which starts
+     * WorkManager) between attachBaseContext and onCreate, and a crash there left no report.
+     */
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
         CrashReports.install(this)
     }
 }

@@ -72,6 +72,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -100,6 +101,7 @@ import com.example.data.durationLabel
 import com.example.data.formatAgo
 import com.example.data.formatCount
 import com.example.data.formatSpeedBadge
+import com.example.diagnostics.AppInfo
 import com.example.diagnostics.AppReport
 import com.example.diagnostics.CrashReports
 import com.example.diagnostics.CrashState
@@ -130,6 +132,9 @@ import com.example.ui.components.StillWatchingSheet
 import com.example.ui.components.flareBackground
 import com.example.ui.components.flareTint
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Settings: cards of rows that all share one set of columns (`ui/components/SettingRows.kt`),
@@ -935,6 +940,7 @@ private fun DiagnosticsCard(
 private fun DiagnosticsData(items: List<DiagnosticItem>, settingsLine: String) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     Column(modifier = Modifier.fillMaxWidth().padding(start = SettingRowSpec.Edge, end = SettingRowSpec.Edge, bottom = 8.dp)) {
         val first = items.firstOrNull() as? DiagnosticItem.Heading
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -947,11 +953,19 @@ private fun DiagnosticsData(items: List<DiagnosticItem>, settingsLine: String) {
             SettingTextAction(
                 text = "Copy",
                 onClick = {
-                    // Worked out at start (the ViewModel warms it up), so this is quick.
-                    val header = AppReport.diagnosticsHeader(context, settingsLine)
-                    clipboard.setText(AnnotatedString(diagnosticsText(header, items)))
-                    // Android 13 and later show their own note when something is copied.
-                    if (Build.VERSION.SDK_INT < 33) Toast.makeText(context, "Diagnostics copied", Toast.LENGTH_SHORT).show()
+                    fun copy(info: AppInfo) {
+                        clipboard.setText(AnnotatedString(diagnosticsText(AppReport.diagnosticsHeader(info, settingsLine), items)))
+                        // Android 13 and later show their own note when something is copied.
+                        if (Build.VERSION.SDK_INT < 33) Toast.makeText(context, "Diagnostics copied", Toast.LENGTH_SHORT).show()
+                    }
+                    // Usually worked out at start (the ViewModel warms it up). If not yet, the
+                    // package manager calls go off the main thread and the copy follows.
+                    val cached = AppReport.cachedInfo()
+                    if (cached != null) {
+                        copy(cached)
+                    } else {
+                        scope.launch { copy(withContext(Dispatchers.IO) { AppReport.info(context) }) }
+                    }
                 },
                 modifier = Modifier.testTag("diagnostics_copy")
             )
@@ -1112,6 +1126,28 @@ private fun AskSettingsCard(
 }
 
 /**
+ * The App card's status line. While Android has not said which key signed this copy
+ * (`officialKey` null, just after start or after a failed answer) nothing may be offered, so it
+ * must not say "Up to date" over a newer build it already knows of.
+ */
+internal fun appUpdateStatus(state: com.example.update.UpdateUiState, now: Long = System.currentTimeMillis()): String {
+    val looks = com.example.update.UpdateRule.looksForUpdates(state.installedCode)
+    return when {
+        !looks -> "Built outside GitHub: no updates from here"
+        state.officialKey == false -> "Signed with another key: updates come from where this copy came from"
+        state.progress >= 0f -> "Downloading the update… ${(state.progress * 100).toInt()}%"
+        state.installing -> "Installing the update…"
+        state.checking -> "Checking…"
+        state.officialKey == null && state.checkFailed -> "Couldn't tell which key signed this copy; tries again later"
+        state.officialKey == null && com.example.update.UpdateRule.isNewer(state.latest, state.installedCode) -> "Checking…"
+        state.available -> "Version ${state.latest?.versionCode} is available"
+        state.checkFailed -> "Couldn't reach GitHub just now; tries again later"
+        state.lastCheckAt > 0L -> "Up to date · checked ${formatAgo(state.lastCheckAt, now)}"
+        else -> "Not checked yet"
+    }
+}
+
+/**
  * Settings' "App" card: this version with its commit, "Check for updates" (once a day, from
  * GitHub) and Check now / Update, and a note from StreamShield when there is one (also on the You
  * tab). Builds made elsewhere than GitHub (versionCode 1) do not look for updates, and a copy
@@ -1129,17 +1165,7 @@ private fun AppUpdateCard(
     val looks = com.example.update.UpdateRule.looksForUpdates(state.installedCode)
     val otherKey = looks && state.officialKey == false
     SettingsSectionCard(title = "App") {
-        val status = when {
-            !looks -> "Built outside GitHub: no updates from here"
-            otherKey -> "Signed with another key: updates come from where this copy came from"
-            state.progress >= 0f -> "Downloading the update… ${(state.progress * 100).toInt()}%"
-            state.installing -> "Installing the update…"
-            state.checking -> "Checking…"
-            state.available -> "Version ${state.latest?.versionCode} is available"
-            state.checkFailed -> "Couldn't reach GitHub just now; tries again later"
-            state.lastCheckAt > 0L -> "Up to date · checked ${formatAgo(state.lastCheckAt)}"
-            else -> "Not checked yet"
-        }
+        val status = appUpdateStatus(state)
         SettingRow(
             icon = Icons.Default.SystemUpdate,
             title = state.versionTitle,
