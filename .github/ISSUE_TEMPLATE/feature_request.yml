@@ -1,0 +1,50 @@
+# The feature request form (GitHub issue forms): the idea and the need behind it, which say more
+# than a finished design. Asking for the extension in the browsers' add-on stores belongs here
+# too (the extension's release notes and docs/SYNC.md send people to "open an issue" for that).
+name: Idea or request
+description: Suggest something new or better, or ask for the extension in your browser's add-on store.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ideas are welcome. StreamShield is a small project that puts low battery use and
+        reliability before adding many features, and some ideas were already weighed: see
+        [what may come and what was decided against](https://github.com/somak135/StreamShieldv2/blob/main/docs/ROADMAP.md#decided-against).
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part?
+      multiple: true
+      options:
+        - Android app
+        - Browser extension
+        - Sync
+        - Not sure
+    validations:
+      required: false
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+      description: In a sentence or two. For example "the extension in the Chrome Web Store".
+    validations:
+      required: true
+
+  - type: textarea
+    id: why
+    attributes:
+      label: What would it help you do?
+      description: The situation where you missed it. This often matters more than the exact design.
+    validations:
+      required: true
+
+  - type: textarea
+    id: elsewhere
+    attributes:
+      label: Seen it elsewhere? (optional)
+      description: In the YouTube or YouTube Music app, another app or a website, and how it works there. Screenshots are welcome.
+    validations:
+      required: false
