@@ -325,7 +325,15 @@ installs on a phone over USB.
   replaced by the first video). `openInPage` answers 'watching' for a second tap on the open
   being watched (keeps the fallback) and 'no' rather than 'same' for a video whose page never
   came. YouTube's own retry recovers short drops (6 s), so the fallback mostly acts on longer
-  ones (seen on the emulator with 25 s). `internals.openWatch()` shows the counts.
+  ones (seen on the emulator with 25 s). `internals.openWatch()` shows the counts. The Shorts
+  tab coming into view cancels a looked-after open (`InPageOpenFallback.stillWanted` includes
+  `!shortsShown`), or it loaded and played behind the tab; such a video's card then shows a
+  blank page until the video is tapped again (`openInPage` answers 'no').
+- **A closed mini-player stays closed.** `_miniPlayerDismissedFor` is cleared only when the
+  player page actually gets an address (`openInPlayerNow`, `openLink`'s music branch,
+  `retryBotCheck`); a Short going to the Shorts tab, or a page going to the browse page, leaves
+  a closed video closed (clearing it earlier brought the closed card back, kept the page running
+  and revived a waiting open).
 - **Kotlin initialises properties in textual order.** A `BrowserController` field that a
   collector started in `init` reads must be declared before `init`; a `by lazy` declared after it
   is still null there (two start-up crashes, December 2026).
@@ -496,6 +504,12 @@ installs on a phone over USB.
   - Keep-screen-on has a 5 s grace (each swipe pauses for a moment; toggling the window flag
     relaid out the app at every swipe), and channel pictures from the Shorts feed are not
     recorded (each batch recomposed the app).
+  - YouTube's Shorts player empties its `<video>` when the page goes hidden and, when shown,
+    reloads it at the same point, paused: a play sent before the page is visible (the app's
+    PLAY_SHORTS in `onStart`, ~0.1 s early) was undone and the Short stayed paused after Home
+    and back. In the shorts role `play()` waits until the page is visible and the video can
+    play (at most 4 s after shown; `internals.shortsPlay()`). Check on a device: Home key,
+    reopen, the Shorts page's video has `paused=false`.
 - **Dubbed audio and translated titles** (found 2026-12-24). m.youtube's player starts the
   original track unless a dub was picked once; it then remembers the language (localStorage
   `yt-player-user-settings` key "484", and in memory across in-page navigation) and plays that
