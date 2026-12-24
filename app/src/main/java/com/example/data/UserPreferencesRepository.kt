@@ -42,6 +42,16 @@ data class ShieldPreferencesState(
     val historyPaused: Boolean = false,
     /** Move on to the next video / song when one ends (also in the background and in PiP). */
     val autoplayEnabled: Boolean = true,
+    /**
+     * "Hide Shorts": no Shorts in the app's subscription lists, nor on YouTube's pages (search,
+     * channels, under videos; shield.js). A Shorts link opened still plays. On by default.
+     */
+    val hideShorts: Boolean = true,
+    /**
+     * "Original audio and titles": videos play their own sound, not a dub (YouTube's AI voices
+     * included), and show their own titles, not YouTube's translation (shield.js). On by default.
+     */
+    val originalAudio: Boolean = true,
     /** Daily automatic backup into a folder the user picked (a persisted document-tree URI). */
     val autoBackupEnabled: Boolean = false,
     val autoBackupFolder: String = "",
@@ -96,6 +106,8 @@ class UserPreferencesRepository(private val context: Context) {
         val REMEMBER_SPEED = booleanPreferencesKey("remember_speed")
         val HISTORY_PAUSED = booleanPreferencesKey("history_paused")
         val AUTOPLAY = booleanPreferencesKey("autoplay")
+        val HIDE_SHORTS = booleanPreferencesKey("hide_shorts")
+        val ORIGINAL_AUDIO = booleanPreferencesKey("original_audio")
         /** The original app's "Autoplay next video" (PiP/background only); used as the default of [AUTOPLAY] until that is set. */
         val LEGACY_AUTO_ADVANCE = booleanPreferencesKey("auto_advance")
         val AUTO_BACKUP = booleanPreferencesKey("auto_backup")
@@ -134,6 +146,8 @@ class UserPreferencesRepository(private val context: Context) {
             rememberSpeedAcrossVideos = prefs[Keys.REMEMBER_SPEED] ?: true,
             historyPaused = prefs[Keys.HISTORY_PAUSED] ?: false,
             autoplayEnabled = prefs[Keys.AUTOPLAY] ?: prefs[Keys.LEGACY_AUTO_ADVANCE] ?: true,
+            hideShorts = prefs[Keys.HIDE_SHORTS] ?: true,
+            originalAudio = prefs[Keys.ORIGINAL_AUDIO] ?: true,
             autoBackupEnabled = prefs[Keys.AUTO_BACKUP] ?: false,
             autoBackupFolder = prefs[Keys.AUTO_BACKUP_FOLDER] ?: "",
             lastAutoBackupAt = prefs[Keys.LAST_AUTO_BACKUP] ?: 0L,
@@ -212,6 +226,8 @@ class UserPreferencesRepository(private val context: Context) {
         .put("rememberSpeedAcrossVideos", p.rememberSpeedAcrossVideos)
         .put("historyPaused", p.historyPaused)
         .put("autoplayEnabled", p.autoplayEnabled)
+        .put("hideShorts", p.hideShorts)
+        .put("originalAudio", p.originalAudio)
         .put("showStartTime", p.showStartTime)
         .put("askEnabled", p.askEnabled)
         .put("askLanguage", p.askLanguage)
@@ -242,6 +258,8 @@ class UserPreferencesRepository(private val context: Context) {
             bool("rememberSpeedAcrossVideos", Keys.REMEMBER_SPEED)
             bool("historyPaused", Keys.HISTORY_PAUSED)
             bool("autoplayEnabled", Keys.AUTOPLAY)
+            bool("hideShorts", Keys.HIDE_SHORTS)
+            bool("originalAudio", Keys.ORIGINAL_AUDIO)
             bool("showStartTime", Keys.SHOW_START_TIME)
             bool("askEnabled", Keys.ASK_ENABLED)
             bool("updateChecks", Keys.UPDATE_CHECKS)
@@ -270,6 +288,14 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setAutoplay(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AUTOPLAY] = enabled }
+    }
+
+    suspend fun setHideShorts(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.HIDE_SHORTS] = enabled }
+    }
+
+    suspend fun setOriginalAudio(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.ORIGINAL_AUDIO] = enabled }
     }
 
     suspend fun setUpdateChecks(enabled: Boolean) {

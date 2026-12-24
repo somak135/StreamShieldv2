@@ -158,6 +158,7 @@ function bridgeInit(config) {
       onShareLink: function (u) { window.__bridgeLog.push(['share', u]); },
       onAsk: function (id) { window.__bridgeLog.push(['ask', id]); },
       onAskTranscript: function (j) { window.__bridgeLog.push(['askTranscript', JSON.parse(j)]); },
+      onBotCheck: function (j) { window.__bridgeLog.push(['botCheck', JSON.parse(j)]); },
       likeState: function (id) { return (window.__likeStates && window.__likeStates[id]) || ''; },
       resumeAt: function (id) { return (window.__resumeAt && window.__resumeAt[id]) || 0; }
     };`;
@@ -2762,6 +2763,310 @@ console.log('A video tapped in the player page continues where it was left');
     check('autoplay moving on (no tap) starts from the beginning', auto.t < 1, auto);
     const timed = await navigate('/watch?v=zzzzzzzzzzz&t=3s', true);
     check('a link that names a time keeps it (no resume)', timed.t < 1, timed);
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Ticks the page now (a heartbeat would come within 1.5 s): seen again runs one at once.
+const tickNow = (page) => page.evaluate(() => {
+    window.__streamShield.setConfig({ pageShown: false });
+    window.__streamShield.setConfig({ pageShown: true });
+});
+const hidden = (page, ids) => page.evaluate((ids) => {
+    const out = {};
+    ids.forEach((id) => { const el = document.getElementById(id); out[id] = el ? getComputedStyle(el).display === 'none' : 'missing'; });
+    return out;
+}, ids);
+
+console.log('Hide Shorts');
+{
+    const { context, page } = await openWatchPage({ hideShorts: true });
+    await page.evaluate(() => {
+        const box = document.createElement('div');
+        box.innerHTML = `
+<ytm-search><ytm-section-list-renderer><lazy-list>
+  <ytm-item-section-renderer><lazy-list>
+    <ytm-video-with-context-renderer id="regularItem"><a href="/watch?v=regular0001"><img alt=""></a><h3>Regular video</h3></ytm-video-with-context-renderer>
+    <grid-shelf-view-model id="gridShelf"><div class="row"><ytm-shorts-lockup-view-model id="lockup"><a href="/shorts/short000001"><img alt=""></a><h3>Short 1</h3></ytm-shorts-lockup-view-model></div></grid-shelf-view-model>
+    <ytm-video-with-context-renderer id="shortItem"><a href="/shorts/short000003"><img alt=""></a><h3>Short 3</h3></ytm-video-with-context-renderer>
+    <div id="genericItem"><div class="thumb"><img alt=""></div><a href="https://m.youtube.com/shorts/short000004">A Short in an unknown item</a></div>
+    <div id="mixedItem"><a href="/watch?v=regular0002"><img alt=""></a><a href="/shorts/short000005">and a Short</a></div>
+  </lazy-list></ytm-item-section-renderer>
+  <ytm-item-section-renderer id="reelSection"><lazy-list><ytm-reel-shelf-renderer id="reelShelf"><a href="/shorts/short000002"><img alt=""></a></ytm-reel-shelf-renderer></lazy-list></ytm-item-section-renderer>
+</lazy-list></ytm-section-list-renderer></ytm-search>
+<ytm-expandable-video-description-body-renderer id="desc"><span class="yt-core-attributed-string">See <a id="descShort" href="/shorts/short000006">this Short</a></span></ytm-expandable-video-description-body-renderer>
+<div id="tabs"><yt-tab-shape id="tabVideos" tab-title="Videos">Videos</yt-tab-shape><yt-tab-shape id="tabShorts" tab-title="Shorts">Shorts</yt-tab-shape><yt-tab-shape id="tabCortos" tab-title="Cortos">Cortos</yt-tab-shape><yt-tab-shape id="tabVideosEs" tab-title="Vídeos">Vídeos</yt-tab-shape></div>`;
+        document.body.appendChild(box);
+        // A channel page's tabs in another language: the Shorts tab is the one whose address ends in /shorts.
+        JSON.parse(JSON.stringify({ responseContext: {}, contents: { singleColumnBrowseResultsRenderer: { tabs: [
+            { tabRenderer: { title: 'Cortos', endpoint: { commandMetadata: { webCommandMetadata: { url: '/@canal/shorts' } } } } },
+            { tabRenderer: { title: 'Vídeos', endpoint: { commandMetadata: { webCommandMetadata: { url: '/@canal/videos' } } } } }
+        ] } } }));
+    });
+    await tickNow(page);
+    const ids = ['regularItem', 'gridShelf', 'lockup', 'shortItem', 'genericItem', 'mixedItem', 'reelShelf', 'reelSection', 'desc', 'descShort', 'tabVideos', 'tabShorts', 'tabCortos', 'tabVideosEs'];
+    const on = await hidden(page, ids);
+    check('Shorts shelves are hidden (search grid shelf, reel shelf and its section)', on.gridShelf === true && on.reelShelf === true && on.reelSection === true, on);
+    check('a list item linking a Short is hidden', on.shortItem === true, on);
+    check('an unknown item whose only video is a Short is hidden by the tidy pass', on.genericItem === true, on);
+    check('regular videos stay, also an item with a Short beside a video', on.regularItem === false && on.mixedItem === false, on);
+    check('a Short linked in a description stays (text, not an item)', on.desc === false && on.descShort === false, on);
+    check("the channel's Shorts tab is hidden, also by its title in another language", on.tabShorts === true && on.tabCortos === true, on);
+    check('other channel tabs stay', on.tabVideos === false && on.tabVideosEs === false, on);
+    check('counted for diagnostics', (await page.evaluate(() => window.__streamShield.internals.shorts().items)) >= 1);
+
+    // A Shorts page the person opens is left alone (in-page navigation to it).
+    await page.evaluate(() => history.pushState({}, '', '/shorts/short000001'));
+    const onShortsPage = await hidden(page, ['lockup', 'gridShelf']);
+    check('on a Shorts page nothing is hidden', onShortsPage.lockup === false && onShortsPage.gridShelf === false, onShortsPage);
+    await page.evaluate(() => history.pushState({}, '', '/@canal/shorts'));
+    check("on a channel's Shorts address nothing is hidden", (await hidden(page, ['lockup'])).lockup === false);
+    await page.evaluate(() => history.pushState({}, '', '/results?search_query=x'));
+    check('hidden again after leaving it', (await hidden(page, ['lockup'])).lockup === true);
+
+    // The setting turned off: everything shows at once.
+    await page.evaluate(() => window.__streamShield.setConfig({ hideShorts: false }));
+    const off = await hidden(page, ids);
+    check('setting off: Shorts show again', Object.keys(off).every((k) => off[k] === false), off);
+    await page.evaluate(() => window.__streamShield.setConfig({ hideShorts: true }));
+    check('setting on again: hidden again', (await hidden(page, ['genericItem', 'gridShelf'])).genericItem === true);
+    await context.close();
+}
+{
+    const { context, page } = await openWatchPage({ hideShorts: false });
+    const style = await page.evaluate(() => ({ style: !!document.getElementById('streamshield-shorts'), cls: document.documentElement.classList.contains('ss-hide-shorts') }));
+    check('setting off from the start: no Shorts stylesheet', !style.style && !style.cls, style);
+    await context.close();
+}
+{
+    const { context, page } = await openWatchPage({ hideShorts: true }, 'https://music.youtube.com/watch?v=abc123def45');
+    const style = await page.evaluate(() => ({ style: !!document.getElementById('streamshield-shorts'), cls: document.documentElement.classList.contains('ss-hide-shorts') }));
+    check('YouTube Music: Shorts are not touched', !style.style && !style.cls, style);
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log('Original audio and titles');
+// xtags as YouTube sends them: base64url of a protobuf list of {key, value} (checked against a
+// real one below).
+function xtags(pairs) {
+    const parts = [];
+    for (const [k, v] of pairs) {
+        const inner = Buffer.concat([Buffer.from([0x0a, k.length]), Buffer.from(k, 'latin1'), Buffer.from([0x12, v.length]), Buffer.from(v, 'latin1')]);
+        parts.push(Buffer.from([0x0a, inner.length]), inner);
+    }
+    return Buffer.concat(parts).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+check('test xtags match a real one', xtags([['acont', 'original'], ['drc', '1'], ['lang', 'en-US']]) === 'ChEKBWFjb250EghvcmlnaW5hbAoICgNkcmMSATEKDQoEbGFuZxIFZW4tVVM');
+function dubbedPlayerResponse(id, opts = {}) {
+    const audio = (trackId, name, isDefault, kind, itag) => ({ itag, mimeType: 'audio/webm; codecs="opus"',
+        audioTrack: { displayName: name, id: trackId, audioIsDefault: isDefault },
+        xtags: opts.noXtags || !kind ? undefined : xtags([['acont', kind], ['lang', trackId.split('.')[0]]]) });
+    const formats = [
+        { itag: 248, mimeType: 'video/webm; codecs="vp9"', width: 1920 },
+        audio('en-US.10', 'English (US)', !!opts.dubDefault, opts.noOriginal ? 'dubbed-auto' : 'dubbed-auto', 251),
+        audio('ar.3', 'Arabic', false, 'dubbed', 251),
+        audio(opts.noOriginal ? 'es-US.3' : 'es-US.4', opts.noOriginal ? 'Spanish (US)' : 'Spanish (US) original', !opts.dubDefault, opts.noOriginal ? 'dubbed' : 'original', 251),
+        audio('en-US.10', 'English (US)', !!opts.dubDefault, 'dubbed-auto', 250)
+    ];
+    return { responseContext: {}, playabilityStatus: { status: 'OK' },
+        streamingData: { adaptiveFormats: formats, serverAbrStreamingUrl: 'https://rr1---sn.googlevideo.com/videoplayback' },
+        captions: { playerCaptionsTracklistRenderer: { captionTracks: [{ languageCode: 'es', kind: 'asr' }],
+            audioTracks: [{ audioTrackId: 'en-US.10', captionTrackIndices: [0] }, { audioTrackId: 'ar.3', captionTrackIndices: [0] },
+                { audioTrackId: opts.noOriginal ? 'es-US.3' : 'es-US.4', captionTrackIndices: [0] }], defaultAudioTrackIndex: 0 } },
+        videoDetails: { videoId: id, title: 'Receta original con plátanos', author: 'Cocina', channelId: 'UCcocina000000000000000A', lengthSeconds: '600' } };
+}
+function watchNextResponse(id, shown) {
+    return { responseContext: {}, currentVideoEndpoint: { watchEndpoint: { videoId: id } },
+        contents: { singleColumnWatchNextResults: { results: { results: { contents: [
+            { slimVideoMetadataSectionRenderer: { contents: [{ videoMetadataViewModel: { title: { content: shown,
+                commandRuns: [{ startIndex: shown.length - 8, length: 8, onTap: { innertubeCommand: { browseEndpoint: { browseId: 'FEhashtag' } } } }] } } }] } },
+            { itemSectionRenderer: { contents: [{ videoWithContextRenderer: { videoId: 'related0001',
+                headline: { runs: [{ text: 'Another video' }], accessibility: { accessibilityData: { label: 'Another video by Someone' } } } } }] } }
+        ] } } } },
+        playerOverlays: { playerOverlayRenderer: { videoDetails: { playerOverlayVideoDetailsRenderer: {
+            title: { runs: [{ text: shown }] },
+            subtitle: { runs: [{ text: 'Cocina' }] } } } } },
+        engagementPanels: [{ videoTitleHeaderViewModel: { videoTitle: { content: shown },
+            a11y: { label: shown + ' by Cocina 657 thousand views' } } }] };
+}
+{
+    const { context, page } = await openWatchPage({ originalAudio: true });
+    const r = await page.evaluate((pr) => {
+        const o = JSON.parse(JSON.stringify(pr));
+        const audio = o.streamingData.adaptiveFormats.filter((f) => f.audioTrack);
+        return { ids: audio.map((f) => f.audioTrack.id), defaults: audio.map((f) => f.audioTrack.audioIsDefault),
+            video: o.streamingData.adaptiveFormats.filter((f) => !f.audioTrack).length,
+            captionAudio: o.captions.playerCaptionsTracklistRenderer.audioTracks.map((t) => t.audioTrackId),
+            captionDefault: o.captions.playerCaptionsTracklistRenderer.defaultAudioTrackIndex };
+    }, dubbedPlayerResponse('dubbedVid01', { dubDefault: true }));
+    check('dubs (people and AI voices) are taken out of the player response, the original stays',
+        r.ids.length === 1 && r.ids[0] === 'es-US.4' && r.video === 1, r);
+    check('the original is the default audio track, also in the caption list', r.defaults[0] === true &&
+        r.captionAudio.join() === 'es-US.4' && r.captionDefault === 0, r);
+
+    await page.route(/\/youtubei\/v1\/player\?kind=dubbed/, (route) => route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify(dubbedPlayerResponse('dubbedVid02')) }));
+    const fetched = await page.evaluate(async () => {
+        const data = await (await fetch('/youtubei/v1/player?kind=dubbed', { method: 'POST' })).json();
+        return data.streamingData.adaptiveFormats.filter((f) => f.audioTrack).map((f) => f.audioTrack.id);
+    });
+    check('fetch().json() player response: original audio only', fetched.join() === 'es-US.4', fetched);
+
+    const noXtags = await page.evaluate((pr) => JSON.parse(JSON.stringify(pr)).streamingData.adaptiveFormats
+        .filter((f) => f.audioTrack).map((f) => f.audioTrack.id), dubbedPlayerResponse('dubbedVid03', { noXtags: true }));
+    check('without xtags the original is known by its id (.4)', noXtags.join() === 'es-US.4', noXtags);
+    const noOriginal = await page.evaluate((pr) => JSON.parse(JSON.stringify(pr)).streamingData.adaptiveFormats
+        .filter((f) => f.audioTrack).length, dubbedPlayerResponse('dubbedVid04', { noOriginal: true }));
+    check('no recognisable original: every track stays', noOriginal === 4, noOriginal);
+
+    // Titles: the player response (original) came first, then the watch-next response (translated).
+    const titles = await page.evaluate(({ pr, next }) => {
+        JSON.parse(JSON.stringify(pr));
+        const n = JSON.parse(JSON.stringify(next));
+        const vm = n.contents.singleColumnWatchNextResults.results.results.contents[0].slimVideoMetadataSectionRenderer.contents[0].videoMetadataViewModel;
+        const related = n.contents.singleColumnWatchNextResults.results.results.contents[1].itemSectionRenderer.contents[0].videoWithContextRenderer;
+        return { content: vm.title.content, runs: vm.title.commandRuns,
+            overlay: n.playerOverlays.playerOverlayRenderer.videoDetails.playerOverlayVideoDetailsRenderer.title.runs[0].text,
+            header: n.engagementPanels[0].videoTitleHeaderViewModel.videoTitle.content,
+            label: n.engagementPanels[0].videoTitleHeaderViewModel.a11y.label,
+            related: related.headline.runs[0].text, relatedLabel: related.headline.accessibility.accessibilityData.label };
+    }, { pr: dubbedPlayerResponse('titleVid001'), next: watchNextResponse('titleVid001', 'If you have bananas, make this recipe #healthy') });
+    check('the title under the video is the original, not the translation', titles.content === 'Receta original con plátanos' &&
+        titles.runs === undefined, titles);
+    check('overlay and description titles too, and the label that holds the title',
+        titles.overlay === 'Receta original con plátanos' && titles.header === 'Receta original con plátanos' &&
+        titles.label === 'Receta original con plátanos by Cocina 657 thousand views', titles);
+    check('other videos in the response are left alone', titles.related === 'Another video' && titles.relatedLabel === 'Another video by Someone', titles);
+
+    // The other order (watch-next first): the page's title is fixed once the original is known.
+    await page.evaluate(({ pr, next }) => {
+        history.pushState({}, '', '/watch?v=orderVid001');
+        const area = document.createElement('ytm-slim-video-metadata-section-renderer');
+        area.innerHTML = '<h2 id="watchTitle"><span class="yt-core-attributed-string">If you have bananas, make this recipe <a href="/hashtag/healthy">#healthy</a></span></h2>';
+        document.body.appendChild(area);
+        JSON.parse(JSON.stringify(next));
+        JSON.parse(JSON.stringify(pr));
+    }, { pr: dubbedPlayerResponse('orderVid001'), next: watchNextResponse('orderVid001', 'If you have bananas, make this recipe #healthy') });
+    await tickNow(page);
+    const fixed = await page.evaluate(() => document.getElementById('watchTitle').textContent);
+    check('watch-next first: the title on the page becomes the original', fixed === 'Receta original con plátanos', fixed);
+
+    // Lists: the original title from YouTube's oEmbed address, for items on screen.
+    const asked = [];
+    await page.route(/www\.youtube\.com\/oembed/, (route) => {
+        const u = new URL(route.request().url());
+        const id = new URL(u.searchParams.get('url')).searchParams.get('v');
+        asked.push(id);
+        const titles = { listVid0001: 'Título original', listVid0002: 'Same title' };
+        return route.fulfill({ status: titles[id] ? 200 : 404, contentType: 'application/json',
+            headers: { 'Access-Control-Allow-Origin': 'https://m.youtube.com' },
+            body: titles[id] ? JSON.stringify({ title: titles[id], author_name: 'X' }) : 'Not Found' });
+    });
+    await page.evaluate(() => {
+        const box = document.createElement('div');
+        const item = (id, title) => `<ytm-video-with-context-renderer id="item_${id}"><a href="/watch?v=${id}&pp=x"><img alt=""></a>` +
+            `<a href="/watch?v=${id}"><h3 class="media-item-headline"><span class="ytAttributedStringHost" aria-label="${title} by X 5 views">${title}</span></h3></a></ytm-video-with-context-renderer>`;
+        box.innerHTML = item('listVid0001', 'Translated title') + item('listVid0002', 'Same title') + item('listVid0003', 'Private video');
+        document.body.insertBefore(box, document.body.firstChild);
+    });
+    await tickNow(page);
+    await sleep(400);
+    await tickNow(page);
+    const list = await page.evaluate(() => ['listVid0001', 'listVid0002', 'listVid0003'].map((id) => {
+        const span = document.querySelector('#item_' + id + ' span');
+        return [span.textContent, span.getAttribute('aria-label')];
+    }));
+    check('a translated title in a list becomes the original', list[0][0] === 'Título original' && list[0][1] === 'Título original by X 5 views', list);
+    check('titles that are the same, or unknown to oEmbed, stay', list[1][0] === 'Same title' && list[2][0] === 'Private video', list);
+    await tickNow(page);
+    await sleep(200);
+    check('each video is asked once', asked.length === 3 && new Set(asked).size === 3, asked);
+    await context.close();
+}
+{
+    const { context, page } = await openWatchPage({ originalAudio: false });
+    const ids = await page.evaluate((pr) => JSON.parse(JSON.stringify(pr)).streamingData.adaptiveFormats
+        .filter((f) => f.audioTrack).length, dubbedPlayerResponse('dubbedVid05'));
+    check('setting off: dubs stay in the player response', ids === 4, ids);
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log("YouTube's bot check");
+const BOT_LINK = 'https://support.google.com/youtube/answer/3037019#zippy=%2Ccheck-that-youre-signed-into-youtube';
+function botResponse(id, reason, link = BOT_LINK, status = 'LOGIN_REQUIRED', extra = {}) {
+    return { responseContext: {}, playabilityStatus: Object.assign({ status, reason,
+        errorScreen: { playerErrorMessageRenderer: { reason: { simpleText: reason },
+            subreason: { runs: [{ text: 'This helps protect our community. ' }, link ? { text: 'Learn more', navigationEndpoint: { urlEndpoint: { url: link } } } : { text: '' }] } } } }, extra),
+        videoDetails: id ? { videoId: id, title: 'Some video' } : undefined };
+}
+const botReports = (page) => page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'botCheck').map((e) => e[1]));
+{
+    const { context, page } = await openWatchPage();
+    await page.evaluate(() => document.querySelector('video').pause());
+    const parse = (o) => page.evaluate((o) => { JSON.parse(JSON.stringify(o)); }, o);
+    await parse(botResponse('abc123def45', 'Sign in to confirm your age', null, 'LOGIN_REQUIRED', { desktopLegacyAgeGateReason: 1 }));
+    await parse(botResponse('otherVideo1', 'Sign in to confirm you’re not a bot'));
+    await sleep(100);
+    check('an age check and a bot check for another video are not reported', (await botReports(page)).length === 0, await botReports(page));
+
+    await page.evaluate(async () => { const v = document.querySelector('video'); await v.play(); await new Promise((r) => setTimeout(r, 600)); });
+    await parse(botResponse('abc123def45', 'Sign in to confirm you’re not a bot'));
+    await sleep(100);
+    check('not reported while the video plays', (await botReports(page)).length === 0, await botReports(page));
+    await page.evaluate(() => document.querySelector('video').pause());
+
+    await parse(botResponse('abc123def45', 'Sign in to confirm you’re not a bot'));
+    await sleep(100);
+    await parse(botResponse('abc123def45', 'Sign in to confirm you’re not a bot'));
+    await tickNow(page);
+    const first = await botReports(page);
+    check('a bot check for the video on the page is reported once, from the response', first.length === 1 &&
+        first[0].videoId === 'abc123def45' && first[0].how === 'response' && /not a bot/.test(first[0].reason) &&
+        first[0].url === 'https://m.youtube.com/watch?v=abc123def45', first);
+
+    // In another language: the help link is enough.
+    await page.evaluate(() => history.pushState({}, '', '/watch?v=ptBotVideo1'));
+    await parse(botResponse('ptBotVideo1', 'Faça login para confirmar que você não é um robô'));
+    await sleep(100);
+    const pt = await botReports(page);
+    check('reported in another language by its help link', pt.length === 2 && pt[1].videoId === 'ptBotVideo1', pt);
+
+    // Another error on the player's screen is not a bot check.
+    await page.evaluate(() => {
+        history.pushState({}, '', '/watch?v=unavail0001');
+        const err = document.createElement('div');
+        err.className = 'player-error-overlay';
+        err.id = 'unavailable';
+        err.textContent = 'Video unavailable This video is unavailable Go to Home';
+        document.getElementById('movie_player').appendChild(err);
+    });
+    await tickNow(page);
+    check('another error screen is not reported', (await botReports(page)).length === 2, await botReports(page));
+    await page.evaluate(() => document.getElementById('unavailable').remove());
+
+    // The player's own error screen (no response seen).
+    await page.evaluate(() => {
+        history.pushState({}, '', '/watch?v=screenBot01');
+        // m.youtube's error overlay as seen on the emulator (December 2026).
+        const err = document.createElement('div');
+        err.className = 'player-error-overlay';
+        err.innerHTML = '<div class="error-screen-interstitial"><yt-interstitial-view-model>Sign in to confirm you’re not a bot' +
+            '<span>This helps protect our community. Learn more</span></yt-interstitial-view-model></div>';
+        document.getElementById('movie_player').appendChild(err);
+    });
+    await tickNow(page);
+    const screen = await botReports(page);
+    check("reported from the player's error screen as a fallback", screen.length === 3 && screen[2].videoId === 'screenBot01' && screen[2].how === 'page', screen);
+    check('counted', (await page.evaluate(() => window.__streamShield.internals.botCheck().seen)) >= 3);
+    await context.close();
+}
+{
+    const { context, page } = await openWatchPage({ role: 'browse' });
+    await page.evaluate((o) => { document.querySelector('video').pause(); JSON.parse(JSON.stringify(o)); }, botResponse('abc123def45', 'Sign in to confirm you’re not a bot'));
+    await sleep(100);
+    check('the browse page does not report bot checks', (await botReports(page)).length === 0);
     await context.close();
 }
 

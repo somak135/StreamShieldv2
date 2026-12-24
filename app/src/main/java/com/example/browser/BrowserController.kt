@@ -849,6 +849,13 @@ class BrowserController(
         fun onSponsorSkipped(seconds: String?) {
             mainHandler.post { viewModel.showBanner("Skipped sponsor segment (${seconds ?: "?"}s)") }
         }
+
+        /** YouTube refused the video on the page with its bot check ({videoId, how, reason, url}). */
+        @JavascriptInterface
+        fun onBotCheck(json: String?) {
+            val notice = BotCheck.parse(json) ?: return
+            mainHandler.post { viewModel.onBotCheck(notice) }
+        }
     }
 
     /** Loads the page again after a network error (a Wi-Fi to mobile data hop), see [PageLoadRetry]. */

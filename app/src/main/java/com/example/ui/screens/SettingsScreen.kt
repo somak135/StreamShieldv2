@@ -42,10 +42,12 @@ import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Hd
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.HideSource
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.ImportExport
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Speed
@@ -92,6 +94,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ai.AskPrompts
 import com.example.BuildConfig
+import com.example.browser.BotCheckStats
 import com.example.data.BackupFolder
 import com.example.data.ShieldPreferencesState
 import com.example.data.ThemeMode
@@ -142,6 +145,8 @@ fun SettingsScreen(
     onClose: () -> Unit,
     /** Play/pause taps the page missed and the app applied (this session), and what was on top. */
     tapFixes: Pair<Int, String> = 0 to "",
+    /** YouTube's bot checks (this session). */
+    botChecks: BotCheckStats = BotCheckStats(),
     /** Autoplay while the app was hidden (this session). */
     autoplayDiagnostics: AutoplayDiagnostics = AutoplayDiagnostics(),
     /** The up-next cache, and the last switch to downloaded songs (this session). */
@@ -155,6 +160,8 @@ fun SettingsScreen(
     onSetThemeMode: (String) -> Unit,
     onResetCounts: () -> Unit,
     onToggleAutoplay: (Boolean) -> Unit,
+    onToggleHideShorts: (Boolean) -> Unit = {},
+    onToggleOriginalAudio: (Boolean) -> Unit = {},
     onToggleShowStartTime: (Boolean) -> Unit,
     /** Diagnostics: the last Ask answers' timings. */
     askTrace: List<String> = emptyList(),
@@ -287,6 +294,24 @@ fun SettingsScreen(
                             checked = preferences.autoplayEnabled,
                             onCheckedChange = onToggleAutoplay,
                             testTag = "setting_autoplay_switch"
+                        )
+                        SettingDivider()
+                        SettingSwitchRow(
+                            icon = Icons.Default.HideSource,
+                            title = "Hide Shorts",
+                            subtitle = "In search, channels, under videos and subscriptions",
+                            checked = preferences.hideShorts,
+                            onCheckedChange = onToggleHideShorts,
+                            testTag = "setting_hide_shorts_switch"
+                        )
+                        SettingDivider()
+                        SettingSwitchRow(
+                            icon = Icons.Default.RecordVoiceOver,
+                            title = "Original audio and titles",
+                            subtitle = "No dubbed voices or translated titles",
+                            checked = preferences.originalAudio,
+                            onCheckedChange = onToggleOriginalAudio,
+                            testTag = "setting_original_audio_switch"
                         )
                         SettingDivider()
                         // Off or a time, chosen in a sheet (StillWatchingSheet, below).
@@ -475,6 +500,7 @@ fun SettingsScreen(
                         lastStart = lastStart,
                         pipStats = pipStats,
                         tapFixes = tapFixes,
+                        botChecks = botChecks,
                         autoplay = autoplayDiagnostics,
                         upNext = upNextStats,
                         fallback = fallbackDiagnostics,
@@ -692,6 +718,7 @@ internal fun diagnosticItems(
     lastStart: StartDiagnostics?,
     pipStats: PipStats = PipStats(0, 0, 0),
     tapFixes: Pair<Int, String> = 0 to "",
+    botChecks: BotCheckStats = BotCheckStats(),
     autoplay: AutoplayDiagnostics = AutoplayDiagnostics(),
     upNext: UpNextCache.Stats = UpNextCache.Stats(),
     fallback: FallbackDiagnostics = FallbackDiagnostics(),
@@ -739,6 +766,7 @@ internal fun diagnosticItems(
         add(DiagnosticItem.Value("Missed taps fixed", tapFixes.first.toString()))
         add(DiagnosticItem.Value("Covering the button", tapFixes.second.ifBlank { "?" }))
     }
+    if (botChecks.count > 0) add(DiagnosticItem.Value("YouTube bot checks", "${botChecks.count}, last at ${clock(botChecks.lastAt)}"))
     if (autoplay.method.isNotBlank()) {
         val how = when (autoplay.method) {
             "page" -> "opened the next video"
@@ -826,6 +854,7 @@ private fun DiagnosticsCard(
     lastStart: StartDiagnostics?,
     pipStats: PipStats,
     tapFixes: Pair<Int, String>,
+    botChecks: BotCheckStats,
     autoplay: AutoplayDiagnostics,
     upNext: UpNextCache.Stats,
     fallback: FallbackDiagnostics,
@@ -888,7 +917,7 @@ private fun DiagnosticsCard(
                 )
                 SettingFullDivider()
                 DiagnosticsData(
-                    diagnosticItems(lastStart, pipStats, tapFixes, autoplay, upNext, fallback, recStats, askTrace, recentBlocked, sync)
+                    diagnosticItems(lastStart, pipStats, tapFixes, botChecks, autoplay, upNext, fallback, recStats, askTrace, recentBlocked, sync)
                 )
             }
         }

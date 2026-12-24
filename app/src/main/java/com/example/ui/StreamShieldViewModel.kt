@@ -4,6 +4,8 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.browser.BotCheckNotice
+import com.example.browser.BotCheckStats
 import com.example.data.AutoBackupWorker
 import com.example.data.BackupFolder
 import com.example.data.BackupManager
@@ -701,6 +703,14 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     val tapFixes: StateFlow<TapFixInfo> = _tapFixes.asStateFlow()
     private var pageTapFixes = 0
 
+    // ---- YouTube's bot check ("Sign in to confirm you're not a bot") ----
+    private val _botCheck = MutableStateFlow<BotCheckNotice?>(null)
+    /** The video page shows what the bot check means and what to do (BotCheckMessage). */
+    val botCheck: StateFlow<BotCheckNotice?> = _botCheck.asStateFlow()
+    private val _botCheckStats = MutableStateFlow(BotCheckStats())
+    /** Bot checks this session, for Settings → Diagnostics. */
+    val botCheckStats: StateFlow<BotCheckStats> = _botCheckStats.asStateFlow()
+
     /** Where each watched video was left (newest history entry per video), for ResumeRule. */
     @Volatile
     private var resumePoints: Map<String, WatchedVideo> = emptyMap()
@@ -1059,6 +1069,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                 }
             }
         }
+        // The video the bot check was about plays after all, or another one plays: the message goes.
+        if (state.isPlaying && _botCheck.value != null) _botCheck.value = null
         if (state.tapFixes < pageTapFixes) pageTapFixes = 0   // a new page counts from zero
         if (state.tapFixes > pageTapFixes) {
             _tapFixes.value = TapFixInfo(_tapFixes.value.count + (state.tapFixes - pageTapFixes), state.tapFixTop)
@@ -1535,6 +1547,35 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch { prefsRepo.setAutoplay(enabled) }
     }
 
+    /** "Hide Shorts": the subscription lists filter at once; YouTube's pages get it with the config. */
+    fun toggleHideShorts(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setHideShorts(enabled) }
+    }
+
+    /** "Original audio and titles": applies to videos opened from now on (shield.js). */
+    fun toggleOriginalAudio(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setOriginalAudio(enabled) }
+    }
+
+    /** The page reported YouTube's bot check for the video on it (the bridge posts this to the main thread). */
+    fun onBotCheck(notice: BotCheckNotice) {
+        _botCheckStats.update { BotCheckStats(it.count + 1, System.currentTimeMillis()) }
+        _botCheck.value = notice
+        // Nothing will play: the opening placeholder must not keep turning over the message.
+        clearPendingVideo()
+    }
+
+    fun dismissBotCheck() {
+        _botCheck.value = null
+    }
+
+    /** Retry: the message goes and the page to load again is returned (the player page reloads it). */
+    fun retryBotCheck(): String? {
+        val notice = _botCheck.value ?: return null
+        _botCheck.value = null
+        return notice.url
+    }
+
     fun toggleAutoPip(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setAutoPipOnLeave(enabled) }
     }
@@ -1599,6 +1640,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         }
         switchToWebPlayback()
         _showSettings.value = false
+        _botCheck.value = null
         val id = extractYouTubeVideoId(url)
         val target = withResume(url)
         if (id != null && isYouTubeVideoPage(url)) {

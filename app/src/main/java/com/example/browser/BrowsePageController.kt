@@ -314,6 +314,10 @@ class BrowsePageController(
 
         @JavascriptInterface
         fun onOpenBrowse(url: String?) = Unit
+
+        /** Only the player page plays, so only it meets YouTube's bot check. */
+        @JavascriptInterface
+        fun onBotCheck(json: String?) = Unit
     }
 
     /** Loads the page again after a network error (a Wi-Fi to mobile data hop), see [PageLoadRetry]. */

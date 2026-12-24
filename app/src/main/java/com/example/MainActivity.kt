@@ -611,7 +611,9 @@ fun StreamShieldApp(
     val history by viewModel.history.collectAsStateWithLifecycle()
     val continueWatching by viewModel.continueWatching.collectAsStateWithLifecycle()
     val subscriptions by viewModel.subscriptions.collectAsStateWithLifecycle()
-    val feed by viewModel.feed.collectAsStateWithLifecycle()
+    val allFeed by viewModel.feed.collectAsStateWithLifecycle()
+    // "Hide Shorts" (Settings → Playback): the subscription lists leave them out.
+    val feed = remember(allFeed, preferences.hideShorts) { if (preferences.hideShorts) allFeed.filter { !it.isShort } else allFeed }
     val feedRefresh by viewModel.feedRefresh.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
@@ -703,6 +705,7 @@ fun StreamShieldApp(
     val ask by viewModel.ask.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val askShown = ask.open && preferences.askEnabled && videoPage && !isInPipMode && ask.videoId == videoState.videoId
+    val botCheck by viewModel.botCheck.collectAsStateWithLifecycle()
     // A YouTube video (not a song, download, Short or a closed one) minimizes into the live
     // floating card; everything else to the mini-player bar.
     val canFloat = playbackSource == PlaybackSource.WEB && FloatingPlayer.isWatchPage(webPageUrl) &&
@@ -925,6 +928,16 @@ fun StreamShieldApp(
                 onOpenActions = viewModel::openActionsSheet,
                 onOpenSpeedSheet = viewModel::openSpeedSheet,
                 onDownload = viewModel::downloadCurrent,
+                notice = botCheck?.let {
+                    {
+                        com.example.ui.components.BotCheckMessage(
+                            onRetry = { viewModel.retryBotCheck()?.let(browser::load) },
+                            onClose = viewModel::dismissBotCheck,
+                            // Under the tabs (minimized), Back is theirs.
+                            handleBack = playerExpanded || musicMode
+                        )
+                    }
+                },
                 askSheet = {
                     androidx.compose.animation.AnimatedVisibility(
                         visible = askShown,
@@ -948,8 +961,9 @@ fun StreamShieldApp(
 
             // Back on a video page (Android 14+ shows it as you swipe): the player follows the
             // gesture down, then minimizes. Registered after the player's own handler, so it wins.
-            // Not while Ask is open: Back closes its sheet first, as in the YouTube app.
-            PredictiveBackHandler(enabled = videoPage && !isInPipMode && !askShown) { progress ->
+            // Not while Ask is open: Back closes its sheet first, as in the YouTube app (and the
+            // bot check's message).
+            PredictiveBackHandler(enabled = videoPage && !isInPipMode && !askShown && botCheck == null) { progress ->
                 val toCard = canFloat
                 val track = if (toCard) floatProgress else playerSlide
                 try {
@@ -1260,6 +1274,7 @@ fun StreamShieldApp(
                 val lastStart by viewModel.lastStart.collectAsStateWithLifecycle()
                 val recentBlocked by viewModel.recentBlocked.collectAsStateWithLifecycle()
                 val tapFixes by viewModel.tapFixes.collectAsStateWithLifecycle()
+                val botCheckStats by viewModel.botCheckStats.collectAsStateWithLifecycle()
                 val autoplayDiagnostics by viewModel.autoplayDiagnostics.collectAsStateWithLifecycle()
                 val upNextStats by viewModel.upNextStats.collectAsStateWithLifecycle()
                 val fallbackDiagnostics by viewModel.fallbackDiagnostics.collectAsStateWithLifecycle()
@@ -1319,6 +1334,7 @@ fun StreamShieldApp(
                     lastStart = lastStart,
                     pipStats = PipStats(videoState.pipBlockedPauses, videoState.pipSystemPauses, videoState.pipStalls),
                     tapFixes = tapFixes.count to tapFixes.lastTop,
+                    botChecks = botCheckStats,
                     autoplayDiagnostics = autoplayDiagnostics,
                     upNextStats = upNextStats,
                     fallbackDiagnostics = fallbackDiagnostics,
@@ -1332,6 +1348,8 @@ fun StreamShieldApp(
                     onSetThemeMode = viewModel::setThemeMode,
                     onResetCounts = viewModel::resetBlockCounts,
                     onToggleAutoplay = viewModel::toggleAutoplay,
+                    onToggleHideShorts = viewModel::toggleHideShorts,
+                    onToggleOriginalAudio = viewModel::toggleOriginalAudio,
                     onToggleShowStartTime = viewModel::toggleShowStartTime,
                     askTrace = askTrace,
                     geminiHasKey = geminiHasKey,

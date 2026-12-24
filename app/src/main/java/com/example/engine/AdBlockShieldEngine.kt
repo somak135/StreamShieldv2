@@ -75,6 +75,9 @@ object AdBlockShieldEngine {
             .put("autoplay", prefs.autoplayEnabled)
             .put("hold", hold && !browse)
             .put("ask", ask && !browse)
+            // Both pages: Shorts and translated titles are in search results and channels too.
+            .put("hideShorts", prefs.hideShorts)
+            .put("originalAudio", prefs.originalAudio)
             .toString()
     }
 }

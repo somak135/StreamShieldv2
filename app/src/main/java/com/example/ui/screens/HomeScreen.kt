@@ -114,6 +114,7 @@ fun HomeScreen(
     forYouGeneration: Int,
     forYouExtending: Boolean,
     forYouEnd: Boolean,
+    /** Subscription uploads; without Shorts when "Hide Shorts" is on (MainActivity leaves them out). */
     feed: List<FeedItemEntity>,
     feedRefreshing: Boolean,
     hasSubscriptions: Boolean,
@@ -194,7 +195,7 @@ fun HomeScreen(
                     val cutoff = now - RECENT_DAYS * DAY_MS
                     val cards = remember(forYou, feed, now) {
                         (forYou.filter { it.publishedAt >= cutoff }.map { card(it, now) } +
-                            feed.filter { !it.isShort && it.publishedAt >= cutoff }.map { card(it, now) })
+                            feed.filter { it.publishedAt >= cutoff }.map { card(it, now) })
                             .distinctBy { it.videoId }
                             .sortedByDescending { it.publishedAt }
                     }
@@ -443,7 +444,7 @@ private fun SubsPage(
     onOpenSubscriptions: () -> Unit,
     onDownload: (DownloadTarget) -> Unit
 ) {
-    val cards = remember(feed, now) { feed.filter { !it.isShort }.sortedByDescending { it.publishedAt }.map { card(it, now) } }
+    val cards = remember(feed, now) { feed.sortedByDescending { it.publishedAt }.map { card(it, now) } }
     LazyColumn(state = rememberTabListState(), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = top + 8.dp, bottom = 16.dp)) {
         if (refreshing) item(key = "subs_refreshing") { Spinner("Checking your subscriptions…") }
         if (cards.isEmpty()) {
