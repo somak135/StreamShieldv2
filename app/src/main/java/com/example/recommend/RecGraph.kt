@@ -9,7 +9,9 @@ import kotlin.random.Random
  * A small graph of what YouTube relates (videos or songs, and their channels or artists), for the
  * recommendation rules. Nodes are keys ("v:<id>" for a video, "c:<key>" for a channel); edges are
  * undirected and weighted: a seed and each video of its related list ([rankWeight]: the first
- * places weigh more), and a video and its channel.
+ * places weigh more), and a video and its channel. Adding an edge again adds to its weight: the
+ * rules tie a video to its channel ([CHANNEL_EDGE]) each time they meet it, so a video met m times
+ * is tied by 0.5 x m.
  *
  * [ppr] is personalized PageRank: where a walk that starts at the seeds (in proportion to their
  * strength), and at each step goes back to them with probability [ALPHA], else to a neighbour in
@@ -92,7 +94,7 @@ class RecGraph {
         /** Chance per step of going back to the seeds (higher: closer to the seeds). */
         const val ALPHA = 0.25
         const val ITERATIONS = 20
-        /** A video and its channel (a related list's first place weighs 1). */
+        /** A video and its channel, each time a rule meets the video (a related list's first place weighs 1). */
         const val CHANNEL_EDGE = 0.5
         /** Interests beyond this many share the last one. */
         const val MAX_INTERESTS = 6

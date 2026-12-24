@@ -1,7 +1,9 @@
 package com.example.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
@@ -11,7 +13,9 @@ import kotlinx.coroutines.flow.Flow
 /*
  * Database version 3: downloads, the listening log used by smart downloads, and the songs the
  * user removed from smart downloads. Same conventions as LibraryEntities.kt (plain primary keys,
- * no indices or defaults) so the hand-written migration stays easy to check.
+ * no indices or defaults) so the hand-written migration stays easy to check. Version 6 adds the
+ * listening log's index on `startedAt` and its `flags` column, declared in both the entity and the
+ * migration (StreamShieldDatabase.MIGRATION_5_6).
  */
 
 /** A downloaded (or downloading) video or song. */
@@ -64,8 +68,12 @@ enum class SmartSection { YOUR_MUSIC, DISCOVER }
 /** Seconds actually played of a video, summed over its plays (a query result). */
 data class ListenedTotal(val videoId: String, val listenedSec: Int, val durationSec: Int)
 
-/** One play of a video or song: when it started and how far it got (listening log). */
-@Entity(tableName = "play_events")
+/**
+ * One play of a video or song: when it started and how far it got (listening log). Kept for good
+ * (the Music Recap reads a year); recommendations read the last 90 days through the index on
+ * [startedAt].
+ */
+@Entity(tableName = "play_events", indices = [Index("startedAt")])
 data class PlayEventEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val videoId: String,
@@ -75,7 +83,15 @@ data class PlayEventEntity(
     val durationSec: Int,
     /** Reached the end, or at least 80 % of the duration. */
     val completed: Boolean,
-    val isMusic: Boolean
+    val isMusic: Boolean,
+    /**
+     * What happened in the play's first 30 s (version 6): 1 = interrupted (a call or another
+     * app's sound took the audio, or it stopped by itself with the screen off), 2 = stalled
+     * waiting for data, or left while still starting
+     * ([com.example.recommend.RecRanker.INTERRUPTED], [com.example.recommend.RecRanker.FAILED],
+     * [com.example.recommend.PlayInterruptions]).
+     */
+    @ColumnInfo(defaultValue = "0") val flags: Int = 0
 )
 
 /** A song the user deleted from smart downloads; it is not downloaded again for 60 days. */
@@ -136,8 +152,15 @@ interface OfflineDao {
     @Insert
     suspend fun insertPlay(event: PlayEventEntity): Long
 
-    @Query("UPDATE play_events SET listenedSec = :listenedSec, durationSec = :durationSec, completed = :completed WHERE id = :id")
-    suspend fun updatePlay(id: Long, listenedSec: Int, durationSec: Int, completed: Boolean)
+    @Query(
+        "UPDATE play_events SET listenedSec = :listenedSec, durationSec = :durationSec, completed = :completed, " +
+            "flags = flags | :flags WHERE id = :id"
+    )
+    suspend fun updatePlay(id: Long, listenedSec: Int, durationSec: Int, completed: Boolean, flags: Int = 0)
+
+    /** Adds [flags] to a play ([PlayEventEntity.flags]). */
+    @Query("UPDATE play_events SET flags = flags | :flags WHERE id = :id")
+    suspend fun addPlayFlags(id: Long, flags: Int)
 
     @Query("SELECT * FROM play_events WHERE isMusic = 1")
     suspend fun musicPlays(): List<PlayEventEntity>
@@ -153,6 +176,22 @@ interface OfflineDao {
             ") GROUP BY videoId"
     )
     suspend fun listenedTotals(): List<ListenedTotal>
+
+    /**
+     * As [listenedTotals], with this device's plays started at or after [since] only (through the
+     * index; other devices' totals carry no time and all count): what recommendations read.
+     */
+    @Query(
+        "SELECT videoId, SUM(listenedSec) AS listenedSec, MAX(durationSec) AS durationSec FROM (" +
+            "SELECT videoId, listenedSec, durationSec FROM play_events WHERE startedAt >= :since " +
+            "UNION ALL SELECT videoId, sec AS listenedSec, durationSec FROM sync_heard" +
+            ") GROUP BY videoId"
+    )
+    suspend fun listenedTotalsSince(since: Long): List<ListenedTotal>
+
+    /** Videos with a play started at or after [since] that was interrupted or stalled ([PlayEventEntity.flags]). */
+    @Query("SELECT DISTINCT videoId FROM play_events WHERE startedAt >= :since AND flags != 0")
+    suspend fun troubledSince(since: Long): List<String>
 
     /** Plays started at or after [since] (recommendations' log of what was opened). */
     @Query("SELECT * FROM play_events WHERE startedAt >= :since")

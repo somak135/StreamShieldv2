@@ -47,13 +47,18 @@ data class SyncPlaylistIdEntity(
     val syncId: String
 )
 
-/** Seconds of a video other devices played (`heard` of a `watch` record); "For you" counts them. */
+/**
+ * Seconds of a video other devices played (`heard` of a `watch` record); "For you" counts them.
+ * [at] (database version 6; local, never sent): when they last grew, as the record's last-watched
+ * time then; the learned ranking counts another device's playing within a day of an opening.
+ */
 @Entity(tableName = "sync_heard", primaryKeys = ["videoId", "deviceId"])
 data class SyncHeardEntity(
     val videoId: String,
     val deviceId: String,
     val sec: Int,
-    val durationSec: Int
+    val durationSec: Int,
+    @ColumnInfo(defaultValue = "0") val at: Long = 0L
 )
 
 @Dao

@@ -35,9 +35,14 @@ import kotlin.random.Random
  *
  * A list (generation) is ordered once per refresh; Home shows it page by page and asks for
  * more ([extend]) at the end. Videos that were on screen ([markSeen]) count as shown when the
- * next list is made.
+ * next list is made. Each video's page (0 = the refresh, 1.. = each "load more") and place when
+ * it was listed go to the log with it, and with its opening. The file is written only when
+ * something in it changed.
  */
 class ForYouRepository(private val context: Context) {
+
+    /** A listed video's page (0 = the refresh, 1.. = each "load more") and its place then. */
+    private data class Place(val page: Int, val place: Int)
 
     data class State(
         val items: List<ForYouVideo> = emptyList(),
@@ -79,8 +84,9 @@ class ForYouRepository(private val context: Context) {
     val state: StateFlow<State> = _state.asStateFlow()
 
     private val mutex = Mutex()
-    private val fileLock = Any()
-    private val file: File get() = File(context.filesDir, FILE_NAME)
+    /** The saved state: written only when something in it changed ([SavedFile.changed]). */
+    private val saved = SavedFile(context.filesDir, FILE_NAME)
+    private val file: File get() = saved.file
     private val feeds = SubscriptionFeedClient()
 
     // Guarded by `this`.
@@ -99,6 +105,10 @@ class ForYouRepository(private val context: Context) {
     private val itemFeatures = HashMap<String, Map<String, Double>>()
     /** Videos of the current list already logged as shown. */
     private val logged = HashSet<String>()
+    /** The current list's videos: their page and place when listed (for the log). */
+    private val places = HashMap<String, Place>()
+    /** The current list's last page. */
+    private var page = 0
     private val log = RecLog(context, RecLog.HOME_FILE)
     private val learner = RecLearner(context, RecRanker.home(), RecLearner.HOME_FILE, music = false)
 
@@ -123,8 +133,12 @@ class ForYouRepository(private val context: Context) {
         }
         try {
             if (!file.exists()) return@withContext
-            val root = JSONObject(file.readText())
+            val text = file.readText()
+            val root = JSONObject(text)
+            val items = videosFrom(root.optJSONArray("items"))
+            saved.read(text)
             synchronized(this@ForYouRepository) {
+                readPlaces(root, items.map { it.videoId })
                 readCache(root.optJSONObject("related"), related)
                 readCache(root.optJSONObject("deep"), deep)
                 readCache(root.optJSONObject("searches"), searches)
@@ -149,13 +163,27 @@ class ForYouRepository(private val context: Context) {
             }
             _state.update {
                 it.copy(
-                    items = videosFrom(root.optJSONArray("items")),
+                    items = items,
                     refreshedAt = root.optLong("at"),
                     generation = root.optInt("gen")
                 )
             }
         } catch (_: Exception) {
             // A damaged file only means starting from an empty list.
+        }
+    }
+
+    /** The places of the saved list ("places"; a file from before them: page 0, in order). Under `this`. */
+    private fun readPlaces(root: JSONObject, ids: List<String>) {
+        val o = root.optJSONObject("places")
+        if (o == null) {
+            ids.forEachIndexed { i, id -> places[id] = Place(0, i) }
+            return
+        }
+        page = root.optInt("page")
+        o.keys().forEach { id ->
+            val a = o.optJSONArray(id) ?: return@forEach
+            places[id] = Place(a.optInt(0), a.optInt(1))
         }
     }
 
@@ -202,6 +230,7 @@ class ForYouRepository(private val context: Context) {
             val ranked = scoreWithDeep(inputs, now, tally, ForYouRule.DEEP_FETCHES, neighbours)
             val items = ForYouRule.order(learned(ranked.videos, now, random), now, random, shares = ranked.shares)
             rememberFeatures(ranked.videos, items, fresh = true)
+            rememberPlaces(items, fresh = true, from = 0)
             // Channels a dislike lowers, and those left out of D and N (2 or more dislikes).
             val disliked = inputs.user.dislikedChannels
             val counts = DislikeCounts(disliked.size, ForYouRule.leftOutByDislikes(disliked).size)
@@ -216,6 +245,7 @@ class ForYouRepository(private val context: Context) {
                 generation = _state.value.generation + 1,
                 note = note
             )
+            saved.changed()
             save()
         } catch (_: Exception) {
             _state.update { it.copy(refreshing = false, note = "Could not update this list. Pull down to try again.") }
@@ -245,8 +275,10 @@ class ForYouRepository(private val context: Context) {
             val listed = _state.value.items
             val more = ForYouRule.order(learned(ranked.videos, now, random), now, random, listed = listed, pin = false, max = EXTEND_MAX, shares = ranked.shares)
             rememberFeatures(ranked.videos, more, fresh = false)
+            rememberPlaces(more, fresh = false, from = listed.size)
             prune(inputs, now)
             _state.update { it.copy(items = listed + more, endReached = more.isEmpty()) }
+            saved.changed()
             save()
         } catch (_: Exception) {
             _state.update { it.copy(endReached = true) }
@@ -261,24 +293,36 @@ class ForYouRepository(private val context: Context) {
         val now = System.currentTimeMillis()
         val state = _state.value
         synchronized(this) {
-            seen.addAll(videoIds)
+            if (seen.addAll(videoIds)) saved.changed()
             for (id in videoIds) {
                 if (!logged.add(id)) continue
-                val position = state.items.indexOfFirst { it.videoId == id }
-                if (position < 0) continue
-                val v = state.items[position]
-                log.shown(id, now, state.generation, position, itemFeatures[id].orEmpty(), v.title, v.channelName)
+                saved.changed()
+                val index = state.items.indexOfFirst { it.videoId == id }
+                if (index < 0) continue
+                val v = state.items[index]
+                // Its place when its page was made, not where it is now (removals move it).
+                val p = places[id]
+                log.shown(
+                    id, now, state.generation, p?.place ?: index, itemFeatures[id].orEmpty(), v.title, v.channelName,
+                    page = p?.page ?: -1, channelKey = v.channelKey
+                )
             }
         }
     }
 
-    /** A video opened from Home: it was not skipped. */
-    fun opened(videoId: String) {
-        synchronized(this) {
+    /**
+     * A video of the list opened from Home ([surface]: For you itself, [RecLog.SURFACE_HOME], or
+     * another chip's list): it was not skipped. Logged with its list, page and place.
+     */
+    fun opened(videoId: String, surface: String = RecLog.SURFACE_HOME) {
+        val generation = _state.value.generation
+        val p = synchronized(this) {
             seen.remove(videoId)
             impressions.remove(videoId)
+            saved.changed()
+            places[videoId]
         }
-        log.opened(videoId, System.currentTimeMillis())
+        log.opened(videoId, System.currentTimeMillis(), generation, p?.page ?: -1, p?.place ?: -1, surface)
     }
 
     /** What Home showed and what was opened (for learning and Settings' numbers). */
@@ -354,6 +398,18 @@ class ForYouRepository(private val context: Context) {
         }
     }
 
+    /** A new list ([fresh], page 0) or the next page: each video's page and place ([from] + index). */
+    private fun rememberPlaces(listed: List<ForYouVideo>, fresh: Boolean, from: Int) = synchronized(this) {
+        if (fresh) {
+            places.clear()
+            page = 0
+        } else {
+            if (listed.isEmpty()) return@synchronized
+            page++
+        }
+        listed.forEachIndexed { i, v -> places[v.videoId] = Place(page, from + i) }
+    }
+
     /** Writes what was shown (e.g. when the app goes to the background). */
     suspend fun persist() = withContext(Dispatchers.IO) {
         if (loaded || pageLists.isNotEmpty()) {
@@ -366,6 +422,7 @@ class ForYouRepository(private val context: Context) {
     /** "Not interested" or a dislike: drop it now (the rule leaves it out from then on). */
     suspend fun remove(videoId: String) = withContext(Dispatchers.IO) {
         _state.update { s -> s.copy(items = s.items.filterNot { it.videoId == videoId }) }
+        saved.changed()
         save()
     }
 
@@ -373,6 +430,7 @@ class ForYouRepository(private val context: Context) {
     suspend fun removeChannel(channelKey: String) = withContext(Dispatchers.IO) {
         if (channelKey.isBlank()) return@withContext
         _state.update { s -> s.copy(items = s.items.filterNot { it.channelKey == channelKey || it.channelId == channelKey }) }
+        saved.changed()
         save()
     }
 
@@ -388,6 +446,7 @@ class ForYouRepository(private val context: Context) {
             pageLists.remove(seed)
             pageLists.add(seed)
             while (pageLists.size > MAX_PAGE_LISTS) pageLists.remove(pageLists.first())
+            saved.changed()
         }
     }
 
@@ -402,6 +461,7 @@ class ForYouRepository(private val context: Context) {
                 impressions[id] = Impression(count + 1, now)
             }
             seen.clear()
+            saved.changed()
         }
     }
 
@@ -422,12 +482,18 @@ class ForYouRepository(private val context: Context) {
         val notInterested = given(FeedbackType.NOT_INTERESTED)
         val hiddenChannels = given(FeedbackType.HIDE_CHANNEL).keys
         val disliked = given(FeedbackType.DISLIKED)
-        // Watched = time actually played (the play log), else the furthest point reached.
-        val listened = StreamShieldDatabase.getInstance(context).offlineDao().listenedTotals().associateBy { it.videoId }
+        // Watched = time actually played (the play log of the last 90 days, through its index),
+        // else the furthest point reached.
+        val plays = StreamShieldDatabase.getInstance(context).offlineDao()
+        val playsFrom = now - ForYouRule.PLAY_LOG_DAYS * DAY_MS
+        val listened = plays.listenedTotalsSince(playsFrom).associateBy { it.videoId }
+        // Plays interrupted or stalled in their first 30 s: not quick exits.
+        val troubled = plays.troubledSince(now - ForYouRule.QUICK_EXIT_DAYS * DAY_MS).toHashSet()
+        fun allRead(id: String) = (entries[id]?.firstWatchedAt ?: 0L) >= playsFrom
         fun fraction(id: String): Float {
             val e = entries[id] ?: return 0f
             val l = listened[id]
-            return ForYouRule.watchedFraction(l?.listenedSec ?: 0, e.durationSec.takeIf { it > 0 } ?: l?.durationSec ?: 0, e.watchedFraction, l != null)
+            return ForYouRule.watchedFraction(l?.listenedSec ?: 0, e.durationSec.takeIf { it > 0 } ?: l?.durationSec ?: 0, e.watchedFraction, l != null, allRead(id))
         }
 
         val watches = (entries.keys + liked + saved).mapNotNull { id ->
@@ -450,7 +516,10 @@ class ForYouRepository(private val context: Context) {
         val quickExits = entries.values.filter { e ->
             val l = listened[e.videoId] ?: return@filter false
             !e.isMusic && videos[e.videoId]?.isMusic != true &&
-                ForYouRule.isQuickExit(l.listenedSec, fraction(e.videoId), e.lastWatchedAt, e.videoId in liked, e.videoId in saved, now)
+                ForYouRule.isQuickExit(
+                    l.listenedSec, fraction(e.videoId), e.lastWatchedAt, e.videoId in liked, e.videoId in saved, now,
+                    interrupted = e.videoId in troubled, allPlaysRead = allRead(e.videoId)
+                )
         }.mapTo(HashSet()) { it.videoId }
         // Videos by channel key, with what to keep of each (e.g. when it was disliked).
         fun <T> byChannel(ids: Collection<String>, value: (String) -> T): Map<String, List<T>> {
@@ -557,7 +626,10 @@ class ForYouRepository(private val context: Context) {
                         synchronized(this@ForYouRepository) { tally?.let { it.attempted++ } }
                         try {
                             val list = load(key)
-                            synchronized(this@ForYouRepository) { cache[key] = Cached(now, list) }
+                            synchronized(this@ForYouRepository) {
+                                cache[key] = Cached(now, list)
+                                saved.changed()
+                            }
                         } catch (e: Exception) {
                             synchronized(this@ForYouRepository) {
                                 tally?.let {
@@ -639,8 +711,11 @@ class ForYouRepository(private val context: Context) {
 
     // ---- storage ----------------------------------------------------------------------------
 
+    /** Writes the file when something in it changed and it differs from the last write ([SavedFile]). */
     private fun save() {
         log.flush()
+        // Taken before the snapshot: a change made while it is made is written by the next save.
+        val count = saved.begin() ?: return
         try {
             val root = JSONObject()
                 .put("v", 2)
@@ -649,6 +724,10 @@ class ForYouRepository(private val context: Context) {
                 .put("items", videosJson(_state.value.items))
             dislikes?.let { root.put("dislikes", it.toJson()) }
             synchronized(this) {
+                root.put("page", page)
+                root.put("places", JSONObject().apply {
+                    places.forEach { (id, p) -> put(id, JSONArray().put(p.page).put(p.place)) }
+                })
                 root.put("related", cacheJson(related))
                 root.put("deep", cacheJson(deep))
                 root.put("searches", cacheJson(searches))
@@ -664,16 +743,10 @@ class ForYouRepository(private val context: Context) {
                     itemFeatures.forEach { (id, f) -> put(id, JSONObject(f.mapValues { (_, v) -> if (v.isFinite()) Math.round(v * 1000) / 1000.0 else 0.0 })) }
                 })
             }
-            // persist() can run while a refresh saves; both write the same temporary file.
-            synchronized(fileLock) {
-                val tmp = File(context.filesDir, "$FILE_NAME.tmp")
-                tmp.writeText(root.toString())
-                if (!tmp.renameTo(file)) {
-                    file.writeText(root.toString())
-                    tmp.delete()
-                }
-            }
+            // persist() can run while a refresh saves: the newer snapshot wins.
+            saved.write(count, root.toString())
         } catch (_: Exception) {
+            // Not written: still marked changed, so the next save tries again.
         }
     }
 

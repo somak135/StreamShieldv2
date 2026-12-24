@@ -977,7 +977,9 @@ class SyncEngineTest {
         play(a, "vid00000001", 30)
         a.watch("vid00000001", 30)
         syncAll(a, b)
-        assertEquals(listOf(SyncHeardEntity("vid00000001", a.engine.deviceId, 30, 600)), b.db.syncDao().heardFor("vid00000001"))
+        val heard = b.db.syncDao().heardFor("vid00000001")
+        assertEquals(listOf(SyncHeardEntity("vid00000001", a.engine.deviceId, 30, 600)), heard.map { it.copy(at = 0L) })
+        assertTrue(heard.single().at > 0L)   // when the seconds last grew (the record's last-watched time)
         assertTrue(a.db.syncDao().heardFor("vid00000001").isEmpty())
         val sent = recordsOnBox(a).last { it.id == "watch|vid00000001" }
         assertEquals(mapOf(a.engine.deviceId to 30L), sent.counts("heard"))

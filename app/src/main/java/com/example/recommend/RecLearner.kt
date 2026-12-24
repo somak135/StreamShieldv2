@@ -59,7 +59,9 @@ data class DislikeCounts(
  * [RecRanker.Model] in a file, fits it again from the list's [RecLog] and the play log when it is
  * older than [RecRanker.REFIT_MS], and ranks a new list with weights drawn from it (Thompson
  * sampling) once it has learned from [RecRanker.MIN_ROWS] picks; before that the rule's own
- * score ranks.
+ * score ranks. The log is read straight into numbers ([RecLog.readCompact]), the last
+ * [MAX_ROWS] picks shown. A fit that fails keeps the model it had (one log line) and is tried
+ * again [RecRanker.REFIT_MS] later.
  */
 class RecLearner(
     private val context: Context,
@@ -69,41 +71,91 @@ class RecLearner(
 ) {
     @Volatile
     private var model: RecRanker.Model? = null
+    /** When a fit last failed (not tried again for [RecRanker.REFIT_MS]). */
+    @Volatile
+    private var failedAt = 0L
     private val file: File get() = File(context.filesDir, fileName)
 
-    private class Data(val outcomes: List<Pair<RecLog.Shown, RecRanker.Outcome>>, val plays: List<RecRanker.Play>)
+    /**
+     * The list's own openings ([RecRanker.Openings.countsFor]): For you's on Home (For you and the
+     * chips that show its videos), Quick picks' in Music.
+     */
+    val surface: String get() = if (music) RecLog.SURFACE_QUICK_PICKS else RecLog.SURFACE_HOME
+
+    /** The fit (tests make it fail). */
+    internal var fitter: (RecRanker.Design, Long) -> RecRanker.Model? = { d, now -> ranker.fit(d, now) }
+
+    private class Data(
+        val shown: RecLog.ShownRows,
+        val outcomes: Array<RecRanker.Outcome>,
+        val opens: RecRanker.Openings,
+        val plays: List<RecRanker.Play>
+    )
 
     private suspend fun data(log: RecLog, now: Long): Data {
         val since = now - RecLog.KEEP_DAYS * DAY_MS
-        val (shown, opened) = log.read(since)
+        val (all, opened) = log.readCompact(since, ranker)
+        val shown = all.takeLast(MAX_ROWS)
+        val evidence = evidence(since)
+        val opens = RecRanker.Openings(opened, surface)
+        return Data(shown, RecRanker.outcomes(shown, opens, evidence, now), opens, evidence.plays)
+    }
+
+    /** What labelling needs from the library ([RecRanker.Evidence]) since [since] (IO thread). */
+    internal suspend fun evidence(since: Long): RecRanker.Evidence {
         val db = StreamShieldDatabase.getInstance(context)
         val plays = db.offlineDao().playsSince(since)
             .filter { it.isMusic == music }
-            .map { RecRanker.Play(it.videoId, it.startedAt, it.listenedSec, it.durationSec) }
+            .map { RecRanker.Play(it.videoId, it.startedAt, it.listenedSec, it.durationSec, it.flags) }
         val dao = db.libraryDao()
-        val rejected = HashMap<String, Long>()
-        dao.allFeedback()
-            .filter { it.type == FeedbackType.NOT_INTERESTED.name || it.type == FeedbackType.DISLIKED.name }
-            .forEach { f -> rejected[f.targetId] = minOf(rejected[f.targetId] ?: Long.MAX_VALUE, f.at) }
-        val likedId = dao.allPlaylists().firstOrNull { it.builtIn == BuiltInPlaylist.LIKED.name }?.id
-        val liked = dao.allPlaylistItems().filter { it.playlistId == likedId }.mapTo(HashSet()) { it.videoId }
-        val recent = shown.takeLast(MAX_ROWS)
-        return Data(RecRanker.outcomes(recent, opened, plays, rejected, liked, now), plays)
+        val rejected = HashMap<String, MutableList<Long>>()
+        val hiddenTargets = HashMap<String, MutableList<Long>>()
+        for (f in dao.allFeedback()) {
+            when (f.type) {
+                FeedbackType.NOT_INTERESTED.name, FeedbackType.DISLIKED.name -> rejected.getOrPut(f.targetId) { ArrayList() }.add(f.at)
+                FeedbackType.HIDE_CHANNEL.name -> if (f.at >= since) hiddenTargets.getOrPut(f.targetId) { ArrayList() }.add(f.at)
+            }
+        }
+        val hidden = HashMap<Long, MutableList<Long>>()
+        hiddenTargets.forEach { (target, times) -> hidden.getOrPut(RecLog.channelHash(target)) { ArrayList() }.addAll(times) }
+        if (music && hiddenTargets.isNotEmpty()) {
+            // Songs are logged by artist: the artists of the hidden channels' videos.
+            dao.videosOfChannels(hiddenTargets.keys.toList()).forEach { v ->
+                val key = RecLog.channelHash(MusicForYouRule.artistKey(v.channelName, v.channelId))
+                hiddenTargets[v.channelId]?.let { times -> hidden.getOrPut(key) { ArrayList() }.addAll(times) }
+            }
+        }
+        val likedId = dao.getBuiltInPlaylist(BuiltInPlaylist.LIKED.name)?.id
+        val liked = HashMap<String, Long>()
+        if (likedId != null) dao.allPlaylistItems().forEach { if (it.playlistId == likedId) liked[it.videoId] = it.addedAt }
+        val heard = HashMap<String, MutableList<RecRanker.Heard>>()
+        db.syncDao().allHeard().forEach { h ->
+            if (h.at >= since) heard.getOrPut(h.videoId) { ArrayList() }.add(RecRanker.Heard(h.sec, h.durationSec, h.at))
+        }
+        return RecRanker.Evidence(plays, rejected, hidden, liked, heard)
     }
 
     /** The current model, fitted again first if it is old (IO thread). */
     suspend fun current(log: RecLog, now: Long): RecRanker.Model {
         val m = model ?: load()?.also { model = it }
         if (m != null && now - m.fittedAt < RecRanker.REFIT_MS) return m
+        if (now - failedAt < RecRanker.REFIT_MS) return m ?: ranker.prior(now)
         val fitted = try {
-            ranker.fit(ranker.rows(data(log, now).outcomes), now)
+            val d = data(log, now)
+            fitter(ranker.design(d.shown, d.outcomes), now)
         } catch (e: Exception) {
-            android.util.Log.w("StreamShield", "learning failed: ${e.javaClass.simpleName}")
-            m ?: ranker.prior(now)
+            android.util.Log.w("StreamShield", "$fileName: learning failed: ${e.javaClass.simpleName}")
+            null
+        }
+        if (fitted == null) {
+            // Keep what was learned (a solve or inversion failed); try again later.
+            failedAt = now
+            android.util.Log.w("StreamShield", "$fileName: the fit failed, keeping the model of ${m?.rows ?: 0} picks")
+            return m ?: ranker.prior(now)
         }
         model = fitted
         save(fitted)
-        android.util.Log.i("StreamShield", "$fileName: learned from ${fitted.rows} picks, ${fitted.positives} good")
+        android.util.Log.i("StreamShield", "$fileName: learned from ${fitted.rows} picks, ${fitted.positives} good, ${fitted.iterations} steps")
         return fitted
     }
 
@@ -121,10 +173,25 @@ class RecLearner(
     suspend fun stats(log: RecLog, now: Long, days: Int = 7): RecStats {
         val d = data(log, now)
         val since = now - days * DAY_MS
-        val recent = d.outcomes.filter { it.first.at >= since }
-        val (_, opened) = log.read(since)
-        val good = recent.filter { it.second == RecRanker.Outcome.GOOD }
-        // Time played that started within minutes of opening a pick of this list.
+        val newSlot = ranker.names.indexOf("new") + 1
+        var shown = 0
+        val good = HashSet<String>()
+        val goodNew = HashSet<String>()
+        val leftAtOnce = HashSet<String>()
+        for (i in 0 until d.shown.size) {
+            if (d.shown.at[i] < since) continue
+            shown++
+            when (d.outcomes[i]) {
+                RecRanker.Outcome.GOOD -> {
+                    good += d.shown.ids[i]
+                    if (newSlot > 0 && d.shown.x[i * d.shown.width + newSlot] > 0.5) goodNew += d.shown.ids[i]
+                }
+                RecRanker.Outcome.LEFT_AT_ONCE -> leftAtOnce += d.shown.ids[i]
+                else -> {}
+            }
+        }
+        // The list's own openings, and the time played that started within minutes of one.
+        val opened = d.opens.all.filter { it.at >= since }
         val opens = opened.groupBy { it.id }
         val plays = d.plays.filter { it.startedAt >= since }
         val total = plays.sumOf { it.listenedSec.toLong() }
@@ -132,11 +199,11 @@ class RecLearner(
             .sumOf { it.listenedSec.toLong() }
         val m = model ?: load()
         return RecStats(
-            shown = recent.size,
+            shown = shown,
             opened = opened.map { it.id }.distinct().size,
-            good = good.map { it.first.id }.distinct().size,
-            goodNew = good.filter { (it.first.features["new"] ?: 0.0) > 0.5 }.map { it.first.id }.distinct().size,
-            leftAtOnce = recent.filter { it.second == RecRanker.Outcome.LEFT_AT_ONCE }.map { it.first.id }.distinct().size,
+            good = good.size,
+            goodNew = goodNew.size,
+            leftAtOnce = leftAtOnce.size,
             playShare = if (total > 0) fromList.toDouble() / total else -1.0,
             learnedFrom = m?.rows ?: 0,
             learnedGood = m?.positives ?: 0,
@@ -145,8 +212,10 @@ class RecLearner(
         )
     }
 
+    /** Forgets the model; the next [current] fits again from what is left (also after a failed fit). */
     fun clear() {
         model = null
+        failedAt = 0L
         file.delete()
     }
 

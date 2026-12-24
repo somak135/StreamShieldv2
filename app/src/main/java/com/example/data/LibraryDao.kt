@@ -228,6 +228,10 @@ abstract class LibraryDao {
     @Query("SELECT * FROM videos")
     abstract suspend fun allVideos(): List<VideoEntity>
 
+    /** The known videos of these channels (recommendations: the artists of hidden channels). */
+    @Query("SELECT * FROM videos WHERE channelId IN (:channelIds)")
+    abstract suspend fun videosOfChannels(channelIds: List<String>): List<VideoEntity>
+
     @Query("SELECT * FROM watch_entries")
     abstract suspend fun allWatchEntries(): List<WatchEntryEntity>
 

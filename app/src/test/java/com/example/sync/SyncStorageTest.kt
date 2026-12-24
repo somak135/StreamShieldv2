@@ -259,7 +259,8 @@ class SyncStorageTest {
         assertEquals(12, w.positionSec)
         assertEquals(2, w.playCount)
         assertEquals("Old title", db.libraryDao().getVideo("vid1")!!.title)
-        assertEquals(listOf(SyncHeardEntity("vid1", "B", 90, 600)), dao.heardFor("vid1"))
+        // When the seconds last grew: the record's last-watched time (local, for the learned ranking).
+        assertEquals(listOf(SyncHeardEntity("vid1", "B", 90, 600, at = 200)), dao.heardFor("vid1"))
         assertEquals("CHANNEL", dao.feedback("UCx", "HIDE_CHANNEL")!!.targetType)
         assertNull(dao.feedback("vid1", "LOVED"))
         val plOne = dao.localIdFor("plOne")!!

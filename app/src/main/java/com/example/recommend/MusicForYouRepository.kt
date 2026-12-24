@@ -30,9 +30,14 @@ import kotlin.random.Random
  * few radios ([YouTubeMusicHome.radio], one light request each; NewPipe's related list if that
  * fails) and the followed artists' uploads (RSS) per refresh, and
  * keeps the result, the lists and what was shown in a file, so the tab shows the last list at once.
- * Works like [ForYouRepository] (Home).
+ * Works like [ForYouRepository] (Home): pages and places go to the log, the file is written only
+ * when something in it changed. Only taps in Quick picks itself are its openings for learning
+ * (the other shelves log their own surface).
  */
 class MusicForYouRepository(private val context: Context) {
+
+    /** A listed song's page (0 = the refresh, 1.. = each "load more") and its place then. */
+    private data class Place(val page: Int, val place: Int)
 
     data class State(
         val items: List<MusicSong> = emptyList(),
@@ -68,8 +73,12 @@ class MusicForYouRepository(private val context: Context) {
     val state: StateFlow<State> = _state.asStateFlow()
 
     private val mutex = Mutex()
-    private val fileLock = Any()
-    private val file: File get() = File(context.filesDir, FILE_NAME)
+    /**
+     * The saved state: written only when something in it changed ([SavedFile.changed]: queues
+     * added, songs seen ...).
+     */
+    private val saved = SavedFile(context.filesDir, FILE_NAME)
+    private val file: File get() = saved.file
     private val feeds = SubscriptionFeedClient()
 
     // Guarded by `this`.
@@ -89,6 +98,10 @@ class MusicForYouRepository(private val context: Context) {
     private val itemFeatures = HashMap<String, Map<String, Double>>()
     /** Songs of the current list already logged as shown. */
     private val logged = HashSet<String>()
+    /** The current list's songs: their page and place when listed (for the log). */
+    private val places = HashMap<String, Place>()
+    /** The current list's last page. */
+    private var page = 0
     private val log = RecLog(context, RecLog.MUSIC_FILE)
     private val learner = RecLearner(context, RecRanker.music(), RecLearner.MUSIC_FILE, music = true)
 
@@ -106,9 +119,6 @@ class MusicForYouRepository(private val context: Context) {
     /** Songs of the home's first playlists, for a new listener (kept a day). */
     @Volatile
     private var starterSongs: Cached? = null
-    /** Queues were added since the last save. */
-    @Volatile
-    private var dirty = false
 
     /** How dislikes acted on the last list made (Settings; kept in the file); null before one. */
     @Volatile
@@ -124,8 +134,12 @@ class MusicForYouRepository(private val context: Context) {
         }
         try {
             if (!file.exists()) return@withContext
-            val root = JSONObject(file.readText())
+            val text = file.readText()
+            val root = JSONObject(text)
+            val items = songsFrom(root.optJSONArray("items"))
+            saved.read(text)
             synchronized(this@MusicForYouRepository) {
+                readPlaces(root, items.map { it.videoId })
                 readCache(root.optJSONObject("upNext"), upNext)
                 readCache(root.optJSONObject("related"), related)
                 readCache(root.optJSONObject("artists"), artists)
@@ -157,13 +171,27 @@ class MusicForYouRepository(private val context: Context) {
             }
             _state.update {
                 it.copy(
-                    items = songsFrom(root.optJSONArray("items")),
+                    items = items,
                     refreshedAt = root.optLong("at"),
                     generation = root.optInt("gen")
                 )
             }
         } catch (_: Exception) {
             // A damaged file only means starting from an empty list.
+        }
+    }
+
+    /** The places of the saved list ("places"; a file from before them: page 0, in order). Under `this`. */
+    private fun readPlaces(root: JSONObject, ids: List<String>) {
+        val o = root.optJSONObject("places")
+        if (o == null) {
+            ids.forEachIndexed { i, id -> places[id] = Place(0, i) }
+            return
+        }
+        page = root.optInt("page")
+        o.keys().forEach { id ->
+            val a = o.optJSONArray(id) ?: return@forEach
+            places[id] = Place(a.optInt(0), a.optInt(1))
         }
     }
 
@@ -178,7 +206,7 @@ class MusicForYouRepository(private val context: Context) {
             if (upNext.size > MAX_QUEUES) {
                 upNext.entries.sortedBy { it.value.at }.take(upNext.size - MAX_QUEUES).map { it.key }.forEach { upNext.remove(it) }
             }
-            dirty = true
+            saved.changed()
         }
     }
 
@@ -216,6 +244,7 @@ class MusicForYouRepository(private val context: Context) {
             val ranked = MusicForYouRule.rank(candidates(inputs, now, similarIds), inputs.signals, inputs.pool, now)
             val items = MusicForYouRule.order(learned(ranked.songs, now, random), random, shares = ranked.shares)
             rememberFeatures(ranked.songs, items, fresh = true)
+            rememberPlaces(items, fresh = true, from = 0)
             val byId = ranked.songs.associateBy { it.song.videoId }
             val first = items.take(32).mapNotNull { byId[it.videoId] }
             // Counts only (no titles or names): artists a dislike lowers, and those left out of C and S.
@@ -235,6 +264,7 @@ class MusicForYouRepository(private val context: Context) {
                 generation = _state.value.generation + 1,
                 note = noteFor(tally, items.isEmpty())
             )
+            saved.changed()
             save()
         } catch (_: Exception) {
             _state.update { it.copy(refreshing = false, note = "Could not update this list. Pull down to try again.") }
@@ -261,8 +291,10 @@ class MusicForYouRepository(private val context: Context) {
             val ranked = MusicForYouRule.rank(candidates(inputs, now, similarOf(inputs, now)), inputs.signals, inputs.pool, now)
             val more = MusicForYouRule.order(learned(ranked.songs, now, random), random, listed = listed, max = EXTEND_MAX, shares = ranked.shares)
             rememberFeatures(ranked.songs, more, fresh = false)
+            rememberPlaces(more, fresh = false, from = listed.size)
             prune(inputs, now)
             _state.update { it.copy(items = listed + more, endReached = more.isEmpty()) }
+            saved.changed()
             save()
         } catch (_: Exception) {
             _state.update { it.copy(endReached = true) }
@@ -277,25 +309,38 @@ class MusicForYouRepository(private val context: Context) {
         val now = System.currentTimeMillis()
         val state = _state.value
         synchronized(this) {
-            seen.addAll(videoIds)
+            if (seen.addAll(videoIds)) saved.changed()
             for (id in videoIds) {
                 if (!logged.add(id)) continue
-                val position = state.items.indexOfFirst { it.videoId == id }
-                if (position < 0) continue
-                val s = state.items[position]
-                log.shown(id, now, state.generation, position, itemFeatures[id].orEmpty(), s.title, s.artist)
+                saved.changed()
+                val index = state.items.indexOfFirst { it.videoId == id }
+                if (index < 0) continue
+                val s = state.items[index]
+                // Its place when its page was made, not where it is now (removals move it).
+                val p = places[id]
+                log.shown(
+                    id, now, state.generation, p?.place ?: index, itemFeatures[id].orEmpty(), s.title, s.artist,
+                    page = p?.page ?: -1, channelKey = s.artistKey
+                )
             }
         }
     }
 
-    /** A song opened from the list: it was not skipped. */
-    fun opened(videoId: String) {
-        val fromList = _state.value.items.any { it.videoId == videoId }
-        synchronized(this) {
+    /**
+     * A song opened from the music home ([surface]: Quick picks, [RecLog.SURFACE_QUICK_PICKS], or
+     * another shelf): it was not skipped. A song of the list is logged with its list, page, place
+     * and the shelf it was tapped on.
+     */
+    fun opened(videoId: String, surface: String = RecLog.SURFACE_QUICK_PICKS) {
+        val state = _state.value
+        val fromList = state.items.any { it.videoId == videoId }
+        val p = synchronized(this) {
             seen.remove(videoId)
             impressions.remove(videoId)
+            saved.changed()
+            places[videoId]
         }
-        if (fromList) log.opened(videoId, System.currentTimeMillis())
+        if (fromList) log.opened(videoId, System.currentTimeMillis(), state.generation, p?.page ?: -1, p?.place ?: -1, surface)
     }
 
     /** What Quick picks showed and what was opened (for learning and Settings' numbers). */
@@ -346,17 +391,31 @@ class MusicForYouRepository(private val context: Context) {
         }
     }
 
-    /** Writes what was shown and the queues kept (e.g. when the app goes to the background). */
+    /** A new list ([fresh], page 0) or the next page: each song's page and place ([from] + index). */
+    private fun rememberPlaces(listed: List<MusicSong>, fresh: Boolean, from: Int) = synchronized(this) {
+        if (fresh) {
+            places.clear()
+            page = 0
+        } else {
+            if (listed.isEmpty()) return@synchronized
+            page++
+        }
+        listed.forEachIndexed { i, s -> places[s.videoId] = Place(page, from + i) }
+    }
+
+    /** Writes what was shown and the queues kept, if they changed (e.g. when the app goes to the background). */
     suspend fun persist() = withContext(Dispatchers.IO) {
-        if (loaded || dirty) {
+        if (loaded || saved.dirty) {
             load()
             save()
         }
+        log.flush()
     }
 
     /** "Not interested" or a dislike: drop it now (the rule leaves it out from then on). */
     suspend fun remove(videoId: String) = withContext(Dispatchers.IO) {
         _state.update { s -> s.copy(items = s.items.filterNot { it.videoId == videoId }) }
+        saved.changed()
         save()
     }
 
@@ -371,6 +430,7 @@ class MusicForYouRepository(private val context: Context) {
                 impressions[id] = Impression(count + 1, now)
             }
             seen.clear()
+            saved.changed()
         }
     }
 
@@ -393,8 +453,14 @@ class MusicForYouRepository(private val context: Context) {
         val hiddenIds = given(FeedbackType.HIDE_CHANNEL).keys
         val hiddenChannels = hiddenIds + videos.values.filter { it.channelId in hiddenIds }
             .map { MusicForYouRule.artistKey(it.channelName, it.channelId) }.filter { it.isNotBlank() }
-        // Listened = time actually played (the play log), else the furthest point reached.
-        val listened = StreamShieldDatabase.getInstance(context).offlineDao().listenedTotals().associateBy { it.videoId }
+        // Listened = time actually played (the play log of the last 90 days, through its index),
+        // else the furthest point reached.
+        val log90 = StreamShieldDatabase.getInstance(context).offlineDao()
+        val playsFrom = now - ForYouRule.PLAY_LOG_DAYS * DAY_MS
+        val listened = log90.listenedTotalsSince(playsFrom).associateBy { it.videoId }
+        // Plays interrupted or stalled in their first 30 s: not skips.
+        val troubled = log90.troubledSince(now - ForYouRule.QUICK_EXIT_DAYS * DAY_MS).toHashSet()
+        fun allRead(id: String) = (entries[id]?.firstWatchedAt ?: 0L) >= playsFrom
 
         val plays = (entries.keys + liked + saved).mapNotNull { id ->
             val v = videos[id] ?: return@mapNotNull null
@@ -406,7 +472,7 @@ class MusicForYouRepository(private val context: Context) {
                 channelId = v.channelId,
                 artist = v.channelName,
                 listenedFraction = if (e == null) 0f else ForYouRule.watchedFraction(
-                    l?.listenedSec ?: 0, e.durationSec.takeIf { it > 0 } ?: l?.durationSec ?: 0, e.watchedFraction, l != null
+                    l?.listenedSec ?: 0, e.durationSec.takeIf { it > 0 } ?: l?.durationSec ?: 0, e.watchedFraction, l != null, allRead(id)
                 ),
                 lastPlayedAt = maxOf(e?.lastWatchedAt ?: 0L, addedAt[id] ?: 0L),
                 playCount = e?.playCount ?: 0,
@@ -429,7 +495,10 @@ class MusicForYouRepository(private val context: Context) {
         val skipped = plays.filter { p ->
             val l = listened[p.videoId] ?: return@filter false
             val e = entries[p.videoId] ?: return@filter false
-            ForYouRule.isQuickExit(l.listenedSec, p.listenedFraction, e.lastWatchedAt, p.liked, p.saved, now)
+            ForYouRule.isQuickExit(
+                l.listenedSec, p.listenedFraction, e.lastWatchedAt, p.liked, p.saved, now,
+                interrupted = p.videoId in troubled, allPlaysRead = allRead(p.videoId)
+            )
         }.mapTo(HashSet()) { it.videoId }
         val signals = MusicSignals(
             plays = plays,
@@ -501,6 +570,7 @@ class MusicForYouRepository(private val context: Context) {
                         synchronized(this@MusicForYouRepository) {
                             alsoLike[seed] = Cached(now, r.songs.filter { it.videoId != seed })
                             similar[seed] = now to r.artists
+                            saved.changed()
                         }
                     } catch (e: Exception) {
                         android.util.Log.w("StreamShield", "related page failed: ${e.javaClass.simpleName}")
@@ -550,7 +620,10 @@ class MusicForYouRepository(private val context: Context) {
                         synchronized(this@MusicForYouRepository) { tally?.let { it.attempted++ } }
                         try {
                             val list = load(key)
-                            synchronized(this@MusicForYouRepository) { cache[key] = Cached(now, list) }
+                            synchronized(this@MusicForYouRepository) {
+                                cache[key] = Cached(now, list)
+                                saved.changed()
+                            }
                         } catch (e: Exception) {
                             synchronized(this@MusicForYouRepository) {
                                 tally?.let {
@@ -635,8 +708,11 @@ class MusicForYouRepository(private val context: Context) {
 
     // ---- storage ----------------------------------------------------------------------------
 
+    /** Writes the file when something in it changed and it differs from the last write ([SavedFile]). */
     private fun save() {
         log.flush()
+        // Taken before the snapshot: a change made while it is made is written by the next save.
+        val count = saved.begin() ?: return
         try {
             val root = JSONObject()
                 .put("v", 1)
@@ -645,6 +721,10 @@ class MusicForYouRepository(private val context: Context) {
                 .put("items", songsJson(_state.value.items))
             dislikes?.let { root.put("dislikes", it.toJson()) }
             synchronized(this) {
+                root.put("page", page)
+                root.put("places", JSONObject().apply {
+                    places.forEach { (id, p) -> put(id, JSONArray().put(p.page).put(p.place)) }
+                })
                 root.put("upNext", cacheJson(upNext))
                 root.put("related", cacheJson(related))
                 root.put("artists", cacheJson(artists))
@@ -663,17 +743,11 @@ class MusicForYouRepository(private val context: Context) {
                 root.put("features", JSONObject().apply {
                     itemFeatures.forEach { (id, f) -> put(id, JSONObject(f.mapValues { (_, v) -> if (v.isFinite()) Math.round(v * 1000) / 1000.0 else 0.0 })) }
                 })
-                dirty = false
             }
-            synchronized(fileLock) {
-                val tmp = File(context.filesDir, "$FILE_NAME.tmp")
-                tmp.writeText(root.toString())
-                if (!tmp.renameTo(file)) {
-                    file.writeText(root.toString())
-                    tmp.delete()
-                }
-            }
+            // persist() can run while a refresh saves: the newer snapshot wins.
+            saved.write(count, root.toString())
         } catch (_: Exception) {
+            // Not written: still marked changed, so the next save tries again.
         }
     }
 

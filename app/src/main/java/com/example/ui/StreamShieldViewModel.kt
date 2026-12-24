@@ -1,7 +1,9 @@
 package com.example.ui
 
 import android.app.Application
+import android.media.AudioManager
 import android.net.Uri
+import android.os.PowerManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.browser.BotCheck
@@ -51,6 +53,8 @@ import com.example.recommend.ForYouVideo
 import com.example.recommend.MusicForYouRepository
 import com.example.recommend.MusicSong
 import com.example.recommend.MusicSource
+import com.example.recommend.PlayInterruptions
+import com.example.recommend.RecLog
 import com.example.recommend.RelatedLists
 import com.example.recommend.RecStats
 import com.example.recommend.YtmShelf
@@ -313,6 +317,11 @@ private val CHANNEL_ID_PATTERN = Regex("^UC[A-Za-z0-9_-]{22}$")
 private sealed interface PlayLogOp {
     data class Start(val videoId: String, val at: Long, val position: Int, val duration: Int, val isMusic: Boolean) : PlayLogOp
     data class Progress(val videoId: String, val position: Int, val duration: Int, val ended: Boolean) : PlayLogOp
+    /**
+     * What happened in the current play's first 30 s ([PlayInterruptions]): written at once (at
+     * most one write per flag and play), so a refit never reads a play without what was learned.
+     */
+    data class Flags(val videoId: String, val flags: Int) : PlayLogOp
 }
 
 /** Screens inside the You tab ([AppTab.LIBRARY]). */
@@ -484,6 +493,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     val offlineExpanded: StateFlow<Boolean> = _offlineExpanded.asStateFlow()
 
     private val playLog = Channel<PlayLogOp>(Channel.UNLIMITED)
+    /** Interruptions and stalls in a play's first 30 s (recommendations' labels and quick exits; main thread). */
+    private val interruptions = PlayInterruptions()
+    /** The video of the play log's current play (main thread). */
+    private var playLogVideo = ""
 
     private val _libraryRoute = MutableStateFlow<LibraryRoute>(LibraryRoute.Root)
     val libraryRoute: StateFlow<LibraryRoute> = _libraryRoute.asStateFlow()
@@ -557,6 +570,12 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         if (visible && _currentTab.value == AppTab.MUSIC && !_musicPageShown.value) {
             refreshMusicForYou(force = false)
             loadYtmHome(force = false)
+        }
+        if (!visible) {
+            // A stall going on in a play's first 30 s is noted now. (The screen going off is not
+            // an interruption by itself: playback goes on; see PlayInterruptions.)
+            val flags = interruptions.onHidden(System.currentTimeMillis())
+            if (flags != 0) playLog.trySend(PlayLogOp.Flags(playLogVideo, flags))
         }
         if (!visible) viewModelScope.launch(Dispatchers.IO) {
             forYou.persist()
@@ -1102,6 +1121,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         }
 
         recordProgress(previous, state)
+        noteInterruptions(previous, state)
 
         // Before the notification update: going back to YouTube Music changes the source.
         trackForFallback(state)
@@ -1166,13 +1186,52 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             }
             library.recordProgress(snapshot.videoId, position, duration, snapshot.isMusic, newSession)
         } }
-        playLog.trySend(
-            if (newSession) {
-                PlayLogOp.Start(state.videoId, System.currentTimeMillis(), position, duration, state.isMusic)
-            } else {
-                PlayLogOp.Progress(state.videoId, position, duration, state.ended)
-            }
+        if (newSession) {
+            val now = System.currentTimeMillis()
+            // A stall the previous play was left in goes with that play, before the new one.
+            val previousFlags = interruptions.started(state.videoId, now)
+            if (previousFlags != 0) playLog.trySend(PlayLogOp.Flags(playLogVideo, previousFlags))
+            playLogVideo = state.videoId
+            playLog.trySend(PlayLogOp.Start(state.videoId, now, position, duration, state.isMusic))
+        } else {
+            playLog.trySend(PlayLogOp.Progress(state.videoId, position, duration, state.ended))
+        }
+    }
+
+    private fun noteInterruptions(previous: WebVideoState, state: WebVideoState) {
+        val id = state.videoId
+        if (id != playLogVideo) return
+        val flags = interruptions.onState(
+            id, previous.videoId == id && previous.isPlaying, state.isPlaying, state.frameShown, state.pageUserPaused,
+            state.ended, state.stallAt, System.currentTimeMillis(), ::pauseExplained
         )
+        if (flags != 0) playLog.trySend(PlayLogOp.Flags(id, flags))
+        // One recheck per pause (reports during the wait do not start another).
+        val pauseAt = interruptions.takeRecheck()
+        if (pauseAt != 0L) viewModelScope.launch {
+            delay(PlayInterruptions.RECHECK_MS)
+            val later = interruptions.recheck(id, pauseAt, audioTaken())
+            if (later != 0) playLog.trySend(PlayLogOp.Flags(id, later))
+        }
+    }
+
+    /** At a pause the page did not ask for: a call has the audio (ringing or going on), or the screen is off. */
+    private fun pauseExplained(): Boolean {
+        val app = getApplication<Application>()
+        val audio = app.getSystemService(AudioManager::class.java)
+        if (audio != null && audio.mode != AudioManager.MODE_NORMAL) return true
+        return app.getSystemService(PowerManager::class.java)?.isInteractive == false
+    }
+
+    /**
+     * [PlayInterruptions.RECHECK_MS] after such a pause: a call, or another app's sound. Other
+     * sound is asked only then, as this app's own stream can still count as playing just after
+     * the page paused, and not while the offline player (this app's too) plays.
+     */
+    private fun audioTaken(): Boolean {
+        val audio = getApplication<Application>().getSystemService(AudioManager::class.java) ?: return false
+        return audio.mode != AudioManager.MODE_NORMAL ||
+            (audio.isMusicActive && _playbackSource.value != PlaybackSource.OFFLINE)
     }
 
     /**
@@ -1187,6 +1246,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         for (op in playLog) {
             try {
                 when (op) {
+                    is PlayLogOp.Flags -> if (op.videoId == playVideo && playId >= 0) offlineDao.addPlayFlags(playId, op.flags)
                     is PlayLogOp.Start -> {
                         playVideo = op.videoId
                         lastPosition = op.position
@@ -1976,10 +2036,13 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         _musicPageShown.value = false
     }
 
-    /** A song from the music home: plays in YouTube Music, whose radio continues after it. */
-    fun playSong(videoId: String) {
+    /**
+     * A song from the music home: plays in YouTube Music, whose radio continues after it.
+     * [surface]: the shelf it was tapped on (only Quick picks' taps teach Quick picks).
+     */
+    fun playSong(videoId: String, surface: String = RecLog.SURFACE_QUICK_PICKS) {
         if (videoId.isBlank()) return
-        musicForYou.opened(videoId)
+        musicForYou.opened(videoId, surface)
         openLink("$MUSIC_HOME_URL/watch?v=$videoId")
     }
 
@@ -2147,8 +2210,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     /** "For you" videos that were on screen (they count as shown in the next list). */
     fun forYouSeen(videoIds: Collection<String>) = forYou.markSeen(videoIds)
 
-    /** A "For you" video was opened (so it was not skipped). */
-    fun forYouOpened(videoId: String) = forYou.opened(videoId)
+    /** A "For you" video was opened (so it was not skipped); [surface]: For you itself or another chip's list. */
+    fun forYouOpened(videoId: String, surface: String = RecLog.SURFACE_HOME) = forYou.opened(videoId, surface)
 
     // ---- Home's chip row -------------------------------------------------------------------
 

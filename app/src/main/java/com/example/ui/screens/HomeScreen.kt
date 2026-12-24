@@ -78,6 +78,7 @@ import com.example.recommend.HomeChip
 import com.example.recommend.HomeChipKind
 import com.example.recommend.HomeChipRule
 import com.example.recommend.PastVideo
+import com.example.recommend.RecLog
 import com.example.recommend.YtPage
 import com.example.ui.ChipFeedState
 import com.example.ui.DownloadTarget
@@ -138,7 +139,8 @@ fun HomeScreen(
     onNotInterested: (ForYouVideo) -> Unit,
     /** "Don't recommend channel". */
     onHideChannel: (ForYouVideo) -> Unit = {},
-    onForYouOpened: (String) -> Unit,
+    /** A For you video opened: its id and where (RecLog.SURFACE_HOME on For you itself, SURFACE_HOME_CHIP on another chip). */
+    onForYouOpened: (videoId: String, surface: String) -> Unit,
     onForYouSeen: (Collection<String>) -> Unit,
     onLoadMore: () -> Unit,
     modifier: Modifier = Modifier
@@ -320,7 +322,7 @@ private fun ForYouPage(
     onDownload: (DownloadTarget) -> Unit,
     onNotInterested: (ForYouVideo) -> Unit,
     onHideChannel: (ForYouVideo) -> Unit,
-    onOpened: (String) -> Unit,
+    onOpened: (String, String) -> Unit,
     onSeen: (Collection<String>) -> Unit,
     onLoadMore: () -> Unit
 ) {
@@ -406,7 +408,7 @@ private fun ForYouPage(
                     meta = c.meta,
                     durationSec = c.durationSec,
                     onClick = {
-                        onOpened(v.videoId)
+                        onOpened(v.videoId, RecLog.SURFACE_HOME)
                         onOpenVideo(v.videoId, 0)
                     },
                     onChannelClick = v.channelId.takeIf { it.startsWith("UC") }?.let { id -> { onOpenChannel(id) } },
@@ -479,7 +481,7 @@ private fun CardList(
     onDownload: (DownloadTarget) -> Unit,
     onNotInterested: (ForYouVideo) -> Unit,
     onHideChannel: (ForYouVideo) -> Unit,
-    onForYouOpened: (String) -> Unit
+    onForYouOpened: (String, String) -> Unit
 ) {
     LazyColumn(state = rememberTabListState(), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = top + 8.dp, bottom = 16.dp)) {
         if (cards.isEmpty()) item { empty() }
@@ -502,7 +504,7 @@ private fun LazyListScope.cardItems(
     onOpenChannel: (String) -> Unit,
     onDownload: (DownloadTarget) -> Unit,
     onNotInterested: ((ForYouVideo) -> Unit)?,
-    onForYouOpened: ((String) -> Unit)?,
+    onForYouOpened: ((String, String) -> Unit)?,
     onHideChannel: ((ForYouVideo) -> Unit)? = null
 ) {
     items(cards, key = { "card_" + it.videoId }) { c ->
@@ -515,7 +517,7 @@ private fun LazyListScope.cardItems(
             meta = c.meta,
             durationSec = c.durationSec,
             onClick = {
-                if (fromForYou != null) onForYouOpened?.invoke(c.videoId)
+                if (fromForYou != null) onForYouOpened?.invoke(c.videoId, RecLog.SURFACE_HOME_CHIP)
                 onOpenVideo(c.videoId, 0)
             },
             onChannelClick = c.channelId.takeIf { it.startsWith("UC") }?.let { id -> { onOpenChannel(id) } },

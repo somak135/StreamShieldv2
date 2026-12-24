@@ -109,11 +109,15 @@ data class ScoredVideo(
 data class RankedVideos(val videos: List<ScoredVideo>, val shares: Map<Int, Double>)
 
 /**
- * The "For you" rule (videos; songs stay in the Music tab), as agreed (version 6, December 2026;
+ * The "For you" rule (videos; songs stay in the Music tab), as agreed (version 7, December 2026:
+ * quick exits, the plays read and what the learning counts; version 6 earlier in December;
  * version 2 was reviewed in November):
  *
- * Watched fraction: the time actually played (all plays added up, seeks not counted) divided by
- * the length; for videos played before the app logged plays, the furthest point reached.
+ * Watched fraction: the time actually played (all plays added up, seeks not counted, other
+ * devices' included) divided by the length; for videos played before the app logged plays, the
+ * furthest point reached. This phone's plays are read for the last 90 days ([PLAY_LOG_DAYS]; the
+ * play log itself is kept): for a video first watched before then, the larger of that time and
+ * the furthest point reached ([watchedFraction]).
  * Engagement = the larger of the watched fraction and minutes played / 40 (at most 1), so 40
  * minutes of a long video count fully.
  *
@@ -127,7 +131,13 @@ data class RankedVideos(val videos: List<ScoredVideo>, val shares: Map<Int, Doub
  * request (m.youtube's own, [RelatedLists]).
  *
  * Quick exits: videos opened in the last 30 days and played less than 30 seconds and less than a
- * quarter, neither liked nor saved, last opened more than 10 minutes ago ([isQuickExit]).
+ * quarter, neither liked nor saved, last opened more than 10 minutes ago ([isQuickExit]). Not a
+ * quick exit (version 7, December 2026): a video first watched before the 90 days of plays read
+ * (its time played is not all known), and one whose play in those 30 days was interrupted (a call
+ * or another app's sound took the audio, or it stopped by itself with the screen off) or stalled
+ * in its first 30 seconds ([PlayInterruptions]: not a slow start, but one left while still
+ * starting). A video that never played has no play and is not one either. Leaving the app, or a
+ * skip or pause from the lock screen, is not an interruption.
  *
  * Candidates: A. new uploads of subscribed channels (30 days); B. the seeds' related videos;
  * C. related videos of the 4 best-scoring B videos not expanded in the last 24 hours (2 more when
@@ -142,9 +152,12 @@ data class RankedVideos(val videos: List<ScoredVideo>, val shares: Map<Int, Doub
  *
  * Relevance: a walk over what YouTube relates ([RecGraph]): a seed and each video of its related
  * list (place weight 1 / sqrt(1 + place)), a related video and its own list, a video and its
- * channel (0.5); the walk starts at the seeds in proportion to strength and goes back to them
- * with probability 0.25 at each step (personalized PageRank, 20 steps). R = 2.5 x the video's
- * share / the highest share among candidates.
+ * channel (0.5 each time the video is met: a seed, each list it is in, each upload, search or
+ * this-week result, so a video met m times is tied to its channel by 0.5 x m); the walk starts at
+ * the seeds in proportion to strength and goes back to them with probability 0.25 at each step
+ * (personalized PageRank, 20 steps). R = 2.5 x the video's share / the highest share among
+ * candidates. A place in a related list is counted in the list as the app keeps it: live streams,
+ * the video itself and repeats are already out (a video this rule removes still takes its place).
  *
  * Score = A + R + D + N + E + F + popularity + channel, where A = 3 x 0.5^(age in days / 7);
  * D = 1.5 x 0.5^(age / 7); N = 1 x 0.5^(age / 7); E = 1 (newest search) or 0.7 (second) x
@@ -152,6 +165,8 @@ data class RankedVideos(val videos: List<ScoredVideo>, val shares: Map<Int, Doub
  * 0.25 x min(1, log10(1 + views) / 7); channel = channel score scaled 0..1 (watched fraction x
  * 0.5^(days ago / 30) per watched video, + 2 if subscribed, + 2 more if starred, + 1 per liked
  * video, at most 3) - the channel's rejections (below) - 0.15 per quick exit, kept within -1..1.
+ * B and C (related videos) have no points of their own: a related video scores through R,
+ * popularity and channel (plus A, D, N, E or F when it is also in those lists).
  * A video shown on screen in k lists of the last 3 days without being opened scores x 0.6^k.
  * Videos scoring 0 or less are left out.
  *
@@ -189,6 +204,16 @@ data class RankedVideos(val videos: List<ScoredVideo>, val shares: Map<Int, Doub
  * of places and the spacing stay as above. A pick rejected ("Not interested", a dislike) after it
  * was shown counts twice as much there as a pick passed over ([RecRanker.FEEDBACK_WEIGHT];
  * version 6, three times before).
+ *
+ * What the learning counts (version 7, December 2026; [RecRanker] has the details): an opening
+ * counts only for the list and page it was tapped in, on For you itself (not Home's other
+ * chips); a rejection only within a day after the pick was shown, and "Don't recommend channel"
+ * then counts against the channel's picks shown in the day before it; "left at once" is under
+ * 30 seconds and under a quarter, like a quick exit; a like makes a pick good only if given
+ * within a day after it was shown; other devices' playing within a day counts; an opening that
+ * never started, or was interrupted or stalled in its first 30 seconds, is not counted (unless it
+ * was played again within a day: then all of that counts). The place logged with a pick is its
+ * place when its page was made.
  */
 object ForYouRule {
     const val WATCHED_FRACTION = 0.5f
@@ -221,6 +246,9 @@ object ForYouRule {
     const val QUICK_EXIT_FRACTION = 0.25f
     const val QUICK_EXIT_DAYS = 30
     const val QUICK_EXIT_SETTLE_MIN = 10
+
+    /** This phone's plays are read for this many days (the play log itself is kept). */
+    const val PLAY_LOG_DAYS = 90
 
     // Scores
     const val UPLOAD_DAYS = 30
@@ -267,9 +295,14 @@ object ForYouRule {
     /**
      * The watched fraction (0..1): [listenedSec] (time actually played, from the play log) / the
      * length when the log has the video ([logged]), else [furthest] (the furthest point reached).
+     * When the plays read may not be all of them ([allPlaysRead] false: first watched before the
+     * [PLAY_LOG_DAYS] read), the larger of the two.
      */
-    fun watchedFraction(listenedSec: Int, durationSec: Int, furthest: Float, logged: Boolean): Float =
-        if (logged && durationSec > 0) (listenedSec.toFloat() / durationSec).coerceIn(0f, 1f) else furthest.coerceIn(0f, 1f)
+    fun watchedFraction(listenedSec: Int, durationSec: Int, furthest: Float, logged: Boolean, allPlaysRead: Boolean = true): Float {
+        if (!logged || durationSec <= 0) return furthest.coerceIn(0f, 1f)
+        val played = (listenedSec.toFloat() / durationSec).coerceIn(0f, 1f)
+        return if (allPlaysRead) played else maxOf(played, furthest.coerceIn(0f, 1f))
+    }
 
     /** The larger of the watched fraction and minutes played / 40, at most 1. */
     fun engagement(w: WatchSignal): Double =
@@ -279,9 +312,20 @@ object ForYouRule {
      * Opened and left at once: played less than [QUICK_EXIT_SEC] seconds and less than
      * [QUICK_EXIT_FRACTION] (play log), neither liked nor saved, opened in the last
      * [QUICK_EXIT_DAYS] days but not in the last [QUICK_EXIT_SETTLE_MIN] minutes (it may still play).
+     * Not when a play of it then was [interrupted] (audio taken, stopped with the screen off) or stalled in its
+     * first 30 s, nor when not all its plays were read ([allPlaysRead], see [watchedFraction]).
      */
-    fun isQuickExit(listenedSec: Int, fraction: Float, lastOpenedAt: Long, liked: Boolean, saved: Boolean, now: Long): Boolean =
-        !liked && !saved && listenedSec < QUICK_EXIT_SEC && fraction < QUICK_EXIT_FRACTION &&
+    fun isQuickExit(
+        listenedSec: Int,
+        fraction: Float,
+        lastOpenedAt: Long,
+        liked: Boolean,
+        saved: Boolean,
+        now: Long,
+        interrupted: Boolean = false,
+        allPlaysRead: Boolean = true
+    ): Boolean =
+        !liked && !saved && !interrupted && allPlaysRead && listenedSec < QUICK_EXIT_SEC && fraction < QUICK_EXIT_FRACTION &&
             now - lastOpenedAt <= QUICK_EXIT_DAYS * DAY_MS && now - lastOpenedAt >= QUICK_EXIT_SETTLE_MIN * 60_000L
 
     // ---- channels -------------------------------------------------------------------------

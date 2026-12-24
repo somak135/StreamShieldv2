@@ -22,7 +22,7 @@ class RecRankerTest {
     @Test
     fun `with no data the model is the rule`() {
         val r = RecRanker.home()
-        val m = r.fit(emptyList(), now)
+        val m = r.fit(emptyList(), now)!!
         assertEquals(0, m.rows)
         assertEquals(RecRanker.INTERCEPT_MEAN, m.theta[0], 0.0)
         val i = r.names.indexOf("rel") + 1
@@ -58,7 +58,7 @@ class RecRankerTest {
             val y = if (random.nextDouble() < 1 / (1 + exp(-logit))) 1 else 0
             RecRanker.Row(x, y, 1.0)
         }
-        val m = r.fit(rows, now)
+        val m = r.fit(rows, now)!!
         val rel = m.theta[r.names.indexOf("rel") + 1]
         val srch = m.theta[r.names.indexOf("srch") + 1]
         val pos = m.theta[r.names.indexOf(RecRanker.POSITION) + 1]
@@ -85,7 +85,7 @@ class RecRankerTest {
             val rel = random.nextDouble() * 2.5
             RecRanker.Row(r.vector(mapOf("rel" to rel), 0), if (random.nextDouble() < 1 / (1 + exp(4.0 - 1.5 * rel))) 1 else 0, 1.0)
         }
-        val m = r.fit(rows, now)
+        val m = r.fit(rows, now)!!
         val after = (1..2000).map { r.sample(m, random)[i] }
         val sdAfter = kotlin.math.sqrt(after.map { (it - m.theta[i]) * (it - m.theta[i]) }.average())
         assertTrue("sd $sdAfter", sdAfter < 0.3)
@@ -116,7 +116,8 @@ class RecRankerTest {
             RecRanker.Play("meh", t + hour, 200, 1200),
             RecRanker.Play("ignored", t + 3 * day, 900, 900)            // played later, not from the list
         )
-        val out = RecRanker.outcomes(picks, opened, plays, mapOf("rejected" to t + hour), setOf("liked"), now).associate { it.first.id to it.second }
+        val evidence = RecRanker.Evidence(plays, rejected = mapOf("rejected" to listOf(t + hour)), liked = mapOf("liked" to t + 2 * hour))
+        val out = RecRanker.outcomes(picks, opened, evidence, now, RecLog.SURFACE_HOME).associate { it.first.id to it.second }
         assertEquals(RecRanker.Outcome.PENDING, out["recent"])
         assertEquals(RecRanker.Outcome.IGNORED, out["ignored"])
         assertEquals(RecRanker.Outcome.GOOD, out["good"])
@@ -154,7 +155,7 @@ class RecRankerTest {
     @Test
     fun `a model is saved and read back, only with the same features`() {
         val r = RecRanker.home()
-        val m = r.fit(listOf(RecRanker.Row(r.vector(mapOf("rel" to 2.0), 0), 1, 1.0)), now)
+        val m = r.fit(listOf(RecRanker.Row(r.vector(mapOf("rel" to 2.0), 0), 1, 1.0)), now)!!
         val back = r.fromJson(r.toJson(m))
         assertNotNull(back)
         assertEquals(m.theta.toList(), back!!.theta.toList())
