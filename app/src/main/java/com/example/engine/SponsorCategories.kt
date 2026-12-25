@@ -103,6 +103,14 @@ object SponsorCategories {
     fun lookedUp(modes: Map<String, SponsorMode>): List<String> =
         ALL.filter { (modes[it.key] ?: it.default) != SponsorMode.OFF }.map { it.key }
 
+    /**
+     * Setting [category] to [mode] needs a new lookup for the video playing only when it turns a
+     * category on that the video was not looked up for ([lookedUp]); Skip ↔ Button and turning
+     * one off change only the page's config.
+     */
+    fun needsLookup(category: String, mode: SponsorMode, lookedUp: List<String>): Boolean =
+        mode != SponsorMode.OFF && category !in lookedUp
+
     /** The page's name for [key] in "Skipped sponsor"; the key itself for one the app does not know. */
     fun chipName(key: String): String = byKey[key]?.chipName ?: key
 }
@@ -121,6 +129,22 @@ data class SponsorEvent(
     val seconds: Int,
     val chip: Boolean
 ) {
+    /**
+     * The app's banner offers Undo: an automatic skip or mute the page showed no Undo chip for
+     * (the floating card, the mini-player, YouTube Music's minimized player), while the app is on
+     * screen and not in PiP (hidden, there is nobody to tap it).
+     */
+    fun offersBannerUndo(appVisible: Boolean, pip: Boolean): Boolean =
+        (kind == "auto" || kind == "mute") && !chip && appVisible && !pip
+
+    /** An Undo (from the page's chip or the banner) ends the banner's Undo. */
+    val endsBannerUndo: Boolean get() = kind == "undo"
+
+    /** The banner's text: "Skipped sponsor (12 s)". */
+    fun bannerText(): String =
+        (if (kind == "mute") "Muted " else "Skipped ") + SponsorCategories.chipName(category) +
+            (if (seconds > 0) " ($seconds s)" else "")
+
     companion object {
         private val KINDS = setOf("auto", "mute", "button", "undo")
 
@@ -171,6 +195,16 @@ data class SponsorDiagnostics(
             if (undone > 0) append(" · ").append(undone).append(" undone")
         }
     }
+
+    /** Counted with the page's [event] (another video's events are not this video's). */
+    fun after(event: SponsorEvent): SponsorDiagnostics =
+        if (event.videoId != videoId) this
+        else when (event.kind) {
+            "auto", "mute" -> copy(skipped = skipped + 1)
+            "button" -> copy(buttons = buttons + 1)
+            "undo" -> copy(undone = undone + 1)
+            else -> this
+        }
 
     companion object {
         /** Diagnostics for a fresh lookup of [videoId]. */

@@ -1563,13 +1563,17 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
      * Looks up [videoId]'s SponsorBlock segments (hashed: SponsorBlock is told only a 4-character
      * prefix of the id's SHA-256) in the categories that are not off, and hands them to the page.
      * What each category does is in the page's config (read live there), so changing Skip to
-     * Button needs no new lookup; turning a category on does ([setSponsorMode]).
+     * Button needs no new lookup; turning a category on does ([setSponsorMode]). A setting just
+     * saved passes its new value ([enabled], [modes]): [preferences] may not have it yet.
      */
-    private fun loadSponsorSegments(videoId: String) {
+    private fun loadSponsorSegments(
+        videoId: String,
+        enabled: Boolean = preferences.value.sponsorSkipEnabled,
+        modes: Map<String, SponsorMode> = preferences.value.sponsorModes
+    ) {
         sponsorJob?.cancel()
-        val prefs = preferences.value
-        if (!prefs.sponsorSkipEnabled) return
-        val categories = SponsorCategories.lookedUp(prefs.sponsorModes)
+        if (!enabled) return
+        val categories = SponsorCategories.lookedUp(modes)
         sponsorJob = viewModelScope.launch {
             val lookup = withContext(Dispatchers.IO) { sponsorBlock.lookup(videoId, categories) }
             sponsorLookedUp = categories
@@ -1580,40 +1584,30 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     /**
      * The page skipped, muted or undid a segment (main thread). Counted for Diagnostics; an
-     * automatic skip the page could not offer Undo for (the floating card, the mini-player) gets
-     * the app's banner with Undo for 5 s, when the app is on screen.
+     * automatic skip the page could not offer Undo for (the floating card, the mini-player,
+     * YouTube Music's minimized player) gets the app's banner with Undo for 5 s, when the app is
+     * on screen ([SponsorEvent.offersBannerUndo]).
      */
     fun onSponsorEvent(event: SponsorEvent) {
-        _sponsorDiagnostics.update { d ->
-            if (d == null || d.videoId != event.videoId) d
-            else when (event.kind) {
-                "auto", "mute" -> d.copy(skipped = d.skipped + 1)
-                "button" -> d.copy(buttons = d.buttons + 1)
-                "undo" -> d.copy(undone = d.undone + 1)
-                else -> d
-            }
-        }
-        if (event.kind == "undo" && _statusBanner.value != null && _bannerAction.value != null) dismissBanner()
-        if ((event.kind == "auto" || event.kind == "mute") && !event.chip && _appVisible.value && !_isInPipMode.value) {
-            val verb = if (event.kind == "mute") "Muted" else "Skipped"
+        _sponsorDiagnostics.update { d -> d?.after(event) }
+        if (event.endsBannerUndo && _statusBanner.value != null && _bannerAction.value != null) dismissBanner()
+        if (event.offersBannerUndo(appVisible = _appVisible.value, pip = _isInPipMode.value)) {
             val id = event.id
-            showBannerFor(
-                "$verb ${SponsorCategories.chipName(event.category)}" + (if (event.seconds > 0) " (${event.seconds} s)" else ""),
-                5000L,
-                BannerAction("Undo") { _sponsorUndo.tryEmit(id) }
-            )
+            showBannerFor(event.bannerText(), 5000L, BannerAction("Undo") { _sponsorUndo.tryEmit(id) })
         }
     }
 
     /** SponsorBlock's [category] now does [mode]; a category turned on is looked up for the video playing. */
     fun setSponsorMode(category: String, mode: SponsorMode) {
         viewModelScope.launch {
+            // The new modes as saved ([preferences] may not have them yet when the save returns).
+            val modes = SponsorCategories.modes(SponsorCategories.with(preferences.value.sponsorChoices, category, mode))
             prefsRepo.setSponsorMode(category, mode)
             val videoId = _videoState.value.videoId
-            if (mode != SponsorMode.OFF && category !in sponsorLookedUp && preferences.value.sponsorSkipEnabled &&
+            if (SponsorCategories.needsLookup(category, mode, sponsorLookedUp) && preferences.value.sponsorSkipEnabled &&
                 videoId.isNotBlank() && _playbackSource.value == PlaybackSource.WEB
             ) {
-                loadSponsorSegments(videoId)
+                loadSponsorSegments(videoId, modes = modes)
             }
         }
     }
@@ -1890,7 +1884,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch {
             prefsRepo.setSponsorSkipEnabled(enabled)
             val videoId = _videoState.value.videoId
-            if (enabled && videoId.isNotBlank()) loadSponsorSegments(videoId)
+            if (enabled && videoId.isNotBlank()) loadSponsorSegments(videoId, enabled = true)
         }
     }
 

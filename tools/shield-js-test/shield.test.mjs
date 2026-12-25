@@ -1431,6 +1431,44 @@ console.log('SponsorBlock: categories, Skip / Button / Off, Undo, seek-bar marks
         return box === document.querySelector('.ss-sb-marks') && document.querySelectorAll('.ss-sb-marks').length === 1;
     });
     check('Marks: drawn once, not again on every heartbeat', drawnOnce);
+    const searches = await page.evaluate(async () => {
+        let n = 0;
+        const wrap = (proto) => {
+            const orig = proto.querySelectorAll;
+            proto.querySelectorAll = function (sel) {
+                if (/yt-progress-bar|progressContainer/.test(String(sel))) n++;
+                return orig.call(this, sel);
+            };
+            return () => { proto.querySelectorAll = orig; };
+        };
+        const undo = [wrap(Element.prototype), wrap(Document.prototype)];
+        await new Promise((r) => setTimeout(r, 3300));
+        undo.forEach((u) => u());
+        return n;
+    });
+    check('Marks in place: the bars are not searched on every heartbeat', searches === 0, searches);
+
+    // A video with chapters (live m.youtube, December 2026): no plain line, a chaptered line with
+    // one piece per chapter takes its place. The marks go on the chaptered line.
+    await page.evaluate(() => {
+        document.querySelector('yt-progress-bar').remove();
+        const bar = document.createElement('yt-progress-bar');
+        const line = document.createElement('yt-chaptered-progress-bar-line');
+        line.style.cssText = 'position:absolute;display:flex;width:300px;height:3px';
+        for (let i = 0; i < 3; i++) {
+            const piece = document.createElement('div');
+            piece.className = 'ytChapteredProgressBarChapteredPlayerBarChapter';
+            piece.style.cssText = 'position:relative;width:98px;margin-right:2px;height:3px';
+            line.appendChild(piece);
+        }
+        bar.appendChild(line);
+        document.getElementById('player-container-id').appendChild(bar);
+    });
+    await sleep(1800);
+    marks = await page.evaluate(() => Array.from(document.querySelectorAll('yt-chaptered-progress-bar-line > .ss-sb-marks > .ss-sb-mark'))
+        .map((m) => m.getAttribute('data-c')).join(','));
+    check('Marks: on the chaptered line of a video with chapters', marks === 'sponsor,poi_highlight,intro,selfpromo', marks);
+    check('Marks: only there (one set)', (await page.evaluate(() => document.querySelectorAll('.ss-sb-marks').length)) === 1);
 
     // A mode changed in Settings applies at once: intro off takes its mark away.
     await page.evaluate((m) => window.__streamShield.setConfig({ sponsorModes: Object.assign({}, m, { intro: 'off' }) }), MODES);
@@ -1490,10 +1528,80 @@ console.log('SponsorBlock: categories, Skip / Button / Off, Undo, seek-bar marks
     await page.evaluate(() => document.getElementById('movie_player').classList.remove('ad-showing'));
     await sleep(200);
 
-    // SponsorBlock turned off: chips and marks go.
+    // SponsorBlock turned off: chips and marks go. The chip must not stay in the page unstyled
+    // (it once fell back to display:block with a container-wide icon).
+    await seek(page, 12.2);
+    await sleep(600);
+    check('Before turning off: the button shows', (await chip(page)).kind === 'button');
     await page.evaluate(() => window.__streamShield.setConfig({ sponsorSkip: false }));
     check('Off as a whole: the marks go', (await page.evaluate(() => document.querySelectorAll('.ss-sb-marks').length)) === 0);
-    check('Off as a whole: the chip goes', !(await chip(page)).on);
+    const leftover = await page.evaluate(() => {
+        const c = document.getElementById('ss-sb-chip');
+        return c ? getComputedStyle(c).display + ' ' + Math.round(c.getBoundingClientRect().height) : 'gone';
+    });
+    check('Off as a whole: the chip leaves the page', leftover === 'gone', leftover);
+    check('Off as a whole: the chip\'s styles stay (hidden by default)',
+        await page.evaluate(() => !!document.getElementById('streamshield-sponsor')));
+    await page.evaluate(() => window.__streamShield.setConfig({ sponsorSkip: true }));
+    await seek(page, 12.3);
+    await sleep(600);
+    c = await chip(page);
+    check('On again: the button comes back, with a 20 px icon', c && c.on && c.kind === 'button' &&
+        (await page.evaluate(() => Math.round(document.querySelector('#ss-sb-chip svg').getBoundingClientRect().width))) === 20, c);
+    await context.close();
+}
+{
+    // A tap on the chip is not a play/pause tap, even next to YouTube's play/pause button
+    // (the tap fix of section 3 would otherwise pause the video 400 ms after Undo).
+    const { context, page } = await openWatchPage({ sponsorModes: { sponsor: 'skip' } });
+    await page.evaluate(() => {
+        document.getElementById('movie_player').style.position = 'relative';
+        document.querySelector('video').play();
+    });
+    await page.evaluate(() => window.__streamShield.setSponsorSegments('abc123def45', [{ s: 2, e: 6, c: 'sponsor', a: 'skip', id: 'a' }]));
+    await page.evaluate(() => { document.querySelector('video').currentTime = 2.1; });
+    await sleep(600);
+    const box = await page.evaluate(() => {
+        const c = document.getElementById('ss-sb-chip');
+        const r = c.getBoundingClientRect();
+        // YouTube's play/pause button right under the chip.
+        const b = document.createElement('button');
+        b.className = 'icon-button player-control-play-pause-icon';
+        b.setAttribute('aria-label', 'Pause video');
+        b.style.cssText = `position:fixed;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
+        document.getElementById('movie_player').appendChild(b);
+        return { on: c.classList.contains('ss-on'), x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    check('Chip tap: the Undo chip shows', box.on, box);
+    await page.mouse.click(box.x, box.y);
+    await sleep(800);
+    const after = await page.evaluate(() => ({ paused: document.querySelector('video').paused, t: document.querySelector('video').currentTime }));
+    const st = await page.evaluate(() => {
+        const s = window.__bridgeLog.filter((e) => e[0] === 'state');
+        return s.length ? s[s.length - 1][1] : null;
+    });
+    check('Chip tap: Undo went back and the video keeps playing (not taken for a pause tap)',
+        !after.paused && after.t >= 2 && after.t < 6 && st && st.tapFix === 0, [after, st && st.tapFix]);
+    await context.close();
+}
+{
+    // Undo lasts until another video plays: after one without parts, coming back skips again.
+    const { context, page } = await openWatchPage({ sponsorModes: { sponsor: 'skip' } });
+    await page.evaluate(() => document.querySelector('video').play());
+    const segs = [{ s: 2, e: 6, c: 'sponsor', a: 'skip', id: 'a' }];
+    await page.evaluate((s) => window.__streamShield.setSponsorSegments('abc123def45', s), segs);
+    await page.evaluate(() => { document.querySelector('video').currentTime = 2.1; });
+    await sleep(600);
+    await page.evaluate(() => window.__streamShield.sponsorUndo('a'));
+    await sleep(300);
+    const undoneT = await page.evaluate(() => document.querySelector('video').currentTime);
+    // Another video without parts (the app sends an empty list), then this one again.
+    await page.evaluate(() => window.__streamShield.setSponsorSegments('otherVideo1', []));
+    await page.evaluate((s) => window.__streamShield.setSponsorSegments('abc123def45', s), segs);
+    await page.evaluate(() => { document.querySelector('video').currentTime = 2.2; });
+    await sleep(700);
+    const t = await page.evaluate(() => document.querySelector('video').currentTime);
+    check('Undo: after another video, the part is skipped again', undoneT < 6 && t >= 6, [undoneT, t]);
     await context.close();
 }
 {
@@ -1554,6 +1662,41 @@ console.log('SponsorBlock: categories, Skip / Button / Off, Undo, seek-bar marks
     const marks = await page.evaluate(() => Array.from(document.querySelectorAll('ytmusic-player-controls #progressContainer > .ss-sb-marks > .ss-sb-mark'))
         .map((m) => Math.round(parseFloat(m.style.left)) + '+' + Math.round(parseFloat(m.style.width))));
     check('YouTube Music: both parts marked on its seek bar', marks.join(' ') === '0+17 83+17', marks);
+    await context.close();
+}
+{
+    // YouTube Music's player page minimized inside the site (browsing its pages in the Music tab;
+    // pageFull is true there): its player is a 48 px thumbnail at the bottom (live site, December
+    // 2026). No chip goes into it: the skip is reported without one, so the app's banner offers
+    // Undo, and a Button part is left alone until the player page is open again.
+    const { context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45');
+    await page.evaluate(() => {
+        const p = document.createElement('ytmusic-player');
+        p.id = 'player';
+        p.style.cssText = 'position:fixed;left:8px;bottom:8px;width:48px;height:48px;display:block';
+        document.body.appendChild(p);
+        document.querySelector('video').play();
+    });
+    await page.evaluate(() => window.__streamShield.setSponsorSegments('abc123def45', [
+        { s: 0, e: 4, c: 'music_offtopic', a: 'skip', id: 'mo1' }, { s: 10, e: 14, c: 'intro', a: 'skip', id: 'in1' }]));
+    await sleep(900);
+    const t = await page.evaluate(() => document.querySelector('video').currentTime);
+    const log = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'sponsor').map((e) => JSON.parse(e[1])));
+    const shownOn = () => page.evaluate(() => {
+        const c = document.getElementById('ss-sb-chip');
+        return c && c.classList.contains('ss-on') ? c.getAttribute('data-kind') + '@' + c.parentElement.tagName.toLowerCase() : '';
+    });
+    check('Minimized YouTube Music player: skipped, reported without a chip (the banner offers Undo)',
+        t >= 4 && log.length === 1 && log[0].kind === 'auto' && log[0].chip === false, [t, log]);
+    check('Minimized YouTube Music player: no chip in the thumbnail', (await shownOn()) === '', await shownOn());
+    await page.evaluate(() => { document.querySelector('video').currentTime = 10.2; });
+    await sleep(700);
+    check('Minimized YouTube Music player: no Skip button, the intro plays',
+        (await shownOn()) === '' && (await page.evaluate(() => document.querySelector('video').currentTime)) < 14);
+    // The player page opened again: a full-size player, the button shows in it.
+    await page.evaluate(() => { document.getElementById('player').style.cssText = 'position:fixed;left:0;top:0;width:400px;height:300px;display:block'; });
+    await sleep(700);
+    check('YouTube Music player page open: the Skip button shows on the player', (await shownOn()) === 'button@ytmusic-player', await shownOn());
     await context.close();
 }
 

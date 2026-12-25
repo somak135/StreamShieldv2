@@ -290,4 +290,56 @@ class SponsorBlockTest {
         assertEquals("nothing marked", SponsorDiagnostics.of(videoId, SponsorLookup.NONE).summary())
         assertEquals("no answer from SponsorBlock", SponsorDiagnostics.of(videoId, SponsorLookup.FAILED).summary())
     }
+
+    private fun event(kind: String, chip: Boolean = false, v: String = videoId, c: String = "sponsor", len: Int = 12) =
+        SponsorEvent(kind = kind, videoId = v, category = c, id = "seg1", seconds = len, chip = chip)
+
+    @Test
+    fun `the banner offers Undo only for a skip or mute the page showed no chip for, with the app on screen`() {
+        // The page could not show its chip (floating card, mini-player, minimized YouTube Music).
+        assertTrue(event("auto").offersBannerUndo(appVisible = true, pip = false))
+        assertTrue(event("mute").offersBannerUndo(appVisible = true, pip = false))
+        // The page showed its own Undo chip: no banner.
+        assertFalse(event("auto", chip = true).offersBannerUndo(appVisible = true, pip = false))
+        assertFalse(event("mute", chip = true).offersBannerUndo(appVisible = true, pip = false))
+        // Hidden (screen off) or in PiP: nobody to tap it.
+        assertFalse(event("auto").offersBannerUndo(appVisible = false, pip = false))
+        assertFalse(event("auto").offersBannerUndo(appVisible = true, pip = true))
+        // A Skip button tap or an Undo is not offered again.
+        assertFalse(event("button").offersBannerUndo(appVisible = true, pip = false))
+        assertFalse(event("undo").offersBannerUndo(appVisible = true, pip = false))
+        // An Undo ends the banner's Undo; nothing else does.
+        assertTrue(event("undo").endsBannerUndo)
+        assertFalse(event("auto").endsBannerUndo)
+        assertFalse(event("button").endsBannerUndo)
+        assertEquals("Skipped sponsor (12 s)", event("auto").bannerText())
+        assertEquals("Muted non-music part", event("mute", c = "music_offtopic", len = 0).bannerText())
+    }
+
+    @Test
+    fun `Diagnostics counts the page's skips, button taps and undos for its own video only`() {
+        var d = SponsorDiagnostics(videoId, found = 2, categories = "sponsor 2")
+        d = d.after(event("auto")).after(event("mute")).after(event("button")).after(event("undo"))
+        assertEquals(2, d.skipped)
+        assertEquals(1, d.buttons)
+        assertEquals(1, d.undone)
+        // Another video's report (the lookup of the next video already arrived) is not counted.
+        assertEquals(d, d.after(event("auto", v = "otherVideo1")))
+    }
+
+    @Test
+    fun `only turning a category on that was not looked up needs a new lookup`() {
+        val lookedUp = SponsorCategories.lookedUp(SponsorCategories.DEFAULT_MODES)
+        assertFalse("filler is off by default", "filler" in lookedUp)
+        assertTrue(SponsorCategories.needsLookup("filler", SponsorMode.SKIP, lookedUp))
+        assertTrue(SponsorCategories.needsLookup("filler", SponsorMode.BUTTON, lookedUp))
+        // Skip <-> Button changes only the page's config; turning off needs nothing.
+        assertFalse(SponsorCategories.needsLookup("intro", SponsorMode.SKIP, lookedUp))
+        assertFalse(SponsorCategories.needsLookup("sponsor", SponsorMode.BUTTON, lookedUp))
+        assertFalse(SponsorCategories.needsLookup("sponsor", SponsorMode.OFF, lookedUp))
+        assertFalse(SponsorCategories.needsLookup("filler", SponsorMode.OFF, lookedUp))
+        // The lookup made then asks for the category (the new modes, not the old preferences).
+        val modes = SponsorCategories.modes(SponsorCategories.with(emptyMap(), "filler", SponsorMode.SKIP))
+        assertTrue("filler" in SponsorCategories.lookedUp(modes))
+    }
 }
