@@ -116,6 +116,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -167,6 +168,8 @@ import com.example.ui.screens.SyncSettingsActions
 import com.example.sync.CloudflareSetup
 import com.example.sync.SyncController
 import com.example.sync.SyncScanner
+import com.google.zxing.client.android.Intents
+import com.journeyapps.barcodescanner.ScanContract
 import com.example.ui.theme.BrandAccent
 import com.example.ui.theme.MyApplicationTheme
 import kotlinx.coroutines.flow.combine
@@ -188,6 +191,66 @@ class MainActivity : ComponentActivity() {
 
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    /**
+     * Sync codes ("I already sync on another device", "Add a computer") are scanned with ZXing's
+     * camera screen ([SyncScanner]). Registered here, not in Compose, so a result still arrives if
+     * Android recreated the app while the camera was open.
+     */
+    private val syncScan = registerForActivityResult(ScanContract()) { result ->
+        val missingPermission = result.originalIntent?.hasExtra(Intents.Scan.MISSING_CAMERA_PERMISSION) == true
+        when (val outcome = SyncScanner.outcome(result.contents, missingPermission, canAskForCamera())) {
+            is SyncScanner.Outcome.Code -> viewModel.onSyncCodeScanned(outcome.code)
+            is SyncScanner.Outcome.Failed -> viewModel.onSyncScanFailed(outcome.message)
+            SyncScanner.Outcome.Cancelled -> Unit
+        }
+    }
+
+    /** The camera, asked for only when a scan starts. */
+    private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) openSyncScanner() else viewModel.onSyncScanFailed(SyncScanner.refusedMessage(canAskForCamera()))
+    }
+
+    private fun canAskForCamera(): Boolean =
+        ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.CAMERA)
+
+    /**
+     * Until when (uptime ms) the app is opening a screen of its own over itself: Android's camera
+     * question or the code scanner. Android 8-11 call [onUserLeaveHint] for that too (as for any
+     * activity started without FLAG_ACTIVITY_NO_USER_ACTION), and with a video playing the
+     * picture-in-picture started there closed Settings, then failed (Android allows it there only
+     * when switching to another app) with a banner saying PiP was turned off.
+     */
+    private var ownScreenOpeningUntil = 0L
+
+    private fun openingOwnScreen() {
+        ownScreenOpeningUntil = android.os.SystemClock.uptimeMillis() + OWN_SCREEN_LEAVE_HINT_MS
+    }
+
+    /** A tap on a "scan" button in Settings → Sync: the camera permission first, then the scanner. */
+    private fun startSyncScan() {
+        val hasCamera = packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+        val allowed = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        when (SyncScanner.start(hasCamera, allowed)) {
+            SyncScanner.Start.SCAN -> openSyncScanner()
+            SyncScanner.Start.ASK_CAMERA -> {
+                openingOwnScreen()
+                runCatching { cameraPermission.launch(Manifest.permission.CAMERA) }
+                    .onFailure { viewModel.onSyncScanFailed(SyncScanner.NOT_AVAILABLE) }
+            }
+            SyncScanner.Start.NO_CAMERA -> viewModel.onSyncScanFailed(SyncScanner.NO_CAMERA)
+        }
+    }
+
+    private fun openSyncScanner() {
+        try {
+            openingOwnScreen()
+            syncScan.launch(SyncScanner.options())
+        } catch (e: Exception) {
+            android.util.Log.w("StreamShield", "Code scanner failed to open: ${e.javaClass.name}: ${e.message?.take(200)}")
+            viewModel.onSyncScanFailed(SyncScanner.NOT_AVAILABLE)
+        }
+    }
 
     /** Play/pause button inside the picture-in-picture window. */
     private val pipActionReceiver = object : BroadcastReceiver() {
@@ -347,7 +410,8 @@ class MainActivity : ComponentActivity() {
                         shortsPage = shortsPage,
                         offline = offline,
                         onEnterPip = { enterPip() },
-                        onExit = { exitToBackground() }
+                        onExit = { exitToBackground() },
+                        onScanSyncCode = { startSyncScan() }
                     )
                 }
             }
@@ -451,6 +515,8 @@ class MainActivity : ComponentActivity() {
         super.onUserLeaveHint()
         // Android 12+ enters PiP on its own via setAutoEnterEnabled (smoother animation).
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return
+        // Not leaving: the app opened its own screen over itself (the camera question, the scanner).
+        if (android.os.SystemClock.uptimeMillis() < ownScreenOpeningUntil) return
         if (viewModel.preferences.value.autoPipOnLeave && showsVideo(viewModel.videoState.value)) {
             enterPip()
         }
@@ -610,6 +676,8 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** A Short paused this long lets the screen go off (see observePlaybackForWindow). */
         private const val SHORTS_SCREEN_ON_GRACE_MS = 5_000L
+        /** How long after opening its own screen a "user leaving" hint is that screen's (ms). */
+        private const val OWN_SCREEN_LEAVE_HINT_MS = 1_500L
         private const val ACTION_PIP_TOGGLE = "com.example.action.PIP_TOGGLE"
         private const val ACTION_PIP_NEXT = "com.example.action.PIP_NEXT"
         private const val ACTION_PIP_PREVIOUS = "com.example.action.PIP_PREVIOUS"
@@ -635,7 +703,9 @@ fun StreamShieldApp(
     shortsPage: ShortsPageController,
     offline: OfflinePlayerController,
     onEnterPip: () -> Unit,
-    onExit: () -> Unit
+    onExit: () -> Unit,
+    /** Settings → Sync: scan a code (the activity asks for the camera, then opens the scanner). */
+    onScanSyncCode: () -> Unit = {}
 ) {
     // Hidden bottom tabs (the search): the floating card sits lower.
     val tabsCover = LocalTabsCover.current
@@ -1359,8 +1429,10 @@ fun StreamShieldApp(
                 val recStats by viewModel.recStats.collectAsStateWithLifecycle()
                 val syncState by viewModel.syncState.collectAsStateWithLifecycle()
                 val context = LocalContext.current
-                // Join and Add a computer both scan; the code itself says which it is.
-                val scanSyncCode = { SyncScanner.scan(context, viewModel::onSyncCodeScanned, viewModel::onSyncScanFailed) }
+                // Join and Add a computer both scan; the code itself says which it is. The activity
+                // asks for the camera and opens the scanner (MainActivity.startSyncScan).
+                val scanSyncCodeNow = androidx.compose.runtime.rememberUpdatedState(onScanSyncCode)
+                val scanSyncCode = { scanSyncCodeNow.value() }
                 // Cloudflare's pages and the sync guide open in the phone's browser (Cloudflare's
                 // sign-in does not work in a WebView).
                 val openWebPage: (String) -> Unit = { url ->

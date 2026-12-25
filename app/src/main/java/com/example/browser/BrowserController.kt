@@ -280,7 +280,7 @@ class BrowserController(
                     // Tapped again while the page still brings it from the last open: that open
                     // goes on and stays looked after (openFallback keeps it); the placeholder
                     // stays until its first frame.
-                    viewModel.onOpenedInPage(targetId, navigated = true)
+                    viewModel.onOpenedInPage(targetId, navigated = true, stillComing = true)
                     if (musicSong) runPageCommand("startWhenReady(${JSONObject.quote(targetId)})")
                 }
                 else -> {

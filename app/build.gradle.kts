@@ -215,15 +215,20 @@ dependencies {
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
-  // Library sync (sync/): QR codes are drawn with zxing and scanned with Google's code scanner,
-  // which needs no camera permission (Google Play services shows the camera).
+  // Library sync (sync/): QR codes are drawn with zxing and scanned with zxing-android-embedded's
+  // camera screen (open source, Apache 2.0; SyncScanActivity). The camera permission is asked only
+  // when a scan starts.
   implementation(libs.zxing.core)
-  implementation(libs.play.services.code.scanner)
-  constraints {
-    // Play services bring androidx.fragment 1.0.0, which lint refuses next to the activity
-    // result APIs (InvalidFragmentVersionForActivityResult, fatal in the fast build).
-    implementation(libs.androidx.fragment) { because("play-services-base depends on fragment 1.0.0") }
-  }
+  implementation(libs.zxing.android.embedded)
+  // Google's code scanner, replaced in December 2026 (the owner's choice: open source). It was closed
+  // source, brought Google's datatransport telemetry and ML Kit, and failed in the fast build until
+  // R8 was told to keep ML Kit's parts.
+  // implementation(libs.play.services.code.scanner)
+  // constraints {
+  //   // Play services bring androidx.fragment 1.0.0, which lint refuses next to the activity
+  //   // result APIs (InvalidFragmentVersionForActivityResult, fatal in the fast build).
+  //   implementation(libs.androidx.fragment) { because("play-services-base depends on fragment 1.0.0") }
+  // }
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   // Compose UI tests under Robolectric (unit tests run for debug only; the activity they draw in

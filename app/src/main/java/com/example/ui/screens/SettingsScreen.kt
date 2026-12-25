@@ -742,9 +742,14 @@ internal fun diagnosticItems(
             add(DiagnosticItem.Value("Controls ready", seconds(lastStart.controlsMs, "not seen")))
             add(DiagnosticItem.Value("Title and list", seconds(lastStart.pageMs, "not seen")))
             if (lastStart.tapToPageMs >= 0) add(DiagnosticItem.Value("Tap to page start", seconds(lastStart.tapToPageMs)))
-            if (lastStart.appOpenMs >= 0) {
-                add(DiagnosticItem.Value("App open (at tap)", String.format(Locale.US, "%.0f s", lastStart.appOpenMs / 1000.0)))
-            }
+        }
+        // Opened from the app: timed by the app from the tap, the same way for a loaded page and
+        // a video opened inside the page (the lines above count from the page's start for one,
+        // from the tap for the other).
+        if (lastStart.tapToPlayingMs >= 0) add(DiagnosticItem.Value("Tap to playing", seconds(lastStart.tapToPlayingMs)))
+        if (lastStart.tapToFrameMs >= 0) add(DiagnosticItem.Value("Tap to first frame", seconds(lastStart.tapToFrameMs)))
+        if (lastStart.appOpenMs >= 0) {
+            add(DiagnosticItem.Value("App open (at tap)", String.format(Locale.US, "%.0f s", lastStart.appOpenMs / 1000.0)))
         }
         add(DiagnosticItem.Value("Ad blocking", if (lastStart.adBlockEnabled) "on" else "off"))
         add(DiagnosticItem.Value("Ads removed", lastStart.adsPruned.toString()))
