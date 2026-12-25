@@ -39,7 +39,9 @@ object ImportFixtures {
         activity("Watched Bohemian Rhapsody", "https://music.youtube.com/watch?v=$QUEEN_SONG", "2026-10-15T08:00:00Z", "YouTube Music", QUEEN_CHANNEL to "Queen Official"),
         activity("Watched Buy this now", "https://www.youtube.com/watch?v=adadadadada", "2026-10-14T08:00:00Z", ad = true),
         activity("Watched a video that has been removed", null, "2026-10-13T08:00:00Z"),
-        activity("Viewed a post", "https://www.youtube.com/post/UgkxAbCdEf", "2026-10-12T08:00:00Z")
+        activity("Viewed a post", "https://www.youtube.com/post/UgkxAbCdEf", "2026-10-12T08:00:00Z"),
+        // Another product's row ("My Activity" exports): ignored, not counted.
+        activity("Searched for weather", "https://www.google.com/search?q=weather", "2026-10-11T08:00:00Z", header = "Search")
     ).joinToString(",") + "]"
 
     /** search-history.json rows share the shape; the query is in the address. */
@@ -84,6 +86,7 @@ object ImportFixtures {
         htmlCell("Vous avez regardé <a href=\"https://music.youtube.com/watch?v=$QUEEN_SONG\">Bohemian Rhapsody &amp; more</a><br>8 mars 2018, 17:14:40 UTC+1<br>", header = "YouTube Music") +
         htmlCell("Watched <a href=\"https://www.youtube.com/watch?v=adadadadada\">An ad</a><br>Mar 8, 2018, 5:00:00 PM CET<br>", caption = "<b>Details:</b><br>&emsp;From Google Ads<br>") +
         htmlCell("Watched a video that has been removed<br>Mar 8, 2018, 4:00:00 PM CET<br>") +
+        htmlCell("Searched for <a href=\"https://www.google.com/search?q=weather\">weather</a><br>Mar 8, 2018, 3:00:00 PM CET<br>", header = "Search") +
         "</div></body></html>"
 
     val subscriptionsEn = "Channel Id,Channel Url,Channel Title\n" +

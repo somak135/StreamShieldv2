@@ -49,6 +49,10 @@ internal object JsonImport {
 
     /** One Takeout activity row (watch or search history). Rows are told apart by structure, never by their (translated) words. */
     private fun activity(o: Map<*, *>, sink: ImportSink) {
+        // "My Activity" exports hold other Google products' rows too (Search, Maps …): not ours,
+        // and not counted. Product names are not translated.
+        val header = o.str("header")
+        if (header.isNotEmpty() && !header.contains("YouTube", ignoreCase = true)) return
         val details = o["details"]
         if (details is List<*> && details.isNotEmpty()) return sink.add(ImportItem.Skip(SkipReason.AD))
         val url = o.str("titleUrl")

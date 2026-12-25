@@ -206,6 +206,8 @@ internal object TakeoutHtml {
 
     private fun cell(html: String, sink: ImportSink) {
         val header = html.substringAfter("mdl-typography--title\">", "").substringBefore('<')
+        // Another Google product's entry ("My Activity" exports): not ours, not counted.
+        if (header.isNotBlank() && !header.contains("YouTube", ignoreCase = true)) return
         val contentStart = html.indexOf("content-cell")
         if (contentStart < 0) return
         val content = html.substring(html.indexOf('>', contentStart) + 1).substringBefore("</div>")
