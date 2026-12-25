@@ -23,7 +23,7 @@ object ImportTexts {
      */
     fun body(summary: ImportSummary, leftOutForSync: Int, searchesLeftOut: Int = 0, recordsWithoutSync: Int = 0): String = buildString {
         val found = listOfNotNull(
-            plural(summary.subscriptions, "subscription", "subscriptions"),
+            plural(summary.subscriptions + summary.channelsToLookUp, "subscription", "subscriptions"),
             plural(summary.watched, "watched video", "watched videos"),
             plural(summary.playlists, "playlist", "playlists")?.let { p ->
                 if (summary.playlistVideos > 0) "$p (${plural(summary.playlistVideos, "video", "videos")})" else p
@@ -31,6 +31,16 @@ object ImportTexts {
             plural(summary.searches, "search", "searches")
         )
         append("Found: ").append(found.joinToString(", ")).append('.')
+        if (summary.channelsToLookUp > 0) {
+            val n = summary.channelsToLookUp
+            append("\n\n")
+            append(
+                if (n == 1) "1 subscription is saved by the channel's name: StreamShield looks it up on YouTube while importing, " +
+                    "and leaves it out if YouTube cannot find it."
+                else "${formatCount(n)} subscriptions are saved by the channel's name: StreamShield looks them up on YouTube " +
+                    "while importing, and leaves out any YouTube cannot find."
+            )
+        }
         if (summary.undated > 0) {
             append("\n\n")
             append(
@@ -76,7 +86,11 @@ object ImportTexts {
         } else {
             "Imported " + parts.joinToString(", ")
         }
-        return if (r.historyLeftOut > 0) "$main (${formatCount(r.historyLeftOut)} older videos left out for sync)" else main
+        val notes = listOfNotNull(
+            if (r.historyLeftOut > 0) "${formatCount(r.historyLeftOut)} older videos left out for sync" else null,
+            plural(r.channelsNotFound, "channel not found on YouTube", "channels not found on YouTube")
+        )
+        return if (notes.isEmpty()) main else "$main (${notes.joinToString("; ")})"
     }
 
     /** "1 search", "903 searches"; null for 0. */

@@ -80,6 +80,12 @@ class ImportCollector : ImportSink {
 
     val history = LinkedHashMap<String, HistoryAgg>()
     val subscriptions = LinkedHashMap<String, String>()
+    /**
+     * Subscriptions saved by name ([ImportItem.ChannelByAddress]), by lower-case address (handles
+     * are not case-sensitive) → (the address as found, the name). [ChannelLookup] turns them into
+     * [subscriptions].
+     */
+    val channelAddresses = LinkedHashMap<String, Pair<String, String>>()
     /** By [BuiltInPlaylist] name, or "custom:<name>". */
     val playlists = LinkedHashMap<String, PlaylistAgg>()
     /** Query → time (0: not known). */
@@ -101,6 +107,11 @@ class ImportCollector : ImportSink {
             is ImportItem.Subscription -> {
                 val old = subscriptions[item.channelId]
                 if (old == null || (old.isBlank() && item.name.isNotBlank())) subscriptions[item.channelId] = item.name.trim()
+            }
+            is ImportItem.ChannelByAddress -> {
+                val key = item.address.lowercase()
+                val old = channelAddresses[key]
+                if (old == null || (old.second.isBlank() && item.name.isNotBlank())) channelAddresses[key] = item.address to item.name.trim()
             }
             is ImportItem.Playlist -> playlist(item.name, item.builtIn)
             is ImportItem.PlaylistEntry -> {
@@ -171,17 +182,27 @@ class ImportCollector : ImportSink {
         }
     }
 
-    fun summary(): ImportSummary = ImportSummary(
-        sources = sources.toList(),
-        subscriptions = subscriptions.size,
-        watched = history.size,
-        undated = history.values.count { !it.dated },
-        playlists = playlists.size,
-        playlistVideos = playlists.values.sumOf { it.items.size },
-        searches = searches.size,
-        skipped = skipped.toMap(),
-        ownBackup = ownBackup
-    )
+    /**
+     * What was found. Subscriptions saved by name count as [ImportSummary.channelsToLookUp] (up to
+     * [ChannelLookup.MAX]; those past it are counted as channels without an id).
+     */
+    fun summary(): ImportSummary {
+        val over = (channelAddresses.size - ChannelLookup.MAX).coerceAtLeast(0)
+        val skippedNow = if (over == 0) skipped.toMap()
+        else skipped.toMap() + (SkipReason.CHANNEL_WITHOUT_ID to (skipped[SkipReason.CHANNEL_WITHOUT_ID] ?: 0) + over)
+        return ImportSummary(
+            sources = sources.toList(),
+            subscriptions = subscriptions.size,
+            watched = history.size,
+            undated = history.values.count { !it.dated },
+            playlists = playlists.size,
+            playlistVideos = playlists.values.sumOf { it.items.size },
+            searches = searches.size,
+            skipped = skippedNow,
+            ownBackup = ownBackup,
+            channelsToLookUp = channelAddresses.size - over
+        )
+    }
 
     companion object {
         /** The app keeps searches up to this length (LibraryRepository.recordSearch). */

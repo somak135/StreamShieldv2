@@ -230,7 +230,10 @@ class ImportReadersTest {
         val c = read(ImportFixtures.newPipeSubscriptions, "newpipe_subscriptions_202612241200.json")
         assertEquals(listOf(ImportSource.NEWPIPE), c.sources.toList())
         assertEquals(mapOf(KURZGESAGT to "Kurzgesagt"), c.subscriptions)
-        assertEquals(1, c.skipped[SkipReason.CHANNEL_WITHOUT_ID])
+        // A /user/ address is looked up when the import runs (ChannelLookup), not counted as left out.
+        assertEquals(listOf("https://www.youtube.com/user/somebody" to "Somebody"), c.channelAddresses.values.toList())
+        assertNull(c.skipped[SkipReason.CHANNEL_WITHOUT_ID])
+        assertEquals(1, c.summary().channelsToLookUp)
         assertEquals(1, c.skipped[SkipReason.OTHER_SITE])
     }
 
@@ -259,7 +262,8 @@ class ImportReadersTest {
         val alone = read(file.readBytes(), "newpipe.db")
         assertEquals(listOf(ImportSource.NEWPIPE), alone.sources.toList())
         checkNewPipe(alone)
-        assertEquals(1, alone.skipped[SkipReason.CHANNEL_WITHOUT_ID])
+        assertEquals(listOf("https://www.youtube.com/user/somebody" to "Somebody"), alone.channelAddresses.values.toList())
+        assertNull(alone.skipped[SkipReason.CHANNEL_WITHOUT_ID])
         assertEquals(1, alone.skipped[SkipReason.OTHER_SITE])
 
         val withPrefs = ImportFixtures.zip(
