@@ -88,7 +88,11 @@ object ImportTexts {
         }
         val notes = listOfNotNull(
             if (r.historyLeftOut > 0) "${formatCount(r.historyLeftOut)} older videos left out for sync" else null,
-            plural(r.channelsNotFound, "channel not found on YouTube", "channels not found on YouTube")
+            plural(r.channelsNotFound, "channel not found on YouTube", "channels not found on YouTube"),
+            // Another import of the same file asks for these again (it changes nothing else).
+            plural(r.channelsNotLookedUp, "channel could not be looked up", "channels could not be looked up")
+                ?.let { "$it: import the file again on a connection" },
+            plural(r.channelsOverLimit, "channel", "channels")?.let { "$it past the ${ChannelLookup.MAX} looked up per import" }
         )
         return if (notes.isEmpty()) main else "$main (${notes.joinToString("; ")})"
     }

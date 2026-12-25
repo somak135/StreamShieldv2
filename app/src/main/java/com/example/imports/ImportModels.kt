@@ -143,8 +143,12 @@ data class ImportResult(
     val playlistsCreated: Int = 0,
     val playlistVideosAdded: Int = 0,
     val searchesAdded: Int = 0,
-    /** Subscriptions saved by name that YouTube did not resolve to a channel (or did not answer for). */
-    val channelsNotFound: Int = 0
+    /** Subscriptions saved by name that YouTube said it does not know ([ChannelLookup]). */
+    val channelsNotFound: Int = 0,
+    /** Subscriptions saved by name not looked up: no answer from YouTube (twice), or the import stopped. */
+    val channelsNotLookedUp: Int = 0,
+    /** Subscriptions saved by name past the [ChannelLookup.MAX] looked up per import. */
+    val channelsOverLimit: Int = 0
 )
 
 internal fun formatCount(n: Int): String = String.format(java.util.Locale.US, "%,d", n)

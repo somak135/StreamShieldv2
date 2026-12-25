@@ -2,6 +2,7 @@ package com.example.imports
 
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -57,7 +58,7 @@ class ChannelLookupTest {
             "https://www.youtube.com/@notachannel" to "Odd"
         )
         val asked = ArrayList<String>()
-        val notFound = ChannelLookup.resolveInto(c, ChannelResolver { address ->
+        val left = ChannelLookup.resolveInto(c, ChannelResolver { address ->
             synchronized(asked) { asked += address }
             when (address) {
                 "https://www.youtube.com/@NASA" -> nasa
@@ -66,9 +67,11 @@ class ChannelLookupTest {
                 "https://www.youtube.com/@notachannel" -> "PLnotachannel"
                 else -> null
             }
-        })
-        assertEquals(5, asked.size)
-        assertEquals(3, notFound)
+        }, retryAfterMs = 0)
+        // The one without an answer was asked once more.
+        assertEquals(6, asked.size)
+        assertEquals(2, asked.count { it == "https://www.youtube.com/@broken" })
+        assertEquals(ChannelLookup.LeftOut(notFound = 2, notLookedUp = 1), left)
         assertEquals(mapOf(nasa to "NASA (file)", mkbhd to "MKBHD"), c.subscriptions)
         assertEquals(3, c.skipped[SkipReason.CHANNEL_WITHOUT_ID])
         assertTrue(c.channelAddresses.isEmpty())
@@ -79,7 +82,7 @@ class ChannelLookupTest {
     fun `a channel the file also has by id stays one subscription`() = runBlocking {
         val c = collector("https://www.youtube.com/@NASA" to "")
         c.add(ImportItem.Subscription(nasa, "NASA"))
-        assertEquals(0, ChannelLookup.resolveInto(c, ChannelResolver { nasa }))
+        assertEquals(ChannelLookup.LeftOut(), ChannelLookup.resolveInto(c, ChannelResolver { nasa }))
         assertEquals(mapOf(nasa to "NASA"), c.subscriptions)
     }
 
@@ -93,7 +96,7 @@ class ChannelLookupTest {
         val running = AtomicInteger()
         val most = AtomicInteger()
         val calls = AtomicInteger()
-        val notFound = ChannelLookup.resolveInto(c, ChannelResolver { address ->
+        val left = ChannelLookup.resolveInto(c, ChannelResolver { address ->
             calls.incrementAndGet()
             most.accumulateAndGet(running.incrementAndGet()) { a, b -> maxOf(a, b) }
             delay(2)
@@ -102,7 +105,7 @@ class ChannelLookupTest {
         })
         assertEquals(300, calls.get())
         assertTrue("at most 4 at a time (${most.get()})", most.get() <= ChannelLookup.CONCURRENCY)
-        assertEquals(5, notFound)
+        assertEquals(ChannelLookup.LeftOut(overLimit = 5), left)
         assertEquals(300, c.subscriptions.size)
         assertEquals(5, c.skipped[SkipReason.CHANNEL_WITHOUT_ID])
     }
@@ -111,9 +114,55 @@ class ChannelLookupTest {
     fun `a stopped import asks nothing more`() = runBlocking {
         val c = collector("https://www.youtube.com/@NASA" to "NASA")
         var calls = 0
-        assertEquals(1, ChannelLookup.resolveInto(c, ChannelResolver { calls++; nasa }) { true })
+        assertEquals(ChannelLookup.LeftOut(notLookedUp = 1), ChannelLookup.resolveInto(c, ChannelResolver { calls++; nasa }) { true })
         assertEquals(0, calls)
         assertTrue(c.subscriptions.isEmpty())
+    }
+
+    @Test
+    fun `no answer is not called not found, and is asked once more`() = runBlocking {
+        // No connection: every lookup throws.
+        val few = collector("https://www.youtube.com/@NASA" to "NASA", "https://www.youtube.com/user/x" to "X")
+        var calls = 0
+        val offline = ChannelResolver { calls++; throw java.net.UnknownHostException("no connection") }
+        assertEquals(ChannelLookup.LeftOut(notLookedUp = 2), ChannelLookup.resolveInto(few, offline, retryAfterMs = 0))
+        assertEquals(4, calls)
+        assertEquals(2, few.skipped[SkipReason.CHANNEL_WITHOUT_ID])
+        // Many, and none answered at all: not asked a second time (it would only wait again).
+        val many = collector(*Array(10) { "https://www.youtube.com/@ch$it" to "Ch $it" })
+        calls = 0
+        assertEquals(ChannelLookup.LeftOut(notLookedUp = 10), ChannelLookup.resolveInto(many, offline, retryAfterMs = 0))
+        assertEquals(10, calls)
+        // A dropped answer among others: the second try finds it.
+        val some = collector(*Array(6) { "https://www.youtube.com/@ch$it" to "Ch $it" })
+        val tried = HashSet<String>()
+        val flaky = ChannelResolver { address ->
+            if (synchronized(tried) { tried.add(address) } && address.endsWith("@ch3")) throw java.io.IOException("HTTP 503")
+            "UC" + address.substringAfter("@ch").padStart(22, '0')
+        }
+        assertEquals(ChannelLookup.LeftOut(), ChannelLookup.resolveInto(some, flaky, retryAfterMs = 0))
+        assertEquals(6, some.subscriptions.size)
+    }
+
+    @Test
+    fun `YouTube's lookup - 404 is not found, other answers and none throw`() = runBlocking {
+        fun answering(code: Int?, body: String = ""): okhttp3.OkHttpClient = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            if (code == null) throw java.net.UnknownHostException("no connection")
+            okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(code).message("x")
+                .body(body.toResponseBody(null)).build()
+        }.build()
+        val ok = """{"endpoint":{"browseEndpoint":{"browseId":"$nasa"}}}"""
+        assertEquals(nasa, InnerTubeChannelResolver(answering(200, ok)) { "2.20251222" }.resolve("https://www.youtube.com/@NASA"))
+        assertNull(InnerTubeChannelResolver(answering(404)) { "2.20251222" }.resolve("https://www.youtube.com/user/nobody"))
+        for (code in listOf(429, 503, null)) {
+            val thrown = try {
+                InnerTubeChannelResolver(answering(code)) { "2.20251222" }.resolve("https://www.youtube.com/@NASA")
+                false
+            } catch (_: java.io.IOException) {
+                true
+            }
+            assertTrue("HTTP $code", thrown)
+        }
     }
 
     @Test
@@ -142,8 +191,15 @@ class ChannelLookupTest {
             ImportTexts.done(ImportResult(subscriptionsAdded = 4, historyLeftOut = 12, channelsNotFound = 2))
         )
         assertEquals(
-            ImportResult(subscriptionsAdded = 4, channelsNotFound = 2),
-            ImportWorker.resultOf(with(ImportWorker) { ImportResult(subscriptionsAdded = 4, channelsNotFound = 2).toData() })
+            "Imported 1 subscription (2 channels not found on YouTube; 40 channels could not be looked up: " +
+                "import the file again on a connection; 5 channels past the 300 looked up per import)",
+            ImportTexts.done(ImportResult(subscriptionsAdded = 1, channelsNotFound = 2, channelsNotLookedUp = 40, channelsOverLimit = 5))
         )
+        assertEquals(
+            "Imported 4 subscriptions (1 channel could not be looked up: import the file again on a connection)",
+            ImportTexts.done(ImportResult(subscriptionsAdded = 4, channelsNotLookedUp = 1))
+        )
+        val all = ImportResult(subscriptionsAdded = 4, channelsNotFound = 2, channelsNotLookedUp = 3, channelsOverLimit = 1)
+        assertEquals(all, ImportWorker.resultOf(with(ImportWorker) { all.toData() }))
     }
 }
