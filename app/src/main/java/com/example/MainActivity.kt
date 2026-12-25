@@ -1595,6 +1595,7 @@ fun StreamShieldApp(
                 val notificationsAllowed by viewModel.notificationsAllowed.collectAsStateWithLifecycle()
                 val uploadAlertsBlockedDialog by viewModel.uploadAlertsBlockedDialog.collectAsStateWithLifecycle()
                 val uploadAlertStatus by viewModel.uploadAlertStatus.collectAsStateWithLifecycle()
+                val feedFallbackStatus by viewModel.feedFallbackStatus.collectAsStateWithLifecycle()
                 val turnOnUploadAlertsNow = androidx.compose.runtime.rememberUpdatedState(onTurnOnUploadAlerts)
                 val uploadAlerts = UploadAlertsUi(
                     notificationsAllowed = notificationsAllowed,
@@ -1603,7 +1604,8 @@ fun StreamShieldApp(
                     status = uploadAlertStatus,
                     channels = subscriptions.size,
                     stale = subscriptions.count { it.stale && !it.isGone },
-                    gone = subscriptions.count { it.isGone }
+                    gone = subscriptions.count { it.isGone },
+                    fallback = feedFallbackStatus
                 )
                 SettingsScreen(
                     uploadAlerts = uploadAlerts,
@@ -1787,7 +1789,7 @@ fun StreamShieldApp(
             title = { Text(ImportTexts.title(preview.summary)) },
             text = {
                 Text(
-                    ImportTexts.body(preview.summary, preview.leftOutForSync, preview.searchesLeftOut, preview.recordsWithoutSync),
+                    ImportTexts.body(preview.summary, preview.leftOutForSync, preview.searchesLeftOut, preview.recordsWithoutSync, preview.localHistory),
                     modifier = Modifier.verticalScroll(rememberScrollState()).testTag("import_summary_text")
                 )
             },

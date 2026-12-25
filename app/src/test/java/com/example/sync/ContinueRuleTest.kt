@@ -23,8 +23,9 @@ class ContinueRuleTest {
         f: Float = p.toFloat() / n,
         music: Boolean = false,
         tombstone: Boolean = false,
-        title: String = "A long talk"
-    ) = ContinueCandidate(id, title, "Channel", p, n, f, at, music, device, tombstone)
+        title: String = "A long talk",
+        short: Boolean = false
+    ) = ContinueCandidate(id, title, "Channel", p, n, f, at, music, device, tombstone, short)
 
     private fun decide(
         vararg records: ContinueCandidate,
@@ -62,14 +63,41 @@ class ContinueRuleTest {
     }
 
     @Test
-    fun `music, under 10 s, 90 percent watched or the last 10 s are never offered`() {
+    fun `music, under 10 s, 90 percent of the way or the last 10 s are never offered`() {
         assertNull(decide(watch(music = true)).offer)
         assertNull(decide(watch(p = 9)).offer)
         assertNotNull(decide(watch(p = 10)).offer)
-        assertNull(decide(watch(p = 900, f = 0.9f)).offer)
+        // 90 % of the way where it was left (1620 of 1800), whatever the furthest point.
+        assertNull(decide(watch(p = 1620, f = 0.2f)).offer)
+        assertEquals(1619, assertOffer(decide(watch(p = 1619, f = 0.95f)).offer).positionSec)
         assertNull(decide(watch(p = 1791)).offer)
+        // Within the last 10 s of a short video, under 90 % of the way.
+        assertNull(decide(watch(p = 50, n = 60)).offer)
+        assertEquals(49, assertOffer(decide(watch(p = 49, n = 60)).offer).positionSec)
         // A live stream without a length starts where it is.
         assertNull(decide(watch(n = 0, f = 0f)).offer)
+    }
+
+    @Test
+    fun `watched to the end before and now stopped mid-way is offered`() {
+        // Once watched to the end (f = 1), now left at 4:00 of 20:00 on the laptop.
+        val r = decide(watch(p = 240, n = 1200, f = 1f))
+        assertEquals(240, assertOffer(r.offer).positionSec)
+        // The fraction judged is where it was left (p / n), as the phone stores fractions.
+        assertEquals(0.2f, ContinueRule.fractionAt(240, 1200))
+        assertEquals(0f, ContinueRule.fractionAt(240, 0))
+    }
+
+    @Test
+    fun `a Short is never offered, and an older video takes its place`() {
+        // A Short left at 0:20 of 0:50 would continue if it were a video.
+        assertNotNull(decide(watch(p = 20, n = 50)).offer)
+        val short = watch("shortAAAAAA", p = 20, n = 50, short = true)
+        assertNull(decide(short).offer)
+        assertEquals("a Short", decide(short).reason)
+        val older = watch("videoOLDERR", at = now - 30 * min)
+        assertEquals("videoOLDERR", assertOffer(decide(short, older).offer).videoId)
+        assertEquals(false, ContinueRule.couldOffer(20, 50, isMusic = false, isShort = true))
     }
 
     @Test
@@ -171,16 +199,17 @@ class ContinueRuleTest {
 
     @Test
     fun `only a watching another device could offer is worth a push when it stops`() {
-        // A video paused part way.
-        assertEquals(true, ContinueRule.couldOffer(600, 1800, 0.33f, isMusic = false))
-        // A song paused or ended, a video that ended (p = n), the last 10 s, 90 % reached before.
-        assertEquals(false, ContinueRule.couldOffer(100, 200, 0.5f, isMusic = true))
-        assertEquals(false, ContinueRule.couldOffer(1800, 1800, 1f, isMusic = false))
-        assertEquals(false, ContinueRule.couldOffer(1795, 1800, 0.99f, isMusic = false))
-        assertEquals(false, ContinueRule.couldOffer(600, 1800, 0.95f, isMusic = false))
+        // A video paused part way, also one watched further before (the position counts).
+        assertEquals(true, ContinueRule.couldOffer(600, 1800, isMusic = false))
+        // A song paused or ended, a Short, a video that ended (p = n), the last 10 s, 90 % of the way.
+        assertEquals(false, ContinueRule.couldOffer(100, 200, isMusic = true))
+        assertEquals(false, ContinueRule.couldOffer(20, 50, isMusic = false, isShort = true))
+        assertEquals(false, ContinueRule.couldOffer(1800, 1800, isMusic = false))
+        assertEquals(false, ContinueRule.couldOffer(1795, 1800, isMusic = false))
+        assertEquals(false, ContinueRule.couldOffer(1620, 1800, isMusic = false))
         // Just started (under 10 s), a live stream without a length.
-        assertEquals(false, ContinueRule.couldOffer(5, 1800, 0f, isMusic = false))
-        assertEquals(false, ContinueRule.couldOffer(600, 0, 0f, isMusic = false))
+        assertEquals(false, ContinueRule.couldOffer(5, 1800, isMusic = false))
+        assertEquals(false, ContinueRule.couldOffer(600, 0, isMusic = false))
     }
 
     @Test

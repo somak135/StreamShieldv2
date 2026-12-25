@@ -31,11 +31,22 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **Subscriptions keep refreshing while YouTube's feeds are down.** YouTube's feed server answered
+  "unavailable" for every channel for about a week (it answered again on 25 Dec 2026). The
+  Subscriptions tab then reads each channel's upload list from YouTube itself (up to 40 channels
+  per pull-down, and by itself at most every 3 hours; Home's pull-down follows the same limit)
+  and says so ("YouTube's feeds are down; N channels read from their pages", or "No connection:
+  showing saved videos"). New upload alerts check on Wi-Fi only and read "<Channel> uploaded:
+  <Title>", as YouTube's do. NewPipe subscriptions saved as `/user/` or `/@` addresses are now
+  looked up and imported, and subscribing from a search result card no longer stores the handle
+  and subscriber count in the channel's name.
 - **Continue where you stopped on your other device.** With sync on, a video you left part way on
   another phone or computer in the last hour shows as a card at the top of Home and You (and on
   the extension's library Home and in its popup): "Continue <title>", where you stopped and on
-  which device. Continue opens it from there; ✕ hides it, along with older videos from that
-  hour. Settings → Sync → Continue from other devices turns it off. No notification. A video
+  which device. It never offers a Short, and a video you watched to the end before and have now
+  stopped part way on another device is offered (it judges "finished" by where you left it, not
+  by the furthest point ever reached). Continue opens it from there; ✕ hides it, along with older
+  videos from that hour. Settings → Sync → Continue from other devices turns it off. No notification. A video
   paused while StreamShield is in the background is sent to your other devices at once (not songs
   or finished videos, so listening in the background costs no extra sync).
 - **Import from other apps.** Settings → Backup & restore → Import reads Google Takeout (the zip
@@ -43,8 +54,14 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
   subscriptions and playlists. A summary shows what was found before anything changes. The import
   only adds, and importing the same file again changes nothing. Videos without a viewing time go
   to the bottom of History. Titles a file lacks are looked up on Wi-Fi after the import (at most
-  500). With library sync on, an import keeps the library under about 25,000 items, newest first;
-  a bigger library cannot start or join sync, and the app says so. It replaces "Import YouTube
+  500). Imported history last watched more than 90 days before the import stays on the phone that
+  imported it, with sync on or off (in its History, resume, recommendations and backups): other
+  devices get the last 90 days, so a big Google Takeout works with sync on and a phone with a big
+  imported history can start or join sync. The import says "History older than 90 days stays on
+  this phone (N videos): other devices get the last 90 days."; Settings → Sync → Devices counts
+  them, and Clear history on any device removes them too (a clear made before you imported does
+  not). Watching one again makes it ordinary. NewPipe channels saved by name are looked up. It
+  replaces "Import YouTube
   history". New: **Export subscriptions for NewPipe**. Backups are written as they go, so a large
   library no longer needs a lot of memory.
 - **A better Subscriptions tab.** YouTube's chips (All, Today, Videos, Shorts while Hide Shorts is

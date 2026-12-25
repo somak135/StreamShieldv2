@@ -142,8 +142,9 @@ way (**Settings** → **Backup & restore** → **Import**).
    file again changes nothing.
 
 Your history then shapes "For you" on Home and Quick picks in the Music tab. Videos without a
-viewing time go to the bottom of History. With sync on, an import keeps the library under about
-25,000 items, newest first.
+viewing time go to the bottom of History. Imported history last watched more than 90 days before
+the import stays on this phone (with sync on or off): it is in History, resume and "For you", and
+your other synced devices get the last 90 days.
 
 ## Sync your phones and computer
 
@@ -202,10 +203,13 @@ Step by step, what to avoid and what to do if something goes wrong:
 - **Subscriptions without an account:** YouTube's chips (All, Today, Videos, Shorts, Live,
   Unwatched, Continue watching), channels that no longer exist on YouTube marked as removed, and
   optional hourly alerts for new uploads from channels you star (Settings → Subscriptions, off
-  until you turn it on).
+  until you turn it on; checked on Wi-Fi only and worded as in YouTube: "Channel uploaded:
+  Title"). When YouTube's feed server is down, the tab reads channels' upload lists from YouTube
+  itself and says so.
 - **Bring your data from other apps:** history, subscriptions and playlists from Google Takeout
   (the zip as downloaded), NewPipe, Tubular, PipePipe, LibreTube and FreeTube; export your
-  subscriptions for NewPipe.
+  subscriptions for NewPipe. Old imported history stays on the phone you import on, so a big
+  history works with sync on.
 - **Downloads:** any video in the quality you pick, or audio only, to play offline (on Android 10
   and newer they are saved in Movies/StreamShield and Music/StreamShield). **Smart downloads**
   keep songs you like ready offline (1 GB by default), and the next few songs are saved as you
@@ -237,8 +241,12 @@ Step by step, what to avoid and what to do if something goes wrong:
     through NewPipe Extractor);
   - the RSS feeds on `youtube.com` of channels and artists you subscribe to, watch or listen to
     often, or that "For you" suggests, to list new uploads; with upload alerts on, the feeds of
-    your starred channels about once an hour (about 5 MB a month per starred channel); a channel
-    that seems gone is checked once on its YouTube page;
+    your starred channels about once an hour, on Wi-Fi only (about 5 MB a month per starred
+    channel); a channel that seems gone is checked once on its YouTube page; while YouTube's feed
+    server answers errors, a channel's own upload list from YouTube (about 11 KB per channel, at
+    most 40 channels per refresh, by itself at most every 3 hours);
+  - YouTube's address lookup, at an import, for NewPipe channels saved by name (`/user/`, `/@`;
+    at most 300, about 0.6 KB each);
   - YouTube's oEmbed address, after an import, to look up titles that are missing (Wi-Fi only, at
     most 500 per import);
   - YouTube, through NewPipe Extractor, for downloads, smart downloads and the next songs kept

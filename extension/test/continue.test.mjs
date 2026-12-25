@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-    CLOCK_SKEW_MS, CONTINUE_CANDIDATES, CONTINUE_WINDOW_MS, UNKNOWN_DEVICE, continueOffer, dismissKey, dismissedAt,
+    CLOCK_SKEW_MS, CONTINUE_CANDIDATES, CONTINUE_WINDOW_MS, UNKNOWN_DEVICE, continueAt, continueOffer, dismissKey, dismissedAt,
     newestLocalWatch, newestWatches, offerDetail, offerExpired, offerTitle, offerUrl, watchIdOf
 } from '../src/lib/continue.js';
 import { Library } from '../src/lib/library.js';
@@ -78,17 +78,39 @@ test('never this device\'s own watching, nor a tombstone', () => {
     assert.equal(offer([{ ...watch('vidPLI000001'), t: 'pli' }]), null);
 });
 
-test('only what would continue: not music, live, barely started or nearly done', () => {
+test('only what would continue: not music, live, barely started or nearly done (where it was left)', () => {
     assert.equal(offer([watch('vidMUSIC0001', { m: true })]), null);
     assert.equal(offer([watch('vidLIVE00001', { n: 0, f: 0 })]), null);           // live: no length
     assert.equal(offer([watch('vidSHORT0001', { p: 9, f: 0.01 })]), null);        // under 10 s in
     assert.equal(offer([watch('vidSHORT0001', { p: 10, f: 0.01 })]).positionSec, 10);
-    assert.equal(offer([watch('vidDONE00001', { p: 1000, f: 0.9 })]), null);      // 90 % watched
-    assert.equal(offer([watch('vidEND000001', { p: 1190, f: 0.5 })]), null);      // within 10 s of the end
-    assert.equal(offer([watch('vidEND000001', { p: 1189, f: 0.5 })]).positionSec, 1189);
+    assert.equal(offer([watch('vidDONE00001', { p: 1080, f: 0.2 })]), null);      // 90 % of the way (p / n)
+    assert.equal(offer([watch('vidDONE00001', { p: 1079, f: 0.95 })]).positionSec, 1079); // f is not judged
+    assert.equal(offer([watch('vidEND000001', { p: 50, n: 60, f: 0.5 })]), null);   // within 10 s of the end (under 90 %)
+    assert.equal(offer([watch('vidEND000001', { p: 49, n: 60, f: 0.5 })]).positionSec, 49);
     // A finished newer watching leaves an older one that would continue.
     const finished = watch('vidDONE00001', { ago: 2 * MIN, p: 1195, f: 1 });
     assert.equal(offer([finished, watch('vidPART00001', { ago: 30 * MIN })]).videoId, 'vidPART00001');
+});
+
+test('watched to the end before and now stopped mid-way is offered (the phone\'s case)', () => {
+    // Once watched to the end (f = 1), now left at 4:00 of 20:00 on the phone.
+    assert.equal(offer([watch('vidAGAIN0001', { p: 240, n: 1200, f: 1 })]).positionSec, 240);
+    // continueAt: the resume rule on p / n; 0 without a length, for music and for a tombstone.
+    assert.equal(continueAt({ p: 240, n: 1200, f: 1, m: false }), 240);
+    assert.equal(continueAt({ p: 1080, n: 1200, f: 0 }), 0);
+    assert.equal(continueAt({ p: 240, n: 0, f: 0.1 }), 0);
+    assert.equal(continueAt({ p: 240, n: 1200, f: 0.1, m: true }), 0);
+    assert.equal(continueAt({ p: 240, n: 1200, x: true }), 0);
+});
+
+test('a Short is never offered, and an older video takes its place', () => {
+    // A Short left at 0:20 of 0:50 would continue if it were a video.
+    assert.equal(offer([watch('vidSHORTS001', { p: 20, n: 50, f: 0.4 })]).positionSec, 20);
+    const short = watch('vidSHORTS001', { p: 20, n: 50, f: 0.4, short: true });
+    assert.equal(offer([short]), null);
+    assert.equal(offer([short, watch('vidOLDER0001', { ago: 30 * MIN })]).videoId, 'vidOLDER0001');
+    // Any other value is "not known to be a Short" (SPEC 3).
+    assert.equal(offer([watch('vidSHORTS001', { p: 20, n: 50, short: 'yes' })]).videoId, 'vidSHORTS001');
 });
 
 test('nothing once this device watched something at the same time or later', () => {

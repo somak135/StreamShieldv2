@@ -319,7 +319,7 @@ class ImportMergeTest {
         assertEquals(25, plan.kept.size)
         assertEquals(5, plan.leftOut)
         assertEquals(1026, plan.recordsAfter)
-        assertTrue(ImportTexts.body(c.summary(), plan.leftOut, plan.searchesLeftOut).contains("the 5 oldest watched videos and the 500 oldest searches stay out"))
+        assertTrue(ImportTexts.body(c.summary(), plan.leftOut, plan.searchesLeftOut).contains("the 5 oldest watched videos from the last 90 days and the 500 oldest searches stay out"))
         val first = writer.write(c, plan)
         assertEquals(995, first.searchesAdded)
         assertEquals(1026, dao.syncedRowCount())
@@ -342,6 +342,6 @@ class ImportMergeTest {
         assertEquals(1530, plan.recordsAfter)
         assertFalse(ImportTexts.body(c.summary(), 0, 0, plan.recordsAfter).contains("turn sync on"))
         val big = ImportTexts.body(c.summary(), 0, 0, com.example.sync.SyncBudget.RECORDS + 1)
-        assertTrue(big.contains("After this import the library has about ${formatCount(com.example.sync.SyncBudget.RECORDS + 1)}, too many to turn sync on later."))
+        assertTrue(big.contains("After this import the library has about ${formatCount(com.example.sync.SyncBudget.RECORDS + 1)} items that would sync, too many to turn sync on later."))
     }
 }

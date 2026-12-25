@@ -3,10 +3,7 @@ package com.example.data
 import com.example.recommend.YouTubeDestinations
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
@@ -131,24 +128,7 @@ class ChannelPageCheck(
 
     override suspend fun check(channelId: String): GoneRule.Page = withContext(Dispatchers.IO) {
         try {
-            val version = clientVersion()
-            val body = JSONObject()
-                .put(
-                    "context", JSONObject().put(
-                        "client", JSONObject().put("clientName", "MWEB").put("clientVersion", version).put("hl", "en").put("gl", "US")
-                    )
-                )
-                .put("browseId", channelId)
-                .put("params", VIDEOS_TAB)
-            val request = Request.Builder()
-                .url(BROWSE_URL)
-                .header("User-Agent", MOBILE_UA)
-                .header("Origin", "https://m.youtube.com")
-                .header("Referer", "https://m.youtube.com/")
-                .header("X-YouTube-Client-Name", "2")
-                .header("X-YouTube-Client-Version", version)
-                .post(body.toString().toRequestBody("application/json".toMediaType()))
-                .build()
+            val request = MwebBrowse.request(channelId, VIDEOS_TAB, clientVersion()).build()
             client.newBuilder().callTimeout(15, TimeUnit.SECONDS).build().newCall(request).execute().use { response ->
                 if (response.code != 200) GoneRule.Page.Unknown else parse(channelId, response.body?.string().orEmpty())
             }
@@ -158,11 +138,8 @@ class ChannelPageCheck(
     }
 
     companion object {
-        private const val BROWSE_URL = "https://m.youtube.com/youtubei/v1/browse?prettyPrint=false"
         /** The channel's Videos tab: the smallest answer for a channel that exists. */
         private const val VIDEOS_TAB = "EgZ2aWRlb3PyBgQKAjoA"
-        private const val MOBILE_UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) " +
-            "Chrome/131.0.0.0 Mobile Safari/537.36"
 
         /**
          * Reads the answer: the first ERROR alert is a gone channel (as NewPipe reads it: its text

@@ -1,11 +1,15 @@
 package com.example.data
 
+import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ListenableWorker
 import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerFactory
@@ -17,6 +21,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -106,6 +111,13 @@ class UploadAlertsTest {
         assertEquals("2 new videos from Chan", UploadAlertRule.summaryTitle(four.filter { it.channelId == chan }))
     }
 
+    @Test
+    fun `one upload's alert reads as YouTube's, channel uploaded title`() {
+        assertEquals("Chan uploaded: Title a", UploadAlertRule.alertLine(upload("a", clock)))
+        assertEquals("A channel uploaded: Title a", UploadAlertRule.alertLine(upload("a", clock, name = " ")))
+        assertEquals("Chan uploaded a video", UploadAlertRule.alertLine(upload("a", clock).copy(title = "")))
+    }
+
     // ---- one check -------------------------------------------------------------------------
 
     private class Feeds(val byChannel: MutableMap<String, FeedResult>) : FeedSource {
@@ -121,12 +133,136 @@ class UploadAlertsTest {
     private var prefs = ShieldPreferencesState(uploadAlertsEnabled = true, starredChannels = setOf("UCaaaaaaaaaaaaaaaaaaaaaa"))
     private var allowed = true
 
-    private fun check(feeds: FeedSource, sent: MutableList<List<FeedItemEntity>>? = null) = UploadAlertCheck(
+    private fun check(
+        feeds: FeedSource,
+        sent: MutableList<List<FeedItemEntity>>? = null,
+        pages: UploadsPageSource? = null,
+        store: FeedFallbackStore = FeedFallbackStore.Memory()
+    ) = UploadAlertCheck(
         context, library, { prefs }, feeds,
         notificationsAllowed = { allowed },
         notify = { alerts -> if (sent != null) sent += alerts else UploadNotifications.post(context, alerts) },
-        now = { clock }
+        now = { clock },
+        pages = pages,
+        fallbackStore = store
     )
+
+    /** A channel's Videos playlist page while the feeds are down. */
+    private class VideoPages(var entries: List<PageEntry>) : UploadsPageSource {
+        var asked = 0
+        override suspend fun videos(channelId: String) = PageAnswer(entries, "Chan", 11_000).also { asked++ }
+        override suspend fun live(channelId: String): PageAnswer = error("alerts read the Videos playlist only")
+        override suspend fun all(channelId: String): PageAnswer = error("alerts read the Videos playlist only")
+        override suspend fun shorts(channelId: String): PageAnswer = error("alerts read the Videos playlist only")
+    }
+
+    private fun onPage(id: String, age: String) = PageEntry(id.padEnd(11, '0'), "Title $id", 1, age)
+
+    @Test
+    fun `while feeds are down starred channels are checked from their pages every 3 hours`() = runBlocking {
+        library.subscribe(chan, "Chan")
+        library.saveAlertBaselines(mapOf(chan to clock - 10 * hour))
+        val pages = VideoPages(listOf(onPage("fresh", "1 hour ago"), onPage("before", "12 hours ago")))
+        val store = FeedFallbackStore.Memory()
+        val sent = ArrayList<List<FeedItemEntity>>()
+        val feeds = Feeds(mutableMapOf(chan to FeedResult.Transient))
+        val first = check(feeds, sent, pages, store).run()
+        assertEquals(listOf("fresh".padEnd(11, '0')), sent.single().map { it.videoId })
+        assertEquals(1, first.fromPages)
+        assertEquals(0, first.failed)
+        assertEquals(clock, store.read().alertAt)
+        // Every upload the page listed was decided: none comes back.
+        assertEquals(2, library.notifiedAmong(listOf("fresh".padEnd(11, '0'), "before".padEnd(11, '0'))).size)
+
+        clock += hour
+        val held = check(feeds, sent, pages, store).run()
+        assertEquals(1, pages.asked)
+        assertEquals(1, held.failed)
+
+        clock += 2 * hour
+        pages.entries = listOf(onPage("newer", "30 minutes ago"), onPage("fresh", "4 hours ago"), onPage("before", "15 hours ago"))
+        check(feeds, sent, pages, store).run()
+        assertEquals(2, pages.asked)
+        assertEquals(listOf("newer".padEnd(11, '0')), sent.last().map { it.videoId })
+        assertEquals(2, sent.size)
+    }
+
+    @Test
+    fun `an upload the baseline covers is not taken for new from a page`() = runBlocking {
+        library.subscribe(chan, "Chan")
+        // The last feed reading set the baseline to this upload's exact time, 100 minutes ago.
+        library.saveAlertBaselines(mapOf(chan to clock - 100 * 60_000L))
+        val sent = ArrayList<List<FeedItemEntity>>()
+        // "1 hour ago": 1-2 hours; its middle (90 minutes ago) would look newer than the baseline.
+        check(Feeds(mutableMapOf(chan to FeedResult.Transient)), sent, VideoPages(listOf(onPage("same", "1 hour ago")))).run()
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun `an upload seen in the tab from a page is not announced at its exact time later`() = runBlocking {
+        library.subscribe(chan, "Chan")
+        library.saveAlertBaselines(mapOf(chan to clock - 10 * hour))
+        // Feeds down: the tab reads the channel's page; "3 hours ago" is stored 3.5 hours ago.
+        val page = object : UploadsPageSource {
+            override suspend fun videos(channelId: String) = PageAnswer(listOf(onPage("seen", "3 hours ago")), "Chan", 11_000)
+            override suspend fun live(channelId: String) = PageAnswer(null)
+            override suspend fun all(channelId: String) = PageAnswer(null)
+            override suspend fun shorts(channelId: String) = PageAnswer(null)
+        }
+        SubscriptionRefresher(library, Feeds(mutableMapOf()), uploadsPages = page) { clock }.refreshAll(manual = true)
+        assertEquals(clock - 3 * hour - 30 * 60_000L, library.channelFeed(chan).single().publishedAt)
+        // The list was on screen with alerts on.
+        library.advanceAlertBaselines()
+        assertEquals(clock - 3 * hour - 30 * 60_000L, library.alertBaselines()[chan])
+        // The feeds are back: the exact time is 3 hours 10 minutes ago, after that baseline.
+        clock += 30 * 60_000L
+        val sent = ArrayList<List<FeedItemEntity>>()
+        val exact = upload("seen", clock - 3 * hour - 40 * 60_000L).copy(title = "Title seen")
+        check(Feeds(mutableMapOf(chan to ok(chan, "Chan", exact))), sent).run()
+        assertTrue(sent.isEmpty())
+        // An upload after the tab was seen is still announced.
+        clock += hour
+        check(Feeds(mutableMapOf(chan to ok(chan, "Chan", upload("later", clock - 20 * 60_000L), exact))), sent).run()
+        assertEquals(listOf("later".padEnd(11, '0')), sent.single().map { it.videoId })
+    }
+
+    @Test
+    fun `pages read without any answer are not counted as the alert check's try`() = runBlocking {
+        library.subscribe(chan, "Chan")
+        library.saveAlertBaselines(mapOf(chan to clock - 10 * hour))
+        val none = object : UploadsPageSource {
+            var asked = 0
+            override suspend fun videos(channelId: String) = PageAnswer(null, answered = false).also { asked++ }
+            override suspend fun live(channelId: String) = PageAnswer(null)
+            override suspend fun all(channelId: String) = PageAnswer(null)
+            override suspend fun shorts(channelId: String) = PageAnswer(null)
+        }
+        val store = FeedFallbackStore.Memory()
+        // No connection: the feed had no answer at all; its page is tried, and nothing answers.
+        val status = check(Feeds(mutableMapOf(chan to FeedResult.Unreachable)), pages = none, store = store).run()
+        assertEquals(1, none.asked)
+        assertEquals(1, status.failed)
+        assertEquals(0L, store.read().alertAt)
+        // The next check (with a connection) may read the page at once.
+        val pages = VideoPages(listOf(onPage("fresh", "1 hour ago")))
+        clock += hour
+        val sent = ArrayList<List<FeedItemEntity>>()
+        check(Feeds(mutableMapOf(chan to FeedResult.Unreachable)), sent, pages, store).run()
+        assertEquals(1, pages.asked)
+        assertEquals(1, sent.single().size)
+    }
+
+    @Test
+    fun `a 404 or a feed that answers is never read from pages`() = runBlocking {
+        library.subscribe(chan, "Chan")
+        library.subscribe(other, "Other")
+        prefs = prefs.copy(starredChannels = setOf(chan, other))
+        val pages = VideoPages(listOf(onPage("x", "1 hour ago")))
+        val status = check(Feeds(mutableMapOf(chan to FeedResult.NotFound, other to ok(other, "Other"))), pages = pages).run()
+        assertEquals(0, pages.asked)
+        assertEquals(1, status.failed)
+        assertEquals(0, status.fromPages)
+    }
 
     private fun notifications() = shadowOf(context.getSystemService(NotificationManager::class.java)).allNotifications
 
@@ -143,8 +279,12 @@ class UploadAlertsTest {
         feeds.byChannel[chan] = ok(chan, "Chan", upload("new", clock - 10 * 60_000L), upload("old", clock - 3 * hour))
         assertEquals(1, check(feeds).run().sent)
         val posted = notifications().single()
-        assertEquals("Chan", posted.extras.getCharSequence("android.title").toString())
-        assertEquals("Title new", posted.extras.getCharSequence("android.text").toString())
+        // YouTube's style: one line as the title, the whole of it when expanded, no text line.
+        assertEquals("Chan uploaded: Title new", posted.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertNull(posted.extras.getCharSequence(Notification.EXTRA_TEXT))
+        assertEquals("Chan uploaded: Title new", posted.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
+        assertEquals("", posted.extras.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString())
+        assertEquals(Notification.BigTextStyle::class.java.name, posted.extras.getString(Notification.EXTRA_TEMPLATE))
         assertEquals(UploadNotifications.CHANNEL_ID, posted.channelId)
         // The "New uploads" channel was made for it.
         assertEquals("New uploads", context.getSystemService(NotificationManager::class.java).getNotificationChannel(UploadNotifications.CHANNEL_ID).name)
@@ -283,16 +423,28 @@ class UploadAlertsTest {
     private fun infos(name: String): List<WorkInfo> = WorkManager.getInstance(context).getWorkInfosForUniqueWork(name).get()
 
     @Test
-    fun `an hourly job with a network and leeway while alerts can work, none otherwise`() {
+    fun `an hourly job on Wi-Fi with leeway while alerts can work, none otherwise`() {
         UploadAlertWorker.schedule(context, true)
         val job = infos(UploadAlertWorker.WORK_NAME).single()
-        assertEquals(NetworkType.CONNECTED, job.constraints.requiredNetworkType)
+        assertEquals(NetworkType.UNMETERED, job.constraints.requiredNetworkType)
         assertEquals(TimeUnit.HOURS.toMillis(1), job.periodicityInfo?.repeatIntervalMillis)
         assertEquals(TimeUnit.MINUTES.toMillis(15), job.periodicityInfo?.flexIntervalMillis)
         UploadAlertWorker.schedule(context, true)
         assertEquals(job.id, infos(UploadAlertWorker.WORK_NAME).single { !it.state.isFinished }.id)
         UploadAlertWorker.schedule(context, false)
         assertTrue(infos(UploadAlertWorker.WORK_NAME).all { it.state == WorkInfo.State.CANCELLED })
+    }
+
+    @Test
+    fun `a job an older version made for any network becomes Wi-Fi only and keeps its id`() {
+        val old = PeriodicWorkRequestBuilder<UploadAlertWorker>(1, TimeUnit.HOURS, 15, TimeUnit.MINUTES)
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .build()
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(UploadAlertWorker.WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, old).result.get()
+        UploadAlertWorker.schedule(context, true)
+        val job = infos(UploadAlertWorker.WORK_NAME).single { !it.state.isFinished }
+        assertEquals(old.id, job.id)
+        assertEquals(NetworkType.UNMETERED, job.constraints.requiredNetworkType)
     }
 
     @Test
@@ -312,10 +464,10 @@ class UploadAlertsTest {
     }
 
     @Test
-    fun `turning alerts on runs the silent first check soon, with a network`() {
+    fun `turning alerts on runs the silent first check soon, on Wi-Fi`() {
         UploadAlertWorker.runSoon(context)
         val job = infos(UploadAlertWorker.NOW_WORK_NAME).single()
-        assertEquals(NetworkType.CONNECTED, job.constraints.requiredNetworkType)
+        assertEquals(NetworkType.UNMETERED, job.constraints.requiredNetworkType)
         // The test trigger's check runs now, network or not.
         UploadAlertWorker.runSoon(context, needNetwork = false)
         assertEquals(NetworkType.NOT_REQUIRED, infos(UploadAlertWorker.NOW_WORK_NAME).single { !it.state.isFinished }.constraints.requiredNetworkType)

@@ -12,8 +12,9 @@ import java.io.File
  * when there is one); a missing table is skipped, and a part that cannot be read is counted
  * without losing the others.
  *
- * - `subscriptions`: YouTube (`service_id` 0) channels with a `/channel/UC…` address; other sites
- *   and `/user/` or `/@` addresses (they would need a lookup) are counted.
+ * - `subscriptions`: YouTube (`service_id` 0) channels with a `/channel/UC…` address; `/user/` and
+ *   `/@` addresses are looked up on YouTube when the import runs ([ChannelLookup]); other sites
+ *   are counted.
  * - `streams` + `stream_history` (one row per viewing time, `repeat_count` plays) +
  *   `stream_state` (`progress_time` in ms) → watched videos with first and last time, plays and
  *   the position; NewPipe's own "finished" rule (within 60 s of the end and past 3/4) → watched.
@@ -66,10 +67,19 @@ internal object NewPipeDbImport {
                     sink.add(ImportItem.Skip(SkipReason.OTHER_SITE))
                     continue
                 }
-                val id = YouTubeRefs.channelId(c.str(1))
-                sink.add(if (id == null) ImportItem.Skip(SkipReason.CHANNEL_WITHOUT_ID) else ImportItem.Subscription(id, c.str(2)))
+                sink.add(subscription(c.str(1), c.str(2)))
             }
         }
+    }
+
+    /**
+     * A YouTube subscription from its address: a `/channel/UC…` one directly, a `/user/` or `/@`
+     * one to be looked up when the import runs ([ChannelLookup]); anything else is counted.
+     */
+    fun subscription(url: String, name: String): ImportItem {
+        YouTubeRefs.channelId(url)?.let { return ImportItem.Subscription(it, name) }
+        YouTubeRefs.channelAddress(url)?.let { return ImportItem.ChannelByAddress(it, name) }
+        return ImportItem.Skip(SkipReason.CHANNEL_WITHOUT_ID)
     }
 
     private fun history(db: SQLiteDatabase, sink: ImportSink, hasState: Boolean) {

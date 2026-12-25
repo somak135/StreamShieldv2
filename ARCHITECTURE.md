@@ -412,11 +412,12 @@ video.
   watching?" time and the Ask switch and language. Counter keys carry a `_v2` suffix because the
   v1 values were seeded with fake numbers. Settings that were removed are deleted once at start
   (`dropRemovedSettings`).
-- `AppDatabase.kt`: Room database `streamshield_offline.db`, version 8, with migrations 1→2
+- `AppDatabase.kt`: Room database `streamshield_offline.db`, version 9, with migrations 1→2
   (library), 2→3 (downloads, listening log), 3→4 (Shorts flag on feed items), 4→5 (library
   sync's `sync_records`, `sync_playlist_ids`, `sync_heard`), 5→6 (play flags, the `startedAt`
   index, `sync_heard.at`), 6→7 (`videos.isShort`) and 7→8 (feed kinds, gone channels,
-  `upload_baselines` and `notified_uploads`). The original
+  `upload_baselines` and `notified_uploads`) and 8→9 (`watch_entries.localOnly` and `localSince`,
+  local history). The original
   tables `bookmarks`, `watch_history` and `downloads` are kept so the schema stays compatible:
   `downloads` (the original simulated downloads) is unused, and `bookmarks` has no UI any more but
   still goes into and out of backups. `fallbackToDestructiveMigration` is on, so **bumping the
@@ -429,6 +430,9 @@ video.
 - `SubscriptionFeed.kt`: the feed client (`FeedSource`: the channel's own feed, its Videos
   playlist UULF and Live playlist UULV), `ChannelClassifier` (video, Short or live), and the
   refresher (4 requests at a time; feed 404s go to `GoneRule`).
+- `FeedFallback.kt`: while YouTube's feeds fail, reads channels' upload lists (MWEB `browse`,
+  `VLUULF…`) from YouTube; `FeedFallbackRule` decides which channels and how often (a pure rule),
+  and the alert check uses it for starred channels.
 - `GoneRule.kt`: when a subscribed channel counts as gone (channel-feed 404s 6 h apart, confirmed
   by YouTube's channel page, `ChannelPageCheck`). A pure rule, unit-tested.
 - `UploadAlerts.kt`: new upload alerts for starred channels: `UploadAlertRule` (pure),
@@ -451,7 +455,10 @@ Import from Google Takeout, NewPipe, Tubular, PipePipe, LibreTube and FreeTube.
 - `ImportCollector` (adds up what was found and writes the summary text, `ImportTexts`) and
   `TitleCleaner` (the "Watched …" words of a Takeout, learned from the file).
 - `ImportWriter` + `ImportMerge`: batches of 500 through `LibraryRepository`, the library wins.
-  The sync limit is `SyncBudget` (in `sync/SyncEngine.kt`).
+  The sync limit is `SyncBudget` (in `sync/SyncEngine.kt`); imported history older than 90 days
+  is local history (`WatchEntryEntity.localOnly`) and does not count.
+- `ChannelLookup`: NewPipe channels saved by name (`/user/`, `/@`, `/c/`) are looked up through
+  InnerTube `navigation/resolve_url` before the plan (at most 300 per import).
 - `ImportWorker` (WorkManager, one import at a time), `TitleBackfill` (oEmbed titles, Wi-Fi only)
   and `NewPipeExport` (subscriptions for NewPipe).
 
@@ -534,7 +541,8 @@ the choices where the SPEC leaves room: [app/src/main/java/com/example/sync/READ
   `SyncMerge` (records, last writer wins, the watch merge, clears), `SyncCodec` (batches, QR
   texts), `SyncClient` (the post box's HTTP API), `SyncState` (`sync.xml`, holding the secret;
   out of every backup), `SyncEntities` (Room tables) and `SyncLibrary` (records read from and
-  written to the library tables without counting as local changes).
+  written to the library tables without counting as local changes; local history stays out of it:
+  `SyncRecorder.localHistoryVersion`, `LibraryDao.deleteLocalHistoryBefore`).
 - `SyncEngine`: one per process (`getInstance`, shared by the ViewModel and `SyncWorker`);
   start, invite, join, sync, snapshots, stop. Its `recorder` goes to `LibraryRepository` and
   `BackupManager`, which report every change to a synced table.
