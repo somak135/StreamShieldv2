@@ -1629,6 +1629,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         if (state.channelId.isNotBlank()) metadataWrittenFor = state.videoId
         val snapshot = state
         val isShort = writeMetadata && isPlayerShort(state)
+        // A Short is offered nowhere ("Continue on another device"): its stop needs no push.
+        val stoppedShort = stopped && (isShort || isPlayerShort(state))
         localWatchAt = System.currentTimeMillis()
         // Watching here ends a "Continue" card from before (once per new video, after the write).
         val lookAfter = newSession && _continueOffer.value != null
@@ -1647,10 +1649,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             }
             val written = library.recordProgress(snapshot.videoId, position, duration, snapshot.isMusic, newSession)
             // After the write: it is the change the push carries. Only a stop another device
-            // could offer: a song, a video that ended or the moment between two videos (each
-            // track of background listening) waits for the next regular sync.
+            // could offer: a song, a Short, a video that ended or the moment between two videos
+            // (each track of background listening) waits for the next regular sync.
             if (stopped && written != null &&
-                ContinueRule.couldOffer(written.positionSec, written.durationSec, written.watchedFraction, written.isMusic)
+                ContinueRule.couldOffer(written.positionSec, written.durationSec, written.isMusic, stoppedShort)
             ) {
                 playbackStoppedForSync()
             }

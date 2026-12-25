@@ -6,8 +6,9 @@ import com.example.data.formatDuration
 /**
  * One watch record as "Continue on another device" reads it: the record's own fields as the
  * library holds them (`p`, `n`, `f`, `l`, `m`; title and channel from the video's row, `ti` and
- * `cn`) and the header of the version this device holds ([device] = `d`, [tombstone] = `x`). A
- * watch with no version row is this device's own (sync was off when it was written).
+ * `cn`; [isShort] from the video's row, which a record's `short` marks) and the header of the
+ * version this device holds ([device] = `d`, [tombstone] = `x`). A watch with no version row is
+ * this device's own (sync was off when it was written, or it is local history).
  */
 data class ContinueCandidate(
     val videoId: String,
@@ -17,7 +18,7 @@ data class ContinueCandidate(
     val positionSec: Int,
     /** `n`: its length in seconds (0: not known, a live stream). */
     val durationSec: Int,
-    /** `f`: the furthest point reached, as a fraction of the length. */
+    /** `f`: the furthest point ever reached, as a fraction of the length (not what the rule judges by: the position is). */
     val watchedFraction: Float,
     /** `l`: when it was last watched, by the writer's clock (ms since 1970). */
     val lastWatchedAt: Long,
@@ -26,7 +27,9 @@ data class ContinueCandidate(
     /** `d` of the version this device holds: the device that wrote it. */
     val device: String,
     /** `x` of that version. */
-    val tombstone: Boolean
+    val tombstone: Boolean,
+    /** A YouTube Short (the video's row, or the record's `short`, SPEC 3): never offered. */
+    val isShort: Boolean = false
 )
 
 /** The card's offer: continue [videoId] at [positionSec], as left on [deviceName] at [watchedAt]. */
@@ -70,8 +73,12 @@ data class ContinueOffer(
  * - its version's `d` is not this device, and it is not a tombstone;
  * - `now - l <= ` [WINDOW_MS] (60 minutes) and `l <= now + ` [SKEW_MS] (5 minutes of clock
  *   difference between the devices);
- * - [ResumeRule.resumeAt] of its `p`, `n`, `f`, `m` is above 0: never music, a live stream
- *   without a length, under 10 s, 90 % watched or within the last 10 s;
+ * - it is not a YouTube Short (the record's `short`, or the video known here as one);
+ * - [ResumeRule.resumeAt] of its `p`, `n`, `m` and the fraction where it stands now (`p / n`,
+ *   0 without a length) is above 0: never music, a live stream without a length, under 10 s, 90 %
+ *   of the way or within the last 10 s. Judged by where it was left, not by the furthest point
+ *   ever reached (`f`): a video once watched to the end and now stopped at 4:00 of 20:00 is
+ *   offered (the owner's decision, December 2026);
  * - this device has watched nothing since: no record whose `d` is this device has an `l` at or
  *   after it, and `newestLocalAt` is before it;
  * - it is not dismissed: the dismissed key is `"<videoId>@<l>"` of the card dismissed (or
@@ -111,12 +118,18 @@ object ContinueRule {
     fun dismissedAt(key: String): Long? = key.substringAfterLast('@', "").toLongOrNull()
 
     /**
-     * Whether a watching with these `p`, `n`, `f`, `m` can be offered at all ([ResumeRule.resumeAt]
-     * above 0). Also what makes playback stopping here worth a push of its own: a song, a video
-     * that ended or the moment between two videos would be offered nowhere.
+     * Whether a watching left at `p` of `n` (`m`: music, [isShort]: a Short) can be offered at
+     * all: not a Short, and [ResumeRule.resumeAt] of `p`, `n`, `m` and the fraction where it
+     * stands ([fractionAt]) above 0. Also what makes playback stopping here worth a push of its
+     * own: a song, a Short, a video that ended or the moment between two videos would be offered
+     * nowhere.
      */
-    fun couldOffer(positionSec: Int, durationSec: Int, watchedFraction: Float, isMusic: Boolean): Boolean =
-        ResumeRule.resumeAt(positionSec, durationSec, watchedFraction, isMusic) > 0
+    fun couldOffer(positionSec: Int, durationSec: Int, isMusic: Boolean, isShort: Boolean = false): Boolean =
+        !isShort && ResumeRule.resumeAt(positionSec, durationSec, fractionAt(positionSec, durationSec), isMusic) > 0
+
+    /** Where a watching stands as a fraction of its length (`p / n` in Float, as the phone stores fractions; 0 without a length). */
+    fun fractionAt(positionSec: Int, durationSec: Int): Float =
+        if (durationSec > 0) positionSec.toFloat() / durationSec else 0f
 
     /** See [ContinueRule]. */
     fun decide(
@@ -138,9 +151,10 @@ object ContinueRule {
             if (c.device == selfId) continue
             val why = when {
                 c.tombstone -> "removed"
+                c.isShort -> "a Short"
                 c.lastWatchedAt > now + SKEW_MS -> "in the future"
                 now - c.lastWatchedAt > WINDOW_MS -> "too old"
-                !couldOffer(c.positionSec, c.durationSec, c.watchedFraction, c.isMusic) -> "would start at 0:00"
+                !couldOffer(c.positionSec, c.durationSec, c.isMusic) -> "would start at 0:00"
                 localAt >= c.lastWatchedAt -> "watched here since"
                 dismissedUpTo != null && c.lastWatchedAt <= dismissedUpTo -> "dismissed"
                 c.videoId == playingVideoId -> "playing here"

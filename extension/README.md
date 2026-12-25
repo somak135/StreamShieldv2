@@ -318,3 +318,8 @@ Choices made where the spec was silent, ambiguous or in conflict, and known limi
     them on the phone, by their own time; when the phone watches one again, or receives a record
     of it, it becomes an ordinary record and arrives as any watch). The phone's 25,000-record
     budget counts only what syncs, so a browser joining that phone's library sees at most that.
+26. **Continue from another device** (`src/lib/continue.js`, the same rule as the phone's
+    `ContinueRule`): judged by where the video was left (`continueAt`: `resumeAt(p, n, p / n, m)`),
+    not by its furthest point `f`, so a video once watched to the end and now stopped at 4:00 of
+    20:00 on another device is offered; a record marked `short: true` (a YouTube Short) is never
+    offered. `test/continue.test.mjs` has the phone's `ContinueRuleTest` cases.

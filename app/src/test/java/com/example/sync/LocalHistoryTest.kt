@@ -371,6 +371,31 @@ class LocalHistoryTest {
         assertEquals(0, a.dao.localHistoryCount())
     }
 
+    @Test
+    fun `a Short elsewhere is never offered to continue`() = runBlocking {
+        val a = Phone("Phone")
+        assertTrue(a.engine.startNew(URL).ok)
+        val b = Phone("Tablet")
+        assertTrue(b.engine.joinFromInvite(a.engine.inviteQr()!!).ok)
+        clock += 60_000
+        b.repo.rememberVideo("short000001", "A Short", CHAN, "Chan", 50, 0, false, isShort = true)
+        b.repo.recordProgress("short000001", 20, 50, false, newSession = true)
+        b.sync()
+        a.sync()
+        val none = a.engine.continueOffer(clock, "", "")
+        assertNull(none.offer)
+        assertEquals("a Short", none.reason)
+        // A video watched before to the end and now left mid-way there is offered.
+        clock += 60_000
+        b.repo.rememberVideo("video000001", "A talk", CHAN, "Chan", 1200, 0, false)
+        b.repo.recordProgress("video000001", 1200, 1200, false, newSession = true)
+        b.repo.recordProgress("video000001", 240, 1200, false, newSession = true)
+        b.sync()
+        a.sync()
+        assertEquals(1f, a.dao.getWatchEntry("video000001")!!.watchedFraction)
+        assertEquals(240, a.engine.continueOffer(clock, "", "").offer!!.positionSec)
+    }
+
     private companion object {
         const val URL = "https://sync.test"
         const val DAY = 24L * 60 * 60 * 1000

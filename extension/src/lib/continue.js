@@ -2,7 +2,7 @@
 // offered at the top of the library's Home and in the toolbar popup (owner-approved rule,
 // December 2026; the phone app has the same rule). Pure: no storage, no clock, no DOM.
 
-import { formatTime, resumeForRecord } from './resume.js';
+import { formatTime, resumeAt } from './resume.js';
 
 /** How long after watching on another device it is offered (`l`, the writer's clock). */
 export const CONTINUE_WINDOW_MS = 60 * 60 * 1000;
@@ -28,8 +28,12 @@ const VIDEO_ID = /^[A-Za-z0-9_-]{1,64}$/;
  *   [CLOCK_SKEW_MS] in the future (`l <= now + 5 min`). Age is never judged on `u`: joining
  *   re-versions every record with `d` = the joining device and `u` = `l`, and re-sends after a
  *   lost space keep the old `u` and `d`;
- * - would continue (`resumeAt(p, n, f, m) > 0`, the resume rule in resume.js: never music, live
- *   without a length, under 10 s in, 90 % watched or within 10 s of the end);
+ * - is not a YouTube Short (the record's `short`, SPEC 3);
+ * - would continue where it was left ([continueAt]: `resumeAt(p, n, p / n, m) > 0`, the resume
+ *   rule in resume.js on the fraction where it stands now, 0 without a length: never music, live
+ *   without a length, under 10 s in, 90 % of the way or within 10 s of the end). Not judged by
+ *   the furthest point ever reached (`f`): a video once watched to the end and now stopped at
+ *   4:00 of 20:00 is offered (the owner's decision, December 2026);
  * - is newer than anything watched on this device: `l > localWatchedAt` (the newest `l` of a
  *   live record this device won, [newestLocalWatch] over every record), and newer than every
  *   looked-at record this device won;
@@ -59,8 +63,8 @@ export function continueOffer({
         if (r.d === deviceId) return false;
         const l = Number(r.l) || 0;
         if (l <= 0 || t - l > CONTINUE_WINDOW_MS || l > t + CLOCK_SKEW_MS) return false;
-        if (l <= local || (gone && l <= gone.l) || playing.has(r.k)) return false;
-        return typeof r.k === 'string' && VIDEO_ID.test(r.k) && resumeForRecord(r) > 0;
+        if (l <= local || (gone && l <= gone.l) || playing.has(r.k) || r.short === true) return false;
+        return typeof r.k === 'string' && VIDEO_ID.test(r.k) && continueAt(r) > 0;
     });
     if (!best) return null;
     const name = deviceNames && typeof deviceNames[best.d] === 'string' ? deviceNames[best.d].trim() : '';
@@ -68,11 +72,24 @@ export function continueOffer({
         videoId: best.k,
         title: typeof best.ti === 'string' ? best.ti : '',
         channelName: typeof best.cn === 'string' ? best.cn : '',
-        positionSec: resumeForRecord(best),
+        positionSec: continueAt(best),
         durationSec: Math.floor(Number(best.n) || 0),
         deviceName: name || UNKNOWN_DEVICE,
         watchedAt: Number(best.l)
     };
+}
+
+/**
+ * Where a watching record would continue (0: it would not): the resume rule on where it was left,
+ * `resumeAt(p, n, p / n, m)` (0 without a length), not on its furthest point `f`. The phone's
+ * ContinueRule.couldOffer computes the fraction the same way (in Float precision; resumeAt
+ * compares in it).
+ */
+export function continueAt(r) {
+    if (!r || r.x === true) return 0;
+    const p = Math.floor(Number(r.p) || 0);
+    const n = Math.floor(Number(r.n) || 0);
+    return resumeAt(p, n, n > 0 ? p / n : 0, !!r.m);
 }
 
 /**
