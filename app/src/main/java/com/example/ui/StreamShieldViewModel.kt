@@ -3283,7 +3283,13 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     private fun queueVideo(target: DownloadTarget, next: Boolean) {
         if (!PlayQueueRule.canQueue(target)) return
-        val video = QueuedVideo.of(target)
+        // A For you pick remembers the list, page and place it was chosen from (its opening is
+        // logged against them, see openFromQueue); not in the current list: it is not a pick now.
+        val video = QueuedVideo.of(target).let { v ->
+            if (v.fromSurface != RecLog.SURFACE_HOME && v.fromSurface != RecLog.SURFACE_HOME_CHIP) v.copy(fromSurface = "")
+            else forYou.placeOf(v.videoId)?.let { (g, pg, p0) -> v.copy(fromGeneration = g, fromPage = pg, fromPlace = p0) }
+                ?: v.copy(fromSurface = "")
+        }
         val player = playerNow()
         if (PlayQueueRule.startsNow(player)) {
             // Nothing to wait behind (see PlayQueueRule): it plays now, in the mini-player.
@@ -3343,8 +3349,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
      * pick is choosing it; RecRanker's labels then judge how it was watched).
      */
     private fun openFromQueue(video: QueuedVideo, expand: Boolean) {
-        if (video.fromSurface == RecLog.SURFACE_HOME || video.fromSurface == RecLog.SURFACE_HOME_CHIP) {
-            forYouOpened(video.videoId, video.fromSurface)
+        if ((video.fromSurface == RecLog.SURFACE_HOME || video.fromSurface == RecLog.SURFACE_HOME_CHIP) && video.fromGeneration >= 0) {
+            forYou.openedFromQueue(video.videoId, video.fromSurface, video.fromGeneration, video.fromPage, video.fromPlace)
         }
         val left = PlayQueueRule.remove(_playQueue.value, video.videoId)
         if (left.size != _playQueue.value.size) setQueue(left)

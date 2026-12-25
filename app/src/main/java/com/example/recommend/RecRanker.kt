@@ -36,10 +36,13 @@ import kotlin.random.Random
  * in Home's chips that show them (Recent, New to you, Watched and the topics show For you
  * filtered; what those chips show is not logged, by the owner's choice of 24 December 2026, so
  * such a tap counts only against the pick's showing on For you). A pick queued from one of those
- * lists (Play next / Add to queue) is logged as opened from it, with that surface, when it plays
- * from the queue: queuing it is choosing it (the owner's decision, 25 December 2026). Openings logged before lists were (no
- * list, page or surface; for up to 90 days after the update) match by video id within a day,
- * for any surface, as they did then. Then, in this order:
+ * lists (Play next / Add to queue) is logged as opened from it when it plays from the queue,
+ * with that surface and the list, page and place it had when it was queued (a newer list made
+ * in between does not take it): queuing it is choosing it (the owner's decision, 25 December
+ * 2026). Like any opening it counts only within a day of the showing, so a pick played from a
+ * queue kept longer is judged as passed over. Openings logged before lists were (no list, page
+ * or surface; for up to 90 days after the update) match by video id within a day, for any
+ * surface, as they did then. Then, in this order:
  * - rejected (weight [FEEDBACK_WEIGHT]): "Not interested" or a dislike of the pick within
  *   [REJECT_WINDOW_MS] (24 h) after it was shown, counted once: against the latest showing of the
  *   video at or before it (the card it was given on; earlier showings are judged as usual); or

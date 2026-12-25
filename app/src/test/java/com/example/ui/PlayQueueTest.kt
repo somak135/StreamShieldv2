@@ -190,12 +190,27 @@ class PlayQueueTest {
         assertEquals("h", fromForYou.fromSurface)
         assertEquals("hc", fromChip.fromSurface)
         assertEquals("", elsewhere.fromSurface)
-        val q = listOf(fromForYou, fromChip, elsewhere)
+        // With the list, page and place it had when queued (the ViewModel adds them from For you).
+        val q = listOf(fromForYou.copy(fromGeneration = 5, fromPage = 0, fromPlace = 3), fromChip.copy(fromGeneration = 5, fromPage = 1, fromPlace = 9), elsewhere)
         val store = PlayQueueStore(File(folder.root, "play_queue_sf.json"))
         store.save(q)
         assertEquals(q, PlayQueueStore(File(folder.root, "play_queue_sf.json")).load())
         // Only a pick carries the list in the file.
         assertEquals(2, Regex("\"sf\"").findAll(PlayQueueRule.toJson(q)).count())
+        // A file from before has none: read as not a pick.
+        assertEquals(-1, PlayQueueRule.fromJson("""{"v":1,"items":[{"id":"forYouAAAAA","t":"Pick","c":"Channel","sf":"h"}]}""").single().fromGeneration)
+    }
+
+    @Test
+    fun `the same video queued again keeps the For you list it was chosen from`() {
+        val pick = QueuedVideo("forYouAAAAA", "Pick", "Channel", fromSurface = "h", fromGeneration = 5, fromPage = 0, fromPlace = 2)
+        val plain = QueuedVideo("forYouAAAAA", "Pick", "Channel")
+        // Play next from History after queueing it from For you: still the pick.
+        assertEquals(pick, PlayQueueRule.playNext(listOf(b, pick), plain).queue.first())
+        // Add to queue from For you after queueing it from History: it becomes the pick, in place.
+        val added = PlayQueueRule.add(listOf(b, plain), pick)
+        assertEquals(PlayQueueRule.Result.ALREADY_QUEUED, added.result)
+        assertEquals(listOf(b, pick), added.queue)
     }
 
     @Test

@@ -334,8 +334,40 @@ class ForYouRepository(
     }
 
     /**
+     * Where a pick of the current list is: its list (generation), page and place when listed
+     * (-1 when unknown); null when it is not in the current list. Taken when a pick is queued from
+     * Home, so its opening is logged against the list it was chosen from ([openedFromQueue]).
+     */
+    fun placeOf(videoId: String): Triple<Int, Int, Int>? {
+        val state = _state.value
+        if (state.items.none { it.videoId == videoId }) return null
+        val p = synchronized(this) { places[videoId] }
+        return Triple(state.generation, p?.page ?: -1, p?.place ?: -1)
+    }
+
+    /**
+     * A pick queued from Home ([surface]) while it was in list [generation] at [page] / [place]
+     * plays from the queue: logged as opened from that list, as a tap there would have been (the
+     * owner's decision, 25 December 2026), even if a newer list was made in between (logging the
+     * current list would credit a showing the person did not choose from, or none). The pick's
+     * bookkeeping (not counted as shown again, no impression) changes only while that list is
+     * still the current one. Like any opening it counts only within a day of the showing.
+     */
+    fun openedFromQueue(videoId: String, surface: String, generation: Int, page: Int, place: Int) {
+        val state = _state.value
+        if (generation == state.generation) synchronized(this) {
+            seen.remove(videoId)
+            if (state.items.any { it.videoId == videoId }) openedInList.add(videoId)
+            impressions.remove(videoId)
+            saved.changed()
+        }
+        log.opened(videoId, System.currentTimeMillis(), generation, page, place, surface)
+    }
+
+    /**
      * A video of the list opened from Home ([surface]: For you itself, [RecLog.SURFACE_HOME], or
-     * another chip's list): it was not skipped. Logged with its list, page and place.
+     * another chip's list): it was not skipped. Logged with its list, page and place. (A pick
+     * played from the queue goes through [openedFromQueue] instead.)
      */
     fun opened(videoId: String, surface: String = RecLog.SURFACE_HOME) {
         val state = _state.value

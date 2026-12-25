@@ -811,9 +811,12 @@ installs on a phone over USB.
   nothing (or a song/download) in the player, queueing starts the video in the mini-player. The
   queue (max 200) is this phone's session: `noBackupFilesDir/play_queue.json`, written 3 s after
   a change and on leaving, out of backups and sync. A For you pick queued from For you or one of
-  Home's chips (`DownloadTarget.listSurface` → `QueuedVideo.fromSurface`, saved as `sf`) is logged
-  as opened from that list when it plays from the queue (the owner's decision, 25 Dec 2026; RecRanker
-  and ForYouRule KDoc say so).
+  Home's chips (`DownloadTarget.listSurface` → `QueuedVideo.fromSurface`, saved as `sf` with
+  `g`/`pg`/`p0` from `ForYouRepository.placeOf` at queue time) is logged as opened from that list,
+  as it was then, when it plays from the queue (`openedFromQueue`: a list made in between must not
+  take the credit; its bookkeeping changes only if that list is still current). The same video
+  queued again keeps the list it was chosen from (`keepingFrom`). The owner's decision, 25 Dec
+  2026; RecRanker and ForYouRule KDoc say so. Like any opening it counts within a day of the showing.
 - **Video quality per network** (`data/VideoQuality.kt`, `NetworkMonitor.kind`, shield.js section
   4 "video quality", December 2026, the owner's decision). Settings → Playback → Playback quality: one
   choice for Wi-Fi and one for mobile data (Auto by default; 1080p/720p/480p/360p, 144p for mobile

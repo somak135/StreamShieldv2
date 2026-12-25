@@ -12,8 +12,18 @@ data class QueuedVideo(
     val channelId: String = "",
     val durationSec: Int = 0,
     /** The For you list it was queued from (DownloadTarget.listSurface; "" elsewhere). */
-    val fromSurface: String = ""
+    val fromSurface: String = "",
+    /** That list's generation, page and place when it was queued (-1: unknown), for its opening. */
+    val fromGeneration: Int = -1,
+    val fromPage: Int = -1,
+    val fromPlace: Int = -1
 ) {
+    /** Keeps where [other] was queued from when this one does not say (the same video queued again). */
+    fun keepingFrom(other: QueuedVideo?): QueuedVideo =
+        if (other != null && fromSurface.isBlank() && other.fromSurface.isNotBlank())
+            copy(fromSurface = other.fromSurface, fromGeneration = other.fromGeneration, fromPage = other.fromPage, fromPlace = other.fromPlace)
+        else this
+
     companion object {
         fun of(target: DownloadTarget) =
             QueuedVideo(target.videoId, target.title, target.channelName, target.channelId, target.durationSec, target.listSurface)
@@ -92,13 +102,16 @@ object PlayQueueRule {
     fun movesOnNow(player: PlayerNow): Boolean = hasVideo(player) && player.ended
 
     fun playNext(queue: List<QueuedVideo>, video: QueuedVideo): Change {
+        val old = queue.firstOrNull { it.videoId == video.videoId }
         val rest = queue.filterNot { it.videoId == video.videoId }
         if (rest.size == queue.size && queue.size >= MAX_SIZE) return Change(queue, Result.FULL)
-        return Change(listOf(video) + rest, Result.PLAYS_NEXT)
+        // Queued again from another list: it still remembers the For you list it was chosen from.
+        return Change(listOf(video.keepingFrom(old)) + rest, Result.PLAYS_NEXT)
     }
 
     fun add(queue: List<QueuedVideo>, video: QueuedVideo): Change = when {
-        queue.any { it.videoId == video.videoId } -> Change(queue, Result.ALREADY_QUEUED)
+        queue.any { it.videoId == video.videoId } ->
+            Change(queue.map { if (it.videoId == video.videoId) it.keepingFrom(video) else it }, Result.ALREADY_QUEUED)
         queue.size >= MAX_SIZE -> Change(queue, Result.FULL)
         else -> Change(queue + video, Result.ADDED)
     }
@@ -138,7 +151,12 @@ object PlayQueueRule {
                     .apply {
                         if (v.channelId.isNotBlank()) put("ci", v.channelId)
                         if (v.durationSec > 0) put("d", v.durationSec)
-                        if (v.fromSurface.isNotBlank()) put("sf", v.fromSurface)
+                        if (v.fromSurface.isNotBlank()) {
+                            put("sf", v.fromSurface)
+                            put("g", v.fromGeneration)
+                            put("pg", v.fromPage)
+                            put("p0", v.fromPlace)
+                        }
                     }
             )
         }
@@ -158,7 +176,12 @@ object PlayQueueRule {
             val o = items.optJSONObject(i) ?: continue
             val id = o.optString("id")
             if (!VIDEO_ID.matches(id) || !seen.add(id)) continue
-            queue.add(QueuedVideo(id, o.optString("t"), o.optString("c"), o.optString("ci"), o.optInt("d").coerceAtLeast(0), o.optString("sf")))
+            queue.add(
+                QueuedVideo(
+                    id, o.optString("t"), o.optString("c"), o.optString("ci"), o.optInt("d").coerceAtLeast(0), o.optString("sf"),
+                    o.optInt("g", -1), o.optInt("pg", -1), o.optInt("p0", -1)
+                )
+            )
             if (queue.size >= MAX_SIZE) break
         }
         return queue
