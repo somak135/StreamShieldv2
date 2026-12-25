@@ -83,9 +83,10 @@ interface WatchHistoryDao {
         VideoEntity::class, WatchEntryEntity::class, SubscriptionEntity::class, FeedItemEntity::class,
         PlaylistEntity::class, PlaylistItemEntity::class, FeedbackEntity::class, SearchHistoryEntity::class,
         OfflineItemEntity::class, PlayEventEntity::class, SmartRemovedEntity::class,
-        SyncRecordEntity::class, SyncPlaylistIdEntity::class, SyncHeardEntity::class
+        SyncRecordEntity::class, SyncPlaylistIdEntity::class, SyncHeardEntity::class,
+        UploadBaselineEntity::class, NotifiedUploadEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class StreamShieldDatabase : RoomDatabase() {
@@ -239,6 +240,37 @@ abstract class StreamShieldDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Version 8 (better Subscriptions, December 2026): feed items know their kind (video,
+         * Short, live stream; existing Shorts become kind 1, the rest 0 until the next refresh
+         * tells), feed items are indexed by channel and by time, subscriptions note feed misses
+         * and gone channels ([GoneRule]), and two tables serve the new upload alerts (baselines
+         * and alerts sent). All local, none synced.
+         */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `feed_items` ADD COLUMN `kind` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE `feed_items` SET `kind` = 1 WHERE `isShort` = 1")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_feed_items_channelId` ON `feed_items` (`channelId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_feed_items_publishedAt` ON `feed_items` (`publishedAt`)")
+                db.execSQL("ALTER TABLE `subscriptions` ADD COLUMN `missStreak` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `subscriptions` ADD COLUMN `firstMissAt` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `subscriptions` ADD COLUMN `goneState` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `subscriptions` ADD COLUMN `goneText` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `subscriptions` ADD COLUMN `goneCheckedAt` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `subscriptions` ADD COLUMN `goneNotifiedAt` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `subscriptions` ADD COLUMN `pageAskedAt` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `upload_baselines` (`channelId` TEXT NOT NULL, `lastSeenAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`channelId`))"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `notified_uploads` (`videoId` TEXT NOT NULL, `notifiedAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`videoId`))"
+                )
+            }
+        }
+
         fun getInstance(context: Context): StreamShieldDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -246,7 +278,7 @@ abstract class StreamShieldDatabase : RoomDatabase() {
                     StreamShieldDatabase::class.java,
                     "streamshield_offline.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                     .fallbackToDestructiveMigration(true)
                     .build()
                     .also { INSTANCE = it }

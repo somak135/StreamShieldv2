@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.HideSource
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.ImportExport
@@ -58,6 +59,7 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Update
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -120,6 +122,7 @@ import com.example.ui.AutoplayDiagnostics
 import com.example.ui.BlockCounts
 import com.example.ui.FallbackDiagnostics
 import com.example.ui.StartDiagnostics
+import com.example.ui.UploadAlertsUi
 import com.example.ui.components.AskLanguageSheet
 import com.example.ui.components.AskSparkleIcon
 import com.example.ui.components.InfoDialog
@@ -236,6 +239,12 @@ fun SettingsScreen(
     /** Library sync (sync/SyncController.kt): the Sync card and its Diagnostics lines. */
     sync: SyncUiState = SyncUiState(),
     syncActions: SyncSettingsActions = SyncSettingsActions(),
+    /** Subscriptions → New upload alerts: notifications allowed, starred channels, the last check. */
+    uploadAlerts: UploadAlertsUi = UploadAlertsUi(),
+    /** On: the activity asks Android for notifications first; off: at once. */
+    onToggleUploadAlerts: (Boolean) -> Unit = {},
+    onOpenNotificationSettings: () -> Unit = {},
+    onDismissUploadAlertsDialog: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onClose)
@@ -489,6 +498,15 @@ fun SettingsScreen(
                 }
 
                 item {
+                    SubscriptionsSettingsCard(
+                        enabled = preferences.uploadAlertsEnabled,
+                        ui = uploadAlerts,
+                        onToggle = onToggleUploadAlerts,
+                        onOpenNotificationSettings = onOpenNotificationSettings
+                    )
+                }
+
+                item {
                     SettingsSectionCard(title = "Backup & restore") {
                         SettingRow(
                             icon = Icons.Default.ImportExport,
@@ -588,11 +606,27 @@ fun SettingsScreen(
                         showStartTime = preferences.showStartTime,
                         onToggleShowStartTime = onToggleShowStartTime,
                         botChecks = botChecks,
-                        sponsor = sponsorDiagnostics
+                        sponsor = sponsorDiagnostics,
+                        subscriptions = uploadAlerts.diagnostics(preferences.uploadAlertsEnabled)
                     )
                 }
             }
         }
+    }
+
+    // Upload alerts could not be turned on: only Android's settings can allow notifications now.
+    if (uploadAlerts.blockedDialog) {
+        AlertDialog(
+            onDismissRequest = onDismissUploadAlertsDialog,
+            title = { Text("Notifications are off") },
+            text = { Text(UPLOAD_ALERTS_BLOCKED_TEXT) },
+            confirmButton = {
+                TextButton(onClick = onOpenNotificationSettings, modifier = Modifier.testTag("upload_alerts_open_settings")) {
+                    Text("Open settings")
+                }
+            },
+            dismissButton = { TextButton(onClick = onDismissUploadAlertsDialog) { Text("Not now") } }
+        )
     }
 
     if (showStillWatching) {
@@ -683,6 +717,47 @@ internal fun dislikesLine(d: DislikeCounts?, music: Boolean): String? {
     return "Dislikes at the last update: ${d.lowered} $what${if (d.lowered == 1) "" else "s"} lowered, " +
         "${d.leftOut} left out ($rule)."
 }
+
+/**
+ * Subscriptions: "New upload alerts" for starred channels (off by default). The switch is on only
+ * while alerts can work; with notifications turned off in Android it says so and links there.
+ */
+@Composable
+private fun SubscriptionsSettingsCard(
+    enabled: Boolean,
+    ui: UploadAlertsUi,
+    onToggle: (Boolean) -> Unit,
+    onOpenNotificationSettings: () -> Unit
+) {
+    var info by rememberSaveable { mutableStateOf(false) }
+    SettingsSectionCard(title = "Subscriptions") {
+        SettingSwitchRow(
+            icon = Icons.Default.NotificationsActive,
+            title = "New upload alerts",
+            subtitle = ui.subtitle(enabled),
+            checked = ui.checked(enabled),
+            onCheckedChange = onToggle,
+            testTag = "setting_upload_alerts",
+            actionLink = if (ui.blocked(enabled)) "Open settings" else null,
+            onActionLink = onOpenNotificationSettings,
+            learnMore = { info = true }
+        )
+    }
+    if (info) InfoDialog(title = "New upload alerts", text = UPLOAD_ALERTS_INFO_TEXT, onDismiss = { info = false })
+}
+
+/** "Learn more" for upload alerts: what is checked, how often, what it costs, Android's limits. */
+internal const val UPLOAD_ALERTS_INFO_TEXT =
+    "About once an hour, StreamShield reads the public upload feed of each channel you starred in " +
+        "Subscriptions and tells you about new videos. Shorts and videos you've already opened are skipped. " +
+        "Nothing else leaves your phone, and alerts start from when you turn them on.\n\n" +
+        "Each check reads about 6 KB per starred channel: roughly 5 MB a month for each one.\n\n" +
+        "Android decides when background work runs: checks wait while the phone sleeps, and an app you " +
+        "rarely open is checked less often."
+
+/** The dialog when alerts cannot be turned on because Android blocks the app's notifications. */
+internal const val UPLOAD_ALERTS_BLOCKED_TEXT =
+    "Turn on notifications for StreamShield in Android settings to get alerts for new uploads."
 
 /** Smart download size and refresh, the up-next cache, and the remembered download qualities. */
 @Composable
@@ -801,7 +876,9 @@ internal fun diagnosticItems(
     botChecks: BotCheckStats = BotCheckStats(),
     /** The last video's quality, asked and actual ([VideoQuality.diagnosticsLine]). */
     quality: String? = null,
-    sponsor: SponsorDiagnostics? = null
+    sponsor: SponsorDiagnostics? = null,
+    /** The subscriptions' state and the last upload alert check ([UploadAlertsUi.diagnostics]). */
+    subscriptions: List<Pair<String, String>> = emptyList()
 ): List<DiagnosticItem> = buildList {
     fun seconds(ms: Int, missing: String = "?") =
         if (ms >= 0) String.format(Locale.US, "%.1f s", ms / 1000.0) else missing
@@ -895,6 +972,10 @@ internal fun diagnosticItems(
         add(DiagnosticItem.Heading("Ask: last answers"))
         askTrace.forEach { add(DiagnosticItem.Line(it)) }
     }
+    if (subscriptions.isNotEmpty()) {
+        add(DiagnosticItem.Heading("Subscriptions"))
+        subscriptions.forEach { (label, value) -> add(DiagnosticItem.Value(label, value)) }
+    }
     if (sync.on) {
         add(DiagnosticItem.Heading("Library sync"))
         add(DiagnosticItem.Value("Last synced", if (sync.lastSyncedAt > 0) formatAgo(sync.lastSyncedAt) else "never"))
@@ -968,7 +1049,8 @@ private fun DiagnosticsCard(
     showStartTime: Boolean,
     onToggleShowStartTime: (Boolean) -> Unit,
     botChecks: BotCheckStats = BotCheckStats(),
-    sponsor: SponsorDiagnostics? = null
+    sponsor: SponsorDiagnostics? = null,
+    subscriptions: List<Pair<String, String>> = emptyList()
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
     // Counts taps that opened the card. Not saved: a card still open when it is scrolled back
@@ -1024,7 +1106,7 @@ private fun DiagnosticsCard(
                 DiagnosticsData(
                     diagnosticItems(
                         lastStart, pipStats, tapFixes, autoplay, upNext, fallback, recStats, askTrace, recentBlocked, sync, crashes,
-                        botChecks = botChecks, quality = qualityLine, sponsor = sponsor
+                        botChecks = botChecks, quality = qualityLine, sponsor = sponsor, subscriptions = subscriptions
                     ),
                     settingsLine = settingsLine,
                     updatesLine = updatesLine

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- New upload alerts' status bar icon: the logo's shape (ic_launcher_monochrome) cropped to fill
+     the 24 dp icon; the system tints it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="150"
+    android:viewportHeight="150">
+    <group
+        android:translateX="-18.5"
+        android:translateY="-15">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M33,78 a6,6 0 0 1 6,6 v12 a6,6 0 0 1 -6,6 a6,6 0 0 1 -6,-6 v-12 a6,6 0 0 1 6,-6 z M52.5,61 a6.5,6.5 0 0 1 6.5,6.5 v45 a6.5,6.5 0 0 1 -6.5,6.5 a6.5,6.5 0 0 1 -6.5,-6.5 v-45 a6.5,6.5 0 0 1 6.5,-6.5 z M77,43 Q67,37 67,50 V130 Q67,143 77,137 L119,98 Q130,90 119,82 Z M136.5,69 a6.5,6.5 0 0 1 6.5,6.5 v29 a6.5,6.5 0 0 1 -6.5,6.5 a6.5,6.5 0 0 1 -6.5,-6.5 v-29 a6.5,6.5 0 0 1 6.5,-6.5 z M155,82 a5,5 0 0 1 5,5 v6 a5,5 0 0 1 -5,5 a5,5 0 0 1 -5,-5 v-6 a5,5 0 0 1 5,-5 z" />
+    </group>
+</vector>

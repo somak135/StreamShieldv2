@@ -14,10 +14,14 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.util.UUID
 import kotlin.math.roundToInt
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "streamshield_prefs")
@@ -104,7 +108,7 @@ data class ShieldPreferencesState(
     /** Remembered download quality: video height, 0 = audio only, -1 = ask each time. */
     val lastSmartRefreshAt: Long = 0L,
     val smartSummary: String = "",
-    /** Starred subscriptions (channel ids): an extra boost in the Home tab's "For you". */
+    /** Starred subscriptions (channel ids): an extra boost in the Home tab's "For you", and upload alerts. */
     val starredChannels: Set<String> = emptySet(),
     /**
      * "Block channel" (a video's ⋮ menu; Settings → Filters): channels hidden wherever videos are
@@ -119,6 +123,13 @@ data class ShieldPreferencesState(
      * default.
      */
     val skipAiShorts: Boolean = false,
+    /**
+     * "New upload alerts" for starred channels (UploadAlerts.kt). Off by default; this phone's
+     * own (it needs this phone's notification permission), so no restore turns it on: not in
+     * backup files, and on only while the stored value is this installation's id ([InstallId]),
+     * which Android's own backup and device transfer do not copy.
+     */
+    val uploadAlertsEnabled: Boolean = false,
     /** Ads removed from YouTube responses or skipped in the player. */
     val adsBlockedCount: Long = 0L,
     /** Ad / tracker network requests refused. */
@@ -138,7 +149,35 @@ data class ShieldPreferencesState(
             other.copy(adsBlockedCount = 0L, requestsBlockedCount = 0L)
 }
 
+/**
+ * This installation's own random id, kept in `noBackupFilesDir`: Android's Auto Backup and
+ * device-to-device transfer never copy that folder, and uninstalling deletes it. A setting that
+ * must not come back from a backup of this or another phone stores this id instead of `true`
+ * (the settings file itself is backed up): restored elsewhere, or after a reinstall, the ids
+ * differ and it reads as off. Read once per instance, on first need.
+ */
+internal class InstallId(private val dir: () -> File) {
+    @Volatile private var cached: String? = null
+
+    fun get(): String = cached ?: synchronized(LOCK) {
+        cached ?: run {
+            val file = File(dir(), FILE)
+            val id = runCatching { file.readText().trim() }.getOrNull()?.takeIf { it.isNotEmpty() }
+                ?: UUID.randomUUID().toString().also { runCatching { file.parentFile?.mkdirs(); file.writeText(it) } }
+            id.also { cached = it }
+        }
+    }
+
+    companion object {
+        const val FILE = "install_id"
+        /** One lock for every instance: two of them must not each make an id for the same phone. */
+        private val LOCK = Any()
+    }
+}
+
 class UserPreferencesRepository(private val context: Context) {
+
+    private val installId = InstallId { context.noBackupFilesDir }
 
     private object Keys {
         /** Before the theme setting: an on/off switch that started "on" (always dark). */
@@ -185,6 +224,8 @@ class UserPreferencesRepository(private val context: Context) {
         val BLOCKED_CHANNELS = stringPreferencesKey("blocked_channels")
         val WORD_FILTERS = stringPreferencesKey("word_filters")
         val SKIP_AI_SHORTS = booleanPreferencesKey("skip_ai_shorts")
+        /** On: this installation's [InstallId] (a restored value from elsewhere does not match); off: absent. */
+        val UPLOAD_ALERTS = stringPreferencesKey("upload_alerts_device")
         // v2 keys: the v1 counters were seeded with made-up numbers, so they are not carried over.
         val ADS_BLOCKED = longPreferencesKey("ads_blocked_count_v2")
         val REQUESTS_BLOCKED = longPreferencesKey("requests_blocked_count_v2")
@@ -245,6 +286,8 @@ class UserPreferencesRepository(private val context: Context) {
             blockedChannels = blockedFrom(prefs[Keys.BLOCKED_CHANNELS]),
             wordFilters = wordsFrom(prefs[Keys.WORD_FILTERS]),
             skipAiShorts = prefs[Keys.SKIP_AI_SHORTS] ?: false,
+            // The install id is read only when the key is there (alerts were turned on somewhere).
+            uploadAlertsEnabled = prefs[Keys.UPLOAD_ALERTS]?.let { it == installId.get() } ?: false,
             adsBlockedCount = prefs[Keys.ADS_BLOCKED] ?: 0L,
             requestsBlockedCount = prefs[Keys.REQUESTS_BLOCKED] ?: 0L
         )
@@ -379,6 +422,8 @@ class UserPreferencesRepository(private val context: Context) {
                 prefs[Keys.STILL_WATCHING_MIN] = SleepRule.clampStillWatching(json.optInt("stillWatchingMinutes"))
             }
             // Older backups may carry downloadVideoQuality / downloadMusicQuality: ignored (every download asks).
+            // "uploadAlertsEnabled" is never read: alerts need this phone's notification permission,
+            // so only the switch turns them on (a backup's starred channels come back, alerts stay off).
             json.optJSONArray("starredChannels")?.let { array ->
                 prefs[Keys.STARRED_CHANNELS] = (0 until array.length()).map { array.optString(it) }.filter { it.isNotBlank() }.toSet()
             }
@@ -529,6 +574,12 @@ class UserPreferencesRepository(private val context: Context) {
             val current = prefs[Keys.STARRED_CHANNELS] ?: emptySet()
             prefs[Keys.STARRED_CHANNELS] = if (starred) current + channelId else current - channelId
         }
+    }
+
+    /** On stores this installation's id ([InstallId]), so a copy of the settings elsewhere stays off. */
+    suspend fun setUploadAlerts(enabled: Boolean) {
+        val id = if (enabled) withContext(Dispatchers.IO) { installId.get() } else null
+        context.dataStore.edit { if (id != null) it[Keys.UPLOAD_ALERTS] = id else it.remove(Keys.UPLOAD_ALERTS) }
     }
 
     suspend fun setShowStartTime(enabled: Boolean) {

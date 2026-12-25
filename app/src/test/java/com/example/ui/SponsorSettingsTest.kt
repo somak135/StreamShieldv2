@@ -72,7 +72,7 @@ class SponsorSettingsTest {
                     onToggleAutoBackup = {},
                     onChooseBackupFolder = {},
                     onBackupNow = {},
-                    onImportTakeoutHistory = {}
+                    onImport = {}
                 )
             }
         }

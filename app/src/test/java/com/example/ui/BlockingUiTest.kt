@@ -330,7 +330,7 @@ class BlockingUiTest {
                     onToggleAutoBackup = {},
                     onChooseBackupFolder = {},
                     onBackupNow = {},
-                    onImportTakeoutHistory = {}
+                    onImport = {}
                 )
             }
         }

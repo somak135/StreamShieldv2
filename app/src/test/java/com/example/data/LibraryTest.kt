@@ -24,7 +24,7 @@ class LibraryTest {
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()
 
-    /** Builds a version-1 database exactly as Room created it, then opens it with the current version (migrations 1 → 7). */
+    /** Builds a version-1 database exactly as Room created it, then opens it with the current version (migrations 1 → 8). */
     @Test
     fun `migration 1 to 2 keeps old history and matches the entities`() = runBlocking {
         val name = "migration-test.db"
@@ -55,7 +55,8 @@ class LibraryTest {
         val room = Room.databaseBuilder(context, StreamShieldDatabase::class.java, name)
             .addMigrations(
                 StreamShieldDatabase.MIGRATION_1_2, StreamShieldDatabase.MIGRATION_2_3, StreamShieldDatabase.MIGRATION_3_4,
-                StreamShieldDatabase.MIGRATION_4_5, StreamShieldDatabase.MIGRATION_5_6, StreamShieldDatabase.MIGRATION_6_7
+                StreamShieldDatabase.MIGRATION_4_5, StreamShieldDatabase.MIGRATION_5_6, StreamShieldDatabase.MIGRATION_6_7,
+                StreamShieldDatabase.MIGRATION_7_8
             )
             .allowMainThreadQueries()
             .build()
@@ -147,7 +148,7 @@ class LibraryTest {
         }
 
         val room = Room.databaseBuilder(context, StreamShieldDatabase::class.java, name)
-            .addMigrations(StreamShieldDatabase.MIGRATION_5_6, StreamShieldDatabase.MIGRATION_6_7)
+            .addMigrations(StreamShieldDatabase.MIGRATION_5_6, StreamShieldDatabase.MIGRATION_6_7, StreamShieldDatabase.MIGRATION_7_8)
             .allowMainThreadQueries()
             .build()
         val offline = room.offlineDao()
@@ -221,7 +222,7 @@ class LibraryTest {
         }
 
         val room = Room.databaseBuilder(context, StreamShieldDatabase::class.java, name)
-            .addMigrations(StreamShieldDatabase.MIGRATION_6_7)
+            .addMigrations(StreamShieldDatabase.MIGRATION_6_7, StreamShieldDatabase.MIGRATION_7_8)
             .allowMainThreadQueries()
             .build()
         val dao = room.libraryDao()
@@ -237,6 +238,93 @@ class LibraryTest {
         assertTrue(short.isShort)
         assertEquals("A Short (renamed)", short.title)
         assertFalse(dao.getVideo("video000001")!!.isShort)
+        room.close()
+    }
+
+    /**
+     * A version-7 database with subscriptions and feed items (made by the migrations up to 7, as
+     * on the phones), opened with version 8: everything is kept, feed Shorts become kind 1 and the
+     * rest 0, feed items get their indices, subscriptions get no misses and are not gone, and the
+     * alert tables work (Room checks the rest against the entities).
+     */
+    @Test
+    fun `migration 7 to 8 keeps the feed and subscriptions and adds kinds, gone channels and alerts`() = runBlocking {
+        val name = "migration-7-8.db"
+        context.deleteDatabase(name)
+        val config = androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(name)
+            .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(7) {
+                override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `downloads` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `videoId` TEXT NOT NULL, " +
+                            "`title` TEXT NOT NULL, `channelName` TEXT NOT NULL, `thumbnailUrl` TEXT NOT NULL, `qualityOptionId` TEXT NOT NULL, " +
+                            "`qualityBadge` TEXT NOT NULL, `formatContainer` TEXT NOT NULL, `fileExtension` TEXT NOT NULL, " +
+                            "`isAudioOnly` INTEGER NOT NULL, `durationSeconds` INTEGER NOT NULL, `totalBytes` INTEGER NOT NULL, " +
+                            "`downloadedBytes` INTEGER NOT NULL, `storageSavedBytes` INTEGER NOT NULL, `status` TEXT NOT NULL, " +
+                            "`localFilePath` TEXT NOT NULL, `sourceStreamUrl` TEXT NOT NULL, `sourcePageUrl` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)"
+                    )
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `bookmarks` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, " +
+                            "`url` TEXT NOT NULL, `category` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)"
+                    )
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `watch_history` (`videoUrl` TEXT NOT NULL, `title` TEXT NOT NULL, `channelName` TEXT NOT NULL, " +
+                            "`playbackSpeedUsed` REAL NOT NULL, `visitedAt` INTEGER NOT NULL, PRIMARY KEY(`videoUrl`))"
+                    )
+                    StreamShieldDatabase.MIGRATION_1_2.migrate(db)
+                    StreamShieldDatabase.MIGRATION_2_3.migrate(db)
+                    StreamShieldDatabase.MIGRATION_3_4.migrate(db)
+                    StreamShieldDatabase.MIGRATION_4_5.migrate(db)
+                    StreamShieldDatabase.MIGRATION_5_6.migrate(db)
+                    StreamShieldDatabase.MIGRATION_6_7.migrate(db)
+                    db.execSQL(
+                        "INSERT INTO subscriptions (channelId, name, subscribedAt, lastRefreshedAt, stale) " +
+                            "VALUES ('UCaaaaaaaaaaaaaaaaaaaaaa', 'Chan', 1000, 2000, 1)"
+                    )
+                    db.execSQL(
+                        "INSERT INTO feed_items (videoId, channelId, channelName, title, publishedAt, viewCount, isShort) " +
+                            "VALUES ('video000001', 'UCaaaaaaaaaaaaaaaaaaaaaa', 'Chan', 'A video', 5000, 10, 0)"
+                    )
+                    db.execSQL(
+                        "INSERT INTO feed_items (videoId, channelId, channelName, title, publishedAt, viewCount, isShort) " +
+                            "VALUES ('short000001', 'UCaaaaaaaaaaaaaaaaaaaaaa', 'Chan', 'A Short', 6000, 0, 1)"
+                    )
+                }
+
+                override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+            })
+            .build()
+        androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory().create(config).let { helper ->
+            helper.writableDatabase.version
+            helper.close()
+        }
+
+        val room = Room.databaseBuilder(context, StreamShieldDatabase::class.java, name)
+            .addMigrations(StreamShieldDatabase.MIGRATION_7_8)
+            .allowMainThreadQueries()
+            .build()
+        val dao = room.libraryDao()
+        val sub = dao.allSubscriptions().single()
+        assertEquals(SubscriptionEntity("UCaaaaaaaaaaaaaaaaaaaaaa", "Chan", 1000, 2000, stale = true), sub)
+        assertFalse(sub.isGone)
+        val kinds = dao.allFeedItems().associate { it.videoId to (it.kind to it.isShort) }
+        assertEquals(mapOf("video000001" to (FeedKind.VIDEO to false), "short000001" to (FeedKind.SHORT to true)), kinds)
+        // Hide Shorts in the query: the Short is left out.
+        val repo = LibraryRepository(dao) { 10_000L }
+        assertEquals(listOf("video000001"), repo.feed(10, hideShorts = true).first().map { it.videoId })
+        // The new columns and tables work.
+        repo.setChannelHealth(
+            "UCaaaaaaaaaaaaaaaaaaaaaa",
+            GoneRule.Health(missStreak = 2, firstMissAt = 3, gone = true, goneText = "gone", goneCheckedAt = 4, pageAskedAt = 6)
+        )
+        assertEquals("gone", dao.getSubscription("UCaaaaaaaaaaaaaaaaaaaaaa")!!.goneText)
+        assertEquals(6L, dao.getSubscription("UCaaaaaaaaaaaaaaaaaaaaaa")!!.pageAskedAt)
+        repo.saveAlertBaselines(mapOf("UCaaaaaaaaaaaaaaaaaaaaaa" to 5_000L))
+        repo.recordNotified(listOf("video000001"))
+        assertEquals(mapOf("UCaaaaaaaaaaaaaaaaaaaaaa" to 5_000L), repo.alertBaselines())
+        assertEquals(setOf("video000001"), repo.notifiedAmong(listOf("video000001", "short000001")))
+        // The feed's indices (a refresh reads and replaces one channel's rows).
+        assertTrue(indexes(room, "feed_items").containsAll(listOf("index_feed_items_channelId", "index_feed_items_publishedAt")))
         room.close()
     }
 

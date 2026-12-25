@@ -2,15 +2,17 @@ package com.example.data
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /**
  * Local library (added in database version 2). Nothing here needs a YouTube account: subscriptions,
  * history, playlists and likes live only on the device.
  *
- * Every table has a plain primary key and no indices, so the hand-written migrations in
- * [StreamShieldDatabase] stay easy to keep in sync with these classes. A column added later needs
- * a default in both the entity (`@ColumnInfo(defaultValue = …)`) and its `ALTER TABLE`.
+ * Every table has a plain primary key, so the hand-written migrations in [StreamShieldDatabase]
+ * stay easy to keep in sync with these classes; the only indices are feed_items' (version 8),
+ * made by name in the migration. A column added later needs a default in both the entity
+ * (`@ColumnInfo(defaultValue = …)`) and its `ALTER TABLE`.
  */
 
 /** Metadata cache for any video the app has seen (page state, feeds, imports). */
@@ -53,11 +55,44 @@ data class SubscriptionEntity(
     val subscribedAt: Long,
     val lastRefreshedAt: Long,
     /** The last refresh of this channel failed; its feed items are from an earlier refresh. */
-    val stale: Boolean
-)
+    val stale: Boolean,
+    /**
+     * Refreshes whose channel feed answered 404 ([GoneRule]; only those count), and when the
+     * first of them was. Reset by a refresh that works. Added in database version 8, as are the
+     * columns below; all of them are this phone's own (not synced, not in backups).
+     */
+    @ColumnInfo(defaultValue = "0") val missStreak: Int = 0,
+    @ColumnInfo(defaultValue = "0") val firstMissAt: Long = 0L,
+    /** [GoneRule.GONE]: YouTube's channel page says the channel does not exist; 0 otherwise. */
+    @ColumnInfo(defaultValue = "0") val goneState: Int = 0,
+    /** YouTube's own words for a gone channel ("This channel does not exist."). */
+    @ColumnInfo(defaultValue = "''") val goneText: String = "",
+    /** When YouTube's channel page was last asked about this channel (at most daily, weekly once gone). */
+    @ColumnInfo(defaultValue = "0") val goneCheckedAt: Long = 0L,
+    /** When the "no longer exists" notice for this gone channel was dismissed; 0 = still shown. */
+    @ColumnInfo(defaultValue = "0") val goneNotifiedAt: Long = 0L,
+    /** When the channel page was last asked, whatever it answered (no answer: tried again after [GoneRule.RETRY_MS]). */
+    @ColumnInfo(defaultValue = "0") val pageAskedAt: Long = 0L
+) {
+    val isGone: Boolean get() = goneState == GoneRule.GONE
+}
 
-/** Latest uploads of subscribed channels, from the channel RSS feeds. */
-@Entity(tableName = "feed_items")
+/**
+ * What a feed item is ([FeedItemEntity.kind]), from the channel's feeds: a Short (linked as
+ * /shorts/), a live stream or premiere (in the channel's Live playlist), else a video.
+ */
+object FeedKind {
+    const val VIDEO = 0
+    const val SHORT = 1
+    const val LIVE = 2
+}
+
+/**
+ * Latest uploads of subscribed channels, from the channel RSS feeds. Indexed by channel (each
+ * refresh reads and replaces one channel's rows; a 2000-channel import made that a full scan per
+ * channel) and by time (the feed's newest first, up to its limit). Indices since version 8.
+ */
+@Entity(tableName = "feed_items", indices = [Index("channelId"), Index("publishedAt")])
 data class FeedItemEntity(
     @PrimaryKey val videoId: String,
     val channelId: String,
@@ -66,7 +101,30 @@ data class FeedItemEntity(
     val publishedAt: Long,
     val viewCount: Long,
     /** A YouTube Short (the feed links it as /shorts/...). Added in database version 4. */
-    @ColumnInfo(defaultValue = "0") val isShort: Boolean = false
+    @ColumnInfo(defaultValue = "0") val isShort: Boolean = false,
+    /**
+     * [FeedKind]: video, Short or live stream ([ChannelClassifier]). Always [FeedKind.SHORT]
+     * exactly when [isShort] (kept for the readers of that column). Added in database version 8.
+     */
+    @ColumnInfo(defaultValue = "0") val kind: Int = if (isShort) FeedKind.SHORT else FeedKind.VIDEO
+)
+
+/**
+ * New upload alerts (UploadAlerts.kt): the newest upload time seen in a starred channel's feed.
+ * A starred channel without a row is checked silently the first time (alerts start from then).
+ * This phone's own; added in database version 8.
+ */
+@Entity(tableName = "upload_baselines")
+data class UploadBaselineEntity(
+    @PrimaryKey val channelId: String,
+    val lastSeenAt: Long
+)
+
+/** Videos an upload alert was sent for (kept 30 days), so none is sent twice. Database version 8. */
+@Entity(tableName = "notified_uploads")
+data class NotifiedUploadEntity(
+    @PrimaryKey val videoId: String,
+    val notifiedAt: Long
 )
 
 @Entity(tableName = "playlists")

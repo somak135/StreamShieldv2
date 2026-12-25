@@ -28,15 +28,12 @@ import com.example.data.ShieldPreferencesState
 import com.example.data.StreamShieldDatabase
 import com.example.data.SubscriptionEntity
 import com.example.data.SubscriptionRefresher
-import com.example.imports.ImportCollector
-import com.example.imports.ImportFiles
-import com.example.imports.ImportSummary
-import com.example.imports.ImportTexts
-import com.example.imports.ImportWorker
-import com.example.imports.ImportWriter
-import com.example.imports.NewPipeExport
-import com.example.imports.SkipReason
+import com.example.data.UploadAlertStatus
+import com.example.data.UploadAlertSwitch
+import com.example.data.UploadAlertWorker
+import com.example.data.UploadNotifications
 import com.example.data.UserPreferencesRepository
+import com.example.data.WatchEntryEntity
 import com.example.data.WatchedVideo
 import com.example.data.WebVideoState
 import com.example.data.isYouTubeVideoPage
@@ -90,6 +87,14 @@ import coil.imageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.example.data.formatCount
+import com.example.imports.ImportCollector
+import com.example.imports.ImportFiles
+import com.example.imports.ImportSummary
+import com.example.imports.ImportTexts
+import com.example.imports.ImportWorker
+import com.example.imports.ImportWriter
+import com.example.imports.NewPipeExport
+import com.example.imports.SkipReason
 import com.example.offline.FallbackRule
 import com.example.offline.FallbackTrigger
 import com.example.offline.LocalSong
@@ -502,8 +507,41 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     val subscriptions: StateFlow<List<SubscriptionEntity>> = library.subscriptions
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val feed: StateFlow<List<FeedItemEntity>> = library.feed()
+    /**
+     * Ids of every Short in the subscriptions' feeds, for [isKnownShort] (any thread): [feed]
+     * leaves them out with "Hide Shorts" on. Read along with [feed], while it is collected.
+     */
+    @Volatile private var feedShortIds: Set<String> = emptySet()
+
+    /** The subscriptions' newest uploads; "Hide Shorts" leaves Shorts out in the query, before its limit. */
+    val feed: StateFlow<List<FeedItemEntity>> = preferences.map { it.hideShorts }.distinctUntilChanged()
+        .flatMapLatest { hide ->
+            combine(library.feed(LibraryRepository.FEED_LIMIT, hideShorts = hide), library.feedShortIds()) { items, shorts ->
+                feedShortIds = shorts
+                items
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** Watch rows of the feed's videos, by id (the Subscriptions tab's chips; collected only there). */
+    val feedWatch: StateFlow<Map<String, WatchEntryEntity>> = library.feedWatchEntries()
+        .map { list -> list.associateBy { it.videoId } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    /**
+     * Android lets the app's notifications show (and the "New uploads" channel is not blocked):
+     * read at start and each time the app comes to the front ([onNotificationsChecked]).
+     */
+    private val _notificationsAllowed = MutableStateFlow(UploadNotifications.allowed(application))
+    val notificationsAllowed: StateFlow<Boolean> = _notificationsAllowed.asStateFlow()
+
+    /** Settings' "turn notifications on in Android settings" dialog (alerts could not be turned on). */
+    private val _uploadAlertsBlockedDialog = MutableStateFlow(false)
+    val uploadAlertsBlockedDialog: StateFlow<Boolean> = _uploadAlertsBlockedDialog.asStateFlow()
+
+    /** What the last upload alert check did (Diagnostics; read when Settings opens). */
+    private val _uploadAlertStatus = MutableStateFlow(UploadAlertStatus())
+    val uploadAlertStatus: StateFlow<UploadAlertStatus> = _uploadAlertStatus.asStateFlow()
 
     val playlists: StateFlow<List<PlaylistSummary>> = library.playlists
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -890,6 +928,16 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         combine(shortsShown, shortsWatchable) { shown, watchable -> shown && watchable }
             .distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
+    /** The subscriptions' uploads are on screen ([SubscriptionFeedSeen]): upload alerts count them as seen. */
+    private val subscriptionFeedShown: StateFlow<Boolean> =
+        combine(
+            combine(_currentTab, _playerExpanded, _browseTab, _homeChip) { tab, expanded, browse, chip ->
+                SubscriptionFeedSeen.shown(tab, expanded, browse, chip, appShown = true)
+            },
+            shortsWatchable
+        ) { shown, appShown -> shown && appShown }
+            .distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     init {
         // Two inputs, not one: the tab coming into view pauses the player, the app coming back
         // (from the background, PiP or Settings) never does (ShortsPlayback).
@@ -1002,7 +1050,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     /** A Short the app knows as one: in the subscriptions' feed, or played in the Shorts tab. */
     private fun isKnownShort(videoId: String): Boolean =
-        videoId in shortsSeenSnapshot || feed.value.any { it.videoId == videoId && it.isShort }
+        videoId in shortsSeenSnapshot || videoId in feedShortIds
 
     /**
      * The player's [video] is a Short: the player page shows it at its /shorts/ address, or the
@@ -1221,6 +1269,22 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch(Dispatchers.IO) { consumePlayLog() }
         viewModelScope.launch(Dispatchers.IO) {
             if (prefsRepo.preferencesFlow.first().autoBackupEnabled) AutoBackupWorker.schedule(getApplication(), true)
+        }
+        // New upload alerts: the hourly check only while it can do something (alerts on, a
+        // starred channel, notifications allowed); blocked notifications cancel it until the app
+        // sees them allowed again.
+        viewModelScope.launch(Dispatchers.IO) {
+            combine(
+                prefsRepo.preferencesFlow.map { it.uploadAlertsEnabled && it.starredChannels.isNotEmpty() }.distinctUntilChanged(),
+                _notificationsAllowed
+            ) { on, allowed -> on && allowed }
+                .distinctUntilChanged()
+                .collect { run -> UploadAlertWorker.schedule(getApplication(), run) }
+        }
+        // The subscriptions' uploads came on screen: alerts will not announce what they show
+        // (a refresh while they show does the same, refreshFeedsNow).
+        viewModelScope.launch(Dispatchers.IO) {
+            subscriptionFeedShown.collect { shown -> if (shown) advanceAlertBaselinesIfOn() }
         }
         viewModelScope.launch(Dispatchers.IO) {
             library.ensureBuiltInPlaylists()
@@ -3913,8 +3977,61 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         val starred = channelId in preferences.value.starredChannels
         viewModelScope.launch(Dispatchers.IO) {
             prefsRepo.setStarred(channelId, !starred)
-            showBanner(if (starred) "Star removed" else "Starred: more of this channel in For you")
+            // Starred again later, its alerts start silently again (UploadAlertRule).
+            if (starred) library.forgetAlertBaseline(channelId)
+            showBanner(
+                when {
+                    starred -> "Star removed"
+                    preferences.value.uploadAlertsEnabled -> "Starred: more in For you, and new upload alerts"
+                    else -> "Starred: more of this channel in For you"
+                }
+            )
         }
+    }
+
+    // ---- new upload alerts (data/UploadAlerts.kt) ----
+
+    /** The app came to the front: whether Android lets its notifications show (they may have been turned off). */
+    fun onNotificationsChecked(allowed: Boolean) {
+        _notificationsAllowed.value = allowed
+    }
+
+    /**
+     * "New upload alerts". On: called once notifications are allowed (MainActivity asks Android
+     * first); makes the "New uploads" channel and runs the silent first check at once. Off: no
+     * more checks. Either way the baselines are forgotten ([UploadAlertSwitch]), so alerts turned
+     * on start silently, also over baselines a backup brought back.
+     */
+    fun toggleUploadAlerts(enabled: Boolean) {
+        val app = getApplication<Application>()
+        if (enabled) {
+            _uploadAlertsBlockedDialog.value = false
+            _notificationsAllowed.value = UploadNotifications.allowed(app)
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            UploadAlertSwitch.set(library, prefsRepo, enabled)
+            if (enabled) {
+                UploadNotifications.ensureChannel(app)
+                if (preferences.value.starredChannels.isNotEmpty()) UploadAlertWorker.runSoon(app)
+            } else {
+                UploadAlertWorker.schedule(app, false)
+            }
+        }
+    }
+
+    /** Alerts could not be turned on: Android's notification settings are the only way (dialog). */
+    fun showUploadAlertsBlocked(show: Boolean) {
+        _uploadAlertsBlockedDialog.value = show
+    }
+
+    /** Settings opened: what the last check did (Diagnostics). */
+    fun loadUploadAlertStatus() {
+        viewModelScope.launch(Dispatchers.IO) { _uploadAlertStatus.value = UploadAlertStatus.read(getApplication()) }
+    }
+
+    /** "Dismiss" on a gone channel's notice in the Subscriptions tab. */
+    fun dismissGoneNotice(channelId: String) {
+        viewModelScope.launch(Dispatchers.IO) { library.dismissGoneNotice(channelId) }
     }
 
     /** A pull-down in progress on a web page (from the page script). */
@@ -4221,6 +4338,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         } catch (e: Exception) {
             null
         }
+        // On screen now: alerts will not announce these uploads later. Only while the list shows
+        // (a refresh at start, with another tab in front, must not silence the next alert).
+        if (result != null && subscriptionFeedShown.value) advanceAlertBaselinesIfOn()
         _feedRefresh.value = FeedRefreshState(
             running = false,
             lastMessage = when {
@@ -4229,6 +4349,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                 else -> null
             }
         )
+    }
+
+    /** The subscriptions' uploads are on screen: each starred channel's alert baseline moves up to its newest stored upload. */
+    private suspend fun advanceAlertBaselinesIfOn() {
+        if (preferences.value.uploadAlertsEnabled) runCatching { library.advanceAlertBaselines() }
     }
 
     fun unsubscribe(channelId: String) = setSubscribed(channelId, "", subscribe = false)

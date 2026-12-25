@@ -2,6 +2,7 @@ package com.example
 
 import android.app.Application
 import android.content.Context
+import com.example.data.UploadAlertWorker
 import com.example.diagnostics.CrashReports
 
 /**
@@ -17,5 +18,12 @@ class StreamShieldApplication : Application() {
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
         CrashReports.install(this)
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        // Test builds only (debug, or -PwebviewDebug=true): one upload alert check on request
+        // over adb, for as long as the process lives (UploadAlertWorker.TEST_ACTION).
+        if (BuildConfig.DEBUG || BuildConfig.WEBVIEW_DEBUG) UploadAlertWorker.registerTestTrigger(this)
     }
 }

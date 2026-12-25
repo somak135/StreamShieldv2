@@ -126,7 +126,8 @@ internal fun SettingRow(
 /**
  * A switch row: the whole row toggles (as in YouTube's and Android's settings), and TalkBack
  * reads it as one switch with its title. [testTag] is on the row, which carries the switch's
- * state. A [learnMore] link under the text is its own button and does not toggle.
+ * state. A [learnMore] link under the text is its own button and does not toggle; so is an
+ * [actionLink] before it ("Open settings").
  */
 @Composable
 internal fun SettingSwitchRow(
@@ -136,7 +137,10 @@ internal fun SettingSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     testTag: String,
-    learnMore: (() -> Unit)? = null
+    learnMore: (() -> Unit)? = null,
+    actionLink: String? = null,
+    onActionLink: () -> Unit = {},
+    actionLinkTag: String = "${testTag}_link"
 ) {
     SettingRow(
         title = title,
@@ -145,7 +149,10 @@ internal fun SettingSwitchRow(
         modifier = Modifier
             .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
             .testTag(testTag),
-        below = { if (learnMore != null) LearnMoreLink(onClick = learnMore) },
+        below = {
+            if (actionLink != null) RowLink(text = actionLink, onClick = onActionLink, modifier = Modifier.testTag(actionLinkTag))
+            if (learnMore != null) LearnMoreLink(onClick = learnMore, modifier = Modifier.testTag("${testTag}_learn_more"))
+        },
         trailing = {
             // The row is the touch target; the switch only shows the state, at its drawn size.
             CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
