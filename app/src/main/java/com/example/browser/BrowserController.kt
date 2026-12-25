@@ -45,6 +45,7 @@ import com.example.ui.MUSIC_HOME_URL
 import com.example.ui.ShortsTab
 import com.example.engine.AdBlockShieldEngine
 import com.example.engine.RequestFilter
+import com.example.engine.SponsorEvent
 import com.example.service.PlaybackCommand
 import com.example.service.PlaybackCommands
 import com.example.ui.StreamShieldViewModel
@@ -657,10 +658,10 @@ class BrowserController(
                 combine(
                     viewModel.preferences, viewModel.isInPipMode, viewModel.appVisible, viewModel.playerPullMode, viewModel.playerPageCovered
                 ) { prefs, pip, visible, pull, covered ->
-                    { hold: Boolean, queued: Boolean, quality: String ->
+                    { hold: Boolean, queued: Boolean, quality: String, full: Boolean ->
                         AdBlockShieldEngine.configJson(
                             prefs, pip, appVisible = visible, pull = pull, pageShown = !covered, hold = hold, ask = prefs.askEnabled,
-                            appQueue = queued, quality = quality
+                            appQueue = queued, quality = quality, pageFull = full
                         )
                     }
                 },
@@ -669,8 +670,10 @@ class BrowserController(
                 // Videos queued in the app: the page leaves the next video to the app.
                 viewModel.playQueue.map { it.isNotEmpty() }.distinctUntilChanged(),
                 // The quality chosen for the network in use (Wi-Fi / mobile data): re-sent when either changes.
-                viewModel.pageQuality
-            ) { json, source, queued, quality -> json(source == PlaybackSource.OFFLINE, queued, quality) }
+                viewModel.pageQuality,
+                // Shown full size (not the floating card or under the mini-player): chips on the video.
+                viewModel.playerPageFull
+            ) { json, source, queued, quality, full -> json(source == PlaybackSource.OFFLINE, queued, quality, full) }
                 .distinctUntilChanged().collect { pushConfig(it) }
         }
         activity.lifecycleScope.launch {
@@ -692,6 +695,10 @@ class BrowserController(
         }
         activity.lifecycleScope.launch {
             viewModel.sponsorSegments.collect { pushSponsorSegments() }
+        }
+        activity.lifecycleScope.launch {
+            // The banner's Undo (the page could not show its own chip).
+            viewModel.sponsorUndo.collect { id -> runPageCommand("sponsorUndo(${JSONObject.quote(id)})") }
         }
         activity.lifecycleScope.launch {
             PlaybackCommands.flow.collect { command ->
@@ -725,7 +732,8 @@ class BrowserController(
             hold = viewModel.playbackSource.value == PlaybackSource.OFFLINE,
             ask = viewModel.preferences.value.askEnabled,
             appQueue = viewModel.playQueue.value.isNotEmpty(),
-            quality = viewModel.pageQuality.value
+            quality = viewModel.pageQuality.value,
+            pageFull = viewModel.playerPageFull.value
         )
 
     private fun pushConfig(json: String = currentConfigJson()) {
@@ -970,9 +978,11 @@ class BrowserController(
         @JavascriptInterface
         fun onSaveVideo(videoId: String?) = Unit
 
+        /** A SponsorBlock segment was skipped, muted or undone ([SponsorEvent], JSON). */
         @JavascriptInterface
-        fun onSponsorSkipped(seconds: String?) {
-            mainHandler.post { viewModel.showBanner("Skipped sponsor segment (${seconds ?: "?"}s)") }
+        fun onSponsorSkipped(json: String?) {
+            val event = SponsorEvent.parse(json) ?: return
+            mainHandler.post { viewModel.onSponsorEvent(event) }
         }
 
         /** YouTube refused the video on the page with its bot check ({videoId, how, reason, url}). */

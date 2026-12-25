@@ -108,6 +108,8 @@ import com.example.diagnostics.AppReport
 import com.example.diagnostics.CrashReports
 import com.example.diagnostics.CrashState
 import com.example.download.SmartDownloads
+import com.example.engine.SponsorDiagnostics
+import com.example.engine.SponsorMode
 import com.example.offline.UpNextCache
 import com.example.recommend.DislikeCounts
 import com.example.recommend.RecRanker
@@ -167,6 +169,10 @@ fun SettingsScreen(
     fallbackDiagnostics: FallbackDiagnostics = FallbackDiagnostics(),
     onToggleAdBlock: (Boolean) -> Unit,
     onToggleSponsorSkip: (Boolean) -> Unit,
+    /** SponsorBlock: what one category does (Settings → SponsorBlock's sheet). */
+    onSetSponsorMode: (String, SponsorMode) -> Unit = { _, _ -> },
+    /** Diagnostics: SponsorBlock on the last video. */
+    sponsorDiagnostics: SponsorDiagnostics? = null,
     onToggleBackgroundPlay: (Boolean) -> Unit,
     onToggleAutoPip: (Boolean) -> Unit,
     onOpenSpeedSheet: () -> Unit,
@@ -225,6 +231,7 @@ fun SettingsScreen(
     var showStillWatching by rememberSaveable { mutableStateOf(false) }
     var showAskLanguage by rememberSaveable { mutableStateOf(false) }
     var showVideoQuality by rememberSaveable { mutableStateOf(false) }
+    var showSponsorBlock by rememberSaveable { mutableStateOf(false) }
 
     Surface(color = MaterialTheme.colorScheme.background, modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -275,13 +282,15 @@ fun SettingsScreen(
                             testTag = "setting_adblock_switch"
                         )
                         SettingDivider()
-                        SettingSwitchRow(
+                        // On/off and each category's Skip / Button / Off, in a sheet (SponsorBlockSheet).
+                        SettingValueRow(
                             icon = Icons.Default.FastForward,
-                            title = "Skip sponsor segments",
-                            subtitle = "Sponsors, self-promo and subscribe reminders, via SponsorBlock",
-                            checked = preferences.sponsorSkipEnabled,
-                            onCheckedChange = onToggleSponsorSkip,
-                            testTag = "setting_sponsor_skip_switch"
+                            title = "SponsorBlock",
+                            subtitle = "Skips sponsors, intros and other parts viewers marked",
+                            value = if (preferences.sponsorSkipEnabled) "On" else "Off",
+                            active = preferences.sponsorSkipEnabled,
+                            onClick = { showSponsorBlock = true },
+                            testTag = "setting_sponsor_row"
                         )
                     }
                 }
@@ -546,7 +555,8 @@ fun SettingsScreen(
                         updatesLine = AppReport.updatesLine(preferences),
                         showStartTime = preferences.showStartTime,
                         onToggleShowStartTime = onToggleShowStartTime,
-                        botChecks = botChecks
+                        botChecks = botChecks,
+                        sponsor = sponsorDiagnostics
                     )
                 }
             }
@@ -558,6 +568,15 @@ fun SettingsScreen(
             minutes = preferences.stillWatchingMinutes,
             onSelect = onSetStillWatching,
             onDismiss = { showStillWatching = false }
+        )
+    }
+    if (showSponsorBlock) {
+        SponsorBlockSheet(
+            enabled = preferences.sponsorSkipEnabled,
+            modes = preferences.sponsorModes,
+            onToggle = onToggleSponsorSkip,
+            onSetMode = onSetSponsorMode,
+            onDismiss = { showSponsorBlock = false }
         )
     }
     // Outside the list, as the still-watching sheet: an item scrolled away would take it along.
@@ -578,9 +597,9 @@ fun SettingsScreen(
     }
 }
 
-/** A choice among a few (theme, smart download size); the chosen one in the logo's colours. */
+/** A choice among a few (theme, smart download size, SponsorBlock's modes); the chosen one in the logo's colours. */
 @Composable
-private fun ChoiceChip(label: String, selected: Boolean, modifier: Modifier) {
+internal fun ChoiceChip(label: String, selected: Boolean, modifier: Modifier) {
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = if (selected) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant,
@@ -749,7 +768,8 @@ internal fun diagnosticItems(
     crashes: CrashState = CrashState(),
     botChecks: BotCheckStats = BotCheckStats(),
     /** The last video's quality, asked and actual ([VideoQuality.diagnosticsLine]). */
-    quality: String? = null
+    quality: String? = null,
+    sponsor: SponsorDiagnostics? = null
 ): List<DiagnosticItem> = buildList {
     fun seconds(ms: Int, missing: String = "?") =
         if (ms >= 0) String.format(Locale.US, "%.1f s", ms / 1000.0) else missing
@@ -786,9 +806,11 @@ internal fun diagnosticItems(
         add(DiagnosticItem.Value("Time in ad state", if (lastStart.adMs > 0) seconds(lastStart.adMs) else "none"))
         add(DiagnosticItem.Value("Skipped 17 s timers", lastStart.timersBoosted.toString()))
     }
-    // Settings → Playback → Video quality at work: what the app asked, what YouTube fetches and
+    // Settings → Playback → Playback quality at work: what the app asked, what YouTube fetches and
     // the picture's size (YouTube may name a quality before its picture arrives).
     if (quality != null) add(DiagnosticItem.Value("Playback quality", quality))
+    // The last video SponsorBlock was asked about (also a song): what it marked and what was skipped.
+    if (sponsor != null) add(DiagnosticItem.Value("SponsorBlock", sponsor.summary()))
     if (pipStats.refusedPauses > 0 || pipStats.systemPauses > 0 || pipStats.stalls > 0) {
         add(DiagnosticItem.Value("PiP: page pauses refused", pipStats.refusedPauses.toString()))
         add(DiagnosticItem.Value("PiP: system pauses", pipStats.systemPauses.toString()))
@@ -913,7 +935,8 @@ private fun DiagnosticsCard(
     updatesLine: String,
     showStartTime: Boolean,
     onToggleShowStartTime: (Boolean) -> Unit,
-    botChecks: BotCheckStats = BotCheckStats()
+    botChecks: BotCheckStats = BotCheckStats(),
+    sponsor: SponsorDiagnostics? = null
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
     // Counts taps that opened the card. Not saved: a card still open when it is scrolled back
@@ -969,7 +992,7 @@ private fun DiagnosticsCard(
                 DiagnosticsData(
                     diagnosticItems(
                         lastStart, pipStats, tapFixes, autoplay, upNext, fallback, recStats, askTrace, recentBlocked, sync, crashes,
-                        botChecks = botChecks, quality = qualityLine
+                        botChecks = botChecks, quality = qualityLine, sponsor = sponsor
                     ),
                     settingsLine = settingsLine,
                     updatesLine = updatesLine

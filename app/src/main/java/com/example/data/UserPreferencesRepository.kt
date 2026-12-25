@@ -2,6 +2,8 @@ package com.example.data
 
 import android.content.Context
 import com.example.ai.AskPrompts
+import com.example.engine.SponsorCategories
+import com.example.engine.SponsorMode
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -33,7 +35,13 @@ data class ShieldPreferencesState(
     /** [ThemeMode]; the old on/off "dark mode" set by hand maps to light or dark. */
     val themeMode: String = ThemeMode.SYSTEM,
     val adBlockEnabled: Boolean = true,
+    /** SponsorBlock as a whole (Settings → SponsorBlock); what each category does is [sponsorModes]. */
     val sponsorSkipEnabled: Boolean = true,
+    /**
+     * The SponsorBlock categories whose mode the user chose (SponsorCategories' keys); the others
+     * follow their defaults. Read through [sponsorModes].
+     */
+    val sponsorChoices: Map<String, SponsorMode> = emptyMap(),
     val backgroundPlayEnabled: Boolean = true,
     val autoPipOnLeave: Boolean = true,
     val playbackSpeed: Float = 1.0f,
@@ -102,7 +110,10 @@ data class ShieldPreferencesState(
     val adsBlockedCount: Long = 0L,
     /** Ad / tracker network requests refused. */
     val requestsBlockedCount: Long = 0L
-)
+) {
+    /** Every SponsorBlock category's mode: the user's choice, else the category's default. */
+    val sponsorModes: Map<String, SponsorMode> get() = SponsorCategories.modes(sponsorChoices)
+}
 
 class UserPreferencesRepository(private val context: Context) {
 
@@ -112,6 +123,8 @@ class UserPreferencesRepository(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val ADBLOCK_ENABLED = booleanPreferencesKey("adblock_enabled")
         val SPONSOR_SKIP = booleanPreferencesKey("sponsor_skip")
+        /** The SponsorBlock categories' chosen modes ("sponsor=skip,intro=off"; only those chosen). */
+        val SPONSOR_CATEGORIES = stringPreferencesKey("sponsor_categories")
         val BACKGROUND_PLAY = booleanPreferencesKey("background_play")
         val AUTO_PIP = booleanPreferencesKey("auto_pip")
         val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
@@ -157,6 +170,7 @@ class UserPreferencesRepository(private val context: Context) {
                 ?: ThemeMode.SYSTEM,
             adBlockEnabled = prefs[Keys.ADBLOCK_ENABLED] ?: true,
             sponsorSkipEnabled = prefs[Keys.SPONSOR_SKIP] ?: true,
+            sponsorChoices = SponsorCategories.parse(prefs[Keys.SPONSOR_CATEGORIES]),
             backgroundPlayEnabled = prefs[Keys.BACKGROUND_PLAY] ?: true,
             autoPipOnLeave = prefs[Keys.AUTO_PIP] ?: true,
             playbackSpeed = (prefs[Keys.PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.25f, 3.0f),
@@ -201,6 +215,14 @@ class UserPreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.SPONSOR_SKIP] = enabled }
     }
 
+    /** What SponsorBlock's [category] does (one of its [com.example.engine.SponsorCategory.choices]). */
+    suspend fun setSponsorMode(category: String, mode: SponsorMode) {
+        context.dataStore.edit { prefs ->
+            val choices = SponsorCategories.with(SponsorCategories.parse(prefs[Keys.SPONSOR_CATEGORIES]), category, mode)
+            prefs[Keys.SPONSOR_CATEGORIES] = SponsorCategories.encode(choices)
+        }
+    }
+
     suspend fun setBackgroundPlayEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.BACKGROUND_PLAY] = enabled }
     }
@@ -238,6 +260,8 @@ class UserPreferencesRepository(private val context: Context) {
         .put("themeMode", p.themeMode)
         .put("adBlockEnabled", p.adBlockEnabled)
         .put("sponsorSkipEnabled", p.sponsorSkipEnabled)
+        // Only the categories chosen by hand: the others keep following their defaults.
+        .put("sponsorCategories", JSONObject().apply { p.sponsorChoices.forEach { (key, mode) -> put(key, mode.key) } })
         .put("backgroundPlayEnabled", p.backgroundPlayEnabled)
         .put("autoPipOnLeave", p.autoPipOnLeave)
         .put("playbackSpeed", p.playbackSpeed.toDouble())
@@ -272,6 +296,12 @@ class UserPreferencesRepository(private val context: Context) {
             }
             bool("adBlockEnabled", Keys.ADBLOCK_ENABLED)
             bool("sponsorSkipEnabled", Keys.SPONSOR_SKIP)
+            // Unknown categories or modes (a newer version's, a file edited by hand) are dropped.
+            json.optJSONObject("sponsorCategories")?.let { categories ->
+                val choices = HashMap<String, SponsorMode>()
+                categories.keys().forEach { key -> SponsorMode.of(categories.optString(key))?.let { choices[key] = it } }
+                prefs[Keys.SPONSOR_CATEGORIES] = SponsorCategories.encode(choices)
+            }
             bool("backgroundPlayEnabled", Keys.BACKGROUND_PLAY)
             bool("autoPipOnLeave", Keys.AUTO_PIP)
             bool("rememberSpeedAcrossVideos", Keys.REMEMBER_SPEED)
