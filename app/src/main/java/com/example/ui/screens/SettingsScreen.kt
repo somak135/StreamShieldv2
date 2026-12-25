@@ -780,8 +780,8 @@ internal const val UPLOAD_ALERTS_INFO_TEXT =
 internal const val LYRICS_INFO_TEXT =
     "When you open Lyrics on a song, StreamShield asks LRCLIB (lrclib.net, a free community lyrics " +
         "service) for them, sending the song's title, artist and length and the app's name and version. " +
-        "LRCLIB sees your IP address but no account, cookie or ID. If LRCLIB has no lyrics, YouTube Music " +
-        "is asked, signed out, as for the app's other music lists (about 150 KB).\n\n" +
+        "LRCLIB sees your IP address but no account, cookie or ID. If LRCLIB has no timed lyrics, YouTube " +
+        "Music is asked, signed out, as for the app's other music lists (about 150 KB).\n\n" +
         "Nothing is asked for songs whose lyrics you don't open, except once when a song finishes " +
         "downloading, so its lyrics also work without a connection.\n\n" +
         "Lyrics are kept on this phone for up to 600 songs (a download's go when it is deleted). They are " +

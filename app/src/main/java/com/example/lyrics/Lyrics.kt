@@ -94,16 +94,17 @@ object LyricsLines {
 }
 
 /**
- * Reads LRC text (LRCLIB's `syncedLyrics`): `[mm:ss.xx] text` lines, with 1-3 digits after the
- * point (or none), several time tags on one line (a chorus sung twice), `[offset:±ms]` (positive
+ * Reads LRC text (LRCLIB's `syncedLyrics`): `[mm:ss.xx] text` lines, with any number of digits
+ * after a point, colon or comma (or none; the first three are milliseconds), several time tags
+ * on one line (a chorus sung twice), `[offset:±ms]` (positive
  * shows lines earlier, as the format says), metadata tags (`[ar:...]`, `[ti:...]`) and word times
  * (`<mm:ss.xx>`, left out). Lines are sorted by time; a blank line is a gap, kept once (two gaps
  * in a row are one) and dropped when a sung line starts at the same time.
  */
 object LrcParser {
-    private val TIME = Regex("""^\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?]""")
+    private val TIME = Regex("""^\[(\d{1,3}):(\d{1,2})(?:[.:,](\d+))?]""")
     private val OFFSET = Regex("""^\s*\[offset:\s*([+-]?\d+)\s*]\s*$""", RegexOption.IGNORE_CASE)
-    private val WORD_TIME = Regex("""<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>""")
+    private val WORD_TIME = Regex("""<\d{1,3}:\d{1,2}(?:[.:,]\d+)?>""")
 
     fun parse(text: String?): List<LyricLine> {
         if (text.isNullOrBlank()) return emptyList()
@@ -145,13 +146,9 @@ object LrcParser {
     private fun toMs(m: MatchResult): Long {
         val minutes = m.groupValues[1].toLong()
         val seconds = m.groupValues[2].toLong()
+        // A fraction of a second: ".5" is 500 ms, ".05" 50, ".345678" 345 (the rest is finer than a frame).
         val fraction = m.groupValues[3]
-        val ms = when (fraction.length) {
-            0 -> 0L
-            1 -> fraction.toLong() * 100
-            2 -> fraction.toLong() * 10
-            else -> fraction.toLong()
-        }
+        val ms = if (fraction.isEmpty()) 0L else fraction.take(3).padEnd(3, '0').toLong()
         return minutes * 60_000L + seconds * 1000L + ms
     }
 

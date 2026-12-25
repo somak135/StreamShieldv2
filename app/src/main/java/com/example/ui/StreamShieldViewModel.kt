@@ -1212,6 +1212,15 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch {
             preferences.map { it.syncedLyrics }.distinctUntilChanged().collect { on -> if (!on) lyricsController.close() }
         }
+        // Once: lyrics kept for downloads that are gone (deleted during their lookup, or the app
+        // ended in between). One listing of a small folder; the downloads are read only if it has files.
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val cache = com.example.lyrics.LyricsCache(com.example.lyrics.LyricsCache.dirOf(getApplication<Application>().noBackupFilesDir))
+                if (cache.keptIds().isNotEmpty()) cache.pruneKept(offlineDao.allItems().mapTo(HashSet()) { it.videoId })
+            } catch (_: Exception) {
+            }
+        }
     }
 
     /** Android has a working internet connection (the default network, validated). */

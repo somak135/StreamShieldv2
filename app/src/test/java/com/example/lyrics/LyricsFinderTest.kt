@@ -104,6 +104,7 @@ class LyricsFinderTest {
     @Test
     fun `get answering another cut searches too`() {
         http.lrclibGet = HttpAnswer(200, record(synced, duration = 240.0).toString())
+        http.ytNext = HttpAnswer(200, fixture("ytm_next_no_lyrics.json"))
         assertEquals(LyricsResult.NotFound, finder.find(song))
         assertEquals(listOf("get", "search", "next"), http.names())
     }
@@ -170,11 +171,82 @@ class LyricsFinderTest {
     }
 
     @Test
-    fun `YouTube failing quietly after LRCLIB answered is not found`() {
+    fun `YouTube answering what the app cannot read after LRCLIB answered is not found`() {
         http.ytNext = HttpAnswer(200, fixture("ytm_next.json"))
         http.ytTimed = HttpAnswer(200, "<html>changed</html>")
-        http.ytPlain = HttpAnswer(500)
+        http.ytPlain = HttpAnswer(403)
         assertEquals(LyricsResult.NotFound, finder.find(song))
+    }
+
+    // A needed YouTube request without an answer: "Try again", never a miss remembered for a week.
+
+    @Test
+    fun `YouTube's timed lyrics without an answer after LRCLIB's none is a failure`() {
+        val hint = YtmLyricsHint(song.videoId, "Despacito", "Luis Fonsi", 229, "MPLYt_78js9pEDBUZ-1", true)
+        http.ytTimed = HttpAnswer(-1)
+        http.ytPlain = HttpAnswer(-1)
+        assertEquals(LyricsResult.Failed(busy = false), finder.find(song, hint))
+        assertEquals(listOf("get", "search", "timed", "plain"), http.names())
+    }
+
+    @Test
+    fun `no answer to YouTube's next after LRCLIB's none is a failure`() {
+        http.ytNext = HttpAnswer(-1)
+        assertEquals(LyricsResult.Failed(busy = false), finder.find(song))
+        assertEquals(listOf("get", "search", "next"), http.names())
+    }
+
+    @Test
+    fun `a server error from YouTube is a failure too`() {
+        http.ytNext = HttpAnswer(200, fixture("ytm_next.json"))
+        http.ytTimed = HttpAnswer(503)
+        http.ytPlain = HttpAnswer(200, """{"contents":{}}""")
+        assertEquals(LyricsResult.Failed(busy = false), finder.find(song))
+    }
+
+    // LRCLIB takes lengths of 1 to 3600 s (found on the emulator: an 11:44:45 video got a 400).
+
+    @Test
+    fun `a video over an hour long is not asked about at LRCLIB`() {
+        http.ytNext = HttpAnswer(200, fixture("ytm_next_no_lyrics.json"))
+        val mix = song.copy(videoId = "gUbNlN_SqpE", durationSec = 42_285)
+        assertEquals(LyricsResult.NotFound, finder.find(mix))
+        assertEquals(listOf("next"), http.names())
+        assertTrue(finder.lastSteps, finder.lastSteps.contains("LRCLIB not asked"))
+    }
+
+    @Test
+    fun `LRCLIB refusing the question is its none, not a failure`() {
+        http.lrclibGet = HttpAnswer(400)
+        http.ytNext = HttpAnswer(200, fixture("ytm_next_no_lyrics.json"))
+        assertEquals(LyricsResult.NotFound, finder.find(song))
+        assertEquals(listOf("get", "next"), http.names())
+    }
+
+    // A cancelled lookup (the song changed, the sheet closed) asks nothing more.
+
+    @Test
+    fun `a cancelled lookup asks nothing`() {
+        val result = finder.find(song) { true }
+        assertTrue(http.calls.isEmpty())
+        assertTrue("never a miss to remember", result != LyricsResult.NotFound)
+    }
+
+    @Test
+    fun `a lookup cancelled after its first request makes no other`() {
+        val result = finder.find(song) { http.calls.isNotEmpty() }
+        assertEquals(listOf("get"), http.names())
+        assertTrue("never a miss to remember", result != LyricsResult.NotFound)
+    }
+
+    @Test
+    fun `a collaboration credited another way at LRCLIB is found by the search`() {
+        val hint = YtmLyricsHint(song.videoId, "Despacito", "Luis Fonsi & Daddy Yankee", 229, "MPLYt_78js9pEDBUZ-1", true)
+        val record = record(synced).put("artistName", "Luis Fonsi, Daddy Yankee")
+        http.lrclibSearch = HttpAnswer(200, "[$record]")
+        val lyrics = (finder.find(song, hint) as LyricsResult.Found).lyrics
+        assertEquals("LRCLIB", lyrics.source)
+        assertEquals(listOf("get", "search"), http.names())
     }
 
     @Test

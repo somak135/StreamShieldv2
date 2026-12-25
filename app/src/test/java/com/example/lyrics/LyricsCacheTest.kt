@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -21,6 +22,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * The phone's copy of lyrics (one file per song, 600 at most, misses looked up again after a
@@ -176,6 +180,98 @@ class LyricsCacheTest {
         assertTrue(cache.isKept("kJQP7kiw5Fk"))
     }
 
+    @Test
+    fun `YouTube without an answer after LRCLIB's none remembers no miss`() = runBlocking {
+        val cache = cache()
+        val service = service(cache)
+        http.ytNext = HttpAnswer(-1)
+        assertEquals(LyricsResult.Failed(), service.load(song))
+        assertNull("not remembered as no lyrics", cache.read(id))
+        assertTrue(service.lastLookup.startsWith("failed in "))
+    }
+
+    @Test
+    fun `a download deleted during its lookup keeps nothing`() = runBlocking {
+        val cache = cache()
+        val service = service(cache)
+        http.lrclibGet = HttpAnswer(200, syncedRecord)
+        service.forDownload(song) { false }
+        assertFalse(cache.isKept(id))
+        assertTrue("still in the ordinary cache", cache.read(id) is LyricsCache.Entry.Hit)
+    }
+
+    @Test
+    fun `a download playing in the app's player keeps the lyrics it shows`() = runBlocking {
+        val cache = cache()
+        val service = service(cache)
+        cache.write(id, synced)
+        assertTrue(service.load(song, keep = true) is LyricsResult.Found)
+        assertTrue(http.calls.isEmpty())
+        assertTrue(cache.isKept(id))
+
+        http.lrclibGet = HttpAnswer(200, syncedRecord)
+        assertTrue(service.load(song.copy(videoId = "kJQP7kiw5Fk"), keep = true) is LyricsResult.Found)
+        assertTrue(cache.isKept("kJQP7kiw5Fk"))
+        service.load(song.copy(videoId = "ccccccccccc"))
+        assertFalse("a streamed song's lyrics are not kept", cache.isKept("ccccccccccc"))
+    }
+
+    @Test
+    fun `kept lyrics whose download is gone are dropped`() {
+        val cache = cache()
+        assertEquals(0, cache.pruneKept(emptySet()))
+        cache.keep("aaaaaaaaaaa", synced)
+        cache.keep("bbbbbbbbbbb", synced)
+        cache.write("ccccccccccc", synced)
+        assertEquals(1, cache.pruneKept(setOf("aaaaaaaaaaa")))
+        assertEquals(listOf("aaaaaaaaaaa"), cache.keptIds())
+        assertTrue("the ordinary cache is left alone", cache.read("ccccccccccc") is LyricsCache.Entry.Hit)
+    }
+
+    /** LRCLIB's first answer never comes until the request is cancelled (a weak signal). */
+    private class StuckHttp(private val record: String) : LyricsHttp {
+        val entered = CountDownLatch(1)
+        private val release = CountDownLatch(1)
+        val asked = CopyOnWriteArrayList<String>()
+        @Volatile var cancelled = false
+
+        override fun get(url: String, headers: Map<String, String>): HttpAnswer {
+            asked += url
+            if (asked.size == 1) {
+                entered.countDown()
+                release.await(20, TimeUnit.SECONDS)
+                return HttpAnswer(-1)
+            }
+            return HttpAnswer(200, record)
+        }
+
+        override fun postJson(url: String, headers: Map<String, String>, body: String): HttpAnswer {
+            asked += url
+            return HttpAnswer(-1)
+        }
+
+        override fun cancelAll() {
+            cancelled = true
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun `a cancelled lookup stops its request and does not hold up the next song`() = runBlocking {
+        val stuck = StuckHttp(syncedRecord)
+        val cache = cache()
+        val service = LyricsService(cache, LyricsFinder(stuck, "StreamShield/test (x)", { "1.0" }, sleep = {}), online = { true })
+        val first = launch(Dispatchers.IO) { service.load(song) }
+        assertTrue(stuck.entered.await(5, TimeUnit.SECONDS))
+        first.cancel()
+        val next = withTimeout(5_000) { service.load(song.copy(videoId = "kJQP7kiw5Fk")) }
+        assertTrue(next is LyricsResult.Found)
+        assertTrue("the request in flight was cancelled", stuck.cancelled)
+        assertEquals("the cancelled song asked nothing more", 2, stuck.asked.size)
+        assertTrue(stuck.asked.all { it.contains("/api/get") })
+        assertNull("and saved nothing", cache.read(id))
+    }
+
     // ---- The sheet's state ----
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
@@ -213,6 +309,7 @@ class LyricsCacheTest {
         c.open(song, LyricsPlayer.OFFLINE)
         assertEquals(LyricsStatus.FOUND, settled(c).status)
         assertEquals(null, c.pageTimes.value)
+        assertTrue("a download keeps what it showed", cache().isKept(id))
     }
 
     @Test

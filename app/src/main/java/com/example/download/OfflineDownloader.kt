@@ -179,12 +179,17 @@ class OfflineDownloader(
     /**
      * One lyrics lookup for a downloaded song (none with "Synced lyrics" off). Never fails the
      * download, which is saved already: a stop meanwhile (cancellation included) only skips the
-     * lyrics, which the sheet looks up when it opens.
+     * lyrics, which the sheet looks up when it opens. Deleted during the lookup (a smart
+     * download's worker is not stopped by a delete), nothing is kept.
      */
     private suspend fun keepLyrics(song: com.example.lyrics.LyricsSong) {
         try {
             val prefs = com.example.data.UserPreferencesRepository(context).preferencesFlow.first()
-            if (prefs.syncedLyrics) com.example.lyrics.LyricsService.get(context).forDownload(song)
+            if (prefs.syncedLyrics) {
+                com.example.lyrics.LyricsService.get(context).forDownload(song) {
+                    dao.allItems().any { it.videoId == song.videoId }
+                }
+            }
         } catch (_: Exception) {
         }
     }

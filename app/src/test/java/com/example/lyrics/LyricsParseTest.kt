@@ -33,6 +33,13 @@ class LyricsParseTest {
     }
 
     @Test
+    fun `LRC times with a comma or more digits are read, not dropped`() {
+        val lines = LrcParser.parse("[00:10,50]comma\n[00:12.345678]long\n[00:13:07] colon\n[00:14.5] <00:14,50>word <00:15.0001>times")
+        assertEquals(listOf(10_500L, 12_345L, 13_070L, 14_500L), lines.map { it.startMs })
+        assertEquals(listOf("comma", "long", "colon", "word times"), lines.map { it.text })
+    }
+
+    @Test
     fun `a line with several times is sung at each, in time order`() {
         val lines = LrcParser.parse("[00:10.00][00:50.00] Chorus\n[00:20.00] Verse")
         assertEquals(listOf(10_000L to "Chorus", 20_000L to "Verse", 50_000L to "Chorus"), lines.map { it.startMs to it.text })
@@ -111,7 +118,17 @@ class LyricsParseTest {
             Triple("Lana Del Rey - Video Games", "Lana Del Rey", Triple("Video Games", "Lana Del Rey", emptySet())),
             Triple("Song (Official HD Video) [2019]", "Band", Triple("Song", "Band", emptySet())),
             Triple("Aquí Estoy Yo (Solo Version)", "Luis Fonsi", Triple("Aquí Estoy Yo (Solo Version)", "Luis Fonsi", emptySet())),
-            Triple("The Sound of Silence", "Simon & Garfunkel", Triple("The Sound of Silence", "Simon & Garfunkel", emptySet()))
+            Triple("The Sound of Silence", "Simon & Garfunkel", Triple("The Sound of Silence", "Simon & Garfunkel", emptySet())),
+            // A song's name that starts with a version word is still the name after "Artist - ".
+            Triple("Oasis - Live Forever (Official Video)", "Oasis", Triple("Live Forever", "Oasis", emptySet())),
+            Triple("One Direction - Live While We're Young", "One Direction", Triple("Live While We're Young", "One Direction", emptySet())),
+            Triple("Paul McCartney & Wings - Live And Let Die", "Paul McCartney", Triple("Live And Let Die", "Paul McCartney", emptySet())),
+            Triple("Queen - Bohemian Rhapsody - Remastered 2011", "Queen Official", Triple("Bohemian Rhapsody", "Queen", emptySet())),
+            Triple("Oasis - Live Forever", "", Triple("Live Forever", "Oasis", emptySet())),
+            // Only version or packaging words after the dash: the part in front is the song.
+            Triple("Bad Company - Live", "Bad Company", Triple("Bad Company", "Bad Company", setOf("live"))),
+            Triple("Song - Remastered 2011", "", Triple("Song", "", emptySet())),
+            Triple("Song - Sped Up", "SomeoneVEVO", Triple("Song", "Someone", setOf("sped up")))
         )
         for ((title, channel, expected) in cases) {
             val query = q(title, channel)
@@ -143,6 +160,25 @@ class LyricsParseTest {
         assertTrue(LyricsMatch.sameSong(record("Despacito (Live)", "Luis Fonsi", 229.0), q("Despacito - Live", "Luis Fonsi")))
         // "Simon" covering it is another artist (LRCLIB answered /get with it for "Simon").
         assertFalse(LyricsMatch.sameSong(record("The Sound of Silence", "Simon", 185.0), q("The Sound of Silence", "Simon & Garfunkel", 185)))
+    }
+
+    @Test
+    fun `a collaboration is the same song when the record names both, however it joins them`() {
+        val duo = q("Despacito", "Luis Fonsi & Daddy Yankee")
+        assertEquals("Luis Fonsi & Daddy Yankee", duo.artist)
+        assertTrue(LyricsMatch.sameSong(record("Despacito", "Luis Fonsi, Daddy Yankee", 229.0), duo))
+        assertTrue(LyricsMatch.sameSong(record("Despacito", "Luis Fonsi feat. Daddy Yankee", 229.0), duo))
+        assertTrue(LyricsMatch.sameSong(record("Despacito", "Daddy Yankee & Luis Fonsi", 229.0), duo))
+        assertTrue(LyricsMatch.sameSong(record("Shallow", "Lady Gaga, Bradley Cooper", 216.0), q("Shallow", "Lady Gaga & Bradley Cooper", 216)))
+        // One of the pair alone, or another pair, is not it ("Simon" is not "Simon & Garfunkel").
+        assertFalse(LyricsMatch.sameSong(record("Shallow", "Lady Gaga", 216.0), q("Shallow", "Lady Gaga & Bradley Cooper", 216)))
+        assertFalse(LyricsMatch.sameSong(record("Despacito", "Luis Fonsi, Justin Bieber", 229.0), duo))
+        assertTrue(LyricsMatch.sameSong(record("The Sound of Silence", "Simon & Garfunkel", 185.0), q("The Sound of Silence", "Simon & Garfunkel", 185)))
+        assertEquals(
+            "the search's record is picked",
+            "Luis Fonsi, Daddy Yankee",
+            LyricsMatch.pick(listOf(record("Despacito", "Luis Fonsi, Daddy Yankee", 229.0)), duo)?.artistName
+        )
     }
 
     @Test

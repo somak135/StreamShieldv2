@@ -148,7 +148,8 @@ class LyricsController(
             status = LyricsStatus.LOADING
         )
         job = scope.launch {
-            val result = service().load(song, hint, force)
+            // A download's lyrics are kept with it (for downloads made before lyrics, or with them off).
+            val result = service().load(song, hint, force, keep = player == LyricsPlayer.OFFLINE)
             val s = _state.value
             if (!s.open || s.videoId != song.videoId) return@launch
             _state.value = when (result) {

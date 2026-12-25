@@ -80,6 +80,22 @@ class LyricsCache(
         File(keptDir, "$videoId.json").delete()
     }
 
+    /** The songs whose lyrics are kept for a download (one directory listing). */
+    fun keptIds(): List<String> =
+        keptDir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
+            ?.map { it.name.removeSuffix(".json") }?.filter { VIDEO_ID.matches(it) }.orEmpty()
+
+    /**
+     * Drops kept lyrics whose download is gone ([downloaded]: the ids still downloaded); once at
+     * start, for a delete that raced the lookup or a process that ended in between. Returns how
+     * many went.
+     */
+    fun pruneKept(downloaded: Set<String>): Int {
+        var dropped = 0
+        keptIds().forEach { id -> if (id !in downloaded) { dropKept(id); dropped++ } }
+        return dropped
+    }
+
     /** Songs in the cache (not counting downloads' kept lyrics). */
     fun size(): Int = dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }?.size ?: 0
 

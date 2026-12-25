@@ -31,7 +31,8 @@ data class LrclibRecord(
  *    ft., featuring, x, vs. and "with"; "&" stays: "Simon & Garfunkel" is one artist, and LRCLIB
  *    answered "Simon" with another artist's record, measured 25 Dec 2026).
  *  - A record is the song when its cleaned title equals ours, its version words are ours, its
- *    first artist is ours (or its credit names ours) and its length is within [MAX_GAP_S] seconds.
+ *    first artist is ours (or its credit names ours, or every name of our "A & B") and its length
+ *    is within [MAX_GAP_S] seconds.
  */
 object LyricsMatch {
     /** LRCLIB's `/api/get` accepts about 2 s either way; a little more here, never 10. */
@@ -81,9 +82,10 @@ object LyricsMatch {
                     key(left).contains(artistKey) || artistKey.contains(leftKey))
             val vevo = song.artist.trim().endsWith("VEVO", ignoreCase = true) || artist.isBlank()
             // "Song - Remastered 2011" or "Song - Live" is not "Artist - Song" (brackets aside:
-            // "Artist - Song (Official Video)" is).
-            val rightCore = BRACKETS.replace(right, "").trim()
-            if (rightCore.isNotEmpty() && !isPackaging(rightCore) && versionTag(rightCore) == null && (sameArtist || vevo)) {
+            // "Artist - Song (Official Video)" is). Only a part made of nothing but such words:
+            // "Oasis - Live Forever" and "Queen - Bohemian Rhapsody - Remastered 2011" are.
+            val rightFirst = BRACKETS.replace(DASHES.split(right).first(), "").trim()
+            if (rightFirst.isNotEmpty() && !onlyVersionOrPackaging(rightFirst) && (sameArtist || vevo)) {
                 title = right
                 if (vevo || artist.isBlank()) artist = cleanArtist(left)
             }
@@ -147,6 +149,24 @@ object LyricsMatch {
     }
 
     private val YEAR = Regex("""^(19|20)\d\d$""")
+
+    /** Words that only package a song besides [PACKAGING_WORDS] (in a part on its own after " - "). */
+    private val MORE_PACKAGING = setOf("remaster", "remastered", "soundtrack", "ost", "edit", "edition", "deluxe")
+
+    /**
+     * [part] is nothing but version and packaging words and years ("Live", "Remastered 2011",
+     * "Acoustic Version", "From 'Frozen'"), not a song's name that has one of them in it ("Live
+     * Forever", "Live And Let Die"): whole words, unlike [isPackaging] and [versionTag].
+     */
+    private fun onlyVersionOrPackaging(part: String): Boolean {
+        var k = " " + key(part) + " "
+        if (k.isBlank() || k.startsWith(" from ")) return true
+        // Version phrases first ("sped up", "radio edit"), so their words need not be packaging.
+        for (word in VERSION_TAGS.keys) {
+            while (k.contains(" $word ")) k = k.replace(" $word ", " ")
+        }
+        return k.trim().split(' ').all { it.isEmpty() || it in PACKAGING_WORDS || it in MORE_PACKAGING || YEAR.matches(it) }
+    }
 
     /** The version word in [part] ("Live at Wembley" -> "live"), or null. */
     private fun versionTag(part: String): String? {
@@ -212,8 +232,24 @@ object LyricsMatch {
         val theirs = key(firstArtist(record.artistName))
         val artistOk = ours.isEmpty() || theirs == ours || key(record.artistName).let { full ->
             (" $full ").contains(" $ours ")
-        }
+        } || namesAll(record.artistName, q.artist)
         return artistOk && durationFits(record, q)
+    }
+
+    /** Every credit separator, "&" included (only for comparing whole credits, see [namesAll]). */
+    private val CREDIT_SPLIT = Regex("""\s*[,;&]\s*|\s+(?:feat\.?|ft\.?|featuring|(?-i:x)|vs\.?|with)\s+""", RegexOption.IGNORE_CASE)
+
+    private fun creditParts(credit: String): Set<String> =
+        CREDIT_SPLIT.split(cleanArtist(credit)).mapNotNullTo(LinkedHashSet()) { key(it).ifEmpty { null } }
+
+    /**
+     * A collaboration credited the other way: ours is "A & B" (YouTube Music's byline; "&" is kept
+     * in [firstArtist]) and the record says "A, B" or "A feat. B". Every one of our names must be in
+     * the record's credit: a record by "Simon" alone is not "Simon & Garfunkel".
+     */
+    private fun namesAll(recordCredit: String, ourCredit: String): Boolean {
+        val ours = creditParts(ourCredit)
+        return ours.size > 1 && creditParts(recordCredit).containsAll(ours)
     }
 
     /**
