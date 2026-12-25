@@ -108,11 +108,13 @@ class LyricsFinder(
     }
 
     /**
-     * One lookup's requests: what they answered (Diagnostics), whether anything answered at all,
+     * One lookup's requests: what they answered (Diagnostics), whether any was made ([asked]; a
+     * video over an hour that YouTube Music's page says has no lyrics needs none) and answered,
      * and whether a needed YouTube request got no answer ([youtubeUnanswered]).
      */
     private class Trace(private val cancelled: () -> Boolean) {
         val steps = ArrayList<String>()
+        var asked = false
         var answered = false
         var youtubeUnanswered = false
 
@@ -122,6 +124,7 @@ class LyricsFinder(
                 steps += "$name cancelled"
                 return HttpAnswer(-1)
             }
+            asked = true
             val answer = request()
             steps += "$name ${if (answer.code == -1) "no answer" else answer.code.toString()}"
             if (answer.code != -1) answered = true
@@ -208,7 +211,7 @@ class LyricsFinder(
         plainCandidate?.let { return LyricsResult.Found(it) }
         youtubePlain?.let { return LyricsResult.Found(it) }
         return when {
-            !trace.answered -> LyricsResult.NoConnection
+            trace.asked && !trace.answered -> LyricsResult.NoConnection
             // A needed YouTube request got no answer (weak signal, a timeout, a server error): not
             // known, so not remembered as "no lyrics" (for a week, and a download's only lookup).
             trace.youtubeUnanswered -> LyricsResult.Failed(busy = lrclibBusy)

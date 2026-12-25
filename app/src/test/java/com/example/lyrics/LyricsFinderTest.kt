@@ -216,6 +216,14 @@ class LyricsFinderTest {
     }
 
     @Test
+    fun `a video over an hour that YouTube Music's page says has no lyrics needs no request`() {
+        // Found on the emulator: nothing asked was taken for "nothing answered", "Lyrics need a connection".
+        val mix = song.copy(videoId = "gUbNlN_SqpE", durationSec = 42_285)
+        assertEquals(LyricsResult.NotFound, finder.find(mix, YtmLyricsHint(mix.videoId, "Seaside Coffee", "Healing Me", 42_285, hasLyrics = false)))
+        assertTrue(http.calls.isEmpty())
+    }
+
+    @Test
     fun `LRCLIB refusing the question is its none, not a failure`() {
         http.lrclibGet = HttpAnswer(400)
         http.ytNext = HttpAnswer(200, fixture("ytm_next_no_lyrics.json"))
