@@ -2,7 +2,7 @@
 // likes and dislikes, Watch later, playlists. Every change becomes a record version made by this
 // device (sync/SPEC.md sections 3 and 4) and is marked dirty for the next push.
 
-import { continueOffer, newestLocalWatch } from './continue.js';
+import { continueOffer, newestLocalWatch, newestWatches } from './continue.js';
 import { CLEARABLE, isLive, nextU, nextUAfterClear, recordId, tombstone } from './records.js';
 import { nextDirtyMark } from './store.js';
 import { resumeForRecord } from './resume.js';
@@ -152,20 +152,33 @@ export class Library {
         return (await this.live('watch')).sort((a, b) => (b.l || 0) - (a.l || 0));
     }
 
-    /** Videos stopped part way that would continue (not music), last watched first. */
-    async continueWatching(limit = 12) {
-        return (await this.history()).filter((r) => resumeForRecord(r) > 0).slice(0, limit);
+    /**
+     * Videos stopped part way that would continue (not music), last watched first. `history`:
+     * [history] when already read.
+     */
+    async continueWatching(limit = 12, history = null) {
+        return (history || await this.history()).filter((r) => resumeForRecord(r) > 0).slice(0, limit);
     }
 
     /**
-     * "Continue from another device" ([continueOffer]): read from every watch record this
-     * browser holds, tombstones included, with their version header.
+     * What "Continue from another device" reads ([continueOffer]): the newest watchings
+     * ([newestWatches], every device's, with their version header) and the newest `l` this
+     * browser watched. Small, so the background can keep it. `history`: the live watch records
+     * when already read (in any order).
      */
-    async continueOffer({ dismissed = '', playingVideoIds = [], deviceNames = {} } = {}) {
-        const records = (await this.store.listType('watch')).map((e) => e.rec);
+    async continueInput(history = null) {
+        const records = history || await this.live('watch');
+        return { records: newestWatches(records), localWatchedAt: newestLocalWatch(records, this.deviceId) };
+    }
+
+    /**
+     * "Continue from another device" ([continueOffer]) now. `input`: from [continueInput], read
+     * when not given.
+     */
+    async continueOffer({ input = null, dismissed = '', playingVideoIds = [], deviceNames = {} } = {}) {
+        const { records, localWatchedAt } = input || await this.continueInput();
         return continueOffer({
-            records, now: this.now(), deviceId: this.deviceId,
-            localWatchedAt: newestLocalWatch(records, this.deviceId),
+            records, now: this.now(), deviceId: this.deviceId, localWatchedAt,
             dismissed, playingVideoIds, deviceNames
         });
     }

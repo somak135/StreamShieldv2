@@ -558,7 +558,7 @@ test('release notices: the first for the extension, until dismissed, read once a
     noticeFile = null;
 });
 
-test('continue from another device: a card on Home and a line in the popup until dismissed or watched here; the popup syncs when stale', { skip, timeout: 120000 }, async () => {
+test('continue from another device: a card on Home and a line in the popup until dismissed, opened or watched here, never while not syncing; the popup syncs when stale', { skip, timeout: 180000 }, async () => {
     const a = await launch('continue');
     await a.lib.getByRole('button', { name: 'Start syncing' }).click();
     await a.lib.getByText(/^Synced /).first().waitFor();
@@ -570,6 +570,23 @@ test('continue from another device: a card on Home and a line in the popup until
         await a.msg({ type: 'syncNow' });
     };
     const watched = (k, ti, l, p, more = {}) => ({ t: 'watch', k, u: l, d: PHONE, x: false, p, n: 600, f: p / 600, f0: l, l, m: false, ti, cn: 'Channel A', ci: CHANNEL_A, ...more });
+    const dismissedKey = async (page = a.lib) => (await page.evaluate(() => chrome.storage.local.get('continueDismissed'))).continueDismissed;
+    const card = a.lib.locator('.offer');
+    const rowTitles = () => a.lib.locator('.row .vtitle').allTextContents();
+
+    // A Home left open: the card goes once the watching is an hour old (at the next tick of the
+    // page's 30 s clock or when it is shown again; here the latter).
+    const WINDOW = 60 * 60 * 1000;
+    const lx = Date.now() - WINDOW + 6000;
+    await phoneSends([watched('vidEXPIRE001', 'Expiring video', lx, 125)]);
+    await a.open('home');
+    await card.waitFor();
+    assert.equal(await card.locator('.offer-title').textContent(), 'Continue Expiring video');
+    await a.lib.waitForTimeout(Math.max(0, lx + WINDOW + 300 - Date.now()));
+    await a.lib.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await waitFor(async () => (await card.count()) === 0, 'the card gone once an hour old');
+    assert.deepEqual(await rowTitles(), ['Expiring video']);
+
     const at = Date.now() - 3 * 60 * 1000;
     await phoneSends([
         watched('vidPHONE0001', 'Phone video', at, 125),
@@ -578,8 +595,7 @@ test('continue from another device: a card on Home and a line in the popup until
     ]);
 
     // Home: the card at the top of Continue watching, the video not again in the row under it.
-    await a.open('home');
-    const card = a.lib.locator('.offer');
+    await a.lib.reload();   // (already on Home, which follows progress only once a minute)
     await card.waitFor();
     assert.equal(await card.locator('.offer-title').textContent(), 'Continue Phone video');
     assert.equal(await card.locator('.offer-detail').textContent(), 'From 2:05 on Test phone · 3 min ago');
@@ -587,17 +603,28 @@ test('continue from another device: a card on Home and a line in the popup until
     assert.equal(await card.getByRole('link', { name: 'Continue', exact: true }).getAttribute('href'), href);
     assert.equal(await card.getByRole('button', { name: 'Dismiss' }).count(), 1);
     await shot(a.lib, 'continue-home', a.lib.locator('main'));
-    const rowTitles = () => a.lib.locator('.row .vtitle').allTextContents();
-    assert.deepEqual(await rowTitles(), ['Old phone video']);
+    assert.deepEqual(await rowTitles(), ['Expiring video', 'Old phone video']);
     assert.ok(await a.lib.evaluate(() => {
         const h2 = [...document.querySelectorAll('h2')].find((e) => e.textContent === 'Continue watching');
         return !!h2 && h2.nextElementSibling === document.querySelector('.offer');
     }), 'the card is the first thing under "Continue watching"');
 
-    // The popup: one line at the top, opening the video there in a new tab.
+    // The popup: one line at the top, opening the video there in a new tab. It is in place
+    // before the rest is drawn, so nothing moves down under the pointer.
     const popup = await a.ctx.newPage();
     const popupErrors = [];
     popup.on('pageerror', (e) => popupErrors.push(e.message));
+    const watchFirstDraw = () => {
+        document.addEventListener('DOMContentLoaded', () => {
+            const video = document.getElementById('video');
+            new MutationObserver((list, observer) => {
+                if (!video.firstChild) return;
+                window.__lineBeforeCard = !document.getElementById('continue').hidden;
+                observer.disconnect();
+            }).observe(video, { childList: true });
+        });
+    };
+    await popup.addInitScript(watchFirstDraw);
     await popup.goto('chrome-extension://' + a.id + '/popup/popup.html');
     const line = popup.locator('#continue .offer');
     await line.waitFor();
@@ -607,27 +634,48 @@ test('continue from another device: a card on Home and a line in the popup until
     assert.equal(await link.getAttribute('href'), href);
     assert.equal(await link.getAttribute('target'), '_blank');
     assert.equal(await popup.evaluate(() => document.querySelector('header').nextElementSibling.id), 'continue');
+    await waitFor(() => popup.evaluate(() => window.__lineBeforeCard !== undefined), 'the popup drawn');
+    assert.equal(await popup.evaluate(() => window.__lineBeforeCard), true, 'the line was there before the video card');
     if (SHOTS) await popup.setViewportSize({ width: 340, height: 300 });
     await shot(popup, 'continue-popup', popup.locator('body'));
+
+    // Home scrolled down to the uploads keeps them in place when the card above goes. (A long
+    // uploads list stands in for real ones: without room below, the page would only be clamped.)
+    await a.lib.addStyleTag({ content: 'main { padding-bottom: 3000px !important; }' });
+    await a.lib.evaluate(() => window.scrollTo(0, document.querySelector('[data-anchor]').getBoundingClientRect().top + window.scrollY - 40));
+    const anchorTop = () => a.lib.evaluate(() => Math.round(document.querySelector('[data-anchor]').getBoundingClientRect().top));
+    const scrolled = await a.lib.evaluate(() => window.scrollY);
+    const anchorBefore = await anchorTop();
+    assert.equal(anchorBefore, 40);
+    assert.ok(scrolled > 150, 'scrolled down past the card (' + scrolled + ')');
 
     // Dismissed in the popup: kept on this browser as videoId@l, gone from the popup and Home,
     // and the video is back in the row.
     await line.getByRole('button', { name: 'Dismiss' }).click();
     await waitFor(() => popup.locator('#continue').isHidden(), 'the popup line gone');
-    assert.equal((await a.lib.evaluate(() => chrome.storage.local.get('continueDismissed'))).continueDismissed, 'vidPHONE0001@' + at);
+    assert.equal(await dismissedKey(), 'vidPHONE0001@' + at);
     await waitFor(async () => (await card.count()) === 0, 'the Home card gone');
-    await waitFor(async () => (await rowTitles()).length === 2, 'the video back in the row');
+    await waitFor(async () => (await rowTitles()).length === 3, 'the video back in the row');
+    assert.equal(await anchorTop(), anchorBefore, 'the uploads stayed where they were on screen');
+    assert.ok(await a.lib.evaluate(() => window.scrollY) < scrolled, 'scrolled up by the card');
     assert.equal((await a.msg({ type: 'continueOffer' })).offer, null);
 
-    // The phone goes on with it: a new offer, dismissed here with the card's X.
+    // The phone goes on with it: a new offer. The popup, already used (the Dismiss click), does
+    // not put it in above what may be under the pointer; it shows at the next open.
     const at2 = Date.now() - 1000;
     await phoneSends([watched('vidPHONE0001', 'Phone video', at2, 200)]);
     await a.lib.reload();   // (Home follows progress only once a minute)
     await card.waitFor();
     assert.equal(await card.locator('.offer-detail').textContent(), 'From 3:20 on Test phone · just now');
+    await popup.waitForTimeout(1000);
+    assert.equal(await popup.locator('#continue').isHidden(), true, 'not inserted into a popup in use');
+    await popup.reload();
+    await line.waitFor();
+    assert.equal(await line.locator('.offer-detail').textContent(), 'From 3:20 on Test phone · just now');
+    // Dismissed here with the card's X.
     await card.getByRole('button', { name: 'Dismiss' }).click();
     await waitFor(async () => (await card.count()) === 0, 'the card dismissed');
-    assert.equal((await a.lib.evaluate(() => chrome.storage.local.get('continueDismissed'))).continueDismissed, 'vidPHONE0001@' + at2);
+    assert.equal(await dismissedKey(), 'vidPHONE0001@' + at2);
 
     // Another video on the phone is offered, until something is watched on this browser.
     await phoneSends([watched('vidPHONE0002', 'Second phone video', Date.now() - 500, 90)]);
@@ -636,8 +684,36 @@ test('continue from another device: a card on Home and a line in the popup until
         duration: 300, position: 30, newSession: true, heard: 30 });
     assert.equal((await a.msg({ type: 'continueOffer' })).offer, null);
 
-    // The popup asks for a sync when the last one is more than 2 minutes old, and not otherwise.
+    // A popup nobody has touched yet shows an offer that a sync brings while it is open; opening
+    // it counts as dismissing it (the line would otherwise stay for the hour if the tab never
+    // played). The phone's clock is a little ahead (newer than what played here just now).
+    const fresh = await a.ctx.newPage();
+    fresh.on('pageerror', (e) => popupErrors.push(e.message));
+    await fresh.goto('chrome-extension://' + a.id + '/popup/popup.html');
+    await fresh.locator('#status').filter({ hasText: /^Synced / }).waitFor();
+    assert.equal(await fresh.locator('#continue').isHidden(), true);
+    const at3 = Date.now() + 2000;
+    await phoneSends([watched('vidAAAAAAA01', 'First video', at3, 120)]);
+    const freshLine = fresh.locator('#continue .offer');
+    await freshLine.waitFor();
+    assert.equal(await freshLine.locator('.offer-title').textContent(), 'Continue First video');
+    const [opened] = await Promise.all([a.ctx.waitForEvent('page'), freshLine.locator('a.offer-link').click()]);
+    await waitFor(async () => (await dismissedKey()) === 'vidAAAAAAA01@' + at3, 'opening the popup line dismisses it');
+    assert.equal((await a.msg({ type: 'continueOffer' })).offer, null);
+    await opened.close();
+    await fresh.close();
+
+    // So does Home's Continue (here the library tab goes to the video itself).
+    const at4 = Date.now() + 3000;
+    await phoneSends([watched('vidCCCCCCC03', 'Third video', at4, 150)]);
+    await a.open('home');
+    await card.waitFor();
+    await Promise.all([a.lib.waitForURL(/youtube\.com\/watch/), card.getByRole('link', { name: 'Continue', exact: true }).click()]);
+    await waitFor(async () => (await dismissedKey(popup)) === 'vidCCCCCCC03@' + at4,
+        'opening the Home card dismisses it');
     await a.open('history');
+
+    // The popup asks for a sync when the last one is more than 2 minutes old, and not otherwise.
     const pulls = () => box.requests.filter((r) => r.method === 'GET' && r.path === '/v1/spaces/' + keys.spaceId + '/batches').length;
     await a.lib.evaluate(() => chrome.storage.local.get('syncStatus').then(({ syncStatus }) =>
         chrome.storage.local.set({ syncStatus: { ...syncStatus, lastOk: Date.now() - 3 * 60 * 1000, lastErrorAt: 0 } })));
@@ -651,6 +727,21 @@ test('continue from another device: a card on Home and a line in the popup until
     await popup.waitForTimeout(1000);
     assert.equal(pulls(), before, 'no sync when the last one was just now');
     assert.equal(await popup.locator('#continue').isHidden(), true);
+
+    // Nothing while not syncing (as the app): the records stay, the offer does not.
+    const at5 = Date.now() + 4000;
+    await phoneSends([watched('vidPHONE0005', 'Fifth phone video', at5, 100)]);
+    assert.equal((await a.msg({ type: 'continueOffer' })).offer.videoId, 'vidPHONE0005');
+    assert.deepEqual(await a.msg({ type: 'syncStop' }), { ok: true });
+    assert.equal((await a.msg({ type: 'continueOffer' })).offer, null);
+    await a.open('home');
+    await a.lib.locator('.row .vtitle', { hasText: 'Fifth phone video' }).waitFor();
+    assert.equal(await card.count(), 0);
+    await popup.reload();
+    await popup.locator('#status').filter({ hasText: /./ }).waitFor();
+    await popup.waitForTimeout(500);
+    assert.equal(await popup.locator('#continue').isHidden(), true);
+
     assert.deepEqual(popupErrors, []);
     assert.deepEqual(a.errors, []);
 });

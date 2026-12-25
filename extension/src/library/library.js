@@ -9,7 +9,7 @@ import { diagnosticsText, readEnvironment } from '../lib/diagnostics.js';
 import { JOIN_POLL_MS, PostBox, PostBoxError, describeError, joinPollDelay, typedPostBoxUrl } from '../lib/postbox.js';
 import { encodeQr } from '../vendor/qr.js';
 import {
-    api, ask, channelUrl, formatTime, h, icon, qrSvg, statusLine, thumb, timeAgo, watchUrl
+    api, ask, channelUrl, formatTime, h, icon, plainClick, qrSvg, statusLine, thumb, timeAgo, watchUrl
 } from '../ui/ui.js';
 
 const main = document.getElementById('main');
@@ -30,6 +30,7 @@ let lastRenderAt = 0;
 let leaving = [];          // cleanups of the shown section (timers, polling)
 let historyShown = HISTORY_PAGE;
 let homeRefreshed = false;
+let drawnHash = null;       // the address main was last drawn for
 
 // ---- Navigation -----------------------------------------------------------------------------------
 
@@ -63,7 +64,22 @@ async function render() {
     }[name] || renderHome;
     const [content, banner] = await Promise.all([view(), accessBanner()]);
     if (token !== renderToken) return;
+    // Drawn again in place (the library changed) while scrolled: the part marked data-anchor
+    // (Home's uploads) stays where it is on screen when something above it comes or goes (the
+    // "Continue" card), instead of the list jumping. Every node is new, so the browser's own
+    // scroll anchoring cannot do this.
+    const again = drawnHash === location.hash && window.scrollY > 0;
+    const before = again ? anchorTop() : null;
     main.replaceChildren(...[noticeSlot, banner].concat(content).filter(Boolean));
+    drawnHash = location.hash;
+    const after = before === null ? null : anchorTop();
+    if (after !== null && after !== before) window.scrollBy(0, after - before);
+}
+
+/** Where the shown section's anchor is on screen (px from the top), or null when it has none. */
+function anchorTop() {
+    const anchor = main.querySelector('[data-anchor]');
+    return anchor ? anchor.getBoundingClientRect().top : null;
 }
 
 // ---- Release notices --------------------------------------------------------------------------
@@ -205,13 +221,28 @@ function continueCard(offer) {
         render();
     } }, icon('close', 20));
     const url = offerUrl(offer);
+    // Opening it counts as dismissing it (as in the app): the card does not stay for the rest of
+    // the hour when the video never plays. A plain click leaves this page, and a message sent as
+    // a page unloads can be lost: it goes to the video once the dismissal is answered. Clicks
+    // that open another tab or window keep this page and the link's own way.
+    const opened = () => ask({ type: 'dismissContinue', videoId: offer.videoId, watchedAt: offer.watchedAt });
+    const onclick = (e) => {
+        if (!plainClick(e)) {
+            opened();
+            return;
+        }
+        e.preventDefault();
+        opened().then(() => location.assign(url));
+    };
+    const link = (attrs, ...children) => h('a', { ...attrs, href: url, onclick,
+        onauxclick: (e) => { if (e.button === 1) opened(); } }, ...children);
     return h('div', { class: 'offer' },
-        h('a', { class: 'frame', href: url, tabindex: '-1', 'aria-hidden': 'true' },
+        link({ class: 'frame', tabindex: '-1', 'aria-hidden': 'true' },
             h('img', { src: thumb(offer.videoId), alt: '' }), progressBar(offer.positionSec, offer.durationSec)),
-        h('a', { class: 'text', href: url },
+        link({ class: 'text' },
             h('div', { class: 'offer-title', text: offerTitle(offer), title: offer.title || '' }),
             h('div', { class: 'vmeta offer-detail', text: offerDetail(offer, Date.now()) })),
-        h('div', { class: 'btns' }, h('a', { class: 'btn primary', href: url }, 'Continue'), dismiss));
+        h('div', { class: 'btns' }, link({ class: 'btn primary' }, 'Continue'), dismiss));
 }
 
 /** A Home left open: the offer's "N min ago" moves on, and it goes once it is an hour old. */
@@ -247,7 +278,8 @@ async function renderHome() {
         await ask({ type: 'home', refresh: true, force: true });
         render();
     } }, icon('refresh', 20), 'Refresh');
-    out.push(h('div', { class: 'head' }, h('h2', { text: 'New from your subscriptions' }), h('span', { class: 'spacer' }),
+    // The anchor: it keeps its place on screen when the Continue card above it comes or goes.
+    out.push(h('div', { class: 'head', dataset: { anchor: 'uploads' } }, h('h2', { text: 'New from your subscriptions' }), h('span', { class: 'spacer' }),
         data.subscriptions ? refresh : null));
     if (!data.subscriptions) {
         out.push(empty('Subscribe to channels on YouTube, or in StreamShield on your phone, and their new videos show up here.'));

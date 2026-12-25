@@ -2,7 +2,7 @@
 // the current tab with Watch later and Like, the sync status, and the way to the library.
 
 import { offerDetail, offerTitle, offerUrl } from '../lib/continue.js';
-import { api, ask, formatTime, h, icon, statusLine, thumb, watchUrl } from '../ui/ui.js';
+import { api, ask, formatTime, h, icon, plainClick, statusLine, thumb, watchUrl } from '../ui/ui.js';
 
 const main = document.getElementById('video');
 
@@ -45,12 +45,15 @@ function toggle(label, iconOff, iconOn, pressed, onclick) {
 
 async function render() {
     const video = await currentVideo();
+    const state = video ? await ask({ type: 'videoState', videoId: video.videoId }) : null;
+    // The offer line above it is in place first: this card and its buttons never move down once
+    // drawn (a click meant for Watch later would open the other device's video).
+    await firstOffer;
     main.replaceChildren();
     if (!video) {
         main.append(h('div', { class: 'empty' }, 'Open a video on YouTube to save it to Watch later or Liked videos.'));
         return;
     }
-    const state = await ask({ type: 'videoState', videoId: video.videoId });
     const w = state && state.watch;
     const frame = h('div', { class: 'frame' }, h('img', { src: thumb(video.videoId), alt: '' }));
     if (w && w.n > 0 && w.p > 0) {
@@ -78,16 +81,28 @@ async function render() {
 const offerSlot = document.getElementById('continue');
 let offerToken = 0;
 let offerTimer = null;
+/**
+ * The person moved the pointer over the popup, scrolled or pressed a key: from then on a change
+ * that arrives later (an offer a sync brought, one that went) leaves the line as it is, so
+ * nothing moves under what they are about to press. The next open shows it.
+ */
+let touched = false;
+for (const type of ['pointermove', 'pointerdown', 'wheel', 'keydown']) {
+    document.addEventListener(type, () => { touched = true; }, { capture: true, passive: true, once: true });
+}
 
 /**
  * "Continue from another device" (lib/continue.js): one line at the top while there is an
  * offer; it opens the video at that place in a new tab. `sync`: ask the background to sync
  * first when it has not in the last 2 minutes (what that brings arrives as 'changed').
+ * `late`: a change after the popup was drawn (see [touched]).
  */
-async function renderOffer(sync = false) {
+async function renderOffer({ sync = false, late = false } = {}) {
+    if (late && touched) return;
     const token = ++offerToken;
     const r = await ask({ type: 'continueOffer', sync });
     if (token !== offerToken) return;   // a later answer draws it
+    if (late && touched) return;
     const offer = r && !r.error ? r.offer : null;
     if (!offer) {
         offerSlot.hidden = true;
@@ -99,8 +114,31 @@ async function renderOffer(sync = false) {
         await ask({ type: 'dismissContinue', videoId: offer.videoId, watchedAt: offer.watchedAt });
         renderOffer();
     } }, icon('close', 20));
+    // Opening it counts as dismissing it (as in the app): the line does not stay for the rest
+    // of the hour when the new tab never plays. A plain click opens the tab once the dismissal
+    // is answered, then closes the popup (the popup closes as the tab takes the focus, and a
+    // message sent as a page goes can be lost). Ctrl/middle clicks open a tab behind it and
+    // leave the popup open: the link's own way.
+    const url = offerUrl(offer);
+    const opened = () => ask({ type: 'dismissContinue', videoId: offer.videoId, watchedAt: offer.watchedAt });
+    const openedBehind = () => opened().then(() => renderOffer());   // the person's own act: the line goes
+    const onclick = async (e) => {
+        if (!plainClick(e)) {
+            openedBehind();
+            return;
+        }
+        e.preventDefault();
+        await opened();
+        try {
+            await api.tabs.create({ url });
+        } catch (err) {
+            window.open(url, '_blank');
+        }
+        window.close();
+    };
     offerSlot.replaceChildren(h('div', { class: 'offer' },
-        h('a', { class: 'offer-link', href: offerUrl(offer), target: '_blank' },
+        h('a', { class: 'offer-link', href: url, target: '_blank', onclick,
+            onauxclick: (e) => { if (e.button === 1) openedBehind(); } },
             h('div', { class: 'offer-frame' }, h('img', { src: thumb(offer.videoId), alt: '' })),
             h('div', { class: 'offer-text' },
                 h('div', { class: 'offer-title', text: offerTitle(offer), title: offer.title || '' }),
@@ -131,10 +169,11 @@ api.runtime.onMessage.addListener((msg) => {
     if (msg && msg.type === 'changed' && Array.isArray(msg.types) &&
         msg.types.some((t) => t === 'watch' || t === 'clear' || t === 'continue')) {
         clearTimeout(offerTimer);
-        offerTimer = setTimeout(() => renderOffer(), 300);
+        offerTimer = setTimeout(() => renderOffer({ late: true }), 300);
     }
 });
 
-renderOffer(true);
+/** The first answer about an offer: the video card waits for it ([render]). */
+const firstOffer = renderOffer({ sync: true });
 render();
 renderStatus();
