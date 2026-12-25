@@ -208,6 +208,27 @@ class ImportMergeTest {
     }
 
     @Test
+    fun `titles the files did not give are asked for, only blank ones, and not for long without answers`() = runBlocking {
+        val dao = db.libraryDao()
+        import(ImportFixtures.watchLaterCsv.toByteArray() to "Watch later-videos.csv")
+        dao.upsertVideo(VideoEntity(RICK, "Rick Astley - Never Gonna Give You Up", RICK_CHANNEL, "Rick Astley", 213, 0, false, 5L))
+        val asked = ArrayList<String>()
+        val found = TitleBackfill { id ->
+            synchronized(asked) { asked += id }
+            if (id == GANGNAM) "PSY - GANGNAM STYLE (강남스타일) M/V" to "officialpsy" else null
+        }.fill(db, library, listOf(GANGNAM, RICK))
+        assertEquals(1, found)
+        assertEquals("a known title is not asked for", listOf(GANGNAM), asked)
+        val v = dao.getVideo(GANGNAM)!!
+        assertEquals("PSY - GANGNAM STYLE (강남스타일) M/V", v.title)
+        assertEquals("officialpsy", v.channelName)
+        // No answers at all (no network): it stops after three rounds.
+        asked.clear()
+        TitleBackfill { id -> synchronized(asked) { asked += id }; null }.fill(db, library, List(40) { ImportFixtures.videoId(it) })
+        assertEquals(3 * TitleBackfill.PARALLEL, asked.size)
+    }
+
+    @Test
     fun `with sync on, history beyond what a snapshot carries stays out, the newest first`() = runBlocking {
         val dao = db.libraryDao()
         dao.upsertWatchEntry(WatchEntryEntity(RICK, 0, 0, 1f, 1L, 1L, 1, false))

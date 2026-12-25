@@ -88,6 +88,12 @@ class ImportWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                     },
                     isStopped = { isStopped }
                 )
+                // Videos the files did not name (Takeout's playlists hold only ids): on Wi-Fi only.
+                if (!isStopped && onWifi(ctx)) {
+                    val blank = plan.kept.filter { it.title.isBlank() }.map { it.videoId } +
+                        collector.playlists.values.flatMap { p -> p.items.values.filter { it.title.isBlank() }.map { it.videoId } }
+                    if (blank.isNotEmpty()) TitleBackfill().fill(db, library, blank) { isStopped }
+                }
                 Result.success(result.toData())
             }
         } catch (e: CancellationException) {
@@ -130,6 +136,14 @@ class ImportWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork(NAME, ExistingWorkPolicy.KEEP, request)
             return request.id
+        }
+
+        /** An unmetered network (Wi-Fi) is up. */
+        private fun onWifi(context: Context): Boolean = try {
+            val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+            cm?.activeNetwork != null && !cm.isActiveNetworkMetered
+        } catch (_: Exception) {
+            false
         }
 
         fun ImportResult.toData(): Data = workDataOf(

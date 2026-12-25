@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -79,7 +80,8 @@ class SettingsScreenTest {
     private fun show(
         preferences: ShieldPreferencesState = ShieldPreferencesState(),
         crashState: CrashState = CrashState(),
-        qualityLine: String? = null
+        qualityLine: String? = null,
+        importStatus: String? = null
     ) {
         compose.setContent {
             context = LocalContext.current
@@ -116,7 +118,9 @@ class SettingsScreenTest {
                     onToggleAutoBackup = {},
                     onChooseBackupFolder = {},
                     onBackupNow = {},
-                   
+                    onImport = { calls += "import" to true },
+                    importStatus = importStatus,
+                    onExportNewPipe = { calls += "exportNewPipe" to true },
                     onSetAskLanguage = { askLanguage = it },
                     qualityLine = qualityLine,
                     onSetVideoQuality = { wifi, q -> qualityCalls += wifi to q },
@@ -141,6 +145,28 @@ class SettingsScreenTest {
         fun current() = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
         compose.waitUntil(timeoutMillis = 5_000) { current()?.startsWith("StreamShield ") == true }
         return current()!!
+    }
+
+    @Test
+    fun `Import and the NewPipe export sit in Backup and restore`() {
+        show()
+        scrollTo("setting_import_row")
+        compose.onNodeWithText("From Google Takeout, NewPipe, LibreTube, FreeTube and similar apps").assertIsDisplayed()
+        compose.onNodeWithTag("setting_import_row").performClick()
+        scrollTo("setting_export_newpipe_row")
+        compose.onNodeWithText("Export subscriptions for NewPipe").assertIsDisplayed()
+        compose.onNodeWithTag("setting_export_newpipe_row").performClick()
+        assertEquals(listOf("import" to true, "exportNewPipe" to true), calls)
+        compose.onNodeWithText("Import YouTube history").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a running import shows its progress and cannot be started twice`() {
+        show(importStatus = "Importing… 1,000 of 4,000")
+        scrollTo("setting_import_row")
+        compose.onNodeWithText("Importing… 1,000 of 4,000").assertIsDisplayed()
+        compose.onNodeWithTag("setting_import_row").assertIsNotEnabled()
+        assertTrue(calls.isEmpty())
     }
 
     @Test
