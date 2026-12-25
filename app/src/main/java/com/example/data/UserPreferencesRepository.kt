@@ -126,6 +126,12 @@ data class ShieldPreferencesState(
      * ([com.example.sync.ContinueRule.key]); "" = none. This phone's own: not in backups.
      */
     val continueDismissed: String = "",
+    /**
+     * The Music tab's Recap card dismissed or opened last, as its period's key ("2026-11", "2026";
+     * [com.example.recap.RecapPeriod.key]); "" = none. This phone's own (its plays are not in
+     * backups either): not in backups.
+     */
+    val recapDismissed: String = "",
     /** Smart downloads (music only) size in MB; 0 = off. */
     val smartSizeMb: Int = 1024,
     /** Keep the next songs of YouTube Music's queue downloaded while music plays (up-next cache). */
@@ -171,13 +177,13 @@ data class ShieldPreferencesState(
     /**
      * The same settings but for the block counters, which are written every few seconds while
      * requests are refused (also during background playback), and for the dismissed "Continue"
-     * card, which no page reads. The pages' config, which carries up to 1000 blocked channels and
+     * and Recap cards, which no page reads. The pages' config, which carries up to 1000 blocked channels and
      * 300 words, is made again only when this is false. Lists compare by identity first (the
      * repository keeps them while unchanged).
      */
     fun sameExceptCounts(other: ShieldPreferencesState): Boolean =
-        this === other || copy(adsBlockedCount = 0L, requestsBlockedCount = 0L, continueDismissed = "") ==
-            other.copy(adsBlockedCount = 0L, requestsBlockedCount = 0L, continueDismissed = "")
+        this === other || copy(adsBlockedCount = 0L, requestsBlockedCount = 0L, continueDismissed = "", recapDismissed = "") ==
+            other.copy(adsBlockedCount = 0L, requestsBlockedCount = 0L, continueDismissed = "", recapDismissed = "")
 }
 
 /**
@@ -246,6 +252,7 @@ class UserPreferencesRepository(private val context: Context) {
         val SYNC_SERVER_URL = stringPreferencesKey("sync_server_url")
         val CONTINUE_OFFERS = booleanPreferencesKey("continue_offers")
         val CONTINUE_DISMISSED = stringPreferencesKey("continue_dismissed")
+        val RECAP_DISMISSED = stringPreferencesKey("recap_dismissed")
         /** Removed settings, deleted once at start ([dropRemovedSettings]). */
         val REMOVED_USB_INSPECTION = booleanPreferencesKey("usb_inspection")
         val SMART_SIZE_MB = intPreferencesKey("smart_size_mb")
@@ -318,6 +325,7 @@ class UserPreferencesRepository(private val context: Context) {
             syncServerUrl = prefs[Keys.SYNC_SERVER_URL] ?: "",
             continueOffers = prefs[Keys.CONTINUE_OFFERS] ?: true,
             continueDismissed = prefs[Keys.CONTINUE_DISMISSED] ?: "",
+            recapDismissed = prefs[Keys.RECAP_DISMISSED] ?: "",
             smartSizeMb = prefs[Keys.SMART_SIZE_MB] ?: 1024,
             upNextCacheEnabled = prefs[Keys.UP_NEXT_CACHE] ?: true,
             stillWatchingMinutes = SleepRule.clampStillWatching(
@@ -618,6 +626,11 @@ class UserPreferencesRepository(private val context: Context) {
     /** The "Continue" card dismissed or opened last ([com.example.sync.ContinueRule.key]). */
     suspend fun setContinueDismissed(key: String) {
         context.dataStore.edit { it[Keys.CONTINUE_DISMISSED] = key }
+    }
+
+    /** The Recap card dismissed or opened last ([com.example.recap.RecapPeriod.key]). */
+    suspend fun setRecapDismissed(key: String) {
+        context.dataStore.edit { it[Keys.RECAP_DISMISSED] = key }
     }
 
     /** Library sync's post box address; blank = the build's own. */

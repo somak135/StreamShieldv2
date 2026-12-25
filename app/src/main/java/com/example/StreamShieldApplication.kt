@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import com.example.data.UploadAlertWorker
 import com.example.diagnostics.CrashReports
+import com.example.recap.RecapTestSeed
 
 /**
  * The app's process: sets up only what must be in place before anything else runs, so starting
@@ -24,7 +25,11 @@ class StreamShieldApplication : Application() {
         super.onCreate()
         // Test builds only (debug, or -PwebviewDebug=true): one upload alert check on request
         // over adb, and YouTube's feeds "down" on request, for as long as the process lives
-        // (UploadAlertWorker.TEST_ACTION, FeedTestSwitch).
-        if (BuildConfig.DEBUG || BuildConfig.WEBVIEW_DEBUG) UploadAlertWorker.registerTestTrigger(this)
+        // (UploadAlertWorker.TEST_ACTION, FeedTestSwitch), and the Music Recap's test plays
+        // (RecapTestSeed).
+        if (BuildConfig.DEBUG || BuildConfig.WEBVIEW_DEBUG) {
+            UploadAlertWorker.registerTestTrigger(this)
+            RecapTestSeed.register(this)
+        }
     }
 }

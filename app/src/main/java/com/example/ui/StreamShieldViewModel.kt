@@ -516,6 +516,29 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     val pagePreferences: Flow<ShieldPreferencesState> = preferences.distinctUntilChanged { a, b -> a.sameExceptCounts(b) }
 
     /**
+     * Music Recap (recap/): its screen over the Music tab, the card in a month's first days and the
+     * picture to share. Reads this phone's music plays only when asked; nothing in the background.
+     */
+    val recap = com.example.recap.RecapController(
+        context = application,
+        offline = offlineDao,
+        library = database.libraryDao(),
+        scope = viewModelScope,
+        // The stored value, not [preferences]: at a cold start that still holds the defaults.
+        dismissed = { prefsRepo.preferencesFlow.first().recapDismissed },
+        saveDismissed = { key -> prefsRepo.setRecapDismissed(key) },
+        showBanner = { message -> showBanner(message) }
+    ).also {
+        it.cleanUp()
+        if (BuildConfig.DEBUG || BuildConfig.WEBVIEW_DEBUG) it.watchTestChanges()
+    }
+
+    /** A song tapped in the Recap: played in YouTube Music (not logged as opened from a list). */
+    fun playRecapSong(videoId: String) {
+        if (videoId.isNotBlank()) openLink("$MUSIC_HOME_URL/watch?v=$videoId")
+    }
+
+    /**
      * Blocked channels and word filters as one matcher (Settings → Filters), made again only when
      * they change. The app's lists are filtered with it where they are shown (MainActivity), the
      * Shorts tab's start here; YouTube's pages get the lists in their config (shield.js).
@@ -765,6 +788,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         if (visible && _currentTab.value == AppTab.MUSIC && !_musicPageShown.value) {
             refreshMusicForYou(force = false)
             loadYtmHome(force = false)
+            // Back on the Music home on a month's first day (or its 8th): the Recap's card comes
+            // (or goes) without a tab switch. Read at most once per period.
+            recap.checkCard()
         }
         if (!visible) {
             // A stall going on in a play's first 30 s is noted now. (The screen going off is not
@@ -2584,6 +2610,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             if (_continueOffer.value != null) lookForContinueOffer("history cleared")
             homeTopics.clear()
             offlineDao.clearPlays()
+            recap.playsChanged()
             forYou.clearLog()
             musicForYou.clearLog()
             database.watchHistoryDao().clearAllHistory()
@@ -2600,6 +2627,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
      */
     private fun forgetHistoryBefore(before: Long) {
         homeTopics.removeBefore(before)
+        recap.playsChanged()
         forYou.clearLogBefore(before)
         musicForYou.clearLogBefore(before)
         listenBrainz.queue.clearBefore(before)
@@ -2885,11 +2913,14 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         // Already on the tab's own screen (no page or sub-screen over it to go back from).
         val reselect = sameTab && !_playerExpanded.value && _browseTab.value != tab &&
             (tab != AppTab.LIBRARY || _libraryRoute.value == LibraryRoute.Root) &&
-            (tab != AppTab.MUSIC || (!_musicPageShown.value && _musicBrowse.value.isEmpty()))
+            (tab != AppTab.MUSIC || (!_musicPageShown.value && _musicBrowse.value.isEmpty() && !recap.isOpen))
         if (reselect) _tabReselects.tryEmit(tab)
         if (sameTab && tab == AppTab.LIBRARY) _libraryRoute.value = LibraryRoute.Root
-        // The Music tab tapped again on Explore (not over YouTube Music's page): the music home.
-        if (sameTab && tab == AppTab.MUSIC && !_musicPageShown.value && !_playerExpanded.value) _musicBrowse.value = emptyList()
+        // The Music tab tapped again on Explore or the Recap (not over YouTube Music's page): the music home.
+        if (sameTab && tab == AppTab.MUSIC && !_musicPageShown.value && !_playerExpanded.value) {
+            _musicBrowse.value = emptyList()
+            recap.close()
+        }
         // Tapping the tab that shows the browse page again: back to the tab's own screen.
         if (sameTab && _browseTab.value == tab && !_playerExpanded.value) _browseTab.value = null
         _currentTab.value = tab

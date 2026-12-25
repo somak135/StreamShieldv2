@@ -93,6 +93,17 @@
         <receiver
             android:name=".widget.MusicWidgetButtons"
             android:exported="false" />
+        <!-- Sharing the Music Recap's picture: only cache/recap/ (res/xml/share_paths.xml), and an
+             app may read it only when the share hands it the file (recap/RecapShare.kt). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.share"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/share_paths" />
+        </provider>
 
         <!-- The in-app update: Android's answer to the install, and "StreamShield updated". -->
         <receiver

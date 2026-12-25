@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the app's FileProvider (authority <package>.share) may offer other apps: only the Music
+     Recap's picture in cache/recap/ (recap/RecapShare.kt). -->
+<paths>
+    <cache-path
+        name="recap"
+        path="recap/" />
+</paths>
