@@ -120,6 +120,8 @@ import com.example.service.BackgroundPlaybackService
 import com.example.service.PlaybackCommand
 import com.example.service.PlaybackCommands
 import com.example.sync.CloudflareSetup
+import com.example.sync.ContinueOffer
+import com.example.sync.ContinueRule
 import com.example.sync.SyncClipboard
 import com.example.sync.SyncController
 import com.example.sync.SyncEngine
@@ -135,6 +137,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -717,6 +720,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         _appVisible.value = visible
         // Library sync: pull and push on coming to the front, push what waits on leaving.
         sync.onAppVisible(visible)
+        // A "Continue" card from what is here already (a sync on show looks again if it brings more).
+        if (visible) lookForContinueOffer("app shown")
         // Back from Android's "Install unknown apps" page: the update goes on.
         if (visible) updater.onAppShown()
         // A video opened in the first seconds otherwise waits ~0.5-1 s for the connection
@@ -1308,6 +1313,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                     bgSessionActive = false
                     lastBgSignature = ""
                     servicePlaying = false
+                    // Stopped from the notification: another device can continue from here.
+                    playbackStoppedForSync()
                 }
             }
         }
@@ -1604,10 +1611,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
         progressVideoId = id
         lastProgressWriteAt = now
-        writeProgress(state, newSession = newVideo)
+        writeProgress(state, newSession = newVideo, stopped = pausedOrEnded)
     }
 
-    private fun writeProgress(state: WebVideoState, newSession: Boolean) {
+    /** [stopped]: a pause or the end; sync then pushes once if the app is hidden (playbackStoppedForSync). */
+    private fun writeProgress(state: WebVideoState, newSession: Boolean, stopped: Boolean = false) {
         val duration = state.bestDurationSec
         val position = if (state.ended && duration > 0) duration else state.positionSec
         lastWrittenPosition = state.positionSec
@@ -1615,6 +1623,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         if (state.channelId.isNotBlank()) metadataWrittenFor = state.videoId
         val snapshot = state
         val isShort = writeMetadata && isPlayerShort(state)
+        localWatchAt = System.currentTimeMillis()
+        // Watching here ends a "Continue" card from before (once per new video, after the write).
+        val lookAfter = newSession && _continueOffer.value != null
         viewModelScope.launch(Dispatchers.IO) { progressMutex.withLock {
             if (writeMetadata) {
                 library.rememberVideo(
@@ -1629,6 +1640,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                 )
             }
             library.recordProgress(snapshot.videoId, position, duration, snapshot.isMusic, newSession)
+            // After the write: it is the change the push carries.
+            if (stopped) playbackStoppedForSync()
+            if (lookAfter) lookForContinueOffer("watching here")
         } }
         if (newSession) {
             val now = System.currentTimeMillis()
@@ -1866,11 +1880,14 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     }
 
     private fun stopBackgroundSession() {
-        if (bgSessionActive) BackgroundPlaybackService.stop(getApplication())
+        val wasActive = bgSessionActive
+        if (wasActive) BackgroundPlaybackService.stop(getApplication())
         bgSessionActive = false
         lastBgSignature = ""
         servicePlaying = false
         endAutoplayGap(GapEnd.USER)
+        // The playback service stopped (the mini-player closed, background play turned off).
+        if (wasActive) playbackStoppedForSync()
     }
 
     // ---- the gap between two videos while the app is hidden ----------------------------------
@@ -2175,6 +2192,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         forgetShortsSeen()
         viewModelScope.launch(Dispatchers.IO) {
             library.clearHistory()
+            // A "Continue" card for a video of that history goes with it.
+            if (_continueOffer.value != null) lookForContinueOffer("history cleared")
             homeTopics.clear()
             offlineDao.clearPlays()
             forYou.clearLog()
@@ -2200,6 +2219,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     fun deleteHistoryEntry(videoId: String) {
         viewModelScope.launch(Dispatchers.IO) {
             library.deleteHistoryEntry(videoId)
+            if (_continueOffer.value?.videoId == videoId) lookForContinueOffer("removed from history")
             homeTopics.remove(videoId)
         }
     }
@@ -3801,6 +3821,22 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     /** "Paste a code" and "Copy code" (Settings → Sync): the clipboard, read only on a tap. */
     private val syncClipboard by lazy { SyncClipboard(getApplication<Application>()) }
 
+    // "Continue on another device" (sync/ContinueRule.kt): a card at the top of Home's For you
+    // and of the You tab for a video just stopped on another synced device. Declared before the
+    // sync controller, whose callback asks for a look.
+    private val _continueOffer = MutableStateFlow<ContinueOffer?>(null)
+    /** The card's offer, or null (setting off, sync off, nothing to continue). */
+    val continueOffer: StateFlow<ContinueOffer?> = _continueOffer.asStateFlow()
+    /**
+     * Why to look again (for test builds' log). One look at a time: a newer reason cancels the one
+     * running, and with it the wait for the shown offer's window to end. No polling.
+     */
+    private val continueLooks = MutableSharedFlow<String>(replay = 1, onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
+    /** The card dismissed or opened last, before the stored setting has it. */
+    @Volatile private var continueDismissedNow: String? = null
+    /** When this device last wrote playback progress (ms since 1970; 0: not since the app started). */
+    @Volatile private var localWatchAt = 0L
+
     private val sync = SyncController(
         engine = syncEngine,
         scope = viewModelScope,
@@ -3825,9 +3861,100 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         saveServerUrl = { url -> setSyncServerUrl(url) },
         // A copied invitation leaves the clipboard with the code on screen (the clipboard on the
         // main thread; at once when already there, as when the app is left).
-        codeHidden = { code -> viewModelScope.launch(Dispatchers.Main.immediate) { syncClipboard.release(code) } }
+        codeHidden = { code -> viewModelScope.launch(Dispatchers.Main.immediate) { syncClipboard.release(code) } },
+        // Another device's watching arrived: maybe a "Continue" card.
+        watchesArrived = { lookForContinueOffer("synced") }
     )
     val syncState: StateFlow<SyncUiState> = sync.state
+
+    init {
+        viewModelScope.launch {
+            continueLooks.collectLatest { reason -> updateContinueOffer(reason) }
+        }
+        // The stored settings read, the setting switched, sync started or stopped: look (again).
+        viewModelScope.launch {
+            combine(
+                _preferencesLoaded,
+                preferences.map { it.continueOffers }.distinctUntilChanged(),
+                syncEngine.status.map { it.on }.distinctUntilChanged()
+            ) { loaded, on, syncOn -> Triple(loaded, on, syncOn) }
+                .distinctUntilChanged()
+                .collect { (loaded, _, _) -> if (loaded) lookForContinueOffer("settings") }
+        }
+    }
+
+    private fun lookForContinueOffer(reason: String) {
+        continueLooks.tryEmit(reason)
+    }
+
+    /**
+     * Looks whether to offer "Continue" ([SyncEngine.continueOffer]: one small query; none while
+     * the setting or sync is off) and shows it; then waits once until its window ends.
+     */
+    private suspend fun updateContinueOffer(reason: String) {
+        var why = reason
+        while (true) {
+            // Until the stored settings are read the default (on) may be wrong: the settings
+            // collector looks once they are.
+            if (!_preferencesLoaded.value) return
+            val p = preferences.value
+            val result = if (!p.continueOffers) {
+                ContinueRule.Result(null, "turned off")
+            } else {
+                val video = _videoState.value
+                val playing = if (video.isPlaying && _playbackSource.value == PlaybackSource.WEB) video.videoId else ""
+                try {
+                    syncEngine.continueOffer(System.currentTimeMillis(), continueDismissedNow ?: p.continueDismissed, playing, localWatchAt)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    ContinueRule.Result(null, "failed: ${e.javaClass.simpleName}")
+                }
+            }
+            _continueOffer.value = result.offer
+            // Test builds only, and never the title or the device's name.
+            if (BuildConfig.DEBUG || BuildConfig.WEBVIEW_DEBUG) {
+                Log.i("StreamShield", "Continue offer: ${if (result.offer != null) "shown" else "none"} ($why: ${result.reason})")
+            }
+            val offer = result.offer ?: return
+            delay((ContinueRule.expiresAt(offer) - System.currentTimeMillis()).coerceAtLeast(0L) + 1_000L)
+            why = "window ended"
+        }
+    }
+
+    /** The card's "Continue": the video from where it was left there. The card goes. */
+    fun openContinueOffer(offer: ContinueOffer) {
+        forgetContinueOffer(offer)
+        openVideo(offer.videoId, offer.positionSec)
+    }
+
+    /** The card's ✕: it goes, and so do older watchings; a newer one is offered again. */
+    fun dismissContinueOffer(offer: ContinueOffer) {
+        forgetContinueOffer(offer)
+        lookForContinueOffer("dismissed")
+    }
+
+    private fun forgetContinueOffer(offer: ContinueOffer) {
+        continueDismissedNow = offer.key
+        if (_continueOffer.value?.key == offer.key) _continueOffer.value = null
+        viewModelScope.launch { prefsRepo.setContinueDismissed(offer.key) }
+    }
+
+    /** Settings → Sync → Continue from other devices. */
+    fun toggleContinueOffers(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setContinueOffers(enabled) }
+    }
+
+    /**
+     * Playback stopped (a pause or end written while hidden, the notification's stop, the
+     * service ending): one push of what waits while the app is hidden, so the other devices can
+     * offer to continue from here (SyncScheduleRule.pushOnPlaybackStopped).
+     */
+    private fun playbackStoppedForSync() {
+        if (sync.onPlaybackStopped() && (BuildConfig.DEBUG || BuildConfig.WEBVIEW_DEBUG)) {
+            Log.i("StreamShield", "Sync: pushed on playback stop")
+        }
+    }
 
     // -------------------------------------------------------------------------------------------
     // Local crash reports (diagnostics/CrashReports.kt): the You tab's card after a crash and

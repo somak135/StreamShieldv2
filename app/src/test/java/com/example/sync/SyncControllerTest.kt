@@ -65,10 +65,13 @@ class SyncControllerTest {
         val cleared: MutableList<Long> = Collections.synchronizedList(ArrayList())
         /** Times the controller said a joined library arrived (Home and Quick picks rebuilt). */
         val arrived = java.util.concurrent.atomic.AtomicInteger()
+        /** Times the controller said another device's watching arrived ("Continue" looks again). */
+        val watches = java.util.concurrent.atomic.AtomicInteger()
         val url = MutableStateFlow(serverUrl)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scopes += it }
         val sync = SyncController(engine, scope, this.url, { scheduled += it }, { notes += it }, { shown += it }, timing,
-            historyCleared = { cleared += it }, libraryArrived = { arrived.incrementAndGet() }, codeHidden = { hidden += it })
+            historyCleared = { cleared += it }, libraryArrived = { arrived.incrementAndGet() }, codeHidden = { hidden += it },
+            watchesArrived = { watches.incrementAndGet() })
 
         fun spaceId(): String = SyncCrypto.deriveKeys((SyncCodec.parseQr(engine.inviteQr()!!) as SyncCodec.Qr.Invite).secret).spaceId
         fun deltas(): Int = box.deltas(spaceId()).size
@@ -552,6 +555,86 @@ class SyncControllerTest {
         p.sync.close()
         assertNull(p.engine.onLocalChange)
         assertNull(p.engine.onHistoryCleared)
+    }
+
+    @Test
+    fun `continue offer round trip`() = runBlocking {
+        val a = started()
+        val b = Phone("Phone B")
+        b.sync.onScanned(a.engine.inviteQr()!!)
+        await("B joined") { b.sync.state.value.on && !b.sync.state.value.busy }
+        assertTrue(a.engine.syncNow().ok)
+        val before = a.watches.get()
+
+        // Watched on B, stopped at 10:00, sent.
+        b.repo.rememberVideo("videoAAAAAA", "A long talk", "UCaaaaaaaaaaaaaaaaaaaaaa", "Talks", 1800, 0, false)
+        b.repo.recordProgress("videoAAAAAA", 600, 1800, isMusic = false, newSession = true)
+        assertTrue(b.engine.syncNow().ok)
+        // Nothing yet on A.
+        assertNull(a.engine.continueOffer(System.currentTimeMillis(), "", "").offer)
+
+        a.sync.syncNow()
+        await("A told") { a.watches.get() > before }
+        idle(a)
+        val offer = a.engine.continueOffer(System.currentTimeMillis(), "", "").offer
+        assertNotNull(offer)
+        assertEquals("videoAAAAAA", offer!!.videoId)
+        assertEquals("Phone B", offer.deviceName)
+        assertEquals(600, offer.positionSec)
+        assertEquals(1800, offer.durationSec)
+        assertEquals("A long talk", offer.title)
+        // B itself is offered nothing: the watching is its own.
+        assertNull(b.engine.continueOffer(System.currentTimeMillis(), "", "").offer)
+        // Dismissed on A: gone.
+        assertNull(a.engine.continueOffer(System.currentTimeMillis(), offer.key, "").offer)
+
+        // A plays it on: its own progress makes the record A's, and the offer goes.
+        a.repo.recordProgress("videoAAAAAA", 610, 1800, isMusic = false, newSession = true)
+        val after = a.engine.continueOffer(System.currentTimeMillis(), "", "")
+        assertNull(after.offer)
+
+        // Sync off: none, without a look at the library.
+        a.engine.stop()
+        assertEquals("sync off", a.engine.continueOffer(System.currentTimeMillis(), "", "").reason)
+    }
+
+    @Test
+    fun `push on playback stop`() = runBlocking {
+        val a = Phone("Phone A", timing = fast.copy(stopGapMs = 400))
+        a.sync.start()
+        await("syncing") { a.sync.state.value.on && !a.sync.state.value.busy }
+        a.sync.onAppVisible(false)
+        idle(a)
+        delay(450) // past the gap since the last sync
+        val before = a.deltas()
+
+        // Nothing waits: no request.
+        val requests = box.requests
+        assertFalse(a.sync.onPlaybackStopped())
+        assertEquals(requests, box.requests)
+
+        // Paused in the background: the progress written goes at once (no timer while hidden).
+        a.repo.recordProgress("videoAAAAAA", 600, 1800, isMusic = false, newSession = true)
+        assertTrue(a.sync.onPlaybackStopped())
+        await("pushed") { a.deltas() == before + 1 }
+        idle(a)
+
+        // Again within the gap: it waits for the next occasion.
+        a.repo.recordProgress("videoAAAAAA", 620, 1800, isMusic = false, newSession = false)
+        assertFalse(a.sync.onPlaybackStopped())
+        delay(450)
+        assertEquals(before + 1, a.deltas())
+        // Past the gap: once more.
+        assertTrue(a.sync.onPlaybackStopped())
+        await("pushed again") { a.deltas() == before + 2 }
+        idle(a)
+
+        // Open: a change goes with the usual debounce, not here.
+        a.sync.onAppVisible(true)
+        idle(a)
+        delay(450)
+        a.repo.recordProgress("videoAAAAAA", 640, 1800, isMusic = false, newSession = false)
+        assertFalse(a.sync.onPlaybackStopped())
     }
 
     @Test

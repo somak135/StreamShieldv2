@@ -96,6 +96,16 @@ data class ShieldPreferencesState(
      * from the code it scans.
      */
     val syncServerUrl: String = "",
+    /**
+     * "Continue from other devices" (Settings → Sync): a card on Home and You for a video just
+     * stopped on another synced device (sync/ContinueRule.kt). On by default; in backups.
+     */
+    val continueOffers: Boolean = true,
+    /**
+     * The last "Continue" card dismissed or opened, as "<videoId>@<last watched>"
+     * ([com.example.sync.ContinueRule.key]); "" = none. This phone's own: not in backups.
+     */
+    val continueDismissed: String = "",
     /** Smart downloads (music only) size in MB; 0 = off. */
     val smartSizeMb: Int = 1024,
     /** Keep the next songs of YouTube Music's queue downloaded while music plays (up-next cache). */
@@ -140,13 +150,14 @@ data class ShieldPreferencesState(
 
     /**
      * The same settings but for the block counters, which are written every few seconds while
-     * requests are refused (also during background playback). The pages' config, which carries
-     * up to 1000 blocked channels and 300 words, is made again only when this is false. Lists
-     * compare by identity first (the repository keeps them while unchanged).
+     * requests are refused (also during background playback), and for the dismissed "Continue"
+     * card, which no page reads. The pages' config, which carries up to 1000 blocked channels and
+     * 300 words, is made again only when this is false. Lists compare by identity first (the
+     * repository keeps them while unchanged).
      */
     fun sameExceptCounts(other: ShieldPreferencesState): Boolean =
-        this === other || copy(adsBlockedCount = 0L, requestsBlockedCount = 0L) ==
-            other.copy(adsBlockedCount = 0L, requestsBlockedCount = 0L)
+        this === other || copy(adsBlockedCount = 0L, requestsBlockedCount = 0L, continueDismissed = "") ==
+            other.copy(adsBlockedCount = 0L, requestsBlockedCount = 0L, continueDismissed = "")
 }
 
 /**
@@ -209,6 +220,8 @@ class UserPreferencesRepository(private val context: Context) {
         val UPDATE_CHECKS = booleanPreferencesKey("update_checks")
         val NIGHTLY_UPDATES = booleanPreferencesKey("nightly_updates")
         val SYNC_SERVER_URL = stringPreferencesKey("sync_server_url")
+        val CONTINUE_OFFERS = booleanPreferencesKey("continue_offers")
+        val CONTINUE_DISMISSED = stringPreferencesKey("continue_dismissed")
         /** Removed settings, deleted once at start ([dropRemovedSettings]). */
         val REMOVED_USB_INSPECTION = booleanPreferencesKey("usb_inspection")
         val SMART_SIZE_MB = intPreferencesKey("smart_size_mb")
@@ -275,6 +288,8 @@ class UserPreferencesRepository(private val context: Context) {
             updateChecks = prefs[Keys.UPDATE_CHECKS] ?: true,
             nightlyUpdates = prefs[Keys.NIGHTLY_UPDATES] ?: false,
             syncServerUrl = prefs[Keys.SYNC_SERVER_URL] ?: "",
+            continueOffers = prefs[Keys.CONTINUE_OFFERS] ?: true,
+            continueDismissed = prefs[Keys.CONTINUE_DISMISSED] ?: "",
             smartSizeMb = prefs[Keys.SMART_SIZE_MB] ?: 1024,
             upNextCacheEnabled = prefs[Keys.UP_NEXT_CACHE] ?: true,
             stillWatchingMinutes = SleepRule.clampStillWatching(
@@ -368,6 +383,7 @@ class UserPreferencesRepository(private val context: Context) {
         .put("updateChecks", p.updateChecks)
         .put("nightlyUpdates", p.nightlyUpdates)
         .put("syncServerUrl", p.syncServerUrl)
+        .put("continueOffers", p.continueOffers)
         .put("smartSizeMb", p.smartSizeMb)
         .put("upNextCacheEnabled", p.upNextCacheEnabled)
         .put("stillWatchingMinutes", p.stillWatchingMinutes)
@@ -406,6 +422,7 @@ class UserPreferencesRepository(private val context: Context) {
             bool("askEnabled", Keys.ASK_ENABLED)
             bool("updateChecks", Keys.UPDATE_CHECKS)
             bool("nightlyUpdates", Keys.NIGHTLY_UPDATES)
+            bool("continueOffers", Keys.CONTINUE_OFFERS)
             if (json.has("askLanguage")) prefs[Keys.ASK_LANGUAGE] = AskPrompts.language(json.optString("askLanguage"))
             // Only an address: a backup from a phone that used the build's own keeps the one set here.
             json.optString("syncServerUrl").trim().takeIf { it.isNotEmpty() }?.let { prefs[Keys.SYNC_SERVER_URL] = it }
@@ -537,6 +554,16 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setNightlyUpdates(enabled: Boolean) {
         context.dataStore.edit { it[Keys.NIGHTLY_UPDATES] = enabled }
+    }
+
+    /** "Continue from other devices" (Settings → Sync). */
+    suspend fun setContinueOffers(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.CONTINUE_OFFERS] = enabled }
+    }
+
+    /** The "Continue" card dismissed or opened last ([com.example.sync.ContinueRule.key]). */
+    suspend fun setContinueDismissed(key: String) {
+        context.dataStore.edit { it[Keys.CONTINUE_DISMISSED] = key }
     }
 
     /** Library sync's post box address; blank = the build's own. */

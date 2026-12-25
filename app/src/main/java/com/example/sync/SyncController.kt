@@ -98,8 +98,9 @@ fun syncStatusLine(s: SyncUiState, now: Long = System.currentTimeMillis()): Stri
  * Library sync as the app uses it: when to sync ([SyncScheduleRule]), what Settings shows
  * ([state]) and the actions behind Settings → Sync. The ViewModel makes one around the app's one
  * [SyncEngine] and passes the activity's visibility ([onAppVisible]); the engine reports local
- * changes through [SyncEngine.onLocalChange] and history cleared on another device through
- * [SyncEngine.onHistoryCleared], which this sets (and [close] clears).
+ * changes through [SyncEngine.onLocalChange], history cleared on another device through
+ * [SyncEngine.onHistoryCleared] and videos watched there through [SyncEngine.onWatchesArrived],
+ * which this sets (and [close] clears).
  *
  * Every method may be called from any thread. Actions report their result through [notify] (the
  * app's banner); automatic syncs are silent, their failures show in the status line.
@@ -140,7 +141,12 @@ class SyncController(
      * app was left, sync stopped): a copy of it comes off the clipboard ([SyncClipboard.release]).
      * Called on the thread that hid it.
      */
-    private val codeHidden: (String) -> Unit = {}
+    private val codeHidden: (String) -> Unit = {},
+    /**
+     * A sync brought watch records from another device ([SyncEngine.onWatchesArrived]): look
+     * again whether to offer "Continue on another device". Called on any thread; keep it short.
+     */
+    private val watchesArrived: () -> Unit = {}
 ) {
     private data class Local(
         val working: String? = null,
@@ -211,10 +217,12 @@ class SyncController(
 
     private val localChange: () -> Unit = { onLocalChange() }
     private val clearedElsewhere: (Long) -> Unit = { before -> historyCleared(before) }
+    private val watchesElsewhere: () -> Unit = { watchesArrived() }
 
     init {
         engine.onLocalChange = localChange
         engine.onHistoryCleared = clearedElsewhere
+        engine.onWatchesArrived = watchesElsewhere
         scheduleBackground(engine.isOn)
         scope.launch {
             engine.refreshStatus()
@@ -227,6 +235,7 @@ class SyncController(
     fun close() {
         if (engine.onLocalChange === localChange) engine.onLocalChange = null
         if (engine.onHistoryCleared === clearedElsewhere) engine.onHistoryCleared = null
+        if (engine.onWatchesArrived === watchesElsewhere) engine.onWatchesArrived = null
         synchronized(lock) { pushJob?.cancel() }
     }
 
@@ -280,6 +289,18 @@ class SyncController(
             if (!visible) return
         }
         schedulePush()
+    }
+
+    /**
+     * Playback stopped (a pause or end written to the history, or the playback service stopped):
+     * while the app is hidden, what waits is pushed once ([SyncScheduleRule.pushOnPlaybackStopped]),
+     * so another device can offer to continue from here. True when that push was started.
+     */
+    fun onPlaybackStopped(): Boolean {
+        if (!engine.isOn) return false
+        val push = synchronized(lock) { SyncScheduleRule.pushOnPlaybackStopped(visible, changed, lastSyncAt, now(), timing.stopGapMs) }
+        if (push) autoSync()
+        return push
     }
 
     private fun schedulePush() {

@@ -121,6 +121,10 @@ fun LibraryScreen(
     /** The last crash's report, until dismissed (diagnostics/CrashReports.kt). */
     crash: com.example.diagnostics.CrashReport? = null,
     onDismissCrash: () -> Unit = {},
+    /** "Continue on another device" (sync/ContinueRule.kt): the card at the top, or null. */
+    continueOffer: com.example.sync.ContinueOffer? = null,
+    onOpenContinue: (com.example.sync.ContinueOffer) -> Unit = {},
+    onDismissContinue: (com.example.sync.ContinueOffer) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     when (route) {
@@ -139,6 +143,9 @@ fun LibraryScreen(
             onDismissNotice = onDismissNotice,
             crash = crash,
             onDismissCrash = onDismissCrash,
+            continueOffer = continueOffer,
+            onOpenContinue = onOpenContinue,
+            onDismissContinue = onDismissContinue,
             modifier = modifier
         )
         // Shown by the activity (DownloadsScreen); nothing to draw here.
@@ -189,6 +196,9 @@ private fun LibraryRoot(
     onDismissNotice: (String) -> Unit,
     crash: com.example.diagnostics.CrashReport?,
     onDismissCrash: () -> Unit,
+    continueOffer: com.example.sync.ContinueOffer?,
+    onOpenContinue: (com.example.sync.ContinueOffer) -> Unit,
+    onDismissContinue: (com.example.sync.ContinueOffer) -> Unit,
     modifier: Modifier
 ) {
     var creating by remember { mutableStateOf(false) }
@@ -209,7 +219,18 @@ private fun LibraryRoot(
             }
         }
 
-        // A note about a YouTube breakage first, then the update that may fix it, then a crash.
+        // A video just stopped on another device on top (under the title, so at the top of the
+        // list it shows as it arrives); then a note about a YouTube breakage, the update that
+        // may fix it, and a crash.
+        if (continueOffer != null) {
+            item(key = "continue_card") {
+                com.example.ui.components.ContinueCard(
+                    continueOffer,
+                    onOpen = { onOpenContinue(continueOffer) },
+                    onDismiss = { onDismissContinue(continueOffer) }
+                )
+            }
+        }
         update.notice?.let { notice ->
             item(key = "notice_card") { ReleaseNoticeCard(notice, onDismiss = { onDismissNotice(notice.id) }) }
         }

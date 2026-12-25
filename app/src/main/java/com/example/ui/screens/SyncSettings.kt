@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.MarkunreadMailbox
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Sync
@@ -72,6 +73,7 @@ import com.example.ui.components.SettingBlock
 import com.example.ui.components.SettingDivider
 import com.example.ui.components.SettingNote
 import com.example.ui.components.SettingRow
+import com.example.ui.components.SettingSwitchRow
 import com.example.ui.components.SettingTextAction
 import com.example.ui.components.flareTint
 import java.net.URI
@@ -123,8 +125,14 @@ class SyncSettingsActions(
     /** A new post box address; blank = the build's own. */
     val onSetServerUrl: (String) -> Unit = {},
     /** The check code's dialog (after answering a computer's code) was closed. */
-    val onDismissCheckCode: () -> Unit = {}
+    val onDismissCheckCode: () -> Unit = {},
+    /** "Continue from other devices" switched. */
+    val onToggleContinueOffers: (Boolean) -> Unit = {}
 )
+
+/** Settings → Sync → the "Continue" card's switch (sync/ContinueRule.kt). */
+internal const val CONTINUE_OFFERS_TITLE = "Continue from other devices"
+internal const val CONTINUE_OFFERS_DESCRIPTION = "A card on Home and You for a video you just stopped elsewhere"
 
 /** Off: what sync does (the owner's wording). */
 internal const val SYNC_OFF_DESCRIPTION = "History, subscriptions, likes and playlists across your devices, encrypted"
@@ -160,7 +168,9 @@ internal fun SyncSettingsCard(
     customServerUrl: String,
     /** The build's own post box (BuildConfig.SYNC_URL; "" = none). */
     buildServerUrl: String,
-    actions: SyncSettingsActions
+    actions: SyncSettingsActions,
+    /** "Continue from other devices" (shown while syncing). */
+    continueOffers: Boolean = true
 ) {
     var inviteSheet by rememberSaveable { mutableStateOf(false) }
     var devicesSheet by rememberSaveable { mutableStateOf(false) }
@@ -268,6 +278,15 @@ internal fun SyncSettingsCard(
                         devicesSheet = true
                     }
                     .testTag("sync_devices")
+            )
+            SettingDivider()
+            SettingSwitchRow(
+                title = CONTINUE_OFFERS_TITLE,
+                subtitle = CONTINUE_OFFERS_DESCRIPTION,
+                icon = Icons.Default.PlayCircleOutline,
+                checked = continueOffers,
+                onCheckedChange = actions.onToggleContinueOffers,
+                testTag = "sync_continue_offers"
             )
             SettingDivider()
             SettingRow(

@@ -582,7 +582,8 @@ fun SettingsScreen(
                         state = sync,
                         customServerUrl = preferences.syncServerUrl,
                         buildServerUrl = BuildConfig.SYNC_URL,
-                        actions = syncActions
+                        actions = syncActions,
+                        continueOffers = preferences.continueOffers
                     )
                 }
 
