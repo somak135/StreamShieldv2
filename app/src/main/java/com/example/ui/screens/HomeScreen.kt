@@ -91,6 +91,8 @@ import com.example.ui.components.EmptyState
 import com.example.ui.components.FeedVideoCard
 import com.example.ui.components.HideOnScrollLayout
 import com.example.ui.components.HideOnScrollState
+import com.example.ui.components.LocalHideOnScroll
+import com.example.ui.components.leadingSlot
 import com.example.ui.components.MenuAction
 import com.example.ui.components.SearchScreen
 import com.example.ui.theme.BrandAccent
@@ -402,16 +404,20 @@ private fun ForYouPage(
         }
     }
     val now = remember(generation) { System.currentTimeMillis() }
+    val bar = LocalHideOnScroll.current
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = top + 8.dp, bottom = 16.dp)) {
         // Always the first item, a sliver without an offer: the list keeps its place by its first
         // visible item, so a card arriving above a scrolled list does not move it, and at the top
         // (this item first) the card shows and pushes the list down. The item count before For
-        // you's videos never changes, so the saved place of the list stays right.
+        // you's videos never changes, so the saved place of the list stays right. The hiding top
+        // bar is told its height, so near the top it still follows the first video.
         item(key = "continue_card") {
-            if (continueOffer != null) {
-                ContinueCard(continueOffer, onOpen = { onOpenContinue(continueOffer) }, onDismiss = { onDismissContinue(continueOffer) })
-            } else {
-                Spacer(modifier = Modifier.fillMaxWidth().height(1.dp))
+            Box(modifier = Modifier.leadingSlot(bar, listState)) {
+                if (continueOffer != null) {
+                    ContinueCard(continueOffer, onOpen = { onOpenContinue(continueOffer) }, onDismiss = { onDismissContinue(continueOffer) })
+                } else {
+                    Spacer(modifier = Modifier.fillMaxWidth().height(1.dp))
+                }
             }
         }
         if (refreshing && forYou.isNotEmpty()) item(key = "for_you_refreshing") { Spinner("Finding videos for you…") }

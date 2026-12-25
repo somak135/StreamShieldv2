@@ -105,27 +105,28 @@ class LibraryRepository(
 
     /**
      * Records the playback position. [newSession] is true for the first write after the video
-     * started playing; it increments the play count.
+     * started playing; it increments the play count. Returns the entry as written (what its
+     * watch record carries to the other devices), or null for a blank id.
      */
-    suspend fun recordProgress(videoId: String, positionSec: Int, durationSec: Int, isMusic: Boolean, newSession: Boolean) {
-        if (videoId.isBlank()) return
+    suspend fun recordProgress(videoId: String, positionSec: Int, durationSec: Int, isMusic: Boolean, newSession: Boolean): WatchEntryEntity? {
+        if (videoId.isBlank()) return null
         val time = now()
         val old = dao.getWatchEntry(videoId)
         val duration = if (durationSec > 0) durationSec else old?.durationSec ?: 0
         val fraction = if (duration > 0) (positionSec.toFloat() / duration).coerceIn(0f, 1f) else 0f
-        dao.upsertWatchEntry(
-            WatchEntryEntity(
-                videoId = videoId,
-                positionSec = positionSec.coerceAtLeast(0),
-                durationSec = duration,
-                watchedFraction = maxOf(fraction, old?.watchedFraction ?: 0f),
-                firstWatchedAt = old?.firstWatchedAt ?: time,
-                lastWatchedAt = time,
-                playCount = (old?.playCount ?: 0) + if (newSession) 1 else 0,
-                isMusic = isMusic || old?.isMusic == true
-            )
+        val entry = WatchEntryEntity(
+            videoId = videoId,
+            positionSec = positionSec.coerceAtLeast(0),
+            durationSec = duration,
+            watchedFraction = maxOf(fraction, old?.watchedFraction ?: 0f),
+            firstWatchedAt = old?.firstWatchedAt ?: time,
+            lastWatchedAt = time,
+            playCount = (old?.playCount ?: 0) + if (newSession) 1 else 0,
+            isMusic = isMusic || old?.isMusic == true
         )
+        dao.upsertWatchEntry(entry)
         sync.watchChanged(videoId)
+        return entry
     }
 
     suspend fun recentHistory(limit: Int): List<WatchedVideo> = dao.recentHistory(limit)

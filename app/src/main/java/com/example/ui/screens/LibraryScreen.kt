@@ -221,9 +221,11 @@ private fun LibraryRoot(
 
         // A video just stopped on another device on top (under the title, so at the top of the
         // list it shows as it arrives); then a note about a YouTube breakage, the update that
-        // may fix it, and a crash.
-        if (continueOffer != null) {
-            item(key = "continue_card") {
+        // may fix it, and a crash. The card's item is always there, empty (no height) without
+        // an offer: the rows below have no keys, so a card coming or going above a scrolled list
+        // would move it by a row, and the list's saved place (by index) would come back one off.
+        item(key = "continue_card") {
+            if (continueOffer != null) {
                 com.example.ui.components.ContinueCard(
                     continueOffer,
                     onOpen = { onOpenContinue(continueOffer) },

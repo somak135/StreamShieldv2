@@ -159,6 +159,31 @@ class ContinueRuleTest {
     }
 
     @Test
+    fun `each look carries its own time, so the card's age is new`() {
+        val first = assertOffer(decide(watch()).offer)
+        assertEquals(now, first.checkedAt)
+        // The same record looked at again 40 minutes later: a different value (the card redraws).
+        val later = assertOffer(decide(watch(), at = now + 40 * min).offer)
+        assertEquals(first.key, later.key)
+        assertEquals(false, first == later)
+        assertEquals("From 10:00 on Laptop · 45 min ago", ContinueRule.detailLine(later, later.checkedAt))
+    }
+
+    @Test
+    fun `only a watching another device could offer is worth a push when it stops`() {
+        // A video paused part way.
+        assertEquals(true, ContinueRule.couldOffer(600, 1800, 0.33f, isMusic = false))
+        // A song paused or ended, a video that ended (p = n), the last 10 s, 90 % reached before.
+        assertEquals(false, ContinueRule.couldOffer(100, 200, 0.5f, isMusic = true))
+        assertEquals(false, ContinueRule.couldOffer(1800, 1800, 1f, isMusic = false))
+        assertEquals(false, ContinueRule.couldOffer(1795, 1800, 0.99f, isMusic = false))
+        assertEquals(false, ContinueRule.couldOffer(600, 1800, 0.95f, isMusic = false))
+        // Just started (under 10 s), a live stream without a length.
+        assertEquals(false, ContinueRule.couldOffer(5, 1800, 0f, isMusic = false))
+        assertEquals(false, ContinueRule.couldOffer(600, 0, 0f, isMusic = false))
+    }
+
+    @Test
     fun `a dismissed key is the video and its last watched time`() {
         assertEquals("abcDEF12345@1767000000000", ContinueRule.key("abcDEF12345", 1_767_000_000_000L))
         assertEquals(1_767_000_000_000L, ContinueRule.dismissedAt("abcDEF12345@1767000000000"))

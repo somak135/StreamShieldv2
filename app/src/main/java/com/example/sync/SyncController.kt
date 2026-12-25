@@ -204,6 +204,11 @@ class SyncController(
     private var pushJob: Job? = null
     private var syncJob: Job? = null
     private var syncAgain = false
+    /**
+     * Playback stopped while the app was hidden and a sync ran ([onPlaybackStopped]): if that
+     * sync ends well with records still waiting, it missed the stop, and one more runs at once.
+     */
+    private var stoppedDuringSync = false
     private var inviteJob: Job? = null
     /**
      * The key of a setup that stopped for something the person fixes on Cloudflare's side (an
@@ -292,14 +297,31 @@ class SyncController(
     }
 
     /**
-     * Playback stopped (a pause or end written to the history, or the playback service stopped):
-     * while the app is hidden, what waits is pushed once ([SyncScheduleRule.pushOnPlaybackStopped]),
-     * so another device can offer to continue from here. True when that push was started.
+     * Playback stopped (a pause written to the history that another device could offer, or the
+     * playback service stopped): while the app is hidden, what waits is pushed once
+     * ([SyncScheduleRule.pushOnPlaybackStopped]), so another device can offer to continue from
+     * here. A sync running then (the push on leaving the app) usually takes the stop along (its
+     * push reads the waiting records again after each batch); if it ends with records still
+     * waiting, one more runs right after it ([stoppedDuringSync]), instead of the stop waiting
+     * for the app to come back or the hourly sync. True when that push was started or may follow
+     * the running one.
      */
     fun onPlaybackStopped(): Boolean {
         if (!engine.isOn) return false
-        val push = synchronized(lock) { SyncScheduleRule.pushOnPlaybackStopped(visible, changed, lastSyncAt, now(), timing.stopGapMs) }
-        if (push) autoSync()
+        var due = false
+        val push = synchronized(lock) {
+            due = SyncScheduleRule.pushOnPlaybackStopped(visible, changed, lastSyncAt, now(), timing.stopGapMs)
+            when {
+                due -> true
+                // Only the gap said no, because of the sync running now: see its end.
+                !visible && changed && syncJob?.isActive == true -> {
+                    stoppedDuringSync = true
+                    true
+                }
+                else -> false
+            }
+        }
+        if (due) autoSync()
         return push
     }
 
@@ -328,7 +350,15 @@ class SyncController(
             startedSync()
             val job = scope.launch {
                 val result = engine.syncNow()
-                if (!result.ok) synchronized(lock) { changed = true }
+                synchronized(lock) {
+                    if (!result.ok) {
+                        changed = true
+                    } else if (stoppedDuringSync && engine.status.value.pending > 0) {
+                        // Playback stopped while this ran, after its push read the last records.
+                        syncAgain = true
+                    }
+                    stoppedDuringSync = false
+                }
             }
             syncJob = job
             job.invokeOnCompletion {

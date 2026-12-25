@@ -39,7 +39,13 @@ data class ContinueOffer(
     /** The other device's name as sync knows it, or [ContinueRule.UNKNOWN_DEVICE]. */
     val deviceName: String,
     /** `l` of the record: when it was left there (the other device's clock). */
-    val watchedAt: Long
+    val watchedAt: Long,
+    /**
+     * When the app last looked (ms since 1970; 0: not known): the card's "N min ago" counts to
+     * it. Each look sets it, so an offer looked at again (the app back in front) is a new value
+     * and the card's age is not the one from when it first appeared.
+     */
+    val checkedAt: Long = 0L
 ) {
     /** What dismissing it stores ([ContinueRule.key]). */
     val key: String get() = ContinueRule.key(videoId, watchedAt)
@@ -79,7 +85,8 @@ data class ContinueOffer(
  * sent again with its old `d` (SPEC 7). So an old watching that arrives now offers nothing.
  *
  * **Output**: one [ContinueOffer] (position = `p`, device name from the names, else
- * [UNKNOWN_DEVICE]) or none, with a short reason for test builds' log (no title, no name).
+ * [UNKNOWN_DEVICE], [ContinueOffer.checkedAt] = now) or none, with a short reason for test
+ * builds' log (no title, no name).
  */
 object ContinueRule {
     /** How long after it was left on the other device a video is offered. */
@@ -103,6 +110,14 @@ object ContinueRule {
     /** `l` of a dismissed key, or null for none (or one that cannot be read). */
     fun dismissedAt(key: String): Long? = key.substringAfterLast('@', "").toLongOrNull()
 
+    /**
+     * Whether a watching with these `p`, `n`, `f`, `m` can be offered at all ([ResumeRule.resumeAt]
+     * above 0). Also what makes playback stopping here worth a push of its own: a song, a video
+     * that ended or the moment between two videos would be offered nowhere.
+     */
+    fun couldOffer(positionSec: Int, durationSec: Int, watchedFraction: Float, isMusic: Boolean): Boolean =
+        ResumeRule.resumeAt(positionSec, durationSec, watchedFraction, isMusic) > 0
+
     /** See [ContinueRule]. */
     fun decide(
         candidates: List<ContinueCandidate>,
@@ -125,7 +140,7 @@ object ContinueRule {
                 c.tombstone -> "removed"
                 c.lastWatchedAt > now + SKEW_MS -> "in the future"
                 now - c.lastWatchedAt > WINDOW_MS -> "too old"
-                ResumeRule.resumeAt(c.positionSec, c.durationSec, c.watchedFraction, c.isMusic) <= 0 -> "would start at 0:00"
+                !couldOffer(c.positionSec, c.durationSec, c.watchedFraction, c.isMusic) -> "would start at 0:00"
                 localAt >= c.lastWatchedAt -> "watched here since"
                 dismissedUpTo != null && c.lastWatchedAt <= dismissedUpTo -> "dismissed"
                 c.videoId == playingVideoId -> "playing here"
@@ -139,7 +154,8 @@ object ContinueRule {
                     positionSec = c.positionSec,
                     durationSec = c.durationSec,
                     deviceName = deviceNames[c.device]?.takeIf { it.isNotBlank() } ?: UNKNOWN_DEVICE,
-                    watchedAt = c.lastWatchedAt
+                    watchedAt = c.lastWatchedAt,
+                    checkedAt = now
                 )
                 return Result(offer, if (reason == null) "newest from another device" else "older one; newest $reason")
             }

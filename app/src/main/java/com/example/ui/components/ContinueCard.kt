@@ -37,8 +37,9 @@ import com.example.sync.ContinueRule
  */
 @Composable
 internal fun ContinueCard(offer: ContinueOffer, onOpen: () -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
-    // "5 min ago" as of when the card appeared (no ticking clock).
-    val now = remember(offer) { System.currentTimeMillis() }
+    // "5 min ago" as of the app's last look (each look, also when the app comes back to the
+    // front, gives a new checkedAt); no ticking clock.
+    val now = remember(offer) { offer.checkedAt.takeIf { it > 0L } ?: System.currentTimeMillis() }
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,

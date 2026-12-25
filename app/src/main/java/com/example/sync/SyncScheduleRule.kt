@@ -13,9 +13,12 @@ package com.example.sync
  *   with it, a video playing costs one small request every 2 minutes.
  * - **Going to the background**: push only when something waits to be sent (no request otherwise).
  * - **Playback stopping while the app is hidden** (paused from the notification, the lock screen
- *   or headphones, a video ending, the player closed): one push of what waits, unless a sync
- *   started less than [Timing.stopGapMs] ago, so the other devices can offer "Continue" from
- *   where it stopped (the owner's decision, December 2026). Never per progress write, no timer.
+ *   or headphones part way through a video, the player closed): one push of what waits, unless
+ *   a sync started less than [Timing.stopGapMs] ago (one still running then is followed by one
+ *   more), so the other devices can offer "Continue" from where it stopped (the owner's
+ *   decision, December 2026). Not for a song, a video that ended or the moment between two
+ *   videos, which no device would offer ([ContinueRule.couldOffer]). Never per progress write,
+ *   no timer.
  * - Hourly from [SyncWorker], with a network.
  */
 object SyncScheduleRule {

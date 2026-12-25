@@ -1313,8 +1313,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                     bgSessionActive = false
                     lastBgSignature = ""
                     servicePlaying = false
-                    // Stopped from the notification: another device can continue from here.
-                    playbackStoppedForSync()
+                    // No push here: it would start before the pause reaches the history. The
+                    // pause that follows is written and pushes (writeProgress).
                 }
             }
         }
@@ -1614,7 +1614,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         writeProgress(state, newSession = newVideo, stopped = pausedOrEnded)
     }
 
-    /** [stopped]: a pause or the end; sync then pushes once if the app is hidden (playbackStoppedForSync). */
+    /**
+     * [stopped]: a pause or the end; sync then pushes once if the app is hidden and the entry
+     * written could be offered on another device (playbackStoppedForSync).
+     */
     private fun writeProgress(state: WebVideoState, newSession: Boolean, stopped: Boolean = false) {
         val duration = state.bestDurationSec
         val position = if (state.ended && duration > 0) duration else state.positionSec
@@ -1639,9 +1642,15 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                     isShort = isShort
                 )
             }
-            library.recordProgress(snapshot.videoId, position, duration, snapshot.isMusic, newSession)
-            // After the write: it is the change the push carries.
-            if (stopped) playbackStoppedForSync()
+            val written = library.recordProgress(snapshot.videoId, position, duration, snapshot.isMusic, newSession)
+            // After the write: it is the change the push carries. Only a stop another device
+            // could offer: a song, a video that ended or the moment between two videos (each
+            // track of background listening) waits for the next regular sync.
+            if (stopped && written != null &&
+                ContinueRule.couldOffer(written.positionSec, written.durationSec, written.watchedFraction, written.isMusic)
+            ) {
+                playbackStoppedForSync()
+            }
             if (lookAfter) lookForContinueOffer("watching here")
         } }
         if (newSession) {
@@ -3897,7 +3906,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             // Until the stored settings are read the default (on) may be wrong: the settings
             // collector looks once they are.
             if (!_preferencesLoaded.value) return
-            val p = preferences.value
+            // The stored values, not [preferences]: the loaded flag is set just before that
+            // holds them, so a look started then could read the defaults (a card dismissed
+            // before the process ended would come back). DataStore keeps them in memory: cheap.
+            val p = prefsRepo.preferencesFlow.first()
             val result = if (!p.continueOffers) {
                 ContinueRule.Result(null, "turned off")
             } else {
@@ -3946,9 +3958,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     }
 
     /**
-     * Playback stopped (a pause or end written while hidden, the notification's stop, the
-     * service ending): one push of what waits while the app is hidden, so the other devices can
-     * offer to continue from here (SyncScheduleRule.pushOnPlaybackStopped).
+     * Playback stopped (a pause written that another device could offer, the playback service
+     * ending): one push of what waits while the app is hidden, so the other devices can offer to
+     * continue from here (SyncScheduleRule.pushOnPlaybackStopped; right after a sync that is
+     * running, if that one may have missed the stop).
      */
     private fun playbackStoppedForSync() {
         if (sync.onPlaybackStopped() && (BuildConfig.DEBUG || BuildConfig.WEBVIEW_DEBUG)) {
