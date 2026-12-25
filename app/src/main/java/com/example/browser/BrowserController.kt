@@ -740,7 +740,12 @@ class BrowserController(
             // The Lyrics sheet shows synced lyrics of the song here: the page gets the line times
             // once and reports the line playing when it changes; otherwise nothing is reported.
             viewModel.lyricPageTimes.collect { pushLyricTimes() }
+        }
+        activity.lifecycleScope.launch {
             // "Show dislike count": the video's estimate, shown by its Dislike button (shield.js).
+            // A coroutine of its own: a StateFlow's collect never returns, so a collect after
+            // another one in the same block never ran, and a count reached the page only with
+            // onPageFinished (never for a video opened in the loaded page, or one turned on there).
             viewModel.playerDislikes.collect { pushDislikes() }
         }
         activity.lifecycleScope.launch {
