@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The music widget's picture in the widget list before Android 12 (12+ draws
+  layout/widget_music_preview instead): the strip in the light theme, song picture, title and
+  artist as bars, previous / play / next.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="250dp"
+    android:height="64dp"
+    android:viewportWidth="250"
+    android:viewportHeight="64">
+    <path
+        android:fillColor="#FCFAF4"
+        android:strokeColor="#E3E1DC"
+        android:strokeWidth="1"
+        android:pathData="M16,0.5H234A15.5,15.5 0 0 1 249.5,16V48A15.5,15.5 0 0 1 234,63.5H16A15.5,15.5 0 0 1 0.5,48V16A15.5,15.5 0 0 1 16,0.5Z" />
+    <path
+        android:fillColor="#EFEEE8"
+        android:pathData="M16,8H48A8,8 0 0 1 56,16V48A8,8 0 0 1 48,56H16A8,8 0 0 1 8,48V16A8,8 0 0 1 16,8Z" />
+    <group
+        android:translateX="20"
+        android:translateY="20">
+        <path
+            android:fillColor="#606060"
+            android:pathData="M12,3v10.55c-0.59,-0.34 -1.27,-0.55 -2,-0.55 -2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4V7h4V3h-6z" />
+    </group>
+    <path
+        android:fillColor="#0F0F0F"
+        android:pathData="M72,20H136A4,4 0 0 1 140,24A4,4 0 0 1 136,28H72A4,4 0 0 1 68,24A4,4 0 0 1 72,20Z" />
+    <path
+        android:fillColor="#606060"
+        android:pathData="M71,36H113A3,3 0 0 1 116,39A3,3 0 0 1 113,42H71A3,3 0 0 1 68,39A3,3 0 0 1 71,36Z" />
+    <group
+        android:translateX="148"
+        android:translateY="20">
+        <path
+            android:fillColor="#0F0F0F"
+            android:pathData="M6,6h2v12L6,18zM9.5,12l8.5,6L18,6z" />
+    </group>
+    <path
+        android:fillColor="#C8473A"
+        android:pathData="M196,14A18,18 0 1 1 195.99,14Z" />
+    <group
+        android:translateX="184"
+        android:translateY="20">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M8,5v14l11,-7z" />
+    </group>
+    <group
+        android:translateX="220"
+        android:translateY="20">
+        <path
+            android:fillColor="#0F0F0F"
+            android:pathData="M6,18l8.5,-6L6,6v12zM16,6v12h2V6h-2z" />
+    </group>
+</vector>

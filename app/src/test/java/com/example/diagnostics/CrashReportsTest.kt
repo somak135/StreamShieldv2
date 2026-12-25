@@ -104,6 +104,19 @@ class CrashReportsTest {
     }
 
     @Test
+    fun `ListenBrainz tokens are taken out, even ones of digits or letters only`() {
+        val text = CrashReports.redact(
+            "submit failed with Token 0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0 and 12345678-1234-1234-1234-123456789012 " +
+                "and abcdefab-cdef-abcd-efab-cdefabcdefab at https://api.listenbrainz.org/1/submit-listens"
+        )
+        assertFalse(text, text.contains("0f1e2d3c") || text.contains("12345678-") || text.contains("abcdefab-"))
+        assertEquals(3, Regex("<long value>").findAll(text).count())
+        // ListenBrainz's own address says nothing about the person; its path is still dropped.
+        assertTrue(text, text.contains("https://api.listenbrainz.org/…"))
+        assertFalse(text, text.contains("submit-listens"))
+    }
+
+    @Test
     fun `files on the phone keep only their kind, since their names are titles`() {
         // Android's own wording (libcore): "<path>: open failed: ENOENT (No such file or directory)".
         val song = CrashReports.redact(

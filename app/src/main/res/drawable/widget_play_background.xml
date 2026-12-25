@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The widget's play button: a disc in the logo's gradient, gold to orchid (as Settings' switches). -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <gradient
+        android:angle="0"
+        android:endColor="@color/widget_accent_end"
+        android:startColor="@color/widget_accent_start"
+        android:type="linear" />
+</shape>

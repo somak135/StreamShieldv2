@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The music widget (widget/MusicWidget.kt) in the app's light theme: the cream (DaylightBg, also
+  in colors_window.xml and shield.js), YouTube's text greys and the logo's colours deepened for
+  the cream (ui/theme/Color.kt). values-night has the dark theme's. The widget follows the
+  phone's light or dark mode (the home screen draws it).
+-->
+<resources>
+    <color name="widget_background">#FCFAF4</color>
+    <color name="widget_text">#0F0F0F</color>
+    <color name="widget_text_secondary">#606060</color>
+    <!-- Behind the song's picture while it loads (DaylightSurfaceVariant). -->
+    <color name="widget_art_placeholder">#EFEEE8</color>
+    <!-- The play button: the logo's gradient, gold to orchid (FlareGoldDeep, FlareOrchidDeep). -->
+    <color name="widget_accent_start">#A26B12</color>
+    <color name="widget_accent_end">#9B4DB5</color>
+    <color name="widget_on_accent">#FFFFFF</color>
+</resources>

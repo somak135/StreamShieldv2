@@ -38,6 +38,7 @@ class BackgroundPlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
         createNotificationChannel()
         mediaSession = MediaSessionCompat(this, "StreamShield").apply {
             setCallback(object : MediaSessionCompat.Callback() {
@@ -50,6 +51,8 @@ class BackgroundPlaybackService : Service() {
             setSessionActivity(openAppIntent())
             isActive = true
         }
+        // The music widget's buttons reach the player through this service: drawn live again.
+        com.example.widget.MusicWidget.refreshAsync(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -104,10 +107,17 @@ class BackgroundPlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        isRunning = false
         releaseWakeLock()
         mediaSession.isActive = false
         mediaSession.release()
         getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+        // The widget's buttons no longer reach a player: its Play opens the app instead. Drawn
+        // at once: after a swipe from Recents the process may end soon.
+        try {
+            com.example.widget.MusicWidget.refreshNow(this)
+        } catch (_: Exception) {
+        }
         super.onDestroy()
     }
 
@@ -280,6 +290,33 @@ class BackgroundPlaybackService : Service() {
         private const val EXTRA_ARTIST = "extra_artist"
         private const val EXTRA_DURATION = "extra_duration"
         private const val EXTRA_PLAYING = "extra_playing"
+
+        /** The service runs in this process (the music widget's buttons reach the player only then). */
+        @Volatile
+        var isRunning = false
+            internal set
+
+        /**
+         * A control from the music widget, handled as the notification's buttons are (the
+         * service is running: [isRunning]). Falls back to the players directly if Android
+         * refuses.
+         */
+        fun control(context: Context, command: PlaybackCommand) {
+            val action = when (command) {
+                PlaybackCommand.PLAY -> ACTION_PLAY
+                PlaybackCommand.PAUSE -> ACTION_PAUSE
+                PlaybackCommand.NEXT -> ACTION_NEXT
+                PlaybackCommand.PREVIOUS -> ACTION_PREVIOUS
+                PlaybackCommand.STOP -> ACTION_STOP
+                PlaybackCommand.TOGGLE -> null
+            }
+            try {
+                if (action == null) throw IllegalArgumentException()
+                context.startService(Intent(context, BackgroundPlaybackService::class.java).setAction(action))
+            } catch (_: Exception) {
+                PlaybackCommands.send(command)
+            }
+        }
 
         /**
          * Mirrors the page's playback state. [alreadyRunning] selects startService over

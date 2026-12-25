@@ -17,4 +17,7 @@ object PlaybackCommands {
     fun send(command: PlaybackCommand) {
         commands.tryEmit(command)
     }
+
+    /** A player listens in this process (the app's screen and its players were made). */
+    val hasListeners: Boolean get() = commands.subscriptionCount.value > 0
 }

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The song's picture before it has loaded (or without one): a note on the placeholder grey. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/widget_art_background" />
+    <item
+        android:bottom="12dp"
+        android:drawable="@drawable/widget_note"
+        android:left="12dp"
+        android:right="12dp"
+        android:top="12dp" />
+</layer-list>

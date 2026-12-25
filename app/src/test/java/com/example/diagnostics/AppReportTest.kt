@@ -126,4 +126,18 @@ class AppReportTest {
         // A crash report written before the ViewModel had a value: no line rather than a guess.
         assertFalse(AppReport.header(AppReport.info(context), null, null).contains("Updates:"))
     }
+
+    @Test
+    fun `ListenBrainz is named when on, its token never`() {
+        val token = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
+        com.example.scrobble.ListenBrainzStore(context).save(token, "tester")
+        val p = ShieldPreferencesState(listenBrainzEnabled = true, listenBrainzNowPlaying = true)
+        val line = AppReport.settingsLine(p, syncOn = false)
+        assertTrue(line, line.endsWith(" · sync off · ListenBrainz on"))
+        assertFalse(AppReport.settingsLine(ShieldPreferencesState(), syncOn = false).contains("ListenBrainz"))
+        val header = AppReport.diagnosticsHeader(AppReport.info(context), line, AppReport.updatesLine(p))
+        assertFalse(header, header.contains(token) || header.contains("tester"))
+        val report = CrashReports.reportText(header, "main", RuntimeException("refused Token $token"), 0L)
+        assertFalse(report, report.contains(token))
+    }
 }

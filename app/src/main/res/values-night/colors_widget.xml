@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The music widget in the app's dark theme (ui/theme/Color.kt): see values/colors_widget.xml. -->
+<resources>
+    <!-- ObsidianSurfaceLow: a little above black, so the card shows on a black wallpaper. -->
+    <color name="widget_background">#181818</color>
+    <color name="widget_text">#F1F1F1</color>
+    <color name="widget_text_secondary">#AAAAAA</color>
+    <color name="widget_art_placeholder">#272727</color>
+    <!-- The logo's own colours (FlareGold, FlareOrchid), with a dark icon on them (onPrimary). -->
+    <color name="widget_accent_start">#FFDA8C</color>
+    <color name="widget_accent_end">#D77BE6</color>
+    <color name="widget_on_accent">#2B0E08</color>
+</resources>

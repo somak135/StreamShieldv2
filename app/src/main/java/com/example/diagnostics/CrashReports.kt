@@ -201,7 +201,8 @@ object CrashReports {
     /** Hosts whose names say nothing about the person (the address after them is still dropped). */
     private val PLAIN_HOSTS = listOf(
         "youtube.com", "youtu.be", "googlevideo.com", "ytimg.com", "google.com", "googleapis.com",
-        "gstatic.com", "github.com", "githubusercontent.com", "sponsor.ajay.app", "cloudflare.com"
+        "gstatic.com", "github.com", "githubusercontent.com", "sponsor.ajay.app", "cloudflare.com",
+        "listenbrainz.org"
     )
     private val URL = Regex("\\b[a-zA-Z][a-zA-Z0-9+.-]*://([^/\\s\"'<>?#:]+)[^\\s\"'<>]*")
     private val WORKERS_DEV = Regex("\\b[A-Za-z0-9.-]+\\.workers\\.dev\\b")
@@ -209,6 +210,11 @@ object CrashReports {
     private val EMAIL = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+")
     /** Key- and token-like runs: 32+ letters, digits, - and _, with both letters and digits. */
     private val LONG_VALUE = Regex("(?<![A-Za-z0-9_-])(?=[A-Za-z_-]*[0-9])(?=[0-9_-]*[A-Za-z])[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_-])")
+    /**
+     * UUID-shaped values: ListenBrainz tokens are UUIDs (also one made only of digits or only of
+     * letters, which [LONG_VALUE] would leave).
+     */
+    private val UUID_VALUE = Regex("(?<![A-Za-z0-9_-])[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}(?![A-Za-z0-9_-])")
     /**
      * A file on the phone's storage or in an app's data: its name can be a song's or video's
      * title ("/storage/emulated/0/Music/<title>.m4a: open failed: ENOENT"). Titles contain
@@ -252,6 +258,7 @@ object CrashReports {
             if (plainHost(host) || host.startsWith("<")) m.value else "${m.groupValues[1]} \"<host>\""
         }
         out = EMAIL.replace(out, "<e-mail>")
+        out = UUID_VALUE.replace(out, "<long value>")
         out = LONG_VALUE.replace(out, "<long value>")
         return out
     }
