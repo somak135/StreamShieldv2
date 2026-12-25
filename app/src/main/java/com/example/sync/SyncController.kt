@@ -56,7 +56,27 @@ data class SyncUiState(
     /** Setting up a post box stopped for something fixable on Cloudflare's side: "Try again" reuses the key. */
     val setupCanRetry: Boolean = false,
     /** ... and Cloudflare wants its Workers page opened once first (a new account's subdomain). */
-    val setupOpenWorkersPage: Boolean = false
+    val setupOpenWorkersPage: Boolean = false,
+    /** A pasted code waiting for the person's yes ([SyncController.confirmPaste]); never the code itself. */
+    val pasteCheck: SyncPasteCheck? = null
+)
+
+/**
+ * A pasted code asked about before it is used ("Paste a code"): someone else can fill a clipboard
+ * far more easily than the camera's view (a message saying "copy this and tap Paste a code", or any
+ * app writing it in the background), and a code is acted on at once. What it would do, and the
+ * post box it names.
+ */
+data class SyncPasteCheck(
+    /** True: a computer's join code (this library's key would be sent); false: an invitation (this phone would join). */
+    val forComputer: Boolean,
+    /** The post box the code names. */
+    val postBox: String,
+    /**
+     * A computer's code naming another post box than this library's: this library's, for a
+     * warning (a computer the person set up asks for the address this phone shows); else null.
+     */
+    val ownPostBox: String? = null
 )
 
 /**
@@ -114,7 +134,13 @@ class SyncController(
      */
     private val makePostBox: ((String, (CloudflareSetup.Step) -> Unit) -> CloudflareSetup.Result)? = null,
     /** Keeps a post box address as Settings → Sync → Post box (the one Start syncing uses). */
-    private val saveServerUrl: (String) -> Unit = {}
+    private val saveServerUrl: (String) -> Unit = {},
+    /**
+     * A code shown with [codeShown] was hidden again (the sheet closed, its 2 minutes ended, the
+     * app was left, sync stopped): a copy of it comes off the clipboard ([SyncClipboard.release]).
+     * Called on the thread that hid it.
+     */
+    private val codeHidden: (String) -> Unit = {}
 ) {
     private data class Local(
         val working: String? = null,
@@ -125,7 +151,8 @@ class SyncController(
         val inviteUntil: Long = 0L,
         val checkCode: String? = null,
         val setupCanRetry: Boolean = false,
-        val setupOpenWorkersPage: Boolean = false
+        val setupOpenWorkersPage: Boolean = false,
+        val pasteCheck: SyncPasteCheck? = null
     )
 
     private val local = MutableStateFlow(Local())
@@ -151,7 +178,8 @@ class SyncController(
             snapshotTooLargeAt = status.snapshotTooLargeAt,
             checkCode = l.checkCode,
             setupCanRetry = l.setupCanRetry && !status.on,
-            setupOpenWorkersPage = l.setupOpenWorkersPage && !status.on
+            setupOpenWorkersPage = l.setupOpenWorkersPage && !status.on,
+            pasteCheck = l.pasteCheck
         )
     }.stateIn(scope, SharingStarted.Eagerly, SyncUiState(on = engine.isOn))
 
@@ -178,6 +206,8 @@ class SyncController(
      */
     @Volatile private var retryKey: String? = null
     @Volatile private var retryKeyUntil = 0L
+    /** A pasted code waiting for the person's yes ([SyncUiState.pasteCheck]): here only, never in [state] or a log. */
+    @Volatile private var pastedCode: String? = null
 
     private val localChange: () -> Unit = { onLocalChange() }
     private val clearedElsewhere: (Long) -> Unit = { before -> historyCleared(before) }
@@ -209,8 +239,10 @@ class SyncController(
             (visible && !shownBefore).also { if (visible) shownBefore = true }
         }
         if (!visible) {
-            // The invitation is hidden when the screen is left (SPEC 6).
+            // The invitation is hidden when the screen is left (SPEC 6), and a pasted code
+            // waiting for a yes is forgotten with its question.
             hideInvite()
+            cancelPaste()
             synchronized(lock) {
                 pushJob?.cancel()
                 startJob?.cancel()
@@ -360,8 +392,67 @@ class SyncController(
     }
 
     /**
-     * A scanned code ("Join" or "Add a computer", or the test builds' broadcast): an invitation
-     * joins that library; a computer's join code gets this library's secret through the post box.
+     * "Paste a code" (next to every scan): what the clipboard held ([SyncPaste.decide]). A code
+     * that would send this library's key or join another library is asked about first
+     * ([SyncUiState.pasteCheck], then [confirmPaste]); then, and for every other code, it is
+     * handled exactly as a scanned one ([onScanned]: the same messages, the check code for a
+     * computer).
+     */
+    fun onPasted(paste: SyncPaste.Decision) {
+        when (paste) {
+            SyncPaste.Decision.Empty -> say(SyncPaste.NOTHING_TO_PASTE)
+            SyncPaste.Decision.NotACode -> say(NOT_A_CODE)
+            is SyncPaste.Decision.Code -> {
+                val check = pasteCheck(paste.code)
+                if (check == null) {
+                    onScanned(paste.code)
+                } else {
+                    pastedCode = paste.code
+                    // An earlier "Nothing to paste yet" no longer applies: a code was read.
+                    local.update { it.copy(pasteCheck = check, message = null) }
+                }
+            }
+        }
+    }
+
+    /**
+     * What to ask before a pasted code is used, or null when it is used at once because nothing
+     * leaves this phone: a computer's code while sync is off (refused), an invitation while on (it
+     * only syncs the same library, or is refused).
+     */
+    private fun pasteCheck(code: String): SyncPasteCheck? = when (val qr = SyncCodec.parseQr(code)) {
+        is SyncCodec.Qr.Invite -> if (engine.isOn) null else SyncPasteCheck(forComputer = false, postBox = qr.serverUrl)
+        is SyncCodec.Qr.Join -> if (!engine.isOn) {
+            null
+        } else {
+            val own = engine.status.value.serverUrl.orEmpty()
+            SyncPasteCheck(
+                forComputer = true,
+                postBox = qr.serverUrl,
+                ownPostBox = own.takeIf { it.isNotBlank() && !SyncPaste.samePostBox(it, qr.serverUrl) }
+            )
+        }
+        null -> null
+    }
+
+    /** The pasted code's question was answered yes: it is used as a scanned one. */
+    fun confirmPaste() {
+        val code = pastedCode ?: return
+        pastedCode = null
+        local.update { it.copy(pasteCheck = null) }
+        onScanned(code)
+    }
+
+    /** The pasted code's question was answered no (or the app was left): the code is forgotten. */
+    fun cancelPaste() {
+        pastedCode = null
+        if (local.value.pasteCheck != null) local.update { it.copy(pasteCheck = null) }
+    }
+
+    /**
+     * A scanned code ("Join" or "Add a computer", or the test builds' broadcast), or a pasted one
+     * ([onPasted]): an invitation joins that library; a computer's join code gets this library's
+     * secret through the post box.
      */
     fun onScanned(text: String) {
         when (SyncCodec.parseQr(text)) {
@@ -406,6 +497,7 @@ class SyncController(
     /** "Stop syncing on this phone" (after its confirmation): the library stays. */
     fun stop() {
         hideInvite()
+        cancelPaste()
         synchronized(lock) {
             pushJob?.cancel()
             changed = false
@@ -428,7 +520,7 @@ class SyncController(
             local.update { it.copy(invite = qr, inviteUntil = now() + timing.inviteShownMs) }
             inviteJob = scope.launch {
                 delay(timing.inviteShownMs)
-                local.update { it.copy(invite = null, inviteUntil = 0L) }
+                removeInvite()
             }
         }
         codeShown(qr)
@@ -437,7 +529,17 @@ class SyncController(
     /** The invitation sheet was closed (or the screen left): the code goes. */
     fun hideInvite() {
         synchronized(lock) { inviteJob?.cancel() }
-        if (local.value.invite != null) local.update { it.copy(invite = null, inviteUntil = 0L) }
+        removeInvite()
+    }
+
+    /** Takes the invitation off the screen and says so ([codeHidden]), if one was shown. */
+    private fun removeInvite() {
+        var hidden: String? = null
+        local.update { l ->
+            hidden = l.invite
+            if (l.invite != null) l.copy(invite = null, inviteUntil = 0L) else l
+        }
+        hidden?.let(codeHidden)
     }
 
     /** "Devices": the space's devices with when each was last seen. */

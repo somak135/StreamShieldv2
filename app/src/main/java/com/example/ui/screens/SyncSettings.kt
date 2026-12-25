@@ -4,6 +4,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,11 +42,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -55,11 +59,14 @@ import com.example.data.formatAgo
 import com.example.sync.SyncCodec
 import com.example.sync.SyncDevice
 import com.example.sync.SyncGuide
+import com.example.sync.SyncPaste
+import com.example.sync.SyncPasteCheck
 import com.example.sync.SyncUiState
 import com.example.sync.syncStatusLine
 import com.example.ui.components.InfoDialog
 import com.example.ui.components.LearnMoreLink
 import com.example.ui.components.QrCodeImage
+import com.example.ui.components.RowLink
 import com.example.ui.components.SettingActions
 import com.example.ui.components.SettingBlock
 import com.example.ui.components.SettingDivider
@@ -91,6 +98,23 @@ class SyncSettingsActions(
     val onHideInvite: () -> Unit = {},
     /** "Add a computer": scan the join code a computer shows. */
     val onAddComputer: () -> Unit = {},
+    /**
+     * "Paste a code" (next to Join's and Add a computer's scan): the clipboard's code, handled as a
+     * scanned one; for a refused or broken camera.
+     */
+    val onPasteCode: () -> Unit = {},
+    /** The question about a pasted code ([SyncUiState.pasteCheck]) answered yes: it is used. */
+    val onConfirmPaste: () -> Unit = {},
+    /** ... answered no: it is forgotten. */
+    val onCancelPaste: () -> Unit = {},
+    /** "Copy code" under the invitation: true when it is on the clipboard (until the code hides). */
+    val onCopyInvite: () -> Boolean = { false },
+    /**
+     * The Add a device sheet's own window gained or lost focus (it is a window of its own, so the
+     * activity's focus says nothing while it shows): a copied code's release needs to know whether
+     * Android lets the app see the clipboard (SyncClipboard).
+     */
+    val onSheetFocus: (Boolean) -> Unit = {},
     /** "Devices" opened: load the list. */
     val onLoadDevices: () -> Unit = {},
     val onSyncNow: () -> Unit = {},
@@ -189,7 +213,16 @@ internal fun SyncSettingsCard(
                 subtitle = "Scan the code it shows under Sync → Add a device",
                 modifier = Modifier
                     .clickable(enabled = !state.busy, role = Role.Button, onClick = actions.onJoin)
-                    .testTag("sync_join")
+                    .testTag("sync_join"),
+                // The camera refused or not working: the code copied on the other device.
+                below = {
+                    RowLink(
+                        text = SyncPaste.PASTE_LABEL,
+                        onClick = actions.onPasteCode,
+                        enabled = !state.busy,
+                        modifier = Modifier.testTag("sync_join_paste")
+                    )
+                }
             )
             (state.working ?: state.message)?.takeIf { !settingUp }?.let { line ->
                 SettingBlock {
@@ -279,6 +312,13 @@ internal fun SyncSettingsCard(
                 inviteSheet = false
                 actions.onAddComputer()
             },
+            // As after a scan: the sheet closes, and the result shows on the card.
+            onPasteCode = {
+                actions.onPasteCode()
+                inviteSheet = false
+            },
+            onCopyInvite = actions.onCopyInvite,
+            onSheetFocus = actions.onSheetFocus,
             onHide = actions.onHideInvite,
             onDismiss = { inviteSheet = false }
         )
@@ -315,6 +355,66 @@ internal fun SyncSettingsCard(
     state.checkCode?.let { code ->
         CheckCodeDialog(code = code, onDismiss = actions.onDismissCheckCode)
     }
+    state.pasteCheck?.let { check ->
+        PasteCheckDialog(check = check, onConfirm = actions.onConfirmPaste, onCancel = actions.onCancelPaste)
+    }
+}
+
+/** The question before a pasted code is used ([SyncUiState.pasteCheck]): its title. */
+internal fun pasteCheckTitle(check: SyncPasteCheck): String =
+    if (check.forComputer) "Send your library's key?" else "Join this library?"
+
+/** ... what the code would do, the post box it names, and when to go on. */
+internal fun pasteCheckText(check: SyncPasteCheck): String {
+    val box = postBoxLabel(check.postBox)
+    return if (check.forComputer) {
+        "This code asks for your library's key, for a computer that uses the post box $box. " +
+            "Continue only if you copied the code on your own computer."
+    } else {
+        "This code joins the library whose post box is $box, and shares this phone's library with it. " +
+            "Continue only if you copied the code on your own phone."
+    }
+}
+
+/** ... for a computer's code naming another post box than this library's: a warning (else null). */
+internal fun pasteCheckWarning(check: SyncPasteCheck): String? = check.ownPostBox?.let { own ->
+    "Your library's post box is ${postBoxLabel(own)}, not this one. A code from your own computer names " +
+        "your post box, so this code may be someone else's."
+}
+
+/**
+ * Before a pasted code is used: a clipboard is far easier for someone else to fill than the
+ * camera's view, and the code would send this library's key (a computer's code) or join this
+ * phone to a library (an invitation). Names the post box, warns when a computer's code names
+ * another one than this library's; Cancel (or a tap outside) forgets the code.
+ */
+@Composable
+private fun PasteCheckDialog(check: SyncPasteCheck, onConfirm: () -> Unit, onCancel: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text(pasteCheckTitle(check)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(pasteCheckText(check), style = MaterialTheme.typography.bodyMedium)
+                pasteCheckWarning(check)?.let { warning ->
+                    Text(
+                        warning,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("sync_paste_warning")
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm, modifier = Modifier.testTag("sync_paste_confirm")) {
+                Text(if (check.forComputer) "Send" else "Join", modifier = Modifier.flareTint())
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel, modifier = Modifier.testTag("sync_paste_cancel")) { Text("Cancel") }
+        }
+    )
 }
 
 /** Under the check code: what to do if the computer shows another (someone else answered its code). */
@@ -420,22 +520,32 @@ internal fun postBoxLabel(url: String): String {
     return runCatching { URI(u).authority }.getOrNull()?.takeIf { it.isNotBlank() } ?: u
 }
 
+/** Under "Add a computer": a computer shows a code instead (scanned, or copied there and pasted). */
+internal const val SYNC_ADD_COMPUTER_HELP = "A computer shows a code instead: scan it with this phone, or copy it there and paste it here"
+
 /**
  * "Add a device": the invitation QR code (it holds the library's secret; hidden after 2 minutes,
- * when this sheet closes or the app is left), how to use it, and "Add a computer", which scans
- * the code a computer shows instead.
+ * when this sheet closes or the app is left) with "Copy code" for a phone that cannot scan (the
+ * copy leaves the clipboard when the code hides), how to use it, and "Add a computer", which scans
+ * the code a computer shows instead, or "Paste a code" for one copied from it.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun AddDeviceSheet(
     invite: String?,
     onShowAgain: () -> Unit,
     onAddComputer: () -> Unit,
+    onPasteCode: () -> Unit,
+    onCopyInvite: () -> Boolean,
+    onSheetFocus: (Boolean) -> Unit,
     onHide: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    // "Copied" belongs to the code shown when it was copied.
+    var copied by remember(invite) { mutableStateOf(false) }
     val hide by rememberUpdatedState(onHide)
     DisposableEffect(Unit) { onDispose { hide() } }
+    val reportFocus by rememberUpdatedState(onSheetFocus)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -443,6 +553,13 @@ private fun AddDeviceSheet(
         shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
         containerColor = MaterialTheme.colorScheme.surface
     ) {
+        // The sheet is a window of its own: its focus, not the activity's, says whether Android
+        // lets the app see the clipboard while it shows (Copy code's release). Gone, it has none.
+        val sheetFocused = LocalWindowInfo.current.isWindowFocused
+        DisposableEffect(sheetFocused) {
+            reportFocus(sheetFocused)
+            onDispose { reportFocus(false) }
+        }
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
@@ -467,6 +584,19 @@ private fun AddDeviceSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
+                // For a phone whose camera is refused or broken (the owner's choice): the same
+                // code as text, marked sensitive, off the clipboard again when the code hides.
+                TextButton(onClick = { copied = onCopyInvite() }, modifier = Modifier.testTag("sync_invite_copy")) {
+                    Text(SyncPaste.COPY_LABEL, modifier = Modifier.flareTint())
+                }
+                if (copied) {
+                    Text(
+                        SyncPaste.COPIED,
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.testTag("sync_invite_copied")
+                    )
+                }
             } else {
                 Box(contentAlignment = Alignment.Center, modifier = Modifier.size(240.dp)) {
                     Text(
@@ -480,13 +610,21 @@ private fun AddDeviceSheet(
                 }
             }
             Spacer(modifier = Modifier.height(20.dp))
-            OutlinedButton(onClick = onAddComputer, modifier = Modifier.testTag("sync_add_computer")) {
-                Icon(Icons.Default.Computer, contentDescription = null, modifier = Modifier.size(18.dp).flareTint())
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Add a computer", modifier = Modifier.flareTint())
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedButton(onClick = onAddComputer, modifier = Modifier.testTag("sync_add_computer")) {
+                    Icon(Icons.Default.Computer, contentDescription = null, modifier = Modifier.size(18.dp).flareTint())
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Add a computer", modifier = Modifier.flareTint())
+                }
+                TextButton(onClick = onPasteCode, modifier = Modifier.testTag("sync_add_computer_paste")) {
+                    Text(SyncPaste.PASTE_LABEL, modifier = Modifier.flareTint())
+                }
             }
             Text(
-                "A computer shows a code instead: scan it with this phone",
+                SYNC_ADD_COMPUTER_HELP,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,

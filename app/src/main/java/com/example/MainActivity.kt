@@ -166,6 +166,7 @@ import com.example.ui.screens.ShortsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SyncSettingsActions
 import com.example.sync.CloudflareSetup
+import com.example.sync.SyncClipboard
 import com.example.sync.SyncController
 import com.example.sync.SyncScanner
 import com.google.zxing.client.android.Intents
@@ -457,6 +458,20 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         pipJustClosed = false
+        viewModel.onSyncActivityPaused(false)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        // Sync's Copy code: leaving pauses at once, the onStop that takes the code off the
+        // clipboard comes later (SyncClipboard).
+        viewModel.onSyncActivityPaused(true)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // Sync's Copy code: Android 10+ lets only the app in front see the clipboard.
+        viewModel.onSyncWindowFocus(SyncClipboard.Window.ACTIVITY, hasFocus)
     }
 
     override fun onStop() {
@@ -1463,6 +1478,12 @@ fun StreamShieldApp(
                         onShowInvite = viewModel::showSyncInvite,
                         onHideInvite = viewModel::hideSyncInvite,
                         onAddComputer = scanSyncCode,
+                        // For a refused or broken camera: the clipboard, read on the tap only.
+                        onPasteCode = viewModel::pasteSyncCode,
+                        onConfirmPaste = viewModel::confirmSyncPaste,
+                        onCancelPaste = viewModel::cancelSyncPaste,
+                        onCopyInvite = viewModel::copySyncInvite,
+                        onSheetFocus = { focused -> viewModel.onSyncWindowFocus(SyncClipboard.Window.SHEET, focused) },
                         onLoadDevices = viewModel::loadSyncDevices,
                         onSyncNow = viewModel::syncNow,
                         onStop = viewModel::stopSync,

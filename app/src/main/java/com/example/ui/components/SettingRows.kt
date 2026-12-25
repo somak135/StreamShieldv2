@@ -247,15 +247,24 @@ internal fun SettingNote(text: String, modifier: Modifier = Modifier, learnMore:
  */
 @Composable
 internal fun LearnMoreLink(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    RowLink(text = "Learn more", onClick = onClick, modifier = modifier)
+}
+
+/**
+ * A text button under a row's text, like "Learn more" ("Paste a code" under a row that scans): its
+ * own button, so a tap on it does not do what the row does. Grey while not [enabled].
+ */
+@Composable
+internal fun RowLink(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     Text(
-        "Learn more",
+        text,
         style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSurface,
+        color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
         modifier = modifier
             .padding(top = 2.dp)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(vertical = 4.dp)
-            .flareTint()
+            .then(if (enabled) Modifier.flareTint() else Modifier)
     )
 }
 

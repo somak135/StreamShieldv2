@@ -100,6 +100,7 @@ import com.example.service.BackgroundPlaybackService
 import com.example.service.PlaybackCommand
 import com.example.service.PlaybackCommands
 import com.example.sync.CloudflareSetup
+import com.example.sync.SyncClipboard
 import com.example.sync.SyncController
 import com.example.sync.SyncEngine
 import com.example.sync.SyncUiState
@@ -3267,6 +3268,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         .map { it.syncServerUrl.ifBlank { BuildConfig.SYNC_URL } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, BuildConfig.SYNC_URL)
 
+    /** "Paste a code" and "Copy code" (Settings → Sync): the clipboard, read only on a tap. */
+    private val syncClipboard by lazy { SyncClipboard(getApplication<Application>()) }
+
     private val sync = SyncController(
         engine = syncEngine,
         scope = viewModelScope,
@@ -3288,7 +3292,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         // "This is my first device" without a post box: one in the person's own Cloudflare
         // account, made with the key they paste (no post box is built into the app).
         makePostBox = { key, progress -> postBoxSetup.run(key, progress) },
-        saveServerUrl = { url -> setSyncServerUrl(url) }
+        saveServerUrl = { url -> setSyncServerUrl(url) },
+        // A copied invitation leaves the clipboard with the code on screen (the clipboard on the
+        // main thread; at once when already there, as when the app is left).
+        codeHidden = { code -> viewModelScope.launch(Dispatchers.Main.immediate) { syncClipboard.release(code) } }
     )
     val syncState: StateFlow<SyncUiState> = sync.state
 
@@ -3347,6 +3354,31 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     /** A code from the scanner ("Join", "Add a computer") or, in test builds, the TEST_SCAN broadcast. */
     fun onSyncCodeScanned(text: String) = sync.onScanned(text)
     fun onSyncScanFailed(message: String) = sync.onScanFailed(message)
+    /**
+     * "Paste a code" (next to Join's and Add a computer's scan, for a refused or broken camera):
+     * the clipboard is read on this tap only; a code is taken off it and, once the person said yes
+     * where it would send the library's key or join a library, handled as a scanned one.
+     */
+    fun pasteSyncCode() = sync.onPasted(syncClipboard.paste())
+    /** The pasted code's question: yes (it is used) or no (forgotten). */
+    fun confirmSyncPaste() = sync.confirmPaste()
+    fun cancelSyncPaste() = sync.cancelPaste()
+    /**
+     * "Copy code" under the invitation: on the clipboard marked sensitive, only while the code is
+     * shown; it comes off again when the code is hidden (codeHidden above). False if not copied.
+     */
+    fun copySyncInvite(): Boolean {
+        val code = syncState.value.invite ?: return false
+        return syncClipboard.copy(code)
+    }
+    /**
+     * A window of the app (the activity's, the Add a device sheet's) gained or lost focus: Android
+     * 10+ lets only the app in front see the clipboard, which a copied code's release needs to
+     * know (SyncClipboard). Main thread.
+     */
+    fun onSyncWindowFocus(window: SyncClipboard.Window, hasFocus: Boolean) = syncClipboard.onWindowFocus(window, hasFocus)
+    /** The activity paused (true) or resumed: leaving pauses before the onStop that hides the code. Main thread. */
+    fun onSyncActivityPaused(paused: Boolean) = syncClipboard.onActivityPaused(paused)
     fun showSyncInvite() = sync.showInvite()
     fun hideSyncInvite() = sync.hideInvite()
     fun loadSyncDevices() = sync.loadDevices()
