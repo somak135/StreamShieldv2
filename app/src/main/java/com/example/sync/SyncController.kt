@@ -353,6 +353,8 @@ class SyncController(
         }
         local.update { it.copy(setupCanRetry = false, setupOpenWorkersPage = false) }
         act(CloudflareSetup.Step.CHECKING_KEY.words) {
+            // Not a post box for a library sync could not start with (the key is not kept).
+            engine.tooLargeToSync()?.let { return@act it }
             val made = try {
                 withContext(Dispatchers.IO) { make(key) { step -> local.update { it.copy(working = step.words) } } }
             } catch (e: CloudflareSetupException) {

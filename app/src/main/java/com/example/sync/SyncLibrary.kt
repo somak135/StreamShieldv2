@@ -649,6 +649,64 @@ internal class SyncLibrary(
     }
 
     /**
+     * [keepingRecords] for many videos (an import's batch): one query per 500 videos for their
+     * watch records and one per playlist for their items, instead of several per video.
+     */
+    suspend fun <T> keepingRecordsOf(videoIds: Collection<String>, write: suspend () -> T): T = db.withTransaction {
+        val s = Session(DbSource())
+        val shown = ArrayList<Pair<SyncRecordEntity, SyncRecord>>()
+        val playlists = lib.allPlaylists()
+        for (chunk in videoIds.distinct().chunked(BATCH_KEYS)) {
+            for (row in sync.getMany(SyncTypes.WATCH, chunk)) {
+                if (row.x) continue
+                val rec = read(row.type, row.key, row, s.src)?.takeIf { !it.x } ?: continue
+                shown += row to rec
+            }
+            for (p in playlists) {
+                val inList = sync.playlistItemIdsAmong(p.id, chunk)
+                if (inList.isEmpty()) continue
+                val syncId = p.builtIn ?: sync.syncIdFor(p.id) ?: continue
+                for (row in sync.getMany(SyncTypes.PLI, inList.map { SyncRecord.pliKey(syncId, it) })) {
+                    if (row.x) continue
+                    val rec = read(row.type, row.key, row, s.src)?.takeIf { !it.x } ?: continue
+                    shown += row to rec
+                }
+            }
+        }
+        val result = write()
+        for ((row, before) in shown) keepShown(row, before, s)
+        result
+    }
+
+    /**
+     * Local changes of many watch entries at once (an import's batch; [recordLocal] for each,
+     * the rows written just before): one query per 500 for their versions.
+     */
+    suspend fun recordWatches(videoIds: Collection<String>): Unit = db.withTransaction {
+        val t = SyncTypes.WATCH
+        val clearU = clearRowU(t)
+        val self = selfId()
+        for (chunk in videoIds.distinct().chunked(BATCH_KEYS)) {
+            val rows = sync.getMany(t, chunk).associateBy { it.key }
+            val present = lib.watchedIdsAmong(chunk).toHashSet()
+            for (k in chunk) {
+                // A row that is not there after all: the single path makes its tombstone.
+                if (k !in present) { recordLocal(t, k); continue }
+                val row = rows[k]
+                var u = maxOf(now(), (row?.u ?: Long.MIN_VALUE) + 1)
+                if (clearU != Long.MIN_VALUE) u = maxOf(u, clearU + 1)
+                val old = parseExtra(row?.extra)
+                val extra: Map<String, Any?> = when {
+                    row == null -> emptyMap()
+                    row.x -> keptLocal(old)
+                    else -> localExtra(t, old)
+                }
+                sync.upsert(SyncRecordEntity(t, k, u, self, false, true, encodeExtra(extra)))
+            }
+        }
+    }
+
+    /**
      * Marks the videos whose records carry a `short` (SPEC 3) that an app version from before the
      * field kept as an unknown field ([isLegacyFlag]): that version never marked the video's row,
      * so For you would count its like or dislike in full. Each record keeps its content, as in
@@ -1070,6 +1128,9 @@ internal class SyncLibrary(
     }
 
     companion object {
+        /** Keys per query of a batch (SQLite allows 999 parameters). */
+        private const val BATCH_KEYS = 500
+
         /** Key in `extra` of the exact values of known fields the tables cannot give back. */
         const val EXACT = "~exact"
 

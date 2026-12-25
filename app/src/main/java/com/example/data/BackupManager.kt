@@ -9,6 +9,9 @@ import com.example.sync.SyncRecorder
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
+import android.util.JsonWriter
+import java.io.OutputStream
+import java.io.OutputStreamWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -61,62 +64,101 @@ class BackupManager(
     private val dao = db.libraryDao()
     private val library = LibraryRepository(dao, now)
 
+    /** The backup as text (tests; the app writes it to a file with [export] to a stream). */
     suspend fun export(): String {
-        val root = JSONObject()
-            .put("app", "StreamShield")
-            .put("format", FORMAT)
-            .put("exportedAt", now())
-            .put("device", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
-            .put("preferences", prefs.toBackupJson(prefs.preferencesFlow.first()))
+        val out = java.io.ByteArrayOutputStream()
+        export(out)
+        return out.toString("UTF-8")
+    }
 
-        root.put("subscriptions", JSONArray().apply {
-            dao.allSubscriptions().forEach {
-                put(JSONObject().put("channelId", it.channelId).put("name", it.name).put("subscribedAt", it.subscribedAt))
-            }
-        })
-        root.put("videos", JSONArray().apply {
-            dao.allVideos().forEach {
-                put(
-                    JSONObject().put("videoId", it.videoId).put("title", it.title).put("channelId", it.channelId)
-                        .put("channelName", it.channelName).put("durationSec", it.durationSec).put("viewCount", it.viewCount)
-                        .put("isMusic", it.isMusic).put("updatedAt", it.updatedAt)
-                        .apply { if (it.isShort) put("isShort", true) }
-                )
-            }
-        })
-        root.put("history", JSONArray().apply {
-            dao.allWatchEntries().forEach {
-                put(
-                    JSONObject().put("videoId", it.videoId).put("positionSec", it.positionSec).put("durationSec", it.durationSec)
-                        .put("watchedFraction", it.watchedFraction.toDouble()).put("firstWatchedAt", it.firstWatchedAt)
-                        .put("lastWatchedAt", it.lastWatchedAt).put("playCount", it.playCount).put("isMusic", it.isMusic)
-                )
-            }
-        })
+    /**
+     * Writes the backup to [out] as it goes (android.util.JsonWriter), table by table: a library
+     * with tens of thousands of watched videos (an import) is never built as one JSON tree and
+     * string in memory, which took several times the file's size. Same format as before.
+     */
+    suspend fun export(out: OutputStream) {
+        val w = JsonWriter(OutputStreamWriter(out, Charsets.UTF_8).buffered(64 * 1024))
+        w.beginObject()
+        w.name("app").value("StreamShield")
+        w.name("format").value(FORMAT.toLong())
+        w.name("exportedAt").value(now())
+        w.name("device").value("${Build.MANUFACTURER} ${Build.MODEL}".trim())
+        w.name("preferences")
+        writeJson(w, prefs.toBackupJson(prefs.preferencesFlow.first()))
+
+        w.name("subscriptions").beginArray()
+        dao.allSubscriptions().forEach {
+            w.beginObject().name("channelId").value(it.channelId).name("name").value(it.name).name("subscribedAt").value(it.subscribedAt).endObject()
+        }
+        w.endArray()
+        w.name("videos").beginArray()
+        dao.allVideos().forEach {
+            w.beginObject().name("videoId").value(it.videoId).name("title").value(it.title).name("channelId").value(it.channelId)
+                .name("channelName").value(it.channelName).name("durationSec").value(it.durationSec.toLong()).name("viewCount").value(it.viewCount)
+                .name("isMusic").value(it.isMusic).name("updatedAt").value(it.updatedAt)
+            if (it.isShort) w.name("isShort").value(true)
+            w.endObject()
+        }
+        w.endArray()
+        w.name("history").beginArray()
+        dao.allWatchEntries().forEach {
+            w.beginObject().name("videoId").value(it.videoId).name("positionSec").value(it.positionSec.toLong()).name("durationSec").value(it.durationSec.toLong())
+                .name("watchedFraction").value(it.watchedFraction.toDouble()).name("firstWatchedAt").value(it.firstWatchedAt)
+                .name("lastWatchedAt").value(it.lastWatchedAt).name("playCount").value(it.playCount.toLong()).name("isMusic").value(it.isMusic)
+                .endObject()
+        }
+        w.endArray()
         val items = dao.allPlaylistItems().groupBy { it.playlistId }
-        root.put("playlists", JSONArray().apply {
-            dao.allPlaylists().forEach { p ->
-                put(
-                    JSONObject().put("name", p.name).put("kind", p.kind).put("builtIn", p.builtIn ?: JSONObject.NULL)
-                        .put("createdAt", p.createdAt)
-                        .put("items", JSONArray(items[p.id].orEmpty().sortedBy { it.position }.map { it.videoId }))
-                )
+        w.name("playlists").beginArray()
+        dao.allPlaylists().forEach { p ->
+            w.beginObject().name("name").value(p.name).name("kind").value(p.kind)
+            w.name("builtIn")
+            if (p.builtIn == null) w.nullValue() else w.value(p.builtIn)
+            w.name("createdAt").value(p.createdAt)
+            w.name("items").beginArray()
+            items[p.id].orEmpty().sortedBy { it.position }.forEach { w.value(it.videoId) }
+            w.endArray().endObject()
+        }
+        w.endArray()
+        w.name("feedback").beginArray()
+        dao.allFeedback().forEach {
+            w.beginObject().name("targetId").value(it.targetId).name("type").value(it.type).name("targetType").value(it.targetType).name("at").value(it.at).endObject()
+        }
+        w.endArray()
+        w.name("searches").beginArray()
+        dao.allSearches().forEach { w.beginObject().name("query").value(it.query).name("lastUsedAt").value(it.lastUsedAt).endObject() }
+        w.endArray()
+        w.name("bookmarks").beginArray()
+        db.bookmarkDao().allBookmarks().forEach {
+            w.beginObject().name("title").value(it.title).name("url").value(it.url).name("category").value(it.category).name("createdAt").value(it.createdAt).endObject()
+        }
+        w.endArray()
+        w.endObject()
+        w.flush()
+    }
+
+    /** A small org.json value (the preferences) written through [w]. */
+    private fun writeJson(w: JsonWriter, value: Any?) {
+        when (value) {
+            null, JSONObject.NULL -> w.nullValue()
+            is JSONObject -> {
+                w.beginObject()
+                for (key in value.keys()) {
+                    w.name(key)
+                    writeJson(w, value.opt(key))
+                }
+                w.endObject()
             }
-        })
-        root.put("feedback", JSONArray().apply {
-            dao.allFeedback().forEach {
-                put(JSONObject().put("targetId", it.targetId).put("type", it.type).put("targetType", it.targetType).put("at", it.at))
+            is JSONArray -> {
+                w.beginArray()
+                for (i in 0 until value.length()) writeJson(w, value.opt(i))
+                w.endArray()
             }
-        })
-        root.put("searches", JSONArray().apply {
-            dao.allSearches().forEach { put(JSONObject().put("query", it.query).put("lastUsedAt", it.lastUsedAt)) }
-        })
-        root.put("bookmarks", JSONArray().apply {
-            db.bookmarkDao().allBookmarks().forEach {
-                put(JSONObject().put("title", it.title).put("url", it.url).put("category", it.category).put("createdAt", it.createdAt))
-            }
-        })
-        return root.toString()
+            is Boolean -> w.value(value)
+            is Int, is Long, is Short, is Byte -> w.value((value as Number).toLong())
+            is Number -> w.value(value)
+            else -> w.value(value.toString())
+        }
     }
 
     /** Parses a backup file; throws IllegalArgumentException if it is not one. */
@@ -236,43 +278,6 @@ class BackupManager(
         }
     }
 
-    /**
-     * Google Takeout "watch-history.json" (YouTube and YouTube Music history). Takeout has no
-     * watch progress, so entries count as watched. Returns the number of videos imported.
-     */
-    suspend fun importTakeoutHistory(text: String): Int {
-        val array = try { JSONArray(text.trim()) } catch (e: Exception) {
-            throw IllegalArgumentException("Not a watch-history.json file (choose the JSON format in Takeout)")
-        }
-        data class Agg(var title: String, var channel: String, var channelId: String, var music: Boolean,
-                       var first: Long, var last: Long, var count: Int)
-        val byId = LinkedHashMap<String, Agg>()
-        for (i in 0 until array.length()) {
-            val o = array.optJSONObject(i) ?: continue
-            val url = o.optString("titleUrl")
-            val id = Regex("[?&]v=([A-Za-z0-9_-]{11})").find(url)?.groupValues?.get(1) ?: continue
-            val time = SubscriptionFeedClient.parseIso8601(o.optString("time"))
-            val sub = o.optJSONArray("subtitles")?.optJSONObject(0)
-            val channelId = sub?.optString("url")?.let { Regex("channel/(UC[A-Za-z0-9_-]{22})").find(it)?.groupValues?.get(1) }.orEmpty()
-            val title = o.optString("title").removePrefix("Watched ").trim()
-            val music = o.optString("header").contains("Music", ignoreCase = true)
-            val agg = byId.getOrPut(id) { Agg(title, sub?.optString("name").orEmpty(), channelId, music, time, time, 0) }
-            agg.count++
-            if (time in 1 until agg.first) agg.first = time
-            if (time > agg.last) agg.last = time
-        }
-        sync.recordingAllChanges {
-            db.withTransaction {
-                for ((id, a) in byId) {
-                    library.rememberVideo(id, a.title, a.channelId, a.channel, 0, 0, a.music)
-                    val incoming = WatchEntryEntity(id, 0, 0, TAKEOUT_FRACTION, a.first, a.last, a.count, a.music)
-                    dao.upsertWatchEntry(mergeWatch(dao.getWatchEntry(id), incoming))
-                }
-            }
-        }
-        return byId.size
-    }
-
     private fun mergeWatch(old: WatchEntryEntity?, new: WatchEntryEntity): WatchEntryEntity {
         if (old == null) return new
         val newer = if (new.lastWatchedAt >= old.lastWatchedAt) new else old
@@ -302,7 +307,6 @@ class BackupManager(
 
     companion object {
         const val FORMAT = 1
-        private const val TAKEOUT_FRACTION = 0.95f
 
         fun defaultFileName(now: Long = System.currentTimeMillis()): String =
             "streamshield-backup-" + SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(now)) + ".json"
@@ -323,14 +327,14 @@ object BackupFolder {
     }
 
     /** Writes today's automatic backup and keeps only the newest [KEEP] automatic ones. */
-    fun writeAutoBackup(context: Context, treeUri: String, json: String, now: Long = System.currentTimeMillis()): Boolean {
+    suspend fun writeAutoBackup(context: Context, treeUri: String, write: suspend (OutputStream) -> Unit, now: Long = System.currentTimeMillis()): Boolean {
         val tree = Uri.parse(treeUri)
         val resolver = context.contentResolver
         return try {
             val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
             val name = AUTO_PREFIX + SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date(now)) + ".json"
             val doc = DocumentsContract.createDocument(resolver, parent, "application/json", name) ?: return false
-            resolver.openOutputStream(doc, "wt")?.use { it.write(json.toByteArray()) } ?: return false
+            resolver.openOutputStream(doc, "wt")?.use { write(it) } ?: return false
             pruneOldAutoBackups(context, tree)
             true
         } catch (_: Exception) {

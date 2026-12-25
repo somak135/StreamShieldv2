@@ -16,6 +16,9 @@ import com.example.data.PlaylistKind
 import com.example.data.StreamShieldDatabase
 import com.example.data.UserPreferencesRepository
 import com.example.data.VideoEntity
+import com.example.imports.ImportCollector
+import com.example.imports.ImportScanner
+import com.example.imports.ImportWriter
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -378,9 +381,16 @@ class SyncStorageTest {
         backup.import(json, ImportMode.REPLACE)
         assertTrue(dao.get("sub", "UCaaaaaaaaaaaaaaaaaaaaaa")!!.x)
 
+        // An import from another app (Takeout) records each row it writes.
         val takeout = """[{"header":"YouTube","title":"Watched A video","titleUrl":"https://www.youtube.com/watch?v=takeout0001","time":"2026-01-01T00:00:00Z"}]"""
-        assertEquals(1, backup.importTakeoutHistory(takeout))
+        val collector = ImportCollector()
+        ImportScanner(context.cacheDir).read(takeout.byteInputStream(), "watch-history.json", collector)
+        collector.finish()
+        val writer = ImportWriter(db, repo) { clock }
+        val result = writer.write(collector, writer.planHistory(collector, syncOn = true))
+        assertEquals(1, result.historyAdded)
         assertTrue(dao.get("watch", "takeout0001")!!.dirty)
+        assertEquals("A video", db.libraryDao().getVideo("takeout0001")!!.title)
     }
 
     @Test

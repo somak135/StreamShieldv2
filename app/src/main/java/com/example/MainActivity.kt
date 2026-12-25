@@ -88,6 +88,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -139,6 +141,8 @@ import com.example.ui.screens.OfflinePlayerScreen
 import androidx.compose.foundation.layout.Column
 import com.example.data.BackupManager
 import com.example.data.ImportMode
+import com.example.imports.ImportTexts
+import com.example.imports.NewPipeExport
 import com.example.data.formatAgo
 import com.example.data.youTubeLinkOrNull
 import com.example.service.BackgroundPlaybackService
@@ -793,8 +797,14 @@ fun StreamShieldApp(
 
     val context = LocalContext.current
     val pendingImport by viewModel.pendingImport.collectAsStateWithLifecycle()
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) viewModel.importTakeoutSubscriptions(uri)
+    val pendingImportFiles by viewModel.importPreview.collectAsStateWithLifecycle()
+    // One picker for every import (Settings and the Subscriptions tab): files are told apart by
+    // their content, and Takeout may come as several zips.
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) viewModel.readImport(uris)
+    }
+    val exportNewPipeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) viewModel.exportNewPipeSubscriptions(uri)
     }
     val exportBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) viewModel.exportBackup(uri)
@@ -804,9 +814,6 @@ fun StreamShieldApp(
     }
     val backupFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) viewModel.setAutoBackupFolder(uri)
-    }
-    val takeoutHistoryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) viewModel.importTakeoutHistory(uri)
     }
 
     // Lowest-priority back handler: the player page and settings register their own after this one.
@@ -1468,6 +1475,9 @@ fun StreamShieldApp(
                 val hiddenChannels by viewModel.hiddenChannelCount.collectAsStateWithLifecycle()
                 val recStats by viewModel.recStats.collectAsStateWithLifecycle()
                 val syncState by viewModel.syncState.collectAsStateWithLifecycle()
+                // Shown only under Settings' Import row (progress at most every 15 s).
+                val importProgress by viewModel.importProgress.collectAsStateWithLifecycle()
+                val importReading by viewModel.importReading.collectAsStateWithLifecycle()
                 // Which "Video quality" choice applies now (Diagnostics' quality line).
                 val networkKind by viewModel.networkKind.collectAsStateWithLifecycle()
                 val context = LocalContext.current
@@ -1589,7 +1599,13 @@ fun StreamShieldApp(
                     onToggleAutoBackup = viewModel::toggleAutoBackup,
                     onChooseBackupFolder = { backupFolderLauncher.launch(null) },
                     onBackupNow = viewModel::backupNow,
-                    onImportTakeoutHistory = { takeoutHistoryLauncher.launch(arrayOf("application/json", "*/*")) },
+                    onImport = { importLauncher.launch(arrayOf("*/*")) },
+                    importStatus = when {
+                        importProgress != null -> ImportTexts.progress(importProgress!!.done, importProgress!!.total)
+                        importReading -> "Reading the file…"
+                        else -> null
+                    },
+                    onExportNewPipe = { exportNewPipeLauncher.launch(NewPipeExport.defaultFileName()) },
                     sync = syncState,
                     syncActions = syncActions
                 )
@@ -1678,6 +1694,23 @@ fun StreamShieldApp(
             text = { Text("Remove ${request.name} from your subscriptions in this app.") },
             confirmButton = { TextButton(onClick = viewModel::confirmPageUnsubscribe) { Text("Unsubscribe") } },
             dismissButton = { TextButton(onClick = viewModel::dismissPageUnsubscribe) { Text("Cancel") } }
+        )
+    }
+
+    pendingImportFiles?.let { preview ->
+        AlertDialog(
+            onDismissRequest = viewModel::cancelImportFiles,
+            title = { Text(ImportTexts.title(preview.summary)) },
+            text = {
+                Text(
+                    ImportTexts.body(preview.summary, preview.leftOutForSync, preview.searchesLeftOut, preview.recordsWithoutSync),
+                    modifier = Modifier.verticalScroll(rememberScrollState()).testTag("import_summary_text")
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::confirmImportFiles, modifier = Modifier.testTag("import_confirm")) { Text("Import") }
+            },
+            dismissButton = { TextButton(onClick = viewModel::cancelImportFiles) { Text("Cancel") } }
         )
     }
 

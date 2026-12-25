@@ -28,7 +28,14 @@ import com.example.data.ShieldPreferencesState
 import com.example.data.StreamShieldDatabase
 import com.example.data.SubscriptionEntity
 import com.example.data.SubscriptionRefresher
-import com.example.data.TakeoutSubscriptionsParser
+import com.example.imports.ImportCollector
+import com.example.imports.ImportFiles
+import com.example.imports.ImportSummary
+import com.example.imports.ImportTexts
+import com.example.imports.ImportWorker
+import com.example.imports.ImportWriter
+import com.example.imports.NewPipeExport
+import com.example.imports.SkipReason
 import com.example.data.UserPreferencesRepository
 import com.example.data.WatchedVideo
 import com.example.data.WebVideoState
@@ -406,6 +413,23 @@ data class FeedRefreshState(val running: Boolean = false, val lastMessage: Strin
 /** A backup file that was picked for import, waiting for Merge / Replace. */
 data class PendingImport(val text: String, val summary: BackupSummary)
 
+/**
+ * Files picked under Settings → Backup & restore → Import, read and waiting for the user's
+ * confirmation ([summary]); [leftOutForSync] watched videos and [searchesLeftOut] searches stay
+ * out so that sync keeps working. [recordsWithoutSync]: with sync off, the items the library holds
+ * afterwards (0 with sync on); the summary says when sync could not be turned on with that many.
+ */
+data class ImportPreview(
+    val uris: List<Uri>,
+    val summary: ImportSummary,
+    val leftOutForSync: Int,
+    val searchesLeftOut: Int = 0,
+    val recordsWithoutSync: Int = 0
+)
+
+/** An import running in the background: [done] of [total] rows written (0 of 0 while the files are read). */
+data class ImportProgress(val done: Int, val total: Int)
+
 /** What the native actions sheet knows about the video currently open in the player. */
 data class CurrentVideoActions(
     val videoId: String = "",
@@ -493,6 +517,18 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     private val _pendingImport = MutableStateFlow<PendingImport?>(null)
     val pendingImport: StateFlow<PendingImport?> = _pendingImport.asStateFlow()
+
+    private val _importPreview = MutableStateFlow<ImportPreview?>(null)
+    val importPreview: StateFlow<ImportPreview?> = _importPreview.asStateFlow()
+
+    /** An import from another app running (null: none); Settings shows it under the Import row. */
+    private val _importProgress = MutableStateFlow<ImportProgress?>(null)
+    val importProgress: StateFlow<ImportProgress?> = _importProgress.asStateFlow()
+    /** Picked files being read for the summary. */
+    private val _importReading = MutableStateFlow(false)
+    val importReading: StateFlow<Boolean> = _importReading.asStateFlow()
+    /** The import this app started (its result is announced once). */
+    @Volatile private var importWorkId: java.util.UUID? = null
 
     private val _feedRefresh = MutableStateFlow(FeedRefreshState())
     val feedRefresh: StateFlow<FeedRefreshState> = _feedRefresh.asStateFlow()
@@ -4197,26 +4233,6 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     fun unsubscribe(channelId: String) = setSubscribed(channelId, "", subscribe = false)
 
-    /** Imports a Google Takeout subscriptions.csv chosen with the system file picker. */
-    fun importTakeoutSubscriptions(uri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val text = try {
-                getApplication<Application>().contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            } catch (_: Exception) {
-                null
-            }
-            val channels = text?.let { TakeoutSubscriptionsParser.parse(it) }.orEmpty()
-            if (channels.isEmpty()) {
-                showBanner("No channels found in that file")
-                return@launch
-            }
-            var added = 0
-            channels.forEach { if (library.subscribe(it.channelId, it.name)) added++ }
-            showBanner("Imported $added new subscription(s)")
-            refreshFeeds()
-        }
-    }
-
     // ---------------------------------------------------------------------------------------
     // Downloads
     // ---------------------------------------------------------------------------------------
@@ -4406,8 +4422,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     fun exportBackup(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             val ok = try {
-                val json = backup.export()
-                getApplication<Application>().contentResolver.openOutputStream(uri, "wt")?.use { it.write(json.toByteArray()) } != null
+                getApplication<Application>().contentResolver.openOutputStream(uri, "wt")?.use { backup.export(it) } != null
             } catch (_: Exception) {
                 false
             }
@@ -4478,21 +4493,120 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                 showBanner("Choose a backup folder first")
                 return@launch
             }
-            val ok = BackupFolder.writeAutoBackup(getApplication(), folder, backup.export())
+            val ok = BackupFolder.writeAutoBackup(getApplication(), folder, { backup.export(it) })
             if (ok) prefsRepo.setLastAutoBackup(System.currentTimeMillis())
             showBanner(if (ok) "Backed up to ${BackupFolder.displayName(folder)}" else "Backup failed (folder no longer accessible?)")
         }
     }
 
-    fun importTakeoutHistory(uri: Uri) {
+    // ---- Imports from other apps (Settings → Backup & restore → Import) --------------------
+
+    /**
+     * Files picked to import: read them (by content: Takeout, NewPipe, Tubular, PipePipe,
+     * LibreTube, FreeTube) and show what they hold before anything is written ([importPreview]).
+     * A StreamShield backup goes to the backup's own import (Merge / Replace).
+     */
+    fun readImport(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        if (_importProgress.value != null) {
+            showBanner("An import is already running")
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
-            val text = readText(uri) ?: return@launch showBanner("Could not read that file")
+            _importReading.value = true
+            // A large Takeout takes a few seconds; the Subscriptions tab has no other sign of it.
+            showBannerFor(readingBanner, 60_000L)
             try {
-                val count = backup.importTakeoutHistory(text)
-                showBanner("Imported $count videos from your YouTube history")
-            } catch (e: IllegalArgumentException) {
-                showBanner(e.message ?: "Not a watch-history.json file")
+                val collector = ImportCollector()
+                ImportFiles.collect(getApplication(), uris, collector)
+                // Playlists settled as the import will write them (Takeout's Watch later and Liked).
+                collector.finish()
+                val summary = collector.summary()
+                when {
+                    summary.ownBackup && summary.isEmpty -> {
+                        if (uris.size == 1) prepareImport(uris[0]) else showBanner("Choose the StreamShield backup on its own")
+                    }
+                    summary.isEmpty -> showBanner(
+                        if ((summary.skipped[SkipReason.UNREADABLE] ?: 0) > 0) "Could not read that file" else "Nothing to import in that file"
+                    )
+                    else -> {
+                        val syncOn = syncEngine.isOn
+                        val plan = ImportWriter(database, library).planHistory(collector, syncOn)
+                        _importPreview.value = ImportPreview(
+                            uris, summary, plan.leftOut, plan.searchesLeftOut,
+                            recordsWithoutSync = if (syncOn) 0 else plan.recordsAfter
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                showBanner("Could not read that file")
+            } finally {
+                _importReading.value = false
+                if (_statusBanner.value == readingBanner) dismissBanner()
             }
+        }
+    }
+
+    private val readingBanner = "Reading the file…"
+
+    /** "Import" on the summary: the import runs in the background ([ImportWorker]). */
+    fun confirmImportFiles() {
+        val preview = _importPreview.value ?: return
+        _importPreview.value = null
+        if (_importProgress.value != null) {
+            showBanner("An import is already running")
+            return
+        }
+        _importProgress.value = ImportProgress(0, 0)
+        importWorkId = ImportWorker.start(getApplication(), preview.uris)
+    }
+
+    fun cancelImportFiles() {
+        _importPreview.value = null
+    }
+
+    init {
+        watchImports()
+    }
+
+    /** Follows the import worker: progress for Settings, the result once as a banner. */
+    private fun watchImports() {
+        viewModelScope.launch {
+            androidx.work.WorkManager.getInstance(getApplication())
+                .getWorkInfosForUniqueWorkFlow(ImportWorker.NAME)
+                .collect { infos ->
+                    val running = infos.firstOrNull { !it.state.isFinished }
+                    _importProgress.value = running?.let {
+                        ImportProgress(it.progress.getInt(ImportWorker.KEY_DONE, 0), it.progress.getInt(ImportWorker.KEY_TOTAL, 0))
+                    }
+                    val mine = infos.firstOrNull { it.id == importWorkId && it.state.isFinished } ?: return@collect
+                    importWorkId = null
+                    when (mine.state) {
+                        androidx.work.WorkInfo.State.SUCCEEDED -> {
+                            val result = ImportWorker.resultOf(mine.outputData)
+                            showBannerFor(ImportTexts.done(result), 6000L)
+                            // New channels: their uploads (the feed refresh is what a subscribe does too).
+                            if (result.subscriptionsAdded > 0) refreshFeeds()
+                        }
+                        androidx.work.WorkInfo.State.CANCELLED -> showBanner("Import stopped. What was imported so far is kept.")
+                        else -> showBannerFor("Import stopped: " + (mine.outputData.getString(ImportWorker.KEY_ERROR) ?: "unknown error") +
+                            ". What was imported so far is kept.", 6000L)
+                    }
+                }
+        }
+    }
+
+    /** "Export subscriptions for NewPipe": the file NewPipe, Tubular, PipePipe, LibreTube and FreeTube import. */
+    fun exportNewPipeSubscriptions(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val subs = library.allSubscriptions()
+            val ok = try {
+                val json = NewPipeExport.subscriptionsJson(subs)
+                getApplication<Application>().contentResolver.openOutputStream(uri, "wt")?.use { it.write(json.toByteArray()) } != null
+            } catch (_: Exception) {
+                false
+            }
+            showBanner(if (ok) "Saved ${subs.size} subscriptions for NewPipe" else "Could not save the file")
         }
     }
 

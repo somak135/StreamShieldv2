@@ -71,6 +71,10 @@ interface SyncDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(row: SyncRecordEntity)
 
+    /** Versions of several keys of one type (an import's batch; at most 500 keys). */
+    @Query("SELECT * FROM sync_records WHERE `type` = :type AND `key` IN (:keys)")
+    suspend fun getMany(type: String, keys: List<String>): List<SyncRecordEntity>
+
     @Query("DELETE FROM sync_records WHERE `type` = :type AND `key` = :key")
     suspend fun delete(type: String, key: String)
 
@@ -166,6 +170,10 @@ interface SyncDao {
 
     @Query("SELECT * FROM playlist_items WHERE playlistId = :playlistId AND videoId = :videoId LIMIT 1")
     suspend fun playlistItem(playlistId: Long, videoId: String): PlaylistItemEntity?
+
+    /** Those of [videoIds] (at most 500) that are in the playlist. */
+    @Query("SELECT videoId FROM playlist_items WHERE playlistId = :playlistId AND videoId IN (:videoIds)")
+    suspend fun playlistItemIdsAmong(playlistId: Long, videoIds: List<String>): List<String>
 
     @Query("SELECT * FROM playlist_items WHERE playlistId = :playlistId ORDER BY position ASC, addedAt ASC")
     suspend fun playlistItems(playlistId: Long): List<PlaylistItemEntity>

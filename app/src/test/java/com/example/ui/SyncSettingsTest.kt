@@ -116,7 +116,7 @@ class SyncSettingsTest {
                     onToggleAutoPip = {}, onOpenSpeedSheet = {}, onSetThemeMode = {}, onResetCounts = {},
                     onToggleAutoplay = {}, onToggleShowStartTime = {}, onSetSmartSize = {}, onRefreshSmart = {},
                     onExportBackup = {}, onImportBackup = {}, onToggleAutoBackup = {},
-                    onChooseBackupFolder = {}, onBackupNow = {}, onImportTakeoutHistory = {},
+                    onChooseBackupFolder = {}, onBackupNow = {},
                     sync = state,
                     syncActions = actions
                 )

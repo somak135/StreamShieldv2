@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -80,7 +81,8 @@ class SettingsScreenTest {
     private fun show(
         preferences: ShieldPreferencesState = ShieldPreferencesState(),
         crashState: CrashState = CrashState(),
-        qualityLine: String? = null
+        qualityLine: String? = null,
+        importStatus: String? = null
     ) {
         compose.setContent {
             context = LocalContext.current
@@ -117,7 +119,9 @@ class SettingsScreenTest {
                     onToggleAutoBackup = {},
                     onChooseBackupFolder = {},
                     onBackupNow = {},
-                    onImportTakeoutHistory = {},
+                    onImport = { calls += "import" to true },
+                    importStatus = importStatus,
+                    onExportNewPipe = { calls += "exportNewPipe" to true },
                     onSetAskLanguage = { askLanguage = it },
                     qualityLine = qualityLine,
                     onSetVideoQuality = { wifi, q -> qualityCalls += wifi to q },
@@ -145,9 +149,31 @@ class SettingsScreenTest {
     }
 
     @Test
+    fun `Import and the NewPipe export sit in Backup and restore`() {
+        show()
+        scrollTo("setting_import_row")
+        compose.onNodeWithText("From Google Takeout, NewPipe, LibreTube, FreeTube and similar apps").assertIsDisplayed()
+        compose.onNodeWithTag("setting_import_row").performClick()
+        scrollTo("setting_export_newpipe_row")
+        compose.onNodeWithText("Export subscriptions for NewPipe").assertIsDisplayed()
+        compose.onNodeWithTag("setting_export_newpipe_row").performClick()
+        assertEquals(listOf("import" to true, "exportNewPipe" to true), calls)
+        compose.onNodeWithText("Import YouTube history").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a running import shows its progress and cannot be started twice`() {
+        show(importStatus = "Importing… 1,000 of 4,000")
+        scrollTo("setting_import_row")
+        compose.onNodeWithText("Importing… 1,000 of 4,000").assertIsDisplayed()
+        compose.onNodeWithTag("setting_import_row").assertIsNotEnabled()
+        assertTrue(calls.isEmpty())
+    }
+
+    @Test
     fun `Diagnostics is the last row, folded until it is tapped`() {
         show()
-        scrollTo("setting_import_history_row")
+        scrollTo("setting_export_newpipe_row")
         scrollTo("settings_diagnostics_row")
         compose.onNodeWithTag("settings_diagnostics_row").assertIsDisplayed()
         // Below everything else, the Backup card's last row included: Diagnostics is the list's
@@ -434,7 +460,7 @@ class SettingsScreenTest {
                     onToggleAutoPip = {}, onOpenSpeedSheet = {}, onSetThemeMode = {}, onResetCounts = {},
                     onToggleAutoplay = {}, onToggleShowStartTime = {}, onSetSmartSize = {}, onRefreshSmart = {},
                     onExportBackup = {}, onImportBackup = {}, onToggleAutoBackup = {},
-                    onChooseBackupFolder = {}, onBackupNow = {}, onImportTakeoutHistory = {},
+                    onChooseBackupFolder = {}, onBackupNow = {},
                     updateState = state,
                     onCheckForUpdates = { checks++ },
                     onStartUpdate = { updates++ }
@@ -487,7 +513,7 @@ class SettingsScreenTest {
                     onToggleAutoPip = {}, onOpenSpeedSheet = {}, onSetThemeMode = {}, onResetCounts = {},
                     onToggleAutoplay = {}, onToggleShowStartTime = {}, onSetSmartSize = {}, onRefreshSmart = {},
                     onExportBackup = {}, onImportBackup = {}, onToggleAutoBackup = {},
-                    onChooseBackupFolder = {}, onBackupNow = {}, onImportTakeoutHistory = {},
+                    onChooseBackupFolder = {}, onBackupNow = {},
                     updateState = state,
                     onToggleNightlyUpdates = { on -> toggles += on; preferences = preferences.copy(nightlyUpdates = on) }
                 )
@@ -541,7 +567,7 @@ class SettingsScreenTest {
                     onToggleAutoPip = {}, onOpenSpeedSheet = {}, onSetThemeMode = {}, onResetCounts = {},
                     onToggleAutoplay = {}, onToggleShowStartTime = {}, onSetSmartSize = {}, onRefreshSmart = {},
                     onExportBackup = {}, onImportBackup = {}, onToggleAutoBackup = {},
-                    onChooseBackupFolder = {}, onBackupNow = {}, onImportTakeoutHistory = {},
+                    onChooseBackupFolder = {}, onBackupNow = {},
                     updateState = state,
                     onDismissNotice = { id -> dismissed += id; state = state.copy(notice = null) }
                 )

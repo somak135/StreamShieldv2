@@ -96,7 +96,7 @@ fun SubscriptionsScreen(
         ) {
             Text("Subscriptions", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             IconButton(onClick = onImport, modifier = Modifier.testTag("subscriptions_import")) {
-                Icon(Icons.Default.FileUpload, contentDescription = "Import from Google Takeout")
+                Icon(Icons.Default.FileUpload, contentDescription = "Import subscriptions")
             }
             if (refreshState.running) {
                 CircularProgressIndicator(modifier = Modifier.size(24.dp).padding(2.dp), strokeWidth = 2.dp)
@@ -121,9 +121,9 @@ fun SubscriptionsScreen(
                 icon = Icons.Default.Subscriptions,
                 title = "No subscriptions",
                 message = "Subscriptions are stored on this phone only (no Google account). Open a video and tap " +
-                    "Save → Subscribe, or import the subscriptions.csv from Google Takeout (YouTube and YouTube Music data)."
+                    "Save → Subscribe, or import them from Google Takeout, NewPipe, LibreTube or FreeTube."
             ) {
-                OutlinedButton(onClick = onImport) { Text("Import subscriptions.csv") }
+                OutlinedButton(onClick = onImport) { Text("Import subscriptions") }
             }
             return@Column
         }

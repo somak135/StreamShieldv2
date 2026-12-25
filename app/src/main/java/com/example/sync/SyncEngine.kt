@@ -131,10 +131,15 @@ class SyncEngine(
 
     // ---- starting and joining -------------------------------------------------------------------
 
+    /**
+     * Starts a new library space. Like [joinFromInvite] / [confirmJoin], it refuses a library
+     * larger than sync can carry ([tooLargeToSync]).
+     */
     suspend fun startNew(serverUrl: String): SyncResult = locked {
         if (state.isOn) return@locked SyncResult(false, "This device already syncs.")
         val url = serverUrl.trim()
         badAddress(url)?.let { return@locked it }
+        tooLargeToSync()?.let { return@locked it }
         val secret = SyncCrypto.randomBytes(32, random)
         val keys = SyncCrypto.deriveKeys(secret)
         try {
@@ -241,6 +246,7 @@ class SyncEngine(
                 SyncResult(false, "This device already syncs with another library. Stop syncing first.")
             }
         }
+        tooLargeToSync()?.let { return@locked it }
         val keys = SyncCrypto.deriveKeys(secret)
         try {
             SyncClient(serverUrl, http).createSpace(auth(keys))
@@ -277,6 +283,18 @@ class SyncEngine(
         } finally {
             joining = false
         }
+    }
+
+    /**
+     * Why this library cannot start syncing, or null. A library above [SyncBudget.RECORDS] (a
+     * large import made while sync was off) would be marked and pushed whole, but its snapshot
+     * would never fit four parts: the post box would keep every delta until its space is full
+     * and sync would then stop for good. Refusing up front keeps the library as it is and says
+     * why. Also asked by Settings before a post box is set up ([SyncController.setUpPostBox]).
+     */
+    suspend fun tooLargeToSync(): SyncResult? {
+        val records = withContext(Dispatchers.IO) { db.libraryDao().syncedRowCount() }
+        return if (records > SyncBudget.RECORDS) SyncResult(false, SyncBudget.tooLargeMessage(records)) else null
     }
 
     /** True while [markThenBegin] runs: the recorder records as if sync were on. */
@@ -782,6 +800,23 @@ class SyncEngine(
             return write()
         }
 
+        override suspend fun watchesChanged(videoIds: Collection<String>) {
+            if (videoIds.isEmpty()) return
+            guard { library.recordWatches(videoIds) }
+        }
+
+        override suspend fun <T> videosDetailsChanging(videoIds: Collection<String>, write: suspend () -> T): T {
+            if (!recording || videoIds.isEmpty()) return write()
+            try {
+                return library.keepingRecordsOf(videoIds, write)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // As videoDetailsChanging: write without keeping (the library must not fail).
+            }
+            return write()
+        }
+
         override suspend fun <T> recordingAllChanges(block: suspend () -> T): T {
             if (!recording) return block()
             val before = try {
@@ -845,6 +880,35 @@ class SyncEngine(
             else -> "Sync failed."
         }
     }
+}
+
+/**
+ * How many records a library may hold for library sync to keep working. A device's snapshot
+ * (SPEC 4) holds its whole library in at most four parts of 1.5 MB sealed; a library that does not
+ * fit is never snapshotted, so the post box keeps every delta until its 50 MB space is full and
+ * sync stops for good (SPEC 5, `space_full`: the compacting snapshot does not fit either). A
+ * watch record with titles as varied as real text seals to about 135-170 characters (Latin to
+ * Chinese titles; ImportSyncTest measures it, December 2026), so four parts carry about
+ * 35,000-45,000; [RECORDS] stays about 30 % below the Chinese case, for the library to grow. (It
+ * was 30,000 until the measurement used varied titles: with 20 words, records sealed to 85-110.)
+ * An import with sync on adds history only up to it
+ * ([com.example.imports.ImportWriter.planHistory]); Start syncing and Join refuse a library above
+ * it ([SyncEngine.startNew]), since its first snapshot would already fail.
+ */
+object SyncBudget {
+    const val RECORDS = 25_000
+
+    /** New watched videos an import may add: null without sync (no limit). */
+    fun historyAllowance(syncOn: Boolean, librarySize: Int, otherNewRecords: Int, budget: Int = RECORDS): Int? =
+        if (!syncOn) null else (budget - librarySize - otherNewRecords).coerceAtLeast(0)
+
+    /** Why Start syncing or Join did nothing with a library of [records] records. */
+    fun tooLargeMessage(records: Int): String =
+        "Sync was not turned on: this phone's library has ${format(records)} items (mostly watched videos), " +
+            "more than library sync can carry (about ${format(RECORDS)}). With more, it would stop working once the post box is full. " +
+            "Clearing the watch history (You → History) makes room."
+
+    private fun format(n: Int): String = String.format(java.util.Locale.US, "%,d", n)
 }
 
 /**
