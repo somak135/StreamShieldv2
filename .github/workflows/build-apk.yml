@@ -141,15 +141,16 @@ jobs:
         id: signing
         run: |
           # Newest build-tools first, each with this job's Java (17), then the runner's Java 21 and
-          # 25 if it has them. A version whose apksigner gives no digest (on 24 Dec 2026 the newest
-          # one on the runner gave nothing while the APK verified fine on a PC; perhaps made for a
-          # newer Java) is skipped, with the end of its output in the log.
+          # 25 if it has them; a version whose apksigner gives no digest is skipped, with the end of
+          # its output in the log. apksigner 37 (on the runner since December 2026) prints
+          # "V2 Signer: certificate SHA-256 digest: ..." where earlier ones print "Signer #1
+          # certificate SHA-256 digest: ...": both are read (the first such line).
           got=""
           for v in $(ls "$ANDROID_HOME/build-tools" | sort -Vr); do
             for jh in "$JAVA_HOME" "${JAVA_HOME_21_X64:-}" "${JAVA_HOME_25_X64:-}"; do
               [ -n "$jh" ] || continue
               out=$(JAVA_HOME="$jh" PATH="$jh/bin:$PATH" "$ANDROID_HOME/build-tools/$v/apksigner" verify --print-certs dist/StreamShield.apk 2>&1) || true
-              got=$(printf '%s\n' "$out" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+              got=$(printf '%s\n' "$out" | sed -nE 's/^(Signer #1|V[0-9.]+ Signer:) certificate SHA-256 digest: ([0-9a-f]{64}).*/\2/p' | head -n 1)
               if [ -n "$got" ]; then echo "Signature read with build-tools $v (Java at $jh)"; break 2; fi
               echo "build-tools $v with Java at $jh: no signature digest ($(printf '%s' "$out" | tail -n 3 | tr '\n' ' '))"
             done
