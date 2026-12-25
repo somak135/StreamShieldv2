@@ -461,6 +461,9 @@ class BrowserController(
     /** Ask: a time in an answer was tapped. */
     fun seekTo(seconds: Int) = runPageCommand("seekTo($seconds)")
 
+    /** Lyrics: a line was tapped; to the millisecond, or a line at 12.4 s would replay the last one's end. */
+    fun seekToMs(ms: Long) = runPageCommand("seekTo(${String.format(java.util.Locale.ROOT, "%.3f", ms.coerceAtLeast(0L) / 1000.0)})")
+
     fun togglePlay() = runPageCommand("togglePlay()")
 
     /** Next / previous track, through the page's own queue, autoplay or playlist. */
@@ -697,6 +700,11 @@ class BrowserController(
             viewModel.sponsorSegments.collect { pushSponsorSegments() }
         }
         activity.lifecycleScope.launch {
+            // The Lyrics sheet shows synced lyrics of the song here: the page gets the line times
+            // once and reports the line playing when it changes; otherwise nothing is reported.
+            viewModel.lyricPageTimes.collect { pushLyricTimes() }
+        }
+        activity.lifecycleScope.launch {
             // The banner's Undo (the page could not show its own chip).
             viewModel.sponsorUndo.collect { id -> runPageCommand("sponsorUndo(${JSONObject.quote(id)})") }
         }
@@ -749,6 +757,12 @@ class BrowserController(
             "window.__streamShield && window.__streamShield.setSponsorSegments($videoId, ${segments.json});",
             null
         )
+    }
+
+    private fun pushLyricTimes() {
+        val times = viewModel.lyricPageTimes.value
+        if (times == null) runPageCommand("clearLyricTimes()")
+        else runPageCommand("setLyricTimes(${JSONObject.quote(times.videoId)}, ${times.timesJson})")
     }
 
     private fun runPageCommand(call: String) {
@@ -920,6 +934,21 @@ class BrowserController(
             viewModel.onMusicUpcoming(json ?: return)
         }
 
+        /** A YouTube Music song's own title, artist and Lyrics tab (Synced lyrics on); parsed on this thread. */
+        @JavascriptInterface
+        fun onLyricsInfo(json: String?) {
+            viewModel.onLyricsInfo(json ?: return)
+        }
+
+        /** The line playing in the Lyrics sheet's song ({videoId, index}), sent only when it changes. */
+        @JavascriptInterface
+        fun onLyricLine(json: String?) {
+            val o = try { JSONObject(json ?: return) } catch (_: Exception) { return }
+            val id = o.optString("videoId")
+            val index = o.optInt("index", -1)
+            mainHandler.post { viewModel.onLyricLine(id, index) }
+        }
+
         /** A video's category and keywords, once it plays (topic chips on Home). */
         @JavascriptInterface
         fun onVideoTopics(json: String?) {
@@ -1059,6 +1088,8 @@ class BrowserController(
             injectFallback(view)
             pushConfig()
             pushSponsorSegments()
+            // A loaded page starts without them (YouTube Music after a reload).
+            if (viewModel.lyricPageTimes.value != null) pushLyricTimes()
             reportPage(view, url, loading = false)
             resumeAfterReload?.let { (id, pos) ->
                 resumeAfterReload = null

@@ -253,6 +253,9 @@ object YouTubeMusicHome {
         return JSONObject().put("client", client)
     }
 
+    /** The website's client version for other YouTube Music requests (the Lyrics sheet's). */
+    fun webClientVersion(): String = clientVersion()
+
     /**
      * The website's client version, as NewPipe Extractor finds it (checks its built-in one, else
      * reads YouTube Music's service worker); a recent known one if that fails.

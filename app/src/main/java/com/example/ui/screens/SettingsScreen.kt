@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.HideSource
 import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.ImportExport
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.RecordVoiceOver
@@ -160,6 +161,8 @@ fun SettingsScreen(
     onClose: () -> Unit,
     /** Diagnostics: the last video's quality, asked and actual ([VideoQuality.diagnosticsLine]; null: none). */
     qualityLine: String? = null,
+    /** Diagnostics: how the last lyrics lookup went (LyricsService.lastLookupLine; null: none yet). */
+    lyricsLine: String? = null,
     /** "Video quality" on Wi-Fi (true) or on mobile data. */
     onSetVideoQuality: (wifi: Boolean, quality: VideoQuality) -> Unit = { _, _ -> },
     /** Play/pause taps the page missed and the app applied (this session), and what was on top. */
@@ -185,6 +188,8 @@ fun SettingsScreen(
     onToggleAutoplay: (Boolean) -> Unit,
     onToggleHideShorts: (Boolean) -> Unit = {},
     onToggleOriginalAudio: (Boolean) -> Unit = {},
+    /** "Synced lyrics": the Lyrics button on songs and its lookups (`preferences.syncedLyrics`). */
+    onToggleSyncedLyrics: (Boolean) -> Unit = {},
     onToggleShowStartTime: (Boolean) -> Unit,
     /** Diagnostics: the last Ask answers' timings. */
     askTrace: List<String> = emptyList(),
@@ -252,6 +257,7 @@ fun SettingsScreen(
     var showAskLanguage by rememberSaveable { mutableStateOf(false) }
     var showVideoQuality by rememberSaveable { mutableStateOf(false) }
     var showSponsorBlock by rememberSaveable { mutableStateOf(false) }
+    var showLyricsInfo by rememberSaveable { mutableStateOf(false) }
 
     Surface(color = MaterialTheme.colorScheme.background, modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -360,6 +366,16 @@ fun SettingsScreen(
                             checked = preferences.originalAudio,
                             onCheckedChange = onToggleOriginalAudio,
                             testTag = "setting_original_audio_switch"
+                        )
+                        SettingDivider()
+                        SettingSwitchRow(
+                            icon = Icons.Default.Lyrics,
+                            title = "Synced lyrics",
+                            subtitle = "A Lyrics button on songs; lines follow the music",
+                            checked = preferences.syncedLyrics,
+                            onCheckedChange = onToggleSyncedLyrics,
+                            testTag = "setting_synced_lyrics_switch",
+                            learnMore = { showLyricsInfo = true }
                         )
                         SettingDivider()
                         // Off or a time, chosen in a sheet (StillWatchingSheet, below).
@@ -591,6 +607,7 @@ fun SettingsScreen(
                     DiagnosticsCard(
                         lastStart = lastStart,
                         qualityLine = qualityLine,
+                        lyricsLine = lyricsLine,
                         pipStats = pipStats,
                         tapFixes = tapFixes,
                         autoplay = autoplayDiagnostics,
@@ -637,6 +654,7 @@ fun SettingsScreen(
             onDismiss = { showStillWatching = false }
         )
     }
+    if (showLyricsInfo) InfoDialog(title = "Synced lyrics", text = LYRICS_INFO_TEXT, onDismiss = { showLyricsInfo = false })
     if (showSponsorBlock) {
         SponsorBlockSheet(
             enabled = preferences.sponsorSkipEnabled,
@@ -755,6 +773,17 @@ internal const val UPLOAD_ALERTS_INFO_TEXT =
         "Each check reads about 6 KB per starred channel: roughly 5 MB a month for each one.\n\n" +
         "Android decides when background work runs: checks wait while the phone sleeps, and an app you " +
         "rarely open is checked less often."
+
+/** "Learn more" for synced lyrics: who is asked, what they see, when, and what stays on the phone. */
+internal const val LYRICS_INFO_TEXT =
+    "When you open Lyrics on a song, StreamShield asks LRCLIB (lrclib.net, a free community lyrics " +
+        "service) for them, sending the song's title, artist and length and the app's name and version. " +
+        "LRCLIB sees your IP address but no account, cookie or ID. If LRCLIB has no lyrics, YouTube Music " +
+        "is asked, signed out, as for the app's other music lists (about 150 KB).\n\n" +
+        "Nothing is asked for songs whose lyrics you don't open, except once when a song finishes " +
+        "downloading, so its lyrics also work without a connection.\n\n" +
+        "Lyrics are kept on this phone for up to 600 songs (a download's go when it is deleted). They are " +
+        "not in backups or sync."
 
 /** The dialog when alerts cannot be turned on because Android blocks the app's notifications. */
 internal const val UPLOAD_ALERTS_BLOCKED_TEXT =
@@ -879,7 +908,9 @@ internal fun diagnosticItems(
     quality: String? = null,
     sponsor: SponsorDiagnostics? = null,
     /** The subscriptions' state and the last upload alert check ([UploadAlertsUi.diagnostics]). */
-    subscriptions: List<Pair<String, String>> = emptyList()
+    subscriptions: List<Pair<String, String>> = emptyList(),
+    /** The last lyrics lookup: what it found, from where, how long, each request's answer. */
+    lyrics: String? = null
 ): List<DiagnosticItem> = buildList {
     fun seconds(ms: Int, missing: String = "?") =
         if (ms >= 0) String.format(Locale.US, "%.1f s", ms / 1000.0) else missing
@@ -921,6 +952,7 @@ internal fun diagnosticItems(
     if (quality != null) add(DiagnosticItem.Value("Playback quality", quality))
     // The last video SponsorBlock was asked about (also a song): what it marked and what was skipped.
     if (sponsor != null) add(DiagnosticItem.Value("SponsorBlock", sponsor.summary()))
+    if (!lyrics.isNullOrBlank()) add(DiagnosticItem.Value("Lyrics (last lookup)", lyrics))
     if (pipStats.refusedPauses > 0 || pipStats.systemPauses > 0 || pipStats.stalls > 0) {
         add(DiagnosticItem.Value("PiP: page pauses refused", pipStats.refusedPauses.toString()))
         add(DiagnosticItem.Value("PiP: system pauses", pipStats.systemPauses.toString()))
@@ -1034,6 +1066,7 @@ internal fun diagnosticsText(header: String, items: List<DiagnosticItem>): Strin
 private fun DiagnosticsCard(
     lastStart: StartDiagnostics?,
     qualityLine: String?,
+    lyricsLine: String?,
     pipStats: PipStats,
     tapFixes: Pair<Int, String>,
     autoplay: AutoplayDiagnostics,
@@ -1107,7 +1140,8 @@ private fun DiagnosticsCard(
                 DiagnosticsData(
                     diagnosticItems(
                         lastStart, pipStats, tapFixes, autoplay, upNext, fallback, recStats, askTrace, recentBlocked, sync, crashes,
-                        botChecks = botChecks, quality = qualityLine, sponsor = sponsor, subscriptions = subscriptions
+                        botChecks = botChecks, quality = qualityLine, sponsor = sponsor, subscriptions = subscriptions,
+                        lyrics = lyricsLine
                     ),
                     settingsLine = settingsLine,
                     updatesLine = updatesLine

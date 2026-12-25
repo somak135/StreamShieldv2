@@ -42,6 +42,9 @@
  *      m.youtube.com's videos, and the lowest while only the sound plays.
  *  19. Blocked channels and word filters (config.filters): their videos leave YouTube's lists and
  *      the Shorts feed; optionally, Shorts YouTube labels "Made with AI" are skipped.
+ *  20. Synced lyrics (config.lyrics): YouTube Music's page names each song's Lyrics tab, and
+ *      while the app's Lyrics sheet shows synced lyrics it reports the line playing when it
+ *      changes (never while the app is hidden).
  *
  * Native side talks to this script through window.__streamShield.* and receives events through
  * window.StreamShieldBridge (an @JavascriptInterface object).
@@ -67,7 +70,8 @@
     // quality: YouTube's name for the video quality chosen for the network in use ('auto': YouTube
     // chooses; section 4, "video quality").
     // filters: blocked channels and word filters, and "Skip Shorts made with AI" (section 19).
-    var config = { adBlock: true, bgPlay: true, speed: 1.0, pip: false, sponsorSkip: true, autoplay: true, role: 'player', appVisible: true, pull: 'off', hold: false, ask: false, hideShorts: false, originalAudio: false, appQueue: false, quality: 'auto' };
+    // lyrics: "Synced lyrics" is on (section 20: onLyricsInfo for YouTube Music's songs).
+    var config = { adBlock: true, bgPlay: true, speed: 1.0, pip: false, sponsorSkip: true, autoplay: true, role: 'player', appVisible: true, pull: 'off', hold: false, ask: false, hideShorts: false, originalAudio: false, appQueue: false, quality: 'auto', lyrics: false };
     try {
         if (bridge && bridge.getConfig) {
             var initial = JSON.parse(String(bridge.getConfig()));
@@ -940,6 +944,7 @@
         // (A video's related list was reported before the filters ran: reportRelatedOf.)
         if (musicNext) {
             try { reportMusicQueue(queues, currentId); } catch (e) {}
+            try { reportLyricsInfo(obj, queues, currentId); } catch (e) {}
         }
         // The current video's entry, found by id: contents can be a window of a long playlist, and
         // currentIndex is the position in the whole playlist, not in contents.
@@ -1121,6 +1126,106 @@
         report('onMusicQueue', JSON.stringify({ seed: seed, list: listId, items: items }));
     }
 
+    // ---- 20. Synced lyrics (config.lyrics; the app's Lyrics sheet) -----------------------------
+    // YouTube Music's watch-next answer names the song as YouTube Music lists it (title, artist,
+    // length: cleaner than a music video's own title) and its Lyrics tab (a browse id, MPLYt_...;
+    // "unselectable" when YouTube has no lyrics for it). Reported once per song while "Synced
+    // lyrics" is on, so the app finds YouTube's lyrics without a request of its own when LRCLIB
+    // has none. The lyrics themselves are looked up by the app only when its sheet is opened.
+    var reportedLyricsInfo = Object.create(null);
+    var reportedLyricsKeys = [];
+
+    function lyricsTabOf(obj) {
+        var found = null;
+        (function walk(node, depth) {
+            if (found || !node || typeof node !== 'object' || depth > MAX_WALK_DEPTH) return;
+            if (Array.isArray(node)) {
+                for (var i = 0; i < node.length && !found; i++) walk(node[i], depth + 1);
+                return;
+            }
+            var tab = node.tabRenderer;
+            var be = tab && tab.endpoint && tab.endpoint.browseEndpoint;
+            if (be && /^MPLYt_[A-Za-z0-9_-]+$/.test(be.browseId || '')) {
+                found = { id: be.browseId, available: tab.unselectable !== true };
+                return;
+            }
+            for (var key in node) {
+                if (Object.prototype.hasOwnProperty.call(node, key) && node[key] && typeof node[key] === 'object') walk(node[key], depth + 1);
+            }
+        })(obj, 0);
+        return found;
+    }
+
+    function reportLyricsInfo(obj, queues, currentId) {
+        if (!config.lyrics || !isPlayerRole() || !isMusicSite() || !/^[A-Za-z0-9_-]{11}$/.test(currentId)) return;
+        var item = null;
+        for (var q = 0; q < queues.length && !item; q++) {
+            for (var i = 0; i < queues[q].length; i++) {
+                var it = queueItem(queues[q][i]);
+                if (queueItemId(it) === currentId) { item = it; break; }
+            }
+        }
+        var tab = lyricsTabOf(obj);
+        var info = {
+            videoId: currentId,
+            title: item ? runsText(item.title) : '',
+            artist: item ? (runsText(item.shortBylineText) || runsText(item.longBylineText).split(' \u2022 ')[0]) : '',
+            dur: item ? durationSeconds(runsText(item.lengthText)) : 0,
+            lyricsId: tab ? tab.id : '',
+            hasLyrics: !!(tab && tab.available)
+        };
+        var json = JSON.stringify(info);
+        if (reportedLyricsInfo[currentId] === json) return;
+        if (!(currentId in reportedLyricsInfo)) {
+            reportedLyricsKeys.push(currentId);
+            if (reportedLyricsKeys.length > 50) delete reportedLyricsInfo[reportedLyricsKeys.shift()];
+        }
+        reportedLyricsInfo[currentId] = json;
+        report('onLyricsInfo', json);
+    }
+
+    // While the app's Lyrics sheet shows synced lyrics of the song playing here, the app hands
+    // over the lines' start times once (setLyricTimes, ms of media time). The page then finds the
+    // line playing at each 'timeupdate' (about 4 a second, already listened to) and reports it
+    // only when it changes (onLyricLine {videoId, index}; -1 before the first line): about once
+    // every few seconds while singing, and right after a seek. Nothing is reported while the app
+    // is hidden or in PiP (nobody sees the sheet); seen again, the line is sent at once. A line
+    // lights up LYRIC_LEAD_MS early, as timeupdate comes up to 250 ms after a line starts.
+    var LYRIC_LEAD_MS = 200;
+    var lyricTimes = { videoId: '', times: [], index: -2, reports: 0 };
+
+    function lyricLineAt(times, ms) {
+        var lo = 0, hi = times.length - 1, found = -1;
+        while (lo <= hi) {
+            var mid = (lo + hi) >> 1;
+            if (times[mid] <= ms) { found = mid; lo = mid + 1; } else hi = mid - 1;
+        }
+        return found;
+    }
+
+    function checkLyricLine() {
+        if (!lyricTimes.times.length || config.appVisible === false || config.pip || adActive) return;
+        var video = hookedVideo || findVideo();
+        if (!video || playingVideoId() !== lyricTimes.videoId) return;
+        var index = lyricLineAt(lyricTimes.times, (video.currentTime || 0) * 1000 + LYRIC_LEAD_MS);
+        if (index === lyricTimes.index) return;
+        lyricTimes.index = index;
+        lyricTimes.reports++;
+        report('onLyricLine', JSON.stringify({ videoId: lyricTimes.videoId, index: index }));
+    }
+
+    function setLyricTimes(videoId, times) {
+        var list = [];
+        if (Array.isArray(times)) {
+            for (var i = 0; i < times.length && i < 2000; i++) {
+                var t = Number(times[i]);
+                list.push(isFinite(t) && t >= 0 ? t : 0);
+            }
+        }
+        lyricTimes = { videoId: String(videoId || ''), times: list, index: -2, reports: lyricTimes.reports };
+        checkLyricLine();
+    }
+
     // The songs YouTube Music plays from the current one on (the current song first), for the
     // app's up-next cache and for playing downloaded songs when the connection is gone.
     // Reported whenever they change.
@@ -1150,6 +1255,10 @@
     };
     internals.diag = function () { return diag; };
     internals.flushAvatars = flushAvatars;
+    // Synced lyrics: the song and line times the app handed over, the line last reported, and how many reports.
+    internals.lyrics = function () {
+        return { videoId: lyricTimes.videoId, lines: lyricTimes.times.length, index: lyricTimes.index, reports: lyricTimes.reports };
+    };
 
     // Captions YouTube's player read (json3, marked wireMagic "pb3"), for the app's Ask
     // (fetchTranscript): the newest one and when it came.
@@ -4549,6 +4658,8 @@
         video.addEventListener('timeupdate', function () {
             if (adActive) fastForwardAd();
             else checkSponsorSegments(video);
+            // The app's Lyrics sheet: the line playing, reported when it changes (setLyricTimes).
+            if (lyricTimes.times.length) checkLyricLine();
             if (stallSince && video.readyState >= 3) stallSince = 0;
         });
         applySpeed();
@@ -6757,6 +6868,8 @@
             applySpeed();
             // SponsorBlock on or off, a category's mode, the page covered or shown: chips and marks follow.
             if (isPlayerRole()) try { refreshSponsor(); } catch (e) {}
+            // Seen again (or out of PiP) with the Lyrics sheet open: its line at once.
+            if (lyricTimes.times.length) try { checkLyricLine(); } catch (e) {}
             if (wasPip !== config.pip) {
                 if (config.pip) {
                     var v = findVideo();
@@ -6844,7 +6957,17 @@
         askTranscript: function (videoId) {
             fetchTranscript(String(videoId || ''));
         },
-        // A time in an Ask answer was tapped: jump the video there.
+        // The app's Lyrics sheet shows synced lyrics of [videoId]: the lines' start times (ms of
+        // media time, in order). The line playing is reported when it changes (onLyricLine).
+        setLyricTimes: function (videoId, times) {
+            setLyricTimes(videoId, times);
+        },
+        // The sheet closed (or shows another song, or lyrics without times): no more reports.
+        clearLyricTimes: function () {
+            setLyricTimes('', []);
+        },
+        // A time in an Ask answer was tapped, or a line in the Lyrics sheet (fractional seconds):
+        // jump the video there.
         seekTo: function (seconds) {
             var s = Math.max(0, Number(seconds) || 0);
             var p = hookedPlayer || findPlayer();

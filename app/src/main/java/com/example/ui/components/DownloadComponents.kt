@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -141,7 +142,10 @@ fun NowPlayingDownloadStrip(
     onDownload: () -> Unit,
     /** The sleep timer button at the end ("23 min" / "end" while it runs). */
     sleepLabel: String = "",
-    onSleep: (() -> Unit)? = null
+    onSleep: (() -> Unit)? = null,
+    /** The Lyrics button before it ("Synced lyrics" on); [lyricsOpen]: its sheet shows (the button closes it). */
+    onLyrics: (() -> Unit)? = null,
+    lyricsOpen: Boolean = false
 ) {
     Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -161,6 +165,16 @@ fun NowPlayingDownloadStrip(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
+            if (onLyrics != null) {
+                IconButton(onClick = onLyrics, modifier = Modifier.size(36.dp).testTag("music_lyrics")) {
+                    Icon(
+                        Icons.Default.Lyrics,
+                        contentDescription = if (lyricsOpen) LyricsTexts.CLOSE else LyricsTexts.BUTTON,
+                        tint = if (lyricsOpen) BrandAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
             if (onSleep != null) {
                 if (sleepLabel.isNotBlank()) {
                     Text(if (sleepLabel == "end") "end" else sleepLabel, style = MaterialTheme.typography.labelSmall, color = BrandAccent)

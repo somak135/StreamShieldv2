@@ -164,6 +164,8 @@ function bridgeInit(config) {
       onBotCheck: function (j) { window.__bridgeLog.push(['botCheck', JSON.parse(j)]); },
       onOpenFailed: function (j) { window.__bridgeLog.push(['openFailed', JSON.parse(j)]); },
       onOpenArrived: function (j) { window.__bridgeLog.push(['openArrived', JSON.parse(j)]); },
+      onLyricsInfo: function (j) { window.__bridgeLog.push(['lyricsInfo', JSON.parse(j)]); },
+      onLyricLine: function (j) { window.__bridgeLog.push(['lyricLine', JSON.parse(j)]); },
       likeState: function (id) { return (window.__likeStates && window.__likeStates[id]) || ''; },
       resumeAt: function (id) { return (window.__resumeAt && window.__resumeAt[id]) || 0; }
     };`;
@@ -234,6 +236,27 @@ function nextResponse(kind) {
                     song('seedSong001', 0), wrapped('radioSong01', 1), song('radioSong02', 2, true),
                     song('radioSong03', 3), song('radioSong01', 1), song('radioSong04', 4)] }
                 } } } } }] } } } } };
+    }
+    if (kind === 'music-lyrics' || kind === 'music-nolyrics') {
+        // YouTube Music's watch-next answer with its tabs (shape seen on the live site, 25 Dec
+        // 2026): the current song's own title and artists, and a "Lyrics" tab naming the song's
+        // lyrics (unselectable when YouTube has none for it).
+        const song = { playlistPanelVideoRenderer: { videoId: 'abc123def45', selected: true,
+            title: { runs: [{ text: 'Despacito' }] },
+            shortBylineText: { runs: [{ text: 'Luis Fonsi & Daddy Yankee' }] },
+            longBylineText: { runs: [{ text: 'Luis Fonsi & Daddy Yankee' }, { text: ' \u2022 ' }, { text: 'Despacito' }, { text: ' \u2022 ' }, { text: '2017' }] },
+            lengthText: { runs: [{ text: '3:49' }] },
+            navigationEndpoint: { watchEndpoint: { videoId: 'abc123def45', playlistId: 'RDAMVMabc123def45' } } } };
+        const lyricsTab = { tabRenderer: { title: 'Lyrics', endpoint: { browseEndpoint: { browseId: 'MPLYt_78js9pEDBUZ-1',
+            browseEndpointContextSupportedConfigs: { browseEndpointContextMusicConfig: { pageType: 'MUSIC_PAGE_TYPE_TRACK_LYRICS' } } } } } };
+        if (kind === 'music-nolyrics') lyricsTab.tabRenderer.unselectable = true;
+        return { responseContext: {}, currentVideoEndpoint: { watchEndpoint: { videoId: 'abc123def45' } },
+            contents: { singleColumnMusicWatchNextResultsRenderer: { tabbedRenderer: { watchNextTabbedResultsRenderer: { tabs: [
+                { tabRenderer: { title: 'Up next', content: { musicQueueRenderer: { content: { playlistPanelRenderer: {
+                    playlistId: 'RDAMVMabc123def45', contents: [song] } } } } } },
+                lyricsTab,
+                { tabRenderer: { title: 'Related', endpoint: { browseEndpoint: { browseId: 'MPTRt_78js9pEDBUZ-1' } } } }
+            ] } } } } };
     }
     if (kind === 'music') {
         // YouTube Music: the queue in a playlistPanelRenderer, songs wrapped as song/video pairs,
@@ -5386,6 +5409,95 @@ const QUALITY_MOCK = `
     check('left for a Short on the lowest, seen again: YouTube\'s stored choice is the chosen one again',
         lowMark === '1' && (await stored(page)) === 480 && (await page.evaluate(() => localStorage.getItem('ss-quality-low'))) === null,
         { lowMark, stored: await stored(page) });
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log('Synced lyrics (section 20)');
+{
+    const infos = (page) => page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'lyricsInfo').map((e) => e[1]));
+    const lines = (page) => page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'lyricLine').map((e) => e[1]));
+    const indexes = async (page) => (await lines(page)).map((x) => x.index).join();
+    const fetchNext = (page, kind) => page.evaluate(async (k) => {
+        await (await fetch('/youtubei/v1/next?kind=' + k, { method: 'POST' })).json();
+    }, kind);
+    // The video paused at [seconds] (the 'timeupdate' a seek fires, plus one more: one report at most).
+    const at = (page, seconds) => page.evaluate(async (s) => {
+        const v = document.querySelector('video');
+        v.pause();
+        await new Promise((resolve) => { v.addEventListener('seeked', resolve, { once: true }); v.currentTime = s; });
+        v.dispatchEvent(new Event('timeupdate'));
+    }, seconds);
+
+    let { context, page } = await openWatchPage({ lyrics: true }, 'https://music.youtube.com/watch?v=abc123def45');
+    await fetchNext(page, 'music-lyrics');
+    let i = await infos(page);
+    check("YouTube Music's own title, artist, length and Lyrics tab are reported for the song",
+        i.length === 1 && i[0].videoId === 'abc123def45' && i[0].title === 'Despacito' && i[0].artist === 'Luis Fonsi & Daddy Yankee' &&
+            i[0].dur === 229 && i[0].lyricsId === 'MPLYt_78js9pEDBUZ-1' && i[0].hasLyrics === true, i);
+    await fetchNext(page, 'music-lyrics');
+    check('the same details are reported once', (await infos(page)).length === 1);
+    await fetchNext(page, 'music-nolyrics');
+    i = await infos(page);
+    check('a Lyrics tab YouTube Music cannot open: reported as no lyrics there', i.length === 2 && i[1].hasLyrics === false, i);
+
+    await at(page, 0.5);
+    check('no line is reported before the app sends line times', (await lines(page)).length === 0);
+    await page.evaluate(() => window.__streamShield.setLyricTimes('abc123def45', [1000, 5000, 9000, 9000, 20000]));
+    let l = await lines(page);
+    check('the line playing is reported as soon as the times arrive (-1 before the first line)',
+        l.length === 1 && l[0].index === -1 && l[0].videoId === 'abc123def45', l);
+    await at(page, 1.2);
+    await at(page, 2);
+    await at(page, 4.9);   // 4.9 s + the 200 ms lead: the line at 5 s
+    check('one report per line change, 200 ms early', (await indexes(page)) === '-1,0,1', await lines(page));
+    await at(page, 9.5);
+    check('two lines at the same time: the later one', (await indexes(page)) === '-1,0,1,3', await lines(page));
+    await at(page, 3);
+    check('a seek back is reported once', (await indexes(page)) === '-1,0,1,3,0', await lines(page));
+    check('internals count the reports', (await page.evaluate(() => window.__streamShield.internals.lyrics())).reports === 5);
+
+    await page.evaluate(() => window.__streamShield.setConfig({ appVisible: false }));
+    await at(page, 21);
+    check('nothing is reported while the app is hidden', (await lines(page)).length === 5, await lines(page));
+    await page.evaluate(() => window.__streamShield.setConfig({ appVisible: true }));
+    check('seen again: the line playing at once', (await indexes(page)) === '-1,0,1,3,0,4', await lines(page));
+    await page.evaluate(() => { window.__streamShield.setConfig({ pip: true }); window.__streamShield.pause(); });
+    await at(page, 2);
+    check('nor in picture-in-picture', (await lines(page)).length === 6, await lines(page));
+    await page.evaluate(() => { window.__streamShield.setConfig({ pip: false }); window.__streamShield.pause(); });
+
+    await page.evaluate(() => window.__streamShield.clearLyricTimes());
+    const before = (await lines(page)).length;
+    await at(page, 10);
+    await at(page, 1.5);
+    check('times cleared (the sheet closed): no more reports', (await lines(page)).length === before, await lines(page));
+    await page.evaluate(() => window.__streamShield.setLyricTimes('other123456', [0, 1000]));
+    await at(page, 5);
+    check('times of another song than the one playing: no reports', (await lines(page)).length === before, await lines(page));
+
+    // Played through: every line once, in order, from the timeupdates the page already gets.
+    await page.evaluate(() => window.__streamShield.setLyricTimes('abc123def45', [0, 700, 1400, 2100]));
+    await at(page, 0);
+    const start = (await lines(page)).length;
+    await page.evaluate(async () => {
+        const v = document.querySelector('video');
+        await v.play();
+        await new Promise((resolve) => setTimeout(resolve, 2600));
+        v.pause();
+    });
+    const played = (await lines(page)).slice(start).map((x) => x.index);
+    check('played through: each line reported once, in order', played.join() === '1,2,3', played);
+    await context.close();
+
+    ({ context, page } = await openWatchPage({ lyrics: false }, 'https://music.youtube.com/watch?v=abc123def45'));
+    await fetchNext(page, 'music-lyrics');
+    check('"Synced lyrics" off: no details reported', (await infos(page)).length === 0);
+    await context.close();
+
+    ({ context, page } = await openWatchPage({ lyrics: true }, 'https://m.youtube.com/watch?v=abc123def45'));
+    await fetchNext(page, 'music-lyrics');
+    check('not reported from m.youtube.com', (await infos(page)).length === 0);
     await context.close();
 }
 

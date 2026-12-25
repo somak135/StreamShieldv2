@@ -91,6 +91,8 @@ fun BrowserScreen(
     askSheet: (@Composable () -> Unit)? = null,
     /** A message over the page, above the controls (YouTube's bot check: BotCheckMessage). */
     notice: (@Composable () -> Unit)? = null,
+    /** The Lyrics sheet (YouTube Music's songs): over the whole page, above the bottom bar. */
+    lyricsSheet: (@Composable () -> Unit)? = null,
     /** Videos in the play queue: "Queue · N" in the controls opens the queue sheet ([onOpenQueue]). */
     queueCount: Int = 0,
     onOpenQueue: () -> Unit = {}
@@ -146,6 +148,7 @@ fun BrowserScreen(
                     refreshing = refreshing
                 )
                 notice?.invoke()
+                lyricsSheet?.invoke()
             }
         }
 

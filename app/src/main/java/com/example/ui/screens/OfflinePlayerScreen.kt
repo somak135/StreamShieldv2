@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,6 +33,7 @@ import com.example.data.WebVideoState
 import com.example.offline.OfflinePlayerController
 import com.example.ui.theme.EmeraldSafe
 import com.example.ui.theme.BrandAccent
+import com.example.ui.components.LyricsTexts
 
 /**
  * Full-screen player for downloads (works offline): the video, or the cover for a song, with
@@ -47,7 +49,12 @@ fun OfflinePlayerScreen(
     modifier: Modifier = Modifier,
     /** The sleep timer button ("23 min" / "end" while it runs). */
     sleepLabel: String = "",
-    onOpenSleepTimer: () -> Unit = {}
+    onOpenSleepTimer: () -> Unit = {},
+    /** The Lyrics button (a downloaded song, "Synced lyrics" on); [lyricsOpen]: its sheet shows. */
+    onLyrics: (() -> Unit)? = null,
+    lyricsOpen: Boolean = false,
+    /** The Lyrics sheet, over the player (its controls are in the sheet's header). */
+    lyricsSheet: (@Composable () -> Unit)? = null
 ) {
     BackHandler(enabled = !isInPipMode, onBack = onMinimize)
     Surface(color = Color.Black, modifier = modifier.fillMaxSize().testTag("offline_player")) {
@@ -82,6 +89,15 @@ fun OfflinePlayerScreen(
                             )
                         }
                     }
+                    if (onLyrics != null) {
+                        IconButton(onClick = onLyrics, modifier = Modifier.testTag("offline_lyrics")) {
+                            Icon(
+                                Icons.Default.Lyrics,
+                                contentDescription = if (lyricsOpen) LyricsTexts.CLOSE else LyricsTexts.BUTTON,
+                                tint = if (lyricsOpen) BrandAccent else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
                     IconButton(onClick = onOpenSleepTimer, modifier = Modifier.testTag("offline_sleep_timer")) {
                         Icon(
                             Icons.Default.Bedtime,
@@ -104,6 +120,7 @@ fun OfflinePlayerScreen(
                     update = { view -> view.useController = !isInPipMode },
                     modifier = Modifier.fillMaxSize()
                 )
+                if (!isInPipMode) lyricsSheet?.invoke()
             }
         }
     }
