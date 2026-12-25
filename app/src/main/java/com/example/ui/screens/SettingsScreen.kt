@@ -705,7 +705,8 @@ internal const val RETURN_DISLIKE_INFO_TEXT =
     "YouTube hides dislike counts. When this is on, StreamShield asks Return YouTube Dislike " +
         "(returnyoutubedislikeapi.com) for an estimate each time you open a video or Short. The estimate " +
         "is made from votes by people with their extension, so it can be off, mostly for new or small videos. " +
-        "Video pages also show YouTube's own like count next to Like, when there is room for both.\n\n" +
+        "Video pages also show YouTube's own like count next to Like when there is room (the dislike " +
+        "count comes first).\n\n" +
         "The service learns the video's id and your phone's internet address; no account, nothing else is " +
         "sent, and your own likes and dislikes are never sent. Counts are kept on the phone for an hour. " +
         "Off by default."

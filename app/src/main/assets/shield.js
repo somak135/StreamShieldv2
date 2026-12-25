@@ -6083,11 +6083,12 @@
     // ---- Dislike counts ("Show dislike count": config.returnDislike, off by default) ---------
     // The app asks Return YouTube Dislike (returnyoutubedislikeapi.com) for the estimate of the
     // video on screen and hands it over: setDislikes(videoId, count), count null when the service
-    // knows none. The page keeps the last DISLIKE_COUNTS_KEPT by video id and shows a count only
-    // next to its own video: never the last video's after an in-page open (the label goes when the
-    // address changes, before YouTube builds the new row), never the last Short's after a swipe
-    // (the address is replaced 0.1-0.3 s before YouTube builds the next Short's buttons; live
-    // site, 2026-12-25).
+    // knows none or the lookup failed (asked again when the app shows next; a count that comes
+    // then replaces it). The page keeps the last DISLIKE_COUNTS_KEPT by video id and shows a count
+    // only next to its own video: never the last video's after an in-page open (the label goes
+    // when the address changes, before YouTube builds the new row), never the last Short's after
+    // a swipe (the address is replaced 0.1-0.3 s before YouTube builds the next Short's buttons;
+    // live site, 2026-12-25).
     //
     // Video page: m.youtube's row under the video ("compactify", see Ask) has icon-only buttons,
     // 48 px, overlapping by 7 px and right-aligned, the channel and Subscribe on the left
@@ -6115,15 +6116,18 @@
     // dislike count ('19M'). Nothing more is asked of anyone: the number is the player response's
     // (microformat likeCount, kept by video id, so never another video's), else the one in Like's
     // own label ("like this video along with 56,912,870 other people", in the page's language:
-    // "56.912.870", "56 912 870", "5,69,12,871", other digits; live site, 2026-12-25). Like's label
-    // decides whether: no number in it (a creator who hides the count, or none) shows none, and
-    // neither does 0 (YouTube's own Like then shows no number). The dislike count comes first: the
-    // like count waits for the app's answer about the video (so it is never put in and pushed out
-    // again a moment later; both go in together), goes in only beside a dislike count that is
-    // shown or where the service knows none, and only in the room the dislike count left; should
-    // YouTube hide one of its items later, the like count steps aside first. Both are measured and
-    // kept for one window width, video and text, as above. Shorts need none: YouTube shows the
-    // like count under the thumb there itself.
+    // "56.912.870", "56 912 870", "5,69,12,871", other digits; live site, 2026-12-25; m.youtube's
+    // player response had likeCount, so the label is the fallback). Like's label decides whether:
+    // no number in it (a creator who hides the count, or none) shows none, and neither does 0
+    // (YouTube's own Like then shows no number); a label number whose size cannot be read is never
+    // shown, only the player response's. The dislike count comes first: the like count waits for
+    // the app's answer about the video (so it is never put in and pushed out again a moment later;
+    // both go in together), goes in only beside a dislike count that is shown or where there is
+    // none (the service knows none, or the app's lookup failed: the app hands both over as none,
+    // and a count that comes later still goes first), and only in the room the dislike count
+    // left; should YouTube hide one of its items later, the like count steps aside first. Both
+    // are measured and kept for one window width, video and text, as above. Shorts need none:
+    // YouTube shows the like count under the thumb there itself.
     var DISLIKE_COUNT_ID = 'ss-dislike-count';
     var LIKE_COUNT_ID = 'ss-like-count';
     var DISLIKE_COUNTS_KEPT = 8;
@@ -6195,15 +6199,20 @@
     var DIGIT_ZEROS = [0x660, 0x6F0, 0x7C0, 0x966, 0x9E6, 0xA66, 0xAE6, 0xB66, 0xBE6, 0xC66, 0xCE6, 0xD66, 0xDE6,
         0xE50, 0xED0, 0xF20, 0x1040, 0x17E0, 0x1810, 0xFF10];
     // The first number in a label: digits with the separators of any language between them (",",
-    // ".", spaces and no-break spaces, the Arabic ones, "'"), then perhaps a size: YouTube's
-    // short form ("1.2K") or the words of its English labels on Shorts ("218 thousand").
-    var LABEL_COUNT = /(\d+(?:[,.\u00a0\u202f\u2009\u066b\u066c' ]\d+)*)\s?(?:([KMB])(?![A-Za-z])|(thousand|million|billion)(?![A-Za-z]))?/;
-    var LABEL_UNITS = { K: 1e3, M: 1e6, B: 1e9, thousand: 1e3, million: 1e6, billion: 1e9 };
+    // ".", spaces and no-break spaces, the Arabic ones, "'" and "’"), then perhaps a size:
+    // YouTube's short form ("1.2K", the letter on its own, not a word's first: "870 Kólko" is
+    // 870), the words of its English labels on Shorts ("218 thousand") or the Chinese, Japanese
+    // and Korean ones ("21.8万", "1.2천").
+    var LABEL_COUNT = /(\d+(?:[,.\u00a0\u202f\u2009\u066b\u066c'\u2019 ]\d+)*)\s?(?:([KMB]|thousand|million|billion)(?=$|[\s.,;:!?)\]])|([\u4e07\u842c\u4ebf\u5104\u5343\ub9cc\uc5b5\ucc9c]))?/;
+    var LABEL_UNITS = { K: 1e3, M: 1e6, B: 1e9, thousand: 1e3, million: 1e6, billion: 1e9,
+        '\u5343': 1e3, '\u4e07': 1e4, '\u842c': 1e4, '\u4ebf': 1e8, '\u5104': 1e8, '\ucc9c': 1e3, '\ub9cc': 1e4, '\uc5b5': 1e8 };
 
     /**
      * The like count in the Like button's label, in any of YouTube's languages: "like this video
-     * along with 56,912,870 other people" (also "56.912.870", "56 912 870", "5,69,12,871", other
-     * scripts' digits) or a short "1.2K"; null when it names none ("like this video").
+     * along with 56,912,870 other people" (also "56.912.870", "56 912 870", "56’912’870",
+     * "5,69,12,871", other scripts' digits) or a short "1.2K"; null when it names none ("like this
+     * video"); NaN when it names one whose size cannot be read: a decimal ("21.8", "٥٦٫٩") whose
+     * size is a word not known here ("٥٦٫٩ ألف"; never read as 569).
      */
     function likeCountFromLabel(label) {
         var text = String(label || '').replace(/[^\x00-\x7f]/g, function (c) {
@@ -6217,8 +6226,12 @@
         if (!m) return null;
         var unit = LABEL_UNITS[m[2] || m[3]] || 1;
         var groups = m[1].split(/[^0-9]/);
-        // "1.2K", "1,5 M": the one short group after the point is a decimal.
-        if (unit > 1 && groups.length === 2 && groups[1].length <= 2) return Math.round(parseFloat(groups[0] + '.' + groups[1]) * unit);
+        // "1.2K", "1,5 M": the one short group after the point is a decimal. Grouped digits come
+        // in threes (Indian grouping: twos, then three), so a decimal without a size known here
+        // is a size in words this cannot read.
+        if (groups.length === 2 && groups[1].length <= 2) {
+            return unit > 1 ? Math.round(parseFloat(groups[0] + '.' + groups[1]) * unit) : NaN;
+        }
         var n = parseInt(groups.join(''), 10);
         return isFinite(n) ? n * unit : null;
     }
@@ -6227,14 +6240,14 @@
     /**
      * What Like shows for the video [id], by its button [btn]: the shortened count, or '' (the
      * label names none or 0). The number is the player response's for this video when it came,
-     * else the label's.
+     * else the label's (none when the label's cannot be read).
      */
     function likeText(id, btn) {
         var fromLabel = likeCountFromLabel(btn && btn.getAttribute('aria-label'));
-        if (!(fromLabel > 0)) return '';
+        if (fromLabel === null || fromLabel === 0) return '';
         var d = detailsFor(id);
         var n = d && d.likeCount > 0 ? d.likeCount : fromLabel;
-        return compactCount(n);
+        return n > 0 ? compactCount(n) : '';
     }
 
     /** The video's own Like or Dislike button ([host]: its component) in [row], or on the page; not a comment's. */
