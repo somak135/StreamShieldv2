@@ -407,6 +407,14 @@ abstract class LibraryDao {
     @Query("SELECT * FROM videos WHERE videoId IN (:videoIds)")
     abstract suspend fun videosFor(videoIds: List<String>): List<VideoEntity>
 
+    /** The songs (not Shorts) the library knows, most recently seen first (the Recap's test plays). */
+    @Query("SELECT * FROM videos WHERE isMusic = 1 AND isShort = 0 ORDER BY updatedAt DESC LIMIT :limit")
+    abstract suspend fun recentMusicVideos(limit: Int): List<VideoEntity>
+
+    /** Removes the rows of [videoIds] (the Recap's made-up test songs). */
+    @Query("DELETE FROM videos WHERE videoId IN (:videoIds)")
+    abstract suspend fun deleteVideos(videoIds: List<String>)
+
     @Query("SELECT channelId FROM subscriptions WHERE channelId IN (:channelIds)")
     abstract suspend fun subscribedAmong(channelIds: List<String>): List<String>
 

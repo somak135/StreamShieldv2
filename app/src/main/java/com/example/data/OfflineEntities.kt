@@ -197,6 +197,28 @@ interface OfflineDao {
     @Query("SELECT * FROM play_events WHERE startedAt >= :since")
     suspend fun playsSince(since: Long): List<PlayEventEntity>
 
+    /**
+     * Music plays started in [from, to) (ms since 1970), through the index on `startedAt`: one
+     * Music Recap's period ([com.example.recap.MusicRecapRule]).
+     */
+    @Query(
+        "SELECT videoId, startedAt, listenedSec, completed, flags FROM play_events " +
+            "WHERE startedAt >= :from AND startedAt < :to AND isMusic = 1"
+    )
+    suspend fun musicPlaysBetween(from: Long, to: Long): List<com.example.recap.RecapPlay>
+
+    /** When the first music play still in the log started; null without any (the Recap's earliest month). */
+    @Query("SELECT MIN(startedAt) FROM play_events WHERE isMusic = 1")
+    suspend fun firstMusicPlayAt(): Long?
+
+    /** Removes the plays [ids] (the Recap's test plays, [com.example.recap.RecapTestSeed]). */
+    @Query("DELETE FROM play_events WHERE id IN (:ids)")
+    suspend fun deletePlays(ids: List<Long>)
+
+    /** Removes every play of [videoIds] (the Recap's made-up test songs). */
+    @Query("DELETE FROM play_events WHERE videoId IN (:videoIds)")
+    suspend fun deletePlaysOf(videoIds: List<String>)
+
     @Query("DELETE FROM play_events")
     suspend fun clearPlays()
 

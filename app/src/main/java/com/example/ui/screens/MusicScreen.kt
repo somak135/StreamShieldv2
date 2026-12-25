@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Mood
 import androidx.compose.material.icons.outlined.NewReleases
@@ -75,6 +76,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.WatchedVideo
+import com.example.recap.RecapCardState
+import com.example.recap.RecapScreenState
 import com.example.recommend.MusicForYouRule
 import com.example.recommend.MusicShelves
 import com.example.recommend.RecLog
@@ -109,7 +112,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
  * Then YouTube Music's own home shelves (signed out; YouTubeMusicHome), more as it is scrolled.
  * A mood chip shows YouTube Music's home for that mood. Songs play in YouTube Music, whose page
  * then fills the tab (Back, or the tab, returns here). The compass opens Explore, YouTube Music's
- * own Explore page and the pages under it, drawn over this home ([browse]).
+ * own Explore page and the pages under it, drawn over this home ([browse]). The chart icon opens
+ * Music Recap ([RecapScreen], also over this home); in a month's first days a card at the top
+ * offers last month's (in January, last year's).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -146,6 +151,12 @@ fun MusicScreen(
     forYouEnd: Boolean = false,
     /** Quick picks was swiped to the end of the songs loaded: add more. */
     onLoadMoreForYou: () -> Unit = {},
+    /** Music Recap's card (a month's first days), or null. */
+    recapCard: RecapCardState? = null,
+    /** Music Recap's screen over this home, or null. */
+    recapScreen: RecapScreenState? = null,
+    /** What the Recap can do; null: no Recap (no button in the top bar). */
+    recapActions: RecapActions? = null,
     modifier: Modifier = Modifier
 ) {
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -181,6 +192,8 @@ fun MusicScreen(
             canLoadMore && (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= info.totalItemsCount - 3
         }.distinctUntilChanged().collect { load -> if (load) moreYtm() }
     }
+    // The Recap's card is looked for when this home is shown (once per month, see RecapController).
+    LaunchedEffect(recapActions != null) { recapActions?.checkCard?.invoke() }
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -188,6 +201,11 @@ fun MusicScreen(
                 AppTopBar("Music") {
                     IconButton(onClick = { searching = true }, modifier = Modifier.testTag("music_search")) {
                         Icon(Icons.Default.Search, contentDescription = "Search")
+                    }
+                    if (recapActions != null) {
+                        IconButton(onClick = { recapActions.open(null) }, modifier = Modifier.testTag("music_recap")) {
+                            Icon(Icons.Outlined.Insights, contentDescription = "Your Recap")
+                        }
                     }
                     IconButton(onClick = onOpenExplore, modifier = Modifier.testTag("music_explore")) {
                         Icon(Icons.Default.Explore, contentDescription = "Explore")
@@ -208,6 +226,11 @@ fun MusicScreen(
             }
 
             if (!filtered) {
+                if (recapCard != null && recapActions != null) {
+                    item(key = "recap_card_${recapCard.period.key}") {
+                        RecapCard(recapCard, onOpen = { recapActions.open(recapCard.period) }, onDismiss = recapActions.dismissCard)
+                    }
+                }
                 if (speedDial.size >= 3) {
                     item(key = "speed_dial") {
                         Column {
@@ -339,6 +362,19 @@ fun MusicScreen(
             )
         }
 
+        if (recapScreen != null && recapActions != null) {
+            RecapScreen(
+                state = recapScreen,
+                onBack = recapActions.close,
+                onShowYears = recapActions.showYears,
+                onStep = recapActions.step,
+                onShare = recapActions.share,
+                onSave = recapActions.save,
+                onPlaySong = recapActions.playSong,
+                onOpenArtist = onOpenArtist
+            )
+        }
+
         if (searching) {
             BackHandler { searching = false }
             SearchScreen(
@@ -357,15 +393,15 @@ fun MusicScreen(
 }
 
 /** Song pictures are YouTube's 4:3 video thumbnails; zoomed so the square shows the cover. */
-private const val SONG_ZOOM = 1.34f
+internal const val SONG_ZOOM = 1.34f
 
-private fun songImage(videoId: String) = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+internal fun songImage(videoId: String) = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
 
 /** "Artist - Topic" (YouTube's auto-generated music channels) shown as "Artist". */
 private fun artistName(name: String): String = name.trim().removeSuffix(" - Topic")
 
 @Composable
-private fun ShelfHeader(title: String, strapline: String = "", trailing: String = "", onMore: (() -> Unit)? = null) {
+internal fun ShelfHeader(title: String, strapline: String = "", trailing: String = "", onMore: (() -> Unit)? = null) {
     Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 10.dp)) {
         if (strapline.isNotBlank()) {
             Text(strapline.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -386,7 +422,7 @@ private fun ShelfHeader(title: String, strapline: String = "", trailing: String 
 
 /** A square (or round, or 16:9) picture; [zoom] crops letterboxed video thumbnails. */
 @Composable
-private fun Cover(url: String, size: Dp, shape: Shape, zoom: Float, wide: Boolean = false) {
+internal fun Cover(url: String, size: Dp, shape: Shape, zoom: Float, wide: Boolean = false) {
     Box(
         modifier = Modifier
             .width(size)
@@ -878,7 +914,7 @@ private fun MoodGrid(buttons: List<YtmButton>, onClick: (YtmButton) -> Unit) {
 }
 
 @Composable
-private fun Loading() {
+internal fun Loading() {
     Row(
         modifier = Modifier
             .fillMaxWidth()

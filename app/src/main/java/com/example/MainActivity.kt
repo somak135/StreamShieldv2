@@ -58,6 +58,7 @@ import com.example.ui.components.FloatingClipShape
 import com.example.ui.components.FloatingPlayer
 import com.example.ui.components.FloatingPlayerControls
 import com.example.ui.components.DecelerateEasing
+import com.example.recap.RecapShare
 import com.example.recommend.ChannelAvatars
 import com.example.ui.components.LocalChannelAvatars
 import com.example.ui.components.LocalTabReselects
@@ -170,6 +171,7 @@ import com.example.ui.screens.BrowserScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.MusicScreen
+import com.example.ui.screens.RecapActions
 import com.example.ui.screens.PipStats
 import com.example.ui.screens.SubscriptionsScreen
 import com.example.ui.screens.ShortsScreen
@@ -380,6 +382,12 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { viewModel.queueOpenRequests.collect { url -> browser.open(url, autoStart = true) } }
         // Ask: the page loads a video's captions; a time in an answer jumps the video.
         lifecycleScope.launch { viewModel.askTranscriptRequests.collect { id -> browser.askTranscript(id) } }
+        // Music Recap's picture: Android's share sheet.
+        lifecycleScope.launch {
+            viewModel.recap.shareRequests.collect { intent ->
+                runCatching { startActivity(intent) }.onFailure { viewModel.showBanner("No app to share the picture with") }
+            }
+        }
         lifecycleScope.launch { viewModel.seekRequests.collect { seconds -> browser.seekTo(seconds) } }
         lifecycleScope.launch { viewModel.musicPageRequests.collect { url -> browser.loadKeepingMusic(url) } }
         lifecycleScope.launch { viewModel.browseRequests.collect { url -> browsePage.load(url) } }
@@ -835,6 +843,19 @@ fun StreamShieldApp(
     val musicPageShown by viewModel.musicPageShown.collectAsStateWithLifecycle()
     val ytmHome by viewModel.ytmHome.collectAsStateWithLifecycle()
     val musicBrowse by viewModel.musicBrowse.collectAsStateWithLifecycle()
+    val recapActions = remember {
+        RecapActions(
+            open = viewModel.recap::open,
+            close = viewModel.recap::close,
+            dismissCard = viewModel.recap::dismissCard,
+            showYears = viewModel.recap::showYears,
+            step = viewModel.recap::step,
+            share = viewModel.recap::share,
+            save = if (RecapShare.canSaveToPictures) viewModel.recap::saveToPictures else null,
+            playSong = viewModel::playRecapSong,
+            checkCard = viewModel.recap::checkCard
+        )
+    }
     val webPull by viewModel.webPull.collectAsStateWithLifecycle()
     val webRefreshing by viewModel.webRefreshing.collectAsStateWithLifecycle()
     val pendingVideo by viewModel.pendingVideo.collectAsStateWithLifecycle()
@@ -1379,45 +1400,61 @@ fun StreamShieldApp(
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     }
-                                    AppTab.MUSIC -> PullToRefreshContainer(
-                                        // On Explore, pulling down reloads the page shown.
-                                        refreshing = musicBrowse.lastOrNull()?.let { it.loading && it.page != null } ?: musicRefreshing,
-                                        onRefresh = {
-                                            val top = musicBrowse.lastOrNull()
-                                            if (top != null) viewModel.loadMusicBrowse(top.key, force = true) else viewModel.refreshMusicHome()
-                                        },
-                                        modifier = Modifier.fillMaxSize()
-                                    ) {
-                                        MusicScreen(
-                                            // Speed dial, radios and forgotten favorites, as Home's Watched chip.
-                                            history = remember(history, contentFilter) { contentFilter.watched(history) },
-                                            forYou = remember(musicForYouState.items, contentFilter) { contentFilter.songs(musicForYouState.items) },
-                                            forYouRefreshing = musicForYouState.refreshing,
-                                            forYouNote = musicForYouState.note,
-                                            forYouGeneration = musicForYouState.generation,
-                                            ytm = ytmHome,
-                                            onSearch = viewModel::searchMusic,
-                                            searchSuggestions = searchSuggestions.takeIf { it.music }?.items.orEmpty(),
-                                            onSearchQuery = { q -> viewModel.onSearchQuery(q, music = true) },
-                                            onOpenExplore = viewModel::openMusicExplore,
-                                            browse = musicBrowse,
-                                            onBrowseBack = viewModel::musicBrowseBack,
-                                            onOpenButton = viewModel::openMusicButton,
-                                            onOpenMore = viewModel::openMusicMore,
-                                            onRetryBrowse = { key -> viewModel.loadMusicBrowse(key, force = true) },
-                                            onPlaySong = viewModel::playSong,
-                                            onPlayRadio = viewModel::playRadio,
-                                            onOpenArtist = viewModel::openMusicArtist,
-                                            onOpenYtmItem = viewModel::openYtmItem,
-                                            onSelectChip = viewModel::selectYtmChip,
-                                            onLoadMoreYtm = viewModel::loadMoreYtm,
-                                            onDownload = viewModel::requestDownload,
-                                            onNotInterested = viewModel::musicNotInterested,
-                                            onSeen = viewModel::musicSeen,
-                                            forYouEnd = musicForYouState.endReached,
-                                            onLoadMoreForYou = viewModel::musicLoadMore,
+                                    AppTab.MUSIC -> {
+                                        // Collected here, only while the tab shows (each change at the top would recompose the app).
+                                        val recapCard by viewModel.recap.card.collectAsStateWithLifecycle()
+                                        val recapScreen by viewModel.recap.screen.collectAsStateWithLifecycle()
+                                        PullToRefreshContainer(
+                                            // On Explore, pulling down reloads the page shown; on the Recap, reads it again.
+                                            refreshing = if (recapScreen != null) {
+                                                false
+                                            } else {
+                                                musicBrowse.lastOrNull()?.let { it.loading && it.page != null } ?: musicRefreshing
+                                            },
+                                            onRefresh = {
+                                                val top = musicBrowse.lastOrNull()
+                                                when {
+                                                    recapScreen != null -> viewModel.recap.reload()
+                                                    top != null -> viewModel.loadMusicBrowse(top.key, force = true)
+                                                    else -> viewModel.refreshMusicHome()
+                                                }
+                                            },
                                             modifier = Modifier.fillMaxSize()
-                                        )
+                                        ) {
+                                            MusicScreen(
+                                                // Speed dial, radios and forgotten favorites, as Home's Watched chip.
+                                                history = remember(history, contentFilter) { contentFilter.watched(history) },
+                                                forYou = remember(musicForYouState.items, contentFilter) { contentFilter.songs(musicForYouState.items) },
+                                                forYouRefreshing = musicForYouState.refreshing,
+                                                forYouNote = musicForYouState.note,
+                                                forYouGeneration = musicForYouState.generation,
+                                                ytm = ytmHome,
+                                                onSearch = viewModel::searchMusic,
+                                                searchSuggestions = searchSuggestions.takeIf { it.music }?.items.orEmpty(),
+                                                onSearchQuery = { q -> viewModel.onSearchQuery(q, music = true) },
+                                                onOpenExplore = viewModel::openMusicExplore,
+                                                browse = musicBrowse,
+                                                onBrowseBack = viewModel::musicBrowseBack,
+                                                onOpenButton = viewModel::openMusicButton,
+                                                onOpenMore = viewModel::openMusicMore,
+                                                onRetryBrowse = { key -> viewModel.loadMusicBrowse(key, force = true) },
+                                                onPlaySong = viewModel::playSong,
+                                                onPlayRadio = viewModel::playRadio,
+                                                onOpenArtist = viewModel::openMusicArtist,
+                                                onOpenYtmItem = viewModel::openYtmItem,
+                                                onSelectChip = viewModel::selectYtmChip,
+                                                onLoadMoreYtm = viewModel::loadMoreYtm,
+                                                onDownload = viewModel::requestDownload,
+                                                onNotInterested = viewModel::musicNotInterested,
+                                                onSeen = viewModel::musicSeen,
+                                                forYouEnd = musicForYouState.endReached,
+                                                onLoadMoreForYou = viewModel::musicLoadMore,
+                                                recapCard = recapCard,
+                                                recapScreen = recapScreen,
+                                                recapActions = recapActions,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
                                     }
                                     AppTab.SUBSCRIPTIONS -> PullToRefreshContainer(
                                         refreshing = feedRefresh.running,
