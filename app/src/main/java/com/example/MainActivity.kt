@@ -790,8 +790,6 @@ fun StreamShieldApp(
     val context = LocalContext.current
     val pendingImport by viewModel.pendingImport.collectAsStateWithLifecycle()
     val pendingImportFiles by viewModel.importPreview.collectAsStateWithLifecycle()
-    val importProgress by viewModel.importProgress.collectAsStateWithLifecycle()
-    val importReading by viewModel.importReading.collectAsStateWithLifecycle()
     // One picker for every import (Settings and the Subscriptions tab): files are told apart by
     // their content, and Takeout may come as several zips.
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -1462,6 +1460,9 @@ fun StreamShieldApp(
                 val hiddenChannels by viewModel.hiddenChannelCount.collectAsStateWithLifecycle()
                 val recStats by viewModel.recStats.collectAsStateWithLifecycle()
                 val syncState by viewModel.syncState.collectAsStateWithLifecycle()
+                // Shown only under Settings' Import row (progress at most every 15 s).
+                val importProgress by viewModel.importProgress.collectAsStateWithLifecycle()
+                val importReading by viewModel.importReading.collectAsStateWithLifecycle()
                 // Which "Video quality" choice applies now (Diagnostics' quality line).
                 val networkKind by viewModel.networkKind.collectAsStateWithLifecycle()
                 val context = LocalContext.current
@@ -1672,7 +1673,7 @@ fun StreamShieldApp(
             title = { Text(ImportTexts.title(preview.summary)) },
             text = {
                 Text(
-                    ImportTexts.body(preview.summary, preview.leftOutForSync),
+                    ImportTexts.body(preview.summary, preview.leftOutForSync, preview.searchesLeftOut, preview.recordsWithoutSync),
                     modifier = Modifier.verticalScroll(rememberScrollState()).testTag("import_summary_text")
                 )
             },

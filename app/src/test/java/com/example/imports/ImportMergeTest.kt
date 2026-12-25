@@ -20,6 +20,7 @@ import com.example.imports.ImportFixtures.VERITASIUM
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -38,6 +39,8 @@ class ImportMergeTest {
     private lateinit var library: LibraryRepository
     private val clock = SubscriptionFeedClient.parseIso8601("2026-12-24T12:00:00Z")
     private val day = 24L * 60 * 60 * 1000
+    /** A live stream in the NewPipe fixture's Favourites, never watched. */
+    private val LOFI_LIVE = "jfKfPfyJRdk"
 
     @Before
     fun setUp() {
@@ -266,5 +269,79 @@ class ImportMergeTest {
         val result = writer.write(c, plan)
         assertEquals(21, result.historyLeftOut)
         assertEquals(11, dao.allWatchEntries().size)
+    }
+
+    // ---- found by the review (December 2026) ------------------------------------------------
+
+    @Test
+    fun `undated playlist videos are not taken for videos saved now`() = runBlocking {
+        val dao = db.libraryDao()
+        val np = ImportFixtures.newPipeDb(File(context.cacheDir, "merge-np-seeds.db"), "import/newpipe_schema_9.sql", 9)
+        import(np.readBytes() to "newpipe.db")
+        val favourites = dao.allPlaylists().single { it.name == "Favourites" }
+        val items = dao.allPlaylistItems().filter { it.playlistId == favourites.id }.sortedBy { it.position }
+        assertEquals(listOf(RICK, LOFI_LIVE), items.map { it.videoId })
+        // Below everything, out of the recommendations' 90 days, a second apart in the playlist's order.
+        assertTrue(items.all { it.addedAt <= clock - 400 * day })
+        assertTrue(items[0].addedAt > items[1].addedAt)
+        // The live stream was never watched: saved "just now" it would be a strong For you seed.
+        val user = com.example.recommend.ForYouRepository(context) { db }.userSignals(clock)
+        assertTrue(user.watches.any { it.videoId == LOFI_LIVE && it.saved })
+        val seeds = com.example.recommend.ForYouRule.seedPool(user.watches, clock).map { it.first.videoId }
+        assertFalse(LOFI_LIVE in seeds)
+        // The app's own saves still count as now.
+        library.addToPlaylist(favourites.id, GANGNAM)
+        assertEquals(clock, dao.allPlaylistItems().single { it.videoId == GANGNAM }.addedAt)
+    }
+
+    @Test
+    fun `with sync on, searches only while the library holds few, and rows it has cost nothing`() = runBlocking {
+        val dao = db.libraryDao()
+        library.subscribe(KURZGESAGT, "Kurzgesagt")
+        for (i in 0 until 5) dao.upsertSearch(com.example.data.SearchHistoryEntity("query $i", clock - i * 1000L))
+        fun collector(): ImportCollector {
+            val c = ImportCollector()
+            ImportScanner(context.cacheDir).read(ByteArrayInputStream(ImportFixtures.takeoutWrapped(30) { "Watched $it" }.toByteArray()), "w.json", c)
+            for (i in 0 until 1500) c.add(ImportItem.Search("query $i", clock - i * 1000L))
+            c.add(ImportItem.Subscription(KURZGESAGT, "Kurzgesagt"))
+            runBlocking { c.finish() }
+            return c
+        }
+        val writer = ImportWriter(db, library) { clock }
+        // 6 records in the library, room for 1,026: the known subscription and searches cost
+        // nothing, new searches go up to 1,000 in the library, the 25 newest videos fill the rest.
+        val c = collector()
+        val plan = writer.planHistory(c, syncOn = true, budget = 1026)
+        assertEquals(1000, plan.searches.size)
+        assertEquals("query 0", plan.searches.first())
+        assertEquals("query 999", plan.searches.last())
+        assertEquals(500, plan.searchesLeftOut)
+        assertEquals(25, plan.kept.size)
+        assertEquals(5, plan.leftOut)
+        assertEquals(1026, plan.recordsAfter)
+        assertTrue(ImportTexts.body(c.summary(), plan.leftOut, plan.searchesLeftOut).contains("the 5 oldest watched videos and the 500 oldest searches stay out"))
+        val first = writer.write(c, plan)
+        assertEquals(995, first.searchesAdded)
+        assertEquals(1026, dao.syncedRowCount())
+        // The same file again: nothing more.
+        val again = collector()
+        val second = writer.write(again, writer.planHistory(again, syncOn = true, budget = 1026))
+        assertEquals(ImportResult(historyLeftOut = 5), second)
+        assertEquals(1026, dao.syncedRowCount())
+    }
+
+    @Test
+    fun `without sync everything is imported, and the summary says when sync could not carry it`() = runBlocking {
+        val c = ImportCollector()
+        ImportScanner(context.cacheDir).read(ByteArrayInputStream(ImportFixtures.takeoutWrapped(30) { "Watched $it" }.toByteArray()), "w.json", c)
+        for (i in 0 until 1500) c.add(ImportItem.Search("query $i", clock - i * 1000L))
+        c.finish()
+        val plan = ImportWriter(db, library) { clock }.planHistory(c, syncOn = false)
+        assertEquals(30, plan.kept.size)
+        assertEquals(1500, plan.searches.size)
+        assertEquals(1530, plan.recordsAfter)
+        assertFalse(ImportTexts.body(c.summary(), 0, 0, plan.recordsAfter).contains("turn sync on"))
+        val big = ImportTexts.body(c.summary(), 0, 0, com.example.sync.SyncBudget.RECORDS + 1)
+        assertTrue(big.contains("After this import the library has about ${formatCount(com.example.sync.SyncBudget.RECORDS + 1)}, too many to turn sync on later."))
     }
 }

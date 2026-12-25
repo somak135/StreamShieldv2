@@ -1,5 +1,7 @@
 package com.example.imports
 
+import com.example.sync.SyncBudget
+
 /** What Settings says about an import (the summary before it, the banner after it). */
 object ImportTexts {
 
@@ -13,8 +15,13 @@ object ImportTexts {
         }
     }
 
-    /** The summary: what was found, what will be left out and how it meets the library. */
-    fun body(summary: ImportSummary, leftOutForSync: Int): String = buildString {
+    /**
+     * The summary: what was found, what will be left out and how it meets the library.
+     * [leftOutForSync] watched videos and [searchesLeftOut] searches stay out because sync is on;
+     * [recordsWithoutSync] (sync off) is how many items the library holds afterwards, said when
+     * that is more than sync could carry if it were turned on later.
+     */
+    fun body(summary: ImportSummary, leftOutForSync: Int, searchesLeftOut: Int = 0, recordsWithoutSync: Int = 0): String = buildString {
         val found = listOfNotNull(
             plural(summary.subscriptions, "subscription", "subscriptions"),
             plural(summary.watched, "watched video", "watched videos"),
@@ -31,10 +38,19 @@ object ImportTexts {
                 else "${plural(summary.undated, "watched video has", "watched videos have")} no viewing time; they go to the bottom of History."
             )
         }
-        if (leftOutForSync > 0) {
+        if (leftOutForSync > 0 || searchesLeftOut > 0) {
+            val out = listOfNotNull(
+                if (leftOutForSync == 1) "the oldest watched video" else if (leftOutForSync > 1) "the ${formatCount(leftOutForSync)} oldest watched videos" else null,
+                if (searchesLeftOut == 1) "the oldest search" else if (searchesLeftOut > 1) "the ${formatCount(searchesLeftOut)} oldest searches" else null
+            )
             append("\n\n")
             append("Library sync is on and can carry about ${formatCount(SyncBudget.RECORDS)} items, so ")
-            append(if (leftOutForSync == 1) "the oldest watched video stays out." else "the ${formatCount(leftOutForSync)} oldest watched videos stay out.")
+            append(out.joinToString(" and ")).append(if (leftOutForSync + searchesLeftOut == 1) " stays out." else " stay out.")
+        }
+        if (recordsWithoutSync > SyncBudget.RECORDS) {
+            append("\n\n")
+            append("Library sync can carry about ${formatCount(SyncBudget.RECORDS)} items. After this import the library has about ")
+            append(formatCount(recordsWithoutSync)).append(", too many to turn sync on later.")
         }
         val skipped = summary.skipped.filterValues { it > 0 }
         if (skipped.isNotEmpty()) {

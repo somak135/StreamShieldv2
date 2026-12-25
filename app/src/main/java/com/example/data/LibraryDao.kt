@@ -282,6 +282,15 @@ abstract class LibraryDao {
     @Query("SELECT * FROM videos WHERE videoId IN (:videoIds)")
     abstract suspend fun videosFor(videoIds: List<String>): List<VideoEntity>
 
+    @Query("SELECT channelId FROM subscriptions WHERE channelId IN (:channelIds)")
+    abstract suspend fun subscribedAmong(channelIds: List<String>): List<String>
+
+    @Query("SELECT `query` FROM search_history WHERE `query` IN (:queries)")
+    abstract suspend fun searchesAmong(queries: List<String>): List<String>
+
+    @Query("SELECT COUNT(*) FROM search_history")
+    abstract suspend fun searchCount(): Int
+
     @Query("SELECT MIN(lastWatchedAt) FROM watch_entries WHERE lastWatchedAt > 0")
     abstract suspend fun oldestWatchedAt(): Long?
 

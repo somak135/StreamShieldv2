@@ -8,7 +8,9 @@ import java.io.File
  * NewPipe's database (`newpipe.db`, alone or in its `NewPipeData-….zip` backup). Tubular (the
  * same tables, database version 10) and PipePipe (902; `plugin_services`, `is_paid`, playlists
  * with `thumbnail_url`) keep the columns read here unchanged, so one reader serves all three.
- * Only columns every version has are read; a missing table is skipped.
+ * Only columns every version since 2019 has are read (playlists are ordered by `display_index`
+ * when there is one); a missing table is skipped, and a part that cannot be read is counted
+ * without losing the others.
  *
  * - `subscriptions`: YouTube (`service_id` 0) channels with a `/channel/UC…` address; other sites
  *   and `/user/` or `/@` addresses (they would need a lookup) are counted.
@@ -32,14 +34,26 @@ internal object NewPipeDbImport {
                 return
             }
             sink.add(ImportItem.From(if ("plugin_services" in tables) ImportSource.PIPEPIPE else ImportSource.NEWPIPE))
-            if ("subscriptions" in tables) subscriptions(db, sink)
-            if ("streams" in tables && "stream_history" in tables) history(db, sink, "stream_state" in tables)
-            if ("streams" in tables && "playlists" in tables && "playlist_stream_join" in tables) playlists(db, sink)
-            if ("remote_playlists" in tables) {
+            // Each part on its own: a part an older or newer version keeps differently is lost
+            // alone, not with the parts after it (what it sent before failing stays).
+            var failed = 0
+            fun part(present: Boolean, read: () -> Unit) {
+                if (!present) return
+                try {
+                    read()
+                } catch (e: Exception) {
+                    failed++
+                }
+            }
+            part("subscriptions" in tables) { subscriptions(db, sink) }
+            part("streams" in tables && "stream_history" in tables) { history(db, sink, "stream_state" in tables) }
+            part("streams" in tables && "playlists" in tables && "playlist_stream_join" in tables) { playlists(db, sink) }
+            part("remote_playlists" in tables) {
                 val n = db.rawQuery("SELECT COUNT(*) FROM remote_playlists", null).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
                 if (n > 0) sink.add(ImportItem.Skip(SkipReason.BOOKMARKED_PLAYLIST, n))
             }
-            if ("search_history" in tables) searches(db, sink)
+            part("search_history" in tables) { searches(db, sink) }
+            if (failed > 0) sink.add(ImportItem.Skip(SkipReason.UNREADABLE_PART, failed))
         } finally {
             db.close()
         }
@@ -104,13 +118,15 @@ internal object NewPipeDbImport {
     }
 
     private fun playlists(db: SQLiteDatabase, sink: ImportSink) {
+        // display_index came with NewPipe's database version 9 (2023): older backups have none.
+        val order = if (columns(db, "playlists").contains("display_index")) "p.display_index, p.uid" else "p.uid"
         db.rawQuery(
             """
             SELECT p.uid, p.name, s.service_id, s.url, s.title, s.stream_type, s.duration, s.uploader, s.uploader_url
             FROM playlists p
             LEFT JOIN playlist_stream_join j ON j.playlist_id = p.uid
             LEFT JOIN streams s ON s.uid = j.stream_id
-            ORDER BY p.display_index, p.uid, j.join_index
+            ORDER BY $order, j.join_index
             """.trimIndent(),
             null
         ).use { c ->
@@ -147,6 +163,12 @@ internal object NewPipeDbImport {
             }
         }
     }
+
+    private fun columns(db: SQLiteDatabase, table: String): Set<String> =
+        db.rawQuery("PRAGMA table_info(`$table`)", null).use { c ->
+            val name = c.getColumnIndex("name")
+            buildSet { while (c.moveToNext()) add(c.getString(name)) }
+        }
 
     private fun Cursor.str(i: Int): String = if (isNull(i)) "" else getString(i).orEmpty()
 }

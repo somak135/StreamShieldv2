@@ -29,7 +29,9 @@ enum class SkipReason(private val one: String, private val many: String) {
     OTHER_SITE("item from another site", "items from other sites"),
     CHANNEL_WITHOUT_ID("channel without a channel id", "channels without a channel id"),
     BOOKMARKED_PLAYLIST("bookmarked playlist", "bookmarked playlists"),
-    UNREADABLE("file that could not be read", "files that could not be read");
+    UNREADABLE("file that could not be read", "files that could not be read"),
+    /** A part of a database (its playlists, its searches ...) kept in a way this version does not read. */
+    UNREADABLE_PART("part of a file that could not be read", "parts of files that could not be read");
 
     /** "1 ad", "41 ads". */
     fun count(n: Int): String = "${formatCount(n)} ${if (n == 1) one else many}"
@@ -127,7 +129,7 @@ data class ImportResult(
     val subscriptionsAdded: Int = 0,
     val historyAdded: Int = 0,
     val historyUpdated: Int = 0,
-    /** Watched videos left out so that library sync keeps working ([SyncBudget]). */
+    /** Watched videos left out so that library sync keeps working ([com.example.sync.SyncBudget]). */
     val historyLeftOut: Int = 0,
     val playlistsCreated: Int = 0,
     val playlistVideosAdded: Int = 0,

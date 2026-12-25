@@ -101,20 +101,3 @@ object ImportMerge {
         return if (merged == old) old else merged
     }
 }
-
-/**
- * How much history an import may add while library sync is on. A device's snapshot (SPEC 4) holds
- * its whole library in at most four parts of 1.5 MB sealed; a library that does not fit is never
- * snapshotted, so the post box keeps every delta until its 50 MB space is full and sync stops
- * (SPEC 5, `space_full`). A watch record seals to about 85-110 characters (measured December
- * 2026 on generated titles; ImportSyncTest measures it again), so four parts carry 55,000-70,000;
- * [RECORDS] keeps well below that for long and non-Latin titles and for the library to grow.
- * Without sync there is no limit.
- */
-object SyncBudget {
-    const val RECORDS = 30_000
-
-    /** New watched videos the import may add: null without sync (no limit). */
-    fun historyAllowance(syncOn: Boolean, librarySize: Int, otherNewRecords: Int, budget: Int = RECORDS): Int? =
-        if (!syncOn) null else (budget - librarySize - otherNewRecords).coerceAtLeast(0)
-}

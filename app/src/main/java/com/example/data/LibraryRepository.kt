@@ -345,12 +345,16 @@ class LibraryRepository(
 
     /** A playlist of its own from an import: the existing one of that name and kind, else a new one. Returns its id and whether it is new. */
     suspend fun importPlaylist(name: String, kind: PlaylistKind = PlaylistKind.VIDEO): Pair<Long, Boolean> {
-        val clean = name.trim().take(80).ifBlank { "Playlist" }
+        val clean = importedPlaylistName(name)
         dao.customPlaylistNamed(clean, kind.name)?.let { return it.id to false }
         return createPlaylist(clean, kind) to true
     }
 
-    /** Videos added to a playlist by an import, in order, after what it holds; those already in it stay where they are. Returns how many were added. */
+    /**
+     * Videos added to a playlist by an import, in order, after what it holds; those already in it
+     * stay where they are. Returns how many were added. The importer gives every item a time
+     * (ImportWriter: one far back when the file has none); `now` is only a last resort.
+     */
     suspend fun importPlaylistItems(playlistId: Long, items: List<Pair<String, Long>>): Int {
         if (items.isEmpty()) return 0
         val present = dao.playlistVideoIds(playlistId).toHashSet()
@@ -379,5 +383,8 @@ class LibraryRepository(
     companion object {
         /** YouTube channel ids: "UC" + 22 characters. */
         val CHANNEL_ID = Regex("^UC[A-Za-z0-9_-]{22}$")
+
+        /** The name an imported playlist is kept under ([importPlaylist]). */
+        fun importedPlaylistName(name: String): String = name.trim().take(80).ifBlank { "Playlist" }
     }
 }

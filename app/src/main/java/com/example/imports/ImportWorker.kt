@@ -64,6 +64,9 @@ class ImportWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val engine = SyncEngine.getInstance(ctx)
         val db = StreamShieldDatabase.getInstance(ctx)
         val library = LibraryRepository(db.libraryDao(), engine.recorder)
+        // The picked files' read permission is given back only when the import is over: a
+        // stopped worker (the time limit, the system) runs again and reads them again.
+        var over = false
         return try {
             withContext(Dispatchers.IO) {
                 // The other devices' latest first: the import is merged with it, and its changes
@@ -71,6 +74,11 @@ class ImportWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 if (engine.isOn) try { engine.syncNow() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
                 val collector = ImportCollector()
                 ImportFiles.collect(ctx, uris, collector)
+                if (collector.summary().isEmpty && (collector.skipped[SkipReason.UNREADABLE] ?: 0) > 0) {
+                    // The summary had found something: the files are gone, or no longer allowed.
+                    over = true
+                    return@withContext Result.failure(workDataOf(KEY_ERROR to COULD_NOT_READ_AGAIN))
+                }
                 collector.finish { ids ->
                     ids.chunked(ImportWriter.BATCH).flatMap { db.libraryDao().videosFor(it) }.associate { it.videoId to it.title }
                 }
@@ -94,14 +102,16 @@ class ImportWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                         collector.playlists.values.flatMap { p -> p.items.values.filter { it.title.isBlank() }.map { it.videoId } }
                     if (blank.isNotEmpty()) TitleBackfill().fill(db, library, blank) { isStopped }
                 }
+                over = !isStopped
                 Result.success(result.toData())
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            over = true
             Result.failure(workDataOf(KEY_ERROR to (e.message ?: e.javaClass.simpleName).take(200)))
         } finally {
-            for (uri in uris) {
+            if (over) for (uri in uris) {
                 try {
                     ctx.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 } catch (_: Exception) {
@@ -116,6 +126,8 @@ class ImportWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         const val KEY_DONE = "done"
         const val KEY_TOTAL = "total"
         const val KEY_ERROR = "error"
+        /** The banner's words when the files could not be read for the import itself. */
+        const val COULD_NOT_READ_AGAIN = "could not read the file again (moved, deleted or no longer allowed)"
         /** The app's rule for progress writes. */
         const val PROGRESS_EVERY_MS = 15_000L
 

@@ -5,13 +5,15 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.LibraryRepository
 import com.example.data.StreamShieldDatabase
+import com.example.data.WatchEntryEntity
 import com.example.imports.ImportCollector
 import com.example.imports.ImportScanner
 import com.example.imports.ImportWriter
-import com.example.imports.SyncBudget
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -102,35 +104,99 @@ class ImportSyncTest {
     }
 
     /**
-     * [SyncBudget.RECORDS] watch records, sealed as a snapshot is, fill well under four parts of
-     * 1.5 MB (SPEC 5), even with titles half again as long or in other scripts.
+     * [SyncBudget.RECORDS] watch records, sealed as a snapshot is, fit four parts of 1.5 MB
+     * (SPEC 5) [HEADROOM] times over, whatever the titles' script: titles of words drawn from
+     * 20,000 made-up ones (Latin, Cyrillic) or characters from 3,000 Chinese ones, the r-th most
+     * common with weight 1 / (r + 1) as in real text, and 3,000 channels watched evenly (real
+     * histories repeat their channels far more). Even titles drawn evenly, which gzip can hardly
+     * shrink, still fit. Measured December 2026: 134 / 155 / 169 characters a record (Latin /
+     * Cyrillic / Chinese), 162 / 190 / 194 drawn evenly.
      */
     @Test
-    fun `the record budget fits four snapshot parts with room to spare`() {
+    fun `the record budget fits four snapshot parts with room to spare, whatever the script`() {
         val keys = SyncCrypto.deriveKeys(ByteArray(32) { it.toByte() })
         val device = "AbCdEfGhIjKlMnOpQrStUv"
         val rnd = java.util.Random(7)
         fun id(n: Int) = (1..n).map { "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"[rnd.nextInt(64)] }.joinToString("")
-        val channels = List(400) { "UC" + id(22) to "${WORDS[rnd.nextInt(WORDS.size)]} ${WORDS[rnd.nextInt(WORDS.size)]}" }
-        val n = 3000
-        val records = List(n) { i ->
-            val (ci, cn) = channels[rnd.nextInt(channels.size)]
-            val title = (1..(4 + rnd.nextInt(9))).joinToString(" ") { WORDS[rnd.nextInt(WORDS.size)] } + if (i % 5 == 0) " 東京の夜景と音楽" else ""
-            val at = 1_700_000_000_000L + rnd.nextInt(Int.MAX_VALUE) * 50L
-            SyncRecord(
-                "watch", id(11), clock + i, device, false,
-                mapOf(
-                    "p" to 0L, "n" to (60 + rnd.nextInt(3000)).toLong(), "f" to 0.95, "f0" to at, "l" to at, "m" to false,
-                    "plays" to mapOf(device to (1 + rnd.nextInt(3)).toLong()), "heard" to emptyMap<String, Long>(),
-                    "ti" to title, "ci" to ci, "cn" to cn
-                )
-            )
+        fun word(letters: String) = (1..(3 + rnd.nextInt(8))).map { letters[rnd.nextInt(letters.length)] }.joinToString("")
+        val latin = List(20_000) { word("abcdefghijklmnopqrstuvwxyz").replaceFirstChar { it.uppercase() } }
+        val cyrillic = List(20_000) { word("абвгдежзийклмнопрстуфхцчшщыьэюя") }
+        // Zipf: the r-th most common word (character) is drawn with weight 1 / (r + 1), as in real text.
+        fun zipf(size: Int): () -> Int {
+            val cumulative = DoubleArray(size)
+            var sum = 0.0
+            for (r in 0 until size) { sum += 1.0 / (r + 1); cumulative[r] = sum }
+            return { val x = rnd.nextDouble() * sum; java.util.Arrays.binarySearch(cumulative, x).let { if (it < 0) -it - 1 else it }.coerceAtMost(size - 1) }
         }
-        val sealed = SyncCodec.sealBatch(keys, device, SyncCodec.KIND_SNAPSHOT, SyncCodec.encodeBatch(device, "Phone", clock, records))
-        val perRecord = sealed.length.toDouble() / n
+        val zw = zipf(20_000)
+        val zc = zipf(3000)
+        // Name, title maker, how many times over the budget must fit.
+        val scripts = listOf<Triple<String, () -> String, Double>>(
+            Triple("Latin", { (1..(4 + rnd.nextInt(9))).joinToString(" ") { latin[zw()] } }, HEADROOM),
+            Triple("Cyrillic", { (1..(4 + rnd.nextInt(9))).joinToString(" ") { cyrillic[zw()] } }, HEADROOM),
+            Triple("Chinese", { (1..(8 + rnd.nextInt(23))).map { (0x4E00 + zc()).toChar() }.joinToString("") }, HEADROOM),
+            Triple("Latin drawn evenly", { (1..(4 + rnd.nextInt(9))).joinToString(" ") { latin[rnd.nextInt(latin.size)] } }, 1.0),
+            Triple("Cyrillic drawn evenly", { (1..(4 + rnd.nextInt(9))).joinToString(" ") { cyrillic[rnd.nextInt(cyrillic.size)] } }, 1.0),
+            Triple("Chinese drawn evenly", { (1..(8 + rnd.nextInt(23))).map { (0x4E00 + rnd.nextInt(3000)).toChar() }.joinToString("") }, 1.0)
+        )
         val capacity = SyncEngine.MAX_SNAPSHOT_PARTS * 1_500_000
-        println("A sealed watch record: %.1f characters; %,d fit in a snapshot".format(perRecord, (capacity / perRecord).toInt()))
-        assertTrue("about $perRecord characters a record", SyncBudget.RECORDS * perRecord * 1.5 < capacity)
+        val n = 3000
+        val failed = ArrayList<String>()
+        for ((script, title, headroom) in scripts) {
+            val channels = List(3000) { "UC" + id(22) to title().take(30) }
+            val records = List(n) { i ->
+                val (ci, cn) = channels[rnd.nextInt(channels.size)]
+                val at = 1_700_000_000_000L + rnd.nextInt(Int.MAX_VALUE) * 50L
+                SyncRecord(
+                    "watch", id(11), clock + i, device, false,
+                    mapOf(
+                        "p" to rnd.nextInt(3000).toLong(), "n" to (60 + rnd.nextInt(3000)).toLong(), "f" to 0.95, "f0" to at, "l" to at, "m" to false,
+                        "plays" to mapOf(device to (1 + rnd.nextInt(3)).toLong()), "heard" to emptyMap<String, Long>(),
+                        "ti" to title(), "ci" to ci, "cn" to cn
+                    )
+                )
+            }
+            val sealed = SyncCodec.sealBatch(keys, device, SyncCodec.KIND_SNAPSHOT, SyncCodec.encodeBatch(device, "Phone", clock, records))
+            val perRecord = sealed.length.toDouble() / n
+            println("%s titles: a sealed watch record is %.1f characters; %,d fit in a snapshot".format(script, perRecord, (capacity / perRecord).toInt()))
+            if (SyncBudget.RECORDS * perRecord * headroom >= capacity) failed += "$script: %.1f characters a record".format(perRecord)
+        }
+        assertTrue(failed.joinToString("; "), failed.isEmpty())
+    }
+
+    @Test
+    fun `a library larger than sync can carry is neither started nor joined`() = runBlocking {
+        val box = FakePostBox { clock }
+        // Another device's library to join.
+        val otherDb = Room.inMemoryDatabaseBuilder(context, StreamShieldDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            val other = SyncEngine(otherDb, MemorySyncStateStore(), box.client(), { clock }, SecureRandom(), "Laptop")
+            assertTrue(other.startNew("https://sync.test").ok)
+            val invite = other.inviteQr()!!
+            val spaces = box.spaces.keys.toSet()
+
+            // A large import made while sync was off.
+            val dao = db.libraryDao()
+            val n = SyncBudget.RECORDS + 1
+            dao.upsertWatchEntries(List(n) { i -> WatchEntryEntity("big" + i.toString().padStart(8, '0'), 0, 0, 1f, 1L, 1L, 1, false) })
+            val engine = SyncEngine(db, MemorySyncStateStore(), box.client(), { clock }, SecureRandom(), "Phone")
+            val started = engine.startNew("https://sync.test")
+            assertFalse(started.ok)
+            assertEquals(SyncBudget.tooLargeMessage(n), started.message)
+            val joined = engine.joinFromInvite(invite)
+            assertFalse(joined.ok)
+            assertEquals(SyncBudget.tooLargeMessage(n), joined.message)
+            // Nothing marked or sent, no space made, the library as it was.
+            assertFalse(engine.isOn)
+            assertEquals(spaces, box.spaces.keys.toSet())
+            assertEquals(0, db.syncDao().dirtyCount())
+            assertEquals(n, dao.allWatchEntries().size)
+            // At the limit it may start.
+            dao.deleteWatchEntry("big00000000")
+            assertNull(engine.tooLargeToSync())
+        } finally {
+            otherDb.close()
+        }
     }
 
     @Test
@@ -167,6 +233,9 @@ class ImportSyncTest {
     }
 
     companion object {
+        /** The record budget must fit this many times over (the library grows after an import). */
+        private const val HEADROOM = 1.35
+
         private val WORDS = listOf(
             "music", "live", "official", "video", "physics", "space", "cooking", "travel", "guitar", "lesson",
             "review", "unboxing", "history", "science", "explained", "minutes", "best", "moments", "tutorial", "beginners"

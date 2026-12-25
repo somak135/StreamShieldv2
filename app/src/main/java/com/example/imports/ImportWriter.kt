@@ -3,7 +3,9 @@ package com.example.imports
 import androidx.room.withTransaction
 import com.example.data.BuiltInPlaylist
 import com.example.data.LibraryRepository
+import com.example.data.PlaylistKind
 import com.example.data.StreamShieldDatabase
+import com.example.sync.SyncBudget
 
 /**
  * Writes what an [ImportCollector] gathered into the library, in transactions of [BATCH] rows, so
@@ -16,7 +18,10 @@ import com.example.data.StreamShieldDatabase
  * Watched videos without a viewing time (LibreTube, the old Takeout history, Takeout HTML in a
  * language whose dates are not read) go below everything in History (the owner's choice): one
  * second apart in the file's order, from a day before the oldest entry, at the latest 400 days ago
- * (out of the 90 days the recommendations look at).
+ * (out of the 90 days the recommendations look at). Playlist videos without the time they were
+ * added (NewPipe, LibreTube, Takeout rows without one) get times from the same place, so they
+ * are not taken for videos saved just now (For you and Quick picks count a save as a recent
+ * signal); their order in the playlist is kept by its positions.
  */
 class ImportWriter(
     private val db: StreamShieldDatabase,
@@ -25,18 +30,53 @@ class ImportWriter(
 ) {
     private val dao = db.libraryDao()
 
-    /** The watched videos an import writes (newest first), and how many stay out so that sync keeps working ([SyncBudget]). */
-    class HistoryPlan(val kept: List<ImportCollector.HistoryAgg>, val leftOut: Int)
+    /**
+     * What an import writes: the watched videos ([kept], newest first) and searches ([searches],
+     * newest first, those without a time after them), what stays out so that library sync keeps
+     * working ([leftOut] watched videos and [searchesLeftOut] searches; [SyncBudget]), and how
+     * many sync records the library holds afterwards ([recordsAfter]).
+     */
+    class HistoryPlan(
+        val kept: List<ImportCollector.HistoryAgg>,
+        val leftOut: Int,
+        val searches: List<String>,
+        val searchesLeftOut: Int,
+        val recordsAfter: Int
+    )
 
+    /**
+     * The plan for [c]. With library sync on, the new records an import adds are held to what a
+     * snapshot can carry ([budget] for the whole library): new subscriptions, playlists and
+     * playlist videos come first, then new searches while the library holds fewer than
+     * [SYNCED_SEARCHES] (the app shows a few dozen), then watched videos, newest first. Rows the
+     * library has already cost nothing, and an import run again adds nothing more.
+     */
     suspend fun planHistory(c: ImportCollector, syncOn: Boolean, budget: Int = SyncBudget.RECORDS): HistoryPlan {
         val ordered = c.history.values.sortedWith(
             compareBy<ImportCollector.HistoryAgg>({ !it.dated }, { -it.last }, { it.undatedOrder })
         )
-        if (!syncOn) return HistoryPlan(ordered, 0)
         val existing = HashSet<String>()
         for (chunk in ordered.map { it.videoId }.chunked(BATCH)) existing += dao.watchedIdsAmong(chunk)
-        val others = c.subscriptions.size + c.playlists.values.sumOf { it.items.size } + c.searches.size
-        var allowance = SyncBudget.historyAllowance(true, dao.syncedRowCount(), others, budget) ?: Int.MAX_VALUE
+        val newHistory = ordered.count { it.videoId !in existing }
+
+        // Searches newest first; those without a time keep the file's order after them (a stable sort).
+        val searchOrder = c.searches.entries.sortedByDescending { it.value }.map { it.key }
+        val knownSearches = HashSet<String>()
+        for (chunk in searchOrder.chunked(BATCH)) knownSearches += dao.searchesAmong(chunk)
+        var searches = searchOrder
+        var newSearches = searchOrder.count { it !in knownSearches }
+
+        val fixed = newSubscriptions(c) + newPlaylistRecords(c)
+        val librarySize = dao.syncedRowCount()
+        if (!syncOn) return HistoryPlan(ordered, 0, searches, 0, librarySize + fixed + newSearches + newHistory)
+        var allowance = SyncBudget.historyAllowance(true, librarySize, fixed, budget) ?: Int.MAX_VALUE
+        val searchRoom = minOf((SYNCED_SEARCHES - dao.searchCount()).coerceAtLeast(0), allowance)
+        if (newSearches > searchRoom) {
+            var room = searchRoom
+            searches = searchOrder.filter { it in knownSearches || room-- > 0 }
+            newSearches = searchRoom
+        }
+        allowance -= newSearches
         val kept = ArrayList<ImportCollector.HistoryAgg>(ordered.size)
         var leftOut = 0
         for (h in ordered) {
@@ -46,12 +86,36 @@ class ImportWriter(
                 else -> leftOut++
             }
         }
-        return HistoryPlan(kept, leftOut)
+        return HistoryPlan(kept, leftOut, searches, searchOrder.size - searches.size, librarySize + fixed + newSearches + newHistory - leftOut)
+    }
+
+    /** Subscriptions the library does not have yet. */
+    private suspend fun newSubscriptions(c: ImportCollector): Int {
+        val known = HashSet<String>()
+        for (chunk in c.subscriptions.keys.toList().chunked(BATCH)) known += dao.subscribedAmong(chunk)
+        return c.subscriptions.keys.count { it !in known }
+    }
+
+    /** Playlists of its own the library does not have yet, and videos the playlists do not hold yet. */
+    private suspend fun newPlaylistRecords(c: ImportCollector): Int {
+        var n = 0
+        for (p in c.playlists.values) {
+            val id = if (p.builtIn != null) dao.getBuiltInPlaylist(p.builtIn!!)?.id
+            else dao.customPlaylistNamed(LibraryRepository.importedPlaylistName(p.name), PlaylistKind.VIDEO.name)?.id
+            if (id == null) {
+                // Built-in lists are not records of their own (SPEC 3); their videos are.
+                n += p.items.size + (if (p.builtIn == null) 1 else 0)
+            } else {
+                val present = dao.playlistVideoIds(id).toHashSet()
+                n += p.items.keys.count { it !in present }
+            }
+        }
+        return n
     }
 
     /**
-     * Writes [c] (history as [plan] says). [onProgress] hears (done, total) after each batch;
-     * [isStopped] is asked between batches (true: stop, keeping what was written).
+     * Writes [c] (history and searches as [plan] says). [onProgress] hears (done, total) after
+     * each batch; [isStopped] is asked between batches (true: stop, keeping what was written).
      */
     suspend fun write(
         c: ImportCollector,
@@ -59,7 +123,7 @@ class ImportWriter(
         onProgress: suspend (done: Int, total: Int) -> Unit = { _, _ -> },
         isStopped: () -> Boolean = { false }
     ): ImportResult {
-        val total = c.subscriptions.size + plan.kept.size + c.playlists.values.sumOf { it.items.size } + c.searches.size
+        val total = c.subscriptions.size + plan.kept.size + c.playlists.values.sumOf { it.items.size } + plan.searches.size
         var done = 0
         var result = ImportResult(historyLeftOut = plan.leftOut)
         library.ensureBuiltInPlaylists()
@@ -78,6 +142,7 @@ class ImportWriter(
         val time = now()
         val oldestDated = plan.kept.filter { it.dated }.minOfOrNull { it.first.takeIf { f -> f > 0 } ?: it.last }
         val oldest = listOfNotNull(dao.oldestWatchedAt(), oldestDated).minOrNull() ?: time
+        // Where rows without a time go: below everything, out of the recommendations' 90 days.
         val bottom = minOf(oldest - DAY_MS, time - UNDATED_AGE_MS)
         var undated = 0
         for (chunk in plan.kept.chunked(BATCH)) {
@@ -111,7 +176,9 @@ class ImportWriter(
             onProgress(done, total)
         }
 
-        // Playlists, each in its own order after what it holds.
+        // Playlists, each in its own order after what it holds; videos without the time they
+        // were added get one below everything, a second apart in the playlist's order.
+        var undatedItems = 0
         for (p in c.playlists.values) {
             if (isStopped()) return result
             val playlistId = if (p.builtIn != null) {
@@ -124,9 +191,10 @@ class ImportWriter(
             if (playlistId < 0) continue
             for (chunk in p.items.values.chunked(BATCH)) {
                 if (isStopped()) return result
+                val items = chunk.map { it.videoId to (if (it.addedAt > 0) it.addedAt else bottom - (undatedItems++) * 1000L) }
                 val added = db.withTransaction {
                     library.importVideos(chunk.map { ImportedVideo(it.videoId, it.title, it.channelId, it.channelName, it.durationSec, it.music, false) })
-                    library.importPlaylistItems(playlistId, chunk.map { it.videoId to it.addedAt })
+                    library.importPlaylistItems(playlistId, items)
                 }
                 done += chunk.size
                 result = result.copy(playlistVideosAdded = result.playlistVideosAdded + added)
@@ -138,7 +206,8 @@ class ImportWriter(
         val oldestSearch = listOfNotNull(dao.oldestSearchAt(), c.searches.values.filter { it > 0 }.minOrNull()).minOrNull() ?: time
         val searchBottom = minOf(oldestSearch - DAY_MS, time - UNDATED_AGE_MS)
         var undatedSearches = 0
-        val searches = c.searches.entries.sortedByDescending { it.value }.map { (q, at) ->
+        val searches = plan.searches.map { q ->
+            val at = c.searches[q] ?: 0L
             q to (if (at > 0) at else searchBottom - (undatedSearches++) * 1000L)
         }
         var searchesAdded = 0
@@ -155,6 +224,8 @@ class ImportWriter(
     companion object {
         /** Rows per transaction. */
         const val BATCH = 500
+        /** With library sync on, an import adds searches only while the library holds fewer ([planHistory]). */
+        const val SYNCED_SEARCHES = 1000
         private const val DAY_MS = 24L * 60 * 60 * 1000
         /** Undated imports sit at least this far back: out of the recommendations' 90 days. */
         const val UNDATED_AGE_MS = 400L * DAY_MS

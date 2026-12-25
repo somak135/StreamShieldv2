@@ -47,8 +47,11 @@ class ImportCollector : ImportSink {
                 if (!dated && undatedOrder < 0) undatedOrder = nextUndated()
                 if (w.positionSec >= 0 && positionSec < 0) positionSec = w.positionSec
             }
-            // A clean title beats one with Takeout's words around it.
-            if (w.title.isNotBlank() && (title.isBlank() || (wrapped && !w.wrappedTitle))) {
+            // A clean title beats one with Takeout's words around it; an address is no title
+            // (wrapped ones are checked once their words are gone, TitleCleaner.Affix.clean).
+            if (w.title.isNotBlank() && (w.wrappedTitle || !TitleCleaner.isAddress(w.title)) &&
+                (title.isBlank() || (wrapped && !w.wrappedTitle))
+            ) {
                 title = w.title
                 wrapped = w.wrappedTitle
             }

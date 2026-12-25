@@ -158,8 +158,9 @@ internal object TakeoutCsv {
  * Takeout's watch-history.html (the default format). Each entry is a `div.outer-cell`; its first
  * content cell is "<words> <a href=watch?v=…>Title</a><br><a href=channel/…>Channel</a><br><time>",
  * so the title is the link's text, whatever the language. The time is written out in the
- * account's language: English and numeric forms are read; others leave the entry without a
- * time (it then goes to the bottom of History, in the file's order). Read cell by cell, never whole.
+ * account's language: numeric forms, English (month or day first) and months written as words in
+ * the main European languages and Russian are read ([parseTime]); others leave the entry without
+ * a time (it then goes to the bottom of History, in the file's order). Read cell by cell, never whole.
  */
 internal object TakeoutHtml {
     private const val CELL = "<div class=\"outer-cell"
@@ -220,10 +221,14 @@ internal object TakeoutHtml {
         when (val ref = YouTubeRefs.classify(decode(link.groupValues[1]))) {
             is YouTubeRef.Video -> {
                 val channel = anchors.getOrNull(1)
+                val title = decode(link.groupValues[2].replace(TAG, "")).trim()
+                // A video removed or made private before the export: the link's text is its address, and no channel.
+                val address = TitleCleaner.namesAddress(title, ref.id)
+                if (address && channel == null) return sink.add(ImportItem.Skip(SkipReason.REMOVED))
                 sink.add(
                     ImportItem.Watch(
                         videoId = ref.id,
-                        title = decode(link.groupValues[2].replace(TAG, "")).trim(),
+                        title = if (address) "" else title,
                         channelId = channel?.let { YouTubeRefs.channelId(decode(it.groupValues[1])) }.orEmpty(),
                         channelName = channel?.let { decode(it.groupValues[2].replace(TAG, "")).trim() }.orEmpty(),
                         time = time,
@@ -252,10 +257,59 @@ internal object TakeoutHtml {
         }
     }
 
-    private val ENGLISH = Regex("^([A-Z][a-z]{2}) (\\d{1,2}), (\\d{4}), (\\d{1,2}):(\\d{2}):(\\d{2}) ?([AP]M)\\s*(.*)$")
+    /** "PM", "pm", "p. m." (optional: most languages write 24-hour times). */
+    private const val AM_PM = "(?:([AaPp])\\.?\\s?[Mm]\\.?(?=\\s|$)\\s*)?"
+    /** en-US: "Mar 8, 2018, 5:14:40 PM CET". */
+    private val MONTH_DAY_YEAR = Regex("^(\\p{L}+)\\.? (\\d{1,2}), (\\d{4}),? (\\d{1,2}):(\\d{2}):(\\d{2})\\s*$AM_PM(.*)$")
+    /**
+     * Day first with the month as a word: en-GB "8 Mar 2018, 17:14:40 GMT", en-IN "8 Mar 2018,
+     * 5:14:40 pm IST", fr "8 mars 2018, 17:14:40", es "8 mar 2018", pt "8 de mar. de 2018",
+     * ru "8 мар. 2018 г., 17:14:40" (the month is read by [monthOf]).
+     */
+    private val DAY_MONTH_WORD_YEAR =
+        Regex("^(\\d{1,2})\\.?\\s+(?:de\\s+)?(\\p{L}+)\\.?\\s+(?:de\\s+)?(\\d{4})(?:\\s*г\\.)?,?\\s+(\\d{1,2}):(\\d{2}):(\\d{2})\\s*$AM_PM(.*)$")
     private val DAY_MONTH_YEAR = Regex("^(\\d{1,2})\\.\\s?(\\d{1,2})\\.\\s?(\\d{4}),?\\s+(\\d{1,2}):(\\d{2}):(\\d{2})\\s*(.*)$")
     private val YEAR_MONTH_DAY = Regex("^(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2})[ ,T]+(\\d{1,2}):(\\d{2}):(\\d{2})\\s*(.*)$")
-    private val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+    /** Month words that their first three letters would mistake (French "juin" and "juil."). */
+    private val MONTH_WORDS = mapOf(
+        "juin" to 5, "juil" to 6, "juillet" to 6, "june" to 5, "july" to 6, "juni" to 5, "juli" to 6
+    )
+
+    /**
+     * Months by their first three letters (lower case), in the languages whose Takeout writes
+     * them as words: English, French, Spanish, Italian, Portuguese, German, Dutch, Swedish,
+     * Danish, Norwegian, Polish, Turkish, Indonesian and Russian (CLDR's short month names).
+     */
+    private val MONTH_PREFIXES: Map<String, Int> = listOf(
+        listOf("jan", "ene", "gen", "sty", "oca", "янв"),
+        listOf("feb", "fév", "fev", "lut", "şub", "фев"),
+        listOf("mar", "mär", "mrt", "мар"),
+        listOf("apr", "avr", "abr", "kwi", "nis", "апр"),
+        listOf("may", "mai", "mag", "mei", "maj", "мая", "май"),
+        listOf("jun", "giu", "cze", "haz", "июн"),
+        listOf("jul", "lug", "lip", "tem", "июл"),
+        listOf("aug", "aoû", "ago", "sie", "ağu", "agu", "agt", "авг"),
+        listOf("sep", "set", "wrz", "eyl", "сен"),
+        listOf("oct", "okt", "ott", "out", "paź", "eki", "окт"),
+        listOf("nov", "lis", "kas", "ноя"),
+        listOf("dec", "déc", "dic", "dez", "gru", "ara", "des", "дек")
+    ).flatMapIndexed { month, names -> names.map { it to month } }.toMap()
+
+    /** The month (0-11) a word names ("Mar", "Sept", "mars", "févr", "мар"), or -1. */
+    private fun monthOf(word: String): Int {
+        val w = word.lowercase(Locale.ROOT).trimEnd('.')
+        MONTH_WORDS[w]?.let { return it }
+        if (w.length < 3) return -1
+        return MONTH_PREFIXES[w.substring(0, 3)] ?: -1
+    }
+
+    /** A 12-hour clock's hour (with "AM"/"PM", [amPm] "A" or "P") on the 24-hour clock. */
+    private fun hourOf(hour: Int, amPm: String): Int = when {
+        amPm.isEmpty() -> hour
+        amPm.equals("P", ignoreCase = true) -> hour % 12 + 12
+        else -> hour % 12
+    }
     /** Time zone names Takeout writes after the time (hours from UTC). */
     private val ZONES = mapOf(
         "UTC" to 0.0, "GMT" to 0.0, "WET" to 0.0, "WEST" to 1.0, "BST" to 1.0, "CET" to 1.0, "CEST" to 2.0, "MEZ" to 1.0, "MESZ" to 2.0,
@@ -263,15 +317,21 @@ internal object TakeoutHtml {
         "PST" to -8.0, "PDT" to -7.0, "MST" to -7.0, "MDT" to -6.0, "CST" to -6.0, "CDT" to -5.0, "EST" to -5.0, "EDT" to -4.0
     )
 
-    /** A Takeout time ("Mar 8, 2018, 5:14:40 PM CET", "08.03.2018, 17:14:40 MEZ", "2018/03/08 17:14:40 JST"), or 0. */
+    /**
+     * A Takeout time ("Mar 8, 2018, 5:14:40 PM CET", "8 Mar 2018, 17:14:40 GMT", "08.03.2018,
+     * 17:14:40 MEZ", "2018/03/08 17:14:40 JST", "8 mars 2018, 17:14:40 UTC+1"), or 0.
+     */
     fun parseTime(raw: String): Long {
         val t = raw.replace('\u202F', ' ').replace('\u00A0', ' ').trim()
-        ENGLISH.find(t)?.let { m ->
+        MONTH_DAY_YEAR.find(t)?.let { m ->
             val g = m.groupValues
-            val month = MONTHS.indexOf(g[1]).takeIf { it >= 0 } ?: return 0L
-            var hour = g[4].toInt() % 12
-            if (g[7] == "PM") hour += 12
-            return at(g[3].toInt(), month, g[2].toInt(), hour, g[5].toInt(), g[6].toInt(), g[8])
+            val month = monthOf(g[1]).takeIf { it >= 0 } ?: return 0L
+            return at(g[3].toInt(), month, g[2].toInt(), hourOf(g[4].toInt(), g[7]), g[5].toInt(), g[6].toInt(), g[8])
+        }
+        DAY_MONTH_WORD_YEAR.find(t)?.let { m ->
+            val g = m.groupValues
+            val month = monthOf(g[2]).takeIf { it >= 0 } ?: return 0L
+            return at(g[3].toInt(), month, g[1].toInt(), hourOf(g[4].toInt(), g[7]), g[5].toInt(), g[6].toInt(), g[8])
         }
         DAY_MONTH_YEAR.find(t)?.let { m ->
             val g = m.groupValues

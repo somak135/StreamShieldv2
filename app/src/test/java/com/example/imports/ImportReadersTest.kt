@@ -130,7 +130,7 @@ class ImportReadersTest {
     }
 
     @Test
-    fun `takeout html takes titles from the links and reads English and numeric times`() {
+    fun `takeout html takes titles from the links and reads English, French and numeric times`() {
         val c = read(ImportFixtures.takeoutHistoryHtml, "watch-history.html")
         assertEquals(listOf(ImportSource.TAKEOUT), c.sources.toList())
         assertEquals(setOf(RICK, DESPACITO, QUEEN_SONG), c.history.keys)
@@ -144,9 +144,11 @@ class ImportReadersTest {
         val song = c.history.getValue(QUEEN_SONG)
         assertEquals("Bohemian Rhapsody & more", song.title)
         assertTrue(song.music)
-        assertFalse("a time in a form not read leaves it undated", song.dated)
+        // "8 mars 2018, 17:14:40 UTC+1".
+        assertEquals(SubscriptionFeedClient.parseIso8601("2018-03-08T16:14:40Z"), song.last)
         assertEquals(1, c.skipped[SkipReason.AD])
-        assertEquals(1, c.skipped[SkipReason.REMOVED])
+        assertEquals("no link, and a link named by its address", 2, c.skipped[SkipReason.REMOVED])
+        assertFalse(c.history.containsKey(GANGNAM))
     }
 
     @Test
@@ -361,5 +363,149 @@ class ImportReadersTest {
         val gz = java.io.ByteArrayOutputStream()
         java.util.zip.GZIPOutputStream(gz).use { it.write(tar.toByteArray()) }
         assertEquals(setOf(KURZGESAGT, VERITASIUM), read(gz.toByteArray(), "takeout.tgz").subscriptions.keys)
+    }
+
+    // ---- found by the review (December 2026) ------------------------------------------------
+
+    @Test
+    fun `rows named by their address are removed videos, or keep only their channel`() {
+        val c = read(ImportFixtures.takeoutAddressRows, "watch-history.json")
+        assertEquals(setOf(RICK, QUEEN_SONG), c.history.keys)
+        assertEquals("English and German rows without a channel", 2, c.skipped[SkipReason.REMOVED])
+        val rick = c.history.getValue(RICK)
+        assertEquals("no address as a title: filled in later", "", rick.title)
+        assertEquals(RICK_CHANNEL, rick.channelId)
+        assertEquals("Bohemian Rhapsody", c.history.getValue(QUEEN_SONG).title)
+    }
+
+    @Test
+    fun `an address row does not disturb the words learned for the others (German stand-in)`() {
+        val wrapped = ImportFixtures.takeoutWrapped(25) { "Du hast $it angesehen" }
+        val gone = ImportFixtures.activity("Du hast https://www.youtube.com/watch?v=$GANGNAM angesehen", "https://www.youtube.com/watch?v=$GANGNAM", "2026-11-01T00:00:00Z")
+        val c = read(wrapped.dropLast(1) + "," + gone + "]", "Wiedergabeverlauf.json")
+        assertFalse(c.history.containsKey(GANGNAM))
+        assertEquals(1, c.skipped[SkipReason.REMOVED])
+        assertEquals(ImportFixtures.titles(25)[4], c.history.getValue(ImportFixtures.videoId(4)).title)
+        // A cleaned title that is still an address is left blank.
+        assertEquals("", TitleCleaner.Affix("Du hast ", " angesehen").clean("Du hast https://youtu.be/$GANGNAM angesehen"))
+    }
+
+    @Test
+    fun `takeout html of an English (UK) account, day first, is dated`() {
+        val c = read(ImportFixtures.takeoutHistoryHtmlGb, "watch-history.html")
+        assertEquals(SubscriptionFeedClient.parseIso8601("2018-03-08T17:14:40Z"), c.history.getValue(RICK).last)
+        // "21 Sept 2018, 09:05:00 BST".
+        assertEquals(SubscriptionFeedClient.parseIso8601("2018-09-21T08:05:00Z"), c.history.getValue(DESPACITO).last)
+        assertEquals(0, c.summary().undated)
+    }
+
+    @Test
+    fun `takeout times in other languages' forms`() {
+        fun at(iso: String) = SubscriptionFeedClient.parseIso8601(iso)
+        fun t(text: String) = TakeoutHtml.parseTime(text)
+        assertEquals(at("2018-03-08T16:14:40Z"), t("Mar 8, 2018, 5:14:40\u202FPM CET"))
+        assertEquals(at("2018-09-21T09:05:00Z"), t("Sept 21, 2018, 9:05:00 AM UTC"))
+        // en-IN: day first, lower-case pm, India's time (UTC+5:30).
+        assertEquals(at("2018-03-08T11:44:40Z"), t("8 Mar 2018, 5:14:40 pm IST"))
+        assertEquals(at("2018-03-08T17:14:40Z"), t("8 Mar 2018, 17:14:40 GMT"))
+        // French: "juin" and "juil." share their first letters.
+        assertEquals(at("2018-03-08T16:14:40Z"), t("8 mars 2018, 17:14:40 CET"))
+        assertEquals(at("2018-06-08T10:00:00Z"), t("8 juin 2018, 10:00:00 UTC"))
+        assertEquals(at("2018-07-08T10:00:00Z"), t("8 juil. 2018, 10:00:00 UTC"))
+        assertEquals(at("2018-12-08T16:14:40Z"), t("8 déc. 2018, 17:14:40 UTC+1"))
+        // Spanish with "p. m.", Portuguese with "de", Italian, Dutch, Russian, German.
+        assertEquals(at("2018-03-08T17:14:40Z"), t("8 mar 2018, 5:14:40 p. m. UTC"))
+        assertEquals(at("2018-03-08T17:14:40Z"), t("8 de mar. de 2018 17:14:40 UTC"))
+        assertEquals(at("2018-08-08T17:14:40Z"), t("8 ago 2018, 17:14:40 UTC"))
+        assertEquals(at("2018-03-08T17:14:40Z"), t("8 mrt 2018 17:14:40 UTC"))
+        assertEquals(at("2018-03-08T14:14:40Z"), t("8 мар. 2018 г., 17:14:40 MSK"))
+        assertEquals(at("2018-03-08T16:14:40Z"), t("08.03.2018, 17:14:40 MEZ"))
+        // Forms still not read (Korean, an unknown month): no time rather than a wrong one.
+        assertEquals(0L, t("2018. 3. 8. 오후 5:14:40 GMT+09:00"))
+        assertEquals(0L, t("8 Foo 2018, 17:14:40 UTC"))
+    }
+
+    @Test
+    fun `a suffix glued to the title is learned whole from many titles (particle stand-in, real words unverified)`() {
+        val titles = ImportFixtures.titles(120)
+        val c = read(ImportFixtures.takeoutWrapped(120) { "${it}을(를) 시청했습니다" }, "시청 기록.json")
+        for (i in listOf(0, 7, 119)) assertEquals(titles[i], c.history.getValue(ImportFixtures.videoId(i)).title)
+    }
+
+    @Test
+    fun `a suffix glued to the title is learned whole from the library's titles in a small file`() {
+        val titles = ImportFixtures.titles(30)
+        val c = ImportCollector()
+        ImportScanner(context.cacheDir).read(ByteArrayInputStream(ImportFixtures.takeoutWrapped(30) { "${it}을(를) 시청했습니다" }.toByteArray()), "w.json", c)
+        runBlocking { c.finish { ids -> mapOf(ids[0] to titles[0], ids[1] to titles[1]) } }
+        assertEquals(titles[5], c.history.getValue(ImportFixtures.videoId(5)).title)
+    }
+
+    @Test
+    fun `letters most titles happen to end with are not taken for the words`() {
+        val titles = ImportFixtures.titles(120).mapIndexed { i, t -> t + if (i % 3 == 0) " (Official Audio)" else " (Official Video)" }
+        val text = "[" + titles.mapIndexed { i, t ->
+            ImportFixtures.activity("$t angesehen", "https://www.youtube.com/watch?v=${ImportFixtures.videoId(i)}", "2026-10-01T08:00:00Z")
+        }.joinToString(",") + "]"
+        val c = read(text, "Wiedergabeverlauf.json")
+        assertEquals(titles[1], c.history.getValue(ImportFixtures.videoId(1)).title)
+        assertEquals(titles[3], c.history.getValue(ImportFixtures.videoId(3)).title)
+    }
+
+    @Test
+    fun `the old format's playlists go to their lists, not to History`() {
+        val wl = read(ImportFixtures.takeoutOldPlaylist("WLabcdefghijk", GANGNAM, "Gangnam Style"), "watch-later.json")
+        assertTrue(wl.history.isEmpty())
+        assertEquals(listOf(GANGNAM), wl.playlists.getValue(BuiltInPlaylist.WATCH_LATER.name).items.keys.toList())
+        val own = read(ImportFixtures.takeoutOldPlaylist("PLabcdefghijklmnopqrstuvwxyz012345", RICK), "Takeout/YouTube/playlists/Road trip.json")
+        assertTrue(own.history.isEmpty())
+        val roadTrip = own.playlists.getValue("custom:Road trip")
+        assertEquals(listOf(RICK), roadTrip.items.keys.toList())
+        assertEquals(SubscriptionFeedClient.parseIso8601("2016-03-01T00:00:00Z"), roadTrip.items.getValue(RICK).addedAt)
+        val uploads = read(ImportFixtures.takeoutOldPlaylist("UUabcdefghijk", RICK), "uploads.json")
+        assertTrue(uploads.summary().isEmpty)
+        val history = read(ImportFixtures.takeoutOldPlaylist("HLabcdefghijk", DESPACITO, "Despacito"), "watch-history.json")
+        assertEquals(setOf(DESPACITO), history.history.keys)
+        assertTrue(history.playlists.isEmpty())
+        val deleted = read(ImportFixtures.takeoutOldPlaylist("HLabcdefghijk", DESPACITO, "Deleted video"), "watch-history.json")
+        assertTrue(deleted.history.isEmpty())
+        assertEquals(1, deleted.skipped[SkipReason.REMOVED])
+    }
+
+    @Test
+    fun `a NewPipe database before version 9 (no display_index)`() {
+        val file = ImportFixtures.newPipeDb(File(context.cacheDir, "np8.db"), "import/newpipe_schema_8.sql", 8)
+        val c = read(file.readBytes(), "newpipe.db")
+        checkNewPipe(c)
+        assertNull(c.skipped[SkipReason.UNREADABLE_PART])
+    }
+
+    // Short names for tests that open a database: Robolectric names its folder after the test,
+    // and a long name took the copy past Windows' 260-character paths (SQLite cannot open it).
+    @Test
+    fun `an unreadable part of a NewPipe database is counted, the rest kept`() {
+        val file = ImportFixtures.newPipeDb(File(context.cacheDir, "np-odd.db"), "import/newpipe_schema_9.sql", 9, oddPlaylists = true)
+        val c = read(file.readBytes(), "newpipe.db")
+        val seen = "skipped ${c.skipped}, playlists ${c.playlists.keys}, sources ${c.sources}, searches ${c.searches.keys}"
+        assertEquals(seen, 1, c.skipped[SkipReason.UNREADABLE_PART])
+        assertTrue(seen, c.playlists.isEmpty())
+        assertEquals(mapOf(KURZGESAGT to "Kurzgesagt"), c.subscriptions)
+        assertTrue(c.history.containsKey(RICK))
+        assertEquals("after the failed part", mapOf("never gonna" to 1761500000000L), c.searches.toMap())
+        assertEquals(1, c.skipped[SkipReason.BOOKMARKED_PLAYLIST])
+        assertTrue(ImportTexts.body(c.summary(), 0).contains("1 part of a file that could not be read"))
+    }
+
+    @Test
+    fun `an import whose files can no longer be read fails and says so`() = runBlocking {
+        val gone = android.net.Uri.fromFile(File(context.cacheDir, "moved-away.zip")).toString()
+        val worker = androidx.work.testing.TestListenableWorkerBuilder<ImportWorker>(context)
+            .setInputData(androidx.work.workDataOf(ImportWorker.KEY_URIS to arrayOf(gone)))
+            .build()
+        val result = worker.doWork()
+        assertEquals(
+            androidx.work.ListenableWorker.Result.failure(androidx.work.workDataOf(ImportWorker.KEY_ERROR to ImportWorker.COULD_NOT_READ_AGAIN)),
+            result
+        )
     }
 }

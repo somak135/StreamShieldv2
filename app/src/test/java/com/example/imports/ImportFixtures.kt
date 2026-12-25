@@ -64,11 +64,26 @@ object ImportFixtures {
     fun takeoutWrapped(n: Int, wrap: (String) -> String): String =
         "[" + titles(n).mapIndexed { i, t -> activity(wrap(t), "https://www.youtube.com/watch?v=${videoId(i)}", "2026-10-%02dT08:00:00Z".format(i % 28 + 1)) }.joinToString(",") + "]"
 
+    /**
+     * Rows for videos removed or made private before the export: named by their address, in
+     * English and German (stand-in words), without a channel; one with a channel keeps it.
+     */
+    val takeoutAddressRows: String = "[" + listOf(
+        activity("Watched https://www.youtube.com/watch?v=$GANGNAM", "https://www.youtube.com/watch?v=$GANGNAM", "2026-10-03T08:00:00Z"),
+        activity("Du hast https://www.youtube.com/watch?v=$DESPACITO angesehen", "https://www.youtube.com/watch?v=$DESPACITO", "2026-10-02T08:00:00Z"),
+        activity("Watched https://www.youtube.com/watch?v=$RICK", "https://www.youtube.com/watch?v=$RICK", "2026-10-01T08:00:00Z", channel = RICK_CHANNEL to "Rick Astley"),
+        activity("Watched Bohemian Rhapsody", "https://music.youtube.com/watch?v=$QUEEN_SONG", "2026-10-04T08:00:00Z", "YouTube Music", QUEEN_CHANNEL to "Queen Official")
+    ).joinToString(",") + "]"
+
     /** The 2016 history format: snippet + contentDetails, no viewing time. */
     val takeoutOldHistory = """[
         {"kind":"youtube#playlistItem","snippet":{"title":"Gangnam Style","videoOwnerChannelTitle":"officialpsy"},"contentDetails":{"videoId":"$GANGNAM"}},
         {"kind":"youtube#playlistItem","snippet":{"title":"Despacito"},"contentDetails":{"videoId":"$DESPACITO"}}
     ]"""
+
+    /** The old format's other playlists: Watch later, one of the account's own, its uploads; a history row with HL. */
+    fun takeoutOldPlaylist(playlistId: String, videoId: String, title: String = "A video") =
+        """[{"kind":"youtube#playlistItem","snippet":{"publishedAt":"2016-03-01T00:00:00.000Z","title":"$title","playlistId":"$playlistId","resourceId":{"kind":"youtube#video","videoId":"$videoId"}},"contentDetails":{"videoId":"$videoId"}}]"""
 
     /** Takeout's old likes.json. */
     val takeoutLikes = """[{"kind":"youtube#playlistItem","snippet":{"publishedAt":"2016-02-01T00:00:00.000Z","title":"Gangnam Style","playlistId":"LLabcdefghijkl","resourceId":{"kind":"youtube#video","videoId":"$GANGNAM"}},"contentDetails":{"videoId":"$GANGNAM"}}]"""
@@ -79,13 +94,15 @@ object ImportFixtures {
             "<div class=\"content-cell mdl-cell mdl-cell--6-col mdl-typography--body-1 mdl-typography--text-right\"></div>" +
             "<div class=\"content-cell mdl-cell mdl-cell--12-col mdl-typography--caption\">$caption</div></div></div>"
 
-    /** watch-history.html: English time, a German time, a time in a form not read, an ad and a removed video. */
+    /** watch-history.html: English time, a German time, a French time, an ad and two removed videos. */
     val takeoutHistoryHtml: String = "<!DOCTYPE html><html><head><style>.outer { color: red; }</style></head><body><div class=\"mdl-grid\">" +
         htmlCell("Watched&nbsp;<a href=\"https://www.youtube.com/watch?v=$RICK\">Never Gonna Give You Up</a><br><a href=\"https://www.youtube.com/channel/$RICK_CHANNEL\">Rick Astley</a><br>Mar 8, 2018, 5:14:40\u202FPM CET<br>") +
         htmlCell("<a href=\"https://www.youtube.com/watch?v=$DESPACITO\">Luis Fonsi - Despacito ft. Daddy Yankee</a> angesehen<br><a href=\"https://www.youtube.com/channel/UCLp8RBhQHu9wSsq62j_Md6A\">Luis Fonsi</a><br>08.03.2018, 17:14:40 MEZ<br>") +
         htmlCell("Vous avez regardé <a href=\"https://music.youtube.com/watch?v=$QUEEN_SONG\">Bohemian Rhapsody &amp; more</a><br>8 mars 2018, 17:14:40 UTC+1<br>", header = "YouTube Music") +
         htmlCell("Watched <a href=\"https://www.youtube.com/watch?v=adadadadada\">An ad</a><br>Mar 8, 2018, 5:00:00 PM CET<br>", caption = "<b>Details:</b><br>&emsp;From Google Ads<br>") +
         htmlCell("Watched a video that has been removed<br>Mar 8, 2018, 4:00:00 PM CET<br>") +
+        // Removed before the export: the link's text is the address, and no channel.
+        htmlCell("Watched <a href=\"https://www.youtube.com/watch?v=$GANGNAM\">https://www.youtube.com/watch?v=$GANGNAM</a><br>Mar 8, 2018, 3:30:00 PM CET<br>") +
         htmlCell("Searched for <a href=\"https://www.google.com/search?q=weather\">weather</a><br>Mar 8, 2018, 3:00:00 PM CET<br>", header = "Search") +
         "</div></body></html>"
 
@@ -140,6 +157,12 @@ object ImportFixtures {
     }
 
     /** An English Takeout zip, with an uploaded video (5 MB) the import passes over. */
+    /** watch-history.html of an English (UK) account: the day first, 24-hour times. */
+    val takeoutHistoryHtmlGb: String = "<html><body><div class=\"mdl-grid\">" +
+        htmlCell("Watched&nbsp;<a href=\"https://www.youtube.com/watch?v=$RICK\">Never Gonna Give You Up</a><br><a href=\"https://www.youtube.com/channel/$RICK_CHANNEL\">Rick Astley</a><br>8 Mar 2018, 17:14:40 GMT<br>") +
+        htmlCell("Watched <a href=\"https://www.youtube.com/watch?v=$DESPACITO\">Despacito</a><br>21 Sept 2018, 09:05:00 BST<br>") +
+        "</div></body></html>"
+
     fun takeoutZipEn(): ByteArray {
         val base = "Takeout/YouTube and YouTube Music/"
         return zip(
@@ -177,15 +200,24 @@ object ImportFixtures {
      * A NewPipe database made with the real tables ([schemaResource]: NewPipe 9 or PipePipe 902):
      * three subscriptions (YouTube, a /user/ address, SoundCloud), a video watched twice with a
      * finished position, a song, a live stream in a playlist, a bookmarked playlist and two searches.
+     * [oddPlaylists]: the playlists' videos kept without their order (a table this version does not read).
      */
-    fun newPipeDb(file: File, schemaResource: String, version: Int, pipePipe: Boolean = false): File {
-        file.delete()
+    fun newPipeDb(file: File, schemaResource: String, version: Int, pipePipe: Boolean = false, oddPlaylists: Boolean = false): File {
+        // A journal left from an earlier run would be applied to the new file.
+        for (suffix in listOf("", "-journal", "-wal", "-shm")) File(file.path + suffix).delete()
         val db = SQLiteDatabase.openOrCreateDatabase(file, null)
         val sql = ImportFixtures::class.java.classLoader!!.getResourceAsStream(schemaResource)!!.bufferedReader().readText()
         for (statement in sql.lines().filter { !it.startsWith("--") }.joinToString("\n").split(";\n")) {
             if (statement.isNotBlank()) db.execSQL(statement)
         }
         db.execSQL("PRAGMA user_version = $version")
+        if (oddPlaylists) {
+            db.execSQL("DROP TABLE playlist_stream_join")
+            db.execSQL("CREATE TABLE playlist_stream_join (playlist_id INTEGER NOT NULL, stream_id INTEGER NOT NULL)")
+        }
+        val order = if (oddPlaylists) "" else ", join_index"
+        val first = if (oddPlaylists) "" else ", 0"
+        val second = if (oddPlaylists) "" else ", 1"
         val paid = if (pipePipe) ", is_paid" else ""
         val paidValue = if (pipePipe) ", 0" else ""
         db.execSQL("INSERT INTO subscriptions (service_id, url, name, notification_mode) VALUES (0, 'https://www.youtube.com/channel/$KURZGESAGT', 'Kurzgesagt', 0)")
@@ -204,12 +236,19 @@ object ImportFixtures {
             db.execSQL("INSERT INTO stream_history (stream_id, access_date, repeat_count) VALUES (4, 1762500000000, 1)")
             db.execSQL("INSERT INTO playlists (uid, name, thumbnail_url, display_index) VALUES (1, 'Favourites', '', 0)")
             db.execSQL("INSERT INTO plugin_services (service_id, plugin_id, name, repository_url) VALUES (7, 'x', 'X', 'https://example.com')")
-        } else {
+        } else if (version >= 9) {
             db.execSQL("INSERT INTO playlists (uid, name, is_thumbnail_permanent, thumbnail_stream_id, display_index) VALUES (1, 'Favourites', 0, 1, 0)")
+        } else {
+            // Before version 9 playlists had no display_index.
+            db.execSQL("INSERT INTO playlists (uid, name, is_thumbnail_permanent, thumbnail_stream_id) VALUES (1, 'Favourites', 0, 1)")
         }
-        db.execSQL("INSERT INTO playlist_stream_join (playlist_id, stream_id, join_index) VALUES (1, 1, 0)")
-        db.execSQL("INSERT INTO playlist_stream_join (playlist_id, stream_id, join_index) VALUES (1, 3, 1)")
-        db.execSQL("INSERT INTO remote_playlists (service_id, name, url, display_index) VALUES (0, 'Bookmarked', 'https://www.youtube.com/playlist?list=PLx', 0)")
+        db.execSQL("INSERT INTO playlist_stream_join (playlist_id, stream_id$order) VALUES (1, 1$first)")
+        db.execSQL("INSERT INTO playlist_stream_join (playlist_id, stream_id$order) VALUES (1, 3$second)")
+        if (version >= 9) {
+            db.execSQL("INSERT INTO remote_playlists (service_id, name, url, display_index) VALUES (0, 'Bookmarked', 'https://www.youtube.com/playlist?list=PLx', 0)")
+        } else {
+            db.execSQL("INSERT INTO remote_playlists (service_id, name, url) VALUES (0, 'Bookmarked', 'https://www.youtube.com/playlist?list=PLx')")
+        }
         db.execSQL("INSERT INTO search_history (creation_date, service_id, search) VALUES (1761500000000, 0, 'never gonna')")
         db.execSQL("INSERT INTO search_history (creation_date, service_id, search) VALUES (1761600000000, 1, 'soundcloud only')")
         db.close()

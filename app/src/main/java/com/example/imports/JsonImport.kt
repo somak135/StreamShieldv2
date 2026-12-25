@@ -37,7 +37,7 @@ internal object JsonImport {
                 }
                 o["snippet"] is Map<*, *> -> {
                     if (!takeout) { takeout = true; sink.add(ImportItem.From(ImportSource.TAKEOUT)) }
-                    snippet(o, likes, sink)
+                    snippet(o, name, likes, sink)
                 }
                 o.containsKey("playlistName") -> {
                     sink.add(ImportItem.From(ImportSource.FREETUBE))
@@ -61,16 +61,23 @@ internal object JsonImport {
         when (val ref = YouTubeRefs.classify(url)) {
             is YouTubeRef.Video -> {
                 val sub = (o["subtitles"] as? List<*>)?.firstOrNull() as? Map<*, *>
+                val channelId = YouTubeRefs.channelId(sub?.str("url")).orEmpty()
+                val channelName = sub?.str("name").orEmpty()
+                val title = o.str("title")
+                // A video removed or made private before the export is named by its address
+                // ("Watched https://www.youtube.com/watch?v=…") and has no channel.
+                val address = TitleCleaner.namesAddress(title, ref.id)
+                if (address && channelId.isBlank() && channelName.isBlank()) return sink.add(ImportItem.Skip(SkipReason.REMOVED))
                 sink.add(
                     ImportItem.Watch(
                         videoId = ref.id,
-                        title = o.str("title"),
-                        channelId = YouTubeRefs.channelId(sub?.str("url")).orEmpty(),
-                        channelName = sub?.str("name").orEmpty(),
+                        title = if (address) "" else title,
+                        channelId = channelId,
+                        channelName = channelName,
                         time = time,
                         music = ref.music || o.str("header").contains("Music", ignoreCase = true),
                         short = ref.short,
-                        wrappedTitle = true
+                        wrappedTitle = !address
                     )
                 )
             }
@@ -79,8 +86,13 @@ internal object JsonImport {
         }
     }
 
-    /** YouTube Data API style objects: a subscription, a liked video, or a row of the old history. */
-    private fun snippet(o: Map<*, *>, likes: Boolean, sink: ImportSink) {
+    /**
+     * YouTube Data API style objects (the old, about 2016, format): a subscription, or a video in
+     * one of the account's playlists, told apart by the playlist's id: `HL…` (or none, or a file
+     * named history) the watch history, `LL…` liked videos, `WL…` Watch later, `UU…` the
+     * account's own uploads (not imported), any other a playlist named after its file.
+     */
+    private fun snippet(o: Map<*, *>, name: String, likes: Boolean, sink: ImportSink) {
         val snippet = o["snippet"] as Map<*, *>
         val resource = snippet["resourceId"] as? Map<*, *>
         val channelId = resource?.str("channelId").orEmpty()
@@ -91,21 +103,33 @@ internal object JsonImport {
         val videoId = (o["contentDetails"] as? Map<*, *>)?.str("videoId")?.takeIf { it.isNotBlank() }
             ?: resource?.str("videoId").orEmpty()
         if (!YouTubeRefs.VIDEO_ID.matches(videoId)) return
-        val title = snippet.str("title")
+        val playlistId = snippet.str("playlistId")
+        if (playlistId.startsWith("UU")) return
+        // The Data API's words for a video that is gone (English whatever the account's language).
+        val title = snippet.str("title").takeUnless { it == "Deleted video" || it == "Private video" }
+        val history = !likes && (playlistId.isEmpty() || playlistId.startsWith("HL") || name.contains("history", ignoreCase = true))
+        if (title == null && history) return sink.add(ImportItem.Skip(SkipReason.REMOVED))
         val channelName = snippet.str("videoOwnerChannelTitle")
-        val owner = snippet.str("videoOwnerChannelId")
-        if (likes || snippet.str("playlistId").startsWith("LL")) {
-            sink.add(
-                ImportItem.PlaylistEntry(
-                    BuiltInPlaylist.LIKED.title, BuiltInPlaylist.LIKED.name, videoId, title,
-                    if (YouTubeRefs.CHANNEL_ID.matches(owner)) owner else "", channelName,
-                    addedAt = SubscriptionFeedClient.parseIso8601(snippet.str("publishedAt"))
-                )
-            )
-        } else {
+        val owner = snippet.str("videoOwnerChannelId").takeIf { YouTubeRefs.CHANNEL_ID.matches(it) }.orEmpty()
+        if (history) {
             // The old history has no viewing time.
-            sink.add(ImportItem.Watch(videoId, title, if (YouTubeRefs.CHANNEL_ID.matches(owner)) owner else "", channelName))
+            sink.add(ImportItem.Watch(videoId, title.orEmpty(), owner, channelName))
+            return
         }
+        val builtIn = when {
+            likes || playlistId.startsWith("LL") -> BuiltInPlaylist.LIKED
+            playlistId.startsWith("WL") -> BuiltInPlaylist.WATCH_LATER
+            else -> null
+        }
+        val playlist = builtIn?.title
+            ?: name.substringAfterLast('/').substringAfterLast('\\').substringBeforeLast('.').trim().ifBlank { "Playlist" }
+        sink.add(ImportItem.Playlist(playlist, builtIn?.name))
+        sink.add(
+            ImportItem.PlaylistEntry(
+                playlist, builtIn?.name, videoId, title.orEmpty(), owner, channelName,
+                addedAt = SubscriptionFeedClient.parseIso8601(snippet.str("publishedAt"))
+            )
+        )
     }
 
     // ---- objects and NeDB lines -----------------------------------------------------------------

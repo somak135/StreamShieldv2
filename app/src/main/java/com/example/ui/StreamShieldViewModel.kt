@@ -406,9 +406,17 @@ data class PendingImport(val text: String, val summary: BackupSummary)
 
 /**
  * Files picked under Settings → Backup & restore → Import, read and waiting for the user's
- * confirmation ([summary]); [leftOutForSync] watched videos stay out so that sync keeps working.
+ * confirmation ([summary]); [leftOutForSync] watched videos and [searchesLeftOut] searches stay
+ * out so that sync keeps working. [recordsWithoutSync]: with sync off, the items the library holds
+ * afterwards (0 with sync on); the summary says when sync could not be turned on with that many.
  */
-data class ImportPreview(val uris: List<Uri>, val summary: ImportSummary, val leftOutForSync: Int)
+data class ImportPreview(
+    val uris: List<Uri>,
+    val summary: ImportSummary,
+    val leftOutForSync: Int,
+    val searchesLeftOut: Int = 0,
+    val recordsWithoutSync: Int = 0
+)
 
 /** An import running in the background: [done] of [total] rows written (0 of 0 while the files are read). */
 data class ImportProgress(val done: Int, val total: Int)
@@ -4339,6 +4347,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             try {
                 val collector = ImportCollector()
                 ImportFiles.collect(getApplication(), uris, collector)
+                // Playlists settled as the import will write them (Takeout's Watch later and Liked).
+                collector.finish()
                 val summary = collector.summary()
                 when {
                     summary.ownBackup && summary.isEmpty -> {
@@ -4348,8 +4358,12 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                         if ((summary.skipped[SkipReason.UNREADABLE] ?: 0) > 0) "Could not read that file" else "Nothing to import in that file"
                     )
                     else -> {
-                        val plan = ImportWriter(database, library).planHistory(collector, syncEngine.isOn)
-                        _importPreview.value = ImportPreview(uris, summary, plan.leftOut)
+                        val syncOn = syncEngine.isOn
+                        val plan = ImportWriter(database, library).planHistory(collector, syncOn)
+                        _importPreview.value = ImportPreview(
+                            uris, summary, plan.leftOut, plan.searchesLeftOut,
+                            recordsWithoutSync = if (syncOn) 0 else plan.recordsAfter
+                        )
                     }
                 }
             } catch (e: Exception) {
