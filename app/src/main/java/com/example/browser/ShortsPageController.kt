@@ -463,7 +463,7 @@ class ShortsPageController(
         fun onSpeedChanged(speed: String?) = Unit
 
         @JavascriptInterface
-        fun onSponsorSkipped(seconds: String?) = Unit
+        fun onSponsorSkipped(json: String?) = Unit
 
         /** YouTube's own message shows on the page; the app's is for the player page's videos. */
         @JavascriptInterface

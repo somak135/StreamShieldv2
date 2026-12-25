@@ -85,19 +85,20 @@ class ExampleRobolectricTest {
 
     @Test
     fun `sponsorblock segments are parsed and filtered`() {
+        // A hashed answer (engine/SponsorBlockTest has the rest): this video's parts only.
         val json = """
-            [
+            [{"videoID":"abc123def45","segments":[
               {"category":"sponsor","actionType":"skip","segment":[30.5,75.0],"UUID":"a"},
               {"category":"selfpromo","actionType":"mute","segment":[100,110],"UUID":"b"},
               {"category":"interaction","actionType":"skip","segment":[10,10.4],"UUID":"c"},
               {"category":"selfpromo","segment":[5,9],"UUID":"d"}
-            ]
+            ]}]
         """.trimIndent()
-        val segments = SponsorBlockClient.parseSegments(json)
-        assertEquals(listOf(5.0 to 9.0, 30.5 to 75.0), segments)
-        assertEquals("[[5,9],[30.5,75]]", SponsorBlockClient.segmentsToJson(segments))
-        assertTrue(SponsorBlockClient.parseSegments("Not Found").isEmpty())
-        assertTrue(SponsorBlockClient.parseSegments("").isEmpty())
+        val segments = SponsorBlockClient.parseLookup(json, "abc123def45", listOf("sponsor", "selfpromo", "interaction")).segments
+        assertEquals(listOf(5.0 to 9.0, 30.5 to 75.0, 100.0 to 110.0), segments.map { it.start to it.end })
+        assertEquals(listOf("skip", "skip", "mute"), segments.map { it.action })
+        assertTrue(SponsorBlockClient.parseLookup("Not Found", "abc123def45", listOf("sponsor")).failed)
+        assertTrue(SponsorBlockClient.parseLookup("[]", "abc123def45", listOf("sponsor")).segments.isEmpty())
     }
 
     @Test

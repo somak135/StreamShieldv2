@@ -1584,6 +1584,7 @@
         ensureStyle('streamshield-ask', ASK_CSS, isMobileYouTube && !isBrowsePage() && !!config.ask);
         ensureStyle('streamshield-shorts', SHORTS_CSS, !!config.hideShorts && !isMusicSite());
         ensureStyle('streamshield-shorts-tab', SHORTS_TAB_CSS, isShortsRole() && isMobileYouTube);
+        ensureStyle('streamshield-sponsor', SPONSOR_CSS, isPlayerRole() && !!config.sponsorSkip);
         markWatchPage();
         markShortsPage();
         markShortsTabPage();
@@ -2545,7 +2546,8 @@
 
     function ensureSound(video) {
         // Only the video of a watch page (or a song): feed previews stay as YouTube started them.
-        if (!video || adActive || userMuted || isBrowsePage() || outsideWatchPage()) return;
+        // A part SponsorBlock mutes (section 4) stays muted.
+        if (!video || adActive || userMuted || sponsorMute || isBrowsePage() || outsideWatchPage()) return;
         if (!stillMuted(video)) return;
         // At most a few times per video, so the app never fights the page in a loop.
         var id = playingVideoId();
@@ -2680,6 +2682,7 @@
         if (showing && !adActive) {
             adActive = true;
             diag.adSince = Date.now();
+            hideSponsorChip();
             var video = findVideo();
             savedMuted = video ? video.muted : false;
             report('onAdBlocked', 'skip');
@@ -2708,18 +2711,396 @@
         setRate(findVideo(), config.speed);
     }
 
-    function checkSponsorSegments(video) {
-        if (!config.sponsorSkip || adActive || !sponsor.segments.length) return;
-        if (sponsor.videoId !== currentVideoId()) return;
-        var t = video.currentTime;
+    // ---- SponsorBlock ------------------------------------------------------------------------
+    // The app looks up the video's parts on SponsorBlock (hashed: it is told only a 4-character
+    // prefix of the id's SHA-256) and hands them over (setSponsorSegments) as [{s, e, c, a, id}]:
+    // start and end in seconds, SponsorBlock's category, its action type ('skip', 'mute', 'poi' a
+    // highlight, 'full' a label on the whole video, not used here) and an id. What each category
+    // does is config.sponsorModes, read live: 'skip' (automatically, then an Undo chip on the video
+    // for 5 s; a 'mute' part is muted instead), 'button' (a "Skip <name>" chip while it plays),
+    // 'mark' (the highlight: a seek-bar mark only) or 'off'. Parts of the categories in use are
+    // marked on the seek bar in SponsorBlock's colours (m.youtube's and YouTube Music's bars).
+    // The chips show only while the page is seen full size (config.pageFull: not the floating card
+    // or under the mini-player), not in PiP and not during an ad; an automatic skip the page could
+    // not offer Undo for is reported with chip: false, and the app's banner offers it. Undone parts
+    // are not skipped again while the same video plays. Skips also happen while the app is hidden
+    // (background play keeps timeupdate going); Button parts are then left alone.
+    // Both sites seek through the <video> element: measured on the live sites (December 2026),
+    // YouTube Music's player follows such a seek (state, slider, buffering) exactly as it follows
+    // its own seekTo().
+    var SPONSOR_NAMES = {
+        sponsor: 'sponsor', selfpromo: 'self-promo', interaction: 'reminder', intro: 'intro', outro: 'end cards',
+        preview: 'preview', music_offtopic: 'non-music part', filler: 'tangent', poi_highlight: 'highlight'
+    };
+    // SponsorBlock's own colours for its categories.
+    var SPONSOR_COLORS = {
+        sponsor: '#00d400', selfpromo: '#ffff00', interaction: '#cc00ff', intro: '#00ffff', outro: '#0202ed',
+        preview: '#008fd6', music_offtopic: '#ff9900', filler: '#7300ff', poi_highlight: '#ff1684'
+    };
+    // The app's defaults (engine/SponsorCategories.kt), for a config without sponsorModes.
+    var SPONSOR_DEFAULT_MODES = {
+        sponsor: 'skip', selfpromo: 'skip', interaction: 'skip', intro: 'button', outro: 'button',
+        preview: 'button', music_offtopic: 'skip', filler: 'off', poi_highlight: 'mark'
+    };
+    var SPONSOR_UNDO_MS = 5000;
+    // Seek bars: m.youtube's player bar line, YouTube Music's sliders (player page and bar).
+    var SPONSOR_BARS = '#player-container-id yt-progress-bar .ytProgressBarLineProgressBarLine, ' +
+        'ytmusic-player-controls #progress-bar #progressContainer, ytmusic-player-bar #progress-bar #progressContainer';
+    var SVG_NS = 'http://www.w3.org/2000/svg';
+    // Material icons (skip_next, undo).
+    var SKIP_ICON = 'M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z';
+    var SPONSOR_CSS = [
+        '#ss-sb-chip { position: absolute; right: 12px; bottom: calc(var(--ss-sb-b, 0px) + 12px); z-index: 1000;',
+        '  display: none; align-items: center; gap: 8px; box-sizing: border-box; min-height: 32px; max-width: 80%;',
+        '  padding: 6px 14px; border-radius: 16px; background: rgba(15, 15, 15, 0.8); color: #fff;',
+        '  font: 500 14px/20px Roboto, Arial, sans-serif; letter-spacing: 0.2px; white-space: nowrap;',
+        '  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3); cursor: pointer; pointer-events: auto;',
+        '  -webkit-user-select: none; user-select: none; touch-action: manipulation; }',
+        '#ss-sb-chip.ss-on { display: inline-flex; }',
+        '#ss-sb-chip:active { background: rgba(70, 70, 70, 0.9); }',
+        '#ss-sb-chip .ss-sb-text { overflow: hidden; text-overflow: ellipsis; }',
+        '#ss-sb-chip .ss-sb-action { font-weight: 700; color: #3ea6ff; }',
+        '#ss-sb-chip .ss-sb-action:empty { display: none; }',
+        '#ss-sb-chip svg { width: 20px; height: 20px; fill: currentColor; flex: none; margin-right: -4px; }',
+        '#ss-sb-chip.ss-sb-undo svg { display: none; }',
+        // m.youtube's controls showing: above the middle row, clear of the full-screen button.
+        '#player-container-id:has(#player-control-overlay.fadein) > #ss-sb-chip { bottom: auto; top: calc(var(--ss-sb-t, 0px) + 52px); }',
+        '.ss-sb-marks { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }',
+        '.ss-sb-mark { position: absolute; top: 0; height: 100%; min-width: 2px; opacity: 0.9; }',
+        '.ss-sb-mark.ss-sb-poi { width: 3px; min-width: 3px; margin-left: -1px; opacity: 1; }'
+    ].join('\n');
+    var sponsorUndone = { videoId: '', ids: {} };
+    var sponsorMute = null;
+    var sponsorChip = { el: null, kind: '', id: '', timer: 0 };
+    var sponsorMarksKey = '';
+
+    function normalizeSponsorSegments(list) {
+        var out = [];
+        if (!Array.isArray(list)) return out;
+        for (var i = 0; i < list.length; i++) {
+            var x = list[i];
+            // The old shape: [start, end] of a sponsor.
+            if (Array.isArray(x)) x = { s: x[0], e: x[1], c: 'sponsor', a: 'skip' };
+            if (!x || typeof x !== 'object') continue;
+            var s = Number(x.s), e = Number(x.e);
+            if (!isFinite(s)) continue;
+            out.push({ s: s, e: isFinite(e) ? e : s, c: String(x.c || 'sponsor'), a: String(x.a || 'skip'), id: String(x.id || ('seg' + i)) });
+        }
+        return out;
+    }
+
+    function sponsorMode(category) {
+        var modes = config.sponsorModes;
+        var m = modes && typeof modes === 'object' ? modes[category] : undefined;
+        return typeof m === 'string' ? m : (SPONSOR_DEFAULT_MODES[category] || 'off');
+    }
+
+    // The parts of the video playing, or null (none, another video's, or SponsorBlock off).
+    function sponsorSegmentsNow() {
+        if (!config.sponsorSkip || !isPlayerRole() || !sponsor.segments.length) return null;
+        var id = playingVideoId();
+        if (!id || sponsor.videoId !== id) return null;
+        if (sponsorUndone.videoId !== id) sponsorUndone = { videoId: id, ids: {} };
+        return sponsor.segments;
+    }
+
+    function sponsorSegmentById(id) {
         for (var i = 0; i < sponsor.segments.length; i++) {
-            var seg = sponsor.segments[i];
-            if (t >= seg[0] && t < seg[1] - 0.5) {
-                try { video.currentTime = seg[1]; } catch (e) {}
-                report('onSponsorSkipped', String(Math.round(seg[1] - seg[0])));
-                return;
+            if (sponsor.segments[i].id === id) return sponsor.segments[i];
+        }
+        return null;
+    }
+
+    // A part's end, within the video (SponsorBlock's times can run past a re-uploaded video's end).
+    function sponsorEnd(video, seg) {
+        var d = video.duration;
+        return isFinite(d) && d > 0 ? Math.min(seg.e, d) : seg.e;
+    }
+
+    function chipsAllowed() {
+        return pageSeen() && config.pageFull !== false && !config.pip && !adActive && isPlayerRole();
+    }
+
+    function checkSponsorSegments(video) {
+        if (!video || adActive) return;
+        var segs = sponsorSegmentsNow();
+        // Nothing to do on every timeupdate of a video without parts.
+        if (!segs && !sponsorMute && !sponsorChip.kind) return;
+        var t = video.currentTime;
+        var inButton = null, inMute = null;
+        if (segs) {
+            for (var i = 0; i < segs.length; i++) {
+                var seg = segs[i];
+                if (seg.a !== 'skip' && seg.a !== 'mute') continue;
+                // A skip stops half a second before the end (no seek for a moment's worth); a mute lasts to it.
+                var end = sponsorEnd(video, seg);
+                if (!(t >= seg.s && t < (seg.a === 'mute' ? end : end - 0.5))) continue;
+                var mode = sponsorMode(seg.c);
+                if (mode === 'skip' && !sponsorUndone.ids[seg.id]) {
+                    if (seg.a === 'skip') {
+                        skipSponsorSegment(video, seg, 'auto');
+                        return;
+                    }
+                    if (!inMute) inMute = seg;
+                } else if (mode === 'button' && !inButton) {
+                    inButton = seg;
+                }
             }
         }
+        updateSponsorMute(video, inMute);
+        updateSponsorButton(video, inButton);
+    }
+
+    function reportSponsor(kind, seg, chip) {
+        report('onSponsorSkipped', JSON.stringify({
+            kind: kind, v: sponsor.videoId, c: seg.c, id: seg.id, len: Math.max(0, Math.round(seg.e - seg.s)), chip: !!chip
+        }));
+    }
+
+    function skipSponsorSegment(video, seg, kind) {
+        var to = sponsorEnd(video, seg);
+        var d = video.duration;
+        // A part that runs to the end: just before it, so the video ends as it would (autoplay).
+        if (isFinite(d) && d > 0 && to > d - 0.25) to = Math.max(seg.s, d - 0.25);
+        try { video.currentTime = to; } catch (e) { return; }
+        var chip = kind === 'auto' && chipsAllowed();
+        if (chip) showSponsorChip('undo', seg);
+        else if (sponsorChip.id === seg.id) hideSponsorChip();
+        reportSponsor(kind, seg, chip);
+    }
+
+    function setSponsorMuted(video, muted) {
+        try { video.muted = muted; } catch (e) {}
+    }
+
+    // A 'mute' part in Skip mode: muted while it plays (the unmute of section 4 stays out of it),
+    // the sound put back as it was when it ends, the video changes or SponsorBlock goes off.
+    function updateSponsorMute(video, seg) {
+        if (sponsorMute && (!seg || seg.id !== sponsorMute.id)) endSponsorMute(video);
+        if (!seg || sponsorMute) return;
+        sponsorMute = { id: seg.id, wasMuted: !!video.muted };
+        setSponsorMuted(video, true);
+        var chip = chipsAllowed();
+        if (chip) showSponsorChip('mute', seg);
+        reportSponsor('mute', seg, chip);
+    }
+
+    function endSponsorMute(video) {
+        var m = sponsorMute;
+        sponsorMute = null;
+        if (!m) return;
+        if (!m.wasMuted && video) setSponsorMuted(video, false);
+        if (sponsorChip.id === m.id && sponsorChip.kind === 'mute') hideSponsorChip();
+    }
+
+    function updateSponsorButton(video, seg) {
+        var allowed = chipsAllowed();
+        if (seg && allowed) {
+            if (sponsorChip.kind !== 'button' || sponsorChip.id !== seg.id) showSponsorChip('button', seg);
+            else placeSponsorChip(sponsorChip.el);
+        } else if (sponsorChip.kind === 'button') {
+            hideSponsorChip();
+        } else if (sponsorChip.kind && !allowed) {
+            // An Undo chip would be stale when the page shows again.
+            hideSponsorChip();
+        }
+    }
+
+    function sponsorChipHost() {
+        if (isMusicSite()) return document.querySelector('ytmusic-player#player') || document.querySelector('ytmusic-player') || findPlayer();
+        return document.getElementById('player-container-id') || findPlayer();
+    }
+
+    function sponsorChipElement() {
+        var host = sponsorChipHost();
+        if (!host) return null;
+        var el = sponsorChip.el;
+        if (!el) {
+            // DOM calls only: YouTube's pages enforce Trusted Types.
+            el = document.createElement('div');
+            el.id = 'ss-sb-chip';
+            el.setAttribute('role', 'button');
+            var text = document.createElement('span');
+            text.className = 'ss-sb-text';
+            var action = document.createElement('span');
+            action.className = 'ss-sb-action';
+            var svg = document.createElementNS(SVG_NS, 'svg');
+            svg.setAttribute('viewBox', '0 0 24 24');
+            svg.setAttribute('aria-hidden', 'true');
+            var path = document.createElementNS(SVG_NS, 'path');
+            path.setAttribute('d', SKIP_ICON);
+            svg.appendChild(path);
+            el.appendChild(text);
+            el.appendChild(action);
+            el.appendChild(svg);
+            // The chip's touches are its own: YouTube's player must not show or hide its controls.
+            ['touchstart', 'touchend', 'pointerdown', 'pointerup', 'mousedown', 'mouseup'].forEach(function (type) {
+                el.addEventListener(type, function (e) { e.stopPropagation(); }, { passive: true });
+            });
+            el.addEventListener('click', function (e) {
+                e.stopPropagation();
+                e.preventDefault();
+                onSponsorChipTap();
+            });
+            sponsorChip.el = el;
+        }
+        if (el.parentNode !== host) host.appendChild(el);
+        return el;
+    }
+
+    // Kept on the video picture: in upright full screen the video sits in the middle of the page.
+    function placeSponsorChip(el) {
+        if (!el || !el.parentNode) return;
+        var hr = el.parentNode.getBoundingClientRect();
+        var video = findVideo();
+        var vr = video && video.getBoundingClientRect();
+        var top = 0, bottom = 0;
+        if (vr && vr.height > 0 && vr.top >= hr.top - 1 && vr.bottom <= hr.bottom + 1) {
+            top = Math.round(vr.top - hr.top);
+            bottom = Math.round(hr.bottom - vr.bottom);
+        }
+        if (el.style.getPropertyValue('--ss-sb-t') !== top + 'px') el.style.setProperty('--ss-sb-t', top + 'px');
+        if (el.style.getPropertyValue('--ss-sb-b') !== bottom + 'px') el.style.setProperty('--ss-sb-b', bottom + 'px');
+    }
+
+    function showSponsorChip(kind, seg) {
+        var el = sponsorChipElement();
+        if (!el) return;
+        var name = SPONSOR_NAMES[seg.c] || seg.c;
+        var text = el.firstChild;
+        var action = text.nextSibling;
+        if (kind === 'button') {
+            text.textContent = 'Skip ' + name;
+            action.textContent = '';
+            el.setAttribute('aria-label', 'Skip ' + name);
+        } else {
+            text.textContent = (kind === 'mute' ? 'Muted ' : 'Skipped ') + name;
+            action.textContent = 'Undo';
+            el.setAttribute('aria-label', 'Undo: ' + text.textContent);
+        }
+        el.classList.toggle('ss-sb-undo', kind !== 'button');
+        el.setAttribute('data-kind', kind);
+        sponsorChip.kind = kind;
+        sponsorChip.id = seg.id;
+        placeSponsorChip(el);
+        el.classList.add('ss-on');
+        clearTimeout(sponsorChip.timer);
+        sponsorChip.timer = 0;
+        if (kind !== 'button') {
+            sponsorChip.timer = setTimeout(function () {
+                if (sponsorChip.id === seg.id && sponsorChip.kind === kind) hideSponsorChip();
+            }, SPONSOR_UNDO_MS);
+        }
+    }
+
+    function hideSponsorChip() {
+        clearTimeout(sponsorChip.timer);
+        sponsorChip.timer = 0;
+        sponsorChip.kind = '';
+        sponsorChip.id = '';
+        if (sponsorChip.el) sponsorChip.el.classList.remove('ss-on');
+    }
+
+    function onSponsorChipTap() {
+        var kind = sponsorChip.kind;
+        var seg = sponsorSegmentById(sponsorChip.id);
+        var video = findVideo();
+        if (!kind || !seg || !video || adActive) {
+            hideSponsorChip();
+            return;
+        }
+        if (kind === 'button') {
+            hideSponsorChip();
+            skipSponsorSegment(video, seg, 'button');
+        } else {
+            undoSponsor(seg.id);
+        }
+    }
+
+    // Undo (the chip, or the app's banner): back to the part's start (a muted part gets its sound
+    // back), and the part is not skipped again while this video plays.
+    function undoSponsor(id) {
+        var seg = sponsorSegmentById(String(id || ''));
+        if (!seg || !sponsorSegmentsNow()) return false;
+        sponsorUndone.ids[seg.id] = true;
+        if (sponsorChip.id === seg.id) hideSponsorChip();
+        var video = findVideo();
+        if (seg.a === 'mute') {
+            if (sponsorMute && sponsorMute.id === seg.id) endSponsorMute(video);
+        } else if (video) {
+            try { video.currentTime = seg.s; } catch (e) {}
+        }
+        reportSponsor('undo', seg, false);
+        return true;
+    }
+
+    // Settings or the parts changed: apply at once (a paused video gets no timeupdate).
+    function refreshSponsor() {
+        var video = hookedVideo;
+        if (video && !adActive) checkSponsorSegments(video);
+        if (!sponsorSegmentsNow()) {
+            if (sponsorMute) endSponsorMute(video || findVideo());
+            if (sponsorChip.kind) hideSponsorChip();
+        }
+        if (pageSeen()) placeSponsorMarks();
+    }
+
+    // The seek-bar marks: once per video when its length is known, put back when YouTube builds
+    // a new bar (m.youtube makes one per video), redrawn when a category's mode changes. Placed
+    // from the heartbeat only while the page is seen (inside YouTube's bar, they show and hide
+    // with it).
+    function placeSponsorMarks() {
+        if (!isPlayerRole() || !document.body) return;
+        var segs = sponsorSegmentsNow();
+        var list = [];
+        var d = 0;
+        var video = hookedVideo || findVideo();
+        if (segs && video && !adActive) {
+            var det = detailsFor(sponsor.videoId);
+            d = det && det.lengthSeconds > 0 ? Number(det.lengthSeconds) : (isFinite(video.duration) ? video.duration : 0);
+        }
+        if (d > 0) {
+            for (var i = 0; i < segs.length; i++) {
+                var seg = segs[i];
+                var mode = sponsorMode(seg.c);
+                var shown = seg.a === 'poi' ? mode === 'mark' : ((seg.a === 'skip' || seg.a === 'mute') && (mode === 'skip' || mode === 'button'));
+                if (shown && seg.s < d) list.push(seg);
+            }
+        }
+        var key = '';
+        if (list.length) {
+            key = sponsor.videoId + '|' + Math.round(d);
+            for (var k = 0; k < list.length; k++) key += '|' + list[k].id;
+        }
+        if (!key && !sponsorMarksKey) return;
+        var bars = document.querySelectorAll(SPONSOR_BARS);
+        for (var b = 0; b < bars.length; b++) {
+            var bar = bars[b];
+            var have = bar.querySelector(':scope > .ss-sb-marks');
+            if (have && have.getAttribute('data-key') === key) continue;
+            if (have) have.remove();
+            if (key) bar.appendChild(buildSponsorMarks(list, d, key));
+        }
+        sponsorMarksKey = key;
+    }
+
+    function buildSponsorMarks(list, d, key) {
+        var box = document.createElement('div');
+        box.className = 'ss-sb-marks';
+        box.setAttribute('data-key', key);
+        box.setAttribute('aria-hidden', 'true');
+        for (var i = 0; i < list.length; i++) {
+            var seg = list[i];
+            var mark = document.createElement('div');
+            mark.className = 'ss-sb-mark' + (seg.a === 'poi' ? ' ss-sb-poi' : '');
+            mark.setAttribute('data-c', seg.c);
+            var left = Math.max(0, Math.min(100, seg.s / d * 100));
+            mark.style.left = left.toFixed(3) + '%';
+            if (seg.a !== 'poi') mark.style.width = Math.max(0, Math.min(100 - left, (Math.min(seg.e, d) - seg.s) / d * 100)).toFixed(3) + '%';
+            mark.style.background = SPONSOR_COLORS[seg.c] || '#ffffff';
+            box.appendChild(mark);
+        }
+        return box;
     }
 
     function textOf(selector) {
@@ -3338,6 +3719,7 @@
                 try { markShorts(); } catch (e) {}
                 try { restoreListTitles(); } catch (e) {}
                 try { fixWatchTitle(); } catch (e) {}
+                if (isPlayerRole()) try { placeSponsorMarks(); } catch (e) {}
             }
         } else if (inForeground()) {
             // Styles stay applied (the PiP layout among them); a prompt could hold playback.
@@ -5050,6 +5432,8 @@
             if (!wasSeen && pageSeen() && document.body) tick();
             if (wasAdBlock !== config.adBlock) onAdStateChanged();
             applySpeed();
+            // SponsorBlock on or off, a category's mode, the page covered or shown: chips and marks follow.
+            if (isPlayerRole()) try { refreshSponsor(); } catch (e) {}
             if (wasPip !== config.pip) {
                 if (config.pip) {
                     var v = findVideo();
@@ -5072,7 +5456,12 @@
         },
         getConfig: function () { return JSON.parse(JSON.stringify(config)); },
         setSponsorSegments: function (videoId, segments) {
-            sponsor = { videoId: String(videoId || ''), segments: Array.isArray(segments) ? segments : [] };
+            sponsor = { videoId: String(videoId || ''), segments: normalizeSponsorSegments(segments) };
+            refreshSponsor();
+        },
+        // The app's banner Undo (the page could not show its own chip): true if it was undone.
+        sponsorUndo: function (id) {
+            return undoSponsor(id);
         },
         play: function () {
             // The app sends this only when the page is its player again.

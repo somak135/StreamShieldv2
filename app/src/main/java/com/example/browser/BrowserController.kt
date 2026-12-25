@@ -45,6 +45,7 @@ import com.example.ui.MUSIC_HOME_URL
 import com.example.ui.ShortsTab
 import com.example.engine.AdBlockShieldEngine
 import com.example.engine.RequestFilter
+import com.example.engine.SponsorEvent
 import com.example.service.PlaybackCommand
 import com.example.service.PlaybackCommands
 import com.example.ui.StreamShieldViewModel
@@ -647,11 +648,14 @@ class BrowserController(
                 combine(
                     viewModel.preferences, viewModel.isInPipMode, viewModel.appVisible, viewModel.playerPullMode, viewModel.playerPageCovered
                 ) { prefs, pip, visible, pull, covered ->
-                    { hold: Boolean -> AdBlockShieldEngine.configJson(prefs, pip, appVisible = visible, pull = pull, pageShown = !covered, hold = hold, ask = prefs.askEnabled) }
+                    { hold: Boolean, full: Boolean ->
+                        AdBlockShieldEngine.configJson(prefs, pip, appVisible = visible, pull = pull, pageShown = !covered, hold = hold, ask = prefs.askEnabled, pageFull = full)
+                    }
                 },
                 // Downloaded songs playing in the page's place: the page stays silent (see shield.js).
-                viewModel.playbackSource
-            ) { json, source -> json(source == PlaybackSource.OFFLINE) }
+                viewModel.playbackSource,
+                viewModel.playerPageFull
+            ) { json, source, full -> json(source == PlaybackSource.OFFLINE, full) }
                 .distinctUntilChanged().collect { pushConfig(it) }
         }
         activity.lifecycleScope.launch {
@@ -673,6 +677,10 @@ class BrowserController(
         }
         activity.lifecycleScope.launch {
             viewModel.sponsorSegments.collect { pushSponsorSegments() }
+        }
+        activity.lifecycleScope.launch {
+            // The banner's Undo (the page could not show its own chip).
+            viewModel.sponsorUndo.collect { id -> runPageCommand("sponsorUndo(${JSONObject.quote(id)})") }
         }
         activity.lifecycleScope.launch {
             PlaybackCommands.flow.collect { command ->
@@ -701,7 +709,8 @@ class BrowserController(
             pull = viewModel.playerPullMode.value,
             pageShown = !viewModel.playerPageCovered.value,
             hold = viewModel.playbackSource.value == PlaybackSource.OFFLINE,
-            ask = viewModel.preferences.value.askEnabled
+            ask = viewModel.preferences.value.askEnabled,
+            pageFull = viewModel.playerPageFull.value
         )
 
     private fun pushConfig(json: String = currentConfigJson()) {
@@ -946,9 +955,11 @@ class BrowserController(
         @JavascriptInterface
         fun onSaveVideo(videoId: String?) = Unit
 
+        /** A SponsorBlock segment was skipped, muted or undone ([SponsorEvent], JSON). */
         @JavascriptInterface
-        fun onSponsorSkipped(seconds: String?) {
-            mainHandler.post { viewModel.showBanner("Skipped sponsor segment (${seconds ?: "?"}s)") }
+        fun onSponsorSkipped(json: String?) {
+            val event = SponsorEvent.parse(json) ?: return
+            mainHandler.post { viewModel.onSponsorEvent(event) }
         }
 
         /** YouTube refused the video on the page with its bot check ({videoId, how, reason, url}). */

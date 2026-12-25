@@ -314,7 +314,7 @@ class BrowsePageController(
         fun onSpeedChanged(speed: String?) = Unit
 
         @JavascriptInterface
-        fun onSponsorSkipped(seconds: String?) = Unit
+        fun onSponsorSkipped(json: String?) = Unit
 
         @JavascriptInterface
         fun onOpenBrowse(url: String?) = Unit

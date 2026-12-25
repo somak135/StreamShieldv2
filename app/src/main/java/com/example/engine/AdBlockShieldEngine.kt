@@ -61,7 +61,13 @@ object AdBlockShieldEngine {
         /** "Ask about this video" is on: the page shows the ✦ button under videos. */
         ask: Boolean = false,
         /** The Shorts tab: the app's own Shorts its feed starts with (ShortsTab.startQueue). */
-        shortsQueue: List<String> = emptyList()
+        shortsQueue: List<String> = emptyList(),
+        /**
+         * The page is shown full size (an open video, or YouTube Music in the Music tab), not as
+         * the floating card or under the mini-player: it may show its own chips on the video
+         * (SponsorBlock's Skip and Undo), which the app's banner stands in for otherwise.
+         */
+        pageFull: Boolean = true
     ): String {
         // Only the player page plays in the background, in PiP and with the app's speed; the
         // Shorts tab plays only while it is on screen, at YouTube's own speed.
@@ -79,6 +85,9 @@ object AdBlockShieldEngine {
             .put("speed", if (shorts) 1.0 else prefs.playbackSpeed.toDouble())
             .put("pip", inPip && player)
             .put("sponsorSkip", prefs.sponsorSkipEnabled && !shorts)
+            // What each SponsorBlock category does ("skip", "button", "mark", "off"), read live.
+            .put("sponsorModes", JSONObject().apply { prefs.sponsorModes.forEach { (key, mode) -> put(key, mode.key) } })
+            .put("pageFull", pageFull && pageShown && !inPip)
             .put("autoplay", prefs.autoplayEnabled && !shorts)
             .put("hold", hold && player)
             .put("ask", ask && player)

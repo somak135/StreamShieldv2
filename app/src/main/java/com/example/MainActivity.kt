@@ -102,6 +102,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -733,6 +734,7 @@ fun StreamShieldApp(
     val showSettings by viewModel.showSettings.collectAsStateWithLifecycle()
     val showSpeedSheet by viewModel.showSpeedSheet.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
+    val bannerAction by viewModel.bannerAction.collectAsStateWithLifecycle()
     val isInPipMode by viewModel.isInPipMode.collectAsStateWithLifecycle()
     val playerExpanded by viewModel.playerExpanded.collectAsStateWithLifecycle()
     val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
@@ -1438,6 +1440,7 @@ fun StreamShieldApp(
                 val upNextStats by viewModel.upNextStats.collectAsStateWithLifecycle()
                 val fallbackDiagnostics by viewModel.fallbackDiagnostics.collectAsStateWithLifecycle()
                 val askTrace by viewModel.askTrace.collectAsStateWithLifecycle()
+                val sponsorDiagnostics by viewModel.sponsorDiagnostics.collectAsStateWithLifecycle()
                 val geminiHasKey by viewModel.geminiHasKey.collectAsStateWithLifecycle()
                 val geminiKeyStatus by viewModel.geminiKeyStatus.collectAsStateWithLifecycle()
                 val hiddenChannels by viewModel.hiddenChannelCount.collectAsStateWithLifecycle()
@@ -1509,6 +1512,8 @@ fun StreamShieldApp(
                     onClose = viewModel::closeSettings,
                     onToggleAdBlock = viewModel::toggleAdBlock,
                     onToggleSponsorSkip = viewModel::toggleSponsorSkip,
+                    onSetSponsorMode = viewModel::setSponsorMode,
+                    sponsorDiagnostics = sponsorDiagnostics,
                     onToggleBackgroundPlay = viewModel::toggleBackgroundPlay,
                     onToggleAutoPip = viewModel::toggleAutoPip,
                     onOpenSpeedSheet = viewModel::openSpeedSheet,
@@ -1580,6 +1585,15 @@ fun StreamShieldApp(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(text = message, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                            // SponsorBlock's Undo when the page could not show its own chip.
+                            bannerAction?.let { action ->
+                                Spacer(modifier = Modifier.width(4.dp))
+                                TextButton(
+                                    onClick = viewModel::onBannerAction,
+                                    colors = ButtonDefaults.textButtonColors(contentColor = BrandAccent),
+                                    modifier = Modifier.testTag("status_banner_action")
+                                ) { Text(action.label, fontWeight = FontWeight.Bold) }
+                            }
                         }
                     }
                 }

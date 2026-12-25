@@ -94,6 +94,10 @@ import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import com.example.engine.SponsorBlockClient
+import com.example.engine.SponsorCategories
+import com.example.engine.SponsorDiagnostics
+import com.example.engine.SponsorEvent
+import com.example.engine.SponsorMode
 import com.example.recommend.ChannelAvatars
 import kotlinx.coroutines.channels.Channel
 import com.example.service.BackgroundPlaybackService
@@ -170,6 +174,9 @@ data class BrowserUiState(
 data class BlockCounts(val ads: Long = 0L, val requests: Long = 0L)
 
 data class SponsorSegments(val videoId: String, val json: String)
+
+/** A button on the status banner ("Undo"); [run] is called on the main thread when it is tapped. */
+class BannerAction(val label: String, val run: () -> Unit)
 
 /** How the most recent video started; shown in Settings to diagnose slow starts. */
 data class StartDiagnostics(
@@ -571,6 +578,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
+    /** The banner's button, if it has one (SponsorBlock's Undo when the page could not show its own). */
+    private val _bannerAction = MutableStateFlow<BannerAction?>(null)
+    val bannerAction: StateFlow<BannerAction?> = _bannerAction.asStateFlow()
 
     private val _isInPipMode = MutableStateFlow(false)
     val isInPipMode: StateFlow<Boolean> = _isInPipMode.asStateFlow()
@@ -694,6 +704,16 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     fun setPlayerPageCovered(covered: Boolean) {
         _playerPageCovered.value = covered
+    }
+
+    /**
+     * The player page is shown full size: an open video, or YouTube Music shown in the Music tab
+     * (not the floating card, the mini-player or under the tabs). Its own chips on the video
+     * (SponsorBlock's Skip and Undo) are shown only then; the app's banner stands in otherwise.
+     */
+    val playerPageFull: StateFlow<Boolean> by lazy {
+        combine(_playerExpanded, playerPullMode) { expanded, pull -> expanded || pull == "refresh" }
+            .distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, false)
     }
 
     /** What a pull-down does on the player page: minimize a video, refresh YouTube Music. */
@@ -1059,6 +1079,14 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     private val _sponsorSegments = MutableStateFlow<SponsorSegments?>(null)
     val sponsorSegments: StateFlow<SponsorSegments?> = _sponsorSegments.asStateFlow()
+    /** The categories the current video's segments were looked up for (a category turned on later needs a new lookup). */
+    private var sponsorLookedUp: List<String> = emptyList()
+    private val _sponsorDiagnostics = MutableStateFlow<SponsorDiagnostics?>(null)
+    /** Settings → Diagnostics: SponsorBlock on the last video (parts found, skipped, undone). */
+    val sponsorDiagnostics: StateFlow<SponsorDiagnostics?> = _sponsorDiagnostics.asStateFlow()
+    private val _sponsorUndo = MutableSharedFlow<String>(extraBufferCapacity = 2)
+    /** A segment id to undo on the player page (the banner's Undo; the page's own chip undoes it itself). */
+    val sponsorUndo: SharedFlow<String> = _sponsorUndo
 
     // Block counters: increments stay in memory and are flushed to DataStore in batches.
     private val pendingCounts = MutableStateFlow(BlockCounts())
@@ -1531,12 +1559,62 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    /**
+     * Looks up [videoId]'s SponsorBlock segments (hashed: SponsorBlock is told only a 4-character
+     * prefix of the id's SHA-256) in the categories that are not off, and hands them to the page.
+     * What each category does is in the page's config (read live there), so changing Skip to
+     * Button needs no new lookup; turning a category on does ([setSponsorMode]).
+     */
     private fun loadSponsorSegments(videoId: String) {
         sponsorJob?.cancel()
-        if (!preferences.value.sponsorSkipEnabled) return
+        val prefs = preferences.value
+        if (!prefs.sponsorSkipEnabled) return
+        val categories = SponsorCategories.lookedUp(prefs.sponsorModes)
         sponsorJob = viewModelScope.launch {
-            val segments = withContext(Dispatchers.IO) { sponsorBlock.fetchSegments(videoId) }
-            _sponsorSegments.value = SponsorSegments(videoId, SponsorBlockClient.segmentsToJson(segments))
+            val lookup = withContext(Dispatchers.IO) { sponsorBlock.lookup(videoId, categories) }
+            sponsorLookedUp = categories
+            _sponsorDiagnostics.value = SponsorDiagnostics.of(videoId, lookup)
+            _sponsorSegments.value = SponsorSegments(videoId, SponsorBlockClient.segmentsToJson(lookup.segments))
+        }
+    }
+
+    /**
+     * The page skipped, muted or undid a segment (main thread). Counted for Diagnostics; an
+     * automatic skip the page could not offer Undo for (the floating card, the mini-player) gets
+     * the app's banner with Undo for 5 s, when the app is on screen.
+     */
+    fun onSponsorEvent(event: SponsorEvent) {
+        _sponsorDiagnostics.update { d ->
+            if (d == null || d.videoId != event.videoId) d
+            else when (event.kind) {
+                "auto", "mute" -> d.copy(skipped = d.skipped + 1)
+                "button" -> d.copy(buttons = d.buttons + 1)
+                "undo" -> d.copy(undone = d.undone + 1)
+                else -> d
+            }
+        }
+        if (event.kind == "undo" && _statusBanner.value != null && _bannerAction.value != null) dismissBanner()
+        if ((event.kind == "auto" || event.kind == "mute") && !event.chip && _appVisible.value && !_isInPipMode.value) {
+            val verb = if (event.kind == "mute") "Muted" else "Skipped"
+            val id = event.id
+            showBannerFor(
+                "$verb ${SponsorCategories.chipName(event.category)}" + (if (event.seconds > 0) " (${event.seconds} s)" else ""),
+                5000L,
+                BannerAction("Undo") { _sponsorUndo.tryEmit(id) }
+            )
+        }
+    }
+
+    /** SponsorBlock's [category] now does [mode]; a category turned on is looked up for the video playing. */
+    fun setSponsorMode(category: String, mode: SponsorMode) {
+        viewModelScope.launch {
+            prefsRepo.setSponsorMode(category, mode)
+            val videoId = _videoState.value.videoId
+            if (mode != SponsorMode.OFF && category !in sponsorLookedUp && preferences.value.sponsorSkipEnabled &&
+                videoId.isNotBlank() && _playbackSource.value == PlaybackSource.WEB
+            ) {
+                loadSponsorSegments(videoId)
+            }
         }
     }
 
@@ -1723,13 +1801,22 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     fun showBanner(message: String) = showBannerFor(message, 2500L)
 
     @Synchronized
-    private fun showBannerFor(message: String, durationMs: Long) {
+    private fun showBannerFor(message: String, durationMs: Long, action: BannerAction? = null) {
         bannerJob?.cancel()
+        _bannerAction.value = action
         _statusBanner.value = message
         bannerJob = viewModelScope.launch {
             delay(durationMs)
             _statusBanner.value = null
+            _bannerAction.value = null
         }
+    }
+
+    /** The banner's button was tapped: its action runs and the banner goes. */
+    fun onBannerAction() {
+        val action = _bannerAction.value ?: return
+        dismissBanner()
+        action.run()
     }
 
     /** The last video's start times for Settings > Diagnostics (and the start-time note). */
@@ -1776,6 +1863,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     fun dismissBanner() {
         _statusBanner.value = null
+        _bannerAction.value = null
     }
 
     // ---------------------------------------------------------------------------------------
