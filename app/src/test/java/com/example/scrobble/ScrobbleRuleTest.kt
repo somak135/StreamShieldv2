@@ -1,5 +1,14 @@
 package com.example.scrobble
 
+import com.example.data.OfflineItemEntity
+import com.example.data.OfflineOrigin
+import com.example.data.OfflineStatus
+import com.example.data.WebVideoState
+import com.example.download.OfflineDownloader
+import com.example.offline.UpNextCache
+import com.example.recommend.MusicSong
+import com.example.recommend.MusicSource
+import com.example.ui.downloadTargetOf
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,6 +58,67 @@ class ScrobbleRuleTest {
         assertTrue(ScrobbleRule.eligible(song = true, short = false, durationSec = 30))
         assertTrue(ScrobbleRule.eligible(song = true, short = false, durationSec = 900))
         assertFalse(ScrobbleRule.eligible(song = true, short = false, durationSec = 901))
+    }
+
+    private fun download(origin: String, fromMusicTab: Boolean, music: Boolean = true) = OfflineItemEntity(
+        id = "vid00000001:a", videoId = "vid00000001", title = "Title", channelId = "", channelName = "Channel",
+        durationSec = 200, isMusic = music, audioOnly = true, targetHeight = 0, qualityLabel = "", origin = origin,
+        status = OfflineStatus.DONE.name, totalBytes = 1, downloadedBytes = 1, location = "/nowhere", mimeType = "audio/mp4",
+        error = "", createdAt = 1, completedAt = 1, smartSection = "", smartRank = 0, fromMusicTab = fromMusicTab
+    )
+
+    private fun played(item: OfflineItemEntity) = WebVideoState.ofDownload(item, durationSec = 200, positionSec = 60, isPlaying = true, ended = false)
+
+    @Test
+    fun `downloads are songs only from YouTube Music, not from the normal player`() {
+        // YouTube Music's page: a song. The normal player: never, music videos included.
+        val page = WebVideoState(videoId = "vid00000001", url = "https://music.youtube.com/watch?v=vid00000001", title = "Song")
+        assertTrue(page.isListenBrainzSong)
+        val video = page.copy(url = "https://m.youtube.com/watch?v=vid00000001", category = "Music")
+        assertFalse(video.isSong || video.isListenBrainzSong)
+        // Downloaded in the Music tab, a smart download, the up-next cache: songs.
+        assertTrue(played(download(OfflineOrigin.MANUAL.name, fromMusicTab = true)).isListenBrainzSong)
+        assertTrue(played(download(OfflineOrigin.SMART.name, fromMusicTab = true)).isListenBrainzSong)
+        assertTrue(played(download(UpNextCache.ORIGIN, fromMusicTab = true)).isListenBrainzSong)
+        // A music video downloaded in the normal player: still music (the widget shows it, Recap
+        // and recommendations count it), but not a song for ListenBrainz.
+        val fromPlayer = played(download(OfflineOrigin.MANUAL.name, fromMusicTab = false))
+        assertEquals("offline:vid00000001:a", fromPlayer.url)
+        assertTrue(fromPlayer.isMusic && fromPlayer.isSong)
+        assertFalse(fromPlayer.isListenBrainzSong)
+        // A video download is neither.
+        val plain = played(download(OfflineOrigin.MANUAL.name, fromMusicTab = false, music = false))
+        assertFalse(plain.isMusic || plain.isSong || plain.isListenBrainzSong)
+        // Only a download carries the mark: the pages never set it.
+        assertFalse(video.copy(fromMusicTab = true).isListenBrainzSong)
+
+        // The player's Download button marks what YouTube Music's page shows (and a downloaded
+        // song from there), not the normal player's music video.
+        assertTrue(downloadTargetOf(page).fromMusicTab)
+        assertFalse(downloadTargetOf(video).fromMusicTab)
+        assertTrue(downloadTargetOf(video).isMusic)
+        assertTrue(downloadTargetOf(played(download(OfflineOrigin.SMART.name, fromMusicTab = true))).fromMusicTab)
+        assertFalse(downloadTargetOf(fromPlayer).fromMusicTab)
+        // Download in Quick picks: YouTube Music's title and artist, a song from there.
+        val pick = downloadTargetOf(MusicSong("vid00000002", "Pick", "Singer", "UCx", 200, 0L, 0L, false, MusicSource.RELATED))
+        assertEquals(listOf("Pick", "Singer"), listOf(pick.title, pick.channelName))
+        assertTrue(pick.isMusic && pick.fromMusicTab)
+    }
+
+    @Test
+    fun `a Music tab download keeps YouTube Music's names`() {
+        // What NewPipe reads for a music video: YouTube's title, by the uploader.
+        fun kept(item: OfflineItemEntity) = OfflineDownloader.keptNames(item, "Singer - Song (Official Video)", "SingerVEVO")
+        val youTube = "Singer - Song (Official Video)" to "SingerVEVO"
+        // Downloaded in the Music tab: the title and artist YouTube Music showed there.
+        val musicTab = download(OfflineOrigin.MANUAL.name, fromMusicTab = true).copy(title = "Song", channelName = "Singer")
+        assertEquals("Song" to "Singer", kept(musicTab))
+        // In the normal player, and smart downloads (names from the library or YouTube's lists): YouTube's.
+        assertEquals(youTube, kept(musicTab.copy(fromMusicTab = false)))
+        assertEquals(youTube, kept(musicTab.copy(origin = OfflineOrigin.SMART.name)))
+        // A blank name is filled from the other side.
+        assertEquals("Singer - Song (Official Video)" to "Singer", kept(musicTab.copy(title = "")))
+        assertEquals("Song" to "Singer", OfflineDownloader.keptNames(musicTab.copy(fromMusicTab = false), null, ""))
     }
 
     @Test

@@ -92,7 +92,9 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
             createdAt = e.addedAt,
             completedAt = e.addedAt,
             smartSection = "",
-            smartRank = 0
+            smartRank = 0,
+            // YouTube Music's own queue, with its titles and artists: songs for ListenBrainz.
+            fromMusicTab = true
         )
     }
 

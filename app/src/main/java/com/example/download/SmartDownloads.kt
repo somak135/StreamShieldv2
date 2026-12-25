@@ -262,7 +262,9 @@ object SmartDownloads {
         createdAt = now,
         completedAt = 0L,
         smartSection = r.section.name,
-        smartRank = 0
+        smartRank = 0,
+        // Smart downloads are songs for ListenBrainz, as Music tab downloads (the owner's decision).
+        fromMusicTab = true
     )
 
     /** ".../channel/UCxxxx" -> "UCxxxx" (empty for other URL shapes). */

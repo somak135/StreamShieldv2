@@ -25,8 +25,11 @@ enum class ListenType(val key: String) { SINGLE("single"), IMPORT("import"), PLA
 
 /**
  * Which plays go to ListenBrainz, and when one counts (the owner's decisions, 25 Dec 2026):
- * - songs only: songs on YouTube Music's page and downloaded songs; never videos played in the
- *   normal player (music videos included), never Shorts;
+ * - songs only: songs on YouTube Music's page, and downloaded songs from YouTube Music's side of
+ *   the app (downloaded in the Music tab, smart downloads, the up-next cache:
+ *   [com.example.data.WebVideoState.isListenBrainzSong]); never videos played in the normal player
+ *   (music videos included), never a music video downloaded there (its YouTube title and channel
+ *   are not a song's title and artist; the owner's decision of 25 Dec 2026), never Shorts;
  * - [MIN_DURATION_SEC] to [MAX_DURATION_SEC] long (DJ sets, podcasts and long mixes filed as
  *   music are left out);
  * - a play counts once half the song, or [CAP_SEC] (4 minutes), was really listened to,
@@ -37,7 +40,10 @@ enum class ListenType(val key: String) { SINGLE("single"), IMPORT("import"), PLA
  *   songs standing in for YouTube Music, and back: [continues]); a song played again from the
  *   start after its end (repeat) is a new play, counted again after its own threshold
  *   ([repeats]; the design note's "a repeated song counts again after its own full threshold");
- * - the artist without YouTube's " - Topic"; the title as YouTube Music shows it;
+ * - the artist without YouTube's " - Topic"; the title as YouTube Music shows it (its page's
+ *   player data; a download made in the Music tab keeps the names from there,
+ *   [com.example.download.OfflineDownloader.keptNames]; smart downloads and other downloads carry
+ *   YouTube's, as NewPipe reads them);
  * - sent: artist, title, start, length, `submission_client` "StreamShield" and, for songs played
  *   on YouTube Music, `music_service` "music.youtube.com". Never the YouTube link (`origin_url`),
  *   never a `recording_msid` (the server gives those out, clients do not send them).

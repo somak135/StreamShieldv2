@@ -37,7 +37,7 @@ class ScrobbleTracker {
      * listen are kept. Otherwise a new play starts, not announced or counted yet.
      */
     fun start(videoId: String, atMs: Long, positionSec: Int, song: SongPlay?): Boolean {
-        // A song both times: the same video opened in the normal player is not a song.
+        // A song both times: the same video opened in the normal player, or downloaded there, is not a song.
         val sameSong = videoId == this.videoId && song != null && this.song != null
         val continues = ScrobbleRule.continues(sameSong, lastPosition, lastAt, positionSec, atMs)
         this.videoId = videoId

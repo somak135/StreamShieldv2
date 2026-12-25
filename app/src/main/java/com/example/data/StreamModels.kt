@@ -83,7 +83,13 @@ data class WebVideoState(
     val qualityLowStalls: Int = 0,
     val qualityReleased: Boolean = false,
     val lastLowQuality: String = "",
-    val lastLowMs: Long = 0
+    val lastLowMs: Long = 0,
+    /**
+     * A download ([isOffline]) that is a song from YouTube Music's side of the app: downloaded in
+     * the Music tab, a smart download or an up-next song ([OfflineItemEntity.fromMusicTab]).
+     * Always false on the pages.
+     */
+    val fromMusicTab: Boolean = false
 ) {
     /** Best known duration: the player response's length, else the media element's. */
     val bestDurationSec: Int get() = if (lengthSec > 0) lengthSec else durationSec
@@ -96,11 +102,52 @@ data class WebVideoState(
     val isOffline: Boolean get() = url.startsWith(OFFLINE_URL_PREFIX)
 
     /**
-     * A song, for the music widget and ListenBrainz: one on YouTube Music's page, or a downloaded
-     * song (a music download in the app's player). Not a video in the normal player, music
-     * videos included.
+     * A song, for the music widget: one on YouTube Music's page, or a music download in the app's
+     * player (wherever it was downloaded). Not a video in the normal player, music videos
+     * included. ListenBrainz takes fewer: [isListenBrainzSong].
      */
     val isSong: Boolean get() = videoId.isNotBlank() && (isMusicPage || (isOffline && category.equals("Music", ignoreCase = true)))
+
+    /**
+     * A song for ListenBrainz ([com.example.scrobble.ScrobbleRule], the owner's decision of 25 Dec
+     * 2026: songs only): one on YouTube Music's page, or a downloaded song from YouTube Music's
+     * side of the app ([fromMusicTab]: downloaded in the Music tab, a smart download, an up-next
+     * song). Not a music video downloaded in the normal player: it plays and counts as music
+     * elsewhere, but its YouTube title and channel are not a song's title and artist.
+     */
+    val isListenBrainzSong: Boolean get() = isSong && (isMusicPage || fromMusicTab)
+
+    companion object {
+        /**
+         * What the app's player (OfflinePlayerController) reports for the download [item], in the
+         * web player's shape: the address `offline:<item id>`, "Music" for a music download and
+         * whether it is a song from YouTube Music's side ([fromMusicTab]).
+         */
+        fun ofDownload(
+            item: OfflineItemEntity,
+            durationSec: Int,
+            positionSec: Int,
+            isPlaying: Boolean,
+            ended: Boolean,
+            videoWidth: Int = 0,
+            videoHeight: Int = 0
+        ) = WebVideoState(
+            videoId = item.videoId,
+            url = OFFLINE_URL_PREFIX + item.id,
+            title = item.title,
+            channel = item.channelName,
+            durationSec = durationSec,
+            isPlaying = isPlaying,
+            videoWidth = videoWidth,
+            videoHeight = videoHeight,
+            channelId = item.channelId,
+            lengthSec = durationSec,
+            category = if (item.isMusic) "Music" else "",
+            positionSec = positionSec,
+            ended = ended,
+            fromMusicTab = item.fromMusicTab
+        )
+    }
 }
 
 /** The address [WebVideoState.url] has while a download plays (OfflinePlayerController). */
