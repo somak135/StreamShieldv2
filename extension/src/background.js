@@ -6,6 +6,7 @@
 
 import { DEFAULT_SYNC_URL, NOTICE_URL } from './config.js';
 import { fromBase64Url, randomId } from './lib/b64.js';
+import { dismissKey, dismissedAt, watchIdOf } from './lib/continue.js';
 import { parseCode } from './lib/crypto.js';
 import { SyncEngine, deviceNameFrom } from './lib/engine.js';
 import { feedsStale, homeFeed, refreshFeeds } from './lib/feeds.js';
@@ -74,6 +75,8 @@ let announceTypes = new Set();
 
 /** The library changed: the extension's pages re-read it, YouTube tabs re-check their buttons. */
 function announceChange(types) {
+    // At once, not with the message: a read after this must not get the kept watchings.
+    if (types.some((t) => t === 'watch' || t === 'clear')) forgetContinueInput();
     types.forEach((t) => announceTypes.add(t));
     if (announceTimer) return;
     announceTimer = setTimeout(async () => {
@@ -156,16 +159,93 @@ function isList(id) {
     return id === WATCH_LATER || id === LIKED || /^[A-Za-z0-9_-]{6,64}$/.test(String(id || ''));
 }
 
-async function home(library, { refresh = false, force = false } = {}) {
+async function home(library, engine, { refresh = false, force = false } = {}) {
     const subs = await library.subscriptions();
     if (refresh) await refreshFeeds(store, subs.map((s) => s.k), { force });
     const stale = await feedsStale(store, subs);
+    // The history is read once, for both Continue watching and the offer above it.
+    const gen = continueInputGen;
+    const history = await library.history();
+    const input = await library.continueInput(history);
+    if (gen === continueInputGen) continueInput = input;
     return {
-        continueWatching: await library.continueWatching(12),
+        continueOffer: await continueOfferNow(library, engine, input),
+        continueWatching: await library.continueWatching(12, history),
         uploads: await homeFeed(store, subs, 60),
         subscriptions: subs.length,
         stale
     };
+}
+
+// ---- Continue from another device ---------------------------------------------------------------
+
+/** The offer last dismissed or opened on this browser, `"<videoId>@<l>"` (lib/continue.js). Not synced. */
+const CONTINUE_DISMISSED = 'continueDismissed';
+
+/**
+ * What the offer is decided from ([Library.continueInput]: the 5 newest watchings and the newest
+ * one of this browser), kept so that opening the popup does not read the whole history each
+ * time. Dropped when watch records may have changed (announceChange of 'watch' or 'clear';
+ * starting, joining or stopping sync, which re-make or keep records without announcing) and
+ * with the background itself; then read again on the next ask. No timer.
+ */
+let continueInput = null;
+/** Counts the drops: a read that was under way during one is not kept. */
+let continueInputGen = 0;
+
+function forgetContinueInput() {
+    continueInput = null;
+    continueInputGen++;
+}
+
+/**
+ * Starting or joining re-makes every record with this device as `d` (markForJoining) without
+ * announcing it: what was kept goes before and after.
+ */
+async function forgettingContinue(fn) {
+    forgetContinueInput();
+    try {
+        return await fn();
+    } finally {
+        forgetContinueInput();
+    }
+}
+
+async function continueInputNow(library) {
+    if (continueInput) return continueInput;
+    const gen = continueInputGen;
+    const input = await library.continueInput();
+    if (gen === continueInputGen) continueInput = input;
+    return input;
+}
+
+/**
+ * The videos playing on this browser now: YouTube tabs making sound. Without the "tabs"
+ * permission a tab's address shows only for YouTube (the host permission), which is all it needs.
+ */
+async function playingHere() {
+    try {
+        return (await api.tabs.query({ audible: true })).map((t) => watchIdOf(t.url)).filter(Boolean);
+    } catch (e) {
+        return [];
+    }
+}
+
+/**
+ * What the library's Home and the popup offer to continue, or null; nothing while this browser
+ * is not syncing (as the app: the records left after "Stop syncing" have no device names, and
+ * the other devices no longer send). `input`: [Library.continueInput] when already read.
+ */
+async function continueOfferNow(library, engine, input = null) {
+    const [saved, sync] = await Promise.all([settings.get(CONTINUE_DISMISSED), engine.getSync()]);
+    if (!sync) return null;
+    const [read, playing] = await Promise.all([input || continueInputNow(library), playingHere()]);
+    return library.continueOffer({
+        input: read,
+        dismissed: (saved && saved[CONTINUE_DISMISSED]) || '',
+        playingVideoIds: playing,
+        deviceNames: sync.names || {}
+    });
 }
 
 async function handle(msg, sender) {
@@ -203,7 +283,19 @@ async function handle(msg, sender) {
             return { ok: true };
         case 'home':
             syncIfStale();
-            return home(library, { refresh: !!msg.refresh, force: !!msg.force });
+            return home(library, engine, { refresh: !!msg.refresh, force: !!msg.force });
+        case 'continueOffer':
+            // The popup: sync first when that has not happened in the last 2 minutes (the pages
+            // hear of what it brings through 'changed').
+            if (msg.sync) syncIfStale();
+            return { offer: await continueOfferNow(library, engine) };
+        case 'dismissContinue': {
+            const key = dismissKey({ videoId: String(msg.videoId || ''), watchedAt: Number(msg.watchedAt) });
+            if (!dismissedAt(key)) return { error: 'bad offer' };
+            await settings.set({ [CONTINUE_DISMISSED]: key });
+            announceChange(['continue']);
+            return { ok: true };
+        }
         case 'history':
             return { items: await library.history() };
         case 'removeHistory':
@@ -227,14 +319,14 @@ async function handle(msg, sender) {
             return engine.state();
         case 'syncStart':
             if (await engine.getSync()) return { error: 'This browser is already syncing' };
-            return guarded(() => engine.start(msg.url || undefined));
+            return forgettingContinue(() => guarded(() => engine.start(msg.url || undefined)));
         case 'syncJoin': {
             if (await engine.getSync()) return { error: 'This browser is already syncing' };
             // The page met the other device at the rendezvous, opened its answer and the person
             // confirmed that both devices show the same check code (SPEC 6).
             const secret = fromBase64Url(String(msg.s || ''));
             if (secret.length !== 32) return { error: 'That code could not be read' };
-            return guarded(() => engine.join(secret, msg.url, msg.from || ''));
+            return forgettingContinue(() => guarded(() => engine.join(secret, msg.url, msg.from || '')));
         }
         case 'syncAnswerJoin': {
             // Another browser shows a join code; the person pasted it here. The secret goes to
@@ -265,6 +357,7 @@ async function handle(msg, sender) {
             return guarded(async () => ({ devices: await engine.devices() }));
         case 'syncStop':
             await engine.stop();
+            forgetContinueInput();
             await api.alarms.clear('push');
             return { ok: true };
         case 'setPostBoxUrl':

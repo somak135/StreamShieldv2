@@ -35,6 +35,14 @@ export async function ask(msg) {
     }
 }
 
+/**
+ * A link click that opens it in place (main button, no Ctrl, Cmd, Shift or Alt): the page is
+ * left or, in the popup, closed. Other clicks open another tab or window and keep the page.
+ */
+export function plainClick(e) {
+    return !!e && e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey;
+}
+
 export function timeAgo(ms, now = Date.now()) {
     if (!ms) return '';
     const s = Math.max(0, Math.round((now - ms) / 1000));
