@@ -122,6 +122,28 @@ class VideoQualityTest {
             "asked Auto on Wi-Fi · YouTube Auto",
             VideoQuality.diagnosticsLine("", low = false, youtube = "auto", width = 0, height = 0, kind = NetworkKind.WIFI)
         )
+        // The connection did not keep up with the choice: YouTube chooses (lower).
+        assertEquals(
+            "asked 720p on mobile data · YouTube 240p · picture 240p · slow connection: YouTube chooses",
+            VideoQuality.diagnosticsLine("hd720", low = false, youtube = "small", width = 426, height = 240,
+                kind = NetworkKind.MOBILE, released = true)
+        )
+        // The last time only the sound played stays readable once the app (Settings) is open.
+        assertEquals(
+            "asked 480p on Wi-Fi · YouTube 480p · picture 480p · last sound only: 144p for 12 min",
+            VideoQuality.diagnosticsLine("large", low = false, youtube = "large", width = 854, height = 480,
+                kind = NetworkKind.WIFI, lastLow = "tiny", lastLowMs = 12 * 60_000L + 5_000L)
+        )
+        assertEquals(
+            "asked Auto on Wi-Fi · YouTube 360p · last sound only: 240p for 40 s",
+            VideoQuality.diagnosticsLine("", low = false, youtube = "medium", width = 0, height = 0,
+                kind = NetworkKind.WIFI, lastLow = "small", lastLowMs = 40_000L)
+        )
+        assertEquals(
+            "asked Auto on Wi-Fi · YouTube 360p · last sound only: 144p for 2 h 5 min",
+            VideoQuality.diagnosticsLine("", low = false, youtube = "medium", width = 0, height = 0,
+                kind = NetworkKind.WIFI, lastLow = "tiny", lastLowMs = (2 * 3600 + 5 * 60) * 1000L)
+        )
         // A song or a Short: the page reports no quality, and there is no line.
         assertNull(VideoQuality.diagnosticsLine("", low = false, youtube = "", width = 640, height = 360, kind = NetworkKind.WIFI))
         val items = diagnosticItems(lastStart = null, quality = "asked 480p on mobile data · YouTube 480p · picture 480p")
@@ -132,13 +154,21 @@ class VideoQualityTest {
     @Test
     fun `the page's report is read`() {
         val state = com.example.browser.BrowserController.parseState(
-            JSONObject("""{"videoId":"abc","qAsk":"tiny","qLow":true,"qNow":"tiny","qStall":2,"width":256,"height":144}""")
+            JSONObject(
+                """{"videoId":"abc","qAsk":"tiny","qLow":true,"qNow":"tiny","qStall":2,"width":256,"height":144,""" +
+                    """"qRel":true,"qLowQ":"small","qLowMs":725000,"qLowAt":1766600000000}"""
+            )
         )!!
         assertEquals("tiny", state.qualityAsked)
         assertTrue(state.qualityLow)
         assertEquals("tiny", state.qualityNow)
         assertEquals(2, state.qualityLowStalls)
+        assertTrue(state.qualityReleased)
+        assertEquals("small", state.lastLowQuality)
+        assertEquals(725_000L, state.lastLowMs)
         val old = com.example.browser.BrowserController.parseState(JSONObject("""{"videoId":"abc"}"""))!!
         assertEquals("", old.qualityNow)
+        assertEquals("", old.lastLowQuality)
+        assertEquals(false, old.qualityReleased)
     }
 }

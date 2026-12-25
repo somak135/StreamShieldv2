@@ -31,7 +31,9 @@ enum class NetworkKind {
  * Settings → Playback → Video quality (the owner's decision, December 2026): one choice for
  * Wi-Fi and one for mobile data ([NetworkKind]), each [AUTO] (YouTube's own choice, the default)
  * or a quality. Videos then play in that quality, or the nearest lower one a video has (YouTube's
- * player lowers a level the video lacks by itself). While only the sound plays (the app hidden,
+ * player lowers a level the video lacks by itself), or lower while the connection is too slow for
+ * it (YouTube holds a chosen level until playback runs dry, so the page leaves the choice to
+ * YouTube then; shield.js, "Video quality"). While only the sound plays (the app hidden,
  * not in PiP) the page asks for the lowest quality instead (shield.js, "Video quality").
  * Applied to videos on m.youtube.com; not to YouTube Music songs, Shorts or downloads.
  *
@@ -93,8 +95,12 @@ enum class VideoQuality(val key: String, val label: String, val level: String, v
          * [low]: the lowest while only the sound played), YouTube's quality
          * (player.getPlaybackQuality(), what it fetches) and the picture's size (the shorter
          * side, as "720p" names it), e.g. "asked 480p on mobile data · YouTube 480p · picture
-         * 360p". [lowStalls]: waits for data soon after a switch to the lowest. Null without a
-         * report (a song, or no video yet).
+         * 360p". [lowStalls]: waits for data soon after a switch to the lowest; [released]: the
+         * connection did not keep up with the chosen quality, so YouTube chooses (" · slow
+         * connection: YouTube chooses"); [lastLow] / [lastLowMs]: the last time only the sound
+         * played on the page (" · last sound only: 144p for 12 min"). Opening Settings shows the
+         * app, which brings the picture back, so "asked lowest" itself is rarely seen there.
+         * Null without a report (a song, or no video yet).
          */
         fun diagnosticsLine(
             asked: String,
@@ -103,7 +109,10 @@ enum class VideoQuality(val key: String, val label: String, val level: String, v
             width: Int,
             height: Int,
             kind: NetworkKind,
-            lowStalls: Int = 0
+            lowStalls: Int = 0,
+            released: Boolean = false,
+            lastLow: String = "",
+            lastLowMs: Long = 0
         ): String? {
             if (youtube.isBlank()) return null
             val network = if (kind == NetworkKind.WIFI) "Wi-Fi" else "mobile data"
@@ -117,7 +126,22 @@ enum class VideoQuality(val key: String, val label: String, val level: String, v
                 append("asked ").append(ask)
                 append(" · YouTube ").append(labelOfLevel(youtube))
                 if (picture != null) append(" · picture ").append(picture).append('p')
+                if (released && !low && asked.isNotBlank()) append(" · slow connection: YouTube chooses")
                 if (lowStalls > 0) append(" · waited for data after the switch")
+                if (lastLow.isNotBlank() && lastLowMs > 0) {
+                    append(" · last sound only: ").append(labelOfLevel(lastLow))
+                    append(" for ").append(durationText(lastLowMs))
+                }
+            }
+        }
+
+        /** "40 s", "12 min", "2 h 5 min" for Diagnostics. */
+        private fun durationText(ms: Long): String {
+            val s = ms / 1000
+            return when {
+                s < 60 -> "$s s"
+                s < 3600 -> "${s / 60} min"
+                else -> if (s % 3600 / 60 == 0L) "${s / 3600} h" else "${s / 3600} h ${s % 3600 / 60} min"
             }
         }
     }

@@ -1489,7 +1489,10 @@ fun StreamShieldApp(
                         width = videoState.videoWidth,
                         height = videoState.videoHeight,
                         kind = networkKind,
-                        lowStalls = videoState.qualityLowStalls
+                        lowStalls = videoState.qualityLowStalls,
+                        released = videoState.qualityReleased,
+                        lastLow = videoState.lastLowQuality,
+                        lastLowMs = videoState.lastLowMs
                     ),
                     onSetVideoQuality = viewModel::setVideoQuality,
                     tapFixes = tapFixes.count to tapFixes.lastTop,

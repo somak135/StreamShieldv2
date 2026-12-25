@@ -396,8 +396,9 @@ fun VideoQualitySheet(
                 modifier = Modifier.padding(horizontal = 20.dp)
             )
             Text(
-                "Videos play in this quality, or the nearest lower one they have. While only the sound " +
-                    "plays, they drop to the lowest to save data and battery.",
+                "Videos play in this quality at most: lower when a video does not have it or the " +
+                    "connection is too slow for it. While only the sound plays, they drop to the lowest " +
+                    "to save data and battery.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)

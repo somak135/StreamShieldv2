@@ -2720,30 +2720,55 @@
     // battery. Only videos on m.youtube.com's watch and live pages: not YouTube Music, not Shorts.
     // How YouTube's player takes it (measured on the live m.youtube.com, December 2026):
     //  - setPlaybackQualityRange('auto', q) changes what is fetched from then on: the part already
-    //    loaded (up to ~40 s) plays out first, with no gap and no 'waiting'. Every change uses it,
-    //    so a change never stalls playback (also in the background);
+    //    loaded (up to ~40 s, on a phone up to 2 minutes) plays out first, with no gap and no
+    //    'waiting'. Every change uses it, so a change never stalls playback (also in the background);
+    //  - it is not a cap that YouTube adapts below: YouTube holds q (or one level less) until
+    //    playback runs dry. Throttled to 400 kbps, a 720p choice waited 8-20 s for data where Auto
+    //    went down to 144p without waiting, and (q, q) waited for good. So a cap is held only while
+    //    the connection keeps up: when less than 8 s is loaded ahead (after 10 s had been), or
+    //    playback waits for data, the choice goes back to YouTube ('auto', 'auto'; measured: no
+    //    wait at 250, 400 and 1000 kbps), and comes back once YouTube fetches above the cap with
+    //    20 s loaded ahead (lowering never stalls);
     //  - setPlaybackQualityRange(q, q) switches at once by loading the video again (emptied, then
     //    0.25-2.4 s without picture or sound). Used only to bring the picture back when the app is
-    //    seen again after the lowest, while the video plays on screen (else up to ~40 s of 144p);
+    //    seen again after the lowest, while the video plays on screen (else up to ~40 s of 144p),
+    //    and opened again to ('auto', q) once the reload plays, as a fixed level never lowers;
     //  - setPlaybackQuality(q) alone changes nothing; the same range again changes nothing;
     //  - a level the video lacks becomes the best one it has (hd1080 on a 240p video: 240p);
     //  - getPreferredQuality() is 'auto' again for each new video, but YouTube keeps the last
     //    choice in localStorage 'yt-player-quality' ({"quality":480}; 0 for auto) and starts every
     //    later video at it, in the page and after a reload (Shorts too). A page load therefore
-    //    starts as that stored choice says: it is set at document start (primeQuality).
+    //    starts as that stored choice says: it is set at document start (primeQuality). A choice
+    //    made in YouTube's own menu before the app first changed it is kept and put back with Auto.
     var QUALITY_HEIGHTS = { hd2160: 2160, hd1440: 1440, hd1080: 1080, hd720: 720, large: 480, medium: 360, small: 240, tiny: 144 };
     var QUALITY_STORE_KEY = 'yt-player-quality';   // YouTube's stored choice
     var QUALITY_OWNED_KEY = 'ss-quality';          // the level this script stored there last ('' none)
     var QUALITY_OWNED_LOW_KEY = 'ss-quality-low';  // '1': that level is the lowest (only the sound played)
+    var QUALITY_PREV_KEY = 'ss-quality-prev';      // YouTube's stored choice before this script's first change
     var QUALITY_LOW_AFTER_MS = 10000;       // hidden this long first: not for a glance at the lock screen
     var QUALITY_LOW_AHEAD_S = 5;            // seconds loaded ahead that a playing video needs to switch
-    var QUALITY_STALL_WATCH_MS = 15000;     // a wait for data this soon after switching stops further switches
+    var QUALITY_STALL_WATCH_S = 15;         // a wait this long (video time) after the lowest plays stops switches
     var QUALITY_PICTURE_AFTER_MS = 2000;    // the lowest asked this long ago may be what plays: reload
+    var QUALITY_PICTURE_MIN_S = 8;          // ... and at least this much of it is left to play (else it plays out)
+    var QUALITY_WIDEN_AFTER_MS = 4000;      // a reload that has not played by then is opened again anyway
+    var QUALITY_RELEASE_PEAK_S = 10;        // a cap is held once this much was loaded ahead (not at the start)
+    var QUALITY_RELEASE_AHEAD_S = 8;        // ... and left to YouTube when less than this is loaded ahead
+    var QUALITY_RECAP_AHEAD_S = 20;         // capped again when YouTube fetches above it with this much ahead
+    var QUALITY_RECAP_AFTER_MS = 30000;     // ... and at least this long after it was left to YouTube
     // asked: the level this page asked for ('' none); target: what was applied last ('low' or a
     // config.quality); before: YouTube's quality when the lowest was asked; hiddenSince: when only
-    // the sound started playing (0: seen); blocked: no more switches to the lowest on this page.
-    var quality = { asked: '', target: '', low: false, lowAt: 0, before: '', hiddenSince: 0, watchUntil: 0,
-        stalls: 0, blocked: false, videoId: '' };
+    // the sound started playing (0: seen); watchFrom/watchTo: the video time in which a wait for
+    // data counts against the switch to the lowest; blocked: no more switches to the lowest on
+    // this page; pictureDue: the picture is brought back on the next play on screen while the
+    // video time is before lowEndsAt; reloadAt: when that reload was asked (0: none);
+    // released: the cap (releasedFor) was left to YouTube, the connection did not keep up;
+    // autoTop: the range's top with Auto ('auto', or a choice from YouTube's menu); lastLow: the
+    // last time only the sound played (level, ms, when it ended), for Diagnostics.
+    var quality = { asked: '', target: '', low: false, lowAt: 0, lowSince: 0, before: '', hiddenSince: 0,
+        watchFrom: 0, watchTo: 0, stalls: 0, blocked: false, videoId: '', lastSeekAt: 0,
+        pictureDue: false, lowEndsAt: 0, reloadAt: 0, reloadEmptied: false,
+        peakAhead: 0, released: false, releasedFor: '', releasedAt: 0, releases: 0, autoTop: 'auto', playerDue: false,
+        lastLow: { level: '', ms: 0, at: 0 } };
 
     function qualityPage() {
         return isPlayerRole() && isMobileYouTube &&
@@ -2777,19 +2802,62 @@
         } catch (e) {}
     }
 
+    // The level in a stored choice as YouTube writes it ('' none, or 0: auto).
+    function storedLevel(raw) {
+        try {
+            var o = JSON.parse(raw);
+            var d = typeof o.data === 'string' ? JSON.parse(o.data) : o.data;
+            var h = Number(d && d.quality) || 0;
+            for (var k in QUALITY_HEIGHTS) if (QUALITY_HEIGHTS[k] === h) return k;
+        } catch (e) {}
+        return '';
+    }
+
+    // Before this script first changes YouTube's stored choice (itself or through the player),
+    // a choice made in YouTube's own menu is kept, to be put back with Auto (giveBackStored).
+    function claimStored() {
+        if (ownedQuality()) return;
+        try {
+            var raw = localStorage.getItem(QUALITY_STORE_KEY);
+            if (raw && storedLevel(raw)) localStorage.setItem(QUALITY_PREV_KEY, raw);
+            else localStorage.removeItem(QUALITY_PREV_KEY);
+        } catch (e) {}
+    }
+
+    // The level of the choice claimStored kept ('' none).
+    function prevLevel() {
+        try { return storedLevel(localStorage.getItem(QUALITY_PREV_KEY) || ''); } catch (e) { return ''; }
+    }
+
+    // YouTube's stored choice as it was before this script's first change: the menu choice
+    // claimStored kept, else none (YouTube chooses). Nothing changes when this script stored nothing.
+    function giveBackStored() {
+        try {
+            var raw = localStorage.getItem(QUALITY_PREV_KEY);
+            if (raw) localStorage.setItem(QUALITY_STORE_KEY, raw);
+            else if (ownedQuality()) localStorage.removeItem(QUALITY_STORE_KEY);
+            localStorage.removeItem(QUALITY_PREV_KEY);
+        } catch (e) {}
+        setOwnedQuality('', false);
+    }
+
     // YouTube's stored choice back to the chosen quality (Auto: YouTube's own), for what loads next.
     function storeChosenQuality() {
         var level = chosenQuality();
-        storeQuality(level === 'auto' ? '' : level);
-        setOwnedQuality(level === 'auto' ? '' : level, false);
+        if (level === 'auto') {
+            giveBackStored();
+        } else {
+            claimStored();
+            storeQuality(level);
+            setOwnedQuality(level, false);
+        }
         quality.asked = level === 'auto' ? '' : level;
         quality.target = level;
     }
 
-    // YouTube's stored choice, written as its player writes it ('' removes it: YouTube chooses).
+    // YouTube's stored choice, written as its player writes it.
     function storeQuality(level) {
         try {
-            if (!QUALITY_HEIGHTS[level]) { localStorage.removeItem(QUALITY_STORE_KEY); return; }
             var now = Date.now();
             var h = QUALITY_HEIGHTS[level];
             localStorage.setItem(QUALITY_STORE_KEY, JSON.stringify({
@@ -2802,24 +2870,28 @@
 
     // A page load (the app's, a link, autoplay while hidden): YouTube's player reads its stored
     // choice when it starts, so the first video starts in the chosen quality (the lowest while
-    // only the sound plays) instead of switching after its first seconds. Auto removes a choice
-    // this script stored; one made in YouTube's own menu is left as it is. The Shorts tab and the
-    // browse page (which share the stored choice and get 'auto') only remove a sound-only lowest
-    // left behind (the app closed while only the sound played), so Shorts do not start at 144p.
+    // only the sound plays) instead of switching after its first seconds. Auto gives back a
+    // choice this script stored. The Shorts tab (which shares the stored choice) gives back any
+    // choice this script stored, so Shorts play in YouTube's own choice, not in the quality of
+    // the network the player page last saw nor at 144p; the browse page (which plays nothing)
+    // only gives back a sound-only lowest left behind (the app closed while only the sound played).
     (function primeQuality() {
         if (!isMobileYouTube || window.top !== window) return;
+        if (isShortsRole()) {
+            if (ownedQuality()) giveBackStored();
+            return;
+        }
         if (!isPlayerRole()) {
-            if (ownedLow()) {
-                storeQuality('');
-                setOwnedQuality('', false);
-            }
+            if (ownedLow()) giveBackStored();
             return;
         }
         if (soundOnly()) {
+            claimStored();
             storeQuality('tiny');
             setOwnedQuality('tiny', true);
             quality.low = true;
             quality.lowAt = 1;          // what plays is the lowest from the start
+            quality.lowSince = Date.now();
             quality.hiddenSince = 1;
             quality.asked = 'tiny';
             quality.target = 'low';
@@ -2870,7 +2942,9 @@
 
     // 'low' (the lowest: only the sound plays) or the chosen level / 'auto'. [fresh]: a video was
     // just loaded (nothing of it to keep). Once on the lowest it stays there while hidden; a wait
-    // for data soon after a switch stops further switches on this page (quality.blocked).
+    // for data soon after a switch stops further switches of a playing video on this page
+    // (quality.blocked). A new video loaded while hidden still starts at the lowest: nothing is
+    // switched there, and on a slow connection the lowest is the safest.
     function qualityTarget(fresh) {
         if (soundOnly()) {
             var hiddenLong = quality.hiddenSince > 0 && Date.now() - quality.hiddenSince >= QUALITY_LOW_AFTER_MS;
@@ -2879,74 +2953,213 @@
         return chosenQuality();
     }
 
+    // The cap held on this video ('' none: Auto, the lowest, or left to YouTube).
+    function heldCap() {
+        return !quality.low && QUALITY_HEIGHTS[quality.target] && !quality.released ? quality.target : '';
+    }
+
+    // The top of the range for the chosen [target] once the picture is back: the cap, YouTube's
+    // own choice where the connection did not keep up with it, Auto's top (autoTop).
+    function rangeTop(target) {
+        if (target === 'auto') return quality.autoTop || 'auto';
+        return quality.released ? 'auto' : target;
+    }
+
+    // Only the sound no longer plays: noted for Diagnostics.
+    function endLow(now) {
+        if (quality.low && quality.lowSince) quality.lastLow = { level: quality.asked, ms: now - quality.lowSince, at: now };
+        quality.low = false;
+        quality.lowSince = 0;
+    }
+
     // Applies the quality when it should change: a new video ([fresh]), the config (network,
     // setting, the app hidden or seen), the heartbeat (the lowest after QUALITY_LOW_AFTER_MS).
     function applyQuality(fresh) {
+        var now = Date.now();
         if (!qualityPage()) {
             // Left the video for another page (a Short) on the lowest, and seen again: YouTube's
             // stored choice must not keep the lowest for what plays next.
             if (quality.low && !soundOnly() && isPlayerRole() && isMobileYouTube) {
-                quality.low = false;
+                endLow(now);
                 storeChosenQuality();
             }
             return;
         }
         var player = qualityPlayer();
-        if (!player) return;
+        if (!player) {
+            // Seen again before YouTube's player is there (a page autoplay loaded while hidden):
+            // the player that starts later reads the chosen quality, not the lowest.
+            if (quality.low && !soundOnly()) {
+                endLow(now);
+                storeChosenQuality();
+            }
+            return;
+        }
         var target = qualityTarget(fresh);
         if (!fresh && target === quality.target) return;
-        var now = Date.now();
         var v = hookedVideo || findVideo();
         if (target === 'low') {
             if (!fresh && !safeForLowest(v)) return;     // tried again at the next heartbeat
-            if (!quality.low) quality.before = qualityNow(player);
+            if (!quality.low) {
+                quality.before = qualityNow(player);
+                quality.lowSince = now;
+            }
             var lowest = lowestQuality(player);
+            claimStored();
             try { player.setPlaybackQualityRange('auto', lowest); } catch (e) { return; }
-            if (!fresh && !quality.low) quality.watchUntil = now + QUALITY_STALL_WATCH_MS;
+            if (!fresh && !quality.low) {
+                // What was loaded plays out first: a wait for data counts against the switch until
+                // the lowest has played for QUALITY_STALL_WATCH_S (video time, so pauses do not count).
+                quality.watchFrom = v.currentTime;
+                quality.watchTo = v.currentTime + loadedAhead(v) + QUALITY_STALL_WATCH_S;
+            }
             // A new video is the lowest from its start; a playing one once what it had loaded played.
             if (fresh || !quality.low) quality.lowAt = fresh ? 1 : now;
             quality.low = true;
+            quality.pictureDue = false;
+            quality.reloadAt = 0;
             quality.asked = lowest;
             quality.target = 'low';
             setOwnedQuality(lowest, true);
             return;
         }
         var wasLow = quality.low;
-        quality.low = false;
+        endLow(now);
+        // Another choice (network or setting): held again until the connection does not keep up.
+        if (quality.released && quality.releasedFor !== target) quality.released = false;
         quality.target = target;
-        var reload = wasLow && !fresh && config.appVisible !== false && !config.pip &&
-            now - quality.lowAt >= QUALITY_PICTURE_AFTER_MS && !!(v && !v.paused && !v.ended && !adActive);
         try {
             if (target === 'auto') {
                 // YouTube's own choice: untouched, unless this page had changed it.
                 if (!wasLow && !quality.asked && !ownedQuality()) return;
-                var lowAsked = quality.asked;
-                player.setPlaybackQualityRange('auto', 'auto');
+                quality.autoTop = prevLevel() || 'auto';
+                player.setPlaybackQualityRange('auto', quality.autoTop);
                 quality.asked = '';
-                setOwnedQuality('', false);
-                if (!reload) return;
-                // The picture back at once, in the quality YouTube had chosen before the lowest
-                // (else the one it names now); the next video is YouTube's choice again.
-                var level = QUALITY_HEIGHTS[quality.before] ? quality.before : qualityNow(player);
-                if (QUALITY_HEIGHTS[level] && level !== lowAsked) {
-                    player.setPlaybackQualityRange(level, level);
-                    quality.asked = level;
-                    setOwnedQuality(level, false);
-                }
-                return;
+                giveBackStored();
+            } else {
+                claimStored();
+                player.setPlaybackQualityRange('auto', rangeTop(target));
+                quality.asked = target;
+                setOwnedQuality(target, false);
             }
-            player.setPlaybackQualityRange(reload ? target : 'auto', target);
-            quality.asked = target;
-            setOwnedQuality(target, false);
-        } catch (e) {}
+        } catch (e) { return; }
+        if (wasLow && !fresh) {
+            // Seen again: what plays may be the lowest (asked QUALITY_PICTURE_AFTER_MS ago or
+            // more), up to what is loaded now; the picture is brought back while that lasts.
+            quality.pictureDue = now - quality.lowAt >= QUALITY_PICTURE_AFTER_MS && !!v;
+            quality.lowEndsAt = quality.pictureDue ? v.currentTime + loadedAhead(v) : 0;
+            bringPictureBack(v);
+        }
+    }
+
+    // The level the picture comes back in: the cap, or YouTube's quality before the lowest when
+    // that was lower (a slower connection, a video without the cap); Auto: Auto's top (a choice
+    // from YouTube's menu), else YouTube's quality before the lowest, else what it names now
+    // ('' while that is still the lowest: no reload).
+    function pictureLevel(player) {
+        var before = QUALITY_HEIGHTS[quality.before] ? quality.before : '';
+        var level;
+        if (quality.target === 'auto') {
+            level = QUALITY_HEIGHTS[quality.autoTop] ? quality.autoTop : (before || qualityNow(player));
+        } else {
+            level = before && QUALITY_HEIGHTS[before] < QUALITY_HEIGHTS[quality.target] ? before : quality.target;
+        }
+        return QUALITY_HEIGHTS[level] && level !== quality.lastLow.level ? level : '';
+    }
+
+    // Seen again after the lowest: YouTube plays what it loaded first (up to ~40 s of the
+    // lowest), so the video is loaded again in the chosen quality (setPlaybackQualityRange(q, q):
+    // 0.25-2.4 s without picture or sound while it plays, 3-4.5 s from a press of play), but only
+    // while it plays on screen: not paused (then on its next 'playing': a reload while paused
+    // keeps it paused but shows 0:00 until it plays, which the app's position would take), not
+    // during an ad, not covered by the app's screens nor in PiP, and not once less than
+    // QUALITY_PICTURE_MIN_S of the lowest is left. The range is opened again once the reload
+    // plays (widenAfterReload).
+    function bringPictureBack(v) {
+        if (!quality.pictureDue || quality.low || !v) return;
+        if (quality.lowEndsAt - v.currentTime < QUALITY_PICTURE_MIN_S) { quality.pictureDue = false; return; }
+        if (config.appVisible === false || config.pip || config.pageShown === false || adActive ||
+            v.paused || v.ended || !qualityPage()) return;
+        var player = qualityPlayer();
+        if (!player) return;
+        quality.pictureDue = false;
+        var level = pictureLevel(player);
+        if (!level) return;
+        // YouTube stores the fixed level for later videos: marked as this script's, so it is
+        // replaced (widenAfterReload, the next video, the next page load) and never left behind.
+        claimStored();
+        try { player.setPlaybackQualityRange(level, level); } catch (e) { return; }
+        setOwnedQuality(level, false);
+        quality.reloadAt = Date.now();
+        quality.reloadEmptied = false;
+        quality.peakAhead = 0;
+    }
+
+    // The reload played (or did not within QUALITY_WIDEN_AFTER_MS): the range opened again, so
+    // YouTube may lower the quality when the connection slows (a fixed level waits instead).
+    function widenAfterReload() {
+        if (!quality.reloadAt) return;
+        quality.reloadAt = 0;
+        var player = qualityPlayer();
+        if (!player || quality.low || !qualityPage()) return;
+        try { player.setPlaybackQualityRange('auto', rangeTop(quality.target)); } catch (e) { return; }
+        if (quality.target === 'auto') giveBackStored();
+        else setOwnedQuality(quality.target, false);
+    }
+
+    // The connection did not keep up with the cap: YouTube chooses (it lowers the quality where
+    // the cap would wait for data), until watchQuality caps it again.
+    function releaseCap(cap) {
+        var player = qualityPlayer();
+        if (!player) return;
+        try { player.setPlaybackQualityRange('auto', 'auto'); } catch (e) { return; }
+        quality.released = true;
+        quality.releasedFor = cap;
+        quality.releasedAt = Date.now();
+        quality.releases++;
+    }
+
+    // The heartbeat (no timer of its own): the reload's range opened again if its 'playing' did not
+    // come, the picture brought back once the video plays on screen, and the cap held only while
+    // the connection keeps up (less than QUALITY_RELEASE_AHEAD_S loaded ahead after
+    // QUALITY_RELEASE_PEAK_S had been: left to YouTube) and capped again once YouTube fetches
+    // above it with QUALITY_RECAP_AHEAD_S ahead.
+    function watchQuality() {
+        if (!qualityPage()) return;
+        var v = hookedVideo || findVideo();
+        if (!v) return;
+        var now = Date.now();
+        if (quality.reloadAt && now - quality.reloadAt >= QUALITY_WIDEN_AFTER_MS) widenAfterReload();
+        bringPictureBack(v);
+        if (v.paused || v.ended || v.seeking || adActive || quality.reloadAt || quality.low) return;
+        var ahead = loadedAhead(v);
+        if (ahead > quality.peakAhead) quality.peakAhead = ahead;
+        var cap = QUALITY_HEIGHTS[quality.target] ? quality.target : '';
+        if (!cap) return;
+        if (!quality.released) {
+            if (quality.peakAhead >= QUALITY_RELEASE_PEAK_S && ahead < QUALITY_RELEASE_AHEAD_S &&
+                now - quality.lastSeekAt > 1500) releaseCap(cap);
+            return;
+        }
+        if (now - quality.releasedAt < QUALITY_RECAP_AFTER_MS || ahead < QUALITY_RECAP_AHEAD_S) return;
+        var player = qualityPlayer();
+        if (!player || (QUALITY_HEIGHTS[qualityNow(player)] || 0) <= QUALITY_HEIGHTS[cap]) return;
+        try { player.setPlaybackQualityRange('auto', cap); } catch (e) { return; }
+        quality.released = false;
     }
 
     // A video was loaded: the new one starts in YouTube's stored choice, and this makes it the
-    // chosen one (also after a choice in YouTube's menu on the last video).
+    // chosen one (also after a choice in YouTube's menu on the last video). Not before YouTube's
+    // player has its API (quality.playerDue: the heartbeat tries again).
     function noteQualityVideo() {
         var id = currentVideoId();
         if (!id || id === quality.videoId || !qualityPage()) return;
+        quality.playerDue = !qualityPlayer();
+        if (quality.playerDue) return;
         quality.videoId = id;
+        quality.peakAhead = 0;
+        quality.pictureDue = false;
+        quality.reloadAt = 0;
         applyQuality(true);
     }
 
@@ -2957,20 +3170,57 @@
         else if (!now) quality.hiddenSince = 0;
     }
 
-    // Playback waited for data soon after a switch to the lowest: no more switches on this page
-    // (keeping the current quality is safer than another switch). Shown in Diagnostics.
+    // The video's events for the quality: a seek empties what is loaded ahead (its wait is not the
+    // connection's); the reload back to the picture emptied the video, then played.
+    function noteQualitySeek() {
+        quality.lastSeekAt = Date.now();
+        quality.peakAhead = 0;
+    }
+
+    function noteQualityEmptied() {
+        if (quality.reloadAt) quality.reloadEmptied = true;
+    }
+
+    function noteQualityPlaying(v) {
+        if (quality.reloadAt) {
+            if (quality.reloadEmptied) widenAfterReload();
+            return;
+        }
+        bringPictureBack(v);
+    }
+
+    // Playback waited for data (not after a seek). On the lowest, soon after the switch: no more
+    // switches on this page (keeping the current quality is safer than another switch; shown in
+    // Diagnostics). With a cap: the connection did not keep up, YouTube chooses.
     function noteQualityWait(v) {
-        if (!quality.low || v.paused || Date.now() > quality.watchUntil) return;
-        quality.watchUntil = 0;
-        quality.stalls++;
-        quality.blocked = true;
+        if (v.paused || v.ended || adActive || v.seeking || Date.now() - quality.lastSeekAt < 1500) return;
+        if (quality.low) {
+            if (!quality.watchTo) return;
+            var t = v.currentTime;
+            if (t > quality.watchTo) { quality.watchTo = 0; return; }
+            if (t < quality.watchFrom) return;
+            quality.watchTo = 0;
+            quality.stalls++;
+            quality.blocked = true;
+            return;
+        }
+        var cap = heldCap();
+        if (cap && !quality.reloadAt && quality.peakAhead >= QUALITY_RELEASE_PEAK_S) releaseCap(cap);
     }
 
     internals.quality = function () { return JSON.parse(JSON.stringify(quality)); };
-    internals.setQualityTimes = function (lowAfter, pictureAfter) {
+    internals.setQualityTimes = function (lowAfter, pictureAfter, limits) {
         QUALITY_LOW_AFTER_MS = lowAfter;
         QUALITY_PICTURE_AFTER_MS = pictureAfter;
+        limits = limits || {};
+        if (limits.widenAfter != null) QUALITY_WIDEN_AFTER_MS = limits.widenAfter;
+        if (limits.pictureMin != null) QUALITY_PICTURE_MIN_S = limits.pictureMin;
+        if (limits.releasePeak != null) QUALITY_RELEASE_PEAK_S = limits.releasePeak;
+        if (limits.releaseAhead != null) QUALITY_RELEASE_AHEAD_S = limits.releaseAhead;
+        if (limits.recapAhead != null) QUALITY_RECAP_AHEAD_S = limits.recapAhead;
+        if (limits.recapAfter != null) QUALITY_RECAP_AFTER_MS = limits.recapAfter;
     };
+    internals.watchQuality = function () { watchQuality(); };
 
     function checkSponsorSegments(video) {
         if (!config.sponsorSkip || adActive || !sponsor.segments.length) return;
@@ -3061,7 +3311,13 @@
             qAsk: quality.asked,
             qLow: quality.low,
             qNow: qualityPage() ? qualityNow(hookedPlayer || findPlayer()) : '',
-            qStall: quality.stalls
+            qStall: quality.stalls,
+            // The cap left to YouTube (the connection did not keep up), and the last time only
+            // the sound played on this page: its level, how long (ms) and when it ended.
+            qRel: quality.released,
+            qLowQ: quality.lastLow.level,
+            qLowMs: quality.lastLow.ms,
+            qLowAt: quality.lastLow.at
         };
         if (playing && d && isPlayerRole()) reportTopics(d);
         var json = JSON.stringify(state);
@@ -3131,6 +3387,7 @@
             applySpeed();
             ensureSound(video);
             watchFirstFrame(video);
+            noteQualityPlaying(video);
             reportState();
         });
         video.addEventListener('volumechange', function () { onVolumeChange(video); });
@@ -3160,7 +3417,8 @@
             // Reported by the heartbeat: a short wait (seeking) comes and goes between two ticks.
             if (!stallSince && !video.paused && !video.ended) stallSince = Date.now();
         });
-        video.addEventListener('emptied', function () { stallSince = 0; });
+        video.addEventListener('emptied', function () { stallSince = 0; noteQualityEmptied(); });
+        video.addEventListener('seeking', noteQualitySeek);
         video.addEventListener('ratechange', function () {
             if (settingRate || adActive || isShortsRole() || Math.abs(video.playbackRate - config.speed) < 0.01) return;
             // A finger on the player: YouTube's press-and-hold 2x, not a speed choice.
@@ -3631,8 +3889,12 @@
             applyPendingSeek();
             if (lastAdvanceAt) resumeAfterAdvance(hookedVideo);
             startIfPending();
-            // The lowest once only the sound has played for a while (returns at once otherwise).
+            // The lowest once only the sound has played for a while (returns at once otherwise);
+            // the picture back, and the cap held only while the connection keeps up. A video whose
+            // player had no API yet when it loaded gets its quality now.
+            if (quality.playerDue) noteQualityVideo();
             applyQuality(false);
+            watchQuality();
         }
         reportState();
     }
@@ -5319,6 +5581,8 @@
             try {
                 noteSoundOnly(wasSoundOnly);
                 applyQuality(false);
+                // Shown again (no longer covered, out of PiP): the picture back if still due.
+                bringPictureBack(hookedVideo || findVideo());
             } catch (e) {}
             // Downloaded songs took over: whatever still plays here stops (the app pauses too).
             if (config.hold && !wasHold) {

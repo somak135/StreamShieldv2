@@ -1281,7 +1281,10 @@ class BrowserController(
                     qualityAsked = o.optString("qAsk"),
                     qualityLow = o.optBoolean("qLow"),
                     qualityNow = o.optString("qNow"),
-                    qualityLowStalls = o.optInt("qStall")
+                    qualityLowStalls = o.optInt("qStall"),
+                    qualityReleased = o.optBoolean("qRel"),
+                    lastLowQuality = o.optString("qLowQ"),
+                    lastLowMs = o.optLong("qLowMs")
                 )
             } catch (_: Exception) {
                 null

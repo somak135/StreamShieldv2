@@ -1053,6 +1053,20 @@ private fun DiagnosticsData(items: List<DiagnosticItem>, settingsLine: String, u
 
 @Composable
 private fun DiagnosticLine(label: String, value: String) {
+    // A long value (the video quality line) goes under its label: in the row it took the whole
+    // width, the label was left none and grew one letter per line, a tall empty gap (emulator,
+    // December 2026).
+    if (value.length > LONG_DIAGNOSTIC_VALUE) {
+        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(text = value, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+        }
+        return
+    }
     Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
         Text(
             text = label,
@@ -1063,6 +1077,9 @@ private fun DiagnosticLine(label: String, value: String) {
         Text(text = value, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
     }
 }
+
+/** Diagnostics values longer than this (characters) go under their label ([DiagnosticLine]). */
+private const val LONG_DIAGNOSTIC_VALUE = 28
 
 /** The short line about what Ask sends; the rest is behind "Learn more" ([ASK_INFO_TEXT]). */
 internal const val ASK_DATA_NOTE = "Your questions and the video's details go to Google"
