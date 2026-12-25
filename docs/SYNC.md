@@ -135,10 +135,14 @@ address. They cannot read your library.
 - **Don't restore the post box's database from an older copy** in Cloudflare. If it happened:
   Stop syncing on every device, then set up again on one and join from the others. Nothing is
   lost.
-- **Don't sync a huge library.** Sync carries about 25,000 items. With sync on, an import adds
-  history only up to that, newest first, and says how many stay out. A phone whose library is
-  bigger cannot start or join sync (the app says so): clear some watch history first, or import
-  after sync is set up.
+- **A big imported history is fine.** Watched videos an import brings that were last watched more
+  than 90 days before the import (and undated ones) stay on the phone you imported on: they are
+  in its History, resume and recommendations, but are never sent to your other devices, which get
+  the last 90 days. Watching one again sends it as usual. Clear history on any device removes
+  them too, except a clear made before a syncing phone imported them. Sync carries about 25,000
+  items that do sync: if the last 90 days and the rest of your library come to more, an import
+  adds the newest that fit and says how many stay out, and a phone whose synced part is bigger
+  cannot start or join sync (the app says so).
 - **Sync is not a backup.** Removing a video from your history removes it on every device. Keep a
   backup file too: Settings → Backup & restore.
 

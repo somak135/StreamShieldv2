@@ -107,7 +107,11 @@ installs on a phone over USB.
   `publishedAt`, the subscriptions' gone columns (`missStreak`, `firstMissAt`, `goneState`,
   `goneText`, `goneCheckedAt`, `goneNotifiedAt`, `pageAskedAt`) and the tables `upload_baselines`
   and `notified_uploads`. A device that ran test build 1040 has an earlier, incompatible version 8:
-  restore a version-7 backup before installing 1041 or later.
+  restore a version-7 backup before installing 1041 or later. Version 9 (25 Dec 2026) adds
+  `watch_entries.localOnly` and `localSince` (local history: imported history more than 90 days
+  old, out of sync). Its layout changed before release (build 1060 had only `localOnly`): an
+  emulator that ran build 1060 must get its version-8 backup back before a newer build is
+  installed.
 - **Reviewed rules.** `SmartRule`, `ForYouRule` and `MusicForYouRule` implement rules the owner
   reviewed; their KDoc is the specification. Change them only with the owner's agreement, and keep their tests in step.
 - **Gradle.** Keep the `signingConfigs` blocks in `app/build.gradle.kts` unchanged; AI Studio
@@ -487,7 +491,10 @@ installs on a phone over USB.
 - **Subscribe buttons.** YouTube's markup changes; on m.youtube the button sits about eight levels
   below the row with the channel link (see the `deepSub` test). Subscribe taps log
   `[StreamShield] subscribe tap {…}` with the button's ancestry to the console (logcat), which
-  shows what to match when a channel cannot be identified.
+  shows what to match when a channel cannot be identified. m.youtube's search result channel card
+  (December 2026) puts the name's `<h4>`, `@handle` and subscriber count inside one channel link;
+  `channelNameIn` takes a heading inside a link before the link's whole text (it stored
+  "NASA@NASA15.2M subscribers").
 - **Shorts.** RSS feeds link Shorts as `/shorts/…`; `feed_items.isShort` keeps them out of For you.
   Home's lists always drop them; the Subscriptions tab and YouTube's pages follow Hide Shorts
   (`config.hideShorts`, on by default). On m.youtube (December 2026) search shows Shorts as
@@ -904,21 +911,39 @@ installs on a phone over USB.
     measured 134 to 169 characters (Zipf titles, Latin, Cyrillic, Chinese), so about 35,000 to
     45,000 fit. A library that does not fit never gets a snapshot, and the post box then fills its
     space until every sync fails (507). `SyncBudget.RECORDS` (in `sync/SyncEngine.kt`) is 25,000.
-    With sync on, an import adds history only while the library stays within it, newest first
-    (new searches only while the library holds fewer than 1,000); the summary and banner say how
-    many stay out. Without sync there is no limit, but the summary warns when the import passes
-    the budget. Start and Join (and the Cloudflare setup) refuse a library over it
+    Only what syncs counts: imported history last watched more than 90 days before the import
+    (undated too) is local history (see Library sync) and costs nothing, so an import of any size
+    works with sync on, and the summary and banner say "History older than 90 days stays on this
+    phone (N videos): other devices get the last 90 days." The history that syncs (the last 90
+    days) is still held to the budget, newest first (new searches only while the library holds
+    fewer than 1,000); the summary and banner then say how many stay out. Without sync the same
+    rule applies to what would sync, and the summary warns when that part passes the budget. Start
+    and Join (and the Cloudflare setup) refuse a library whose synced part is over it
     (`SyncEngine.tooLargeToSync`) with a message that suggests clearing watch history. Imports
     record each changed row in batches (`SyncRecorder.watchesChanged`, `videosDetailsChanging`),
     never with `recordingAllChanges`, which fingerprints the whole library twice. The worker syncs
     once before writing so the merge sees the other devices' latest. `ImportSyncTest` measures the
     record size again.
   - **Not imported**, but counted in the summary: ads, removed videos, posts, other sites,
-    bookmarked or remote playlists, `/user/` and `/@` channels, songs without ids, unreadable
-    files or parts. FreeTube's Favorites becomes a playlist named Favorites. The worker releases
+    bookmarked or remote playlists, songs without ids, unreadable files or parts. FreeTube's Favorites becomes a playlist named Favorites. The worker releases
     the picked files' read permission only on a final result (WorkManager re-runs a stopped
     worker). Tests make their own files (`ImportFixtures`; real-schema `newpipe.db` files from
     `src/test/resources/import/*.sql`).
+  - **Channels saved by name** (NewPipe's `/user/<name>`, `/@<handle>`, also `/c/`;
+    `ImportItem.ChannelByAddress`, `ChannelLookup`): looked up in the import worker before the
+    plan with InnerTube `navigation/resolve_url` (WEB, signed out; ~0.6 KB each, 404 or 400 when
+    unknown), at most 300 per import, 4 at a time. Those resolving to a UC id are imported with
+    the file's name, the rest count as channels without an id; the summary says how many will be
+    looked up. A resolver throws when there is no answer and returns null when YouTube knows no
+    such address; no-answer lookups are retried once after 2 s, except when none of more than 4
+    answered. The banner names the cases separately (not found on YouTube; could not be looked up,
+    import again on a connection; past the 300), and starts "Import finished: nothing new added"
+    when nothing else was added.
+  - **Local history** (SPEC 3/4, the owner's decision of 25 Dec 2026; database version 9):
+    imported watch entries last watched more than 90 days before the import (undated too) are
+    written with `watch_entries.localOnly = 1`, with sync on or off, and never get a sync record
+    (no record, tombstone, join mark or snapshot; `syncedRowCount`, the budget, does not count
+    them). See Library sync for the rules.
 - **Backups are written as a stream** (`BackupManager.export(OutputStream)`,
   `android.util.JsonWriter`). Building a large library as one JSON tree and string took several
   times the file's size (over 100 MB for 100,000 videos). The format is unchanged and "app" comes
@@ -938,11 +963,47 @@ installs on a phone over USB.
     (300). Filtered after the limit (until December 2026), Shorts pushed videos out of the list.
   - **YouTube's feed server answers 503.** `/feeds/videos.xml` ("Server: YouTube RSS Feeds
     server") answers 503 in bursts, and sometimes for days for every channel (seen from this PC
-    on all of 24-25 Dec 2026; other projects reported the same that week). Playlists a channel
+    for about a week up to 25 Dec 2026; other projects reported the same; it answered 200 again on
+    25 Dec 2026, so the real feeds do not exercise the fallback below now). Playlists a channel
     does not have answer 503 too. A 503 never counts as a miss, and stored rows are kept. UULF's
     404 is normal (a channel without long videos): it means an empty Videos playlist, so nothing
     older is kept. With no answer at all, only the 15 newest older videos are kept. Check from the
     PC with curl before blaming the app.
+  - **Reading pages while the feeds are down** (`data/FeedFallback.kt`, `FeedFallbackRule`'s KDoc
+    is the rule; the owner's decisions of 25 Dec 2026). Only for channels whose own feed failed in
+    this refresh, never after a 404 (GoneRule's). `FeedResult` has four cases: Ok, NotFound
+    (404), Transient (an HTTP answer that was an error, 503 and the like) and Unreachable (no
+    HTTP answer on any try). Both Transient and Unreachable keep the channel's videos and may go
+    to the page fallback, but only Transient counts as "YouTube's feeds are down". m.youtube's
+    own `browse` (MWEB, `hl=en`, signed out; `MwebBrowse`, shared with `ChannelPageCheck`) of
+    the channel's automatic playlists: `VLUULF…` (Videos, 20 per page, ~11 KB gzip; the Videos
+    tab is 19-21 KB for 30), `VLUULV…` only for a channel with live rows stored (~10 KB), and
+    with Shorts shown `VLUU…` (all uploads with their times, ~12 KB) plus `VLUUSH…` (which are
+    Shorts, no times, ~8 KB; the Shorts tab is 61-124 KB). Measured 25 Dec on the emulator: 40
+    channels = 348 KB (~8.7 KB each). Times come from "N units ago" (middle of YouTube's floor
+    range); stored rows keep their times; new ones stay between their listed neighbours;
+    upcoming entries and new ones without a time are left out; 60 rows per channel; a page whose
+    entries carry no time words is no answer. A page read stores through
+    `saveChannelFeed(keepMisses = true)` (`markReadKeepingMisses`): GoneRule's `missStreak` and
+    `firstMissAt` are cleared only by a feed that answers. A pull-down (the Subscriptions tab's,
+    its refresh button, subscribing) reads up to 40 channels each time; automatic refreshes (the
+    app's own, and Home's pull-down) at most every 3 hours (40). Order: starred, then most played
+    in 90 days (`channelPlaySecondsSince`), then least recently read, with 10 rotation places;
+    4 in flight; a channel read in the last 30 min is neither read again nor counted failed; a
+    failed page waits 30 min. `DownProbe`: after 8 feeds in a row answer with an error
+    (Unreachable is ignored, any other answer resets the count) the rest of the feeds are not
+    asked, but one of them is asked again after the first pass, and if it answers, all the rest
+    are. Nothing runs while `NetworkMonitor` reports no network (`online` parameter), and a run
+    in which no page answered is not stored (no `saveRun` or `saveAlert`, `failedAt` untouched).
+    The tab says "YouTube's feeds are down; N channels read from their pages" (or "pull down to
+    read channels from their pages" when an automatic refresh held back), or "No connection:
+    showing saved videos"; one log line per refresh ("Subscriptions refresh …", counts and KB);
+    Diagnostics "Read from channel pages"; state in SharedPreferences `feed_fallback`. Test
+    builds (debug or `-PwebviewDebug=true`; DUMP-protected, lasts as long as the process): `adb
+    shell am broadcast -a com.example.subscriptions.TEST_FEEDS_DOWN --ez down true|false`
+    (`FeedTestSwitch`) makes every feed request return Transient without asking YouTube. Still
+    open: offline, each feed still makes its two tries 1.5 s apart (~18 s for 47 channels) before
+    the "No connection" message.
   - **Gone channels** (`GoneRule`; its KDoc is the rule). Only a 404 of the channel's own feed on
     both tries is a miss, because YouTube answers 404 for existing channels in some daily
     windows. The second miss must come from a refresh at least 6 h later. Then one MWEB `browse`
@@ -952,8 +1013,9 @@ installs on a phone over USB.
     unsubscribed automatically. A gone channel shows Unavailable and a notice, is not fetched, and
     its page is asked again weekly. All of it is in local `subscriptions` columns, not in sync.
   - **Upload alerts** (off by default, per device; the owner's decisions of 25 Dec 2026: starred
-    channels, about hourly, no interval setting). `UploadAlertWorker` runs hourly (network, 15 min
-    flex; no exact alarms, wake locks or foreground service) and reads only each starred channel's
+    channels, about hourly, no interval setting). `UploadAlertWorker` runs hourly on Wi-Fi only
+    (UNMETERED, the owner's decision of 25 Dec 2026; scheduled with UPDATE so older "any network"
+    jobs switch in place; 15 min flex; no exact alarms, wake locks or foreground service) and reads only each starred channel's
     own feed (3 at a time, one try, 8 s). `UploadAlertRule`: a channel without an
     `upload_baselines` row is recorded silently. After that, uploads newer than the baseline alert
     unless they are Shorts, older than 48 h, in `notified_uploads` (kept 30 days) or watched (any
@@ -961,12 +1023,22 @@ installs on a phone over USB.
     Turning alerts on or off clears all baselines, unstarring clears that channel's, and
     unsubscribing too (also through sync). Baselines move up to the newest upload only while the
     subscriptions' uploads are on screen (`SubscriptionFeedSeen.shown()`: the Subscriptions tab or
-    Home's Subs chip, app in front), so nothing seen in the app is announced later.
+    Home's Subs chip, app in front), so nothing seen in the app is announced later; that move
+    also records each based channel's feed rows of the last 48 h in `notified_uploads`
+    (`advanceBaselinesAndDecide`), so a page's estimated time is never announced later at its
+    exact feed time. One upload's notification is one title line, YouTube's words: "<Channel>
+    uploaded: <Title>" (`UploadAlertRule.alertLine`), BigTextStyle with an empty big title and
+    the same line as big text, no text line. While feeds are down the check reads starred
+    channels' `VLUULF` pages at most every 3 hours (40, `alertAt`); uploads count from the
+    earliest time their words allow (`RelativeTime.earliest`), and every listed upload is
+    recorded in `notified_uploads` (decided once), so none is announced twice; an upload within
+    about a unit of the baseline may be missed.
   - **Switch and permission.** The switch reads on only while `UploadNotifications.allowed()`;
     when notifications are blocked the setting stays on, the job is cancelled, and it returns when
     `onResume` sees them allowed. POST_NOTIFICATIONS is asked when the switch is turned on and the
     permission is missing (`UploadAlertPermission`); refused for good, a dialog leads to Android's
-    notification settings. Data: about 6 KB per starred channel per check (about 5 MB a month).
+    notification settings. Data: about 6 KB per starred channel per check (about 5 MB a month), on
+    Wi-Fi only.
   - **Never back from a backup.** A setting that must not come back on through Android Auto
     Backup or device transfer (alerts need this phone's permission) stores `InstallId`
     (`noBackupFilesDir/install_id`) instead of true. `uploadAlertsEnabled` uses the key
@@ -993,6 +1065,11 @@ installs on a phone over USB.
   here. Only the 5 newest live watch records by `l` are looked at (`ContinueRule.CANDIDATES`;
   the extension's `CONTINUE_CANDIDATES`: change both together), and the extension offers nothing
   while not syncing and, like the app, stores the dismiss key when the card is opened.
+  - **No Shorts; "finished" is where it was left** (owner, 25 Dec 2026). A Short is never offered
+    (`videos.isShort`, which a record's `short` sets), and a video is finished by where it was
+    left (`ResumeRule.resumeAt(p, n, p / n, m)`), not by the furthest point `f`. `ContinueRule`
+    and the extension's `continue.js` (`continueAt`) must stay identical; both test files carry
+    the same cases.
   - **Age is judged on `l`, never on `u`**: joining re-versions every record with `u` = `l` and
     `d` = the joining device, and re-sends after a lost space keep the old `u` and `d`.
   - **Dismissal** stores `<videoId>@<l>` (`continueDismissed`, not in backups, left out of
@@ -1197,6 +1274,18 @@ installs on a phone over USB.
     with `SyncEngine.getInstance(context).recorder` (the ViewModel's are). A DAO write elsewhere is
     only noticed at the next push or snapshot. Applying remote records writes the tables directly
     and must not call the recorder (it would send them back).
+  - **Local history never syncs** (see Imports, SPEC 3/4): a local row (`watch_entries.localOnly`)
+    never has a `watch` version in `sync_records`, so keep it that way (the import and a restore
+    check `versionedWatchIdsAmong`). `SyncLibrary`'s sources leave it out (no record, no
+    tombstone when it is removed from History, not in joins or snapshots). It becomes an ordinary
+    row when the video is watched here again (`recordProgress` writes a fresh row) or a watch
+    record for it arrives (`applyOne` calls `endLocalHistory`, then merges as for a row never
+    versioned), and a restored newer viewing that is not local history does too. A watch clear
+    removes it only when the clear's `u` is above both its `l` and its `localSince` (the `u` its
+    version would have had: the import time on a syncing phone, 0 when imported with sync off, as
+    joining marks ordinary rows), so a clear made before a syncing phone imported it leaves it.
+    Code that writes `watch_entries` with `copy()` keeps the mark: decide whether it should.
+    Backups carry `"localOnly": true`; Settings → Sync → Devices counts it.
   - **One engine per process** (`SyncEngine.getInstance`): the ViewModel's `SyncController` and
     `SyncWorker` share it, its mutex keeps their syncs apart.
   - **When it syncs** is `SyncScheduleRule` (5 s after start so a video opened at once comes first,
