@@ -45,15 +45,25 @@ class SyncControllerTest {
 
     private val fast = SyncScheduleRule.Timing(debounceMs = 300, maxWaitMs = 1_500, showGapMs = 1_000, startDelayMs = 200, inviteShownMs = 400)
 
-    inner class Phone(val name: String, serverUrl: String = url, timing: SyncScheduleRule.Timing = fast) {
+    inner class Phone(
+        val name: String,
+        serverUrl: String = url,
+        timing: SyncScheduleRule.Timing = fast,
+        snapshotEveryMs: Long = SyncEngine.Config().snapshotEveryMs
+    ) {
         val db: StreamShieldDatabase = Room.inMemoryDatabaseBuilder(context, StreamShieldDatabase::class.java)
             .allowMainThreadQueries().build().also { opened += it }
         /** Each request to the post box takes this long (a slow connection). */
         @Volatile var requestDelayMs = 0L
+        /** Runs on the sync's thread before each request reaches the post box. */
+        @Volatile var beforeRequest: ((okhttp3.Request) -> Unit)? = null
         val engine = SyncEngine(
-            db, MemorySyncStateStore(), box.client { if (requestDelayMs > 0) Thread.sleep(requestDelayMs); true },
+            db, MemorySyncStateStore(),
+            box.client { if (requestDelayMs > 0) Thread.sleep(requestDelayMs); true }.newBuilder().apply {
+                interceptors().add(0, okhttp3.Interceptor { chain -> beforeRequest?.invoke(chain.request()); chain.proceed(chain.request()) })
+            }.build(),
             System::currentTimeMillis, SecureRandom(), name,
-            SyncEngine.Config(rendezvousPollMs = 20, rendezvousTimeoutMs = 5_000)
+            SyncEngine.Config(rendezvousPollMs = 20, rendezvousTimeoutMs = 5_000, snapshotEveryMs = snapshotEveryMs)
         )
         val repo = LibraryRepository(db.libraryDao(), engine.recorder)
         val scheduled: MutableList<Boolean> = Collections.synchronizedList(ArrayList())
@@ -65,10 +75,13 @@ class SyncControllerTest {
         val cleared: MutableList<Long> = Collections.synchronizedList(ArrayList())
         /** Times the controller said a joined library arrived (Home and Quick picks rebuilt). */
         val arrived = java.util.concurrent.atomic.AtomicInteger()
+        /** Times the controller said another device's watching arrived ("Continue" looks again). */
+        val watches = java.util.concurrent.atomic.AtomicInteger()
         val url = MutableStateFlow(serverUrl)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scopes += it }
         val sync = SyncController(engine, scope, this.url, { scheduled += it }, { notes += it }, { shown += it }, timing,
-            historyCleared = { cleared += it }, libraryArrived = { arrived.incrementAndGet() }, codeHidden = { hidden += it })
+            historyCleared = { cleared += it }, libraryArrived = { arrived.incrementAndGet() }, codeHidden = { hidden += it },
+            watchesArrived = { watches.incrementAndGet() })
 
         fun spaceId(): String = SyncCrypto.deriveKeys((SyncCodec.parseQr(engine.inviteQr()!!) as SyncCodec.Qr.Invite).secret).spaceId
         fun deltas(): Int = box.deltas(spaceId()).size
@@ -553,6 +566,149 @@ class SyncControllerTest {
         assertNull(p.engine.onLocalChange)
         assertNull(p.engine.onHistoryCleared)
     }
+
+    @Test
+    fun `continue offer round trip`() = runBlocking {
+        val a = started()
+        val b = Phone("Phone B")
+        b.sync.onScanned(a.engine.inviteQr()!!)
+        await("B joined") { b.sync.state.value.on && !b.sync.state.value.busy }
+        assertTrue(a.engine.syncNow().ok)
+        val before = a.watches.get()
+
+        // Watched on B, stopped at 10:00, sent.
+        b.repo.rememberVideo("videoAAAAAA", "A long talk", "UCaaaaaaaaaaaaaaaaaaaaaa", "Talks", 1800, 0, false)
+        b.repo.recordProgress("videoAAAAAA", 600, 1800, isMusic = false, newSession = true)
+        assertTrue(b.engine.syncNow().ok)
+        // Nothing yet on A.
+        assertNull(a.engine.continueOffer(System.currentTimeMillis(), "", "").offer)
+
+        a.sync.syncNow()
+        await("A told") { a.watches.get() > before }
+        idle(a)
+        val offer = a.engine.continueOffer(System.currentTimeMillis(), "", "").offer
+        assertNotNull(offer)
+        assertEquals("videoAAAAAA", offer!!.videoId)
+        assertEquals("Phone B", offer.deviceName)
+        assertEquals(600, offer.positionSec)
+        assertEquals(1800, offer.durationSec)
+        assertEquals("A long talk", offer.title)
+        // B itself is offered nothing: the watching is its own.
+        assertNull(b.engine.continueOffer(System.currentTimeMillis(), "", "").offer)
+        // Dismissed on A: gone.
+        assertNull(a.engine.continueOffer(System.currentTimeMillis(), offer.key, "").offer)
+
+        // A plays it on: its own progress makes the record A's, and the offer goes.
+        a.repo.recordProgress("videoAAAAAA", 610, 1800, isMusic = false, newSession = true)
+        val after = a.engine.continueOffer(System.currentTimeMillis(), "", "")
+        assertNull(after.offer)
+
+        // Sync off: none, without a look at the library.
+        a.engine.stop()
+        assertEquals("sync off", a.engine.continueOffer(System.currentTimeMillis(), "", "").reason)
+    }
+
+    @Test
+    fun `push on playback stop`() = runBlocking {
+        val a = Phone("Phone A", timing = fast.copy(stopGapMs = 400))
+        a.sync.start()
+        await("syncing") { a.sync.state.value.on && !a.sync.state.value.busy }
+        a.sync.onAppVisible(false)
+        idle(a)
+        delay(450) // past the gap since the last sync
+        val before = a.deltas()
+
+        // Nothing waits: no request.
+        val requests = box.requests
+        assertFalse(a.sync.onPlaybackStopped())
+        assertEquals(requests, box.requests)
+
+        // Paused in the background: the progress written goes at once (no timer while hidden).
+        a.repo.recordProgress("videoAAAAAA", 600, 1800, isMusic = false, newSession = true)
+        assertTrue(a.sync.onPlaybackStopped())
+        await("pushed") { a.deltas() == before + 1 }
+        idle(a)
+        delay(50) // the finished sync's job has ended (still within the gap)
+
+        // Again within the gap: it waits for the next occasion.
+        a.repo.recordProgress("videoAAAAAA", 620, 1800, isMusic = false, newSession = false)
+        assertFalse(a.sync.onPlaybackStopped())
+        delay(450)
+        assertEquals(before + 1, a.deltas())
+        // Past the gap: once more.
+        assertTrue(a.sync.onPlaybackStopped())
+        await("pushed again") { a.deltas() == before + 2 }
+        idle(a)
+
+        // Open: a change goes with the usual debounce, not here.
+        a.sync.onAppVisible(true)
+        idle(a)
+        delay(450)
+        a.repo.recordProgress("videoAAAAAA", 640, 1800, isMusic = false, newSession = false)
+        assertFalse(a.sync.onPlaybackStopped())
+    }
+
+    /**
+     * Leaves the app (its push on leaving starts) with a video's progress waiting, and writes a
+     * pause during [phone]'s [nth] upload of that sync, reported as a playback stop. Counts the
+     * pulls (one per sync) in [pulls]; the answer of the stop is in [stopped].
+     */
+    private fun pauseDuringLeavingPush(
+        phone: Phone,
+        nth: Int,
+        pulls: java.util.concurrent.atomic.AtomicInteger,
+        stopped: java.util.concurrent.atomic.AtomicReference<Boolean?>
+    ) = runBlocking {
+        var uploads = 0
+        phone.beforeRequest = { request ->
+            val batches = request.url.encodedPath.endsWith("/batches")
+            if (batches && request.method == "GET") pulls.incrementAndGet()
+            if (batches && request.method == "POST" && ++uploads == nth) {
+                runBlocking { phone.repo.recordProgress("videoAAAAAA", 612, 1800, isMusic = false, newSession = false) }
+                stopped.set(phone.sync.onPlaybackStopped())
+            }
+        }
+        phone.repo.recordProgress("videoAAAAAA", 600, 1800, isMusic = false, newSession = true)
+        phone.sync.onAppVisible(false)
+    }
+
+    @Test
+    fun `a pause during a push goes with it, no extra sync`() = runBlocking {
+        val a = Phone("Phone A", timing = fast.copy(stopGapMs = 60_000))
+        a.sync.start()
+        await("syncing") { a.sync.state.value.on && !a.sync.state.value.busy }
+        val before = a.deltas()
+        val pulls = java.util.concurrent.atomic.AtomicInteger()
+        val stopped = java.util.concurrent.atomic.AtomicReference<Boolean?>(null)
+        pauseDuringLeavingPush(a, nth = 1, pulls, stopped)
+        await("both sent") { a.deltas() == before + 2 }
+        idle(a)
+        delay(500)
+        // Within the gap, while the push ran: noted, and that push read the records again after
+        // its first batch, so the pause went with it and nothing more is asked of the post box.
+        assertEquals(true, stopped.get())
+        assertEquals(before + 2, a.deltas())
+        assertEquals(1, pulls.get())
+        assertEquals(0, a.engine.status.value.pending)
+    }
+
+    @Test
+    fun `a pause the running sync missed is sent right after it`() = runBlocking {
+        // A snapshot at every sync, after the push: an upload after the push read its last records.
+        val a = Phone("Phone A", timing = fast.copy(stopGapMs = 60_000), snapshotEveryMs = 0)
+        a.sync.start()
+        await("syncing") { a.sync.state.value.on && !a.sync.state.value.busy }
+        val pulls = java.util.concurrent.atomic.AtomicInteger()
+        val stopped = java.util.concurrent.atomic.AtomicReference<Boolean?>(null)
+        pauseDuringLeavingPush(a, nth = 2, pulls, stopped)
+        await("sent after it") { pulls.get() == 2 && a.engine.status.value.pending == 0 && !a.sync.state.value.busy }
+        delay(500)
+        assertEquals(true, stopped.get())
+        assertEquals(0, a.engine.status.value.pending)
+        // Once more only.
+        assertEquals(2, pulls.get())
+    }
+
 
     @Test
     fun `history cleared on another device reaches the app, also after a sync in the background`() = runBlocking {

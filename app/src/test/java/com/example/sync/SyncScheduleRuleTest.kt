@@ -49,6 +49,24 @@ class SyncScheduleRuleTest {
     }
 
     @Test
+    fun `playback stopping while hidden pushes once what waits, not within 30 s of a sync`() {
+        assertEquals(30_000L, t.stopGapMs)
+        assertTrue(SyncScheduleRule.pushOnPlaybackStopped(visible = false, changed = true, lastSyncAt = now - 30_000, now = now))
+        assertTrue(SyncScheduleRule.pushOnPlaybackStopped(visible = false, changed = true, lastSyncAt = 0L, now = now))
+        // Open: the change goes about 30 s later anyway.
+        assertFalse(SyncScheduleRule.pushOnPlaybackStopped(visible = true, changed = true, lastSyncAt = 0L, now = now))
+        // Nothing waits: no request.
+        assertFalse(SyncScheduleRule.pushOnPlaybackStopped(visible = false, changed = false, lastSyncAt = 0L, now = now))
+        // A sync started less than 30 s ago.
+        assertFalse(SyncScheduleRule.pushOnPlaybackStopped(visible = false, changed = true, lastSyncAt = now - 29_999, now = now))
+        // The clock went back: due.
+        assertTrue(SyncScheduleRule.pushOnPlaybackStopped(visible = false, changed = true, lastSyncAt = now + 60_000, now = now))
+        // Another gap.
+        assertFalse(SyncScheduleRule.pushOnPlaybackStopped(visible = false, changed = true, lastSyncAt = now - 5_000, now = now, gapMs = 10_000))
+        assertTrue(SyncScheduleRule.pushOnPlaybackStopped(visible = false, changed = true, lastSyncAt = now - 10_000, now = now, gapMs = 10_000))
+    }
+
+    @Test
     fun `going to the background pushes only what waits`() {
         assertFalse(SyncScheduleRule.pushOnHide(changed = false, pending = 0))
         assertTrue(SyncScheduleRule.pushOnHide(changed = true, pending = 0))

@@ -98,8 +98,9 @@ fun syncStatusLine(s: SyncUiState, now: Long = System.currentTimeMillis()): Stri
  * Library sync as the app uses it: when to sync ([SyncScheduleRule]), what Settings shows
  * ([state]) and the actions behind Settings → Sync. The ViewModel makes one around the app's one
  * [SyncEngine] and passes the activity's visibility ([onAppVisible]); the engine reports local
- * changes through [SyncEngine.onLocalChange] and history cleared on another device through
- * [SyncEngine.onHistoryCleared], which this sets (and [close] clears).
+ * changes through [SyncEngine.onLocalChange], history cleared on another device through
+ * [SyncEngine.onHistoryCleared] and videos watched there through [SyncEngine.onWatchesArrived],
+ * which this sets (and [close] clears).
  *
  * Every method may be called from any thread. Actions report their result through [notify] (the
  * app's banner); automatic syncs are silent, their failures show in the status line.
@@ -140,7 +141,12 @@ class SyncController(
      * app was left, sync stopped): a copy of it comes off the clipboard ([SyncClipboard.release]).
      * Called on the thread that hid it.
      */
-    private val codeHidden: (String) -> Unit = {}
+    private val codeHidden: (String) -> Unit = {},
+    /**
+     * A sync brought watch records from another device ([SyncEngine.onWatchesArrived]): look
+     * again whether to offer "Continue on another device". Called on any thread; keep it short.
+     */
+    private val watchesArrived: () -> Unit = {}
 ) {
     private data class Local(
         val working: String? = null,
@@ -198,6 +204,11 @@ class SyncController(
     private var pushJob: Job? = null
     private var syncJob: Job? = null
     private var syncAgain = false
+    /**
+     * Playback stopped while the app was hidden and a sync ran ([onPlaybackStopped]): if that
+     * sync ends well with records still waiting, it missed the stop, and one more runs at once.
+     */
+    private var stoppedDuringSync = false
     private var inviteJob: Job? = null
     /**
      * The key of a setup that stopped for something the person fixes on Cloudflare's side (an
@@ -211,10 +222,12 @@ class SyncController(
 
     private val localChange: () -> Unit = { onLocalChange() }
     private val clearedElsewhere: (Long) -> Unit = { before -> historyCleared(before) }
+    private val watchesElsewhere: () -> Unit = { watchesArrived() }
 
     init {
         engine.onLocalChange = localChange
         engine.onHistoryCleared = clearedElsewhere
+        engine.onWatchesArrived = watchesElsewhere
         scheduleBackground(engine.isOn)
         scope.launch {
             engine.refreshStatus()
@@ -227,6 +240,7 @@ class SyncController(
     fun close() {
         if (engine.onLocalChange === localChange) engine.onLocalChange = null
         if (engine.onHistoryCleared === clearedElsewhere) engine.onHistoryCleared = null
+        if (engine.onWatchesArrived === watchesElsewhere) engine.onWatchesArrived = null
         synchronized(lock) { pushJob?.cancel() }
     }
 
@@ -282,6 +296,35 @@ class SyncController(
         schedulePush()
     }
 
+    /**
+     * Playback stopped (a pause written to the history that another device could offer, or the
+     * playback service stopped): while the app is hidden, what waits is pushed once
+     * ([SyncScheduleRule.pushOnPlaybackStopped]), so another device can offer to continue from
+     * here. A sync running then (the push on leaving the app) usually takes the stop along (its
+     * push reads the waiting records again after each batch); if it ends with records still
+     * waiting, one more runs right after it ([stoppedDuringSync]), instead of the stop waiting
+     * for the app to come back or the hourly sync. True when that push was started or may follow
+     * the running one.
+     */
+    fun onPlaybackStopped(): Boolean {
+        if (!engine.isOn) return false
+        var due = false
+        val push = synchronized(lock) {
+            due = SyncScheduleRule.pushOnPlaybackStopped(visible, changed, lastSyncAt, now(), timing.stopGapMs)
+            when {
+                due -> true
+                // Only the gap said no, because of the sync running now: see its end.
+                !visible && changed && syncJob?.isActive == true -> {
+                    stoppedDuringSync = true
+                    true
+                }
+                else -> false
+            }
+        }
+        if (due) autoSync()
+        return push
+    }
+
     private fun schedulePush() {
         synchronized(lock) {
             val wait = SyncScheduleRule.pushDelay(firstChangeAt, lastChangeAt, now(), timing)
@@ -307,7 +350,15 @@ class SyncController(
             startedSync()
             val job = scope.launch {
                 val result = engine.syncNow()
-                if (!result.ok) synchronized(lock) { changed = true }
+                synchronized(lock) {
+                    if (!result.ok) {
+                        changed = true
+                    } else if (stoppedDuringSync && engine.status.value.pending > 0) {
+                        // Playback stopped while this ran, after its push read the last records.
+                        syncAgain = true
+                    }
+                    stoppedDuringSync = false
+                }
             }
             syncJob = job
             job.invokeOnCompletion {

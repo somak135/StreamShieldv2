@@ -61,6 +61,28 @@ data class SyncHeardEntity(
     @ColumnInfo(defaultValue = "0") val at: Long = 0L
 )
 
+/**
+ * One of the newest watch entries with the header of its sync version (null: no version row,
+ * this device's own), for "Continue on another device" ([SyncDao.newestWatches], [ContinueRule]).
+ */
+data class ContinueRow(
+    val videoId: String,
+    val title: String,
+    val channelName: String,
+    val positionSec: Int,
+    val durationSec: Int,
+    val watchedFraction: Float,
+    val lastWatchedAt: Long,
+    val isMusic: Boolean,
+    val device: String?,
+    val tombstone: Boolean?
+) {
+    fun toCandidate(selfId: String) = ContinueCandidate(
+        videoId, title, channelName, positionSec, durationSec, watchedFraction, lastWatchedAt, isMusic,
+        device ?: selfId, tombstone ?: false
+    )
+}
+
 @Dao
 interface SyncDao {
     // ---- sync_records ------------------------------------------------------------------------
@@ -116,6 +138,32 @@ interface SyncDao {
     /** Items of one playlist (keys `<playlist id>|…`); substr, because `_` is a LIKE wildcard. */
     @Query("SELECT * FROM sync_records WHERE `type` = 'pli' AND substr(`key`, 1, length(:prefix)) = :prefix")
     suspend fun withKeyPrefix(prefix: String): List<SyncRecordEntity>
+
+    /**
+     * The [limit] most recently watched entries with their watch version's `d` and `x`
+     * ("Continue on another device"; a few times per session: after a sync brought watches, when
+     * the app comes to the front).
+     */
+    @Query(
+        """
+        SELECT w.videoId AS videoId,
+               COALESCE(v.title, '') AS title,
+               COALESCE(v.channelName, '') AS channelName,
+               w.positionSec AS positionSec,
+               w.durationSec AS durationSec,
+               w.watchedFraction AS watchedFraction,
+               w.lastWatchedAt AS lastWatchedAt,
+               w.isMusic AS isMusic,
+               s.d AS device,
+               s.x AS tombstone
+        FROM watch_entries w
+        LEFT JOIN videos v ON v.videoId = w.videoId
+        LEFT JOIN sync_records s ON s.`type` = 'watch' AND s.`key` = w.videoId
+        ORDER BY w.lastWatchedAt DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun newestWatches(limit: Int): List<ContinueRow>
 
     // ---- sync_playlist_ids -------------------------------------------------------------------
 

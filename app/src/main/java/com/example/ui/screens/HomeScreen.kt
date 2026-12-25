@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -84,10 +85,14 @@ import com.example.ui.ChipFeedState
 import com.example.ui.DownloadTarget
 import com.example.ui.components.AppTopBar
 import com.example.ui.components.ChipRow
+import com.example.ui.components.ContinueCard
+import com.example.sync.ContinueOffer
 import com.example.ui.components.EmptyState
 import com.example.ui.components.FeedVideoCard
 import com.example.ui.components.HideOnScrollLayout
 import com.example.ui.components.HideOnScrollState
+import com.example.ui.components.LocalHideOnScroll
+import com.example.ui.components.leadingSlot
 import com.example.ui.components.MenuAction
 import com.example.ui.components.SearchScreen
 import com.example.ui.theme.BrandAccent
@@ -152,6 +157,10 @@ fun HomeScreen(
     /** For you videos on screen in For you itself (Home's other chips report none). */
     onForYouSeen: (videoIds: Collection<String>) -> Unit,
     onLoadMore: () -> Unit,
+    /** "Continue on another device" (sync/ContinueRule.kt): the card at the top of For you, or null. */
+    continueOffer: ContinueOffer? = null,
+    onOpenContinue: (ContinueOffer) -> Unit = {},
+    onDismissContinue: (ContinueOffer) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -198,7 +207,8 @@ fun HomeScreen(
             when (selected.kind) {
                 HomeChipKind.ALL -> ForYouPage(
                     top, forYou, forYouRefreshing, forYouNote, forYouGeneration, forYouExtending, forYouEnd,
-                    onOpenVideo, onOpenChannel, onDownload, onNotInterested, onHideChannel, onForYouOpened, onForYouSeen, onLoadMore
+                    onOpenVideo, onOpenChannel, onDownload, onNotInterested, onHideChannel, onForYouOpened, onForYouSeen, onLoadMore,
+                    continueOffer, onOpenContinue, onDismissContinue
                 )
                 HomeChipKind.SUBS -> SubsPage(top, feed, feedRefreshing, hasSubscriptions, now, onOpenVideo, onOpenChannel, onOpenSubscriptions, onDownload)
                 HomeChipKind.RECENT -> {
@@ -339,7 +349,10 @@ private fun ForYouPage(
     onHideChannel: (ForYouVideo) -> Unit,
     onOpened: (String, String) -> Unit,
     onSeen: (Collection<String>) -> Unit,
-    onLoadMore: () -> Unit
+    onLoadMore: () -> Unit,
+    continueOffer: ContinueOffer?,
+    onOpenContinue: (ContinueOffer) -> Unit,
+    onDismissContinue: (ContinueOffer) -> Unit
 ) {
     val listState = rememberTabListState()
     // Shown page by page; at the end of what is loaded the list asks for more. Saved with the
@@ -391,7 +404,22 @@ private fun ForYouPage(
         }
     }
     val now = remember(generation) { System.currentTimeMillis() }
+    val bar = LocalHideOnScroll.current
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = top + 8.dp, bottom = 16.dp)) {
+        // Always the first item, a sliver without an offer: the list keeps its place by its first
+        // visible item, so a card arriving above a scrolled list does not move it, and at the top
+        // (this item first) the card shows and pushes the list down. The item count before For
+        // you's videos never changes, so the saved place of the list stays right. The hiding top
+        // bar is told its height, so near the top it still follows the first video.
+        item(key = "continue_card") {
+            Box(modifier = Modifier.leadingSlot(bar, listState)) {
+                if (continueOffer != null) {
+                    ContinueCard(continueOffer, onOpen = { onOpenContinue(continueOffer) }, onDismiss = { onDismissContinue(continueOffer) })
+                } else {
+                    Spacer(modifier = Modifier.fillMaxWidth().height(1.dp))
+                }
+            }
+        }
         if (refreshing && forYou.isNotEmpty()) item(key = "for_you_refreshing") { Spinner("Finding videos for you…") }
         if (note.isNotBlank()) {
             item(key = "for_you_note") {

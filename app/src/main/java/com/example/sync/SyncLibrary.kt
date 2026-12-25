@@ -275,18 +275,31 @@ internal class SyncLibrary(
     /** Merges [records] (from one batch or snapshot part) into the library; returns how many changed it. */
     suspend fun apply(records: List<SyncRecord>): Int {
         var cleared = Long.MIN_VALUE
+        var watches = 0
         val changed = db.withTransaction {
             ensureBuiltIns()
             val s = Session(DbSource())
             var changed = 0
-            for (r in records) if (applyOne(r, s)) changed++
+            watches = 0
+            for (r in records) {
+                if (!applyOne(r, s)) continue
+                changed++
+                if (r.t == SyncTypes.WATCH || (r.t == SyncTypes.CLEAR && r.k == SyncTypes.WATCH)) watches++
+            }
             for (playlist in s.touchedPlaylists) normalizeOrder(playlist)
             cleared = s.watchClearedBefore
             changed
         }
+        if (watches > 0) watchesApplied.addAndGet(watches)
         if (cleared != Long.MIN_VALUE) onWatchCleared(cleared)
         return changed
     }
+
+    /** Watch records (and watch history clears) from other devices that changed the library, counted since the last [takeWatchesApplied]. */
+    private val watchesApplied = java.util.concurrent.atomic.AtomicInteger()
+
+    /** How many watch records [apply] brought in since the last call, and starts counting again. */
+    fun takeWatchesApplied(): Int = watchesApplied.getAndSet(0)
 
     private suspend fun applyOne(raw: SyncRecord, s: Session): Boolean {
         val inc = normalize(raw)

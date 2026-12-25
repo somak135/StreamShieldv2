@@ -903,6 +903,8 @@ fun StreamShieldApp(
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     // Local crash reports: the You tab's card and Diagnostics (diagnostics/CrashReports.kt).
     val crashState by viewModel.crashState.collectAsStateWithLifecycle()
+    // "Continue on another device": the card on Home's For you and the You tab (sync/ContinueRule.kt).
+    val continueOffer by viewModel.continueOffer.collectAsStateWithLifecycle()
     val askShown = ask.open && preferences.askEnabled && videoPage && !isInPipMode && ask.videoId == videoState.videoId
     val botCheckReported by viewModel.botCheck.collectAsStateWithLifecycle()
     // YouTube's bot check: its message shows only over the video it is about (another page may
@@ -1371,6 +1373,9 @@ fun StreamShieldApp(
                                             onForYouOpened = viewModel::forYouOpened,
                                             onForYouSeen = viewModel::forYouSeen,
                                             onLoadMore = viewModel::forYouLoadMore,
+                                            continueOffer = continueOffer,
+                                            onOpenContinue = viewModel::openContinueOffer,
+                                            onDismissContinue = viewModel::dismissContinueOffer,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     }
@@ -1473,6 +1478,9 @@ fun StreamShieldApp(
                                             onDismissNotice = viewModel::dismissReleaseNotice,
                                             crash = crashState.notice,
                                             onDismissCrash = viewModel::dismissCrashNotice,
+                                            continueOffer = continueOffer,
+                                            onOpenContinue = viewModel::openContinueOffer,
+                                            onDismissContinue = viewModel::dismissContinueOffer,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     }
@@ -1576,7 +1584,8 @@ fun StreamShieldApp(
                         onSyncNow = viewModel::syncNow,
                         onStop = viewModel::stopSync,
                         onSetServerUrl = viewModel::setSyncServerUrl,
-                        onDismissCheckCode = viewModel::dismissSyncCheckCode
+                        onDismissCheckCode = viewModel::dismissSyncCheckCode,
+                        onToggleContinueOffers = viewModel::toggleContinueOffers
                     )
                 }
                 LaunchedEffect(Unit) {

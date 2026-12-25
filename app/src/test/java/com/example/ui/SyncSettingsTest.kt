@@ -8,6 +8,8 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -96,7 +98,8 @@ class SyncSettingsTest {
         onSyncNow = { calls += "syncNow" },
         onStop = { calls += "stop" },
         onSetServerUrl = { calls += "url:$it" },
-        onDismissCheckCode = { calls += "dismissCheck" }
+        onDismissCheckCode = { calls += "dismissCheck" },
+        onToggleContinueOffers = { calls += "continue:$it" }
     )
 
     private val invite = SyncCodec.inviteQr("https://sync.example.dev", ByteArray(32).also { SecureRandom().nextBytes(it) })
@@ -146,6 +149,27 @@ class SyncSettingsTest {
         scrollTo("settings_diagnostics_row")
         val diagnostics = compose.onNodeWithTag("settings_diagnostics_row").getUnclippedBoundsInRoot().top
         assertTrue(diagnostics > compose.onNodeWithTag("setting_sync_row").getUnclippedBoundsInRoot().top)
+    }
+
+    @Test
+    fun `Continue from other devices - a switch while syncing, toggled from the whole row`() {
+        show(on)
+        scrollTo("sync_continue_offers")
+        compose.onNodeWithText(com.example.ui.screens.CONTINUE_OFFERS_TITLE).assertIsDisplayed()
+        compose.onNodeWithText(com.example.ui.screens.CONTINUE_OFFERS_DESCRIPTION).assertIsDisplayed()
+        assertEquals("Continue from other devices", com.example.ui.screens.CONTINUE_OFFERS_TITLE)
+        assertEquals("A card on Home and You for a video you just stopped elsewhere", com.example.ui.screens.CONTINUE_OFFERS_DESCRIPTION)
+        // On by default: a tap anywhere on the row turns it off.
+        compose.onNodeWithTag("sync_continue_offers").assertIsOn().performClick()
+        assertEquals(listOf("continue:false"), calls)
+        prefs = ShieldPreferencesState(continueOffers = false)
+        compose.waitForIdle()
+        compose.onNodeWithTag("sync_continue_offers").assertIsOff().performClick()
+        assertEquals(listOf("continue:false", "continue:true"), calls)
+        // Off: no such switch.
+        state = SyncUiState()
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("sync_continue_offers").assertCountEquals(0)
     }
 
     @Test

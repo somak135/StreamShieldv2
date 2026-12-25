@@ -114,6 +114,15 @@ class SyncEngine(
     @Volatile
     var onHistoryCleared: ((before: Long) -> Unit)? = null
 
+    /**
+     * Called after an operation that applied watch records from another device (a video watched
+     * or removed there), on the thread that called the operation (keep it short): the app looks
+     * again whether to offer "Continue on another device" ([continueOffer]). Not kept for later
+     * when nobody listens: the app looks again anyway when it comes to the front.
+     */
+    @Volatile
+    var onWatchesArrived: (() -> Unit)? = null
+
     /** Hands a waiting history clear (see [onHistoryCleared]) to the listener, if there is one. */
     fun deliverHistoryCleared() {
         val listener = onHistoryCleared ?: return
@@ -351,6 +360,20 @@ class SyncEngine(
             emptyList()
         }
     }
+
+    /**
+     * "Continue on another device": what [ContinueRule] offers now from the newest watch records
+     * (one small query), or none while sync is off. [newestLocalAt]: when this device last watched
+     * something as far as the caller knows (0: only the records say); [dismissedKey] and
+     * [playingVideoId] as in [ContinueRule] ("" for none).
+     */
+    suspend fun continueOffer(now: Long, dismissedKey: String, playingVideoId: String, newestLocalAt: Long = 0L): ContinueRule.Result =
+        withContext(Dispatchers.IO) {
+            if (!state.isOn) return@withContext ContinueRule.Result(null, "sync off")
+            val self = state.deviceId
+            val rows = db.syncDao().newestWatches(ContinueRule.CANDIDATES)
+            ContinueRule.decide(rows.map { it.toCandidate(self) }, now, self, newestLocalAt, dismissedKey, playingVideoId, state.deviceNames)
+        }
 
     suspend fun refreshStatus(): SyncStatus {
         val pending = withContext(Dispatchers.IO) { runCatching { library.pendingCount() }.getOrDefault(0) }
@@ -732,6 +755,7 @@ class SyncEngine(
         val pending = withContext(Dispatchers.IO) { runCatching { library.pendingCount() }.getOrDefault(0) }
         _status.value = readStatus(pending, busy = false)
         deliverHistoryCleared()
+        if (library.takeWatchesApplied() > 0) onWatchesArrived?.invoke()
         result
     }
 

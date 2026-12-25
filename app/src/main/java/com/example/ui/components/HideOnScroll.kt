@@ -9,6 +9,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -19,6 +20,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import kotlin.math.abs
@@ -28,7 +30,8 @@ import kotlin.math.min
 /**
  * A top bar that slides away while its list scrolls down and comes back as soon as the list
  * scrolls up, as on the YouTube app's Home. Near the top of the list the bar stays with the
- * list's first item; a bar left part way when the finger lifts settles in or out.
+ * list's first item (after a leading slot, [leadingSlot]); a bar left part way when the finger
+ * lifts settles in or out.
  */
 @Stable
 class HideOnScrollState {
@@ -41,11 +44,32 @@ class HideOnScrollState {
     /** The list under the bar, while one is shown (see [rememberTabListState]). */
     internal var list: LazyListState? by mutableStateOf(null)
 
-    /** How far the bar is moved up now. */
+    /**
+     * The height of [leadingList]'s leading slot, an item 0 that stays above the list's real
+     * first item (Home's "Continue" card, a 1 dp sliver without one), or -1 for none. Its items
+     * scrolled out are not measured, so the slot reports its own height ([leadingSlot]).
+     */
+    private var leadingPx by mutableIntStateOf(-1)
+    private var leadingList: LazyListState? = null
+
+    internal fun setLeadingSlot(list: LazyListState, heightPx: Int) {
+        leadingList = list
+        leadingPx = heightPx
+    }
+
+    /** How far the bar is moved up now: never more than the list is from its top. */
     val offsetPx: Float
         get() {
             val l = list ?: return hidden
-            return if (l.firstVisibleItemIndex == 0) min(hidden, l.firstVisibleItemScrollOffset.toFloat()) else hidden
+            val fromTop = when (l.firstVisibleItemIndex) {
+                0 -> l.firstVisibleItemScrollOffset
+                // The leading slot scrolled out, its first real item at the top: the bar still
+                // follows that item (a tap on the tab glides back to the top without scroll
+                // events, and the bar came in only at the last pixel).
+                1 -> if (leadingList === l && leadingPx >= 0) leadingPx + l.firstVisibleItemScrollOffset else return hidden
+                else -> return hidden
+            }
+            return min(hidden, fromTop.toFloat())
         }
 
     internal val connection = object : NestedScrollConnection {
@@ -86,6 +110,13 @@ class HideOnScrollState {
 
 /** The bar a tab's list registers with ([rememberTabListState]), when it has one. */
 val LocalHideOnScroll = staticCompositionLocalOf<HideOnScrollState?> { null }
+
+/**
+ * On the content of [list]'s item 0 when that item is a slot above the list's real first item
+ * (it must always be there): near the top, the bar under [bar] then follows the real first item.
+ */
+fun Modifier.leadingSlot(bar: HideOnScrollState?, list: LazyListState): Modifier =
+    if (bar == null) this else onSizeChanged { bar.setLeadingSlot(list, it.height) }
 
 /**
  * [header] over [content], moved by [state] as the content's list scrolls. The header is measured
