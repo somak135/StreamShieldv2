@@ -4107,6 +4107,251 @@ for (const hideShorts of [false, true]) {
 }
 
 // ---------------------------------------------------------------------------------------------
+console.log('Blocked channels and word filters');
+const BLOCKED_ID = 'UCblocked000000000000001';
+const OTHER_ID = 'UCother00000000000000001';
+const FILTERS = {
+    channels: [{ i: BLOCKED_ID, n: 'Blocked Channel' }, { h: '@HandleOnly', n: 'Handle Person' }, { n: 'Lone Name' },
+        { i: 'UCaaaaaaaaaaaaaaaaaaaaaa', n: 'Same Name' }],
+    words: ['Minecraft', 'spoiler alert', 'c++', '#ad', 'кошка', '游戏', 'हिन्दी', "don't", '💀'],
+    ai: false
+};
+// The same cases as ContentFilterTest (both must hide the same videos).
+const FILTER_TITLES = [
+    ["MINECRAFT Let's Play", true], ['Minecrafting tips', false], ['Best minecraft-mods 2026', true], ["minecraft's secrets", true],
+    ['Spoiler   Alert: the end', true], ['spoileralert', false], ['Learn C++ fast', true], ['ABC++ tricks', false],
+    ['Great deal #ad', true], ['#adventure time', false], ['Моя КОШКА спит', true], ['Мои кошками', false],
+    ['最好玩的游戏推荐', true], ['हिन्दी गाने', true], ['हिन्दीभाषी लोग', false], ['Don’t do this', true], ['the end 💀💀', true],
+    ['𝐌𝐢𝐧𝐞𝐜𝐫𝐚𝐟𝐭 in bold', true], ['Ｍｉｎｅｃｒａｆｔ wide', true], ['A calm video', false], ['', false]
+];
+const FILTER_CHANNELS = [
+    [['UCaaaaaaaaaaaaaaaaaaaaaa', '', 'anything'], true], [['UCbbbbbbbbbbbbbbbbbbbbbb', '', 'Same Name'], false],
+    [['', '', 'same  name'], true], [['', '/@handleonly', ''], true], [['', 'HANDLEONLY', ''], true],
+    [['UCcccccccccccccccccccccc', '', 'Lone  NAME'], true], [['', '@other', 'Same Name'], false], [['', '', ''], false]
+];
+// A reel endpoint's params as YouTube writes them: base64url of a protobuf holding the Short's channel id.
+function reelParams(channelId) {
+    return Buffer.concat([Buffer.from([0x08, 0x0c, 0xba, 0x01, 0x18]), Buffer.from(channelId), Buffer.from([0xd2, 0x01, 0x02, 0x41, 0x42])]).toString('base64url');
+}
+function fVideo(videoId, title, channelId, opts = {}) {
+    const run = { text: opts.name || 'Channel ' + videoId };
+    if (channelId) run.navigationEndpoint = { browseEndpoint: Object.assign({ browseId: channelId }, opts.handle ? { canonicalBaseUrl: '/' + opts.handle } : {}) };
+    return { videoWithContextRenderer: { videoId, headline: { runs: [{ text: title }] }, shortBylineText: { runs: [run] },
+        navigationEndpoint: { watchEndpoint: { videoId } } } };
+}
+function fShort(videoId, title, channelId) {
+    return { shortsLockupViewModel: { entityId: 'shorts-shelf-item-' + videoId,
+        onTap: { innertubeCommand: { reelWatchEndpoint: { videoId, params: reelParams(channelId) } } },
+        overlayMetadata: { primaryText: { content: title } } } };
+}
+const ids = (list) => list.map((x) => {
+    const r = x.videoWithContextRenderer || (x.richItemRenderer && x.richItemRenderer.content.videoWithContextRenderer) || x.shortsLockupViewModel ||
+        x.playlistPanelVideoRenderer || x.playlistVideoRenderer;
+    return r ? (r.videoId || r.onTap.innertubeCommand.reelWatchEndpoint.videoId) : Object.keys(x)[0];
+});
+{
+    const { context, page } = await openWatchPage({ filters: FILTERS });
+    const titles = await page.evaluate((cases) => cases.map((c) => window.__streamShield.internals.filterTitle(c[0])), FILTER_TITLES);
+    const wrongTitles = FILTER_TITLES.filter((c, i) => titles[i] !== c[1]);
+    check('titles match as ContentFilterTest does: whole words, any case, punctuation, other scripts', wrongTitles.length === 0, wrongTitles);
+    const channels = await page.evaluate((cases) => cases.map((c) => window.__streamShield.internals.filterChannel(c[0][0], c[0][1], c[0][2])), FILTER_CHANNELS);
+    const wrongChannels = FILTER_CHANNELS.filter((c, i) => channels[i] !== c[1]);
+    check('channels match by id, handle, or name only when nothing else names them', wrongChannels.length === 0, wrongChannels);
+
+    // Search results and their continuation.
+    const search = { responseContext: {}, contents: { sectionListRenderer: { contents: [{ itemSectionRenderer: { contents: [
+        fVideo('keep0000001', 'A calm video', OTHER_ID),
+        fVideo('blkId000001', 'Anything', BLOCKED_ID),
+        fVideo('blkHnd00001', 'Anything', 'UCzzzzzzzzzzzzzzzzzzzzzz', { handle: '@handleonly' }),
+        fVideo('blkLone0001', 'Anything', '', { name: 'Lone Name' }),
+        fVideo('keepSame001', 'Anything', 'UCbbbbbbbbbbbbbbbbbbbbbb', { name: 'Same Name' }),
+        fVideo('blkWord0001', "MINECRAFT Let's Play", OTHER_ID),
+        fVideo('keepWord001', 'Minecrafting tips', OTHER_ID),
+        { gridShelfViewModel: { contents: [fShort('shortBlk02x', 'fun', BLOCKED_ID), fShort('shortWrd02x', 'minecraft', OTHER_ID)] } },
+        { gridShelfViewModel: { contents: [fShort('shortBlk01x', 'fun', BLOCKED_ID), fShort('shortOk001x', 'fun', OTHER_ID), fShort('shortWrd01x', 'the end 💀', OTHER_ID)] } }
+    ] } }, { itemSectionRenderer: { contents: [fVideo('blkSec00001', 'Minecraft', OTHER_ID)] } },
+    { itemSectionRenderer: { contents: [fVideo('blkSec00002', 'Minecraft', OTHER_ID), { continuationItemRenderer: { trigger: 'CONTINUATION_TRIGGER_ON_ITEM_SHOWN' } }] } }] } },
+    onResponseReceivedCommands: [{ appendContinuationItemsAction: { continuationItems: [fVideo('blkCont0001', 'spoiler alert!!', OTHER_ID), fVideo('keepCont001', 'ok', OTHER_ID)] } }] };
+    const s = await page.evaluate((text) => {
+        const o = JSON.parse(text);
+        const sections = o.contents.sectionListRenderer.contents;
+        const items = sections[0].itemSectionRenderer.contents;
+        return { items: items.map((x) => x.videoWithContextRenderer ? x.videoWithContextRenderer.videoId : 'shelf'),
+            shorts: items[items.length - 1].gridShelfViewModel.contents.map((x) => x.shortsLockupViewModel.entityId),
+            sections: sections.map((x) => x.itemSectionRenderer.contents.map((c) => Object.keys(c)[0]).join('+')),
+            more: o.onResponseReceivedCommands[0].appendContinuationItemsAction.continuationItems.map((x) => x.videoWithContextRenderer.videoId) };
+    }, JSON.stringify(search));
+    check('search: blocked channels (id, handle, name alone) and filtered titles leave the results',
+        s.items.join(',') === 'keep0000001,keepSame001,keepWord001,shelf' && s.more.join(',') === 'keepCont001', s);
+    check("search: Shorts of a blocked channel (named in the Short's params) or with a filtered title leave their shelf",
+        s.shorts.join(',') === 'shorts-shelf-item-shortOk001x', s);
+    check('search: a shelf or section left empty goes too, a section with more to load stays',
+        s.sections.length === 2 && s.sections[1] === 'continuationItemRenderer', s);
+
+    // Under a video: the related list goes, the page's own parts and panels stay; autoplay skips a blocked pick.
+    const next = { responseContext: {}, currentVideoEndpoint: { watchEndpoint: { videoId: 'abc123def45' } },
+        contents: { singleColumnWatchNextResults: {
+            results: { results: { contents: [
+                { slimVideoMetadataSectionRenderer: { contents: [{ videoMetadataViewModel: { title: { content: 'My Minecraft video' } } },
+                    { compactChannelBarViewModel: { channelBarHeader: { channelBarHeaderViewModel: { subscribeButton: { onTap: { browseEndpoint: { browseId: BLOCKED_ID } } } } } } }] } },
+                { itemSectionRenderer: { contents: [fVideo('blkAuto0001', 'Blocked pick', BLOCKED_ID), fVideo('relOk000001', 'Related', OTHER_ID), fVideo('relWord0001', 'кошка и собака', OTHER_ID)] } }
+            ] } },
+            autoplay: { autoplay: { sets: [{ autoplayVideo: { watchEndpoint: { videoId: 'blkAuto0001' } } }] } }
+        } },
+        engagementPanels: [{ engagementPanelSectionListRenderer: { content: { sectionListRenderer: { contents: [{ itemSectionRenderer: { contents: [
+            { commentThreadRenderer: { comment: { text: 'minecraft rocks' } } }, fVideo('inPanel0001', 'Minecraft in a panel', BLOCKED_ID)] } }] } } } }] };
+    const n = await page.evaluate((text) => {
+        const o = JSON.parse(text);
+        const c = o.contents.singleColumnWatchNextResults.results.results.contents;
+        const next = window.__streamShield.internals.nextByVideo.abc123def45;
+        return { own: c[0].slimVideoMetadataSectionRenderer.contents.length, title: c[0].slimVideoMetadataSectionRenderer.contents[0].videoMetadataViewModel.title.content,
+            related: c[1].itemSectionRenderer.contents.map((x) => x.videoWithContextRenderer.videoId),
+            panel: o.engagementPanels[0].engagementPanelSectionListRenderer.content.sectionListRenderer.contents[0].itemSectionRenderer.contents.length,
+            next: next && next.endpoint.videoId };
+    }, JSON.stringify(next));
+    check('under a video: blocked and filtered videos leave the related list', n.related.join(',') === 'relOk000001', n);
+    check("under a video: the page's own title and channel bar, and its panels (comments), are never touched",
+        n.own === 2 && n.title === 'My Minecraft video' && n.panel === 2, n);
+    check("autoplay: YouTube's pick from a blocked channel gives way to the first video left", n.next === 'relOk000001', n);
+
+    // A playlist being played, and a playlist page, play as made.
+    const pl = await page.evaluate((text) => {
+        const o = JSON.parse(text);
+        return { panel: o.contents.singleColumnWatchNextResults.playlist.playlist.contents.length, page: o.sidebar.playlistVideoListRenderer.contents.length };
+    }, JSON.stringify({ responseContext: {}, contents: { singleColumnWatchNextResults: { playlist: { playlist: { contents: [
+        { playlistPanelVideoRenderer: { videoId: 'plBlk000001', title: { simpleText: 'Minecraft' }, shortBylineText: { runs: [{ text: 'B', navigationEndpoint: { browseEndpoint: { browseId: BLOCKED_ID } } }] } } }] } } } },
+        sidebar: { playlistVideoListRenderer: { contents: [{ playlistVideoRenderer: { videoId: 'plBlk000002', title: { runs: [{ text: 'Minecraft' }] } } }] } } }));
+    check('a playlist being played and a playlist page keep their videos', pl.panel === 1 && pl.page === 1, pl);
+
+    // A blocked channel's own page shows its own videos (word filters still apply); its guests go.
+    const own = await page.evaluate((text) => {
+        const o = JSON.parse(text);
+        return o.contents.singleColumnBrowseResultsRenderer.tabs[0].tabRenderer.content.richGridRenderer.contents
+            .map((x) => x.richItemRenderer.content.videoWithContextRenderer.videoId);
+    }, JSON.stringify({ responseContext: {}, metadata: { channelMetadataRenderer: { externalId: BLOCKED_ID, title: 'Blocked Channel', vanityChannelUrl: 'http://www.youtube.com/@blocked' } },
+        contents: { singleColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: { content: { richGridRenderer: { contents: [
+            { richItemRenderer: { content: fVideo('own00000001', 'Own upload', BLOCKED_ID) } },
+            { richItemRenderer: { content: fVideo('ownWord0001', 'Own minecraft upload', BLOCKED_ID) } },
+            { richItemRenderer: { content: fVideo('guest000001', 'A guest', 'UCaaaaaaaaaaaaaaaaaaaaaa') } }
+        ] } } } }] } } }));
+    check("a blocked channel's own page keeps its own videos, filtered words and other blocked channels still go", own.join(',') === 'own00000001', own);
+
+    // The video itself (opened by link) is never touched.
+    const player = await page.evaluate((text) => {
+        const o = JSON.parse(text);
+        return { id: o.videoDetails.videoId, title: o.videoDetails.title, status: o.playabilityStatus.status };
+    }, JSON.stringify(Object.assign({}, PLAYER_RESPONSE_WITH_ADS, { videoDetails: Object.assign({}, PLAYER_RESPONSE_WITH_ADS.videoDetails, { channelId: BLOCKED_ID, title: 'Minecraft forever' }) })));
+    check("a blocked channel's video opened by link keeps its player data (it plays)", player.id === 'abc123def45' && player.title === 'Minecraft forever' && player.status === 'OK', player);
+    check('counted for diagnostics', (await page.evaluate(() => window.__streamShield.internals.filters().pruned)) >= 9);
+    await context.close();
+}
+{
+    // Items drawn before a block: hidden by the tidy pass; the page's own parts never.
+    const { context, page } = await openWatchPage({ filters: { channels: [], words: ['zzzunused'] } });
+    await page.evaluate((text) => {
+        JSON.parse(text);
+        const box = document.createElement('div');
+        box.innerHTML = `
+<ytm-single-column-watch-next-results-renderer>
+  <ytm-slim-video-metadata-section-renderer id="ownSection"><yt-video-metadata-view-model><h2 id="ownTitle">Minecraft and more</h2></yt-video-metadata-view-model>
+    <a href="/channel/UCdomlink000000000000001">The channel</a></ytm-slim-video-metadata-section-renderer>
+  <ytm-item-section-renderer><lazy-list>
+    <ytm-video-with-context-renderer id="d1"><a href="/watch?v=domJson0001"><img alt=""></a><h3>Video one</h3></ytm-video-with-context-renderer>
+    <ytm-video-with-context-renderer id="d2"><a href="/watch?v=domLink0001"><img alt=""></a><h3>Video two</h3><a href="/channel/UCdomlink000000000000001">Linked</a></ytm-video-with-context-renderer>
+    <ytm-video-with-context-renderer id="d3"><a href="/watch?v=domWord0001"><img alt=""></a><h3 class="media-item-headline">A MINECRAFT build</h3></ytm-video-with-context-renderer>
+    <ytm-video-with-context-renderer id="d4"><a href="/watch?v=domOk000001"><img alt=""></a><h3>Fine</h3></ytm-video-with-context-renderer>
+  </lazy-list></ytm-item-section-renderer>
+</ytm-single-column-watch-next-results-renderer>
+<yt-page-header-view-model id="header"><h1>Minecraft channel</h1><a href="/channel/UCdomlink000000000000001">x</a></yt-page-header-view-model>
+<ytm-comment-thread-renderer id="comment"><ytm-video-with-context-renderer id="inComment"><a href="/watch?v=domJson0001"><img alt=""></a><h3>Minecraft</h3></ytm-video-with-context-renderer></ytm-comment-thread-renderer>`;
+        document.body.appendChild(box);
+    }, JSON.stringify({ responseContext: {}, contents: { itemSectionRenderer: { contents: [fVideo('domJson0001', 'Video one', 'UCdomjson000000000000001'), fVideo('domOk000001', 'Fine', OTHER_ID)] } } }));
+    const all = ['ownSection', 'ownTitle', 'd1', 'd2', 'd3', 'd4', 'header', 'comment', 'inComment'];
+    const before = await hidden(page, all);
+    check('nothing is hidden before a block', Object.keys(before).every((k) => before[k] === false), before);
+    await page.evaluate(() => window.__streamShield.setConfig({ filters: { channels: [{ i: 'UCdomjson000000000000001' }, { i: 'UCdomlink000000000000001' }], words: ['minecraft'] } }));
+    const after = await hidden(page, all);
+    check('drawn items are hidden at once: by the channel noted from the answer, by a channel link, by a word',
+        after.d1 === true && after.d2 === true && after.d3 === true && after.d4 === false, after);
+    check("the page's own title, its channel header and the comments are never hidden",
+        after.ownSection === false && after.ownTitle === false && after.header === false && after.comment === false && after.inComment === false, after);
+    // YouTube reuses the element for another video: shown again.
+    await page.evaluate(() => document.querySelector('#d1 a').setAttribute('href', '/watch?v=domOk000002'));
+    await tickNow(page);
+    check('an element reused for another video shows again', (await hidden(page, ['d1'])).d1 === false);
+    await page.evaluate(() => window.__streamShield.setConfig({ filters: { channels: [], words: [] } }));
+    const cleared = await hidden(page, all);
+    check('unblocked: everything shows again', Object.keys(cleared).every((k) => cleared[k] === false), cleared);
+    check('no filtering mark left on the page', !(await page.evaluate(() => document.documentElement.classList.contains('ss-filtering'))));
+    await context.close();
+}
+{
+    const { context, page } = await openWatchPage({ filters: FILTERS }, 'https://music.youtube.com/watch?v=abc123def45');
+    const kept = await page.evaluate((text) => JSON.parse(text).contents.itemSectionRenderer.contents.length,
+        JSON.stringify({ responseContext: {}, contents: { itemSectionRenderer: { contents: [fVideo('blkId000001', 'Minecraft', BLOCKED_ID)] } } }));
+    check('YouTube Music: nothing is filtered', kept === 1, kept);
+    await context.close();
+}
+{
+    // The Shorts tab: sequence entries of blocked channels go; a filtered Short is skipped as it comes on screen.
+    const { context, page } = await openShortsPage({ filters: { channels: [{ i: BLOCKED_ID }], words: ['minecraft'], ai: true } });
+    const entry = (id, channel) => ({ command: { reelWatchEndpoint: channel ? { videoId: id, params: reelParams(channel) } : { videoId: id } } });
+    const seq = await page.evaluate((text) => JSON.parse(text).entries.map((e) => e.command.reelWatchEndpoint.videoId),
+        JSON.stringify({ responseContext: {}, entries: [entry('seqOk000001', OTHER_ID), entry('seqBlk00001', BLOCKED_ID), entry('seqNoPar001'),
+            entry('aiShort0001', OTHER_ID), entry('cleanShort1', OTHER_ID), entry('back0000001', OTHER_ID), entry('back0000002', OTHER_ID)] }));
+    check("Shorts tab: entries of a blocked channel leave every sequence YouTube sends",
+        seq.join(',') === 'seqOk000001,seqNoPar001,aiShort0001,cleanShort1,back0000001,back0000002', seq);
+    await page.evaluate(() => {
+        const nav = document.createElement('shorts-carousel');
+        nav.innerHTML = '<div class="hidden-a11y-nav ytShortsCarouselShortsA11yNav"><button class="ytShortsCarouselShortsA11yNavButton" id="navPrev">Previous video</button>' +
+            '<button class="ytShortsCarouselShortsA11yNavButton" id="navNext">Next video</button></div>';
+        document.body.appendChild(nav);
+        window.__nav = [];
+        document.getElementById('navPrev').addEventListener('click', () => window.__nav.push('prev'));
+        document.getElementById('navNext').addEventListener('click', () => window.__nav.push('next'));
+    });
+    const reel = (id, title, ai) => JSON.stringify({ responseContext: {}, playerResponse: shortPlayerResponse(id, OTHER_ID, 'Other'),
+        engagementPanels: ai ? [{ engagementPanelSectionListRenderer: { content: { structuredDescriptionContentRenderer: { items: [
+            { howThisWasMadeSectionViewModel: { sectionTitle: { content: 'How this was made' }, bodyHeader: { content: 'Mit KI erstellt' },
+                bodyText: { content: '…', commandRuns: [{ onTap: { innertubeCommand: { urlEndpoint: { url: '//support.google.com/youtube/answer/15447836?hl=de' } } } }] } } }] } } } }] : [] })
+        .replace('"Short ' + id + '"', JSON.stringify(title));
+    const swipe = async (id, text) => {
+        await page.evaluate(({ id, text }) => {
+            if (text) JSON.parse(text);
+            history.replaceState({}, '', '/shorts/' + id);
+        }, { id, text });
+        await sleep(150);
+        return page.evaluate(() => window.__nav.slice());
+    };
+    // The Short the tab started on is never skipped, even once its channel is blocked.
+    await page.evaluate(() => window.__streamShield.setConfig({ filters: { channels: [{ i: 'UCblocked000000000000001' }, { i: 'UCshortchannel0000000001' }], words: ['minecraft'], ai: true } }));
+    await sleep(100);
+    check('Shorts tab: the Short the tab started on is never skipped', (await page.evaluate(() => window.__nav.length)) === 0);
+    let nav = await swipe('seqOk000001', reel('seqOk000001', 'Minecraft speedrun', false));
+    check('Shorts tab: a Short with a filtered word is skipped forward as it comes on screen', nav.join(',') === 'next', nav);
+    nav = await swipe('aiShort0001', reel('aiShort0001', 'A pretty cat', true));
+    check('Shorts tab: a Short YouTube labels "Made with AI" (any language) is skipped with the switch on', nav.join(',') === 'next,next', nav);
+    nav = await swipe('cleanShort1', reel('cleanShort1', 'A pretty cat', false));
+    check('Shorts tab: other Shorts play', nav.join(',') === 'next,next', nav);
+    await swipe('back0000002', reel('back0000002', 'Fine', false));
+    nav = await swipe('back0000001', reel('back0000001', 'minecraft again', false));
+    check('Shorts tab: swiping back onto a filtered Short skips it backwards', nav.join(',') === 'next,next,prev', nav);
+    await page.evaluate(() => window.__streamShield.setConfig({ filters: { channels: [], words: [], ai: false } }));
+    await page.evaluate((text) => JSON.parse(text), reel('aiShort0002', 'Another', true));
+    nav = await swipe('aiShort0002', null);
+    check('Shorts tab: with the switch off a Short made with AI plays', nav.join(',') === 'next,next,prev', nav);
+    const stats = await page.evaluate(() => window.__streamShield.internals.filters());
+    check('Shorts tab: counted for diagnostics', stats.reels === 1 && stats.skipped === 2 && stats.aiSkipped === 1, stats);
+    // A Short the app opens is never skipped.
+    await page.evaluate(() => window.__streamShield.setConfig({ filters: { channels: [], words: ['minecraft'], ai: false } }));
+    await page.evaluate((text) => JSON.parse(text), reel('opened00001', 'Minecraft opened from a link', false));
+    await page.evaluate(() => window.__streamShield.openInPage('https://m.youtube.com/shorts/opened00001'));
+    await sleep(150);
+    check('Shorts tab: a Short the app opened plays even when it matches', (await page.evaluate(() => window.__nav.length)) === 3);
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
 console.log('Idempotence');
 {
     const { context, page } = await openWatchPage();
