@@ -51,6 +51,9 @@ import com.example.download.OfflineStorage
 import com.example.download.SmartDownloads
 import com.example.ui.components.EmptyState
 import com.example.ui.components.MenuAction
+import com.example.ui.components.LocalVideoMenuActions
+import com.example.ui.components.blockChannelAction
+import com.example.ui.DownloadTarget
 import com.example.ui.components.OverflowMenu
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.BrandAccent
@@ -221,9 +224,15 @@ private fun OfflineRow(
                 )
             }
         }
+        // Downloads are the person's own and stay listed; blocking hides the channel elsewhere.
+        val block = blockChannelAction(
+            DownloadTarget(item.videoId, item.title, item.channelName, item.channelId),
+            LocalVideoMenuActions.current?.blockChannel
+        )
         val actions = buildList {
             if (item.status == OfflineStatus.FAILED.name) add(MenuAction("Retry", Icons.Default.Refresh) { onRetry(item) })
             add(MenuAction(if (item.isDone) "Delete download" else "Cancel download", Icons.Default.Delete) { onDelete(item) })
+            if (block != null) add(block)
         }
         OverflowMenu(actions)
     }

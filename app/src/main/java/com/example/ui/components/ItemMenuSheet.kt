@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddToQueue
+import androidx.compose.material.icons.filled.PersonOff
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Download
@@ -67,10 +68,21 @@ class VideoMenuActions(
     val download: (DownloadTarget) -> Unit,
     val share: (DownloadTarget) -> Unit,
     val playNext: ((DownloadTarget) -> Unit)? = null,
-    val addToQueue: ((DownloadTarget) -> Unit)? = null
+    val addToQueue: ((DownloadTarget) -> Unit)? = null,
+    /** "Block channel": the video's channel is hidden wherever videos are listed (null: not offered). */
+    val blockChannel: ((DownloadTarget) -> Unit)? = null
 )
 
 val LocalVideoMenuActions = staticCompositionLocalOf<VideoMenuActions?> { null }
+
+/**
+ * "Block channel" as a row's own action, for lists whose ⋮ menu is built by hand (the library's
+ * lists, the Music tab's rows); [block] is `LocalVideoMenuActions.current?.blockChannel`. Null
+ * without it or without a channel.
+ */
+fun blockChannelAction(video: DownloadTarget, block: ((DownloadTarget) -> Unit)?): MenuAction? =
+    if (block == null || (!video.channelId.startsWith("UC") && video.channelName.isBlank())) null
+    else MenuAction("Block channel", Icons.Default.PersonOff) { block(video) }
 
 /**
  * "Play next" and "Add to queue" for [video], for lists whose ⋮ menu is their own list of actions
@@ -179,6 +191,11 @@ fun ItemMenuSheet(
                     SheetRow(action.icon, action.label, testTag = "menu_" + action.label.lowercase().replace(' ', '_')) {
                         close(action.onClick)
                     }
+                }
+                // Last, as YouTube's channel-wide actions are ("Don't recommend channel").
+                val block = videoActions?.blockChannel
+                if (block != null && video != null && (video.channelId.startsWith("UC") || video.channelName.isNotBlank())) {
+                    SheetRow(Icons.Default.PersonOff, "Block channel", testTag = "menu_block_channel") { close { block(video) } }
                 }
             }
         }

@@ -29,6 +29,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.example.ai.AskUiState
 import com.example.ai.GeminiClient
@@ -150,12 +151,18 @@ class SettingsScreenTest {
         scrollTo("settings_diagnostics_row")
         compose.onNodeWithTag("settings_diagnostics_row").assertIsDisplayed()
         // Below everything else, the Backup card's last row included: Diagnostics is the list's
-        // last item, so the list does not scroll past it. (By now the Backup card can be out of
-        // view, unplaced, so its position is not compared.)
-        val diagnosticsTop = compose.onNodeWithTag("settings_diagnostics_row").getUnclippedBoundsInRoot().top
+        // last item, so at the list's end nothing is below it but its card's edge and the list's
+        // padding (any row is 56 dp or more), and the list does not scroll past it. (By now the
+        // Backup card can be out of view, unplaced, so its position is not compared. Where
+        // scrolling to the row stops depends on the cards above it, so the end is reached first.)
         compose.onNodeWithTag("settings_list").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 2_000f) }
         compose.waitForIdle()
-        assertEquals(diagnosticsTop, compose.onNodeWithTag("settings_diagnostics_row").getUnclippedBoundsInRoot().top)
+        compose.onNodeWithTag("settings_diagnostics_row").assertIsDisplayed()
+        val atEnd = compose.onNodeWithTag("settings_diagnostics_row").getUnclippedBoundsInRoot()
+        assertTrue(compose.onNodeWithTag("settings_list").getUnclippedBoundsInRoot().bottom - atEnd.bottom < 40.dp)
+        compose.onNodeWithTag("settings_list").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 2_000f) }
+        compose.waitForIdle()
+        assertEquals(atEnd.top, compose.onNodeWithTag("settings_diagnostics_row").getUnclippedBoundsInRoot().top)
         compose.onNodeWithTag("setting_show_start_time_switch").assertDoesNotExist()
         compose.onNodeWithTag("diagnostics_copy").assertDoesNotExist()
         compose.onAllNodesWithText("Last video start").assertCountEquals(0)

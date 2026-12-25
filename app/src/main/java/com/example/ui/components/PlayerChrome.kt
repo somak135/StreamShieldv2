@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.NotInterested
+import androidx.compose.material.icons.filled.PersonOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
@@ -477,7 +478,11 @@ fun VideoActionsSheet(
     onCreatePlaylist: (String) -> Unit,
     onToggleNotInterested: () -> Unit,
     onShare: () -> Unit,
-    onDownload: () -> Unit
+    onDownload: () -> Unit,
+    /** The video's channel is blocked (Settings → Filters); the video itself plays. */
+    channelBlocked: Boolean = false,
+    /** "Block channel" / undo; null: not offered. */
+    onToggleBlockChannel: (() -> Unit)? = null
 ) {
     var creating by remember { mutableStateOf(false) }
     ModalBottomSheet(
@@ -537,6 +542,18 @@ fun VideoActionsSheet(
                     onClick = onToggleNotInterested,
                     testTag = "action_not_interested"
                 )
+            }
+            if (onToggleBlockChannel != null) {
+                item {
+                    ActionRow(
+                        icon = Icons.Default.PersonOff,
+                        label = if (channelBlocked) "Channel blocked (undo)" else "Block channel",
+                        highlighted = channelBlocked,
+                        enabled = actions.channelId.isNotBlank() || actions.channelName.isNotBlank(),
+                        onClick = onToggleBlockChannel,
+                        testTag = "action_block_channel"
+                    )
+                }
             }
             item {
                 HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))

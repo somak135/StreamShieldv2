@@ -105,7 +105,7 @@ class ShortsPageController(
         activity.lifecycleScope.launch { viewModel.shortsOpenRequests.collect { url -> open(url) } }
         activity.lifecycleScope.launch { viewModel.shortsReleaseRequests.collect { release() } }
         activity.lifecycleScope.launch {
-            combine(viewModel.preferences, viewModel.appVisible, viewModel.shortsActive) { _, _, _ -> currentConfigJson() }
+            combine(viewModel.pagePreferences, viewModel.appVisible, viewModel.shortsActive) { _, _, _ -> currentConfigJson() }
                 .distinctUntilChanged().collect { pushConfig(it) }
         }
         activity.lifecycleScope.launch { viewModel.subscriptionsChanged.collect { runPageCommand("refreshSubscribeButtons()") } }

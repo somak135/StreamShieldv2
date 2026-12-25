@@ -121,6 +121,7 @@ fun HomeScreen(
     feedRefreshing: Boolean,
     hasSubscriptions: Boolean,
     subscribedChannels: Set<String>,
+    /** The whole watch history: which channels were watched already (New to you). */
     history: List<WatchedVideo>,
     recentSearches: List<SearchHistoryEntity>,
     chips: List<HomeChip>,
@@ -133,6 +134,11 @@ fun HomeScreen(
     onDeleteSearch: (String) -> Unit,
     /** Suggestions for what is typed in the search, and each change of it. */
     searchSuggestions: List<String> = emptyList(),
+    /**
+     * The Watched chip's videos: [history] without blocked channels and filtered words. Only
+     * the cards are filtered: a channel still counts as watched for New to you.
+     */
+    watched: List<WatchedVideo> = history,
     onSearchQuery: (String) -> Unit = {},
     onOpenVideo: (videoId: String, startSec: Int) -> Unit,
     onOpenChannel: (channelId: String) -> Unit,
@@ -212,8 +218,8 @@ fun HomeScreen(
                     )
                 }
                 HomeChipKind.WATCHED -> {
-                    val cards = remember(history, now) {
-                        HomeChipRule.watched(history.map { it.toPast() }, now).map { p ->
+                    val cards = remember(watched, now) {
+                        HomeChipRule.watched(watched.map { it.toPast() }, now).map { p ->
                             val times = if (p.playCount >= 2) "watched ${p.playCount} times" else "watched"
                             Card(
                                 p.videoId, p.title, p.channelId, p.channelName,

@@ -52,7 +52,7 @@ class BrowsePageController(
     init {
         configureWebView()
         activity.lifecycleScope.launch {
-            combine(viewModel.preferences, viewModel.appVisible) { prefs, visible ->
+            combine(viewModel.pagePreferences, viewModel.appVisible) { prefs, visible ->
                 AdBlockShieldEngine.configJson(prefs, inPip = false, role = ROLE, appVisible = visible, pull = "refresh")
             }.distinctUntilChanged().collect { pushConfig(it) }
         }

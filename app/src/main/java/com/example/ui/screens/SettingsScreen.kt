@@ -201,6 +201,11 @@ fun SettingsScreen(
     /** Channels hidden with "Don't recommend channel". */
     hiddenChannels: Int = 0,
     onShowHiddenChannels: () -> Unit = {},
+    /** Filters: blocked channels (`preferences.blockedChannels`), word filters, Shorts made with AI. */
+    onUnblockChannel: (com.example.data.BlockedChannel) -> Unit = {},
+    onAddWordFilter: (String) -> Unit = {},
+    onRemoveWordFilter: (String) -> Unit = {},
+    onToggleSkipAiShorts: (Boolean) -> Unit = {},
     /** Home's and the Music tab's last week and what their rankings learned (null: being read). */
     recStats: Pair<RecStats, RecStats>? = null,
     /** Ask about videos (Gemini): a key is saved, and the last key check's result. */
@@ -440,6 +445,18 @@ fun SettingsScreen(
                         onSaveKey = onSaveGeminiKey,
                         onCheckKey = onCheckGeminiKey,
                         onOpenLanguage = { showAskLanguage = true }
+                    )
+                }
+
+                item {
+                    FiltersCard(
+                        channels = preferences.blockedChannels,
+                        words = preferences.wordFilters,
+                        skipAiShorts = preferences.skipAiShorts,
+                        onUnblock = onUnblockChannel,
+                        onAddWord = onAddWordFilter,
+                        onRemoveWord = onRemoveWordFilter,
+                        onToggleSkipAiShorts = onToggleSkipAiShorts
                     )
                 }
 

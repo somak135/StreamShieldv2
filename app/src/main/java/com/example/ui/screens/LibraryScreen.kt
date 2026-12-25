@@ -75,6 +75,8 @@ import com.example.ui.components.CrashCard
 import com.example.ui.components.EmptyState
 import com.example.ui.components.ReleaseNoticeCard
 import com.example.ui.components.MenuAction
+import com.example.ui.components.LocalVideoMenuActions
+import com.example.ui.components.blockChannelAction
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.VideoCard
 import com.example.ui.components.VideoRow
@@ -466,9 +468,11 @@ private fun HistoryList(
                     durationSec = video.durationSec,
                     progress = video.watchedFraction,
                     onClick = { onOpenVideo(video.videoId, if (video.watchedFraction < 0.9f) video.positionSec else 0) },
-                    menu = queueActions + listOf(
+                    menu = queueActions + listOfNotNull(
                         MenuAction("Download", Icons.Default.Download) { onDownload(target) },
-                        MenuAction("Remove from history", Icons.Default.Delete) { onDelete(video.videoId) }
+                        MenuAction("Remove from history", Icons.Default.Delete) { onDelete(video.videoId) },
+                        // The history itself is not filtered (it is the person's own).
+                        blockChannelAction(target, LocalVideoMenuActions.current?.blockChannel)
                     )
                 )
             }
@@ -531,12 +535,15 @@ private fun PlaylistDetail(
                 // Play next / Add to queue: videos only (a music playlist's songs have YouTube
                 // Music's own queue; Shorts saved or liked in the Shorts tab play there).
                 val queueActions = queueMenuActions(target)
+                val block = blockChannelAction(target, LocalVideoMenuActions.current?.blockChannel)
                 val menu = buildList {
                     addAll(queueActions)
                     add(MenuAction("Download", Icons.Default.Download) { onDownload(target) })
                     if (index > 0) add(MenuAction("Move up", Icons.Default.ArrowUpward) { onMove(items, index, -1) })
                     if (index < items.lastIndex) add(MenuAction("Move down", Icons.Default.ArrowDownward) { onMove(items, index, 1) })
                     add(MenuAction("Remove", Icons.Default.Delete) { onRemove(video.videoId) })
+                    // Playlists are not filtered (they are the person's own).
+                    if (block != null) add(block)
                 }
                 VideoRow(
                     videoId = video.videoId,

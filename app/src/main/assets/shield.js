@@ -40,6 +40,8 @@
  *      on video pages go to the Shorts tab while "Hide Shorts" is off.
  *  18. Video quality (config.quality, section 4): the app's choice for Wi-Fi or mobile data on
  *      m.youtube.com's videos, and the lowest while only the sound plays.
+ *  19. Blocked channels and word filters (config.filters): their videos leave YouTube's lists and
+ *      the Shorts feed; optionally, Shorts YouTube labels "Made with AI" are skipped.
  *
  * Native side talks to this script through window.__streamShield.* and receives events through
  * window.StreamShieldBridge (an @JavascriptInterface object).
@@ -64,6 +66,7 @@
     // one and the page holds its own autoplay back (waitForAppQueue).
     // quality: YouTube's name for the video quality chosen for the network in use ('auto': YouTube
     // chooses; section 4, "video quality").
+    // filters: blocked channels and word filters, and "Skip Shorts made with AI" (section 19).
     var config = { adBlock: true, bgPlay: true, speed: 1.0, pip: false, sponsorSkip: true, autoplay: true, role: 'player', appVisible: true, pull: 'off', hold: false, ask: false, hideShorts: false, originalAudio: false, appQueue: false, quality: 'auto' };
     try {
         if (bridge && bridge.getConfig) {
@@ -303,6 +306,8 @@
             if (value && typeof value === 'object') {
                 if (AVATAR_KEYS[key]) {
                     try { noteAvatarRenderer(key, value); } catch (e) {}
+                } else if (key === 'browseEndpoint') {
+                    noteHandleChannel(value);
                 }
                 if (AD_RENDERER_KEYS[key]) {
                     delete node[key];
@@ -475,8 +480,21 @@
             return;
         }
         try { noteChannel(obj); } catch (e) {}
+        // The related list goes to Home's For you as YouTube sent it (the app leaves blocked
+        // channels out of its own lists after ranking; the reviewed rule sees what YouTube relates).
+        if (isPlayerRole()) try {
+            reportRelatedOf(obj);
+            if (obj.response) reportRelatedOf(obj.response);
+            if (obj.watchNextResponse) reportRelatedOf(obj.watchNextResponse);
+        } catch (e) {}
+        // Blocked channels and word filters (section 19): before the page reads the lists.
+        if (filterState.active) try { filterLists(obj); } catch (e) {}
         try { dropAppDialogs(obj); } catch (e) {}
-        if (isShortsRole()) try { steerShortsSequence(obj); } catch (e) {}
+        if (isShortsRole()) try {
+            steerShortsSequence(obj);
+            dropBlockedReels(obj);
+            if (filterState.active || filterState.ai) noteReel(obj);
+        } catch (e) {}
         // The Shorts tab reports no related lists (Home's For you) and no bot check (the page
         // shows YouTube's own message there).
         if (isPlayerRole()) try {
@@ -919,10 +937,9 @@
             }
         }
         if (!currentId) return;
+        // (A video's related list was reported before the filters ran: reportRelatedOf.)
         if (musicNext) {
             try { reportMusicQueue(queues, currentId); } catch (e) {}
-        } else {
-            try { reportRelated(obj, currentId); } catch (e) {}
         }
         // The current video's entry, found by id: contents can be a window of a long playlist, and
         // currentIndex is the position in the whole playlist, not in contents.
@@ -935,6 +952,12 @@
             }
         }
         var next = found.playlist || panel || found.autoplay;
+        // YouTube's pick from a blocked channel or with a filtered word (section 19): the first
+        // video left in the list instead.
+        if (next && next === found.autoplay && videoFiltered(next.videoId)) {
+            next = firstListedEndpoint(obj, currentId);
+            filterStats.autoplay++;
+        }
         if (!next || next.videoId === currentId) return;
         if (!nextByVideo[currentId]) {
             nextByVideoKeys.push(currentId);
@@ -1006,6 +1029,15 @@
             age: runsText(r.publishedTimeText)
         };
     }
+    // A watch-next answer of m.youtube.com (not YouTube Music's, whose queue is reported by
+    // captureNextVideo): its related list, read before the filters take anything out of it.
+    function reportRelatedOf(obj) {
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return;
+        if (obj.contents && obj.contents.singleColumnMusicWatchNextResultsRenderer) return;
+        var current = endpointOf(obj.currentVideoEndpoint);
+        if (current && current.videoId) reportRelated(obj, current.videoId);
+    }
+
     function reportRelated(obj, currentId) {
         if (isMusicSite() || isBrowsePage() || reportedRelated[currentId]) return;
         var byId = Object.create(null);
@@ -1184,6 +1216,610 @@
         } catch (e) {}
     }
 
+    // ---------------------------------------------------------------------------------------
+    // 19. Blocked channels and word filters (config.filters; Settings → Filters)
+    // ---------------------------------------------------------------------------------------
+    // The app filters its own lists (ContentFilter.kt); this does YouTube's pages, matching the
+    // same way: a channel by its id or handle, by its name only when the video names neither (two
+    // channels can share a name) or when it was blocked by name alone; a word or phrase as a whole
+    // word of the title (both NFKC, lower case, plain quotes, single spaces), inside longer text in
+    // scripts written without spaces (Chinese, Japanese, Korean, Thai, Lao, Khmer, Burmese).
+    // - Lists in YouTube's answers (search, channels, under videos, end screens, continuations)
+    //   lose the matching items before the page sees them (Home's For you gets the related list
+    //   whole: reportRelatedOf runs first), in one walk per answer, and only while
+    //   something is blocked or filtered. Never on YouTube Music, in a playlist being played (it
+    //   plays as made), the page's own parts (title, channel header, description, comments), or a
+    //   blocked channel's own videos on its own page. Each item's channel and title are noted by
+    //   video id for the next point.
+    // - Items drawn before the filters changed are hidden by stylesheet and marks (.ss-blocked) in
+    //   the tidy pass, only when the page is seen: by what was noted, else by what the item shows
+    //   (its /@handle link turned into the channel id with the links every answer carried).
+    // - A title YouTube translated is also matched as the original the page shows (section 1/3).
+    // - A whole page's answer is read before m.youtube changes the address, so only a
+    //   continuation counts as the channel page shown.
+    // - Autoplay: YouTube's pick for after the video, when it is filtered, gives way to the first
+    //   video left in the list (the app's background autoplay; YouTube's own countdown keeps its).
+    // - The Shorts tab: its sequence names each Short only by id, but the entry's params (a
+    //   protobuf) hold the Short's channel id (checked on 17 live entries, 24 Dec 2026), so
+    //   entries of blocked channels are dropped. A Short whose own data matches (its title, its
+    //   channel, or with config.filters.ai YouTube's "Made with AI" label, which is only on the
+    //   video's own page) is skipped when it comes on screen, as a swipe would: the page's own
+    //   hidden "Next video" / "Previous video" buttons, in the direction the person was going.
+    //   The Short the tab started on or the app opened is never skipped.
+    // A video opened directly (a link, the app's lists) is never touched: its player response,
+    // its own page parts and the Short opened stay.
+    function unicodeRe(source, flags, fallback) {
+        try { return new RegExp(source, flags); } catch (e) { return fallback; }
+    }
+    var WORD_CHAR = unicodeRe('[\\p{L}\\p{N}\\p{M}]', 'u', /[A-Za-z0-9\u00C0-\u024F\u0370-\u1FFF]/);
+    var NO_SPACE_SCRIPT = unicodeRe('[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}' +
+        '\\p{Script=Thai}\\p{Script=Lao}\\p{Script=Khmer}\\p{Script=Myanmar}]', 'u', /[\u0E00-\u0FFF\u1000-\u109F\u1780-\u17FF\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/);
+    var FILTER_SPACES = unicodeRe('[\\s\\p{Z}]+', 'gu', /\s+/g);
+    var filterState = { key: '', active: false, ai: false, version: 0, ids: {}, handles: {}, names: {}, lone: {}, words: [] };
+    var filterStats = { pruned: 0, marked: 0, reels: 0, skipped: 0, ai: 0, autoplay: 0 };
+    var filterInfo = Object.create(null);   // video id -> { c: channel id, h: handle, n: name, t: title }
+    var filterInfoCount = 0;
+    var FILTER_INFO_MAX = 3000;
+    // Channel ids by handle, noted from the channel links in every answer (the ad walk, section 2,
+    // also while nothing is filtered): m.youtube's items link their channel as /@handle, and a
+    // channel blocked from the app's menus is known by its id. Items drawn before a block are
+    // matched through it (domItemFiltered).
+    var handleChannels = Object.create(null);
+    var handleChannelCount = 0;
+    var HANDLE_CHANNELS_MAX = 5000;
+    var filteredObjects = typeof WeakMap === 'function' ? new WeakMap() : null;
+    // Video items of YouTube's lists (m.youtube.com, and www's forms).
+    var FILTER_ITEM_KEYS = { videoWithContextRenderer: 1, compactVideoRenderer: 1, videoRenderer: 1, gridVideoRenderer: 1,
+        videoCardRenderer: 1, reelItemRenderer: 1, shortsLockupViewModel: 1, lockupViewModel: 1, endScreenVideoRenderer: 1 };
+    // Not walked: the player response, a playlist being played, playlist pages (each plays as
+    // made), the page's panels (description, comments), YouTube's entity store and header.
+    var FILTER_SKIP_KEYS = { playerResponse: 1, playlist: 1, playlistPanelRenderer: 1, playlistVideoListRenderer: 1,
+        engagementPanels: 1, frameworkUpdates: 1, microformat: 1, topbar: 1 };
+    // Parts of an item that may name other channels than its own.
+    var ITEM_CHANNEL_SKIP = { menu: 1, menuOnTap: 1, menuButton: 1, detailedMetadataSnippets: 1, descriptionSnippet: 1,
+        thumbnailOverlays: 1, inlinePlaybackEndpoint: 1, accessibility: 1, loggingDirectives: 1 };
+
+    function ownKey(o, k) {
+        return Object.prototype.hasOwnProperty.call(o, k);
+    }
+
+    function noteHandleChannel(be) {
+        var url = be.canonicalBaseUrl;
+        if (typeof url !== 'string' || url.charAt(1) !== '@' || url.charAt(0) !== '/') return;
+        var id = be.browseId;
+        if (typeof id !== 'string' || id.length !== 24 || id.indexOf('UC') !== 0) return;
+        // As the address shows it (the DOM link is the same text); normHandle only when matching.
+        if (handleChannels[url] === id) return;
+        if (!(url in handleChannels)) {
+            if (handleChannelCount >= HANDLE_CHANNELS_MAX) {
+                handleChannels = Object.create(null);
+                handleChannelCount = 0;
+            }
+            handleChannelCount++;
+        }
+        handleChannels[url] = id;
+    }
+
+    function normText(s) {
+        s = String(s == null ? '' : s);
+        if (!s) return '';
+        try { s = s.normalize('NFKC'); } catch (e) {}
+        return s.toLowerCase().replace(/[\u2018\u2019\u201B\u2032]/g, "'").replace(/[\u201C\u201D\u2033]/g, '"')
+            .replace(FILTER_SPACES, ' ').trim();
+    }
+
+    function normHandle(h) {
+        h = String(h == null ? '' : h).trim();
+        if (!h) return '';
+        h = h.slice(h.lastIndexOf('/') + 1);
+        try { h = decodeURIComponent(h); } catch (e) {}
+        h = h.replace(/^@/, '').trim();
+        if (!h) return '';
+        try { h = h.normalize('NFKC'); } catch (e) {}
+        return '@' + h.toLowerCase();
+    }
+
+    function isWordChar(ch) {
+        return !!ch && WORD_CHAR.test(ch);
+    }
+
+    function charBefore(t, i) {
+        var c = t.charCodeAt(i - 1);
+        return (c >= 0xDC00 && c <= 0xDFFF && i >= 2) ? t.slice(i - 2, i) : t.charAt(i - 1);
+    }
+
+    function charAtPoint(t, i) {
+        var c = t.charCodeAt(i);
+        return (c >= 0xD800 && c <= 0xDBFF && i + 1 < t.length) ? t.slice(i, i + 2) : t.charAt(i);
+    }
+
+    function wordPattern(word) {
+        var t = normText(word);
+        if (!t) return null;
+        var first = charAtPoint(t, 0);
+        var last = charBefore(t, t.length);
+        return { t: t, s: isWordChar(first) && !NO_SPACE_SCRIPT.test(first), e: isWordChar(last) && !NO_SPACE_SCRIPT.test(last) };
+    }
+
+    function wordIn(t, w) {
+        var from = 0;
+        while (from <= t.length - w.t.length) {
+            var i = t.indexOf(w.t, from);
+            if (i < 0) return false;
+            var end = i + w.t.length;
+            if ((!w.s || i === 0 || !isWordChar(charBefore(t, i))) && (!w.e || end >= t.length || !isWordChar(charAtPoint(t, end)))) return true;
+            from = i + 1;
+        }
+        return false;
+    }
+
+    function blockedChannel(id, handle, name) {
+        if (id && filterState.ids[id]) return true;
+        var h = normHandle(handle);
+        if (h && filterState.handles[h]) return true;
+        var n = normText(name);
+        if (!n) return false;
+        if (filterState.lone[n]) return true;
+        return !id && !h && !!filterState.names[n];
+    }
+
+    function blockedTitle(title) {
+        if (!filterState.words.length || !title) return false;
+        var t = normText(title);
+        for (var i = 0; i < filterState.words.length; i++) {
+            if (wordIn(t, filterState.words[i])) return true;
+        }
+        return false;
+    }
+
+    /** Reads config.filters again when it changed; true when it did. */
+    function rebuildFilters() {
+        var f = config.filters && typeof config.filters === 'object' ? config.filters : {};
+        var key = '';
+        try { key = JSON.stringify(f); } catch (e) {}
+        if (key === filterState.key) return false;
+        var next = { key: key, active: false, ai: !!f.ai, version: filterState.version + 1, ids: Object.create(null),
+            handles: Object.create(null), names: Object.create(null), lone: Object.create(null), words: [] };
+        var count = 0;
+        (Array.isArray(f.channels) ? f.channels : []).forEach(function (c) {
+            if (!c || typeof c !== 'object') return;
+            var id = typeof c.i === 'string' && c.i.indexOf('UC') === 0 ? c.i : '';
+            var h = normHandle(c.h);
+            var n = normText(c.n);
+            if (id) next.ids[id] = true;
+            if (h) next.handles[h] = true;
+            if (n) {
+                next.names[n] = true;
+                if (!id && !h) next.lone[n] = true;
+            }
+            if (id || h || n) count++;
+        });
+        (Array.isArray(f.words) ? f.words : []).forEach(function (w) {
+            var p = wordPattern(w);
+            if (p) next.words.push(p);
+        });
+        next.active = count > 0 || next.words.length > 0;
+        filterState = next;
+        return true;
+    }
+    rebuildFilters();
+
+    function jsonText(t) {
+        if (!t) return '';
+        if (typeof t === 'string') return t;
+        if (typeof t.content === 'string') return t.content;
+        return runsText(t);
+    }
+
+    function handleOf(url) {
+        return typeof url === 'string' && url.indexOf('/@') === 0 ? url : '';
+    }
+
+    function channelRun(text) {
+        var runs = text && text.runs;
+        if (!Array.isArray(runs)) return null;
+        for (var i = 0; i < runs.length; i++) {
+            var be = runs[i] && runs[i].navigationEndpoint && runs[i].navigationEndpoint.browseEndpoint;
+            if (be && typeof be.browseId === 'string' && CHANNEL_ID_RE.test(be.browseId)) {
+                return { c: be.browseId, h: handleOf(be.canonicalBaseUrl), n: String(runs[i].text || '') };
+            }
+        }
+        return null;
+    }
+
+    // A channel's browse endpoint anywhere in an item but its menus (a lockup has it in its avatar).
+    function channelIn(node, depth) {
+        if (!node || typeof node !== 'object' || depth > 10) return null;
+        var be = node.browseEndpoint;
+        if (be && typeof be.browseId === 'string' && CHANNEL_ID_RE.test(be.browseId)) {
+            return { c: be.browseId, h: handleOf(be.canonicalBaseUrl), n: '' };
+        }
+        for (var k in node) {
+            if (!ownKey(node, k) || ITEM_CHANNEL_SKIP[k]) continue;
+            var v = node[k];
+            if (v && typeof v === 'object') {
+                var found = channelIn(v, depth + 1);
+                if (found) return found;
+            }
+        }
+        return null;
+    }
+
+    // A Short's channel from its endpoint's params (a protobuf holding the channel id as text).
+    function reelChannel(reel) {
+        var p = reel && typeof reel.params === 'string' ? reel.params : '';
+        if (!p) return '';
+        try {
+            var bytes = atob(decodeURIComponent(p).replace(/-/g, '+').replace(/_/g, '/'));
+            var m = bytes.match(/UC[A-Za-z0-9_-]{22}/g);
+            return m && m.length === 1 ? m[0] : '';
+        } catch (e) {
+            return '';
+        }
+    }
+
+    function reelOf(r) {
+        return (r.onTap && r.onTap.innertubeCommand && r.onTap.innertubeCommand.reelWatchEndpoint) ||
+            (r.navigationEndpoint && r.navigationEndpoint.reelWatchEndpoint) || null;
+    }
+
+    function rememberFilterInfo(id, info) {
+        if (!(id in filterInfo)) {
+            if (filterInfoCount >= FILTER_INFO_MAX) {
+                filterInfo = Object.create(null);
+                filterInfoCount = 0;
+            }
+            filterInfoCount++;
+        }
+        filterInfo[id] = info;
+    }
+
+    function itemFilterInfo(r) {
+        var reel = reelOf(r);
+        var id = typeof r.videoId === 'string' ? r.videoId
+            : (typeof r.contentId === 'string' ? r.contentId : (reel && typeof reel.videoId === 'string' ? reel.videoId : ''));
+        var lockup = r.metadata && r.metadata.lockupMetadataViewModel;
+        var title = jsonText(r.headline) || jsonText(r.title) || (lockup && jsonText(lockup.title)) ||
+            (r.overlayMetadata && jsonText(r.overlayMetadata.primaryText)) || '';
+        var ch = channelRun(r.shortBylineText) || channelRun(r.longBylineText) || channelRun(r.ownerText) || channelIn(r, 0);
+        var info = { c: ch ? ch.c : '', h: ch ? ch.h : '', n: ch ? ch.n : '', t: title };
+        if (!info.c && reel) info.c = reelChannel(reel);
+        else if (info.c && info.h) noteHandleChannel({ browseId: info.c, canonicalBaseUrl: info.h });
+        if (!info.n) info.n = jsonText(r.shortBylineText) || jsonText(r.longBylineText) || jsonText(r.ownerText);
+        if (id) rememberFilterInfo(id, info);
+        info.id = id;
+        return info;
+    }
+
+    function filterItemOf(el) {
+        if (!el || typeof el !== 'object' || Array.isArray(el)) return null;
+        var k;
+        for (k in el) {
+            if (FILTER_ITEM_KEYS[k] && el[k] && typeof el[k] === 'object') return el[k];
+        }
+        var c = el.richItemRenderer && el.richItemRenderer.content;
+        if (c && typeof c === 'object') {
+            for (k in c) {
+                if (FILTER_ITEM_KEYS[k] && c[k] && typeof c[k] === 'object') return c[k];
+            }
+        }
+        return null;
+    }
+
+    // The original of a title YouTube translated, when this page knows it (section 1: the video's
+    // own player response, or YouTube's oEmbed for list items); the page shows that one.
+    function originalTitleOf(id) {
+        return (id && (originalTitles[id] || listTitles[id])) || '';
+    }
+
+    function titleKnown(id) {
+        return !!id && (id in originalTitles || id in listTitles);
+    }
+
+    /**
+     * [own]: the channel whose page this is; its own videos stay there. A filtered word in either
+     * the title YouTube sent or its original (shown when "Original audio and titles" restored it).
+     */
+    function infoFiltered(info, own, id) {
+        if (!(own && info.c === own) && blockedChannel(info.c, info.h, info.n)) return true;
+        if (blockedTitle(info.t)) return true;
+        var original = originalTitleOf(id);
+        return !!original && original !== info.t && blockedTitle(original);
+    }
+
+    function videoFiltered(id) {
+        var info = id && filterState.active ? filterInfo[id] : null;
+        return !!info && infoFiltered(info, '', id);
+    }
+
+    function onChannelPage() {
+        return /^\/(@|channel\/|c\/|user\/)/.test(location.pathname);
+    }
+
+    function ownChannelOf(obj) {
+        var m = (obj.metadata && obj.metadata.channelMetadataRenderer) ||
+            (obj.response && obj.response.metadata && obj.response.metadata.channelMetadataRenderer);
+        if (m && typeof m.externalId === 'string') return m.externalId;
+        // A continuation of the channel page shown (more of its videos as it scrolls). A whole page
+        // without the channel's data is another page, even while the address still names the
+        // channel: m.youtube reads the next page's answer before it changes the address (a search
+        // opened from a blocked channel's page keeps its filtering).
+        var r = obj.response && typeof obj.response === 'object' ? obj.response : obj;
+        var continuation = !r.contents && !r.header &&
+            !!(r.onResponseReceivedActions || r.onResponseReceivedEndpoints || r.onResponseReceivedCommands || r.continuationContents);
+        return continuation && pageChannel && onChannelPage() ? pageChannel.id : '';
+    }
+
+    function emptyList(a) {
+        return Array.isArray(a) && a.length === 0;
+    }
+
+    // A shelf or section whose list is empty (checked only after the walk took videos out of it).
+    function emptiedShelf(el) {
+        var s;
+        if ((s = el.gridShelfViewModel)) return emptyList(s.contents);
+        if ((s = el.reelShelfRenderer)) return emptyList(s.items);
+        if ((s = el.itemSectionRenderer)) return emptyList(s.contents);
+        if ((s = el.horizontalCardListRenderer)) return emptyList(s.cards);
+        if ((s = el.shelfRenderer)) {
+            var c = s.content || {};
+            var list = c.verticalListRenderer || c.horizontalListRenderer || c.expandedShelfContentsRenderer;
+            return !!list && emptyList(list.items);
+        }
+        if ((s = el.richSectionRenderer) && s.content && s.content.richShelfRenderer) return emptyList(s.content.richShelfRenderer.contents);
+        return false;
+    }
+
+    /** Returns the number of videos taken out below [node]. */
+    function pruneFiltered(node, depth, own) {
+        if (!node || typeof node !== 'object' || depth > MAX_WALK_DEPTH) return 0;
+        var removed = 0;
+        if (Array.isArray(node)) {
+            for (var i = node.length - 1; i >= 0; i--) {
+                var item = filterItemOf(node[i]);
+                if (item) {
+                    var info = itemFilterInfo(item);
+                    if (infoFiltered(info, own, info.id)) {
+                        node.splice(i, 1);
+                        removed++;
+                        filterStats.pruned++;
+                    }
+                } else {
+                    var inside = pruneFiltered(node[i], depth + 1, own);
+                    removed += inside;
+                    // A shelf whose videos all went goes too: its title stayed alone (an empty
+                    // "Shorts" shelf, which Hide Shorts no longer recognised without its Shorts).
+                    if (inside > 0 && node[i] && typeof node[i] === 'object' && emptiedShelf(node[i])) node.splice(i, 1);
+                }
+            }
+            return removed;
+        }
+        for (var key in node) {
+            if (!ownKey(node, key) || FILTER_SKIP_KEYS[key]) continue;
+            var value = node[key];
+            if (value && typeof value === 'object') removed += pruneFiltered(value, depth + 1, own);
+        }
+        return removed;
+    }
+
+    /** Takes the filtered videos out of a YouTube answer's lists (in place, once per answer and filters). */
+    function filterLists(obj) {
+        if (!filterState.active || isMusicSite() || isShortsRole() || isPlayerResponse(obj)) return;
+        if (filteredObjects) {
+            if (filteredObjects.get(obj) === filterState.version) return;
+            filteredObjects.set(obj, filterState.version);
+        }
+        pruneFiltered(obj, 0, ownChannelOf(obj));
+    }
+
+    /** The first video left in a watch-next answer's list (not [currentId]), for autoplay. */
+    function firstListedEndpoint(obj, currentId) {
+        var found = null;
+        (function walk(node, depth) {
+            if (found || !node || typeof node !== 'object' || depth > MAX_WALK_DEPTH) return;
+            if (Array.isArray(node)) {
+                for (var i = 0; i < node.length && !found; i++) walk(node[i], depth + 1);
+                return;
+            }
+            for (var key in node) {
+                if (found) return;
+                if (!ownKey(node, key) || FILTER_SKIP_KEYS[key]) continue;
+                var value = node[key];
+                if (!value || typeof value !== 'object') continue;
+                if (key === 'videoWithContextRenderer' || key === 'compactVideoRenderer') {
+                    var e = endpointOf(value);
+                    if (e && e.videoId !== currentId && !videoFiltered(e.videoId)) found = e;
+                    continue;
+                }
+                walk(value, depth + 1);
+            }
+        })(obj, 0);
+        return found;
+    }
+
+    // ---- Items drawn before the filters changed (tidy pass, page seen) ----
+    var FILTERS_CSS = 'html.ss-filtering .ss-blocked { display: none !important; }';
+    var FILTER_ITEMS = 'ytm-video-with-context-renderer, ytm-compact-video-renderer, ytm-video-card-renderer, ' +
+        'yt-lockup-view-model, ytm-rich-item-renderer, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, ytm-reel-item-renderer';
+    var filterMarks = 0;
+
+    function domItemId(el) {
+        var a = el.querySelector('a[href*="watch?v="]');
+        var m = a && /[?&]v=([A-Za-z0-9_-]{11})/.exec(a.getAttribute('href') || '');
+        if (m) return m[1];
+        a = el.querySelector(SHORTS_LINK);
+        m = a && /\/shorts\/([A-Za-z0-9_-]{11})/.exec(a.getAttribute('href') || '');
+        return m ? m[1] : '';
+    }
+
+    function domItemFiltered(el, id) {
+        var info = filterInfo[id];
+        if (!info) {
+            // From an answer read before anything was filtered: what the item itself shows.
+            // A /@handle link names its channel id through the links YouTube's answers carried.
+            var titleEl = itemTitleElement(el);
+            var link = el.querySelector('a[href^="/@"], a[href^="/channel/UC"]');
+            var href = link ? String(link.getAttribute('href') || '') : '';
+            var byId = /^\/channel\/(UC[A-Za-z0-9_-]{22})/.exec(href);
+            var byHandle = /^\/@[^\/?#]+/.exec(href);
+            var handle = byHandle ? byHandle[0] : '';
+            var byline = el.querySelector('.ytmBadgeAndBylineRendererItemByline');
+            info = { c: byId ? byId[1] : (handle && handleChannels[handle]) || '', h: handle,
+                n: byline ? byline.textContent : '', t: titleEl ? titleEl.textContent : '' };
+        }
+        return infoFiltered(info, pageChannel && onChannelPage() ? pageChannel.id : '', id);
+    }
+
+    function markFiltered() {
+        var root = document.documentElement;
+        if (!root || !root.classList) return;
+        var on = filterState.active && !isMusicSite() && !isShortsRole();
+        if (root.classList.contains('ss-filtering') !== on) root.classList.toggle('ss-filtering', on);
+        if (filterMarks > 0) {
+            // Shown again when the filters changed or YouTube reused the element for another video.
+            var marked = document.querySelectorAll('.ss-blocked');
+            filterMarks = marked.length;
+            for (var m = 0; m < marked.length; m++) {
+                var el = marked[m];
+                var memo = el.__ssFilter;
+                if (!on || !memo || memo.v !== filterState.version || domItemId(el) !== memo.id) {
+                    el.classList.remove('ss-blocked');
+                    el.__ssFilter = null;
+                    filterMarks--;
+                }
+            }
+        }
+        if (!on) return;
+        var items = document.querySelectorAll(FILTER_ITEMS);
+        for (var i = 0; i < items.length && i < 800; i++) {
+            var it = items[i];
+            var id = domItemId(it);
+            var seen = it.__ssFilter;
+            // Looked at again when the original of a translated title arrived (section 3).
+            var known = titleKnown(id);
+            if (seen && seen.v === filterState.version && seen.id === id && seen.o === known) continue;
+            it.__ssFilter = { v: filterState.version, id: id, o: known };
+            // Never the page's own parts (title, channel header, description, comments).
+            if (!id || it.closest(SHORTS_NOT_ITEMS) || it.querySelector(SHORTS_PAGE_PARTS)) continue;
+            if (domItemFiltered(it, id)) {
+                it.classList.add('ss-blocked');
+                filterMarks++;
+                filterStats.marked++;
+            }
+        }
+    }
+
+    // ---- The Shorts tab ----
+    var shortsIndex = Object.create(null);    // Short id -> its place in the sequences seen
+    var shortsIndexCount = 0;
+    var shortsExempt = Object.create(null);   // the Short the tab started on, Shorts the app opened
+    var shortsChecked = Object.create(null);  // id -> filters version it was found clean with
+    var shortsSkippedIds = Object.create(null);
+    var reelsSeen = Object.create(null);      // ids whose own data (and label) arrived
+    var aiShorts = Object.create(null);
+    var shortsAt = { id: '', prev: '' };
+    // YouTube's article on "How this content was made" disclosures, linked from the "Made with AI"
+    // label in every language (seen in English, German and Hindi, 24 Dec 2026). The article is
+    // about all such disclosures: its "Disclosure types" name only "Made with AI", and the other
+    // one, "Captured with a camera" (Content Credentials, no edits), has its own article
+    // (answer/15446725). A camera disclosure was never seen live: one that links its own article is
+    // not taken for AI; one that linked only the general article would be (a known risk, said in
+    // the setting's Learn more).
+    var AI_DISCLOSURE_ANSWER = 'answer/15447836';
+    var CAMERA_DISCLOSURE_ANSWER = 'answer/15446725';
+    if (isShortsRole()) shortsExempt[currentVideoId()] = true;
+
+    function dropBlockedReels(obj) {
+        if (!Array.isArray(obj.entries)) return;
+        var current = currentVideoId();
+        if (filterState.active) {
+            for (var i = obj.entries.length - 1; i >= 0; i--) {
+                var reel = obj.entries[i] && obj.entries[i].command && obj.entries[i].command.reelWatchEndpoint;
+                if (!reel || reel.videoId === current) continue;
+                var channel = reelChannel(reel);
+                if (channel && blockedChannel(channel, '', '')) {
+                    obj.entries.splice(i, 1);
+                    filterStats.reels++;
+                }
+            }
+        }
+        for (var j = 0; j < obj.entries.length && shortsIndexCount < 5000; j++) {
+            var id = reelEntryId(obj.entries[j]);
+            if (id && !(id in shortsIndex)) shortsIndex[id] = shortsIndexCount++;
+        }
+    }
+
+    function madeWithAi(panels) {
+        for (var i = 0; i < panels.length; i++) {
+            var content = panels[i] && panels[i].engagementPanelSectionListRenderer && panels[i].engagementPanelSectionListRenderer.content;
+            var items = content && content.structuredDescriptionContentRenderer && content.structuredDescriptionContentRenderer.items;
+            if (!Array.isArray(items)) continue;
+            for (var j = 0; j < items.length; j++) {
+                var section = items[j] && items[j].howThisWasMadeSectionViewModel;
+                if (!section) continue;
+                var text = JSON.stringify(section);
+                if (text.indexOf(AI_DISCLOSURE_ANSWER) !== -1 && text.indexOf(CAMERA_DISCLOSURE_ANSWER) === -1) return true;
+            }
+        }
+        return false;
+    }
+
+    // A Short's own data (reel_item_watch: its player response and its description panels).
+    function noteReel(obj) {
+        var vd = obj.playerResponse && obj.playerResponse.videoDetails;
+        var id = vd && typeof vd.videoId === 'string' ? vd.videoId : '';
+        if (!id) return;
+        reelsSeen[id] = true;
+        if (Array.isArray(obj.engagementPanels) && madeWithAi(obj.engagementPanels)) aiShorts[id] = true;
+        if (id === currentVideoId()) setTimeout(skipFilteredShort, 0);
+    }
+
+    function pressShortsButton(back) {
+        var buttons = document.querySelectorAll('.ytShortsCarouselShortsA11yNavButton');
+        if (buttons.length < 2) buttons = document.querySelectorAll('shorts-carousel .hidden-a11y-nav button');
+        var button = buttons.length >= 2 ? buttons[back ? 0 : 1] : null;
+        if (!button || button.disabled) return false;
+        button.click();
+        return true;
+    }
+
+    /** The Short on screen is blocked, filtered or (with the setting) made with AI: on to the next. */
+    function skipFilteredShort() {
+        if (!isShortsRole()) return;
+        var id = currentVideoId();
+        if (!id) return;
+        if (id !== shortsAt.id) {
+            shortsAt.prev = shortsAt.id;
+            shortsAt.id = id;
+        }
+        if (!(filterState.active || filterState.ai) || shortsExempt[id] || shortsSkippedIds[id] ||
+            shortsChecked[id] === filterState.version) return;
+        var d = detailsFor(id);
+        var ai = filterState.ai && !!aiShorts[id];
+        var hit = ai || (!!d && filterState.active && (blockedChannel(d.channelId, '', d.author) || blockedTitle(d.title)));
+        if (!hit) {
+            // Clean once its details (and, for the label, its own data) are known.
+            if (d && (!filterState.ai || reelsSeen[id])) shortsChecked[id] = filterState.version;
+            return;
+        }
+        var a = shortsIndex[shortsAt.prev];
+        var b = shortsIndex[id];
+        var back = typeof a === 'number' && typeof b === 'number' && b < a;
+        if (!pressShortsButton(back)) return;
+        shortsSkippedIds[id] = true;
+        if (ai) filterStats.ai++;
+        else filterStats.skipped++;
+    }
+
+    internals.filters = function () {
+        return { active: filterState.active, ai: filterState.ai, version: filterState.version, pruned: filterStats.pruned,
+            marked: filterStats.marked, reels: filterStats.reels, skipped: filterStats.skipped, aiSkipped: filterStats.ai,
+            autoplay: filterStats.autoplay, known: filterInfoCount, handles: handleChannelCount };
+    };
+    // The matching itself, for the tests (the same cases as ContentFilterTest).
+    internals.filterTitle = function (title) { return blockedTitle(title); };
+    internals.filterChannel = function (id, handle, name) { return blockedChannel(id || '', handle || '', name || ''); };
+
     (function installJsonHooks() {
         var nativeParse = JSON.parse;
         JSON.parse = function (text, reviver) {
@@ -1271,6 +1907,8 @@
 
     function onUrlChanged() {
         setTimeout(endNavFade, 80);
+        // The Shorts tab moved to another Short (section 19).
+        if (isShortsRole()) setTimeout(function () { try { skipFilteredShort(); } catch (e) {} }, 0);
         try { maybeResumeTapped(); } catch (e) {}
         try { noteOpenUrl(); } catch (e) {}
         if (!diag) return;
@@ -1593,6 +2231,7 @@
         ensureStyle('streamshield-shorts-tab', SHORTS_TAB_CSS, isShortsRole() && isMobileYouTube);
         // Also while SponsorBlock is off: its chip must never show unstyled (an unsized icon).
         ensureStyle('streamshield-sponsor', SPONSOR_CSS, isPlayerRole());
+        ensureStyle('streamshield-filters', FILTERS_CSS, filterState.active && !isMusicSite() && !isShortsRole());
         markWatchPage();
         markShortsPage();
         markShortsTabPage();
@@ -4375,10 +5014,12 @@
                 // Only the Short's own buttons: no whole-page scans while people swipe.
                 try { watchShortsOverlay(); markShortsActions(); } catch (e) {}
                 markLikeButtons();
+                try { skipFilteredShort(); } catch (e) {}
             } else {
                 markLikeButtons();
                 try { markAskButton(); } catch (e) {}
                 try { markShorts(); } catch (e) {}
+                try { markFiltered(); } catch (e) {}
                 try { restoreListTitles(); } catch (e) {}
                 try { fixWatchTitle(); } catch (e) {}
                 if (isPlayerRole()) try { placeSponsorMarks(); } catch (e) {}
@@ -6088,6 +6729,12 @@
             for (var key in next) {
                 if (Object.prototype.hasOwnProperty.call(next, key)) config[key] = next[key];
             }
+            // Blocked channels or word filters changed: items already drawn are marked at once
+            // (the next answers are filtered as they come), and the Short on screen looked at again.
+            if (rebuildFilters() && document.body) {
+                try { if (pageSeen()) markFiltered(); } catch (e) {}
+                try { skipFilteredShort(); } catch (e) {}
+            }
             // Another network or setting, or the app hidden / seen again: the video's quality.
             try {
                 noteSoundOnly(wasSoundOnly);
@@ -6288,6 +6935,8 @@
                     var shortId = (/^\/shorts\/([A-Za-z0-9_-]{11})/.exec(target.pathname) || [])[1];
                     if (!shortId || !document.querySelector('shorts-page, ytm-app')) return 'no';
                     if (shortId === currentVideoId()) return 'same';
+                    // Opened on purpose: never skipped by the filters (section 19).
+                    shortsExempt[shortId] = true;
                     var s = document.createElement('a');
                     s.href = '/shorts/' + shortId;
                     s.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none';

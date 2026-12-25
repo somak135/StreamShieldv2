@@ -401,7 +401,8 @@ class MainActivity : ComponentActivity() {
                     download = viewModel::requestDownload,
                     share = { video -> shareVideo(video.videoId) },
                     playNext = viewModel::playNext,
-                    addToQueue = viewModel::addToQueue
+                    addToQueue = viewModel::addToQueue,
+                    blockChannel = viewModel::blockChannel
                 )
             }
 
@@ -749,8 +750,13 @@ fun StreamShieldApp(
     val continueWatching by viewModel.continueWatching.collectAsStateWithLifecycle()
     val subscriptions by viewModel.subscriptions.collectAsStateWithLifecycle()
     val allFeed by viewModel.feed.collectAsStateWithLifecycle()
+    // Blocked channels and word filters (Settings → Filters): every list of videos the app draws
+    // leaves them out (the library, the person's own, is not filtered).
+    val contentFilter by viewModel.contentFilter.collectAsStateWithLifecycle()
     // "Hide Shorts" (Settings → Playback): the subscription lists leave them out.
-    val feed = remember(allFeed, preferences.hideShorts) { if (preferences.hideShorts) allFeed.filter { !it.isShort } else allFeed }
+    val feed = remember(allFeed, preferences.hideShorts, contentFilter) {
+        contentFilter.feed(if (preferences.hideShorts) allFeed.filter { !it.isShort } else allFeed)
+    }
     val feedRefresh by viewModel.feedRefresh.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
@@ -1277,7 +1283,7 @@ fun StreamShieldApp(
                                         modifier = Modifier.fillMaxSize()
                                     ) {
                                         HomeScreen(
-                                            forYou = forYouState.items,
+                                            forYou = remember(forYouState.items, contentFilter) { contentFilter.forYou(forYouState.items) },
                                             forYouRefreshing = forYouState.refreshing,
                                             forYouNote = forYouState.note,
                                             forYouGeneration = forYouState.generation,
@@ -1287,11 +1293,16 @@ fun StreamShieldApp(
                                             feedRefreshing = feedRefresh.running,
                                             hasSubscriptions = subscriptions.isNotEmpty(),
                                             subscribedChannels = remember(subscriptions) { subscriptions.map { it.channelId }.toSet() },
+                                            // New to you needs every channel watched; only the Watched chip's
+                                            // cards are filtered (the You tab's history is not).
                                             history = history,
+                                            watched = remember(history, contentFilter) { contentFilter.watched(history) },
                                             recentSearches = recentSearches,
                                             chips = homeChips,
                                             selectedChip = homeChip,
-                                            chipFeed = chipFeed,
+                                            chipFeed = remember(chipFeed, contentFilter) {
+                                                if (contentFilter.isEmpty) chipFeed else chipFeed.copy(videos = contentFilter.chipVideos(chipFeed.videos))
+                                            },
                                             onSelectChip = viewModel::selectHomeChip,
                                             onExplore = viewModel::openExplore,
                                             onHomeShown = viewModel::onHomeShown,
@@ -1321,8 +1332,9 @@ fun StreamShieldApp(
                                         modifier = Modifier.fillMaxSize()
                                     ) {
                                         MusicScreen(
-                                            history = history,
-                                            forYou = musicForYouState.items,
+                                            // Speed dial, radios and forgotten favorites, as Home's Watched chip.
+                                            history = remember(history, contentFilter) { contentFilter.watched(history) },
+                                            forYou = remember(musicForYouState.items, contentFilter) { contentFilter.songs(musicForYouState.items) },
                                             forYouRefreshing = musicForYouState.refreshing,
                                             forYouNote = musicForYouState.note,
                                             forYouGeneration = musicForYouState.generation,
@@ -1511,6 +1523,10 @@ fun StreamShieldApp(
                     hiddenChannels = hiddenChannels,
                     recStats = recStats,
                     onShowHiddenChannels = viewModel::showHiddenChannelsAgain,
+                    onUnblockChannel = viewModel::unblockChannel,
+                    onAddWordFilter = viewModel::addWordFilter,
+                    onRemoveWordFilter = viewModel::removeWordFilter,
+                    onToggleSkipAiShorts = viewModel::toggleSkipAiShorts,
                     preferences = preferences,
                     blockCounts = blockCounts,
                     lastStart = lastStart,
@@ -1706,7 +1722,11 @@ fun StreamShieldApp(
             onDownload = {
                 viewModel.dismissActionsSheet()
                 viewModel.downloadCurrent()
-            }
+            },
+            channelBlocked = remember(contentFilter, currentActions.channelId, currentActions.channelName) {
+                contentFilter.blocksChannel(currentActions.channelId, currentActions.channelName)
+            },
+            onToggleBlockChannel = viewModel::toggleBlockCurrentChannel
         )
     }
 
