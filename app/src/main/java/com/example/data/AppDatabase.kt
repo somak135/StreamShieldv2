@@ -86,7 +86,7 @@ interface WatchHistoryDao {
         SyncRecordEntity::class, SyncPlaylistIdEntity::class, SyncHeardEntity::class,
         UploadBaselineEntity::class, NotifiedUploadEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class StreamShieldDatabase : RoomDatabase() {
@@ -271,6 +271,19 @@ abstract class StreamShieldDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Version 9 (25 December 2026): imported history more than 90 days old stays on this
+         * phone, out of library sync (`watch_entries.localOnly`, and `localSince`, the time a
+         * watch clear is measured against; see [WatchEntryEntity]). Existing rows get 0: they
+         * sync as before.
+         */
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `watch_entries` ADD COLUMN `localOnly` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `watch_entries` ADD COLUMN `localSince` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): StreamShieldDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -278,7 +291,7 @@ abstract class StreamShieldDatabase : RoomDatabase() {
                     StreamShieldDatabase::class.java,
                     "streamshield_offline.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                     .fallbackToDestructiveMigration(true)
                     .build()
                     .also { INSTANCE = it }

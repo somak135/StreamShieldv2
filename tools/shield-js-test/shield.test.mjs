@@ -3467,6 +3467,56 @@ console.log('Subscribe button');
     await context.close();
 }
 
+{
+    // A channel card in m.youtube's search results (copied from the live page for "nasa", 25 Dec
+    // 2026, the animation's svg left out): the name's <h4>, the handle and the subscriber count
+    // are all inside one channel link. The name must be "NASA", not "NASA@NASA15.2M subscribers".
+    const { context, page } = await openWatchPage({ role: 'browse' });
+    await page.evaluate(() => {
+        const card = document.createElement('ytm-compact-channel-renderer');
+        card.className = 'YtmCompactChannelRendererHost item YtmCompactChannelRendererFeedItem';
+        card.innerHTML = '<div class="YtmCompactMediaItemHost" data-has-subscribe-button="true">' +
+            '<a href="/@NASA" class="YtmCompactMediaItemImage" aria-hidden="true"><ytm-compact-thumbnail ' +
+            'class="video-thumbnail-container-compact video-thumbnail-container-compact-rounded"><div class="video-thumbnail-img ' +
+            'video-thumbnail-bg"></div><img class="ytCoreImageHost video-thumbnail-img" alt=""><div class="video-preview-shim">' +
+            '</div></ytm-compact-thumbnail></a>' +
+            '<div class="YtmCompactMediaItemMetadata" data-has-badges="false">' +
+            '<a href="/@NASA" class="YtmCompactMediaItemMetadataContent"><h4 class="YtmCompactMediaItemHeadline">' +
+            '<span class="ytAttributedStringHost ytAttributedStringLinkInheritColor" role="text">NASA</span></h4>' +
+            '<div class="YtmCompactMediaItemSubhead YtmCompactChannelRendererHostMediaItemSubhead" aria-hidden="false">' +
+            '<div class="YtmCompactMediaItemByline" dir="auto"><span class="ytAttributedStringHost" role="text">@NASA</span></div>' +
+            '<div class="YtmCompactMediaItemByline" dir="auto"><span class="ytAttributedStringHost" ' +
+            'aria-label="15.2 million subscribers" role="text">15.2M subscribers</span></div></div></a>' +
+            '<div class="channel-subscribe-button"><ytm-subscribe-button-renderer class="is-not-subscribed">' +
+            '<yt-smartimation class="ytSmartImationsHost ytSmartImationsEnableMasking"><div class="ytSmartImationsContent">' +
+            '<div class="modern-subscribe-button-container"><div class="notification-bell-container hidden"></div>' +
+            '<div class="modern-subscribe-button"><div class="ytwAnimatedSubscribeButtonHost"><yt-animated-action ' +
+            'class="ytAnimatedActionHost"><div class="ytAnimatedActionContentWithBackground"><div ' +
+            'class="ytwAnimatedSubscribeButtonContentContainer"><div class="ytwAnimatedSubscribeButtonFlexContainer">' +
+            '<button id="searchSub" class="ytSpecButtonShapeNextHost ytSpecButtonShapeNextFilled ytSpecButtonShapeNextMono" ' +
+            'title="" aria-label="Subscribe to NASA." aria-disabled="false"><div class="ytSpecButtonShapeNextButtonTextContent">' +
+            '<span class="ytAttributedStringHost ytAttributedStringWhiteSpaceNoWrap" role="text">Subscribe</span></div>' +
+            '</button></div></div></div></yt-animated-action></div><div class="subscribe-button-count"></div></div></div>' +
+            '</div></yt-smartimation></ytm-subscribe-button-renderer></div></div></div>';
+        // An older row: the channel link holds the name alone (no heading inside).
+        const row = document.createElement('ytm-compact-channel-renderer');
+        row.innerHTML = '<a href="/channel/UCplainname000000000000A"><img alt=""></a>' +
+            '<a href="/channel/UCplainname000000000000A"><span>Plain  Name</span></a>' +
+            '<ytm-subscribe-button-renderer><button id="plainSub">Subscribe</button></ytm-subscribe-button-renderer>';
+        document.body.append(card, row);
+    });
+    await page.click('#searchSub');
+    await sleep(700);   // a second tap within 600 ms counts as the same one
+    await page.click('#plainSub');
+    await sleep(150);
+    const taps = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'subscribeTap').map((e) => e[1]));
+    check('a search result channel card subscribes with the name alone', taps.length === 2 &&
+        taps[0].path === '/@NASA' && taps[0].name === 'NASA', taps[0]);
+    check('... and a link holding only the name still gives it', taps[1] && taps[1].id === 'UCplainname000000000000A' &&
+        taps[1].name === 'Plain Name', taps[1]);
+    await context.close();
+}
+
 // ---------------------------------------------------------------------------------------------
 console.log('Like / Dislike buttons');
 {

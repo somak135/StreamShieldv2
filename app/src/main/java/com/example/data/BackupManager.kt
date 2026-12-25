@@ -42,6 +42,8 @@ enum class ImportMode { MERGE, REPLACE }
  *   "playlists": [{ "name", "kind", "builtIn", "createdAt", "items": [videoId, ...] }],
  *   "feedback": [...], "searches": [...], "bookmarks": [...] }
  * ```
+ * A history row of local history (imported history kept out of sync, [WatchEntryEntity.localOnly])
+ * carries `"localOnly": true` (December 2026; absent otherwise, and ignored by older versions).
  */
 class BackupManager(
     private val db: StreamShieldDatabase,
@@ -105,7 +107,9 @@ class BackupManager(
             w.beginObject().name("videoId").value(it.videoId).name("positionSec").value(it.positionSec.toLong()).name("durationSec").value(it.durationSec.toLong())
                 .name("watchedFraction").value(it.watchedFraction.toDouble()).name("firstWatchedAt").value(it.firstWatchedAt)
                 .name("lastWatchedAt").value(it.lastWatchedAt).name("playCount").value(it.playCount.toLong()).name("isMusic").value(it.isMusic)
-                .endObject()
+            // Local history (written only for it; older apps ignore it and restore the row as an ordinary one).
+            if (it.localOnly) w.name("localOnly").value(true)
+            w.endObject()
         }
         w.endArray()
         val items = dao.allPlaylistItems().groupBy { it.playlistId }
@@ -226,13 +230,25 @@ class BackupManager(
         dao.upsertVideos(videos)
 
         // History: furthest point and most recent position win.
-        val history = root.optJSONArray("history").objects().mapNotNull { o ->
+        val pairs = root.optJSONArray("history").objects().mapNotNull { o ->
             val id = o.optString("videoId").takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val incoming = WatchEntryEntity(
                 id, o.optInt("positionSec"), o.optInt("durationSec"), o.optDouble("watchedFraction", 0.0).toFloat(),
-                o.optLong("firstWatchedAt"), o.optLong("lastWatchedAt"), o.optInt("playCount", 1), o.optBoolean("isMusic")
+                o.optLong("firstWatchedAt"), o.optLong("lastWatchedAt"), o.optInt("playCount", 1), o.optBoolean("isMusic"),
+                localOnly = o.optBoolean("localOnly")
             )
-            mergeWatch(dao.getWatchEntry(id), incoming)
+            dao.getWatchEntry(id) to incoming
+        }
+        // Local history keeps its mark (the file says which rows were), unless this phone holds
+        // a sync version of the video: a local row never has one (WatchEntryEntity.localOnly).
+        val versioned = HashSet<String>()
+        pairs.filter { it.first == null && it.second.localOnly }.map { it.second.videoId }.chunked(500).forEach {
+            versioned += dao.versionedWatchIdsAmong(it)
+        }
+        // A local row written here keeps the time a version written now would carry (0 without sync).
+        val since = if (pairs.any { it.second.localOnly || it.first?.localOnly == true }) sync.localHistoryVersion() else 0L
+        val history = pairs.map { (old, incoming) ->
+            mergeWatch(old, if (incoming.localOnly && incoming.videoId in versioned) incoming.copy(localOnly = false) else incoming, since)
         }
         dao.upsertWatchEntries(history)
 
@@ -278,10 +294,18 @@ class BackupManager(
         }
     }
 
-    private fun mergeWatch(old: WatchEntryEntity?, new: WatchEntryEntity): WatchEntryEntity {
-        if (old == null) return new
+    /**
+     * A restored row merged into this phone's. A row this phone has as local history stays so
+     * unless the file brings a newer viewing that is not local history (then it is an ordinary
+     * row, recorded, as an import makes local history ordinary that it brings into the last 90
+     * days); an ordinary row stays ordinary. A local row written here gets [since] as its
+     * [WatchEntryEntity.localSince] (one that does not change keeps its own).
+     */
+    private fun mergeWatch(old: WatchEntryEntity?, new: WatchEntryEntity, since: Long): WatchEntryEntity {
+        if (old == null) return if (new.localOnly) new.copy(localSince = since) else new
         val newer = if (new.lastWatchedAt >= old.lastWatchedAt) new else old
-        return WatchEntryEntity(
+        val local = old.localOnly && (new.localOnly || new.lastWatchedAt <= old.lastWatchedAt)
+        val merged = WatchEntryEntity(
             videoId = old.videoId,
             positionSec = newer.positionSec,
             durationSec = if (newer.durationSec > 0) newer.durationSec else maxOf(old.durationSec, new.durationSec),
@@ -289,8 +313,11 @@ class BackupManager(
             firstWatchedAt = listOf(old.firstWatchedAt, new.firstWatchedAt).filter { it > 0 }.minOrNull() ?: 0L,
             lastWatchedAt = maxOf(old.lastWatchedAt, new.lastWatchedAt),
             playCount = maxOf(old.playCount, new.playCount),
-            isMusic = old.isMusic || new.isMusic
+            isMusic = old.isMusic || new.isMusic,
+            localOnly = local,
+            localSince = if (local) old.localSince else 0L
         )
+        return if (local && merged != old) merged.copy(localSince = maxOf(old.localSince, since)) else merged
     }
 
     private fun parse(text: String): JSONObject {

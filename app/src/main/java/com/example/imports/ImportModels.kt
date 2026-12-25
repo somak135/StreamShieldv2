@@ -68,6 +68,13 @@ sealed class ImportItem {
     class Subscription(val channelId: String, val name: String) : ImportItem()
 
     /**
+     * A subscription saved by the channel's name, not its id ([YouTubeRefs.channelAddress]:
+     * `https://www.youtube.com/user/<name>` or `/@<handle>`): looked up on YouTube when the
+     * import runs ([ChannelLookup]), imported if it resolves to a `UC…` id, counted otherwise.
+     */
+    class ChannelByAddress(val address: String, val name: String) : ImportItem()
+
+    /**
      * A video in a playlist. [builtIn] is a [com.example.data.BuiltInPlaylist] name (Watch later,
      * Liked videos) or null for a playlist of its own, found again by [playlistName]. [addedAt] 0:
      * not known.
@@ -119,9 +126,11 @@ data class ImportSummary(
     val playlistVideos: Int = 0,
     val searches: Int = 0,
     val skipped: Map<SkipReason, Int> = emptyMap(),
-    val ownBackup: Boolean = false
+    val ownBackup: Boolean = false,
+    /** Subscriptions saved by name ([ImportItem.ChannelByAddress]) that the import looks up (at most [ChannelLookup.MAX]). */
+    val channelsToLookUp: Int = 0
 ) {
-    val isEmpty: Boolean get() = subscriptions == 0 && watched == 0 && playlists == 0 && searches == 0
+    val isEmpty: Boolean get() = subscriptions == 0 && channelsToLookUp == 0 && watched == 0 && playlists == 0 && searches == 0
 }
 
 /** What an import wrote. */
@@ -133,7 +142,18 @@ data class ImportResult(
     val historyLeftOut: Int = 0,
     val playlistsCreated: Int = 0,
     val playlistVideosAdded: Int = 0,
-    val searchesAdded: Int = 0
+    val searchesAdded: Int = 0,
+    /**
+     * With sync on: the import's watched videos that are local history afterwards (older than 90
+     * days, they stay on this phone; [com.example.data.WatchEntryEntity.localOnly]). 0 without sync.
+     */
+    val historyLocal: Int = 0,
+    /** Subscriptions saved by name that YouTube said it does not know ([ChannelLookup]). */
+    val channelsNotFound: Int = 0,
+    /** Subscriptions saved by name not looked up: no answer from YouTube (twice), or the import stopped. */
+    val channelsNotLookedUp: Int = 0,
+    /** Subscriptions saved by name past the [ChannelLookup.MAX] looked up per import. */
+    val channelsOverLimit: Int = 0
 )
 
 internal fun formatCount(n: Int): String = String.format(java.util.Locale.US, "%,d", n)

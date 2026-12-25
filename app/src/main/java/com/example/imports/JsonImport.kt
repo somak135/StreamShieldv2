@@ -245,15 +245,22 @@ internal object JsonImport {
         }
     }
 
-    /** A subscription of NewPipe (`service_id`, `url`), LibreTube (`channelId`) or a FreeTube profile (`id`). */
+    /**
+     * A subscription of NewPipe (`service_id`, `url`), LibreTube (`channelId`) or a FreeTube
+     * profile (`id`). A `/user/` or `/@` address is looked up when the import runs ([ChannelLookup]).
+     */
     private fun subscription(s: Map<*, *>): ImportItem? {
         if (s.containsKey("service_id")) {
             if ((s["service_id"] as? Number)?.toInt() != 0) return ImportItem.Skip(SkipReason.OTHER_SITE)
-            val id = YouTubeRefs.channelId(s.str("url")) ?: return ImportItem.Skip(SkipReason.CHANNEL_WITHOUT_ID)
-            return ImportItem.Subscription(id, s.str("name"))
+            return NewPipeDbImport.subscription(s.str("url"), s.str("name"))
         }
         val id = s.str("channelId").ifBlank { s.str("id") }.ifBlank { YouTubeRefs.channelId(s.str("url")).orEmpty() }
-        if (!YouTubeRefs.CHANNEL_ID.matches(id)) return ImportItem.Skip(SkipReason.CHANNEL_WITHOUT_ID)
+        if (!YouTubeRefs.CHANNEL_ID.matches(id)) {
+            if (s.str("channelId").isBlank() && s.str("id").isBlank()) {
+                YouTubeRefs.channelAddress(s.str("url"))?.let { return ImportItem.ChannelByAddress(it, s.str("name")) }
+            }
+            return ImportItem.Skip(SkipReason.CHANNEL_WITHOUT_ID)
+        }
         return ImportItem.Subscription(id, s.str("name"))
     }
 
@@ -297,13 +304,17 @@ internal object JsonImport {
         }
     }
 
+    /** What a profile's subscription list gives: a subscription, one to look up, or a counted skip. */
+    private fun ImportItem.isSubscriptionItem(): Boolean =
+        this is ImportItem.Subscription || this is ImportItem.ChannelByAddress || this is ImportItem.Skip
+
     /** A FreeTube document's items (profile, history entry, playlist or search); unknown kinds (settings) give none. */
     private fun freeTubeDoc(id: String, top: Map<String, Any?>, staged: List<ImportItem>, videos: List<Map<*, *>>): List<ImportItem> {
         val out = ArrayList<ImportItem>()
         when {
             // A profile: its subscriptions (the "All Channels" profile has every one).
-            staged.any { it is ImportItem.Subscription || it is ImportItem.Skip } && (top.containsKey("bgColor") || top.containsKey("name")) ->
-                out += staged.filter { it is ImportItem.Subscription || it is ImportItem.Skip }
+            staged.any { it.isSubscriptionItem() } && (top.containsKey("bgColor") || top.containsKey("name")) ->
+                out += staged.filter { it.isSubscriptionItem() }
             // Before profiles: one document per channel.
             top.containsKey("channelId") && YouTubeRefs.CHANNEL_ID.matches(top.str("channelId")) ->
                 out += ImportItem.Subscription(top.str("channelId"), top.str("channelName"))

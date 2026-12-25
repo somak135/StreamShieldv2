@@ -61,6 +61,28 @@ object YouTubeRefs {
         return CHANNEL_IN_URL.find(u)?.groupValues?.get(1)
     }
 
+    private val NAMED_CHANNEL = Regex("^/(@[^/?#]+|user/[^/?#]+|c/[^/?#]+)(?:/.*)?$")
+
+    /**
+     * A channel saved by name rather than id (NewPipe keeps old subscriptions as
+     * `https://www.youtube.com/user/<name>`, newer ones may be `/@<handle>`; `/c/<name>` too), as
+     * the address YouTube's `navigation/resolve_url` takes: `https://www.youtube.com/@NASA`. Null
+     * for anything else (a `/channel/UC…` address has its id: [channelId]).
+     */
+    fun channelAddress(url: String?): String? {
+        val u = url?.trim().orEmpty()
+        if (u.isEmpty()) return null
+        val m = URL.find(u)
+        val path = if (m != null) {
+            if (m.groupValues[1].lowercase().substringBefore(':') !in HOSTS) return null
+            m.groupValues[2]
+        } else {
+            u.substringBefore('?').substringBefore('#').let { if (it.startsWith('/')) it else "/$it" }
+        }
+        val named = NAMED_CHANNEL.find(path)?.groupValues?.get(1) ?: return null
+        return "https://www.youtube.com/$named"
+    }
+
     /** The video id in a watch, Shorts or youtu.be address (or a bare id), else null. */
     fun videoId(url: String?): String? {
         val u = url?.trim().orEmpty()

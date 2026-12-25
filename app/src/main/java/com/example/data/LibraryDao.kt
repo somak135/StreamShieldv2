@@ -102,6 +102,13 @@ abstract class LibraryDao {
     )
     abstract suspend fun markRefreshed(channelId: String, name: String, at: Long, stale: Boolean)
 
+    /**
+     * Read from the channel's page while its feed fails (FeedFallbackRule): a page does not prove
+     * the channel exists, so a run of feed misses stays ([GoneRule]).
+     */
+    @Query("UPDATE subscriptions SET name = :name, lastRefreshedAt = :at, stale = :stale WHERE channelId = :channelId")
+    abstract suspend fun markReadKeepingMisses(channelId: String, name: String, at: Long, stale: Boolean)
+
     @Query("UPDATE subscriptions SET stale = 1 WHERE channelId = :channelId")
     abstract suspend fun markStale(channelId: String)
 
@@ -166,6 +173,16 @@ abstract class LibraryDao {
     )
     abstract fun observeFeed(limit: Int, hideShorts: Boolean): Flow<List<FeedItemEntity>>
 
+    /**
+     * Seconds played per channel, over this device's plays started at or after [since] (through
+     * the play log's time index; the videos table names the channel). The feed fallback's priority.
+     */
+    @Query(
+        "SELECT v.channelId AS channelId, SUM(p.listenedSec) AS seconds FROM play_events p " +
+            "JOIN videos v ON v.videoId = p.videoId WHERE p.startedAt >= :since AND v.channelId != '' GROUP BY v.channelId"
+    )
+    abstract suspend fun channelPlaySecondsSince(since: Long): List<ChannelPlayTime>
+
     /** One channel's stored feed items (a refresh keeps older videos when its Videos feed fails). */
     @Query("SELECT * FROM feed_items WHERE channelId = :channelId")
     abstract suspend fun feedForChannel(channelId: String): List<FeedItemEntity>
@@ -203,6 +220,28 @@ abstract class LibraryDao {
         """
     )
     abstract suspend fun advanceBaselinesToFeed()
+
+    /**
+     * The feed items since [since] of channels with a baseline count as decided (as if announced
+     * at [now]): a time read from a channel's page is only near the upload's, so an exact time the
+     * feed gives later can be after the baseline that item set, and the alert check must not take
+     * it for new.
+     */
+    @Query(
+        """
+        INSERT OR IGNORE INTO notified_uploads (videoId, notifiedAt)
+        SELECT f.videoId, :now FROM feed_items f INNER JOIN upload_baselines b ON b.channelId = f.channelId
+        WHERE f.publishedAt > :since
+        """
+    )
+    abstract suspend fun decideFeedSince(since: Long, now: Long)
+
+    /** After a refresh the user could see: baselines up to the feed, its recent uploads decided. */
+    @Transaction
+    open suspend fun advanceBaselinesAndDecide(since: Long, now: Long) {
+        advanceBaselinesToFeed()
+        decideFeedSince(since, now)
+    }
 
     @Query("SELECT videoId FROM notified_uploads WHERE videoId IN (:videoIds)")
     abstract suspend fun notifiedAmong(videoIds: List<String>): List<String>
@@ -395,10 +434,46 @@ abstract class LibraryDao {
     @Query("SELECT * FROM playlists WHERE builtIn IS NULL AND name = :name AND kind = :kind ORDER BY createdAt ASC LIMIT 1")
     abstract suspend fun customPlaylistNamed(name: String, kind: String): PlaylistEntity?
 
-    /** Rows that are records for library sync (SPEC 3), to keep an import within what a snapshot carries. */
+    /** Those of [videoIds] (at most 500) that are local history ([WatchEntryEntity.localOnly]). */
+    @Query("SELECT videoId FROM watch_entries WHERE localOnly = 1 AND videoId IN (:videoIds)")
+    abstract suspend fun localWatchIdsAmong(videoIds: List<String>): List<String>
+
+    /**
+     * Those of [videoIds] (at most 500) this device holds a sync version of (a `watch` record in
+     * `sync_records`, a removal too): such a video is never made local history.
+     */
+    @Query("SELECT `key` FROM sync_records WHERE `type` = 'watch' AND `key` IN (:videoIds)")
+    abstract suspend fun versionedWatchIdsAmong(videoIds: List<String>): List<String>
+
+    /** How many watched videos stay on this phone, out of sync (Settings → Sync → Devices). */
+    @Query("SELECT COUNT(*) FROM watch_entries WHERE localOnly = 1")
+    abstract suspend fun localHistoryCount(): Int
+
+    /** The watch entries library sync sees: every one but local history. */
+    @Query("SELECT * FROM watch_entries WHERE localOnly = 0")
+    abstract suspend fun syncedWatchEntries(): List<WatchEntryEntity>
+
+    /**
+     * A record for [videoId] arrived from another device: its local history becomes an ordinary
+     * row. One primary-key update, which changes nothing in a library without local history.
+     */
+    @Query("UPDATE watch_entries SET localOnly = 0, localSince = 0 WHERE videoId = :videoId AND localOnly = 1")
+    abstract suspend fun endLocalHistory(videoId: String)
+
+    /**
+     * A watch `clear` at [u] arrived: removes the local history it covers, every row whose own
+     * time and [WatchEntryEntity.localSince] are both below it (SPEC 3/4), in one statement.
+     */
+    @Query("DELETE FROM watch_entries WHERE localOnly = 1 AND lastWatchedAt < :u AND localSince < :u")
+    abstract suspend fun deleteLocalHistoryBefore(u: Long): Int
+
+    /**
+     * Rows that are records for library sync (SPEC 3), to keep an import within what a snapshot
+     * carries. Local history ([WatchEntryEntity.localOnly]) is not.
+     */
     @Query(
         """
-        SELECT (SELECT COUNT(*) FROM watch_entries) + (SELECT COUNT(*) FROM subscriptions) +
+        SELECT (SELECT COUNT(*) FROM watch_entries WHERE localOnly = 0) + (SELECT COUNT(*) FROM subscriptions) +
                (SELECT COUNT(*) FROM playlist_items) + (SELECT COUNT(*) FROM playlists WHERE builtIn IS NULL) +
                (SELECT COUNT(*) FROM search_history) + (SELECT COUNT(*) FROM feedback)
         """

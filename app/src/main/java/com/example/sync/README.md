@@ -99,11 +99,38 @@ another app cannot hand the phone a code. Plain `http://` post boxes work only i
 (debug, or any build made with `-PwebviewDebug=true`) and only to 10.0.2.2, localhost and
 127.0.0.1; the phone's builds take https only.
 
-`SyncBudget` (in `SyncEngine.kt`) is 25,000 records: the most a library may hold to start, join or
-grow by an import. A snapshot is four parts of 1.5 MB and a sealed watch record measured 134-194
-characters, so about 35,000-45,000 fit, and a library that does not fit never gets a snapshot.
-Imports (`com.example.imports.ImportWriter`) go through `LibraryRepository`'s import methods,
-which record per row with the batch recorder calls `watchesChanged` and `videosDetailsChanging`.
+`SyncBudget` (in `SyncEngine.kt`) is 25,000 records: the most a library's synced part may hold to
+start, join or grow by an import. A snapshot is four parts of 1.5 MB and a sealed watch record
+measured 134-194 characters, so about 35,000-45,000 fit, and a library that does not fit never
+gets a snapshot. Imports (`com.example.imports.ImportWriter`) go through `LibraryRepository`'s
+import methods, which record per row with the batch recorder calls `watchesChanged` and
+`videosDetailsChanging`.
+
+**Local history** (SPEC 4, the owner's decision of 25 December 2026; database version 9): an
+imported video last watched more than 90 days before the import (an undated one too) is written
+with `watch_entries.localOnly = 1` and stays on the phone, so "import everything" works with sync
+on at any size. `SyncLibrary` never sees it: `DbSource.watchEntry` and the bulk source
+(`syncedWatchEntries`) leave it out, so no record is read, made (`recordLocal` and
+`recordWatches` skip it; removing it from History sends no tombstone), marked for a join or put
+in a snapshot, and `syncedRowCount` (the budget, Start / Join, the import plan) does not count it.
+A local row never has a `watch` version in `sync_records`: the import and a restore make a row
+local only without one. It ends (becomes an ordinary row without a version) when the video is
+watched here again (`recordProgress` writes a fresh row) or a watch record for it arrives
+(`applyOne` ends it first, `endLocalHistory`, then merges as for any row never versioned: the
+larger `f`, this phone's plays, sent back when the result differs; one primary-key update per
+watch record without a version, which matches nothing in a library without local history). A
+`clear` removes it as it would the row had it synced (`cover`, one `DELETE`): each local row
+keeps `localSince`, the `u` its version would have carried when it was written
+(`SyncRecorder.localHistoryVersion`: now, after the watch clear, while syncing; 0 while not, so
+it counts by its own `l`, as a join marks it), and goes when the clear's `u` is above both. So a
+clear made before a syncing phone imported (late from an offline device, or brought back by
+`forgetRemovals` when the phone joins again) leaves it, as it leaves the same import's ordinary
+rows (versions at the import time), while a phone that imported with sync off and then joins a
+space loses the history older than the space's last clear, local and ordinary alike (SPEC 4's
+join rule). Backups carry `"localOnly": true` and a restore keeps the mark for rows this phone
+did not have (and holds no version of); a restored newer viewing that is not local history makes
+a local row ordinary. Settings → Sync → Devices counts it ("36,000 older videos stay on this
+phone").
 
 ## Tests
 
@@ -129,7 +156,10 @@ older copy of itself, as a post box whose database was restored). Stage 2:
 `SyncControllerTest` (the app's side with real engines and `FakePostBox`: start, scanned codes by
 kind, the invitation's time, debounce and cap, pushing on leaving, pulling on coming back, the
 start delay, devices, stop, errors), `SyncScheduleRuleTest`, `SyncWorkerTest` (the hourly job and
-its network constraint); `app/src/test/java/com/example/ui/SyncSettingsTest.kt` (the Sync card
+its network constraint), `LocalHistoryTest` (imported history older than 90 days kept on the
+phone: the import plan and texts, the budget, Start and Join with a big local history, joins and
+snapshots without it, a clear, a record arriving, watching again, a restore, two phones end to
+end) and `ContinueRuleTest`; `app/src/test/java/com/example/ui/SyncSettingsTest.kt` (the Sync card
 off and on, its sheets and dialog, its place between App and Diagnostics) and `SyncQrTest.kt`
 (the drawn QR codes read back with zxing).
 

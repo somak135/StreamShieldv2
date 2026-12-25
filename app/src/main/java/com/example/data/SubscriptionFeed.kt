@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.util.Log
 import android.util.Xml
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -21,13 +22,20 @@ import java.util.concurrent.TimeUnit
 data class ChannelFeed(val channelId: String, val channelName: String, val items: List<FeedItemEntity>)
 
 /**
- * How a feed request went. Only [NotFound] (HTTP 404 on every try) is definite; [Transient]
- * covers 503 (common in bursts), other errors, timeouts and unreadable answers.
+ * How a feed request went. Only [NotFound] (HTTP 404 on every try) is definite. [Transient]: YouTube
+ * answered, but not with the feed (503, common in bursts and for days in December 2026, other
+ * errors, an unreadable feed). [Unreachable]: no answer at all on any try (no connection, a name
+ * or connection that failed, a timeout). Both keep the channel's videos; only [Transient] tells
+ * that YouTube's feed server is down.
  */
 sealed interface FeedResult {
     data class Ok(val feed: ChannelFeed) : FeedResult
     data object NotFound : FeedResult
     data object Transient : FeedResult
+    data object Unreachable : FeedResult
+
+    /** No usable answer this time ([Transient] or [Unreachable]): the channel's videos stay. */
+    val failedForNow: Boolean get() = this == Transient || this == Unreachable
 }
 
 /** The channel feeds a refresh reads ([SubscriptionFeedClient]; tests use a fake). */
@@ -73,7 +81,11 @@ class SubscriptionFeedClient(
     suspend fun fetch(channelId: String): ChannelFeed? = (channel(channelId) as? FeedResult.Ok)?.feed
 
     private suspend fun get(channelId: String, url: String, retryOn404: Boolean, tries: Int): FeedResult = withContext(Dispatchers.IO) {
+        // Test builds: YouTube's feed server "down" on request (FeedTestSwitch), as a 503 would be.
+        if (FeedTestSwitch.feedsDown) return@withContext FeedResult.Transient
         var allNotFound = true
+        // Whether any try got an HTTP answer: none at all is no connection, not a server that is down.
+        var answered = false
         for (attempt in 0 until tries.coerceAtLeast(1)) {
             val result = try {
                 val request = Request.Builder()
@@ -81,6 +93,7 @@ class SubscriptionFeedClient(
                     .header("Accept", "application/atom+xml, application/xml;q=0.9, */*;q=0.5")
                     .build()
                 client.newCall(request).execute().use { response ->
+                    answered = true
                     when {
                         response.isSuccessful ->
                             parse(channelId, response.body?.string().orEmpty())?.let { FeedResult.Ok(it) } ?: FeedResult.Transient
@@ -89,14 +102,18 @@ class SubscriptionFeedClient(
                     }
                 }
             } catch (_: Exception) {
-                FeedResult.Transient
+                if (answered) FeedResult.Transient else FeedResult.Unreachable
             }
             if (result is FeedResult.Ok) return@withContext result
             if (result != FeedResult.NotFound) allNotFound = false
             if (result == FeedResult.NotFound && !retryOn404) return@withContext result
             if (attempt < tries - 1) delay(1_500L)
         }
-        if (allNotFound) FeedResult.NotFound else FeedResult.Transient
+        when {
+            !answered -> FeedResult.Unreachable
+            allNotFound -> FeedResult.NotFound
+            else -> FeedResult.Transient
+        }
     }
 
     companion object {
@@ -286,37 +303,261 @@ object ChannelClassifier {
  * Refreshes all subscribed channels, at most four requests at a time: per channel its own feed,
  * then its Videos playlist, and its Live playlist only when an entry is neither ([ChannelClassifier]).
  * A channel feed's 404 goes to [GoneRule]; gone channels are not fetched (their channel page is
- * asked again weekly).
+ * asked again weekly). With [uploadsPages], channels whose feed did not answer (503, other
+ * errors, a timeout) are read from their playlist pages instead, within [FeedFallbackRule]'s
+ * budget ([store] keeps when that last happened), while [online] (Android reports a working
+ * network); without it they only keep their videos.
  */
 class SubscriptionRefresher(
     private val library: LibraryRepository,
     private val client: FeedSource = SubscriptionFeedClient(),
     private val pages: ChannelPageSource = ChannelPageCheck(),
+    private val uploadsPages: UploadsPageSource? = null,
+    private val store: FeedFallbackStore = FeedFallbackStore.Memory(),
+    private val online: () -> Boolean = { true },
     private val now: () -> Long = System::currentTimeMillis
 ) {
-    /** [failed]: feeds that did not answer (gone channels are not counted); [gone]: channels newly found gone. */
-    data class Result(val refreshed: Int, val failed: Int, val gone: List<String> = emptyList())
+    /**
+     * [refreshed]: channels whose feeds answered; [failed]: channels not refreshed this time (their
+     * stored videos stay; gone channels and ones read in the last [FeedFallbackRule.FRESH_MS] are
+     * not counted); [gone]: channels newly found gone. [asked]: channel feeds asked, [feedsFailed]
+     * of them without the feed (503, other errors, no answer at all); [fromPages] channels read from
+     * their pages instead ([pageFailures] pages did not answer); [held]: pages were due but this
+     * refresh came by itself within [FeedFallbackRule.AUTO_GAP_MS] of the last; [bytes] the pages'
+     * size; [notAsked]: of [feedsFailed], feeds not asked once the feed server was seen to be down.
+     * [feedsDown]: most feeds asked answered with an error (YouTube's feed server is down, not the
+     * phone's connection); [offline]: no connection (Android reports none, or neither a feed nor a
+     * page got any answer).
+     */
+    data class Result(
+        val refreshed: Int,
+        val failed: Int,
+        val gone: List<String> = emptyList(),
+        val asked: Int = 0,
+        val feedsFailed: Int = 0,
+        val fromPages: Int = 0,
+        val pageFailures: Int = 0,
+        val held: Boolean = false,
+        val bytes: Long = 0L,
+        val notAsked: Int = 0,
+        val feedsDown: Boolean = false,
+        val offline: Boolean = false
+    )
 
-    private enum class Outcome { REFRESHED, FAILED, GONE, NEWLY_GONE }
+    /**
+     * TRANSIENT: the feed server answered with an error; UNREACHABLE: no answer at all; SKIPPED:
+     * not asked, the feed server being down ([DownProbe]).
+     */
+    private enum class Outcome { REFRESHED, FAILED, TRANSIENT, UNREACHABLE, SKIPPED, GONE, NEWLY_GONE }
 
-    suspend fun refreshAll(): Result = coroutineScope {
+    /**
+     * [manual]: a pull-down or the refresh button in the Subscriptions tab (pages may be read every
+     * time); otherwise the app's own refresh, Home's pull-down included (at most every
+     * [FeedFallbackRule.AUTO_GAP_MS]). [hideShorts] and [starred] are the settings at the time of
+     * the call.
+     */
+    suspend fun refreshAll(manual: Boolean = false, hideShorts: Boolean = true, starred: Set<String> = emptySet()): Result = coroutineScope {
         val semaphore = Semaphore(4)
         val subs = library.allSubscriptions()
-        val outcomes = subs.map { sub -> async { refreshChannel(sub, semaphore) } }.awaitAll()
-        Result(
+        val defer = uploadsPages != null
+        // With the fallback, a feed server that is down is noticed early (DownProbe).
+        val probe = if (defer) DownProbe() else null
+        val outcomes = subs.map { sub -> async { refreshChannel(sub, semaphore, deferTransient = defer, probe = probe) } }
+            .awaitAll().toMutableList()
+        val skipped = outcomes.indices.filter { outcomes[it] == Outcome.SKIPPED }
+        if (probe != null && skipped.isNotEmpty()) {
+            // Before giving up on the feeds not asked: one of them again, seconds after the first
+            // errors (the others' second tries came in between). If it answers, the feed server is
+            // back (a short burst of 503s) and the rest are asked after all.
+            val first = skipped.first()
+            outcomes[first] = refreshChannel(subs[first], semaphore, deferTransient = true, probe = null)
+            if (outcomes[first] != Outcome.TRANSIENT && outcomes[first] != Outcome.UNREACHABLE) {
+                probe.reset()
+                skipped.drop(1).map { i -> async { i to refreshChannel(subs[i], semaphore, deferTransient = true, probe = probe) } }
+                    .awaitAll()
+                    .forEach { (i, outcome) -> outcomes[i] = outcome }
+            }
+        }
+        val noFeed = setOf(Outcome.TRANSIENT, Outcome.UNREACHABLE, Outcome.SKIPPED)
+        val failedForNow = subs.indices.filter { outcomes[it] in noFeed }.map { subs[it] }
+        val asked = outcomes.count { it != Outcome.GONE }
+        val unreachable = outcomes.count { it == Outcome.UNREACHABLE }
+        // Errors from the feed server itself (the feeds not asked were left out because of them).
+        val serverErrors = outcomes.count { it == Outcome.TRANSIENT || it == Outcome.SKIPPED }
+        val base = Result(
             refreshed = outcomes.count { it == Outcome.REFRESHED },
-            failed = outcomes.count { it == Outcome.FAILED },
-            gone = subs.zip(outcomes).filter { it.second == Outcome.NEWLY_GONE }.map { it.first.channelId }
+            failed = outcomes.count { it == Outcome.FAILED || it in noFeed },
+            gone = subs.indices.filter { outcomes[it] == Outcome.NEWLY_GONE }.map { subs[it].channelId },
+            asked = asked,
+            feedsFailed = failedForNow.size,
+            notAsked = outcomes.count { it == Outcome.SKIPPED },
+            feedsDown = serverErrors > 0 && serverErrors * 2 >= asked,
+            offline = asked > 0 && unreachable == asked
+        )
+        val result = if (failedForNow.isEmpty() || uploadsPages == null) base else readPages(base, failedForNow, manual, hideShorts, starred)
+        logRefresh(subs.size, result, manual)
+        result
+    }
+
+    /** Refreshes one channel right after subscribing so its videos show up immediately (from its page while feeds fail). */
+    suspend fun refreshOne(channelId: String, fallbackName: String, hideShorts: Boolean = true): Boolean {
+        val sub = library.subscription(channelId) ?: SubscriptionEntity(channelId, fallbackName, now(), 0L, stale = false)
+        val named = sub.copy(name = sub.name.ifBlank { fallbackName })
+        val permits = Semaphore(FeedFallbackRule.CONCURRENCY)
+        return when (refreshChannel(named, permits, deferTransient = uploadsPages != null)) {
+            Outcome.REFRESHED -> true
+            Outcome.TRANSIENT, Outcome.UNREACHABLE -> {
+                val ok = online() && readPage(named, hideShorts, permits).read
+                if (!ok) library.markChannelStale(channelId)
+                ok
+            }
+            else -> false
+        }
+    }
+
+    /**
+     * The fallback for channels whose feed did not answer ([FeedFallbackRule]): the chosen ones
+     * are read from their pages; the rest that were not read lately keep their videos, marked stale.
+     * Without a connection nothing is read and nothing is kept as a try: the 3-hour limit and the
+     * channels' half-hour wait start only from a run that YouTube answered.
+     */
+    private suspend fun readPages(
+        base: Result,
+        transient: List<SubscriptionEntity>,
+        manual: Boolean,
+        hideShorts: Boolean,
+        starred: Set<String>
+    ): Result = coroutineScope {
+        val time = now()
+        val fresh = transient.filter { FeedFallbackRule.fresh(it, time) }
+        val candidates = transient.filter { !FeedFallbackRule.fresh(it, time) }
+        if (!online()) {
+            for (sub in candidates) library.markChannelStale(sub.channelId)
+            return@coroutineScope base.copy(failed = (base.failed - fresh.size).coerceAtLeast(0), offline = true)
+        }
+        val status = store.read()
+        val allowed = manual || FeedFallbackRule.autoAllowed(time, status.lastRunAt)
+        val picked = if (allowed && candidates.isNotEmpty()) {
+            val played = library.channelPlaySecondsSince(time - FeedFallbackRule.PLAYED_DAYS * 24L * 60 * 60_000L)
+            FeedFallbackRule.pick(candidates, starred, played, status.failedAt, time)
+        } else {
+            emptyList()
+        }
+        val permits = Semaphore(FeedFallbackRule.CONCURRENCY)
+        val reads = picked.map { sub -> async { sub to readPage(sub, hideShorts, permits) } }.awaitAll()
+        val readIds = reads.filter { it.second.read }.mapTo(HashSet()) { it.first.channelId }
+        for (sub in candidates) if (sub.channelId !in readIds) library.markChannelStale(sub.channelId)
+        val bytes = reads.sumOf { it.second.bytes }
+        // No page got any answer: the connection, not the pages; nothing is kept as a try.
+        val answered = reads.any { it.second.answered }
+        if (picked.isNotEmpty() && answered) {
+            val stillFailing = transient.mapTo(HashSet()) { it.channelId }
+            val failedAt = HashMap(status.failedAt.filter { (id, at) -> time - at < FeedFallbackRule.FAILED_KEEP_MS && id !in readIds })
+            for ((sub, r) in reads) if (!r.read) failedAt[sub.channelId] = time
+            // Only channels still failing are worth keeping (a feed that answers again ends it).
+            failedAt.keys.retainAll(stillFailing)
+            store.saveRun(time, manual, picked.size, readIds.size, bytes, failedAt)
+        }
+        base.copy(
+            failed = (base.failed - fresh.size - readIds.size).coerceAtLeast(0),
+            fromPages = readIds.size,
+            pageFailures = picked.size - readIds.size,
+            held = !allowed && candidates.isNotEmpty(),
+            bytes = bytes,
+            offline = base.offline && !answered
         )
     }
 
-    /** Refreshes one channel right after subscribing so its videos show up immediately. */
-    suspend fun refreshOne(channelId: String, fallbackName: String): Boolean {
-        val sub = library.subscription(channelId) ?: SubscriptionEntity(channelId, fallbackName, now(), 0L, stale = false)
-        return refreshChannel(sub.copy(name = sub.name.ifBlank { fallbackName }), Semaphore(4)) == Outcome.REFRESHED
+    /** One channel's page reading: [read] stored; [bytes] received; [answered]: YouTube answered at all. */
+    private data class PageRead(val read: Boolean, val bytes: Long, val answered: Boolean)
+
+    /** Reads one channel's pages and stores what they list. */
+    private suspend fun readPage(sub: SubscriptionEntity, hideShorts: Boolean, permits: Semaphore): PageRead {
+        val source = uploadsPages ?: return PageRead(false, 0L, false)
+        val id = sub.channelId
+        val stored = library.channelFeed(id)
+        var bytes = 0L
+        val rows: List<FeedItemEntity>
+        val name: String
+        if (hideShorts) {
+            val videos = permits.withPermit { source.videos(id) }.also { bytes += it.bytes }
+            val listed = videos.entries?.takeIf(FeedFallbackRule::understood) ?: return PageRead(false, bytes, videos.answered)
+            // Streams only for a channel known to stream (one more request of about the same size).
+            val live = if (stored.any { it.kind == FeedKind.LIVE }) {
+                permits.withPermit { source.live(id) }.also { bytes += it.bytes }.entries
+            } else {
+                null
+            }
+            name = videos.channelName.ifBlank { sub.name }
+            rows = FeedFallbackRule.merge(id, name, stored, now(), videos = listed, live = live)
+        } else {
+            val all = permits.withPermit { source.all(id) }.also { bytes += it.bytes }
+            val listed = all.entries?.takeIf(FeedFallbackRule::understood) ?: return PageRead(false, bytes, all.answered)
+            val shorts = permits.withPermit { source.shorts(id) }.also { bytes += it.bytes }.entries
+            name = all.channelName.ifBlank { sub.name }
+            rows = FeedFallbackRule.merge(id, name, stored, now(), all = listed, shortIds = shorts?.mapTo(HashSet()) { it.videoId })
+        }
+        // A page (also "this playlist does not exist", which a removed channel answers too) does
+        // not prove the channel exists: GoneRule's feed misses stay as they were.
+        library.saveChannelFeed(id, name, rows, keepMisses = true)
+        return PageRead(true, bytes, true)
     }
 
-    private suspend fun refreshChannel(sub: SubscriptionEntity, permits: Semaphore): Outcome {
+    /** One line per refresh: counts and size, never titles or channel names. */
+    private fun logRefresh(channels: Int, r: Result, manual: Boolean) {
+        try {
+            Log.i(
+                "StreamShield",
+                "Subscriptions refresh (${if (manual) "pull-down" else "automatic"}): $channels channels, " +
+                    "feeds ${r.refreshed} ok / ${r.feedsFailed} no answer (${r.notAsked} not asked) / " +
+                    "${r.asked - r.refreshed - r.feedsFailed} not found, " +
+                    "pages ${r.fromPages} read / ${r.pageFailures} failed${if (r.held) " / held (3-hour limit)" else ""}, " +
+                    "${r.failed} not refreshed, ${r.gone.size} newly gone, pages ${FeedRefreshText.kb(r.bytes)}" +
+                    (if (r.feedsDown) ", feed server down" else "") + (if (r.offline) ", no connection" else "")
+            )
+        } catch (_: RuntimeException) {
+            // android.util.Log in plain JVM tests.
+        }
+    }
+
+    /**
+     * Whether YouTube's feed server is down in this refresh: [FeedFallbackRule.DOWN_AFTER] channel
+     * feeds in a row answered with an error (503 and the like; no answer at all, the phone's
+     * connection, does not count, and any other answer starts the count again). Then the remaining
+     * channels' feeds are not asked (each costs two tries and 1.5 s) until [refreshAll]'s second
+     * look finds the server answering again.
+     */
+    private class DownProbe {
+        private var errors = 0
+        var skipped = 0
+            private set
+
+        @Synchronized fun note(result: FeedResult) {
+            when (result) {
+                FeedResult.Transient -> errors++
+                FeedResult.Unreachable -> Unit
+                else -> errors = 0
+            }
+        }
+
+        @Synchronized fun skip(): Boolean {
+            val down = errors >= FeedFallbackRule.DOWN_AFTER
+            if (down) skipped++
+            return down
+        }
+
+        /** The feed server answered again: every feed is asked. */
+        @Synchronized fun reset() {
+            errors = 0
+        }
+    }
+
+    private suspend fun refreshChannel(
+        sub: SubscriptionEntity,
+        permits: Semaphore,
+        deferTransient: Boolean = false,
+        probe: DownProbe? = null
+    ): Outcome {
         val id = sub.channelId
         var health = GoneRule.health(sub)
         if (health.gone) {
@@ -327,7 +568,10 @@ class SubscriptionRefresher(
             if (health.gone) return Outcome.GONE
             // Back on YouTube: refreshed as before.
         }
-        return when (val result = permits.withPermit { client.channel(id) }) {
+        val answer = permits.withPermit {
+            if (probe?.skip() == true) null else client.channel(id).also { probe?.note(it) }
+        } ?: return Outcome.SKIPPED
+        return when (val result = answer) {
             is FeedResult.Ok -> {
                 save(sub, result.feed, permits)
                 // The refresh ended a run of misses (markRefreshed clears those); a channel that
@@ -336,9 +580,10 @@ class SubscriptionRefresher(
                 if (ok.gone != health.gone || ok.goneText != health.goneText) library.setChannelHealth(id, ok)
                 Outcome.REFRESHED
             }
-            FeedResult.Transient -> {
-                library.markChannelStale(id)
-                Outcome.FAILED
+            FeedResult.Transient, FeedResult.Unreachable -> {
+                // With the fallback, the channel is marked stale only if its page is not read either.
+                if (!deferTransient) library.markChannelStale(id)
+                if (result == FeedResult.Transient) Outcome.TRANSIENT else Outcome.UNREACHABLE
             }
             FeedResult.NotFound -> {
                 library.markChannelStale(id)
@@ -360,7 +605,7 @@ class SubscriptionRefresher(
         val uploads: List<FeedItemEntity>? = when (val result = permits.withPermit { client.uploads(id) }) {
             is FeedResult.Ok -> result.feed.items
             FeedResult.NotFound -> emptyList()
-            FeedResult.Transient -> null
+            FeedResult.Transient, FeedResult.Unreachable -> null
         }
         val uploadIds: Set<String>? = uploads?.mapTo(HashSet()) { it.videoId }
         val live = if (ChannelClassifier.needsLiveCheck(feed.items, uploadIds, stored)) {

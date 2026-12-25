@@ -45,7 +45,29 @@ data class WatchEntryEntity(
     val firstWatchedAt: Long,
     val lastWatchedAt: Long,
     val playCount: Int,
-    val isMusic: Boolean
+    val isMusic: Boolean,
+    /**
+     * Local history (database version 9, the owner's decision of 25 December 2026; SPEC 3/4): a
+     * video imported from another app or service whose last viewing was more than 90 days before
+     * the import. It stays on this phone, out of library sync: no record is made or sent for it,
+     * joins and snapshots leave it out and the sync budget does not count it
+     * ([com.example.sync.SyncBudget]). History, resume and the recommendations use it as any row.
+     * It becomes an ordinary row (false) when the video is watched here again (every progress
+     * write makes a fresh row) or a watch record for it arrives from another device. A local row
+     * never has a `sync_records` version ([com.example.sync.SyncLibrary] keeps it so).
+     */
+    @ColumnInfo(defaultValue = "0") val localOnly: Boolean = false,
+    /**
+     * For a row of local history: the `u` a sync version written at the same moment would have
+     * carried, which is what a watch `clear` is measured against (SPEC 3/4; database version 9).
+     * Made local history while this device syncs: that time (above the watch clear it held
+     * then, [com.example.sync.SyncRecorder.localHistoryVersion]), so a clear made before the
+     * import (arriving late, or again when this device joins once more) does not take it, as it
+     * does not take the import's ordinary rows. Made while not syncing: 0, and the row counts by
+     * its own [lastWatchedAt], as joining marks a record. A clear removes the row when its `u` is
+     * above both. Always 0 on an ordinary row.
+     */
+    @ColumnInfo(defaultValue = "0") val localSince: Long = 0L
 )
 
 @Entity(tableName = "subscriptions")
@@ -108,6 +130,9 @@ data class FeedItemEntity(
      */
     @ColumnInfo(defaultValue = "0") val kind: Int = if (isShort) FeedKind.SHORT else FeedKind.VIDEO
 )
+
+/** Seconds played of one channel's videos ([LibraryDao.channelPlaySecondsSince]); not a table. */
+data class ChannelPlayTime(val channelId: String, val seconds: Long)
 
 /**
  * New upload alerts (UploadAlerts.kt): the newest upload time seen in a starred channel's feed.
