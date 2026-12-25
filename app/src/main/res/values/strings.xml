@@ -2,4 +2,16 @@
     <string name="app_name">StreamShield</string>
     <string name="channel_bg_playback_name">Background playback</string>
     <string name="channel_bg_playback_desc">Playback controls while YouTube plays in the background</string>
+    <!-- The music widget (widget/MusicWidget.kt): its name and description in the widget list. -->
+    <string name="widget_music_label">Music player</string>
+    <string name="widget_music_description">The song playing in StreamShield, with play, pause and skip</string>
+    <!-- Its preview in the widget list (Android 12+). -->
+    <string name="widget_preview_title">Song title</string>
+    <string name="widget_preview_artist">Artist</string>
+    <!-- Before the first song (also MusicWidgetRule.EMPTY_TITLE / EMPTY_SUBTITLE). -->
+    <string name="widget_empty_title">No song yet</string>
+    <string name="widget_empty_subtitle">Songs you play in StreamShield show here</string>
+    <string name="widget_previous">Previous</string>
+    <string name="widget_play">Play</string>
+    <string name="widget_next">Next</string>
 </resources>

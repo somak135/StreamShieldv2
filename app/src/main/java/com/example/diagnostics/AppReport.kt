@@ -162,7 +162,10 @@ object AppReport {
             VideoQuality.reportText(p.qualityWifi, p.qualityMobile),
             "theme $theme",
             "sync ${onOff(syncOn)}"
-        ).joinToString(" · ")
+        ).let { parts ->
+            // Named only when on (it sends songs played to ListenBrainz); never the token.
+            if (p.listenBrainzEnabled) parts + "ListenBrainz on" else parts
+        }.joinToString(" · ")
     }
 
     /** The header for Diagnostics' Copy: [header] and when it was copied. */

@@ -76,6 +76,24 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
+        <!-- The home-screen music widget (widget/MusicWidget.kt). Exported for the launcher and
+             Android's widget service; its buttons go to the receiver below. -->
+        <receiver
+            android:name=".widget.MusicWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_music_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/music_widget_info" />
+        </receiver>
+        <!-- The widget's buttons: only its own PendingIntents reach it (not exported). -->
+        <receiver
+            android:name=".widget.MusicWidgetButtons"
+            android:exported="false" />
+
         <!-- The in-app update: Android's answer to the install, and "StreamShield updated". -->
         <receiver
             android:name=".update.UpdateInstallReceiver"

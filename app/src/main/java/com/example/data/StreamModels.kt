@@ -91,7 +91,20 @@ data class WebVideoState(
     val isMusicPage: Boolean get() = url.startsWith("https://music.youtube.com")
 
     val isMusic: Boolean get() = isMusicPage || category.equals("Music", ignoreCase = true)
+
+    /** A downloaded item in the app's own player (its address is `offline:<item id>`). */
+    val isOffline: Boolean get() = url.startsWith(OFFLINE_URL_PREFIX)
+
+    /**
+     * A song, for the music widget and ListenBrainz: one on YouTube Music's page, or a downloaded
+     * song (a music download in the app's player). Not a video in the normal player, music
+     * videos included.
+     */
+    val isSong: Boolean get() = videoId.isNotBlank() && (isMusicPage || (isOffline && category.equals("Music", ignoreCase = true)))
 }
+
+/** The address [WebVideoState.url] has while a download plays (OfflinePlayerController). */
+const val OFFLINE_URL_PREFIX = "offline:"
 
 fun extractYouTubeVideoId(url: String): String? {
     if (url.isBlank()) return null

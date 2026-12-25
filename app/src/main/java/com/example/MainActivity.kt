@@ -153,6 +153,7 @@ import com.example.data.youTubeLinkOrNull
 import com.example.service.BackgroundPlaybackService
 import com.example.service.PlaybackCommand
 import com.example.service.PlaybackCommands
+import com.example.widget.MusicWidget
 import com.example.ui.AppTab
 import com.example.ui.HOME_URL
 import com.example.data.isYouTubeVideoPage
@@ -403,8 +404,11 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { viewModel.warmUpRequests.collect { url -> browser.warmUp(url) } }
         // ... and opens YouTube's connections from the empty player page each time the app shows.
         lifecycleScope.launch { viewModel.preconnectRequests.collect { browser.preconnect() } }
-        // After the collectors above: a shared link is loaded through them.
-        handleIncomingIntent(intent)
+        // After the collectors above: a shared link is loaded through them. The music widget's
+        // Play is acted on only when it started this screen, not when Android recreates the
+        // screen from it later (Recents after the process ended).
+        val fresh = MusicWidget.actsOnLaunch(restored = savedInstanceState != null, intentFlags = intent?.flags ?: 0)
+        handleIncomingIntent(intent, widgetActions = fresh)
 
         setContent {
             val preferences by viewModel.preferences.collectAsStateWithLifecycle()
@@ -484,11 +488,22 @@ class MainActivity : ComponentActivity() {
         handleIncomingIntent(intent)
     }
 
-    /** YouTube links opened with the app, or text shared to it ("Share → StreamShield"). */
-    private fun handleIncomingIntent(intent: Intent?) {
+    /**
+     * YouTube links opened with the app, or text shared to it ("Share → StreamShield"), and the
+     * music widget's taps ([widgetActions]: not for a screen Android recreated from them).
+     */
+    private fun handleIncomingIntent(intent: Intent?, widgetActions: Boolean = true) {
         // The summary of several upload alerts: the Subscriptions tab.
         if (intent?.action == UploadNotifications.ACTION_OPEN_SUBSCRIPTIONS) {
             viewModel.selectTab(AppTab.SUBSCRIPTIONS)
+            return
+        }
+        // The music widget: Play when the app's player had gone plays its last song; a tap
+        // elsewhere on it shows the song's player.
+        if (intent?.action == MusicWidget.ACTION_PLAY_LAST || intent?.action == MusicWidget.ACTION_SHOW) {
+            if (widgetActions) {
+                if (intent.action == MusicWidget.ACTION_PLAY_LAST) viewModel.playLastSong() else viewModel.showNowPlaying()
+            }
             return
         }
         val text = when (intent?.action) {
@@ -1576,6 +1591,7 @@ fun StreamShieldApp(
                 val sponsorDiagnostics by viewModel.sponsorDiagnostics.collectAsStateWithLifecycle()
                 val geminiHasKey by viewModel.geminiHasKey.collectAsStateWithLifecycle()
                 val geminiKeyStatus by viewModel.geminiKeyStatus.collectAsStateWithLifecycle()
+                val listenBrainz by viewModel.listenBrainzUi.collectAsStateWithLifecycle()
                 val hiddenChannels by viewModel.hiddenChannelCount.collectAsStateWithLifecycle()
                 val recStats by viewModel.recStats.collectAsStateWithLifecycle()
                 val syncState by viewModel.syncState.collectAsStateWithLifecycle()
@@ -1636,6 +1652,7 @@ fun StreamShieldApp(
                 LaunchedEffect(Unit) {
                     viewModel.loadRecStats()
                     viewModel.loadUploadAlertStatus()
+                    viewModel.loadListenBrainzQueue()
                 }
                 val notificationsAllowed by viewModel.notificationsAllowed.collectAsStateWithLifecycle()
                 val uploadAlertsBlockedDialog by viewModel.uploadAlertsBlockedDialog.collectAsStateWithLifecycle()
@@ -1719,6 +1736,11 @@ fun StreamShieldApp(
                     onOpenSleepTimer = viewModel::openSleepSheet,
                     onSetStillWatching = viewModel::setStillWatchingMinutes,
                     onSetAskLanguage = viewModel::setAskLanguage,
+                    listenBrainz = listenBrainz,
+                    onToggleListenBrainz = viewModel::toggleListenBrainz,
+                    onToggleListenBrainzNowPlaying = viewModel::toggleListenBrainzNowPlaying,
+                    onCheckListenBrainzToken = viewModel::checkListenBrainzToken,
+                    onRemoveListenBrainzToken = viewModel::removeListenBrainzToken,
                     updateState = updateState,
                     onToggleUpdateChecks = viewModel::toggleUpdateChecks,
                     onToggleNightlyUpdates = viewModel::toggleNightlyUpdates,

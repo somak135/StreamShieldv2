@@ -4,7 +4,8 @@
   Android's default (HTTPS only, the system's certificates), except a post box for library sync
   running on the PC while testing on the emulator: 10.0.2.2 is the PC as the emulator sees it,
   localhost / 127.0.0.1 a post box reached through `adb reverse`. SyncCodec.isAllowedServerUrl
-  accepts the same hosts in the same builds.
+  accepts the same hosts in the same builds. The stand-ins for GitHub's releases
+  (-PupdateBaseUrl) and for ListenBrainz (-PlistenBrainzBaseUrl) on the PC use the same hosts.
 -->
 <network-security-config>
     <domain-config cleartextTrafficPermitted="true">
