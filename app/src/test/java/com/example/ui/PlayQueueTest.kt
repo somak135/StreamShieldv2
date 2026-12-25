@@ -103,6 +103,64 @@ class PlayQueueTest {
     }
 
     @Test
+    fun `after a video that ended and stayed ended, the queue moves on at once`() {
+        val ended = playing.copy(ended = true)
+        // Queued then, or Play pressed then: the first queued video opens (nothing else would).
+        assertTrue(PlayQueueRule.movesOnNow(ended))
+        assertFalse(PlayQueueRule.startsNow(ended))
+        assertEquals(a, PlayQueueRule.next(listOf(a, b), ended))
+        // Still playing: it waits behind the video.
+        assertFalse(PlayQueueRule.movesOnNow(playing))
+        // No YouTube video in the player: that is startsNow's case, not this one.
+        assertFalse(PlayQueueRule.movesOnNow(ended.copy(closed = true)))
+        assertFalse(PlayQueueRule.movesOnNow(ended.copy(musicPage = true)))
+        assertFalse(PlayQueueRule.movesOnNow(ended.copy(webPlayback = false)))
+    }
+
+    @Test
+    fun `a video counts as ended only after its own end was counted, until something plays`() {
+        val watch = QueueEndWatch()
+        assertFalse(watch.endedNow("videoAAAAAA"))
+        watch.onState("videoAAAAAA", playing = true, ended = false, now = 0)
+        assertFalse(watch.endedNow("videoAAAAAA"))
+        assertTrue(watch.onState("videoAAAAAA", playing = false, ended = true, now = 60_000))
+        assertTrue(watch.endedNow("videoAAAAAA"))
+        // The address names another video (an in-page open) over A's ended media: not B's end.
+        assertFalse(watch.onState("videoBBBBBB", playing = false, ended = true, now = 60_100))
+        assertFalse(watch.endedNow("videoBBBBBB"))
+        // B plays: nothing has ended now.
+        watch.onState("videoBBBBBB", playing = true, ended = false, now = 61_000)
+        assertFalse(watch.endedNow("videoAAAAAA"))
+        assertFalse(watch.endedNow("videoBBBBBB"))
+        assertFalse(watch.endedNow(""))
+    }
+
+    @Test
+    fun `a video moved straight to its end counts, the old video's last moment under a new address does not`() {
+        // Opened, seen playing near its start, then moved to its last seconds: it ends within 2 s
+        // of starting, and still counts (the device check: "seek near the end, lock the phone").
+        val seek = QueueEndWatch()
+        seek.onState("videoAAAAAA", playing = true, ended = false, now = 0, positionSec = 0, durationSec = 600)
+        seek.onState("videoAAAAAA", playing = true, ended = false, now = 400, positionSec = 590, durationSec = 600)
+        assertTrue(seek.onState("videoAAAAAA", playing = false, ended = true, now = 1_500, positionSec = 600, durationSec = 600))
+        assertTrue(seek.endedNow("videoAAAAAA"))
+        // "Next" pressed in A's last second: the address names B while A plays on (its position
+        // in 10 s steps: 590 of 600) and ends at once: not B's end.
+        val stale = QueueEndWatch()
+        stale.onState("videoAAAAAA", playing = true, ended = false, now = 0, positionSec = 0, durationSec = 600)
+        stale.onState("videoBBBBBB", playing = true, ended = false, now = 599_000, positionSec = 590, durationSec = 600)
+        assertFalse(stale.onState("videoBBBBBB", playing = false, ended = true, now = 599_800, positionSec = 600, durationSec = 600))
+        assertFalse(stale.endedNow("videoBBBBBB"))
+        // A short video (unknown or under 13 s left) still needs the 2 s of play.
+        val short = QueueEndWatch()
+        short.onState("videoCCCCCC", playing = true, ended = false, now = 0, positionSec = 0, durationSec = 12)
+        assertFalse(short.onState("videoCCCCCC", playing = false, ended = true, now = 1_000, positionSec = 12, durationSec = 12))
+        val live = QueueEndWatch()
+        live.onState("videoDDDDDD", playing = true, ended = false, now = 0)
+        assertFalse(live.onState("videoDDDDDD", playing = false, ended = true, now = 1_000))
+    }
+
+    @Test
     fun `songs and Shorts are not queued`() {
         assertTrue(PlayQueueRule.canQueue(DownloadTarget("abcdefghijk", "t", "c")))
         assertFalse(PlayQueueRule.canQueue(DownloadTarget("abcdefghijk", "t", "c", isMusic = true)))

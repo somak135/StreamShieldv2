@@ -22,14 +22,16 @@ data class QueuedVideo(
  * What the player holds when a video is queued or one ends ([PlayQueueRule]): the video in the
  * player page ([videoId], blank if none), whether the player page is what plays ([webPlayback];
  * false while a download plays), and whether it is a YouTube Music song ([musicPage]), a Short
- * ([short]) or a video whose mini-player was closed ([closed]).
+ * ([short]) or a video whose mini-player was closed ([closed]). [ended]: that video played to its
+ * end ([QueueEndWatch.endedNow]), the page still shows it ended and nothing else is being opened.
  */
 data class PlayerNow(
     val videoId: String,
     val webPlayback: Boolean = true,
     val musicPage: Boolean = false,
     val short: Boolean = false,
-    val closed: Boolean = false
+    val closed: Boolean = false,
+    val ended: Boolean = false
 )
 
 /**
@@ -46,6 +48,10 @@ data class PlayerNow(
  *   YouTube Music song or a download plays there), either action starts the video at once, as
  *   the YouTube app does: the queue moves on only when a video ends, so a video queued behind a
  *   song (which goes on through YouTube Music's own queue) would never come.
+ * - When the player's video has already ended and the page did not move on (Autoplay off, the
+ *   end of a live stream, the sleep timer's pause at the end, nothing to play next), the video is
+ *   queued and the queue moves on at once ([movesOnNow]): that end has passed, so nothing else
+ *   would start it. Play from the notification or the mini-player does the same there.
  * - Shorts and YouTube Music songs are not queued: songs have YouTube Music's own queue, and
  *   Shorts play in the Shorts tab.
  * - At the end of a video (on screen, hidden, in PiP) and on "next" (notification, lock screen,
@@ -76,6 +82,12 @@ object PlayQueueRule {
 
     /** "Play next" / "Add to queue" start the video at once instead of queueing it. */
     fun startsNow(player: PlayerNow): Boolean = !hasVideo(player)
+
+    /**
+     * The player's video has ended and nothing moves on from it (see the class notes): a video
+     * queued now, or Play pressed now, opens the first queued video at once ([next]).
+     */
+    fun movesOnNow(player: PlayerNow): Boolean = hasVideo(player) && player.ended
 
     fun playNext(queue: List<QueuedVideo>, video: QueuedVideo): Change {
         val rest = queue.filterNot { it.videoId == video.videoId }
@@ -154,33 +166,64 @@ object PlayQueueRule {
  * Tells, from the player page's state reports, when a video that really played has ended (the
  * queue then opens its next video). In an in-page open the address names the new video while the
  * old one is still in the player, so a report can say "the new video ended" (the old one's end)
- * before the new one has played. So only a video seen playing counts, for at least
- * [MIN_PLAYED_MS], and each play's end counts once.
+ * before the new one has played. So only a video seen playing counts, and each play's end counts
+ * once. It must also have been seen playing for [MIN_PLAYED_MS], or, when first seen playing,
+ * have been more than [MIN_LEFT_AT_START_SEC] from its end: the old video's last moment under the
+ * new address is neither, while a video opened and moved straight to its last seconds (as the
+ * device checks do: "seek near the end, lock the phone") still counts.
  */
 class QueueEndWatch {
     private var playingId = ""
     private var playingSince = 0L
+    /** Seconds from the first playing report's position to the end (0: not known). */
+    private var leftAtStart = 0
     private var endHandled = true
+    /** The video whose end counted, until something plays again ([endedNow]). */
+    private var countedEnd = ""
 
-    /** True if this report ([now]: elapsed realtime, ms) is the end of a video that played. */
-    fun onState(videoId: String, playing: Boolean, ended: Boolean, now: Long): Boolean {
+    /**
+     * True if this report ([now]: elapsed realtime, ms) is the end of a video that played.
+     * [positionSec] and [durationSec] as the page reports them (while playing, the position in
+     * 10 s steps; 0: not known).
+     */
+    fun onState(
+        videoId: String,
+        playing: Boolean,
+        ended: Boolean,
+        now: Long,
+        positionSec: Int = 0,
+        durationSec: Int = 0
+    ): Boolean {
         if (videoId.isBlank()) return false
         if (playing && !ended) {
             if (videoId != playingId || endHandled) {
                 playingId = videoId
                 playingSince = now
+                leftAtStart = if (durationSec > 0) (durationSec - positionSec).coerceAtLeast(0) else 0
                 endHandled = false
+                countedEnd = ""
             }
             return false
         }
         if (!ended || videoId != playingId || endHandled) return false
         // Counted or not, this end is handled: a later report of the same end must not count.
         endHandled = true
-        return now - playingSince >= MIN_PLAYED_MS
+        val counted = now - playingSince >= MIN_PLAYED_MS || leftAtStart > MIN_LEFT_AT_START_SEC
+        if (counted) countedEnd = videoId
+        return counted
     }
+
+    /** [videoId]'s end was the last one counted, and nothing has played since. */
+    fun endedNow(videoId: String): Boolean = videoId.isNotBlank() && videoId == countedEnd
 
     companion object {
         const val MIN_PLAYED_MS = 2_000L
+
+        /**
+         * The page reports a playing video's position in 10 s steps (rounded down), so more than
+         * 12 s left by the report is more than 2 s left in fact.
+         */
+        const val MIN_LEFT_AT_START_SEC = 12
     }
 }
 

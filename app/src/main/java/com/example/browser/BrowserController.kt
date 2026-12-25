@@ -251,8 +251,11 @@ class BrowserController(
         // Looked after from before the call: with the network down the page reports the failed
         // open (onOpenFailed) ~50 ms later, before this call's answer arrives.
         val openNumber = openFallback.started(InPageOpenFallback.Open(targetId!!, url, musicSong))
+        // A queued video the app opens by itself: the page starts it although nobody tapped it
+        // there, also after the user paused the last one (shield.js openInPage's second argument).
+        val how = if (autoStart) ", 'app queue'" else ""
         webView.evaluateJavascript(
-            "window.__streamShield && window.__streamShield.openInPage ? window.__streamShield.openInPage(${JSONObject.quote(url)}) : 'no'"
+            "window.__streamShield && window.__streamShield.openInPage ? window.__streamShield.openInPage(${JSONObject.quote(url)}$how) : 'no'"
         ) { result ->
             // Its failure came first and it is being loaded already: this answer changes nothing.
             if (destroyed || openFallback.loadedAlready(openNumber)) return@evaluateJavascript
@@ -693,9 +696,11 @@ class BrowserController(
                 // Downloads play in the offline player; it takes the media buttons while active.
                 if (viewModel.playbackSource.value != PlaybackSource.WEB) return@collect
                 when (command) {
-                    PlaybackCommand.PLAY -> play()
+                    // After a video that ended with videos queued (the sleep timer paused at its
+                    // end): the next queued video, not the ended one again.
+                    PlaybackCommand.PLAY -> if (!viewModel.playQueuedAfterEnd()) play()
                     PlaybackCommand.PAUSE, PlaybackCommand.STOP -> pause()
-                    PlaybackCommand.TOGGLE -> togglePlay()
+                    PlaybackCommand.TOGGLE -> if (!viewModel.playQueuedAfterEnd()) togglePlay()
                     // The play queue first; without one, the page's own next video.
                     PlaybackCommand.NEXT -> if (!viewModel.playNextFromQueue()) next()
                     PlaybackCommand.PREVIOUS -> previous()

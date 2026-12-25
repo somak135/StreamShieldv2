@@ -3132,7 +3132,10 @@
         if (!pendingStart) return;
         var now = Date.now();
         var id = currentVideoId();
-        if (now > pendingStart.until || userPaused || (id && id !== pendingStart.id)) { pendingStart = null; return; }
+        // [from]: the video an in-page open leaves (openingByApp), still named until the router
+        // changes the address; any other video ends it.
+        var other = id && id !== pendingStart.id && id !== pendingStart.from;
+        if (now > pendingStart.until || userPaused || other) { pendingStart = null; return; }
         var v = hookedVideo || findVideo();
         if (!v || v.ended || adActive || id !== pendingStart.id) return;
         if (!v.paused) {
@@ -3144,6 +3147,19 @@
         if (v.readyState < 2 || (state !== -1 && state !== 5) || now - lastPendingTryAt < 3000) return;
         lastPendingTryAt = now;
         resumeVideo(v);
+    }
+
+    // A video the app opens inside this page by itself (openInPage's [how]: its play queue, at a
+    // video's end or on "next" from the lock screen, notification or PiP window). Like next(), it
+    // clears the user's pause of the last video; and should YouTube leave the new video unstarted
+    // (the app hidden, nobody tapped), startIfPending starts it. Not noteAdvance: its
+    // resumeAfterAdvance would resume whatever video is there, so the last one, paused, would play
+    // again under the new address until YouTube has loaded the new one. startIfPending starts only
+    // a video that never started, and only once the address names it.
+    function openingByApp(id) {
+        userPaused = false;
+        pendingStart = { id: id, from: currentVideoId(), until: Date.now() + START_PENDING_MS };
+        lastPendingTryAt = 0;
     }
 
     // YouTube Music: a song opened inside the loaded page through YouTube Music's own navigation
@@ -5224,8 +5240,10 @@
         // 'ok': navigating (watched until its page is there, section 16); 'same': this video is
         // already the page's; 'watching': it is still coming from an earlier open (watched); 'no':
         // not possible here (another site, no YouTube app shell yet, not a watch link, or this
-        // video's page never came) - the app loads the page.
-        openInPage: function (url) {
+        // video's page never came) - the app loads the page. [how] ('app queue'): a video the app
+        // opens by itself (its play queue: a video's end, "next" from the lock screen,
+        // notification or PiP window), see openingByApp.
+        openInPage: function (url, how) {
             // The app opens a video here only when the page is its player again.
             config.hold = false;
             try {
@@ -5264,6 +5282,7 @@
                 a.href = '/watch' + target.search;
                 a.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
                 document.body.appendChild(a);
+                if (typeof how === 'string' && how) openingByApp(id);
                 // Watched from before the click: YouTube's router sends its request inside it.
                 watchOpen(id, false);
                 a.click();

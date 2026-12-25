@@ -449,9 +449,12 @@ private fun HistoryList(
         }
         LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
             items(history, key = { it.videoId }) { video ->
-                val target = DownloadTarget(video.videoId, video.title, video.channelName, video.channelId, video.durationSec, video.isMusic)
+                val target = DownloadTarget(
+                    video.videoId, video.title, video.channelName, video.channelId, video.durationSec, video.isMusic,
+                    isShort = video.isShort
+                )
                 // Play next / Add to queue (not for songs: the history cannot tell a song from a
-                // music video, and songs go on through YouTube Music's own queue).
+                // music video, and songs go on through YouTube Music's own queue; nor for Shorts).
                 val queueActions = queueMenuActions(target)
                 VideoRow(
                     videoId = video.videoId,
@@ -522,10 +525,11 @@ private fun PlaylistDetail(
             itemsIndexed(items, key = { _, item -> item.videoId }) { index, video ->
                 val target = DownloadTarget(
                     video.videoId, video.title, video.channelName, video.channelId, video.durationSec,
-                    isMusic = summary?.kind == "MUSIC"
+                    isMusic = summary?.kind == "MUSIC",
+                    isShort = video.isShort
                 )
                 // Play next / Add to queue: videos only (a music playlist's songs have YouTube
-                // Music's own queue).
+                // Music's own queue; Shorts saved or liked in the Shorts tab play there).
                 val queueActions = queueMenuActions(target)
                 val menu = buildList {
                     addAll(queueActions)

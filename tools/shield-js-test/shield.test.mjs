@@ -2672,6 +2672,72 @@ console.log('Autoplay while the app is hidden');
         await page.evaluate(() => !document.querySelector('video').paused));
     await context.close();
 
+    // YouTube's router for in-page opens: a click on a /watch link changes the address at once,
+    // and the new video replaces the old one in the same element [swapMs] later (its page
+    // fetched), loaded but not started, as YouTube may leave it with nobody tapping. The player's
+    // state is 2 (paused) for the old video and 5 (cued) for the new one until it plays.
+    // window.__playedSrc: the media address of every 'playing' since.
+    async function installRouter(page, swapMs) {
+        await page.evaluate((ms) => {
+            document.body.appendChild(document.createElement('ytm-app'));
+            window.__playedSrc = [];
+            window.__cued = false;
+            const v = document.querySelector('video');
+            v.addEventListener('playing', () => { window.__playedSrc.push(v.getAttribute('src')); window.__cued = false; });
+            document.getElementById('movie_player').getPlayerState = () =>
+                (!v.paused ? 1 : v.ended ? 0 : window.__cued ? 5 : 2);
+            document.addEventListener('click', (e) => {
+                const a = e.target.closest && e.target.closest('a');
+                const m = a && /^\/watch\?v=([\w-]{11})/.exec(a.getAttribute('href') || '');
+                if (!m) return;
+                e.preventDefault();
+                history.pushState({}, '', a.getAttribute('href'));
+                setTimeout(() => {
+                    window.__cued = true;
+                    v.src = '/clip.webm?v=' + m[1];
+                    v.load();
+                }, ms);
+            });
+        }, swapMs);
+    }
+    const newVideoPlays = (page) => page.waitForFunction(() => {
+        const v = document.querySelector('video');
+        return v && !v.paused && (v.getAttribute('src') || '').includes('queuedVid01');
+    }, null, { timeout: 8000 }).then(() => true).catch(() => false);
+
+    // The usual way on a phone: the app opens the queued video inside the loaded page during the
+    // wait. The new video starts though nobody tapped it, and the wait stands down (no next(), no
+    // playlist video loaded over it).
+    ({ context, page } = await openWatchPage({ appVisible: false, appQueue: true }));
+    await installRouter(page, 300);
+    await endVideo(page, 'playlist', [300, 800, 1500]);
+    const queuedOpen = await page.evaluate(() => window.__streamShield.openInPage('https://m.youtube.com/watch?v=queuedVid01', 'app queue'));
+    check('app queue, screen off: the queued video opens inside the page', queuedOpen === 'ok', queuedOpen);
+    check('app queue, screen off: the queued video opened in the page starts on its own', await newVideoPlays(page));
+    await sleep(2000);
+    check('app queue: once the app opened its video, the page neither calls next() nor loads the playlist\'s video',
+        page.url().includes('queuedVid01') && (await page.evaluate(() => window.__nextCalls)) === 0,
+        [page.url(), await page.evaluate(() => window.__nextCalls)]);
+    await context.close();
+
+    // "Next" from the lock screen after the user paused there: the queued video the app opens in
+    // the page plays (the pause was the last video's), and the paused video does not play again
+    // meanwhile.
+    ({ context, page } = await openWatchPage({ appVisible: false, appQueue: true }));
+    await page.evaluate(() => document.querySelector('video').play());
+    await page.waitForFunction(() => !document.querySelector('video').paused);
+    await installRouter(page, 700);
+    await page.evaluate(() => window.__streamShield.pause());
+    await page.waitForFunction(() => document.querySelector('video').paused);
+    await page.evaluate(() => { window.__playedSrc = []; });
+    const nextOpen = await page.evaluate(() => window.__streamShield.openInPage('https://m.youtube.com/watch?v=queuedVid01', 'app queue'));
+    check('app queue, paused then "next": the queued video opens inside the page', nextOpen === 'ok', nextOpen);
+    check('app queue, paused then "next": the queued video starts though the last one was paused by the user', await newVideoPlays(page));
+    const played = await page.evaluate(() => window.__playedSrc.slice());
+    check('app queue, paused then "next": the paused video did not play again before the new one came',
+        played.every((src) => (src || '').includes('queuedVid01')), played);
+    await context.close();
+
     // The app opens nothing (its queue emptied meanwhile): the page moves on by itself after the wait.
     ({ context, page } = await openWatchPage({ appVisible: false, appQueue: true }));
     await endVideo(page, 'playlist', [300, 800, 900]);

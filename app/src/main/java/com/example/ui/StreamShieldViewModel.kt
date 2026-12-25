@@ -3256,7 +3256,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     private fun queueVideo(target: DownloadTarget, next: Boolean) {
         if (!PlayQueueRule.canQueue(target)) return
         val video = QueuedVideo.of(target)
-        if (PlayQueueRule.startsNow(playerNow())) {
+        val player = playerNow()
+        if (PlayQueueRule.startsNow(player)) {
             // Nothing to wait behind (see PlayQueueRule): it plays now, in the mini-player.
             openFromQueue(video, expand = false)
             showBanner("Playing now")
@@ -3264,6 +3265,17 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         }
         val change = if (next) PlayQueueRule.playNext(_playQueue.value, video) else PlayQueueRule.add(_playQueue.value, video)
         if (change.queue != _playQueue.value) setQueue(change.queue)
+        // The video in the player has ended and nothing moves on from it: the queue goes on now.
+        if (PlayQueueRule.movesOnNow(player)) {
+            val first = _playQueue.value.firstOrNull()
+            if (first != null) {
+                openFromQueue(first, expand = false)
+                if (first.videoId == video.videoId) {
+                    showBanner("Playing now")
+                    return
+                }
+            }
+        }
         showBanner(
             when (change.result) {
                 PlayQueueRule.Result.PLAYS_NEXT -> "Plays next"
@@ -3279,13 +3291,17 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         val state = _videoState.value
         val page = _webPageUrl.value
         // A video being opened has no report yet: the page the player was asked for names it.
-        val id = state.videoId.ifBlank { if (isYouTubeVideoPage(page)) extractYouTubeVideoId(page).orEmpty() else "" }
+        val pageVideo = if (isYouTubeVideoPage(page)) extractYouTubeVideoId(page) else null
+        val id = state.videoId.ifBlank { pageVideo.orEmpty() }
         return PlayerNow(
             videoId = id,
             webPlayback = _playbackSource.value == PlaybackSource.WEB,
             musicPage = state.isMusicPage || (state.videoId.isBlank() && page.startsWith(MUSIC_HOME_URL)),
             short = ShortsTab.shortId(state.url.ifBlank { page }) != null,
-            closed = id.isNotBlank() && id == _miniPlayerDismissedFor.value
+            closed = id.isNotBlank() && id == _miniPlayerDismissedFor.value,
+            // Ended after playing (not an old video's end under a new address), and no other
+            // video asked of the page since (the queue's own open, a tap: the address changes).
+            ended = state.ended && queueEnds.endedNow(state.videoId) && (pageVideo == null || pageVideo == state.videoId)
         )
     }
 
@@ -3293,6 +3309,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
      * Opens a queued [video] the way a tapped one opens (inside the loaded page, else a load),
      * where the player is: full size stays full size, minimized stays minimized ([expand] true
      * brings the player page up). It leaves the queue.
+     *
+     * A For you or Quick picks video played this way logs no opening in [RecLog] (only a tap in
+     * the list does, RecRanker's labels count taps): queued from the list and watched, it is
+     * judged "passed over" after 6 h. Whether a queued pick should count as opened from its list
+     * is the owner's call (reviewed rules); not changed yet.
      */
     private fun openFromQueue(video: QueuedVideo, expand: Boolean) {
         val left = PlayQueueRule.remove(_playQueue.value, video.videoId)
@@ -3313,7 +3334,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             val left = PlayQueueRule.started(_playQueue.value, state.videoId)
             if (left.size != _playQueue.value.size) setQueue(left)
         }
-        return queueEnds.onState(state.videoId, state.isPlaying, state.ended, android.os.SystemClock.elapsedRealtime())
+        return queueEnds.onState(
+            state.videoId, state.isPlaying, state.ended, android.os.SystemClock.elapsedRealtime(),
+            positionSec = state.positionSec, durationSec = state.durationSec
+        )
     }
 
     /** The player's video ended ([sleeping]: the sleep timer paused it there): the first queued video opens. */
@@ -3329,6 +3353,19 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
      */
     fun playNextFromQueue(): Boolean {
         val next = PlayQueueRule.next(_playQueue.value, playerNow()) ?: return false
+        openFromQueue(next, expand = false)
+        return true
+    }
+
+    /**
+     * Play (notification, lock screen, mini-player) while the player's video has ended and nothing
+     * moved on from it (the sleep timer's pause at the end, Autoplay off): the first queued video
+     * rather than the ended one again from 0:00. False: play as without a queue.
+     */
+    fun playQueuedAfterEnd(): Boolean {
+        val player = playerNow()
+        if (!PlayQueueRule.movesOnNow(player)) return false
+        val next = PlayQueueRule.next(_playQueue.value, player) ?: return false
         openFromQueue(next, expand = false)
         return true
     }
