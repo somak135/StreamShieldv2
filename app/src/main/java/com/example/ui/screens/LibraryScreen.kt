@@ -75,6 +75,8 @@ import com.example.ui.components.CrashCard
 import com.example.ui.components.EmptyState
 import com.example.ui.components.ReleaseNoticeCard
 import com.example.ui.components.MenuAction
+import com.example.ui.components.LocalVideoMenuActions
+import com.example.ui.components.blockChannelAction
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.VideoCard
 import com.example.ui.components.VideoRow
@@ -448,6 +450,7 @@ private fun HistoryList(
         }
         LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
             items(history, key = { it.videoId }) { video ->
+                val target = DownloadTarget(video.videoId, video.title, video.channelName, video.channelId, video.durationSec, video.isMusic)
                 VideoRow(
                     videoId = video.videoId,
                     title = video.title,
@@ -458,11 +461,11 @@ private fun HistoryList(
                     durationSec = video.durationSec,
                     progress = video.watchedFraction,
                     onClick = { onOpenVideo(video.videoId, if (video.watchedFraction < 0.9f) video.positionSec else 0) },
-                    menu = listOf(
-                        MenuAction("Download", Icons.Default.Download) {
-                            onDownload(DownloadTarget(video.videoId, video.title, video.channelName, video.channelId, video.durationSec, video.isMusic))
-                        },
-                        MenuAction("Remove from history", Icons.Default.Delete) { onDelete(video.videoId) }
+                    menu = listOfNotNull(
+                        MenuAction("Download", Icons.Default.Download) { onDownload(target) },
+                        MenuAction("Remove from history", Icons.Default.Delete) { onDelete(video.videoId) },
+                        // The history itself is not filtered (it is the person's own).
+                        blockChannelAction(target, LocalVideoMenuActions.current?.blockChannel)
                     )
                 )
             }
@@ -517,18 +520,18 @@ private fun PlaylistDetail(
         }
         LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
             itemsIndexed(items, key = { _, item -> item.videoId }) { index, video ->
+                val target = DownloadTarget(
+                    video.videoId, video.title, video.channelName, video.channelId, video.durationSec,
+                    isMusic = summary?.kind == "MUSIC"
+                )
+                val block = blockChannelAction(target, LocalVideoMenuActions.current?.blockChannel)
                 val menu = buildList {
-                    add(MenuAction("Download", Icons.Default.Download) {
-                        onDownload(
-                            DownloadTarget(
-                                video.videoId, video.title, video.channelName, video.channelId, video.durationSec,
-                                isMusic = summary?.kind == "MUSIC"
-                            )
-                        )
-                    })
+                    add(MenuAction("Download", Icons.Default.Download) { onDownload(target) })
                     if (index > 0) add(MenuAction("Move up", Icons.Default.ArrowUpward) { onMove(items, index, -1) })
                     if (index < items.lastIndex) add(MenuAction("Move down", Icons.Default.ArrowDownward) { onMove(items, index, 1) })
                     add(MenuAction("Remove", Icons.Default.Delete) { onRemove(video.videoId) })
+                    // Playlists are not filtered (they are the person's own).
+                    if (block != null) add(block)
                 }
                 VideoRow(
                     videoId = video.videoId,

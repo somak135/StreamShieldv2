@@ -15,6 +15,8 @@ import com.example.data.BackupManager
 import com.example.data.BackupSummary
 import com.example.data.ImportMode
 import com.example.data.BuiltInPlaylist
+import com.example.data.BlockedChannel
+import com.example.data.ContentFilter
 import com.example.data.FeedItemEntity
 import com.example.data.FeedbackType
 import com.example.data.LibraryRepository
@@ -424,6 +426,17 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     val preferences: StateFlow<ShieldPreferencesState> = prefsRepo.preferencesFlow
         .onEach { _preferencesLoaded.value = true }
         .stateIn(viewModelScope, SharingStarted.Eagerly, ShieldPreferencesState())
+
+    /**
+     * Blocked channels and word filters as one matcher (Settings → Filters), made again only when
+     * they change. The app's lists are filtered with it where they are shown (MainActivity), the
+     * Shorts tab's start here; YouTube's pages get the lists in their config (shield.js).
+     */
+    val contentFilter: StateFlow<ContentFilter> = preferences
+        .map { it.blockedChannels to it.wordFilters }
+        .distinctUntilChanged()
+        .map { (channels, words) -> ContentFilter(channels, words) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, ContentFilter.NONE)
 
     /** The stored theme setting (not [preferences]' default before it is read), and each change. */
     val themeModeSetting: Flow<String> = prefsRepo.preferencesFlow.map { it.themeMode }.distinctUntilChanged()
@@ -936,7 +949,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
      * go) and the app's own Shorts to show first (ShortsTab.startQueue).
      */
     suspend fun shortsStart(resumeId: String?): Pair<String, List<String>> {
-        val feed = withContext(Dispatchers.IO) { library.feed().first() }
+        // Blocked channels and word filters: their Shorts are not put first.
+        val feed = contentFilter.value.feed(withContext(Dispatchers.IO) { library.feed().first() })
         val queue = ShortsTab.startQueue(feed, shortsSeenSnapshot, dislikedSnapshot, System.currentTimeMillis())
         return ShortsTab.startUrl(queue, resumeId) to queue
     }
@@ -2473,6 +2487,69 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             forYou.removeChannel(video.channelKey)
             showBanner("Got it: no more videos from ${video.channelName.ifBlank { "this channel" }}")
         }
+    }
+
+    /**
+     * "Block channel" in a video's ⋮ menu: the channel's videos are hidden wherever videos are
+     * listed (ContentFilter, shield.js section 18). "Don't recommend channel" stays separate: it
+     * only keeps the channel out of the recommendations. A subscription is kept (its uploads are
+     * hidden; unsubscribing is the person's own step, and would reach their other devices).
+     */
+    fun blockChannel(target: DownloadTarget) = blockChannel(target.channelId, target.channelName)
+
+    fun blockChannel(channelId: String, channelName: String) {
+        val id = channelId.trim().takeIf { it.startsWith("UC") }.orEmpty()
+        val name = channelName.trim()
+        if (id.isEmpty() && name.isEmpty()) return
+        viewModelScope.launch {
+            val added = prefsRepo.blockChannel(BlockedChannel(id, name, at = System.currentTimeMillis()))
+            val label = name.ifBlank { "the channel" }
+            val subscribed = id.isNotEmpty() && id in library.subscribedIds.first()
+            showBanner(
+                when {
+                    !added -> "You can block up to ${ContentFilter.MAX_CHANNELS} channels"
+                    subscribed -> "Blocked $label. Still subscribed: its videos are hidden"
+                    else -> "Blocked $label"
+                }
+            )
+        }
+    }
+
+    /** The blocked entry that covers the video on screen's channel, if any. */
+    fun blockedEntryFor(channelId: String, channelName: String): BlockedChannel? =
+        preferences.value.blockedChannels.firstOrNull { ContentFilter(listOf(it), emptyList()).blocksChannel(channelId, channelName) }
+
+    /** "Block channel" for the video on screen (the sheet under the video), or its undo. The video goes on playing. */
+    fun toggleBlockCurrentChannel() {
+        val actions = currentVideoActions.value
+        val blocked = blockedEntryFor(actions.channelId, actions.channelName)
+        if (blocked != null) unblockChannel(blocked) else blockChannel(actions.channelId, actions.channelName)
+    }
+
+    /** Settings → Filters → Unblock. */
+    fun unblockChannel(channel: BlockedChannel) {
+        viewModelScope.launch {
+            prefsRepo.unblockChannel(channel.key)
+            showBanner("Unblocked ${channel.name.ifBlank { "the channel" }}")
+        }
+    }
+
+    /** Settings → Filters: a word or phrase whose videos are hidden. */
+    fun addWordFilter(word: String) {
+        viewModelScope.launch {
+            if (!prefsRepo.addWordFilter(word) && preferences.value.wordFilters.size >= ContentFilter.MAX_WORDS) {
+                showBanner("You can add up to ${ContentFilter.MAX_WORDS} words")
+            }
+        }
+    }
+
+    fun removeWordFilter(word: String) {
+        viewModelScope.launch { prefsRepo.removeWordFilter(word) }
+    }
+
+    /** "Skip Shorts made with AI" (the Shorts tab; shield.js section 18). */
+    fun toggleSkipAiShorts(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setSkipAiShorts(enabled) }
     }
 
     /** Channels hidden with "Don't recommend channel". */

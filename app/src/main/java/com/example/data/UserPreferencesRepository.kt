@@ -92,6 +92,19 @@ data class ShieldPreferencesState(
     val smartSummary: String = "",
     /** Starred subscriptions (channel ids): an extra boost in the Home tab's "For you". */
     val starredChannels: Set<String> = emptySet(),
+    /**
+     * "Block channel" (a video's ⋮ menu; Settings → Filters): channels hidden wherever videos are
+     * listed ([ContentFilter]), newest last. Kept on this phone and in backups, not synced.
+     */
+    val blockedChannels: List<BlockedChannel> = emptyList(),
+    /** Word filters (Settings → Filters): videos whose title has one of these are hidden ([ContentFilter]). */
+    val wordFilters: List<String> = emptyList(),
+    /**
+     * "Skip Shorts made with AI": the Shorts tab moves on past a Short YouTube labels "Made with
+     * AI" (shield.js section 18; YouTube marks it only on the Short itself, not in lists). Off by
+     * default.
+     */
+    val skipAiShorts: Boolean = false,
     /** Ads removed from YouTube responses or skipped in the player. */
     val adsBlockedCount: Long = 0L,
     /** Ad / tracker network requests refused. */
@@ -136,9 +149,30 @@ class UserPreferencesRepository(private val context: Context) {
         val LAST_SMART_REFRESH = longPreferencesKey("last_smart_refresh")
         val SMART_SUMMARY = stringPreferencesKey("smart_summary")
         val STARRED_CHANNELS = stringSetPreferencesKey("starred_channels")
+        /** JSON arrays (ContentFilter.channelsToJson / wordsToJson). */
+        val BLOCKED_CHANNELS = stringPreferencesKey("blocked_channels")
+        val WORD_FILTERS = stringPreferencesKey("word_filters")
+        val SKIP_AI_SHORTS = booleanPreferencesKey("skip_ai_shorts")
         // v2 keys: the v1 counters were seeded with made-up numbers, so they are not carried over.
         val ADS_BLOCKED = longPreferencesKey("ads_blocked_count_v2")
         val REQUESTS_BLOCKED = longPreferencesKey("requests_blocked_count_v2")
+    }
+
+    // The lists are parsed again only when they change (the preferences change more often:
+    // counters, backup times).
+    @Volatile private var blockedMemo: Pair<String?, List<BlockedChannel>> = null to emptyList()
+    @Volatile private var wordsMemo: Pair<String?, List<String>> = null to emptyList()
+
+    private fun blockedFrom(json: String?): List<BlockedChannel> {
+        val memo = blockedMemo
+        if (memo.first == json) return memo.second
+        return ContentFilter.channelsFromJson(json).also { blockedMemo = json to it }
+    }
+
+    private fun wordsFrom(json: String?): List<String> {
+        val memo = wordsMemo
+        if (memo.first == json) return memo.second
+        return ContentFilter.wordsFromJson(json).also { wordsMemo = json to it }
     }
 
     val preferencesFlow: Flow<ShieldPreferencesState> = context.dataStore.data.map { prefs ->
@@ -173,6 +207,9 @@ class UserPreferencesRepository(private val context: Context) {
             lastSmartRefreshAt = prefs[Keys.LAST_SMART_REFRESH] ?: 0L,
             smartSummary = prefs[Keys.SMART_SUMMARY] ?: "",
             starredChannels = prefs[Keys.STARRED_CHANNELS] ?: emptySet(),
+            blockedChannels = blockedFrom(prefs[Keys.BLOCKED_CHANNELS]),
+            wordFilters = wordsFrom(prefs[Keys.WORD_FILTERS]),
+            skipAiShorts = prefs[Keys.SKIP_AI_SHORTS] ?: false,
             adsBlockedCount = prefs[Keys.ADS_BLOCKED] ?: 0L,
             requestsBlockedCount = prefs[Keys.REQUESTS_BLOCKED] ?: 0L
         )
@@ -245,6 +282,9 @@ class UserPreferencesRepository(private val context: Context) {
         .put("upNextCacheEnabled", p.upNextCacheEnabled)
         .put("stillWatchingMinutes", p.stillWatchingMinutes)
         .put("starredChannels", JSONArray(p.starredChannels.sorted()))
+        .put("blockedChannels", JSONArray(ContentFilter.channelsToJson(p.blockedChannels)))
+        .put("wordFilters", JSONArray(p.wordFilters))
+        .put("skipAiShorts", p.skipAiShorts)
 
     /** Applies settings from a backup; keys missing from the file are left unchanged. */
     suspend fun restoreFromBackup(json: JSONObject) {
@@ -289,7 +329,82 @@ class UserPreferencesRepository(private val context: Context) {
             if (json.has("playbackSpeed")) {
                 prefs[Keys.PLAYBACK_SPEED] = json.optDouble("playbackSpeed", 1.0).toFloat().coerceIn(0.25f, 3.0f)
             }
+            // Blocked channels and word filters are added to this phone's, never taken away by a
+            // restore: what was blocked here since the backup stays blocked.
+            json.optJSONArray("blockedChannels")?.let { array ->
+                val merged = mergeBlocked(blockedFrom(prefs[Keys.BLOCKED_CHANNELS]), ContentFilter.channelsFromArray(array))
+                prefs[Keys.BLOCKED_CHANNELS] = ContentFilter.channelsToJson(merged)
+            }
+            json.optJSONArray("wordFilters")?.let { array ->
+                val merged = ContentFilter.wordsFromArray(JSONArray(wordsFrom(prefs[Keys.WORD_FILTERS]) + ContentFilter.wordsFromArray(array)))
+                prefs[Keys.WORD_FILTERS] = ContentFilter.wordsToJson(merged)
+            }
+            bool("skipAiShorts", Keys.SKIP_AI_SHORTS)
         }
+    }
+
+    private fun mergeBlocked(here: List<BlockedChannel>, more: List<BlockedChannel>): List<BlockedChannel> {
+        val keys = here.mapTo(HashSet()) { it.key }
+        return (here + more.filter { it.key !in keys }).take(ContentFilter.MAX_CHANNELS)
+    }
+
+    /**
+     * "Block channel": adds [channel]; a channel blocked already keeps its place (its name brought
+     * up to date). False when [ContentFilter.MAX_CHANNELS] are blocked already.
+     */
+    suspend fun blockChannel(channel: BlockedChannel): Boolean {
+        if (channel.key.isEmpty()) return false
+        var added = false
+        context.dataStore.edit { prefs ->
+            val current = blockedFrom(prefs[Keys.BLOCKED_CHANNELS])
+            val known = current.any { it.key == channel.key }
+            if (!known && current.size >= ContentFilter.MAX_CHANNELS) return@edit
+            val next = if (known) {
+                current.map { if (it.key == channel.key) it.copy(name = channel.name.ifBlank { it.name }, handle = channel.handle.ifBlank { it.handle }) else it }
+            } else {
+                current + channel
+            }
+            added = true
+            prefs[Keys.BLOCKED_CHANNELS] = ContentFilter.channelsToJson(next)
+        }
+        return added
+    }
+
+    /** "Unblock": removes the blocked channel whose [BlockedChannel.key] is [key]. */
+    suspend fun unblockChannel(key: String) {
+        context.dataStore.edit { prefs ->
+            val current = blockedFrom(prefs[Keys.BLOCKED_CHANNELS])
+            prefs[Keys.BLOCKED_CHANNELS] = ContentFilter.channelsToJson(current.filter { it.key != key })
+        }
+    }
+
+    /**
+     * Adds a word filter (cleaned, see [ContentFilter.cleanWord]). False when there is nothing to
+     * match, it is there already (as matched) or [ContentFilter.MAX_WORDS] are set.
+     */
+    suspend fun addWordFilter(word: String): Boolean {
+        val clean = ContentFilter.cleanWord(word) ?: return false
+        var added = false
+        context.dataStore.edit { prefs ->
+            val current = wordsFrom(prefs[Keys.WORD_FILTERS])
+            val key = ContentFilter.normalize(clean)
+            if (current.size >= ContentFilter.MAX_WORDS || current.any { ContentFilter.normalize(it) == key }) return@edit
+            added = true
+            prefs[Keys.WORD_FILTERS] = ContentFilter.wordsToJson(current + clean)
+        }
+        return added
+    }
+
+    suspend fun removeWordFilter(word: String) {
+        context.dataStore.edit { prefs ->
+            val key = ContentFilter.normalize(word)
+            val current = wordsFrom(prefs[Keys.WORD_FILTERS])
+            prefs[Keys.WORD_FILTERS] = ContentFilter.wordsToJson(current.filter { ContentFilter.normalize(it) != key })
+        }
+    }
+
+    suspend fun setSkipAiShorts(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SKIP_AI_SHORTS] = enabled }
     }
 
     suspend fun setAutoplay(enabled: Boolean) {

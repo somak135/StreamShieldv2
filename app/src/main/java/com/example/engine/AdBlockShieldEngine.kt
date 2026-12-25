@@ -87,6 +87,27 @@ object AdBlockShieldEngine {
             .put("hideShorts", prefs.hideShorts && !shorts)
             .put("originalAudio", prefs.originalAudio)
             .put("shortsQueue", JSONArray(if (shorts) shortsQueue else emptyList<String>()))
+            .put("filters", filtersJson(prefs, shorts))
             .toString()
+    }
+
+    /**
+     * Blocked channels and word filters for the page script (shield.js section 18 matches them as
+     * ContentFilter does): `channels` as {i: id, h: handle, n: name}, `words` as typed, and `ai`
+     * ("Skip Shorts made with AI", the Shorts tab only).
+     */
+    fun filtersJson(prefs: ShieldPreferencesState, shorts: Boolean): JSONObject {
+        val channels = JSONArray()
+        prefs.blockedChannels.forEach { c ->
+            val o = JSONObject()
+            if (c.id.isNotBlank()) o.put("i", c.id)
+            if (c.handle.isNotBlank()) o.put("h", c.handle)
+            if (c.name.isNotBlank()) o.put("n", c.name)
+            channels.put(o)
+        }
+        return JSONObject()
+            .put("channels", channels)
+            .put("words", JSONArray(prefs.wordFilters))
+            .put("ai", prefs.skipAiShorts && shorts)
     }
 }

@@ -93,6 +93,8 @@ import com.example.ui.components.AppTopBar
 import com.example.ui.components.ChipRow
 import com.example.ui.components.EmptyState
 import com.example.ui.components.MenuAction
+import com.example.ui.components.LocalVideoMenuActions
+import com.example.ui.components.blockChannelAction
 import com.example.ui.components.OverflowMenu
 import com.example.ui.components.SearchScreen
 import com.example.ui.components.rememberTabListState
@@ -228,19 +230,20 @@ fun MusicScreen(
                     item(key = "quick_picks_$forYouGeneration") {
                         Column {
                             ShelfHeader("Quick picks", trailing = if (forYouRefreshing) "Updating…" else "")
+                            val block = LocalVideoMenuActions.current?.blockChannel
                             SongColumns(
                                 rows = quickPicks.map { s ->
+                                    val target = DownloadTarget(s.videoId, s.title, s.artist, s.channelId, s.durationSec, isMusic = true)
                                     SongRowData(
                                         id = s.videoId,
                                         image = songImage(s.videoId),
                                         zoom = SONG_ZOOM,
                                         title = s.title,
                                         subtitle = artistName(s.artist),
-                                        menu = listOf(
-                                            MenuAction("Download", Icons.Default.Download) {
-                                                onDownload(DownloadTarget(s.videoId, s.title, s.artist, s.channelId, s.durationSec, isMusic = true))
-                                            },
-                                            MenuAction("Not interested", Icons.Default.ThumbDown) { onNotInterested(s) }
+                                        menu = listOfNotNull(
+                                            MenuAction("Download", Icons.Default.Download) { onDownload(target) },
+                                            MenuAction("Not interested", Icons.Default.ThumbDown) { onNotInterested(s) },
+                                            blockChannelAction(target, block)
                                         ),
                                         onClick = { onPlaySong(s.videoId, RecLog.SURFACE_QUICK_PICKS) }
                                     )
