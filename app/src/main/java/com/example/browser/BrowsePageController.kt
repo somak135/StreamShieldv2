@@ -216,6 +216,10 @@ class BrowsePageController(
             mainHandler.post { viewModel.onHomeLogoTapped() }
         }
 
+        /** YouTube Music's ⌄ on a song's page: only the player page shows YouTube Music. */
+        @JavascriptInterface
+        fun onMusicMinimize(url: String?) = Unit
+
         /** "Share" in YouTube's top-right menu: the page's link to Android's share sheet. */
         @JavascriptInterface
         fun onShareLink(url: String?) {

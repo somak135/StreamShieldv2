@@ -451,6 +451,21 @@ class BrowserController(
         if (webView.canGoBack()) webView.goBack()
     }
 
+    /**
+     * YouTube Music's ⌄ on the song's page ([MusicMinimize]): as the app's Back there, back to
+     * the YouTube Music page the song was opened from, or the music home with the song in the
+     * app's mini-player. With the player open full size (not the Music tab), it minimizes the
+     * player, as Back does.
+     */
+    private fun onMusicMinimize() {
+        if (destroyed) return
+        when {
+            viewModel.playerExpanded.value -> viewModel.collapsePlayer()
+            MusicMinimize.backToPage(previousUrlInSession()) -> goBack()
+            else -> viewModel.showMusicHome()
+        }
+    }
+
     fun play() = runPageCommand("play()")
 
     fun pause() = runPageCommand("pause()")
@@ -987,6 +1002,12 @@ class BrowserController(
         @JavascriptInterface
         fun onHomeLogo(url: String?) {
             mainHandler.post { viewModel.onHomeLogoTapped() }
+        }
+
+        /** YouTube Music's ⌄ on the song's page, stopped by the page: what Back does ([MusicMinimize]). */
+        @JavascriptInterface
+        fun onMusicMinimize(url: String?) {
+            mainHandler.post { this@BrowserController.onMusicMinimize() }
         }
 
         /** "Share" in YouTube's top-right menu: the page's link to Android's share sheet. */

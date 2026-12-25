@@ -2616,6 +2616,25 @@
         report('onHomeLogo', location.href);
     }, true);
 
+    // ---- YouTube Music's ⌄ on the song's page ----------------------------------------------
+    // YouTube Music minimizes its player to the page under it, which for a song the app opened
+    // is YouTube Music's website home: a second music home in the Music tab (with its own player
+    // bar), and Back there opened the song again. The ⌄ stops here and the app does what its own
+    // Back does: the app's music home with the song in its mini-player, or the YouTube Music page
+    // the song was opened from (history back, which YouTube Music shows with its player bar, as
+    // its ⌄ would have). Only YouTube Music's own tap (isTrusted).
+    function musicCollapseButtonFor(target) {
+        if (!isMusicSite() || !isPlayerRole() || !target || !target.closest) return null;
+        return target.closest('ytmusic-player-page #collapse-button');
+    }
+
+    window.addEventListener('click', function (e) {
+        if (!e.isTrusted || !musicCollapseButtonFor(e.target)) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        report('onMusicMinimize', location.href);
+    }, true);
+
     // ---- player page / browse page routing ----------------------------------------------
     // Browse page: a tap on a video opens it in the player page (this page stays where it is).
     // Player page: a tap on a channel, playlist, hashtag or search link opens it in the browse
@@ -7181,11 +7200,35 @@
         });
     }
 
+    // The PiP window closed: Android stops the app before or just after PiP ends, so the nudge
+    // for leaving PiP runs while the page still has the PiP window's size, and when the app comes
+    // back the page settles to its real size with no nudge after it. Once (emulator, 2026-12-25;
+    // not seen again in eight tries) the paused video then stayed smaller than its slot, with a
+    // black strip at the right and bottom.
+    // So nudge once more when the app is shown again.
+    var PIP_CLOSE_STOP_MS = 2000;
+    var pipEndedAt = 0;
+    var relayoutWhenShown = false;
+    function notePipRelayout(wasPip, wasShown) {
+        var shown = config.appVisible !== false;
+        if (wasPip && !config.pip) {
+            pipEndedAt = Date.now();
+            if (!shown) relayoutWhenShown = true;
+        }
+        // The other order (PiP ended, then the app stopped) on older Android versions.
+        if (wasShown && !shown && !config.pip && Date.now() - pipEndedAt < PIP_CLOSE_STOP_MS) relayoutWhenShown = true;
+        if (!wasShown && shown && relayoutWhenShown) {
+            relayoutWhenShown = false;
+            if (!config.pip) nudgeLayout();
+        }
+    }
+
     window.__streamShield = {
         version: 2,
         internals: internals,
         setConfig: function (next) {
             var wasPip = config.pip;
+            var wasShown = config.appVisible !== false;
             var wasAdBlock = config.adBlock;
             var wasSeen = pageSeen();
             var wasHold = !!config.hold;
@@ -7244,6 +7287,7 @@
                 }
                 nudgeLayout();
             }
+            notePipRelayout(wasPip, wasShown);
         },
         getConfig: function () { return JSON.parse(JSON.stringify(config)); },
         setSponsorSegments: function (videoId, segments) {

@@ -138,6 +138,7 @@ function bridgeInit(config) {
       onSpeedChanged: function (s) { window.__bridgeLog.push(['speed', s]); },
       onSponsorSkipped: function (s) { window.__bridgeLog.push(['sponsor', s]); },
       onHomeLogo: function (u) { window.__bridgeLog.push(['home', u]); },
+      onMusicMinimize: function (u) { window.__bridgeLog.push(['musicMinimize', u]); },
       onOpenVideo: function (u) { window.__bridgeLog.push(['openVideo', u]); },
       onOpenBrowse: function (u) { window.__bridgeLog.push(['openBrowse', u]); },
       onSubscribeTap: function (j) { window.__bridgeLog.push(['subscribeTap', JSON.parse(j)]); },
@@ -1690,6 +1691,53 @@ console.log('SponsorBlock: categories, Skip / Button / Off, Undo, seek-bar marks
     await context.close();
 }
 {
+    // YouTube Music's ⌄ on the song's page: the app decides, as for its own Back (its music home,
+    // or back to the YouTube Music page the song was opened from).
+    const { context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45');
+    await page.evaluate(() => {
+        const pp = document.createElement('ytmusic-player-page');
+        const holder = document.createElement('yt-icon-button');
+        holder.id = 'collapse-button';
+        const button = document.createElement('button');
+        button.id = 'collapseInner';
+        button.textContent = 'v';
+        button.style.cssText = 'position:fixed;top:0;left:0;width:48px;height:48px;z-index:9999';
+        holder.appendChild(button);
+        pp.appendChild(holder);
+        document.body.appendChild(pp);
+        window.__ytmMinimized = 0;
+        holder.addEventListener('click', () => { window.__ytmMinimized++; });
+    });
+    await page.click('#collapseInner');
+    await sleep(100);
+    let r = await page.evaluate(() => ({ minimized: window.__ytmMinimized, log: window.__bridgeLog.filter((e) => e[0] === 'musicMinimize') }));
+    check("YouTube Music's ⌄: stopped before YouTube Music minimizes", r.minimized === 0, r);
+    check("YouTube Music's ⌄: the app is told", r.log.length === 1 && /^https:\/\/music\.youtube\.com\/watch/.test(r.log[0][1]), r.log);
+    await page.evaluate(() => document.getElementById('collapseInner').click());
+    r = await page.evaluate(() => ({ minimized: window.__ytmMinimized, log: window.__bridgeLog.filter((e) => e[0] === 'musicMinimize').length }));
+    check("a click YouTube Music's own script makes is left alone", r.minimized === 1 && r.log === 1, r);
+    await context.close();
+}
+{
+    // m.youtube.com has no YouTube Music player: nothing stops there.
+    const { context, page } = await openWatchPage();
+    await page.evaluate(() => {
+        const pp = document.createElement('ytmusic-player-page');
+        const holder = document.createElement('yt-icon-button');
+        holder.id = 'collapse-button';
+        holder.innerHTML = '<button id="collapseInner" style="position:fixed;top:0;left:0;width:48px;height:48px;z-index:9999">v</button>';
+        pp.appendChild(holder);
+        document.body.appendChild(pp);
+        window.__ytmMinimized = 0;
+        holder.addEventListener('click', () => { window.__ytmMinimized++; });
+    });
+    await page.click('#collapseInner');
+    await sleep(100);
+    const r = await page.evaluate(() => ({ minimized: window.__ytmMinimized, log: window.__bridgeLog.filter((e) => e[0] === 'musicMinimize').length }));
+    check('m.youtube.com: a ⌄ there is not taken', r.minimized === 1 && r.log === 0, r);
+    await context.close();
+}
+{
     // YouTube Music's player page minimized inside the site (browsing its pages in the Music tab;
     // pageFull is true there): its player is a 48 px thumbnail at the bottom (live site, December
     // 2026). No chip goes into it: the skip is reported without one, so the app's banner offers
@@ -1777,6 +1825,42 @@ console.log('Picture-in-picture layout');
     const outPip = await page.evaluate(() => ({ style: !!document.getElementById('streamshield-pip'), resizes: window.__resizeEvents }));
     check('PiP style removed on exit', outPip.style === false, outPip);
     check('resize re-dispatched so the player re-lays out (fixes cropped view)', outPip.resizes >= 5, outPip);
+
+    // The PiP window closed (Android 17: the app stops, then PiP ends): the page is nudged again
+    // when the app is shown, as it settles to its real size then.
+    const resizesAfter = async (change) => {
+        await page.evaluate(() => { window.__resizeEvents = 0; });
+        await page.evaluate(change);
+        await sleep(1200);
+        return page.evaluate(() => window.__resizeEvents);
+    };
+    await page.evaluate(() => window.__streamShield.setConfig({ pip: true }));
+    await page.evaluate(() => window.__streamShield.setConfig({ appVisible: false }));
+    await page.evaluate(() => window.__streamShield.setConfig({ pip: false }));
+    await sleep(1200);
+    const shownAfterClose = await resizesAfter(() => window.__streamShield.setConfig({ appVisible: true }));
+    check('PiP window closed (stopped first): shown again, the page is nudged', shownAfterClose >= 5, shownAfterClose);
+    const shownAgain = await resizesAfter(async () => {
+        window.__streamShield.setConfig({ appVisible: false });
+        window.__streamShield.setConfig({ appVisible: true });
+    });
+    check('only once: a later return without PiP is not nudged', shownAgain === 0, shownAgain);
+    // Older Android versions: PiP ends, then the app stops.
+    await page.evaluate(() => window.__streamShield.setConfig({ pip: true }));
+    await page.evaluate(() => { window.__streamShield.setConfig({ pip: false }); window.__streamShield.setConfig({ appVisible: false }); });
+    await sleep(1200);
+    const shownAfterOldOrder = await resizesAfter(() => window.__streamShield.setConfig({ appVisible: true }));
+    check('PiP window closed (PiP ended first): shown again, the page is nudged', shownAfterOldOrder >= 5, shownAfterOldOrder);
+    // PiP expanded to the app (nothing hidden): the nudge on leaving PiP is enough; a return
+    // to the app later is not nudged.
+    await page.evaluate(() => window.__streamShield.setConfig({ pip: true }));
+    await page.evaluate(() => window.__streamShield.setConfig({ pip: false }));
+    await sleep(2200);
+    const shownAfterExpand = await resizesAfter(async () => {
+        window.__streamShield.setConfig({ appVisible: false });
+        window.__streamShield.setConfig({ appVisible: true });
+    });
+    check('PiP expanded, the app left and shown later: no extra nudge', shownAfterExpand === 0, shownAfterExpand);
     await context.close();
 }
 
