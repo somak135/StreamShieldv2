@@ -102,11 +102,12 @@ class AppReportTest {
             themeMode = ThemeMode.DARK,
             syncServerUrl = "https://ss-1a2b3c4d.workers.dev",
             askEnabled = true,
+            returnDislikeEnabled = true,
             qualityMobile = com.example.data.VideoQuality.P480
         )
         val line = AppReport.settingsLine(p, syncOn = true)
         assertEquals(
-            "ad blocking on · SponsorBlock off · background play on · auto PiP off · autoplay on · " +
+            "ad blocking on · SponsorBlock off · dislike counts on · background play on · auto PiP off · autoplay on · " +
                 "speed 1.25x reset each video · quality Wi-Fi auto, mobile data 480p · theme dark · sync on",
             line
         )

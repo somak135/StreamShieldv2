@@ -5556,6 +5556,16 @@
     // it steps aside so YouTube's own buttons always show.
     var ASK_REFITS = 3;
     var askRefits = { id: '', count: 0, hiddenTicks: 0 };
+
+    /** The row's Share item and button, which the ✦ joins; null if there is none (or its label is not English). */
+    function askShareItem(row) {
+        for (var i = 0; i < row.children.length; i++) {
+            var b = row.children[i].querySelector && row.children[i].querySelector('button:not(#' + ASK_ID + ')');
+            if (b && /share/i.test(b.getAttribute('aria-label') || '')) return { item: row.children[i], button: b };
+        }
+        return null;
+    }
+
     function markAskButton() {
         var existing = document.getElementById(ASK_ID);
         if (!askWanted()) {
@@ -5570,13 +5580,10 @@
         }
         var row = document.querySelector('.ytCompactifyVideoActionBarViewModelActionButtons');
         if (!row) return;
-        var shareItem = null;
-        var shareButton = null;
-        for (var i = 0; i < row.children.length; i++) {
-            var b = row.children[i].querySelector && row.children[i].querySelector('button:not(#' + ASK_ID + ')');
-            if (b && /share/i.test(b.getAttribute('aria-label') || '')) { shareItem = row.children[i]; shareButton = b; break; }
-        }
-        if (!shareItem) return;
+        var share = askShareItem(row);
+        if (!share) return;
+        var shareItem = share.item;
+        var shareButton = share.button;
         if (existing && existing.parentNode === shareItem) {
             // Still in place: its entrance may be due (or, kept by YouTube for the next video, due again).
             startAskIntro(existing, id);
@@ -5976,10 +5983,17 @@
     // button grows by its width (the icon stays where it was in the button). YouTube's row
     // measures its items again when one grows and, when they no longer fit, hides its last ones
     // into the ⋮ menu (Share went on a 360 px screen with the Ask ✦; live site, 2026-12-25). So
-    // the count goes in only when the row has that much room left of Like (the ✦ still to come
-    // counted), measured with the count in place before anything is drawn, and it steps aside for
-    // that video should YouTube hide one of its items after all (a wider Subscribe later); the row
-    // then shows its items again.
+    // the count goes in only when the row has that much room beside Like (the ✦ still to come
+    // counted, where it can come), measured with the count in place before anything is drawn, and
+    // it steps aside for that video should YouTube hide one of its items after all (a wider
+    // Subscribe later); the row then shows its items again. The room is measured for one window
+    // width: when the width changes (leaving full screen, a turn of the phone, PiP) the count is
+    // taken out and measured again in the resize or fullscreenchange event, which comes before
+    // YouTube's row measures itself in the same frame (a count put in at a wide window hid Share
+    // for ~0.5 s back at 360 px; live site, 2026-12-25). Not put in during full screen, where the
+    // row is out of sight and measured for the wrong width. Right-to-left pages (Arabic, Hebrew)
+    // pack the row's items to the left, so the room is the row's width less its items' extent,
+    // and the gap is on the icon's side.
     // Shorts tab: the app's own Dislike (section 17) has a label like Like's count: the count, else
     // "Dislike".
     var DISLIKE_COUNT_ID = 'ss-dislike-count';
@@ -5988,12 +6002,12 @@
     var DISLIKE_VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
     var ACTION_ROW = '.ytCompactifyVideoActionBarViewModelActionButtons';
     var DISLIKE_COUNT_CSS = 'button[data-ss-dislikes] { width: auto !important; padding: 0 12px !important; }\n' +
-        '#' + DISLIKE_COUNT_ID + ' { margin-left: 6px; font-size: 14px; font-weight: 500; line-height: 20px; ' +
+        '#' + DISLIKE_COUNT_ID + ' { margin-inline-start: 6px; font-size: 14px; font-weight: 500; line-height: 20px; ' +
         'white-space: nowrap; pointer-events: none; }';
     var dislikeCounts = [];    // { id, count (null: none known) }, newest last
     // The video page's count: the video it is shown for, how many of YouTube's items were hidden
-    // when it went in, and the video (at a window width) it had no room for.
-    var dislikeShown = { id: '', hidden: 0, noRoom: '' };
+    // and the window's width when it went in, and the video (at a window width) it had no room for.
+    var dislikeShown = { id: '', hidden: 0, width: 0, noRoom: '' };
     internals.dislikes = function () {
         var label = document.getElementById(DISLIKE_COUNT_ID);
         return { counts: dislikeCounts.slice(), shown: label ? label.textContent : '', shownFor: dislikeShown.id, noRoom: dislikeShown.noRoom };
@@ -6055,14 +6069,21 @@
         return n;
     }
 
-    /** The room (px) left of the row's first shown item: the row is right-aligned. */
+    /**
+     * The room (px) the row has beside its shown items: its width less theirs, end to end. The row
+     * packs them to its end, the right or (right-to-left pages) the left.
+     */
     function rowRoom(row) {
-        var left = row.getBoundingClientRect().left;
+        var min = Infinity;
+        var max = -Infinity;
         for (var i = 0; i < row.children.length; i++) {
             var r = row.children[i].getBoundingClientRect();
-            if (r.width) return r.left - left - DISLIKE_ROOM_SLACK;
+            if (!r.width) continue;
+            if (r.left < min) min = r.left;
+            if (r.right > max) max = r.right;
         }
-        return 0;
+        if (max < min) return 0;
+        return row.getBoundingClientRect().width - (max - min) - DISLIKE_ROOM_SLACK;
     }
 
     function removeDislikeCount(label) {
@@ -6082,8 +6103,11 @@
         var btn = text ? videoDislikeButton() : null;
         var row = btn && btn.closest(ACTION_ROW);
         var place = id + '@' + window.innerWidth;
+        var fullscreen = !!(document.fullscreenElement || document.webkitFullscreenElement);
         if (label) {
-            var keep = !!btn && label.parentNode === btn && dislikeShown.id === id && label.textContent === text;
+            // Kept only as it was measured: the same video and text, at the same window width.
+            var keep = !!btn && label.parentNode === btn && dislikeShown.id === id && label.textContent === text &&
+                dislikeShown.width === window.innerWidth && !fullscreen;
             if (keep && row && pageSeen() && (hiddenRowItems(row) > dislikeShown.hidden || rowRoom(row) < 0)) {
                 // YouTube hid one of its own buttons after all: the count steps aside for this video.
                 dislikeShown.noRoom = place;
@@ -6092,12 +6116,14 @@
             if (keep) return;
             removeDislikeCount(label);
         }
-        if (!btn || !pageSeen() || dislikeShown.noRoom === place) return;
+        if (!btn || fullscreen || !pageSeen() || dislikeShown.noRoom === place) return;
         if (row && getComputedStyle(row).opacity === '0') return;    // YouTube is still measuring its row
         var hidden = row ? hiddenRowItems(row) : 0;
         var before = btn.getBoundingClientRect().width;
-        // The Ask ✦ still to come takes one more button's room in the row (it sits by Share).
-        var room = row ? rowRoom(row) - (askWanted() && !document.getElementById(ASK_ID) ? Math.max(0, before - 7) : 0) : Infinity;
+        // The Ask ✦ still to come takes one more button's room in the row (it joins Share, so only
+        // where the row has a Share item it finds).
+        var askToCome = !!row && askWanted() && !document.getElementById(ASK_ID) && !!askShareItem(row);
+        var room = row ? rowRoom(row) - (askToCome ? Math.max(0, before - 7) : 0) : Infinity;
         ensureStyle('streamshield-dislike-count', DISLIKE_COUNT_CSS, true);
         var span = document.createElement('span');
         span.id = DISLIKE_COUNT_ID;
@@ -6114,7 +6140,24 @@
         }
         dislikeShown.id = id;
         dislikeShown.hidden = hidden;
+        dislikeShown.width = window.innerWidth;
     }
+
+    // The window's width changed, or full screen came or went: the count is measured again now.
+    // Both events come before YouTube's row measures itself in the same frame (see above), so a
+    // count measured for the old width is gone before the row sees it, and one that fits again
+    // is back in that frame (not at the next heartbeat). A resize of the height alone (the
+    // keyboard) does nothing.
+    var dislikeLastWidth = 0;
+    function onDislikeLayoutChange(e) {
+        if (!config.returnDislike) return;
+        if (e.type === 'resize' && window.innerWidth === dislikeLastWidth) return;
+        dislikeLastWidth = window.innerWidth;
+        try { markDislikeCount(); } catch (err) {}
+    }
+    window.addEventListener('resize', onDislikeLayoutChange, { passive: true });
+    document.addEventListener('fullscreenchange', onDislikeLayoutChange);
+    document.addEventListener('webkitfullscreenchange', onDislikeLayoutChange);
 
     /** The Shorts tab's Dislike label: the Short's count, else "Dislike". */
     function labelShortDislike(dislike) {

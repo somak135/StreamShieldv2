@@ -139,6 +139,7 @@ object AppReport {
 
     /**
      * The settings that most often explain a problem, on one line: ad blocking, SponsorBlock,
+     * dislike counts (they change YouTube's row under the video and ask another service),
      * background play, automatic PiP, autoplay, the playback speed and whether it is kept for
      * every video, the video quality on Wi-Fi and mobile data, the theme and whether sync is on.
      * Never the post box, keys or the library.
@@ -153,6 +154,7 @@ object AppReport {
         return listOf(
             "ad blocking ${onOff(p.adBlockEnabled)}",
             "SponsorBlock ${onOff(p.sponsorSkipEnabled)}",
+            "dislike counts ${onOff(p.returnDislikeEnabled)}",
             "background play ${onOff(p.backgroundPlayEnabled)}",
             "auto PiP ${onOff(p.autoPipOnLeave)}",
             "autoplay ${onOff(p.autoplayEnabled)}",

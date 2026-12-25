@@ -5442,13 +5442,14 @@ const QUALITY_MOCK = `
 // ---------------------------------------------------------------------------------------------
 console.log('Dislike counts (Return YouTube Dislike, config.returnDislike)');
 // m.youtube.com's row under the video as measured on the live site (December 2026): icon-only
-// 48 px buttons (padding 0 20px), overlapping by 7 px, right-aligned in a row that clips.
-async function addDislikeRow(page, rowWidth = 279) {
-    await page.evaluate((rowWidth) => {
+// 48 px buttons (padding 0 20px), overlapping by 7 px, packed to the row's end (the right; the
+// left on right-to-left pages) in a row that clips. rowWidth: px, or a CSS width.
+async function addDislikeRow(page, rowWidth = 279, { dir = 'ltr', shareLabel = 'Share' } = {}) {
+    await page.evaluate(({ rowWidth, dir, shareLabel }) => {
         const style = document.createElement('style');
         style.textContent = '.ytCompactifyVideoActionBarViewModelActionButtons { display: flex; justify-content: flex-end; overflow: hidden; ' +
-            'width: ' + rowWidth + 'px; margin-left: 40px; color: rgb(15, 15, 15); font: 500 18px/48px sans-serif; }\n' +
-            '.ytCompactifyVideoActionBarViewModelActionButtons > * { display: flex; margin-left: -7px; }\n' +
+            'width: ' + (typeof rowWidth === 'number' ? rowWidth + 'px' : rowWidth) + '; margin-left: 40px; color: rgb(15, 15, 15); font: 500 18px/48px sans-serif; }\n' +
+            '.ytCompactifyVideoActionBarViewModelActionButtons > * { display: flex; margin-inline-start: -7px; }\n' +
             '.ytCompactifyVideoActionBarViewModelActionButtons button { width: 48px; height: 48px; padding: 0 20px; box-sizing: border-box; ' +
             'border: 0; background: none; color: inherit; font: inherit; display: flex; align-items: center; justify-content: center; }\n' +
             '.ytSpecButtonShapeNextIcon svg { width: 24px; height: 24px; display: block; }';
@@ -5475,11 +5476,37 @@ async function addDislikeRow(page, rowWidth = 279) {
         row.className = 'ytCompactifyVideoActionBarViewModelActionButtons';
         row.append(item('like-button-view-model', 'rowLike', 'like this video along with 1,234 other people'),
             item('dislike-button-view-model', 'rowDislike', 'Dislike this video'),
-            item('button-view-model', 'rowShare', 'Share'),
+            item('button-view-model', 'rowShare', shareLabel),
             item('yt-overflow-menu-button-view-model', 'rowMore', 'More actions'));
+        row.dir = dir;
         document.body.prepend(row);
-    }, rowWidth);
+    }, { rowWidth, dir, shareLabel });
 }
+// YouTube's "compactify" for the mock row: measured by a ResizeObserver, Share (the item before
+// ⋮) is hidden while the row's items do not fit and shown again once they do. Every frame is
+// recorded: [window width, Share hidden, count in, full screen].
+async function addCompactify(page) {
+    await page.evaluate(() => {
+        const row = document.querySelector('.ytCompactifyVideoActionBarViewModelActionButtons');
+        const share = document.getElementById('rowShare').parentNode;
+        const fit = () => {
+            share.style.display = '';
+            const boxes = [...row.children].map((c) => c.getBoundingClientRect()).filter((r) => r.width);
+            const extent = Math.max(...boxes.map((r) => r.right)) - Math.min(...boxes.map((r) => r.left));
+            if (extent > row.getBoundingClientRect().width) share.style.display = 'none';
+        };
+        const observer = new ResizeObserver(fit);
+        observer.observe(row);
+        for (const c of row.children) observer.observe(c);
+        window.__rowFrames = [];
+        const loop = () => {
+            window.__rowFrames.push([innerWidth, getComputedStyle(share).display === 'none', !!document.getElementById('ss-dislike-count'), !!document.fullscreenElement]);
+            requestAnimationFrame(loop);
+        };
+        requestAnimationFrame(loop);
+    });
+}
+const rowFrames = (page) => page.evaluate(() => window.__rowFrames.splice(0));
 // The row's buttons: where they are and how wide, and the count shown.
 const dislikeRow = (page) => page.evaluate(() => {
     const box = (id) => { const r = document.getElementById(id).getBoundingClientRect(); return [Math.round(r.left), Math.round(r.width)]; };
@@ -5599,6 +5626,104 @@ const dislikeRow = (page) => page.evaluate(() => {
     await sleep(1700);
     const later = await dislikeRow(page);
     check('the ✦ came, and the count stays out', later.count === null && (await page.evaluate(() => !!document.getElementById('ss-ask-button'))), later);
+    await context.close();
+}
+{
+    // The window narrows with a count in (leaving full screen, a turned phone): it is measured
+    // again before YouTube's row measures itself, so the row never hides Share for it (live site:
+    // a count put in at 780 px hid Share for ~30 frames back at 360 px).
+    const { context, page } = await openWatchPage({ returnDislike: true });
+    await page.setViewportSize({ width: 400, height: 800 });
+    await addDislikeRow(page, 'calc(100vw - 100px)');
+    await addCompactify(page);
+    await page.evaluate(() => window.__streamShield.setDislikes('abc123def45', 524443));
+    check('a 400 px window (300 px row) has room for the count', (await dislikeRow(page)).count === '524K', await dislikeRow(page));
+    await sleep(100);
+    await rowFrames(page);
+    await page.setViewportSize({ width: 300, height: 800 });
+    await sleep(300);
+    let frames = await rowFrames(page);
+    const narrowed = await dislikeRow(page);
+    check('narrowed to a 200 px row: the count goes before the row sees it; Share is never hidden',
+        narrowed.count === null && narrowed.internals.noRoom === 'abc123def45@300' && frames.length > 3 &&
+        frames.every((f) => !f[1]) && narrowed.share[1] === 48, { narrowed, frames: frames.slice(0, 6) });
+    await page.setViewportSize({ width: 400, height: 800 });
+    await sleep(100);
+    frames = await rowFrames(page);
+    check('wider again: the count is back at once, Share stays', (await dislikeRow(page)).count === '524K' && frames.every((f) => !f[1]), { row: await dislikeRow(page), frames: frames.slice(0, 6) });
+    await page.setViewportSize({ width: 360, height: 800 });
+    await sleep(300);
+    frames = await rowFrames(page);
+    check('narrowed to a 260 px row it still fits: the count stays, Share too', (await dislikeRow(page)).count === '524K' &&
+        frames.length > 3 && frames.every((f) => !f[1] && f[2]), { row: await dislikeRow(page), frames: frames.slice(0, 6) });
+    // The keyboard (a resize of the height alone) changes nothing.
+    await page.setViewportSize({ width: 360, height: 500 });
+    await sleep(200);
+    frames = await rowFrames(page);
+    check('a resize of the height alone leaves the count in', frames.every((f) => f[2] && !f[1]) && (await dislikeRow(page)).count === '524K', frames.slice(0, 6));
+    await context.close();
+}
+{
+    // Full screen: the row is out of sight and laid out for another width; no count while it
+    // lasts, and back in the frame it ends (not at the next heartbeat).
+    const { context, page } = await openWatchPage({ returnDislike: true });
+    await addDislikeRow(page);
+    await addCompactify(page);
+    await page.evaluate(() => window.__streamShield.setDislikes('abc123def45', 524443));
+    check('the count is in before full screen', (await dislikeRow(page)).count === '524K', await dislikeRow(page));
+    await page.evaluate(() => document.documentElement.requestFullscreen());
+    await page.waitForFunction(() => !!document.fullscreenElement, null, { timeout: 3000 }).catch(() => {});
+    await sleep(100);
+    check('full screen: the count is taken out', (await dislikeRow(page)).count === null, await dislikeRow(page));
+    await page.evaluate(() => window.__streamShield.setDislikes('abc123def45', 524443));
+    await sleep(1700);
+    check('and not put in while it lasts', (await dislikeRow(page)).count === null, await dislikeRow(page));
+    await rowFrames(page);
+    await page.evaluate(() => document.exitFullscreen());
+    await page.waitForFunction(() => !document.fullscreenElement, null, { timeout: 3000 }).catch(() => {});
+    await sleep(150);
+    const frames = await rowFrames(page);
+    const out = frames.findIndex((f) => !f[3]);
+    check('out of full screen: the count is back within a frame, Share never hidden',
+        out >= 0 && frames.slice(out + 1).every((f) => f[2]) && frames.every((f) => !f[1]), frames.slice(0, 12));
+    await context.close();
+}
+{
+    // A right-to-left page (Arabic, Hebrew): YouTube packs the row's items to the left, Like
+    // rightmost, so the room is on the row's right. A 190 px row has none for the count.
+    const { context, page } = await openWatchPage({ returnDislike: true });
+    await addDislikeRow(page, 190, { dir: 'rtl' });
+    const before = await dislikeRow(page);
+    await page.evaluate(() => window.__streamShield.setDislikes('abc123def45', 524443));
+    const after = await dislikeRow(page);
+    check('right to left, no room in the row: no count, nothing moved', after.count === null && after.internals.noRoom !== '' &&
+        JSON.stringify([after.like, after.dislike, after.share, after.more]) === JSON.stringify([before.like, before.dislike, before.share, before.more]), { before, after });
+    await context.close();
+}
+{
+    // Right to left with room: the count goes in, its gap on the icon's side (the icon's left).
+    const { context, page } = await openWatchPage({ returnDislike: true });
+    await addDislikeRow(page, 240, { dir: 'rtl' });
+    const before = await dislikeRow(page);
+    await page.evaluate(() => window.__streamShield.setDislikes('abc123def45', 524443));
+    const after = await dislikeRow(page);
+    const gap = await page.evaluate(() => {
+        const label = document.getElementById('ss-dislike-count');
+        return label && Math.round(document.getElementById('rowDislikeIcon').getBoundingClientRect().left - label.getBoundingClientRect().right);
+    });
+    check('right to left with room: the count goes in, 6 px from its icon; Share and More do not move',
+        after.count === '524K' && gap === 6 && JSON.stringify([after.share, after.more]) === JSON.stringify([before.share, before.more]), { before, after, gap });
+    await context.close();
+}
+{
+    // Ask on, but the page is not in English: the ✦ finds no "Share" to join and never comes, so
+    // no room is kept for it (the count fits a 240 px row, as without Ask).
+    const { context, page } = await openWatchPage({ returnDislike: true, ask: true });
+    await addDislikeRow(page, 240, { shareLabel: 'Partager' });
+    await page.evaluate(() => window.__streamShield.setDislikes('abc123def45', 524443));
+    await sleep(1700);
+    check('Ask on, no Share the ✦ can find: the count goes in, no ✦', (await dislikeRow(page)).count === '524K' &&
+        !(await page.evaluate(() => !!document.getElementById('ss-ask-button'))), await dislikeRow(page));
     await context.close();
 }
 {
