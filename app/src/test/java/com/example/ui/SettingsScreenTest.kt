@@ -239,7 +239,7 @@ class SettingsScreenTest {
         show()
         scrollTo("setting_up_next_cache_switch")
         compose.onNodeWithText("Saves the next ${UpNextCache.WINDOW} songs", substring = true).assertExists()
-        // Its own Learn more: other rows near it have one too.
+        // By its tag: other rows' "Learn more" can be on screen too.
         compose.onNodeWithTag("setting_up_next_cache_switch_learn_more").performClick()
         assertTrue(calls.none { it.first == "upNext" })
         val text = upNextInfoText()
@@ -322,7 +322,7 @@ class SettingsScreenTest {
             "\nInstalled by: ",
             "\nSigned with StreamShield's key: ",
             "\nUpdates: releases",
-            "\nSettings: ad blocking on · SponsorBlock off · background play on · auto PiP on · autoplay on · speed 1.0x kept · quality Wi-Fi auto, mobile data auto · theme match device · sync off",
+            "\nSettings: ad blocking on · SponsorBlock off · dislike counts off · background play on · auto PiP on · autoplay on · speed 1.0x kept · quality Wi-Fi auto, mobile data auto · theme match device · sync off",
             "\nCopied: "
         ).forEach { assertTrue("missing: $it\n$header", header.contains(it)) }
         assertFalse(text.contains("workers.dev"))

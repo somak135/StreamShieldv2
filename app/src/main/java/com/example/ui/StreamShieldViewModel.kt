@@ -113,6 +113,8 @@ import kotlinx.coroutines.flow.Flow
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import com.example.engine.DislikeCount
+import com.example.engine.ReturnDislikeClient
 import com.example.engine.SponsorBlockClient
 import com.example.engine.SponsorCategories
 import com.example.engine.SponsorDiagnostics
@@ -1013,7 +1015,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     /** The Shorts page's state ([state] of the Short on screen; main thread). */
     fun onShortsState(state: WebVideoState) {
         if (state.videoId.isNotBlank()) {
+            val swiped = state.videoId != lastShort?.videoId
             lastShort = state
+            if (swiped) loadShortsDislikes()
             if (state.isPlaying && shortsSeen.add(state.videoId)) {
                 while (shortsSeen.size > ShortsTab.SEEN_MAX) shortsSeen.remove(shortsSeen.first())
                 shortsSeenSnapshot = shortsSeen.toSet()
@@ -1290,6 +1294,40 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     private val _sponsorUndo = MutableSharedFlow<String>(extraBufferCapacity = 2)
     /** A segment id to undo on the player page (the banner's Undo; the page's own chip undoes it itself). */
     val sponsorUndo: SharedFlow<String> = _sponsorUndo
+
+    // "Show dislike count" (Return YouTube Dislike, off by default): the estimate for the video on
+    // the player page and for the Short in the Shorts tab, each for its own page (setDislikes).
+    private val returnDislike = ReturnDislikeClient()
+
+    /** One page's dislike count: the last one known, and the lookup on its way (main thread). */
+    private class DislikeSlot {
+        val count = MutableStateFlow<DislikeCount?>(null)
+        var job: Job? = null
+        var videoId = ""
+    }
+    private val playerDislikeSlot = DislikeSlot()
+    private val shortsDislikeSlot = DislikeSlot()
+    /** The estimated dislike count of the player page's video (null: none known). */
+    val playerDislikes: StateFlow<DislikeCount?> = playerDislikeSlot.count.asStateFlow()
+    /** The estimated dislike count of the Short on screen in the Shorts tab (null: none known). */
+    val shortsDislikes: StateFlow<DislikeCount?> = shortsDislikeSlot.count.asStateFlow()
+
+    init {
+        // Only what can be seen is asked about: a video autoplay opened while the app was hidden
+        // or in PiP (no Dislike button there) is looked up when the app is in front again. The
+        // stored setting arriving after the first video (a link opened at start) counts too, and
+        // so does the Shorts tab coming back into view at a Short not asked about yet.
+        viewModelScope.launch {
+            combine(_appVisible, _isInPipMode, preferences.map { it.returnDislikeEnabled }, shortsShown) { visible, pip, on, shorts ->
+                if (visible && !pip && on) (if (shorts) 2 else 1) else 0
+            }.distinctUntilChanged().collect { wanted ->
+                if (wanted > 0) {
+                    loadPlayerDislikes(enabled = true)
+                    loadShortsDislikes(enabled = true)
+                }
+            }
+        }
+    }
 
     // Block counters: increments stay in memory and are flushed to DataStore in batches.
     private val pendingCounts = MutableStateFlow(BlockCounts())
@@ -1616,6 +1654,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             }
             if (_playbackSource.value == PlaybackSource.WEB) loadSponsorSegments(state.videoId)
         }
+        if (state.videoId != previous.videoId || state.url != previous.url) loadPlayerDislikes()
 
         recordProgress(previous, state)
         noteInterruptions(previous, state)
@@ -1821,6 +1860,54 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             sponsorLookedUp = categories
             _sponsorDiagnostics.value = SponsorDiagnostics.of(videoId, lookup)
             _sponsorSegments.value = SponsorSegments(videoId, SponsorBlockClient.segmentsToJson(lookup.segments))
+        }
+    }
+
+    /**
+     * "Show dislike count": the player page's video (a YouTube watch or live page, not YouTube
+     * Music, a Short or a download) is looked up once, if the setting is on ([enabled]: a value
+     * just saved) and the app is in front. The client keeps answers an hour.
+     */
+    private fun loadPlayerDislikes(enabled: Boolean = preferences.value.returnDislikeEnabled) {
+        val state = _videoState.value
+        val videoId = if (_playbackSource.value == PlaybackSource.WEB) ReturnDislikeClient.videoPageId(state.url, state.videoId) else null
+        askDislikes(playerDislikeSlot, videoId, enabled)
+    }
+
+    /** The same for the Short on screen in the Shorts tab (each swipe: one lookup). */
+    private fun loadShortsDislikes(enabled: Boolean = preferences.value.returnDislikeEnabled) {
+        askDislikes(shortsDislikeSlot, lastShort?.videoId?.takeIf { shortsShown.value }, enabled)
+    }
+
+    private fun askDislikes(slot: DislikeSlot, videoId: String?, enabled: Boolean) {
+        if (!enabled || videoId.isNullOrBlank() || !_appVisible.value || _isInPipMode.value) return
+        if (slot.count.value?.videoId == videoId) return
+        if (slot.videoId == videoId && slot.job?.isActive == true) return
+        slot.job?.cancel()
+        slot.videoId = videoId
+        slot.job = viewModelScope.launch {
+            val lookup = withContext(Dispatchers.IO) { returnDislike.lookup(videoId) }
+            // A failure shows nothing; the video is asked about again when the app shows next.
+            if (!lookup.failed) slot.count.value = DislikeCount(videoId, lookup.dislikes)
+        }
+    }
+
+    /** "Show dislike count" on or off. On, the video and the Short on screen are looked up at once. */
+    fun toggleReturnDislike(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setReturnDislikeEnabled(enabled)
+            if (enabled) {
+                loadPlayerDislikes(enabled = true)
+                loadShortsDislikes(enabled = true)
+            } else {
+                // The pages take theirs away (config.returnDislike); nothing more is asked.
+                for (slot in listOf(playerDislikeSlot, shortsDislikeSlot)) {
+                    slot.job?.cancel()
+                    slot.job = null
+                    slot.videoId = ""
+                    slot.count.value = null
+                }
+            }
         }
     }
 

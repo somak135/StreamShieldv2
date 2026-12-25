@@ -71,7 +71,9 @@
     // chooses; section 4, "video quality").
     // filters: blocked channels and word filters, and "Skip Shorts made with AI" (section 19).
     // lyrics: "Synced lyrics" is on (section 20: onLyricsInfo for YouTube Music's songs).
-    var config = { adBlock: true, bgPlay: true, speed: 1.0, pip: false, sponsorSkip: true, autoplay: true, role: 'player', appVisible: true, pull: 'off', hold: false, ask: false, hideShorts: false, originalAudio: false, appQueue: false, quality: 'auto', lyrics: false };
+    // returnDislike: "Show dislike count" is on: the counts the app hands over (setDislikes) show by
+    // the Dislike button (section 9).
+    var config = { adBlock: true, bgPlay: true, speed: 1.0, pip: false, sponsorSkip: true, autoplay: true, role: 'player', appVisible: true, pull: 'off', hold: false, ask: false, hideShorts: false, originalAudio: false, appQueue: false, quality: 'auto', lyrics: false, returnDislike: false };
     try {
         if (bridge && bridge.getConfig) {
             var initial = JSON.parse(String(bridge.getConfig()));
@@ -2018,6 +2020,8 @@
         setTimeout(endNavFade, 80);
         // The Shorts tab moved to another Short (section 19).
         if (isShortsRole()) setTimeout(function () { try { skipFilteredShort(); } catch (e) {} }, 0);
+        // Another video or Short: the last one's dislike count goes at once (section 9).
+        try { refreshDislikeCount(); } catch (e) {}
         try { maybeResumeTapped(); } catch (e) {}
         try { noteOpenUrl(); } catch (e) {}
         if (!diag) return;
@@ -5129,6 +5133,8 @@
             } else {
                 markLikeButtons();
                 try { markAskButton(); } catch (e) {}
+                // After the ✦: the count's room is measured with it in the row.
+                try { markDislikeCount(); } catch (e) {}
                 try { markShorts(); } catch (e) {}
                 try { markFiltered(); } catch (e) {}
                 try { restoreListTitles(); } catch (e) {}
@@ -5661,6 +5667,16 @@
     // it steps aside so YouTube's own buttons always show.
     var ASK_REFITS = 3;
     var askRefits = { id: '', count: 0, hiddenTicks: 0 };
+
+    /** The row's Share item and button, which the ✦ joins; null if there is none (or its label is not English). */
+    function askShareItem(row) {
+        for (var i = 0; i < row.children.length; i++) {
+            var b = row.children[i].querySelector && row.children[i].querySelector('button:not(#' + ASK_ID + ')');
+            if (b && /share/i.test(b.getAttribute('aria-label') || '')) return { item: row.children[i], button: b };
+        }
+        return null;
+    }
+
     function markAskButton() {
         var existing = document.getElementById(ASK_ID);
         if (!askWanted()) {
@@ -5675,13 +5691,10 @@
         }
         var row = document.querySelector('.ytCompactifyVideoActionBarViewModelActionButtons');
         if (!row) return;
-        var shareItem = null;
-        var shareButton = null;
-        for (var i = 0; i < row.children.length; i++) {
-            var b = row.children[i].querySelector && row.children[i].querySelector('button:not(#' + ASK_ID + ')');
-            if (b && /share/i.test(b.getAttribute('aria-label') || '')) { shareItem = row.children[i]; shareButton = b; break; }
-        }
-        if (!shareItem) return;
+        var share = askShareItem(row);
+        if (!share) return;
+        var shareItem = share.item;
+        var shareButton = share.button;
         if (existing && existing.parentNode === shareItem) {
             // Still in place: its entrance may be due (or, kept by YouTube for the next video, due again).
             startAskIntro(existing, id);
@@ -6065,6 +6078,212 @@
         window.addEventListener(type, onLikeEvent, true);
     });
 
+    // ---- Dislike counts ("Show dislike count": config.returnDislike, off by default) ---------
+    // The app asks Return YouTube Dislike (returnyoutubedislikeapi.com) for the estimate of the
+    // video on screen and hands it over: setDislikes(videoId, count), count null when the service
+    // knows none. The page keeps the last DISLIKE_COUNTS_KEPT by video id and shows a count only
+    // next to its own video: never the last video's after an in-page open (the label goes when the
+    // address changes, before YouTube builds the new row), never the last Short's after a swipe
+    // (the address is replaced 0.1-0.3 s before YouTube builds the next Short's buttons; live
+    // site, 2026-12-25).
+    //
+    // Video page: m.youtube's row under the video ("compactify", see Ask) has icon-only buttons,
+    // 48 px, overlapping by 7 px and right-aligned, the channel and Subscribe on the left
+    // (December 2026; Like's own count is only in the line above, "19M likes"). The count goes in
+    // YouTube's Dislike button after its icon, as YouTube draws its labelled buttons, and the
+    // button grows by its width (the icon stays where it was in the button). YouTube's row
+    // measures its items again when one grows and, when they no longer fit, hides its last ones
+    // into the ⋮ menu (Share went on a 360 px screen with the Ask ✦; live site, 2026-12-25). So
+    // the count goes in only when the row has that much room beside Like (the ✦ still to come
+    // counted, where it can come), measured with the count in place before anything is drawn, and
+    // it steps aside for that video should YouTube hide one of its items after all (a wider
+    // Subscribe later); the row then shows its items again. The room is measured for one window
+    // width: when the width changes (leaving full screen, a turn of the phone, PiP) the count is
+    // taken out and measured again in the resize or fullscreenchange event, which comes before
+    // YouTube's row measures itself in the same frame (a count put in at a wide window hid Share
+    // for ~0.5 s back at 360 px; live site, 2026-12-25). Not put in during full screen, where the
+    // row is out of sight and measured for the wrong width. Right-to-left pages (Arabic, Hebrew)
+    // pack the row's items to the left, so the room is the row's width less its items' extent,
+    // and the gap is on the icon's side.
+    // Shorts tab: the app's own Dislike (section 17) has a label like Like's count: the count, else
+    // "Dislike".
+    var DISLIKE_COUNT_ID = 'ss-dislike-count';
+    var DISLIKE_COUNTS_KEPT = 8;
+    var DISLIKE_ROOM_SLACK = 8;    // px kept free at the row's left (YouTube's -7 px overlap, rounding)
+    var DISLIKE_VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
+    var ACTION_ROW = '.ytCompactifyVideoActionBarViewModelActionButtons';
+    var DISLIKE_COUNT_CSS = 'button[data-ss-dislikes] { width: auto !important; padding: 0 12px !important; }\n' +
+        '#' + DISLIKE_COUNT_ID + ' { margin-inline-start: 6px; font-size: 14px; font-weight: 500; line-height: 20px; ' +
+        'white-space: nowrap; pointer-events: none; }';
+    var dislikeCounts = [];    // { id, count (null: none known) }, newest last
+    // The video page's count: the video it is shown for, how many of YouTube's items were hidden
+    // and the window's width when it went in, and the video (at a window width) it had no room for.
+    var dislikeShown = { id: '', hidden: 0, width: 0, noRoom: '' };
+    internals.dislikes = function () {
+        var label = document.getElementById(DISLIKE_COUNT_ID);
+        return { counts: dislikeCounts.slice(), shown: label ? label.textContent : '', shownFor: dislikeShown.id, noRoom: dislikeShown.noRoom };
+    };
+
+    /**
+     * A count shortened as YouTube shortens its own ("19M likes" for 19,599,886, "56M" for
+     * 56,912,823, "1.6K"): one decimal under 10 of a unit, cut rather than rounded; K, M, B.
+     */
+    function compactCount(n) {
+        n = Math.floor(Number(n));
+        if (!isFinite(n) || n < 0) return '';
+        if (n < 1000) return String(n);
+        var unit = n >= 1e9 ? 1e9 : n >= 1e6 ? 1e6 : 1e3;
+        var suffix = unit === 1e9 ? 'B' : unit === 1e6 ? 'M' : 'K';
+        var tenths = Math.floor(n * 10 / unit);
+        if (tenths < 100) return (tenths % 10 ? (tenths / 10).toFixed(1) : String(tenths / 10)) + suffix;
+        return Math.floor(n / unit) + suffix;
+    }
+    internals.compactCount = compactCount;
+
+    /** Keeps [count] (null: the service knows none) for the video [id]; false for a bad id. */
+    function noteDislikeCount(id, count) {
+        id = String(id || '');
+        if (!DISLIKE_VIDEO_ID.test(id)) return false;
+        var n = count === null || count === undefined || count === '' ? NaN : Number(count);
+        var value = isFinite(n) && n >= 0 ? Math.floor(n) : null;
+        dislikeCounts = dislikeCounts.filter(function (e) { return e.id !== id; });
+        dislikeCounts.push({ id: id, count: value });
+        if (dislikeCounts.length > DISLIKE_COUNTS_KEPT) dislikeCounts.splice(0, dislikeCounts.length - DISLIKE_COUNTS_KEPT);
+        return true;
+    }
+
+    /** What to show for the video [id]: its shortened count, or '' (none known, or the setting off). */
+    function dislikeText(id) {
+        if (!config.returnDislike || !id) return '';
+        for (var i = dislikeCounts.length - 1; i >= 0; i--) {
+            if (dislikeCounts[i].id === id) return dislikeCounts[i].count === null ? '' : compactCount(dislikeCounts[i].count);
+        }
+        return '';
+    }
+
+    /** The video's own Dislike button (YouTube's row under the video), not a comment's. */
+    function videoDislikeButton() {
+        var hosts = document.querySelectorAll('dislike-button-view-model');
+        for (var i = 0; i < hosts.length && i < 6; i++) {
+            if (hosts[i].closest(COMMENT_AREA)) continue;
+            var b = hosts[i].querySelector('button');
+            if (b) return b;
+        }
+        return null;
+    }
+
+    function hiddenRowItems(row) {
+        var n = 0;
+        for (var i = 0; i < row.children.length; i++) {
+            if (getComputedStyle(row.children[i]).display === 'none') n++;
+        }
+        return n;
+    }
+
+    /**
+     * The room (px) the row has beside its shown items: its width less theirs, end to end. The row
+     * packs them to its end, the right or (right-to-left pages) the left.
+     */
+    function rowRoom(row) {
+        var min = Infinity;
+        var max = -Infinity;
+        for (var i = 0; i < row.children.length; i++) {
+            var r = row.children[i].getBoundingClientRect();
+            if (!r.width) continue;
+            if (r.left < min) min = r.left;
+            if (r.right > max) max = r.right;
+        }
+        if (max < min) return 0;
+        return row.getBoundingClientRect().width - (max - min) - DISLIKE_ROOM_SLACK;
+    }
+
+    function removeDislikeCount(label) {
+        var b = label.closest('button');
+        label.remove();
+        if (b) b.removeAttribute('data-ss-dislikes');
+        dislikeShown.id = '';
+    }
+
+    /** The video page's count by its Dislike button: put in, brought up to date or taken away. */
+    function markDislikeCount() {
+        if (!isMobileYouTube || !isPlayerRole() || !document.body) return;
+        var label = document.getElementById(DISLIKE_COUNT_ID);
+        var id = currentVideoId();
+        var videoPage = location.pathname === '/watch' || /^\/live\//.test(location.pathname);
+        var text = videoPage ? dislikeText(id) : '';
+        var btn = text ? videoDislikeButton() : null;
+        var row = btn && btn.closest(ACTION_ROW);
+        var place = id + '@' + window.innerWidth;
+        var fullscreen = !!(document.fullscreenElement || document.webkitFullscreenElement);
+        if (label) {
+            // Kept only as it was measured: the same video and text, at the same window width.
+            var keep = !!btn && label.parentNode === btn && dislikeShown.id === id && label.textContent === text &&
+                dislikeShown.width === window.innerWidth && !fullscreen;
+            if (keep && row && pageSeen() && (hiddenRowItems(row) > dislikeShown.hidden || rowRoom(row) < 0)) {
+                // YouTube hid one of its own buttons after all: the count steps aside for this video.
+                dislikeShown.noRoom = place;
+                keep = false;
+            }
+            if (keep) return;
+            removeDislikeCount(label);
+        }
+        if (!btn || fullscreen || !pageSeen() || dislikeShown.noRoom === place) return;
+        if (row && getComputedStyle(row).opacity === '0') return;    // YouTube is still measuring its row
+        var hidden = row ? hiddenRowItems(row) : 0;
+        var before = btn.getBoundingClientRect().width;
+        // The Ask ✦ still to come takes one more button's room in the row (it joins Share, so only
+        // where the row has a Share item it finds).
+        var askToCome = !!row && askWanted() && !document.getElementById(ASK_ID) && !!askShareItem(row);
+        var room = row ? rowRoom(row) - (askToCome ? Math.max(0, before - 7) : 0) : Infinity;
+        ensureStyle('streamshield-dislike-count', DISLIKE_COUNT_CSS, true);
+        var span = document.createElement('span');
+        span.id = DISLIKE_COUNT_ID;
+        span.textContent = text;
+        var icon = btn.querySelector('.ytSpecButtonShapeNextIcon');
+        if (icon && icon.parentNode === btn) btn.insertBefore(span, icon.nextSibling);
+        else btn.appendChild(span);
+        btn.setAttribute('data-ss-dislikes', '1');
+        // Measured now, before YouTube's row can see it: no room, and it is gone again unseen.
+        if (btn.getBoundingClientRect().width - before > room) {
+            removeDislikeCount(span);
+            dislikeShown.noRoom = place;
+            return;
+        }
+        dislikeShown.id = id;
+        dislikeShown.hidden = hidden;
+        dislikeShown.width = window.innerWidth;
+    }
+
+    // The window's width changed, or full screen came or went: the count is measured again now.
+    // Both events come before YouTube's row measures itself in the same frame (see above), so a
+    // count measured for the old width is gone before the row sees it, and one that fits again
+    // is back in that frame (not at the next heartbeat). A resize of the height alone (the
+    // keyboard) does nothing.
+    var dislikeLastWidth = 0;
+    function onDislikeLayoutChange(e) {
+        if (!config.returnDislike) return;
+        if (e.type === 'resize' && window.innerWidth === dislikeLastWidth) return;
+        dislikeLastWidth = window.innerWidth;
+        try { markDislikeCount(); } catch (err) {}
+    }
+    window.addEventListener('resize', onDislikeLayoutChange, { passive: true });
+    document.addEventListener('fullscreenchange', onDislikeLayoutChange);
+    document.addEventListener('webkitfullscreenchange', onDislikeLayoutChange);
+
+    /** The Shorts tab's Dislike label: the Short's count, else "Dislike". */
+    function labelShortDislike(dislike) {
+        var text = dislike && (dislike.querySelector('.ytSpecButtonShapeWithLabelLabel span') || dislike.querySelector('.ytSpecButtonShapeWithLabelLabel'));
+        if (!text) return;
+        var want = dislikeText(currentVideoId()) || 'Dislike';
+        if (text.textContent !== want) text.textContent = want;
+    }
+
+    /** The count on the page brought up to date (a new count, the setting, another video). */
+    function refreshDislikeCount() {
+        if (isShortsRole()) labelShortDislike(document.getElementById(DISLIKE_ID));
+        else markDislikeCount();
+    }
+
     // ---------------------------------------------------------------------------------------
     // 17. The Shorts tab (role 'shorts'): YouTube's own Shorts player, made like the YouTube app's
     // ---------------------------------------------------------------------------------------
@@ -6214,11 +6433,11 @@
                 var icon = button.querySelector('c3-icon, yt-icon') || button.querySelector('svg');
                 if (icon) icon.parentNode.replaceChild(plainIcon(like), icon);
             }
-            var text = dislike.querySelector('.ytSpecButtonShapeWithLabelLabel span') || dislike.querySelector('.ytSpecButtonShapeWithLabelLabel');
-            if (text) text.textContent = 'Dislike';
             likeHost.parentNode.insertBefore(dislike, likeHost.nextSibling);
             reelStats.marked++;
         }
+        // "Dislike", or this Short's count (section 9): a copy for the next Short never shows the last one's.
+        labelShortDislike(dislike);
         setIconPath(dislike.querySelector('button'), state === 'dislike' ? THUMB_DOWN_ON : THUMB_DOWN);
     }
 
@@ -6866,6 +7085,8 @@
             applyStyles();
             // The Ask setting turned on or off: the button comes or goes at once.
             if (document.body) try { markAskButton(); } catch (e) {}
+            // "Show dislike count" on or off: the count comes or goes at once.
+            if (document.body) try { refreshDislikeCount(); } catch (e) {}
             // Seen again (back on screen, uncovered, out of PiP): tidy the page now rather than at
             // the next heartbeat.
             if (!wasSeen && pageSeen() && document.body) tick();
@@ -6902,6 +7123,12 @@
             // parts end what was undone on the last one, so coming back to it skips again.
             if (sponsorUndone.videoId !== sponsor.videoId) sponsorUndone = { videoId: sponsor.videoId, ids: {} };
             refreshSponsor();
+        },
+        // "Show dislike count": Return YouTube Dislike's estimate for a video (count null: none
+        // known), shown by its Dislike button while it is the one on screen (section 9).
+        setDislikes: function (videoId, count) {
+            if (!noteDislikeCount(videoId, count)) return;
+            if (document.body) try { refreshDislikeCount(); } catch (e) {}
         },
         // The app's banner Undo (the page could not show its own chip): true if it was undone.
         sponsorUndo: function (id) {

@@ -703,6 +703,8 @@ class BrowserController(
             // The Lyrics sheet shows synced lyrics of the song here: the page gets the line times
             // once and reports the line playing when it changes; otherwise nothing is reported.
             viewModel.lyricPageTimes.collect { pushLyricTimes() }
+            // "Show dislike count": the video's estimate, shown by its Dislike button (shield.js).
+            viewModel.playerDislikes.collect { pushDislikes() }
         }
         activity.lifecycleScope.launch {
             // The banner's Undo (the page could not show its own chip).
@@ -763,6 +765,11 @@ class BrowserController(
         val times = viewModel.lyricPageTimes.value
         if (times == null) runPageCommand("clearLyricTimes()")
         else runPageCommand("setLyricTimes(${JSONObject.quote(times.videoId)}, ${times.timesJson})")
+    }
+
+    /** The page keeps the last few counts by video id, so one sent again (a reload) is harmless. */
+    private fun pushDislikes() {
+        viewModel.playerDislikes.value?.let { runPageCommand(it.pageCall()) }
     }
 
     private fun runPageCommand(call: String) {
@@ -1090,6 +1097,7 @@ class BrowserController(
             pushSponsorSegments()
             // A loaded page starts without them (YouTube Music after a reload).
             if (viewModel.lyricPageTimes.value != null) pushLyricTimes()
+            pushDislikes()
             reportPage(view, url, loading = false)
             resumeAfterReload?.let { (id, pos) ->
                 resumeAfterReload = null

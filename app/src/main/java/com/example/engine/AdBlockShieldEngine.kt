@@ -95,6 +95,9 @@ object AdBlockShieldEngine {
             // What each SponsorBlock category does ("skip", "button", "mark", "off"), read live.
             .put("sponsorModes", JSONObject().apply { prefs.sponsorModes.forEach { (key, mode) -> put(key, mode.key) } })
             .put("pageFull", pageFull && pageShown && !inPip)
+            // "Show dislike count": the counts the app hands over (setDislikes) show by the Dislike
+            // button of a video page or a Short; off, any shown is taken away.
+            .put("returnDislike", prefs.returnDislikeEnabled && (player || shorts))
             .put("autoplay", prefs.autoplayEnabled && !shorts)
             .put("hold", hold && player)
             .put("ask", ask && player)

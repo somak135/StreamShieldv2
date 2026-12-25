@@ -110,6 +110,12 @@ class ShortsPageController(
         }
         activity.lifecycleScope.launch { viewModel.subscriptionsChanged.collect { runPageCommand("refreshSubscribeButtons()") } }
         activity.lifecycleScope.launch { viewModel.likesChanged.collect { runPageCommand("refreshLikeButtons()") } }
+        // "Show dislike count": the Short's estimate, under the app's Dislike (shield.js, by video id).
+        activity.lifecycleScope.launch { viewModel.shortsDislikes.collect { pushDislikes() } }
+    }
+
+    private fun pushDislikes() {
+        viewModel.shortsDislikes.value?.let { runPageCommand(it.pageCall()) }
     }
 
     /** Makes the page and loads the feed, unless it is there already. */
@@ -540,6 +546,7 @@ class ShortsPageController(
             loadRetry.onPageFinished(url)
             injectFallback(view)
             pushConfig()
+            pushDislikes()
         }
 
         override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
