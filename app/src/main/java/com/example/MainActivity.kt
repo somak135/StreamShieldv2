@@ -1466,6 +1466,8 @@ fun StreamShieldApp(
                                             },
                                             modifier = Modifier.fillMaxSize()
                                         ) {
+                                            // Collected here, only while the tab shows (its search screen).
+                                            val recentMusicSearches by viewModel.recentMusicSearches.collectAsStateWithLifecycle()
                                             MusicScreen(
                                                 // Speed dial, radios and forgotten favorites, as Home's Watched chip.
                                                 history = remember(history, contentFilter) { contentFilter.watched(history) },
@@ -1477,6 +1479,8 @@ fun StreamShieldApp(
                                                 onSearch = viewModel::searchMusic,
                                                 searchSuggestions = searchSuggestions.takeIf { it.music }?.items.orEmpty(),
                                                 onSearchQuery = { q -> viewModel.onSearchQuery(q, music = true) },
+                                                recentSearches = recentMusicSearches,
+                                                onRemoveSearch = viewModel::deleteMusicSearch,
                                                 onOpenExplore = viewModel::openMusicExplore,
                                                 browse = musicBrowse,
                                                 onBrowseBack = viewModel::musicBrowseBack,
@@ -1546,6 +1550,7 @@ fun StreamShieldApp(
                                             onDeleteHistoryEntry = viewModel::deleteHistoryEntry,
                                             onClearHistory = viewModel::clearWatchHistory,
                                             onToggleHistoryPaused = viewModel::toggleHistoryPaused,
+                                            onClearSearches = viewModel::clearSearchHistory,
                                             onCreatePlaylist = viewModel::createPlaylist,
                                             onRenamePlaylist = viewModel::renamePlaylist,
                                             onDeletePlaylist = viewModel::deletePlaylist,

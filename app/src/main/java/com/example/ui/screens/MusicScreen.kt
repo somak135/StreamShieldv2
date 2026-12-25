@@ -130,6 +130,9 @@ fun MusicScreen(
     /** Suggestions for what is typed in the search, and each change of it. */
     searchSuggestions: List<String> = emptyList(),
     onSearchQuery: (String) -> Unit = {},
+    /** The Music tab's own recent searches, newest first (data/MusicSearchHistory), and the ✕ beside one. */
+    recentSearches: List<String> = emptyList(),
+    onRemoveSearch: ((String) -> Unit)? = null,
     onOpenExplore: () -> Unit,
     /** Explore and the pages opened from it, the one shown last (empty: this home). */
     browse: List<MusicBrowsePage> = emptyList(),
@@ -380,12 +383,13 @@ fun MusicScreen(
             BackHandler { searching = false }
             SearchScreen(
                 placeholder = "Search songs, albums, artists",
-                recent = emptyList(),
+                recent = recentSearches,
                 onSearch = { q ->
                     searching = false
                     onSearch(q)
                 },
                 onClose = { searching = false },
+                onRemove = onRemoveSearch,
                 suggestions = searchSuggestions,
                 onQueryChange = onSearchQuery
             )

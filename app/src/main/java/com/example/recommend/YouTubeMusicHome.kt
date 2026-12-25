@@ -104,21 +104,31 @@ object YouTubeMusicHome {
         return parse(post(BROWSE_URL, body, ""))
     }
 
-    /**
-     * Blocking: YouTube Music's search suggestions for what was typed so far (the text ones, as
-     * its search box lists them; shape seen on the live site, November 2026:
-     * `contents[].searchSuggestionsSectionRenderer.contents[].searchSuggestionRenderer`).
-     */
+    /** Blocking: YouTube Music's search suggestions for what was typed so far ([parseSuggestions]). */
     fun suggestions(query: String): List<String> {
         val body = JSONObject().put("context", context("")).put("input", query)
-        val root = post(SUGGEST_URL, body, "")
-        return root.optJSONArray("contents").objects()
+        return parseSuggestions(post(SUGGEST_URL, body, ""))
+    }
+
+    /**
+     * The text suggestions of a `music/get_search_suggestions` answer, as its search box lists
+     * them (shape seen on the live site, November and 25 December 2026: a first
+     * `searchSuggestionsSectionRenderer` of `searchSuggestionRenderer`s, each with the search it
+     * runs in `navigationEndpoint.searchEndpoint.query` and its text in `suggestion.runs`, the
+     * typed part bold; a second section of artist / song rows (`musicResponsiveListItemRenderer`),
+     * which the app's search screen does not show).
+     */
+    fun parseSuggestions(root: JSONObject): List<String> =
+        root.optJSONArray("contents").objects()
             .flatMap { it.optJSONObject("searchSuggestionsSectionRenderer")?.optJSONArray("contents").objects() }
-            .mapNotNull { it.optJSONObject("searchSuggestionRenderer")?.optJSONObject("suggestion") }
-            .map { text(it) }
+            .mapNotNull { it.optJSONObject("searchSuggestionRenderer") }
+            .map { s ->
+                s.optJSONObject("navigationEndpoint")?.optJSONObject("searchEndpoint")?.optString("query")?.trim()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: text(s.optJSONObject("suggestion")).trim()
+            }
             .filter { it.isNotBlank() }
             .distinct()
-    }
 
     /**
      * Blocking: YouTube Music's radio for a song (`RDAMVM<id>`, what "Start radio" plays), the

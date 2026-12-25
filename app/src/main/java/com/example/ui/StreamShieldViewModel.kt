@@ -23,6 +23,7 @@ import com.example.data.FeedItemEntity
 import com.example.data.FeedRefreshText
 import com.example.data.FeedbackType
 import com.example.data.LibraryRepository
+import com.example.data.MusicSearchHistory
 import com.example.data.PlaylistKind
 import com.example.data.PlaylistSummary
 import com.example.data.PlaylistVideo
@@ -608,6 +609,16 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     val recentSearches: StateFlow<List<SearchHistoryEntity>> = library.recentSearches()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** The Music tab's own recent searches (this phone only; Home's above are YouTube's, synced). */
+    private val musicSearches = MusicSearchHistory(application)
+
+    /** Newest first, all of them kept (the search screen shows the newest few, and matches all). */
+    val recentMusicSearches: StateFlow<List<String>> get() = musicSearches.recent
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) { musicSearches.load() }
+    }
 
     // Requests for the activity to load a URL in the WebView (the controller lives there).
     private val _openUrlRequests = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -1600,14 +1611,16 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     /**
      * Searches typed into YouTube's or YouTube Music's own search box land on a results page.
-     * If the "query" is really a pasted link, open the link instead; otherwise remember the query
-     * (search history feeds recommendations).
+     * If the "query" is really a pasted link, open the link instead; otherwise remember the query:
+     * YouTube's in Home's search history (it feeds Home's chips), YouTube Music's in the Music
+     * tab's own (the app's own music searches land here too; recording one twice changes nothing).
      */
     private fun handleSearchPage(url: String) {
         val uri = try { Uri.parse(url) } catch (_: Exception) { return }
+        val music = uri.host == "music.youtube.com"
         val query = when {
-            uri.host == "music.youtube.com" && uri.path == "/search" -> uri.getQueryParameter("q")
-            uri.path == "/results" -> uri.getQueryParameter("search_query")
+            music && uri.path == "/search" -> uri.getQueryParameter("q")
+            !music && uri.path == "/results" -> uri.getQueryParameter("search_query")
             else -> null
         }?.trim().orEmpty()
         if (query.isEmpty()) return
@@ -1619,7 +1632,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             }
             return
         }
-        viewModelScope.launch(Dispatchers.IO) { library.recordSearch(query) }
+        viewModelScope.launch(Dispatchers.IO) {
+            if (music) musicSearches.record(query) else library.recordSearch(query)
+        }
     }
 
     fun onVideoState(state: WebVideoState) {
@@ -2903,6 +2918,23 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch(Dispatchers.IO) { library.deleteSearch(query) }
     }
 
+    /** The ✕ beside one of the Music tab's recent searches. */
+    fun deleteMusicSearch(query: String) {
+        viewModelScope.launch(Dispatchers.IO) { musicSearches.remove(query) }
+    }
+
+    /**
+     * History's "Clear search history": Home's searches (also on the devices this one syncs with)
+     * and the Music tab's (this phone's own).
+     */
+    fun clearSearchHistory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            library.clearSearches()
+            musicSearches.clear()
+            showBanner("Search history cleared")
+        }
+    }
+
     fun selectTab(tab: AppTab) {
         // The Shorts tab is not there with "Hide Shorts" on; tapped itself, Back goes to Home.
         if (tab == AppTab.SHORTS) {
@@ -3044,7 +3076,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         openLink("$MUSIC_HOME_URL/watch?v=$videoId")
     }
 
-    /** A search from the music home, on YouTube Music's search page (a playing song goes on). */
+    /**
+     * A search from the music home (typed, a suggestion or a recent search tapped), on YouTube
+     * Music's search page (a playing song goes on). It goes to the top of the Music tab's own
+     * recent searches, never Home's; a pasted link only opens.
+     */
     fun searchMusic(query: String) {
         val q = query.trim()
         if (q.isEmpty()) return
@@ -3052,6 +3088,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             openLink(link)
             return
         }
+        viewModelScope.launch(Dispatchers.IO) { musicSearches.record(q) }
         switchToWebPlayback()
         _currentTab.value = AppTab.MUSIC
         _playerExpanded.value = false
