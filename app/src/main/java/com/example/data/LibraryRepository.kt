@@ -29,7 +29,10 @@ class LibraryRepository(
     val playlists: Flow<List<PlaylistSummary>> = dao.observePlaylistSummaries()
 
     fun history(limit: Int = 300): Flow<List<WatchedVideo>> = dao.observeHistory(limit)
-    fun feed(limit: Int = 150): Flow<List<FeedItemEntity>> = dao.observeFeed(limit)
+    /** The subscriptions' newest uploads; [hideShorts] leaves Shorts out before the limit ("Hide Shorts"). */
+    fun feed(limit: Int = FEED_LIMIT, hideShorts: Boolean = false): Flow<List<FeedItemEntity>> = dao.observeFeed(limit, hideShorts)
+    /** Watch rows of the feed's videos (the Subscriptions tab's chips). */
+    fun feedWatchEntries(): Flow<List<WatchEntryEntity>> = dao.observeFeedWatchEntries()
     fun playlistVideos(playlistId: Long): Flow<List<PlaylistVideo>> = dao.observePlaylistVideos(playlistId)
     fun playlistsContaining(videoId: String): Flow<List<Long>> = dao.observePlaylistsContaining(videoId)
     fun recentSearches(limit: Int = 8): Flow<List<SearchHistoryEntity>> = dao.observeRecentSearches(limit)
@@ -158,6 +161,8 @@ class LibraryRepository(
 
     suspend fun allSubscriptions(): List<SubscriptionEntity> = dao.allSubscriptions()
 
+    suspend fun subscription(channelId: String): SubscriptionEntity? = dao.getSubscription(channelId)
+
     suspend fun saveChannelFeed(channelId: String, channelName: String, items: List<FeedItemEntity>) {
         val oldName = dao.getSubscription(channelId)?.name
         dao.replaceFeedForChannel(channelId, items)
@@ -170,6 +175,53 @@ class LibraryRepository(
     }
 
     suspend fun markChannelStale(channelId: String) = dao.markStale(channelId)
+
+    /** One channel's stored feed items. */
+    suspend fun channelFeed(channelId: String): List<FeedItemEntity> = dao.feedForChannel(channelId)
+
+    /**
+     * Stores a channel's feed misses and gone state ([GoneRule]). These columns are this phone's
+     * own (SPEC's `sub` records carry only the name and time), so sync is not told.
+     */
+    suspend fun setChannelHealth(channelId: String, health: GoneRule.Health) = dao.setSubscriptionHealth(
+        channelId, health.missStreak, health.firstMissAt, if (health.gone) GoneRule.GONE else 0,
+        health.goneText, health.goneCheckedAt, health.goneNotifiedAt
+    )
+
+    /** The "no longer exists" notice for a gone channel was dismissed. */
+    suspend fun dismissGoneNotice(channelId: String) = dao.setGoneNotified(channelId, now())
+
+    // ---- new upload alerts (UploadAlerts.kt; local tables, not synced) ------------------------
+
+    suspend fun alertBaselines(): Map<String, Long> = dao.allBaselines().associate { it.channelId to it.lastSeenAt }
+
+    suspend fun saveAlertBaselines(baselines: Map<String, Long>) {
+        if (baselines.isNotEmpty()) dao.upsertBaselines(baselines.map { (id, at) -> UploadBaselineEntity(id, at) })
+    }
+
+    /** A channel's alerts start again silently (unstarred). */
+    suspend fun forgetAlertBaseline(channelId: String) = dao.deleteBaseline(channelId)
+
+    /** Alerts turned off: turned on again, they start silently. */
+    suspend fun forgetAlertBaselines() = dao.clearBaselines()
+
+    /** After a refresh shown in the app: what it brought is not announced later. */
+    suspend fun advanceAlertBaselines() = dao.advanceBaselinesToFeed()
+
+    suspend fun notifiedAmong(videoIds: Collection<String>): Set<String> =
+        videoIds.distinct().chunked(400).flatMapTo(HashSet()) { dao.notifiedAmong(it) }
+
+    suspend fun recordNotified(videoIds: Collection<String>) {
+        if (videoIds.isNotEmpty()) dao.insertNotified(videoIds.map { NotifiedUploadEntity(it, now()) })
+    }
+
+    suspend fun pruneNotified(before: Long) = dao.pruneNotified(before)
+
+    suspend fun forgetNotified() = dao.clearNotified()
+
+    /** Those of [videoIds] watched (opened) here or, through sync, on another device. */
+    suspend fun watchedAmong(videoIds: Collection<String>): Set<String> =
+        videoIds.distinct().chunked(400).flatMapTo(HashSet()) { dao.watchedAmong(it) }
 
     // ---- playlists ---------------------------------------------------------------------------
 
@@ -288,5 +340,8 @@ class LibraryRepository(
     companion object {
         /** YouTube channel ids: "UC" + 22 characters. */
         val CHANNEL_ID = Regex("^UC[A-Za-z0-9_-]{22}$")
+
+        /** How many of the subscriptions' newest uploads the lists show (after "Hide Shorts"). */
+        const val FEED_LIMIT = 300
     }
 }

@@ -96,8 +96,14 @@ data class ShieldPreferencesState(
     /** Remembered download quality: video height, 0 = audio only, -1 = ask each time. */
     val lastSmartRefreshAt: Long = 0L,
     val smartSummary: String = "",
-    /** Starred subscriptions (channel ids): an extra boost in the Home tab's "For you". */
+    /** Starred subscriptions (channel ids): an extra boost in the Home tab's "For you", and upload alerts. */
     val starredChannels: Set<String> = emptySet(),
+    /**
+     * "New upload alerts" for starred channels (UploadAlerts.kt). Off by default; this phone's
+     * own: not in backup files (it needs this phone's notification permission), so a restore
+     * never turns it on.
+     */
+    val uploadAlertsEnabled: Boolean = false,
     /** Ads removed from YouTube responses or skipped in the player. */
     val adsBlockedCount: Long = 0L,
     /** Ad / tracker network requests refused. */
@@ -145,6 +151,7 @@ class UserPreferencesRepository(private val context: Context) {
         val LAST_SMART_REFRESH = longPreferencesKey("last_smart_refresh")
         val SMART_SUMMARY = stringPreferencesKey("smart_summary")
         val STARRED_CHANNELS = stringSetPreferencesKey("starred_channels")
+        val UPLOAD_ALERTS = booleanPreferencesKey("upload_alerts")
         // v2 keys: the v1 counters were seeded with made-up numbers, so they are not carried over.
         val ADS_BLOCKED = longPreferencesKey("ads_blocked_count_v2")
         val REQUESTS_BLOCKED = longPreferencesKey("requests_blocked_count_v2")
@@ -184,6 +191,7 @@ class UserPreferencesRepository(private val context: Context) {
             lastSmartRefreshAt = prefs[Keys.LAST_SMART_REFRESH] ?: 0L,
             smartSummary = prefs[Keys.SMART_SUMMARY] ?: "",
             starredChannels = prefs[Keys.STARRED_CHANNELS] ?: emptySet(),
+            uploadAlertsEnabled = prefs[Keys.UPLOAD_ALERTS] ?: false,
             adsBlockedCount = prefs[Keys.ADS_BLOCKED] ?: 0L,
             requestsBlockedCount = prefs[Keys.REQUESTS_BLOCKED] ?: 0L
         )
@@ -299,6 +307,8 @@ class UserPreferencesRepository(private val context: Context) {
                 prefs[Keys.STILL_WATCHING_MIN] = SleepRule.clampStillWatching(json.optInt("stillWatchingMinutes"))
             }
             // Older backups may carry downloadVideoQuality / downloadMusicQuality: ignored (every download asks).
+            // "uploadAlertsEnabled" is never read: alerts need this phone's notification permission,
+            // so only the switch turns them on (a backup's starred channels come back, alerts stay off).
             json.optJSONArray("starredChannels")?.let { array ->
                 prefs[Keys.STARRED_CHANNELS] = (0 until array.length()).map { array.optString(it) }.filter { it.isNotBlank() }.toSet()
             }
@@ -374,6 +384,10 @@ class UserPreferencesRepository(private val context: Context) {
             val current = prefs[Keys.STARRED_CHANNELS] ?: emptySet()
             prefs[Keys.STARRED_CHANNELS] = if (starred) current + channelId else current - channelId
         }
+    }
+
+    suspend fun setUploadAlerts(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.UPLOAD_ALERTS] = enabled }
     }
 
     suspend fun setShowStartTime(enabled: Boolean) {

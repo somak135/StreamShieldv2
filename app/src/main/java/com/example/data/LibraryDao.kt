@@ -95,11 +95,33 @@ abstract class LibraryDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     abstract suspend fun insertSubscription(subscription: SubscriptionEntity): Long
 
-    @Query("UPDATE subscriptions SET name = :name, lastRefreshedAt = :at, stale = :stale WHERE channelId = :channelId")
+    /** A refresh that worked: also ends a run of feed misses ([GoneRule]). */
+    @Query(
+        "UPDATE subscriptions SET name = :name, lastRefreshedAt = :at, stale = :stale, missStreak = 0, firstMissAt = 0 " +
+            "WHERE channelId = :channelId"
+    )
     abstract suspend fun markRefreshed(channelId: String, name: String, at: Long, stale: Boolean)
 
     @Query("UPDATE subscriptions SET stale = 1 WHERE channelId = :channelId")
     abstract suspend fun markStale(channelId: String)
+
+    /** Feed misses and the gone state ([GoneRule.Health]); local columns, not synced. */
+    @Query(
+        "UPDATE subscriptions SET missStreak = :missStreak, firstMissAt = :firstMissAt, goneState = :goneState, " +
+            "goneText = :goneText, goneCheckedAt = :goneCheckedAt, goneNotifiedAt = :goneNotifiedAt WHERE channelId = :channelId"
+    )
+    abstract suspend fun setSubscriptionHealth(
+        channelId: String,
+        missStreak: Int,
+        firstMissAt: Long,
+        goneState: Int,
+        goneText: String,
+        goneCheckedAt: Long,
+        goneNotifiedAt: Long
+    )
+
+    @Query("UPDATE subscriptions SET goneNotifiedAt = :at WHERE channelId = :channelId")
+    abstract suspend fun setGoneNotified(channelId: String, at: Long)
 
     @Query("DELETE FROM subscriptions WHERE channelId = :channelId")
     abstract suspend fun deleteSubscriptionRow(channelId: String)
@@ -107,10 +129,12 @@ abstract class LibraryDao {
     @Query("DELETE FROM feed_items WHERE channelId = :channelId")
     abstract suspend fun deleteFeedForChannel(channelId: String)
 
+    /** Also from sync (another device unsubscribed): the channel's alert baseline goes too. */
     @Transaction
     open suspend fun unsubscribe(channelId: String) {
         deleteSubscriptionRow(channelId)
         deleteFeedForChannel(channelId)
+        deleteBaseline(channelId)
     }
 
     // ---- subscription feed -------------------------------------------------------------------
@@ -125,14 +149,70 @@ abstract class LibraryDao {
         insertFeedItems(items)
     }
 
+    /**
+     * The subscriptions' newest [limit] uploads. With [hideShorts] the Shorts are left out here,
+     * before the limit, so the limit counts what is shown (it used to be applied first, and a
+     * Shorts-heavy list kept few videos).
+     */
     @Query(
         """
         SELECT f.* FROM feed_items f INNER JOIN subscriptions s ON s.channelId = f.channelId
+        WHERE (:hideShorts = 0 OR f.kind != 1)
         ORDER BY f.publishedAt DESC
         LIMIT :limit
         """
     )
-    abstract fun observeFeed(limit: Int): Flow<List<FeedItemEntity>>
+    abstract fun observeFeed(limit: Int, hideShorts: Boolean): Flow<List<FeedItemEntity>>
+
+    /** One channel's stored feed items (a refresh keeps older videos when its Videos feed fails). */
+    @Query("SELECT * FROM feed_items WHERE channelId = :channelId")
+    abstract suspend fun feedForChannel(channelId: String): List<FeedItemEntity>
+
+    /** Watch rows of the subscriptions' feed items (the Subscriptions tab's chips and progress bars). */
+    @Query("SELECT w.* FROM watch_entries w INNER JOIN feed_items f ON f.videoId = w.videoId")
+    abstract fun observeFeedWatchEntries(): Flow<List<WatchEntryEntity>>
+
+    // ---- new upload alerts (UploadAlerts.kt; this phone's own) -------------------------------
+
+    @Query("SELECT * FROM upload_baselines")
+    abstract suspend fun allBaselines(): List<UploadBaselineEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun upsertBaselines(rows: List<UploadBaselineEntity>)
+
+    @Query("DELETE FROM upload_baselines WHERE channelId = :channelId")
+    abstract suspend fun deleteBaseline(channelId: String)
+
+    @Query("DELETE FROM upload_baselines")
+    abstract suspend fun clearBaselines()
+
+    /**
+     * After a refresh the user could see: each alert baseline moves up to the newest upload now
+     * in its channel's feed, so nothing already shown in the app is announced later.
+     */
+    @Query(
+        """
+        UPDATE upload_baselines SET lastSeenAt = MAX(lastSeenAt,
+            COALESCE((SELECT MAX(f.publishedAt) FROM feed_items f WHERE f.channelId = upload_baselines.channelId), 0))
+        """
+    )
+    abstract suspend fun advanceBaselinesToFeed()
+
+    @Query("SELECT videoId FROM notified_uploads WHERE videoId IN (:videoIds)")
+    abstract suspend fun notifiedAmong(videoIds: List<String>): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun insertNotified(rows: List<NotifiedUploadEntity>)
+
+    @Query("DELETE FROM notified_uploads WHERE notifiedAt < :before")
+    abstract suspend fun pruneNotified(before: Long)
+
+    @Query("DELETE FROM notified_uploads")
+    abstract suspend fun clearNotified()
+
+    /** Those of [videoIds] with a watch row (opened on this phone, or on another one through sync). */
+    @Query("SELECT videoId FROM watch_entries WHERE videoId IN (:videoIds)")
+    abstract suspend fun watchedAmong(videoIds: List<String>): List<String>
 
     // ---- playlists ---------------------------------------------------------------------------
 

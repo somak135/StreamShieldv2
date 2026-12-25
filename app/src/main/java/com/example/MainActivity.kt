@@ -17,6 +17,9 @@ import android.graphics.drawable.Icon as GraphicsIcon
 import android.os.Build
 import android.app.UiModeManager
 import com.example.data.ThemeMode
+import com.example.data.UploadNotifications
+import com.example.ui.UploadAlertPermission
+import com.example.ui.UploadAlertsUi
 import com.example.ui.theme.isAppInDarkTheme
 import android.os.Bundle
 import android.util.Rational
@@ -194,6 +197,39 @@ class MainActivity : ComponentActivity() {
 
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    /**
+     * New upload alerts turned on without the notification permission (Android 13+): asked here,
+     * registered on the activity so the answer arrives even if Android recreated it meanwhile.
+     */
+    private val uploadAlertsPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val canAskAgain = Build.VERSION.SDK_INT >= 33 &&
+            ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.POST_NOTIFICATIONS)
+        val allowed = UploadNotifications.allowed(this)
+        viewModel.onNotificationsChecked(allowed)
+        when (UploadAlertPermission.afterAsk(granted, allowed, canAskAgain)) {
+            UploadAlertPermission.After.ENABLE -> viewModel.toggleUploadAlerts(true)
+            UploadAlertPermission.After.REFUSED -> viewModel.showBanner("Upload alerts need notifications")
+            UploadAlertPermission.After.OPEN_SETTINGS -> viewModel.showUploadAlertsBlocked(true)
+        }
+    }
+
+    /** Settings → New upload alerts turned on: on at once when notifications can show, else Android is asked. */
+    private fun turnOnUploadAlerts() {
+        val allowed = UploadNotifications.allowed(this)
+        viewModel.onNotificationsChecked(allowed)
+        val granted = Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        when (UploadAlertPermission.start(Build.VERSION.SDK_INT, allowed, granted)) {
+            UploadAlertPermission.Start.ENABLE -> viewModel.toggleUploadAlerts(true)
+            UploadAlertPermission.Start.ASK -> {
+                openingOwnScreen()
+                runCatching { uploadAlertsPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                    .onFailure { viewModel.showUploadAlertsBlocked(true) }
+            }
+            UploadAlertPermission.Start.OPEN_SETTINGS -> viewModel.showUploadAlertsBlocked(true)
+        }
+    }
 
     /**
      * Sync codes ("I already sync on another device", "Add a computer") are scanned with ZXing's
@@ -418,7 +454,8 @@ class MainActivity : ComponentActivity() {
                         offline = offline,
                         onEnterPip = { enterPip() },
                         onExit = { exitToBackground() },
-                        onScanSyncCode = { startSyncScan() }
+                        onScanSyncCode = { startSyncScan() },
+                        onTurnOnUploadAlerts = { turnOnUploadAlerts() }
                     )
                 }
             }
@@ -441,6 +478,11 @@ class MainActivity : ComponentActivity() {
 
     /** YouTube links opened with the app, or text shared to it ("Share → StreamShield"). */
     private fun handleIncomingIntent(intent: Intent?) {
+        // The summary of several upload alerts: the Subscriptions tab.
+        if (intent?.action == UploadNotifications.ACTION_OPEN_SUBSCRIPTIONS) {
+            viewModel.selectTab(AppTab.SUBSCRIPTIONS)
+            return
+        }
         val text = when (intent?.action) {
             Intent.ACTION_VIEW -> intent.data?.toString()
             Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
@@ -465,6 +507,8 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         pipJustClosed = false
         viewModel.onSyncActivityPaused(false)
+        // Notifications may have been turned on or off in Android's settings meanwhile (upload alerts).
+        viewModel.onNotificationsChecked(UploadNotifications.allowed(this))
     }
 
     override fun onPause() {
@@ -726,7 +770,9 @@ fun StreamShieldApp(
     onEnterPip: () -> Unit,
     onExit: () -> Unit,
     /** Settings → Sync: scan a code (the activity asks for the camera, then opens the scanner). */
-    onScanSyncCode: () -> Unit = {}
+    onScanSyncCode: () -> Unit = {},
+    /** Settings → New upload alerts turned on (the activity asks for notifications first). */
+    onTurnOnUploadAlerts: () -> Unit = {}
 ) {
     // Hidden bottom tabs (the search): the floating card sits lower.
     val tabsCover = LocalTabsCover.current
@@ -746,9 +792,9 @@ fun StreamShieldApp(
     val history by viewModel.history.collectAsStateWithLifecycle()
     val continueWatching by viewModel.continueWatching.collectAsStateWithLifecycle()
     val subscriptions by viewModel.subscriptions.collectAsStateWithLifecycle()
-    val allFeed by viewModel.feed.collectAsStateWithLifecycle()
-    // "Hide Shorts" (Settings → Playback): the subscription lists leave them out.
-    val feed = remember(allFeed, preferences.hideShorts) { if (preferences.hideShorts) allFeed.filter { !it.isShort } else allFeed }
+    // "Hide Shorts" (Settings → Playback): the subscription lists leave them out (in the query,
+    // before its limit, so Shorts no longer push videos out of the list).
+    val feed by viewModel.feed.collectAsStateWithLifecycle()
     val feedRefresh by viewModel.feedRefresh.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
@@ -1353,6 +1399,8 @@ fun StreamShieldApp(
                                         onRefresh = viewModel::refreshFeeds,
                                         modifier = Modifier.fillMaxSize()
                                     ) {
+                                        // Collected here, only while the tab shows (its chips and progress bars).
+                                        val feedWatch by viewModel.feedWatch.collectAsStateWithLifecycle()
                                         SubscriptionsScreen(
                                             subscriptions = subscriptions,
                                             starred = preferences.starredChannels,
@@ -1365,6 +1413,10 @@ fun StreamShieldApp(
                                             onToggleStar = viewModel::toggleStar,
                                             onOpenVideo = { id -> viewModel.openVideo(id) },
                                             onDownload = viewModel::requestDownload,
+                                            hideShorts = preferences.hideShorts,
+                                            watch = feedWatch,
+                                            alertsOn = preferences.uploadAlertsEnabled,
+                                            onDismissGone = viewModel::dismissGoneNotice,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     }
@@ -1503,8 +1555,31 @@ fun StreamShieldApp(
                         onDismissCheckCode = viewModel::dismissSyncCheckCode
                     )
                 }
-                LaunchedEffect(Unit) { viewModel.loadRecStats() }
+                LaunchedEffect(Unit) {
+                    viewModel.loadRecStats()
+                    viewModel.loadUploadAlertStatus()
+                }
+                val notificationsAllowed by viewModel.notificationsAllowed.collectAsStateWithLifecycle()
+                val uploadAlertsBlockedDialog by viewModel.uploadAlertsBlockedDialog.collectAsStateWithLifecycle()
+                val uploadAlertStatus by viewModel.uploadAlertStatus.collectAsStateWithLifecycle()
+                val turnOnUploadAlertsNow = androidx.compose.runtime.rememberUpdatedState(onTurnOnUploadAlerts)
+                val uploadAlerts = UploadAlertsUi(
+                    notificationsAllowed = notificationsAllowed,
+                    hasStarred = preferences.starredChannels.isNotEmpty(),
+                    blockedDialog = uploadAlertsBlockedDialog,
+                    status = uploadAlertStatus,
+                    channels = subscriptions.size,
+                    stale = subscriptions.count { it.stale && !it.isGone },
+                    gone = subscriptions.count { it.isGone }
+                )
                 SettingsScreen(
+                    uploadAlerts = uploadAlerts,
+                    onToggleUploadAlerts = { on -> if (on) turnOnUploadAlertsNow.value() else viewModel.toggleUploadAlerts(false) },
+                    onOpenNotificationSettings = {
+                        viewModel.showUploadAlertsBlocked(false)
+                        runCatching { context.startActivity(UploadNotifications.settingsIntent(context)) }
+                    },
+                    onDismissUploadAlertsDialog = { viewModel.showUploadAlertsBlocked(false) },
                     hiddenChannels = hiddenChannels,
                     recStats = recStats,
                     onShowHiddenChannels = viewModel::showHiddenChannelsAgain,

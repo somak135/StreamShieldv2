@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -216,7 +217,9 @@ fun FeedVideoCard(
     /** A Short (the Subscriptions feed with "Hide Shorts" off): its sheet has no queue rows. */
     isShort: Boolean = false,
     /** The For you list the card is a pick in (DownloadTarget.listSurface; "" for other cards). */
-    listSurface: String = ""
+    listSurface: String = "",
+    /** How much of it was watched (0..1): a red bar along the picture's bottom, as YouTube's; 0 = none. */
+    progress: Float = 0f
 ) {
     Column(
         modifier = modifier
@@ -254,6 +257,22 @@ fun FeedVideoCard(
                         )
                         .padding(horizontal = 4.dp, vertical = 1.dp)
                 )
+            }
+            if (progress > 0f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(Color.White.copy(alpha = 0.35f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(progress.coerceIn(0f, 1f))
+                            .background(Color(0xFFFF0033))
+                    )
+                }
             }
         }
         Row(
