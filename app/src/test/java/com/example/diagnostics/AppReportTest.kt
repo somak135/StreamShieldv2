@@ -113,4 +113,16 @@ class AppReportTest {
         assertFalse(header.contains("workers.dev"))
         assertTrue(header.lines().last().matches(Regex("Copied: \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}")))
     }
+
+    @Test
+    fun `the header names the builds the phone takes`() {
+        assertEquals("releases", AppReport.updatesLine(ShieldPreferencesState()))
+        assertEquals("test builds (every change)", AppReport.updatesLine(ShieldPreferencesState(nightlyUpdates = true)))
+        assertEquals("releases, daily check off", AppReport.updatesLine(ShieldPreferencesState(updateChecks = false)))
+        val p = ShieldPreferencesState(nightlyUpdates = true)
+        val header = AppReport.diagnosticsHeader(AppReport.info(context), AppReport.settingsLine(p, syncOn = false), AppReport.updatesLine(p))
+        assertTrue(header, header.contains("\nUpdates: test builds (every change)\nSettings: ad blocking on"))
+        // A crash report written before the ViewModel had a value: no line rather than a guess.
+        assertFalse(AppReport.header(AppReport.info(context), null, null).contains("Updates:"))
+    }
 }

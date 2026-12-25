@@ -164,7 +164,9 @@ class UpdateTest {
                 .body(okhttp3.ResponseBody.Companion.run { answer.second.toResponseBody() }).build()
         }).build()
         val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
-        context.getSharedPreferences("app_update", android.content.Context.MODE_PRIVATE).edit().clear().commit()
+        context.getSharedPreferences("app_update", android.content.Context.MODE_PRIVATE).edit().clear()
+            // Test builds: the "latest" pre-release, where a 404 is a failure (releases: "none yet").
+            .putString("channel", "nightly").commit()
         val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
         val updater = AppUpdater(context, scope, http, installedCode = 40, installedName = "dev", official = true)
         updater.check()

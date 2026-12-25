@@ -49,7 +49,9 @@ class UpdateSafetyTest {
 
     @Before
     fun clean() {
-        context.getSharedPreferences("app_update", Context.MODE_PRIVATE).edit().clear().commit()
+        context.getSharedPreferences("app_update", Context.MODE_PRIVATE).edit().clear()
+            // Test builds (UpdateRule.VERSION_URL); releases have tests of their own (UpdateChannelTest).
+            .putString("channel", "nightly").commit()
     }
 
     @After

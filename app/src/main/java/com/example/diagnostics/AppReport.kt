@@ -47,6 +47,10 @@ object AppReport {
     @Volatile
     var settingsSnapshot: String? = null
 
+    /** The update line ([updatesLine]) as it is now, for crash reports (as [settingsSnapshot]). */
+    @Volatile
+    var updatesSnapshot: String? = null
+
     /**
      * This copy's [AppInfo] (worked out once per process: a few package manager calls, so the
      * first call belongs off the main thread; nothing in it changes while the process lives).
@@ -96,9 +100,10 @@ object AppReport {
 
     /**
      * The lines that head Diagnostics' Copy and a crash report. Starts "StreamShield <version>"
-     * (the owner reads the version first); [settings] is [settingsLine], left out when unknown.
+     * (the owner reads the version first); [settings] is [settingsLine] and [updates] is
+     * [updatesLine] (which builds the phone takes), each left out when unknown.
      */
-    fun header(info: AppInfo, settings: String?): String = buildString {
+    fun header(info: AppInfo, settings: String?, updates: String? = null): String = buildString {
         append("StreamShield ").append(info.versionName).append(" (").append(info.versionCode).append(')')
         append(", commit ").append(info.commit)
         append('\n').append("Phone: ").append(phoneName(info.manufacturer, info.model))
@@ -112,8 +117,17 @@ object AppReport {
                 null -> "unknown"
             }
         )
+        if (!updates.isNullOrBlank()) append('\n').append("Updates: ").append(updates)
         if (!settings.isNullOrBlank()) append('\n').append("Settings: ").append(settings)
     }
+
+    /**
+     * Which builds this phone takes (Settings → App): "test builds (every change)" or "releases",
+     * and whether it still looks once a day.
+     */
+    fun updatesLine(p: ShieldPreferencesState): String =
+        (if (p.nightlyUpdates) "test builds (every change)" else "releases") +
+            if (p.updateChecks) "" else ", daily check off"
 
     /** "Google Pixel 9 Pro"; the maker once when the model already names it ("samsung SM-..."). */
     internal fun phoneName(manufacturer: String, model: String): String = when {
@@ -147,6 +161,6 @@ object AppReport {
     }
 
     /** The header for Diagnostics' Copy: [header] and when it was copied. */
-    fun diagnosticsHeader(info: AppInfo, settings: String?, now: Long = System.currentTimeMillis()): String =
-        header(info, settings) + "\nCopied: " + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(now))
+    fun diagnosticsHeader(info: AppInfo, settings: String?, updates: String? = null, now: Long = System.currentTimeMillis()): String =
+        header(info, settings, updates) + "\nCopied: " + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(now))
 }

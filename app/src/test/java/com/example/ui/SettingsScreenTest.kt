@@ -267,6 +267,7 @@ class SettingsScreenTest {
             "\nWebView: ",
             "\nInstalled by: ",
             "\nSigned with StreamShield's key: ",
+            "\nUpdates: releases",
             "\nSettings: ad blocking on · SponsorBlock off · background play on · auto PiP on · autoplay on · speed 1.0x kept · theme match device · sync off",
             "\nCopied: "
         ).forEach { assertTrue("missing: $it\n$header", header.contains(it)) }
@@ -398,6 +399,63 @@ class SettingsScreenTest {
         compose.waitForIdle()
         compose.onNodeWithText("Built outside GitHub: no updates from here").assertExists()
         compose.onAllNodesWithTag("setting_update_checks").assertCountEquals(0)
+        compose.onAllNodesWithTag("setting_nightly_updates").assertCountEquals(0)
+    }
+
+    @Test
+    fun `Test builds is a switch in the App card, and a test build is not offered an older release`() {
+        val toggles = mutableListOf<Boolean>()
+        fun build(code: Int) = com.example.update.UpdateRule.parse(
+            """{"versionCode":$code,"builtAt":"2026-12-23T03:21:22Z","notes":"x","size":10,"sha256":"${"ab".repeat(32)}"}"""
+        )
+        var preferences by androidx.compose.runtime.mutableStateOf(ShieldPreferencesState())
+        // Test build 920 on the phone, switched to releases, whose newest is 910.
+        var state by androidx.compose.runtime.mutableStateOf(
+            com.example.update.UpdateUiState(
+                installedCode = 920, installedName = "dev-abcdef1", installedCommit = "abcdef1234567",
+                officialKey = true, channel = com.example.update.UpdateChannel.STABLE, latest = build(910),
+                lastCheckAt = System.currentTimeMillis()
+            )
+        )
+        compose.setContent {
+            MaterialTheme {
+                SettingsScreen(
+                    preferences = preferences,
+                    blockCounts = BlockCounts(ads = 0, requests = 0),
+                    lastStart = null,
+                    pipStats = PipStats(0, 0, 0),
+                    recentBlocked = emptyList(),
+                    onClose = {}, onToggleAdBlock = {}, onToggleSponsorSkip = {}, onToggleBackgroundPlay = {},
+                    onToggleAutoPip = {}, onOpenSpeedSheet = {}, onSetThemeMode = {}, onResetCounts = {},
+                    onToggleAutoplay = {}, onToggleShowStartTime = {}, onSetSmartSize = {}, onRefreshSmart = {},
+                    onResetDownloadQuality = {}, onExportBackup = {}, onImportBackup = {}, onToggleAutoBackup = {},
+                    onChooseBackupFolder = {}, onBackupNow = {}, onImportTakeoutHistory = {},
+                    updateState = state,
+                    onToggleNightlyUpdates = { on -> toggles += on; preferences = preferences.copy(nightlyUpdates = on) }
+                )
+            }
+        }
+        scrollTo("setting_nightly_updates")
+        compose.onNodeWithText("Test builds").assertExists()
+        compose.onNodeWithText("Every change arrives here first; may be less stable").assertExists()
+        // The whole row toggles, as every Settings switch.
+        compose.onNodeWithTag("setting_nightly_updates").assertIsOff().performClick()
+        compose.onNodeWithTag("setting_nightly_updates").assertIsOn().performClick()
+        assertEquals(listOf(true, false), toggles)
+        // Never an older build: the version row says why nothing is offered.
+        scrollTo("setting_app_version")
+        compose.onNodeWithText("Version 920 · dev-abcdef1").assertExists()
+        compose.onNodeWithText("Newer than the latest release").assertExists()
+        compose.onNodeWithText("Check now").assertExists()
+        compose.onAllNodesWithText("Update").assertCountEquals(0)
+        // A release named after its tag, with nothing published yet.
+        state = com.example.update.UpdateUiState(
+            installedCode = 910, installedName = "1.2.0", installedCommit = "abcdef1234567", officialKey = true,
+            nothingReleased = true, lastCheckAt = System.currentTimeMillis()
+        )
+        compose.waitForIdle()
+        compose.onNodeWithText("Version 910 · 1.2.0 (abcdef1)").assertExists()
+        compose.onNodeWithText("No release yet · checked", substring = true).assertExists()
     }
 
     @Test

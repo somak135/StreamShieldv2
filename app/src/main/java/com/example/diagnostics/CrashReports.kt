@@ -138,7 +138,7 @@ object CrashReports {
             .sortedByDescending { it.first }
 
     private fun header(context: Context): String = try {
-        AppReport.header(AppReport.info(context), AppReport.settingsSnapshot)
+        AppReport.header(AppReport.info(context), AppReport.settingsSnapshot, AppReport.updatesSnapshot)
     } catch (_: Throwable) {
         "StreamShield ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}), commit ${BuildConfig.GIT_COMMIT}"
     }
