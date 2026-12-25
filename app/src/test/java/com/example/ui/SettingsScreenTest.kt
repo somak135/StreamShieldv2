@@ -220,8 +220,8 @@ class SettingsScreenTest {
     fun `downloads always ask, with no quality or folder rows, and remembered qualities in an older backup are ignored`() = runBlocking {
         show()
         scrollTo("setting_up_next_cache_switch")
-        // The only "Video quality" row is Playback's (what videos play in, not downloads).
-        val qualityRows = compose.onAllNodesWithText("Video quality").fetchSemanticsNodes()
+        // The only "Playback quality" row is Playback's (what videos play in, not downloads).
+        val qualityRows = compose.onAllNodesWithText("Playback quality").fetchSemanticsNodes()
         assertTrue(qualityRows.all { it.config.getOrNull(SemanticsProperties.TestTag) == "setting_video_quality_row" })
         compose.onNodeWithText("Song quality").assertDoesNotExist()
         compose.onNodeWithText("Download folders").assertDoesNotExist()
@@ -360,7 +360,7 @@ class SettingsScreenTest {
         scrollTo("diagnostics_copy")
         compose.onNodeWithTag("diagnostics_copy").performClick()
         val text = copiedDiagnostics()
-        assertTrue(text, text.contains("\nVideo quality: asked 480p on mobile data · YouTube 480p · picture 360p\n"))
+        assertTrue(text, text.contains("\nPlayback quality: asked 480p on mobile data · YouTube 480p · picture 360p\n"))
         assertTrue(text, text.contains("quality Wi-Fi auto, mobile data auto"))
     }
 

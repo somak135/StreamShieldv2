@@ -390,7 +390,7 @@ fun VideoQualitySheet(
         // Scrolls on a short (landscape) screen.
         Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp).testTag("video_quality_sheet")) {
             Text(
-                "Video quality",
+                "Playback quality",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 20.dp)

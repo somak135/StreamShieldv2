@@ -372,7 +372,7 @@ fun SettingsScreen(
                         // description is the value (too long for the row's end).
                         SettingRow(
                             icon = Icons.Default.HighQuality,
-                            title = "Video quality",
+                            title = "Playback quality",
                             subtitle = VideoQuality.settingText(preferences.qualityWifi, preferences.qualityMobile),
                             modifier = Modifier
                                 .clickable(role = Role.Button, onClick = { showVideoQuality = true })
@@ -788,7 +788,7 @@ internal fun diagnosticItems(
     }
     // Settings → Playback → Video quality at work: what the app asked, what YouTube fetches and
     // the picture's size (YouTube may name a quality before its picture arrives).
-    if (quality != null) add(DiagnosticItem.Value("Video quality", quality))
+    if (quality != null) add(DiagnosticItem.Value("Playback quality", quality))
     if (pipStats.refusedPauses > 0 || pipStats.systemPauses > 0 || pipStats.stalls > 0) {
         add(DiagnosticItem.Value("PiP: page pauses refused", pipStats.refusedPauses.toString()))
         add(DiagnosticItem.Value("PiP: system pauses", pipStats.systemPauses.toString()))

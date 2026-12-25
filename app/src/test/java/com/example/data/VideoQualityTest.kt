@@ -147,8 +147,8 @@ class VideoQualityTest {
         // A song or a Short: the page reports no quality, and there is no line.
         assertNull(VideoQuality.diagnosticsLine("", low = false, youtube = "", width = 640, height = 360, kind = NetworkKind.WIFI))
         val items = diagnosticItems(lastStart = null, quality = "asked 480p on mobile data · YouTube 480p · picture 480p")
-        assertTrue(items.any { it is DiagnosticItem.Value && it.label == "Video quality" && it.value.startsWith("asked 480p") })
-        assertTrue(diagnosticItems(lastStart = null).none { it is DiagnosticItem.Value && it.label == "Video quality" })
+        assertTrue(items.any { it is DiagnosticItem.Value && it.label == "Playback quality" && it.value.startsWith("asked 480p") })
+        assertTrue(diagnosticItems(lastStart = null).none { it is DiagnosticItem.Value && it.label == "Playback quality" })
     }
 
     @Test
