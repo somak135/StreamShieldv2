@@ -391,7 +391,19 @@ installs on a phone over USB.
   and revived a waiting open).
 - **Kotlin initialises properties in textual order.** A `BrowserController` field that a
   collector started in `init` reads must be declared before `init`; a `by lazy` declared after it
-  is still null there (two start-up crashes, December 2026).
+  is still null there (two start-up crashes, December 2026). A "stopped unexpectedly last time"
+  card with a NullPointerException at `BrowserController.kt:279` or `:295` (`InPageOpenFallback`,
+  `Lazy.getValue()`) comes from data of a build of 24 Dec 2026 (versionCode 901), not from a
+  current build.
+- **One collector per coroutine.** A StateFlow's or SharedFlow's `collect` never returns, so
+  nothing after it in the same `launch { }` block ever runs. Give each collector its own `launch`.
+  Merging two branches that each append a collector to the end of the same block makes exactly
+  this, with no conflict: "Show dislike count" never reached a video opened in the loaded player
+  page because its collector sat after the lyrics' one (found 25 Dec 2026, `PagePushTest`).
+  `BrowserController` can be built under Robolectric (`Robolectric.buildActivity` of a
+  `ComponentActivity`, plus the ViewModel); a shadow extending `ShadowWebView` records every
+  `evaluateJavascript` call (`ScriptLogWebView` in `PagePushTest`; Robolectric's own keeps only the
+  last).
 - **YouTube Music songs open inside the loaded page too** (December 2026). With YouTube Music
   loaded in the player page, `open` asks it to navigate itself (`openInPage` → the `yt-navigate`
   event its own links send, with a `watchEndpoint`: `videoId`, `playlistId` from `&list=`,
