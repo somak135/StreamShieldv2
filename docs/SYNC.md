@@ -46,7 +46,9 @@ under Settings → Sync → Post box. You only need it for a computer (see below
 
 ## Add another phone
 
-1. On the new phone: Settings → Sync → **I already sync on another device**. The camera opens.
+1. On the new phone: Settings → Sync → **I already sync on another device**. The first time,
+   Android asks to let StreamShield use the camera: choose **Allow** (it is used only to scan the
+   code). The camera opens.
 2. On a phone that already syncs: Settings → Sync → **Add a device**. It shows a code for 2
    minutes.
 3. Scan that code with the new phone. It joins, and its own history is added to the library.
@@ -135,6 +137,9 @@ address. They cannot read your library.
 - **"No connection to the post box"**: your phone or computer is offline, or the post box was
   deleted in Cloudflare. Your devices keep working and catch up when they reach it again.
 - **"This code was already used"**: make a new code on the computer and scan that.
+- **"StreamShield needs the camera to scan the code"**: tap again and choose **Allow**. If
+  Android doesn't ask any more, open Android settings → Apps → StreamShield → Permissions →
+  Camera, allow it, and scan again.
 - **A lost phone**: if another device syncs, set up the new phone with "I already sync on another
   device" and scan that device's code. If no other device synced, the library on the post box
   can't be opened any more (only your devices had its key): restore a backup file instead.

@@ -44,6 +44,11 @@ Needs Android 7.0 or newer.
    project's, see [Verify your download](#verify-your-download).
 4. Open StreamShield. There is nothing to sign in to.
 
+**Releases or test builds:** the app updates to numbered releases (1.1.0, 1.2.0 …). To get every
+change as soon as it is made, turn on **Settings** → **App** → **Test builds**; those builds may
+be less stable. Turning it off never installs an older version: the app keeps its build until a
+newer release is out.
+
 **Updating:** once a day the app looks for a newer version, and the You tab then shows
 **Update available**. Tap **Update**: it downloads the new version and installs it over the app
 you have, keeping your library. The first time, Android asks you to allow StreamShield to
@@ -188,7 +193,8 @@ Step by step, what to avoid and what to do if something goes wrong:
 - **Copes with a bad connection:** a page that failed because the network dropped loads again by
   itself when the connection comes back within two minutes.
 - **Opens shared links:** share a YouTube or YouTube Music link from any app to StreamShield.
-- **Updates itself:** a newer version shows on the You tab; **Update** downloads and installs it.
+- **Updates itself:** a newer release shows on the You tab; **Update** downloads and installs it
+  (or every change, with **Test builds** on).
 - **Light, dark or match the phone:** a soft cream light theme and a pure-black dark theme,
   applied to YouTube's pages too.
 
@@ -284,9 +290,11 @@ YouTube's player loads (or the video's link) to Google's Gemini with your key. T
 in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 Every change to the app on `main` is built, tested (the unit tests and the page-script tests)
-and published automatically as the
-[latest build](https://github.com/somak135/StreamShieldv2/releases/tag/latest), the file the
-download link above points to; nothing is published when a test fails.
+and published automatically as a
+[test build](https://github.com/somak135/StreamShieldv2/releases/tag/latest); nothing is
+published when a test fails. Numbered [releases](https://github.com/somak135/StreamShieldv2/releases)
+are made from it from time to time, and the app updates to those unless **Settings** → **App** →
+**Test builds** is on.
 
 ## Contributing and documentation
 

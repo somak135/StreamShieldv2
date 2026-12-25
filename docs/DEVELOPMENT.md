@@ -128,7 +128,8 @@ always build.
 - **Push to `main`** (or **Run workflow** on `main`): replaces the pre-release **"StreamShield
   (latest build)"** (tag `latest`) with the new `StreamShield.apk`. The README's download link,
   `https://github.com/somak135/StreamShieldv2/releases/download/latest/StreamShield.apk`,
-  always serves it. Its notes end with the signing certificate's SHA-256 for the README's
+  always serves it, and phones with Settings → App → **Test builds** on update to it (its
+  `version.json` address is the one every build before update channels reads: keep it). Its notes end with the signing certificate's SHA-256 for the README's
   "Verify your download". The build job reads it from the APK (`apksigner`) and compares it with
   `SIGNING_CERT_SHA256` in the workflow, which the README repeats: change both together. In
   this repository a different key stops the run (the `DEBUG_KEYSTORE_BASE64` secret is missing
@@ -142,11 +143,17 @@ always build.
   git tag v1.1.0 && git push origin v1.1.0
   ```
 
-  The release **StreamShield v1.1.0** gets `StreamShield-v1.1.0.apk` and `StreamShield.apk`, and is
-  marked as the repository's latest release, so
+  The release **StreamShield v1.1.0** gets `StreamShield-v1.1.0.apk`, `StreamShield.apk` and
+  `version.json`, and is marked as the repository's latest release, so
   `https://github.com/somak135/StreamShieldv2/releases/latest/download/StreamShield.apk` serves
-  the newest version (it does not work until this fork has its first version tag: GitHub's
-  "latest release" skips pre-releases). The release text is the signing certificate's line
+  the newest version and phones with **Test builds** off are offered it (before this fork's
+  first version tag that address answers 404 and those phones show "No release yet": GitHub's
+  "latest release" skips pre-releases). Tag only the tip of `main` (the newest test build): the
+  publish job refuses a tag whose commit does not hold the `latest` pre-release's commit, because
+  its versionCode (the run number) would be higher than newer test builds' and phones would be
+  offered older code. Push only the tag (`git tag v1.1.0 && git push origin v1.1.0`, or Android
+  Studio's Git → New Tag, then Push with "Push tags" ticked); do not create the release on
+  GitHub's page, or the workflow's `gh release create` fails. The release text is the signing certificate's line
   followed by GitHub's generated notes (merged pull requests and a comparison link), not the
   changelog: before tagging, move "Unreleased" in CHANGELOG.md under the new version, and
   afterwards paste its highlights into the release (**Edit release**).

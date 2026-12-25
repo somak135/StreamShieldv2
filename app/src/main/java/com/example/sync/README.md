@@ -13,7 +13,7 @@ the app: when it syncs, Settings → Sync, the QR codes, the scanner and the hou
 | `SyncController.kt` | The app's side (stage 2): when to sync, `SyncUiState` for Settings, the Settings actions, scanned codes routed by kind. |
 | `SyncScheduleRule.kt` | When the app syncs on its own (pure; timings in `Timing`). |
 | `SyncWorker.kt` | The hourly WorkManager job (with a network), on while sync is on. |
-| `SyncScanner.kt` | Google's code scanner (Play services shows the camera; no camera permission). Sets ML Kit up right before a scan: the manifest removes ML Kit's `MlKitInitProvider`, which ran at every app start. |
+| `SyncScanner.kt`, `SyncScanActivity.kt` | The code scanner: ZXing's open-source camera screen (zxing-android-embedded), upright. `MainActivity` asks for the camera only when a scan starts, then opens it; `SyncScanner` holds the decisions (start, refusal message, outcome) and the scan options (QR only, no beep). |
 | `SyncRecorder.kt` | What the library reports after each change; `SyncRecorder.None` without sync. |
 | `SyncLibrary.kt` | Records read back from the library tables, merged records applied to them, join marks, snapshots. |
 | `SyncMerge.kt` | Last writer wins, the watch merge, clears (pure). |
@@ -103,8 +103,9 @@ as applied; details written here leave other devices' versions as they came; a v
 are looked up by key, checked with SQLite's query plan); `SyncRoundTripTest` runs the vectors'
 `roundtrip` case (a batch applied to an empty library and read back as for a snapshot gives
 every record back as it came, in any order and batching, and again changes nothing), plus local
-changes that send unknown fields on; `SyncScannerTest` checks that ML Kit's start-up provider is
-gone and a scan sets ML Kit up (a second set-up does nothing); `SyncEngineTest` runs two or
+changes that send unknown fields on; `SyncScannerTest` checks the manifest (ZXing's portrait
+screen, not exported, no ML Kit or Google scanner), the scan options, the permission and outcome
+decisions, and opens the camera screen under Robolectric; `SyncEngineTest` runs two or
 three devices, each with its own Room database (and, where it matters, its own clock), against
 `FakePostBox` (SPEC 5 in memory behind an OkHttp interceptor; it answers `last`, refuses a
 snapshot `base` above every batch id it holds as `sync/server` does, and can be put back to an

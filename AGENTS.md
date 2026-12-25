@@ -229,16 +229,40 @@ installs on a phone over USB.
   needs its Rhino and time-ago rules. After touching reflection-reached code (NewPipe, Room
   entities, WorkManager workers, bridges), test the `fast` build, not only `debug`. Its WebView is
   inspectable only when built with `-PwebviewDebug=true`.
-- **The code scanner in the fast build.** ML Kit creates its parts from class names in the
-  manifest; R8 removed their constructors and the scanner failed only in the fast build ("Could
-  not instantiate ...CommonComponentRegistrar"; the owner's Pixel said "needs Google Play
-  services", December 2026). `proguard-rules.pro` keeps every `ComponentRegistrar`'s
-  constructor. Test the scanner itself in a fast build (the emulator has Play services: Add a
-  device → Add a computer must open Google's camera screen), not only the TEST_SCAN broadcast.
-- **ML Kit is not set up at start.** The sync QR scanner (`play-services-code-scanner`) brings
-  ML Kit's `MlKitInitProvider`, which ran at every app start; the manifest removes it and
-  `SyncScanner` calls `MlKitContext.initializeIfNeeded` right before a scan. Any other ML Kit use
-  must do the same first, or it fails with "MlKitContext has not been initialized".
+- **The sync code scanner** (`sync/SyncScanner.kt`, `SyncScanActivity`; December 2026, the
+  owner's choice: open source) is ZXing's camera screen, `com.journeyapps:zxing-android-embedded`
+  4.3.0 (Apache 2.0, pinned; on the ZXing core the app already draws codes with; maintenance-mode
+  project on the old Camera1 API, which still works). It replaced Google's code scanner
+  (`play-services-code-scanner`: closed source, brought Google's datatransport telemetry and ML
+  Kit, and failed only in the fast build until R8 kept ML Kit's `ComponentRegistrar`
+  constructors); those workarounds are gone and the dependency is commented out (the fast APK
+  got ~131 KB smaller). The camera is asked for only when a scan starts (`MainActivity`:
+  `RequestPermission`, then `ScanContract` with `SyncScanner.options()`: QR only, upright, no
+  beep, no picture kept); the launchers are registered in the activity, not in Compose, so a
+  result survives the app being recreated. A refusal shows "tap again and allow"
+  (`CAMERA_REFUSED`), or where to allow it in Android settings once Android stops asking
+  (`CAMERA_OFF`); the library's own missing-permission dialog is off (it blamed the camera).
+  `SyncScanActivity` is the library's capture screen declared portrait (its landscape one is
+  removed in the manifest). The phone has no way to type or paste a code. Test the scanner
+  itself in a fast build on a device, not only the TEST_SCAN broadcast.
+- **Android 8-11 call `onUserLeaveHint` when the app opens its own screen** (any activity started
+  without `FLAG_ACTIVITY_NO_USER_ACTION`, and the permission dialog). With auto-PiP on and a video
+  playing, PiP started there closed Settings and showed a false "PiP is turned off" banner.
+  `MainActivity` ignores the hint for 1.5 s after opening the camera question or the scanner
+  (`ownScreenOpeningUntil`); do the same for any new screen of the app's own.
+- **The first video after app start was not timed** (found 2026-12-24). YouTube builds its player
+  (a new `<video>`) in script after the page started: on every loaded video page, and for the
+  first video opened in the empty or warmed-up player page. `shield.js` hooked the video at its
+  next 1.5 s tick, after it had loaded and started, so `loadedmetadata`/`playing` and the first
+  frame were missed (Diagnostics showed "?"). Capture listeners on the document
+  (`hookOnMediaEvent`: `loadstart`, `loadedmetadata`, `playing`) now hook the player at the
+  video's first media event. Diagnostics' "Last video start" also has the app's own times for
+  every video it opens (`ui/OpenTiming.kt`): Tap to page start (loaded pages), Tap to playing (to
+  the page's `playing` event or the first frame, never to `isPlaying`, which is true while still
+  waiting for data), Tap to first frame, App open (at tap). Reports from before the new page
+  started are ignored, an open ends once the page has shown its video and moves to another one,
+  nothing is timed after 2 minutes, and a reload after a failed in-page open or a second tap
+  while the video is still coming keeps the first tap's time.
 - **Less like a browser.** `shield.js`'s `streamshield-native-feel` stylesheet turns off text
   selection on both sites; text fields and the video description must stay selectable (tests
   check both).
@@ -691,7 +715,8 @@ installs on a phone over USB.
   change while a finger is on the player, and a cancelled touch there puts `config.speed` back.
 - **In-app updates** (`update/`, December 2026, owner's request: an Update button that downloads
   and installs). The "Build APK" workflow publishes `version.json` next to StreamShield.apk on the
-  "latest" release (run number = versionCode, commit, its first line, APK size and SHA-256), and
+  "latest" pre-release and on each version tag's release (run number = versionCode, commit, its
+  first line, APK size and SHA-256), and
   skips pushes that only change `*.md` / `docs/`, so a phone is never offered the same app.
   `UpdateRule` looks once a day (Settings → App → Check for updates) and only in builds from
   GitHub (versionCode > 1; PC and AI Studio builds are 1). `AppUpdater` downloads to
@@ -717,7 +742,28 @@ installs on a phone over USB.
   and the downloaded APK's signer is checked before installing. Read the downloaded file's
   signers with `GET_SIGNING_CERTIFICATES | GET_SIGNATURES` (`archiveFlags`): Android 9, 10 and
   the first Android 13 release read an archive's certificates only with `GET_SIGNATURES`, and
-  the other flag alone refused every genuine update there.
+  the other flag alone refused every genuine update there. The workflow's check reads the
+  APK's digest with each installed build-tools (newest first) and Java 17/21/25: apksigner 37
+  (on GitHub's runners since December 2026) prints "V2 Signer: certificate SHA-256 digest: …"
+  instead of "Signer #1 certificate SHA-256 digest: …", which stopped build 48's run.
+- **Update channels** (December 2026, the owner's decision "numbered releases + opt-in nightly";
+  `UpdateChannel`, `UpdateRule`). Releases: `$REPO/releases/latest/download/version.json` and
+  `StreamShield.apk` (GitHub's newest release marked latest, the newest version tag's; a 404
+  before the first tag, or an empty file, means "No release yet", not a failure). Test builds
+  (Settings → App → **Test builds**, `nightlyUpdates`, off on every phone until switched on, in
+  backups): the `latest` pre-release, the address every build before channels reads, so never
+  change `VERSION_URL` / `APK_URL` (a 404 there is a failure: the pre-release is re-created on
+  every push). versionCode is the run number in both, so no phone is offered a lower code; a test
+  build newer than the newest release says "Newer than the latest release" and waits. That holds
+  for newer *code* only because the publish job refuses a version tag that does not hold the
+  newest test build ("Check that the tag holds the newest test build"): tag the tip of `main`, and
+  push only the tag (the workflow creates the release; one made on GitHub's page first makes it
+  fail). The last build seen and "Later" are kept per channel; switching during a download stops
+  it and nothing is installed; a switch checks the new channel at once. Diagnostics' Copy and
+  crash reports carry an `Updates:` line. To test, `-PupdateBaseUrl=http://10.0.2.2:<port>`
+  (debug or `-PwebviewDebug=true` builds only; published builds read GitHub) reads
+  `<base>/stable/…` and `<base>/nightly/…`; the in-app install needs Android's "Install unknown
+  apps" allowed for the app once.
 - **Crash reports stay on the phone** (`diagnostics/CrashReports.kt`). The handler is set in
   `StreamShieldApplication.attachBaseContext` (content providers and WorkManager start before
   `onCreate`), chains to the previous handler, and writes at most the last 3 reports to
@@ -900,6 +946,8 @@ installs on a phone over USB.
     code by broadcast, because emulators cannot scan: `adb shell "am broadcast -a
     com.example.sync.TEST_SCAN --es code 'ss-sync:1:…'"`. The receiver requires `DUMP`, which
     adb's shell holds and apps cannot get: keep it so, or any app could hand the phone a code.
+    Its reply shows on the Settings screen (banner and the line under "Sync your library"), hidden
+    under the "Add a device" sheet if that is open: close it first.
   - **Check code** (SPEC 6): after answering a computer's code, the phone shows six digits the
     computer must show too; the computer joins only when its user confirms they match.
   - **Setting up a post box from the app** (`sync/CloudflareSetup.kt`, December 2026, owner's
@@ -938,8 +986,10 @@ installs on a phone over USB.
     `-PwebviewDebug=true`) also reach a post box on the PC over http at 10.0.2.2, localhost or
     127.0.0.1 (`network_security_config_local.xml`, picked by a manifest placeholder in
     `app/build.gradle.kts`; `SyncCodec.LOCAL_HTTP_ALLOWED` must match it).
-  - Google's code scanner (Play services) brings androidx.fragment 1.0.0; a constraint in
-    `app/build.gradle.kts` lifts it, or lint stops the fast build.
+  - Nothing brings androidx.fragment 1.0.0 since the code scanner is ZXing's (December 2026). If
+    a dependency brings it again, lint stops the fast build
+    (InvalidFragmentVersionForActivityResult); the commented-out constraint in
+    `app/build.gradle.kts` lifts it.
   - Robolectric: an `OutlinedTextField` inside an `AlertDialog` never let the test clock settle
     (the test ran out of memory); Settings edits text in place (as the Ask key and the post box).
   - **Three implementations, one contract.** The app (`sync/`), the post box (`sync/server/`) and

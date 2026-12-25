@@ -31,6 +31,15 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **Numbered releases, and Test builds for every change.** The app updates to numbered releases;
+  **Settings → App → Test builds** gets every change as soon as it is made (it may be less
+  stable). An update never installs an older version: turning Test builds off keeps your build
+  until a newer release is out. Diagnostics' Copy says which you get.
+- **Sync's QR scanner is open source** (ZXing) instead of Google's. Android asks for the camera
+  the first time you scan; the app is about 130 KB smaller.
+- **Diagnostics times the first video after opening the app** too, and shows new "Tap to
+  playing" and "Tap to first frame" lines for every video opened from the app. The first video's
+  picture also replaces the placeholder as soon as it is drawn.
 - **Every download asks for its quality.** The "Remember my choice" box and Settings' "Video
   quality", "Song quality" and "Download folders" rows are gone; a quality remembered before is
   forgotten. Downloads are found in the Downloads screen (You tab).
