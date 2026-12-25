@@ -114,7 +114,13 @@ class SyncController(
      */
     private val makePostBox: ((String, (CloudflareSetup.Step) -> Unit) -> CloudflareSetup.Result)? = null,
     /** Keeps a post box address as Settings → Sync → Post box (the one Start syncing uses). */
-    private val saveServerUrl: (String) -> Unit = {}
+    private val saveServerUrl: (String) -> Unit = {},
+    /**
+     * A code shown with [codeShown] was hidden again (the sheet closed, its 2 minutes ended, the
+     * app was left, sync stopped): a copy of it comes off the clipboard ([SyncClipboard.release]).
+     * Called on the thread that hid it.
+     */
+    private val codeHidden: (String) -> Unit = {}
 ) {
     private data class Local(
         val working: String? = null,
@@ -360,8 +366,19 @@ class SyncController(
     }
 
     /**
-     * A scanned code ("Join" or "Add a computer", or the test builds' broadcast): an invitation
-     * joins that library; a computer's join code gets this library's secret through the post box.
+     * "Paste a code" (next to every scan): what the clipboard held ([SyncPaste.decide]). A code is
+     * handled exactly as a scanned one ([onScanned]).
+     */
+    fun onPasted(paste: SyncPaste.Decision) = when (paste) {
+        SyncPaste.Decision.Empty -> say(SyncPaste.NOTHING_TO_PASTE)
+        SyncPaste.Decision.NotACode -> say(NOT_A_CODE)
+        is SyncPaste.Decision.Code -> onScanned(paste.code)
+    }
+
+    /**
+     * A scanned code ("Join" or "Add a computer", or the test builds' broadcast), or a pasted one
+     * ([onPasted]): an invitation joins that library; a computer's join code gets this library's
+     * secret through the post box.
      */
     fun onScanned(text: String) {
         when (SyncCodec.parseQr(text)) {
@@ -428,7 +445,7 @@ class SyncController(
             local.update { it.copy(invite = qr, inviteUntil = now() + timing.inviteShownMs) }
             inviteJob = scope.launch {
                 delay(timing.inviteShownMs)
-                local.update { it.copy(invite = null, inviteUntil = 0L) }
+                removeInvite()
             }
         }
         codeShown(qr)
@@ -437,7 +454,17 @@ class SyncController(
     /** The invitation sheet was closed (or the screen left): the code goes. */
     fun hideInvite() {
         synchronized(lock) { inviteJob?.cancel() }
-        if (local.value.invite != null) local.update { it.copy(invite = null, inviteUntil = 0L) }
+        removeInvite()
+    }
+
+    /** Takes the invitation off the screen and says so ([codeHidden]), if one was shown. */
+    private fun removeInvite() {
+        var hidden: String? = null
+        local.update { l ->
+            hidden = l.invite
+            if (l.invite != null) l.copy(invite = null, inviteUntil = 0L) else l
+        }
+        hidden?.let(codeHidden)
     }
 
     /** "Devices": the space's devices with when each was last seen. */

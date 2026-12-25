@@ -1463,6 +1463,9 @@ fun StreamShieldApp(
                         onShowInvite = viewModel::showSyncInvite,
                         onHideInvite = viewModel::hideSyncInvite,
                         onAddComputer = scanSyncCode,
+                        // For a refused or broken camera: the clipboard, read on the tap only.
+                        onPasteCode = viewModel::pasteSyncCode,
+                        onCopyInvite = viewModel::copySyncInvite,
                         onLoadDevices = viewModel::loadSyncDevices,
                         onSyncNow = viewModel::syncNow,
                         onStop = viewModel::stopSync,

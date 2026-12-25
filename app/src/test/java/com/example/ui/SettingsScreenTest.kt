@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ApplicationProvider
 import com.example.ai.AskUiState
 import com.example.ai.GeminiClient
@@ -133,11 +135,16 @@ class SettingsScreenTest {
     @Test
     fun `Diagnostics is the last row, folded until it is tapped`() {
         show()
+        scrollTo("setting_import_history_row")
         scrollTo("settings_diagnostics_row")
         compose.onNodeWithTag("settings_diagnostics_row").assertIsDisplayed()
-        // Below everything else, the Backup card's last row included.
-        val importTop = compose.onNodeWithTag("setting_import_history_row").getUnclippedBoundsInRoot().top
-        assertTrue(compose.onNodeWithTag("settings_diagnostics_row").getUnclippedBoundsInRoot().top > importTop)
+        // Below everything else, the Backup card's last row included: Diagnostics is the list's
+        // last item, so the list does not scroll past it. (By now the Backup card can be out of
+        // view, unplaced, so its position is not compared.)
+        val diagnosticsTop = compose.onNodeWithTag("settings_diagnostics_row").getUnclippedBoundsInRoot().top
+        compose.onNodeWithTag("settings_list").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 2_000f) }
+        compose.waitForIdle()
+        assertEquals(diagnosticsTop, compose.onNodeWithTag("settings_diagnostics_row").getUnclippedBoundsInRoot().top)
         compose.onNodeWithTag("setting_show_start_time_switch").assertDoesNotExist()
         compose.onNodeWithTag("diagnostics_copy").assertDoesNotExist()
         compose.onAllNodesWithText("Last video start").assertCountEquals(0)

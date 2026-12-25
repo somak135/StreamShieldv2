@@ -59,6 +59,8 @@ class SyncControllerTest {
         val scheduled: MutableList<Boolean> = Collections.synchronizedList(ArrayList())
         val notes: MutableList<String> = Collections.synchronizedList(ArrayList())
         val shown: MutableList<String> = Collections.synchronizedList(ArrayList())
+        /** Codes hidden again (a copy of each leaves the clipboard). */
+        val hidden: MutableList<String> = Collections.synchronizedList(ArrayList())
         /** Times another device cleared the history before, as the app was told. */
         val cleared: MutableList<Long> = Collections.synchronizedList(ArrayList())
         /** Times the controller said a joined library arrived (Home and Quick picks rebuilt). */
@@ -66,7 +68,7 @@ class SyncControllerTest {
         val url = MutableStateFlow(serverUrl)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scopes += it }
         val sync = SyncController(engine, scope, this.url, { scheduled += it }, { notes += it }, { shown += it }, timing,
-            historyCleared = { cleared += it }, libraryArrived = { arrived.incrementAndGet() })
+            historyCleared = { cleared += it }, libraryArrived = { arrived.incrementAndGet() }, codeHidden = { hidden += it })
 
         fun spaceId(): String = SyncCrypto.deriveKeys((SyncCodec.parseQr(engine.inviteQr()!!) as SyncCodec.Qr.Invite).secret).spaceId
         fun deltas(): Int = box.deltas(spaceId()).size
@@ -208,16 +210,74 @@ class SyncControllerTest {
         assertEquals(listOf(p.engine.inviteQr()), p.shown)
         assertTrue(p.sync.state.value.inviteUntil > System.currentTimeMillis())
         await("hidden after its time", ms = 3_000) { p.sync.state.value.invite == null }
+        // Each hiding is reported, so a copy of the code leaves the clipboard ([SyncClipboard]).
+        val code = p.engine.inviteQr()!!
+        await("hidden reported") { p.hidden == listOf(code) }
 
         p.sync.showInvite()
         await("shown again") { p.sync.state.value.invite != null }
         p.sync.hideInvite()
         await("hidden by closing the sheet") { p.sync.state.value.invite == null }
+        assertEquals(listOf(code, code), p.hidden)
+        p.sync.hideInvite()
+        assertEquals("nothing shown, nothing reported", 2, p.hidden.size)
 
         p.sync.showInvite()
         await("shown a third time") { p.sync.state.value.invite != null }
         p.sync.onAppVisible(false)
         await("hidden when the app is left") { p.sync.state.value.invite == null }
+        assertEquals(3, p.hidden.size)
+
+        p.sync.showInvite()
+        await("shown a fourth time") { p.sync.state.value.invite != null }
+        p.sync.stop()
+        await("hidden when sync stops") { p.hidden.size == 4 }
+    }
+
+    @Test
+    fun `a copied invitation leaves the clipboard when the code expires`() = runBlocking {
+        val p = started()
+        val clipboard = SyncClipboard(context)
+        p.sync.showInvite()
+        await("shown") { p.sync.state.value.invite != null }
+        assertTrue(clipboard.copy(p.sync.state.value.invite!!))
+        val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+        assertTrue(cm.hasPrimaryClip())
+        await("expired", ms = 3_000) { p.hidden.isNotEmpty() }
+        // The ViewModel releases it on the main thread; here, on the test's.
+        clipboard.release(p.hidden.single())
+        assertFalse(cm.hasPrimaryClip())
+    }
+
+    @Test
+    fun `a pasted code is handled as a scanned one`() = runBlocking {
+        val a = started()
+        val b = Phone("Phone B")
+        b.sync.onPasted(SyncPaste.Decision.Empty)
+        await("nothing to paste") { b.sync.state.value.message == SyncPaste.NOTHING_TO_PASTE }
+        assertEquals(listOf(SyncPaste.NOTHING_TO_PASTE), b.notes)
+        b.sync.onPasted(SyncPaste.Decision.NotACode)
+        await("not a code") { b.sync.state.value.message == SyncController.NOT_A_CODE }
+
+        // A computer's join code on a phone that does not sync yet: as when scanned.
+        val laptop = Phone("Laptop")
+        val code = laptop.engine.makeJoinCode(url)
+        b.sync.onPasted(SyncPaste.decide(code.qr))
+        await("join code while off") { b.sync.state.value.message == SyncController.JOIN_CODE_WHILE_OFF }
+
+        // An invitation joins its library.
+        b.sync.onPasted(SyncPaste.decide(a.engine.inviteQr()!!))
+        await("B joined") { b.sync.state.value.on && !b.sync.state.value.busy }
+        await("note") { b.notes.lastOrNull() == "Joined. Your library is syncing." }
+
+        // A computer's join code on a phone that syncs: the check code still comes first (SPEC 6).
+        val waiting = async(Dispatchers.Default) { laptop.engine.awaitRendezvous(code) }
+        a.sync.onPasted(SyncPaste.decide(code.qr))
+        val received = waiting.await()
+        assertTrue(received.message, received.ok)
+        await("A shows the check code") { a.sync.state.value.checkCode != null }
+        assertEquals(received.checkCode, a.sync.state.value.checkCode)
+        assertFalse("joins only once confirmed there", laptop.engine.isOn)
     }
 
     @Test

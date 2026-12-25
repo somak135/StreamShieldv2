@@ -23,6 +23,7 @@ import com.example.data.ShieldPreferencesState
 import com.example.sync.SyncCodec
 import com.example.sync.SyncDevice
 import com.example.sync.SyncGuide
+import com.example.sync.SyncPaste
 import com.example.sync.SyncUiState
 import com.example.ui.screens.POST_BOX_INFO_TEXT
 import com.example.ui.screens.POST_BOX_SETUP_INTRO
@@ -30,6 +31,7 @@ import com.example.ui.screens.POST_BOX_SETUP_STEP_1
 import com.example.ui.screens.POST_BOX_SETUP_STEP_2
 import com.example.ui.screens.POST_BOX_SETUP_STEP_3
 import com.example.ui.screens.PipStats
+import com.example.ui.screens.SYNC_ADD_COMPUTER_HELP
 import com.example.ui.screens.SYNC_CHECK_HELP
 import com.example.ui.screens.SYNC_INVITE_HELP
 import com.example.ui.screens.SYNC_OFF_DESCRIPTION
@@ -77,6 +79,11 @@ class SyncSettingsTest {
         onShowInvite = { calls += "showInvite" },
         onHideInvite = { calls += "hideInvite" },
         onAddComputer = { calls += "addComputer" },
+        onPasteCode = { calls += "pasteCode" },
+        onCopyInvite = {
+            calls += "copyInvite"
+            true
+        },
         onLoadDevices = { calls += "loadDevices" },
         onSyncNow = { calls += "syncNow" },
         onStop = { calls += "stop" },
@@ -301,6 +308,86 @@ class SyncSettingsTest {
         // The sheet closes (hiding the code) and the scanner opens.
         assertTrue(calls.toString(), calls.containsAll(listOf("addComputer", "hideInvite")))
         compose.onAllNodesWithTag("sync_add_computer").assertCountEquals(0)
+    }
+
+    @Test
+    fun `off - Paste a code sits under the scan to join, as its own button`() {
+        show(SyncUiState(serverUrl = "https://sync.example.dev"))
+        scrollTo("sync_join_paste")
+        compose.onNodeWithTag("sync_join_paste").assertIsDisplayed()
+        compose.onNodeWithText(SyncPaste.PASTE_LABEL).assertIsDisplayed()
+        // Under the row's text, inside the row that scans.
+        val row = compose.onNodeWithTag("sync_join").getUnclippedBoundsInRoot()
+        val paste = compose.onNodeWithTag("sync_join_paste").getUnclippedBoundsInRoot()
+        assertTrue(paste.top >= row.top && paste.bottom <= row.bottom)
+        compose.onNodeWithTag("sync_join_paste").performClick()
+        assertEquals("a paste, not a scan", listOf("pasteCode"), calls)
+
+        // A failed paste is said under the row, as a failed scan is.
+        state = SyncUiState(serverUrl = "https://sync.example.dev", message = SyncPaste.NOTHING_TO_PASTE)
+        compose.waitForIdle()
+        compose.onNodeWithText(SyncPaste.NOTHING_TO_PASTE).assertExists()
+
+        // It waits while something runs, as the scan does.
+        state = SyncUiState(serverUrl = "https://sync.example.dev", busy = true, working = "Joining…")
+        compose.waitForIdle()
+        compose.onNodeWithTag("sync_join_paste").assertIsNotEnabled()
+        compose.onNodeWithTag("sync_join").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `Add a device - Copy code while the code shows, and Paste a code next to Add a computer`() {
+        show(on.copy(invite = invite))
+        scrollTo("sync_add_device")
+        compose.onNodeWithTag("sync_add_device").performClick()
+        compose.onNodeWithText(SyncPaste.COPY_LABEL).assertExists()
+        compose.onAllNodesWithTag("sync_invite_copied").assertCountEquals(0)
+        compose.onNodeWithTag("sync_invite_copy").performClick()
+        compose.onNodeWithText(SyncPaste.COPIED).assertExists()
+        assertEquals(listOf("showInvite", "copyInvite"), calls)
+
+        // Hidden after its 2 minutes: nothing to copy.
+        state = on.copy(invite = null)
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("sync_invite_copy").assertCountEquals(0)
+        compose.onAllNodesWithTag("sync_invite_copied").assertCountEquals(0)
+
+        // Shown again: "Copied" belonged to the old one.
+        state = on.copy(invite = invite)
+        compose.waitForIdle()
+        compose.onNodeWithTag("sync_invite_copy").assertExists()
+        compose.onAllNodesWithTag("sync_invite_copied").assertCountEquals(0)
+
+        // Paste a code sits beside Add a computer (the scan), and closes the sheet as a scan does.
+        compose.onNodeWithText(SYNC_ADD_COMPUTER_HELP).assertExists()
+        val scan = compose.onNodeWithTag("sync_add_computer").getUnclippedBoundsInRoot()
+        val paste = compose.onNodeWithTag("sync_add_computer_paste").getUnclippedBoundsInRoot()
+        assertTrue("on the same line", paste.top < scan.bottom && paste.bottom > scan.top)
+        assertTrue(paste.left >= scan.right)
+        compose.onNodeWithTag("sync_add_computer_paste").performClick()
+        compose.waitForIdle()
+        assertTrue(calls.toString(), calls.containsAll(listOf("pasteCode", "hideInvite")))
+        assertFalse(calls.contains("addComputer"))
+        compose.onAllNodesWithTag("sync_add_computer_paste").assertCountEquals(0)
+    }
+
+    @Test
+    fun `every scan has a Paste a code beside it`() {
+        // Off: the scan to join.
+        show(SyncUiState(serverUrl = "https://sync.example.dev"))
+        scrollTo("sync_join")
+        compose.onNodeWithTag("sync_join").assertExists()
+        compose.onNodeWithTag("sync_join_paste").assertExists()
+        // On: the scan to add a computer (in the Add a device sheet); no join row then.
+        state = on
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("sync_join").assertCountEquals(0)
+        compose.onAllNodesWithTag("sync_join_paste").assertCountEquals(0)
+        scrollTo("sync_add_device")
+        compose.onNodeWithTag("sync_add_device").performClick()
+        compose.onNodeWithTag("sync_add_computer").assertExists()
+        compose.onNodeWithTag("sync_add_computer_paste").assertExists()
+        assertEquals(1, compose.onAllNodesWithText(SyncPaste.PASTE_LABEL).fetchSemanticsNodes().size)
     }
 
     @Test
