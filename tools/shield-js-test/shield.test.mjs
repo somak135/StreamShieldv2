@@ -5619,13 +5619,17 @@ async function addCompactify(page) {
     });
 }
 const rowFrames = (page) => page.evaluate(() => window.__rowFrames.splice(0));
-// The row's buttons: where they are and how wide, and the count shown.
+// The row's buttons: where they are and how wide, and the counts shown (count: the dislike count;
+// likes: the like count).
 const dislikeRow = (page) => page.evaluate(() => {
     const box = (id) => { const r = document.getElementById(id).getBoundingClientRect(); return [Math.round(r.left), Math.round(r.width)]; };
     const label = document.getElementById('ss-dislike-count');
+    const likeLabel = document.getElementById('ss-like-count');
     return { like: box('rowLike'), dislike: box('rowDislike'), share: box('rowShare'), more: box('rowMore'),
         icon: Math.round(document.getElementById('rowDislikeIcon').getBoundingClientRect().left - document.getElementById('rowDislike').getBoundingClientRect().left),
+        likeIcon: Math.round(document.getElementById('rowLikeIcon').getBoundingClientRect().left - document.getElementById('rowLike').getBoundingClientRect().left),
         count: label ? label.textContent : null, inButton: !!label && label.parentNode === document.getElementById('rowDislike'),
+        likes: likeLabel ? likeLabel.textContent : null, likeInButton: !!likeLabel && likeLabel.parentNode === document.getElementById('rowLike'),
         internals: window.__streamShield.internals.dislikes() };
 });
 {
@@ -5701,12 +5705,21 @@ const dislikeRow = (page) => page.evaluate(() => {
     await page.evaluate(() => history.pushState({}, '', '/watch?v=abc123def45'));
     check('back to the first video: its count is kept', (await dislikeRow(page)).count === '524K', await dislikeRow(page));
 
-    // YouTube's row hides one of its own buttons after all (a wider Subscribe): the count steps aside.
-    await page.evaluate(() => { document.getElementById('rowShare').parentNode.style.display = 'none'; window.__streamShield.setDislikes('abc123def45', 524443); });
+    // YouTube's row hides one of its own buttons after all (a wider Subscribe): the like count
+    // steps aside first, and the dislike count in the next frame since the row still hides it.
+    check('both counts in the row before', (await dislikeRow(page)).likes === '1.2K', await dislikeRow(page));
+    const firstStep = await page.evaluate(() => {
+        document.getElementById('rowShare').parentNode.style.display = 'none';
+        window.__streamShield.setDislikes('abc123def45', 524443);
+        return window.__streamShield.internals.dislikes();
+    });
+    check('YouTube hid a button: the like count steps aside first', firstStep.likeShown === '' && firstStep.shown === '524K' &&
+        firstStep.likeNoRoom.indexOf('abc123def45@') === 0, firstStep);
+    await sleep(100);
     const hidden = await dislikeRow(page);
-    check('YouTube hid a button: the count steps aside for that video', hidden.count === null && hidden.internals.noRoom.indexOf('abc123def45@') === 0, hidden);
+    check('YouTube hid a button: the count steps aside for that video', hidden.count === null && hidden.likes === null && hidden.internals.noRoom.indexOf('abc123def45@') === 0, hidden);
     await page.evaluate(() => { document.getElementById('rowShare').parentNode.style.display = ''; window.__streamShield.setDislikes('abc123def45', 524443); });
-    check('and is not put back for it (no flapping)', (await dislikeRow(page)).count === null, await dislikeRow(page));
+    check('and is not put back for it (no flapping)', (await dislikeRow(page)).count === null && (await dislikeRow(page)).likes === null, await dislikeRow(page));
     await context.close();
 }
 {
@@ -5844,7 +5857,9 @@ const dislikeRow = (page) => page.evaluate(() => {
     await addDislikeRow(page);
     await page.evaluate(() => window.__streamShield.setDislikes('abc123def45', 524443));
     await sleep(1700);
-    check('off by default: nothing shown', (await dislikeRow(page)).count === null, await dislikeRow(page));
+    const off = await dislikeRow(page);
+    check('off by default: nothing shown, no like count either, the row as YouTube draws it', off.count === null && off.likes === null &&
+        off.like[1] === 48 && off.dislike[1] === 48 && (await page.evaluate(() => !document.querySelector('[data-ss-likes], [data-ss-dislikes]'))), off);
     check('the page starts with the setting off', (await page.evaluate(() => window.__streamShield.getConfig().returnDislike)) === false);
     await context.close();
 }
@@ -5878,8 +5893,212 @@ const dislikeRow = (page) => page.evaluate(() => {
     check('a Short whose count came early shows it', (await label()) === '40', await label());
     await page.evaluate((id) => history.replaceState({}, '', '/shorts/' + id), SHORT_ID);
     check('back to the first Short: its count is kept', (await label()) === '5.5K', await label());
+    // Like's count under the thumb is YouTube's own on Shorts: left as it is, nothing added.
+    const likeCell = await page.evaluate(() => ({
+        text: document.getElementById('shortLike').closest('label').querySelector('.ytSpecButtonShapeWithLabelLabel span').textContent,
+        added: !!document.getElementById('ss-like-count') || !!document.querySelector('[data-ss-likes]')
+    }));
+    check("Shorts: Like's own count stays YouTube's, no count added", likeCell.text === '17K' && !likeCell.added, likeCell);
     await page.evaluate(() => window.__streamShield.setConfig({ returnDislike: false }));
     check('switched off: "Dislike" again', (await label()) === 'Dislike', await label());
+    await context.close();
+}
+
+// Like counts by Like (the owner's decision of 25 Dec 2026): YouTube's own count, with "Show
+// dislike count" on, never pushing Share (or the ✦) into ⋮; the dislike count goes first.
+{
+    // The count in Like's label, in the formats YouTube's languages use (live site, 2026-12-25:
+    // every language tested had ASCII digits; other scripts' digits are read too).
+    const { context, page } = await openWatchPage({ returnDislike: true });
+    const labels = [
+        ['like this video along with 56,912,870 other people', 56912870, '56M'],
+        ['Dieses Video liken (bisher 56.912.870 positive Bewertungen)', 56912870, '56M'],
+        ["J'aime cette vidéo, comme 56\u202f912\u202f871 autres personnes avant moi", 56912871, '56M'],
+        ['поставить отметку "Нравится" (это видео понравилось 56\u00a0912\u00a0871 пользователю)', 56912871, '56M'],
+        ['इस वीडियो को पसंद करें. इसे 5,69,12,871 और लोगों ने पसंद किया है', 56912871, '56M'],
+        ['他 56,912,871 人もこの動画を高く評価しました', 56912871, '56M'],
+        ['إبداء الإعجاب بهذا الفيديو إضافةً إلى ٥٦٬٩١٢٬٨٧١ شخصًا آخر', 56912871, '56M'],
+        ['این ویدیو را به‌همراه ۵۶٬۹۱۲٬۸۷۱ نفر دیگر بپسندید', 56912871, '56M'],
+        ['এই ভিডিওটি অন্য ৫,৬৯,১২,৮৭১ জনের মতো লাইক করুন', 56912871, '56M'],
+        ['इतर ५,६९,१२,८७१ लोकांसह हा व्हिडिओ लाइक करा', 56912871, '56M'],
+        ['กดชอบวิดีโอนี้ร่วมกับคนอื่นอีก ๑๒,๓๔๕ คน', 12345, '12K'],
+        ['like this video along with 1,234 other people', 1234, '1.2K'],
+        ['like this video along with 1.2K other people', 1200, '1.2K'],
+        ['like this video along with 2.3K other people', 2300, '2.3K'],
+        ['like this video along with 19M other people', 19000000, '19M'],
+        ['like this video along with 218 thousand other people', 218000, '218K'],
+        ['like this video along with 1 other person', 1, '1'],
+        ['like this video', null, ''], ['', null, ''], [null, null, '']
+    ];
+    const got = await page.evaluate((t) => t.map(([l]) => {
+        const n = window.__streamShield.internals.likeCountFromLabel(l);
+        return [n, n > 0 ? window.__streamShield.internals.compactCount(n) : ''];
+    }), labels);
+    check("the like count is read from Like's label in any of YouTube's formats, and shortened",
+        labels.every(([, n, s], i) => got[i][0] === n && got[i][1] === s), labels.map(([l], i) => [l, got[i]]));
+    await context.close();
+}
+{
+    // A 400 px window (a 300 px row): room for both counts, the like count inside Like after its
+    // icon, Share and More where they were, and YouTube's row never hides Share.
+    const { context, page } = await openWatchPage({ returnDislike: true });
+    await page.setViewportSize({ width: 400, height: 800 });
+    await addDislikeRow(page, 'calc(100vw - 100px)');
+    await addCompactify(page);
+    const before = await dislikeRow(page);
+    await sleep(1700);
+    check('no like count before the app has answered about the video', (await dislikeRow(page)).likes === null, await dislikeRow(page));
+    await rowFrames(page);
+    await page.evaluate(() => window.__streamShield.setDislikes('abc123def45', 524443));
+    const both = await dislikeRow(page);
+    check('both counts at 400 px: the like count inside Like, after its icon', both.count === '524K' && both.likes === '1.2K' &&
+        both.likeInButton && both.likeIcon === 12 && before.likeIcon === 12 && both.like[1] > before.like[1] + 20, { before, both });
+    check('with both in, Share and More do not move', JSON.stringify([both.share, both.more]) === JSON.stringify([before.share, before.more]), { before, both });
+    check("YouTube's own Like label is left alone", await page.evaluate(() =>
+        document.getElementById('rowLike').getAttribute('aria-label') === 'like this video along with 1,234 other people'));
+    await sleep(1700);
+    const frames = await rowFrames(page);
+    check('both counts stay (no flapping) and Share is never hidden', frames.length > 10 && frames.every((f) => !f[1] && f[2]) &&
+        (await dislikeRow(page)).likes === '1.2K', frames.slice(0, 6));
+
+    // A tap on the like count is a Like for the app.
+    await page.click('#ss-like-count', { force: true });
+    await sleep(150);
+    const taps = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'likeTap').map((e) => e[1]));
+    check('a tap on the like count is a Like for the app', taps.length === 1 && taps[0].kind === 'like' && taps[0].videoId === 'abc123def45', taps);
+
+    // The player response's own number for the video comes first (kept by video id, so never
+    // another video's); a video without it shows the label's.
+    await page.evaluate(() => JSON.parse(JSON.stringify({ responseContext: {}, playabilityStatus: { status: 'OK' },
+        videoDetails: { videoId: 'abc123def45', title: 'Test video', author: 'Test Channel', channelId: 'UCtestchannel000000000AA', lengthSeconds: '30' },
+        microformat: { playerMicroformatRenderer: { category: 'Music', likeCount: '19599733' } } })));
+    await page.evaluate(() => window.__streamShield.setDislikes('abc123def45', 524443));
+    check("the player response's like count for the video", (await dislikeRow(page)).likes === '19M', await dislikeRow(page));
+    await page.evaluate(() => history.pushState({}, '', '/watch?v=third123456'));
+    check('an in-page open takes both counts away at once', (await dislikeRow(page)).likes === null && (await dislikeRow(page)).count === null, await dislikeRow(page));
+    await page.evaluate(() => window.__streamShield.setDislikes('third123456', 40));
+    check("another video: not the last one's number (none known for it: the label's)", (await dislikeRow(page)).likes === '1.2K' &&
+        (await dislikeRow(page)).count === '40', await dislikeRow(page));
+    await page.evaluate(() => history.pushState({}, '', '/watch?v=abc123def45'));
+    check('back: its own number again', (await dislikeRow(page)).likes === '19M', await dislikeRow(page));
+
+    // Like's label names no count (a creator who hides it): none shown, whatever the data says.
+    await page.evaluate(() => { document.getElementById('rowLike').setAttribute('aria-label', 'like this video'); window.__streamShield.setDislikes('abc123def45', 524443); });
+    const hiddenLikes = await dislikeRow(page);
+    check('no count in Like\'s label: no like count; the dislike count stays', hiddenLikes.likes === null && hiddenLikes.count === '524K' &&
+        hiddenLikes.like[1] === 48, hiddenLikes);
+    await page.evaluate(() => { document.getElementById('rowLike').setAttribute('aria-label', 'like this video along with 1,234 other people'); window.__streamShield.setDislikes('abc123def45', 524443); });
+    check('a count in the label again: back', (await dislikeRow(page)).likes === '19M', await dislikeRow(page));
+
+    // Off: both go at once and the row is as YouTube drew it.
+    await page.evaluate(() => window.__streamShield.setConfig({ returnDislike: false }));
+    const off = await dislikeRow(page);
+    check('switched off: both counts go at once, the buttons as they were', off.count === null && off.likes === null &&
+        off.like[1] === before.like[1] && off.dislike[1] === before.dislike[1] &&
+        (await page.evaluate(() => !document.querySelector('[data-ss-likes], [data-ss-dislikes]'))), off);
+    await context.close();
+}
+{
+    // A narrow row (240 px, room for one count): the dislike count only; the like count is left
+    // out for the video at that width, and is not tried again.
+    const { context, page } = await openWatchPage({ returnDislike: true });
+    await addDislikeRow(page, 240);
+    await addCompactify(page);
+    const before = await dislikeRow(page);
+    await rowFrames(page);
+    await page.evaluate(() => window.__streamShield.setDislikes('abc123def45', 524443));
+    const one = await dislikeRow(page);
+    check('room for one: the dislike count, not the like count', one.count === '524K' && one.likes === null && one.like[1] === 48 &&
+        one.internals.likeNoRoom.indexOf('abc123def45@') === 0 && JSON.stringify([one.share, one.more]) === JSON.stringify([before.share, before.more]), { before, one });
+    await sleep(1700);
+    const frames = await rowFrames(page);
+    check('it stays so, and Share is never hidden', frames.length > 10 && frames.every((f) => !f[1] && f[2]) && (await dislikeRow(page)).likes === null, frames.slice(0, 6));
+    await context.close();
+}
+{
+    // The service knows no dislike count: the like count alone, where it fits. A dislike count
+    // coming later goes first, and the like count makes way where there is room for only one.
+    const { context, page } = await openWatchPage({ returnDislike: true });
+    await addDislikeRow(page, 240);
+    await page.evaluate(() => window.__streamShield.setDislikes('abc123def45', null));
+    const alone = await dislikeRow(page);
+    check('no dislike count known: the like count alone', alone.likes === '1.2K' && alone.count === null && alone.dislike[1] === 48, alone);
+    await page.evaluate(() => window.__streamShield.setDislikes('abc123def45', 524443));
+    const later = await dislikeRow(page);
+    check('a dislike count after all: it goes in, the like count makes way', later.count === '524K' && later.likes === null, later);
+    await context.close();
+}
+{
+    // YouTube's row hides an item later (a wider Subscribe narrows the row): taking the like count
+    // out is enough here, YouTube shows Share again and the dislike count stays.
+    const { context, page } = await openWatchPage({ returnDislike: true });
+    await addDislikeRow(page, 300);
+    await addCompactify(page);
+    await page.evaluate(() => window.__streamShield.setDislikes('abc123def45', 524443));
+    check('both counts in a 300 px row', (await dislikeRow(page)).likes === '1.2K' && (await dislikeRow(page)).count === '524K', await dislikeRow(page));
+    await page.evaluate(() => { document.querySelector('.ytCompactifyVideoActionBarViewModelActionButtons').style.width = '230px'; });
+    await sleep(100);
+    check('the row narrowed: YouTube hid Share', await page.evaluate(() => getComputedStyle(document.getElementById('rowShare').parentNode).display === 'none'));
+    await page.evaluate(() => window.__streamShield.setDislikes('abc123def45', 524443));
+    await sleep(200);
+    const after = await dislikeRow(page);
+    check('the like count stepped aside; Share is back and the dislike count stays', after.likes === null && after.count === '524K' &&
+        after.share[1] === 48 && (await page.evaluate(() => getComputedStyle(document.getElementById('rowShare').parentNode).display !== 'none')), after);
+    await context.close();
+}
+{
+    // Ask on: the ✦ still to come keeps its room before the like count gets any (a 300 px row has
+    // room for both counts with the ✦), and once it came Share is still never hidden.
+    const { context, page } = await openWatchPage({ returnDislike: true, ask: true });
+    await addDislikeRow(page, 300);
+    await addCompactify(page);
+    await page.evaluate(() => window.__streamShield.setDislikes('abc123def45', 524443));
+    const r = await dislikeRow(page);
+    check('Ask on, 300 px row: both counts and room for the ✦', r.count === '524K' && r.likes === '1.2K', r);
+    await page.waitForFunction(() => !!document.getElementById('ss-ask-button'), null, { timeout: 4000 }).catch(() => {});
+    await sleep(300);
+    const frames = await rowFrames(page);
+    check('the ✦ came; Share never hidden, both counts stay', (await page.evaluate(() => !!document.getElementById('ss-ask-button'))) &&
+        frames.every((f) => !f[1]) && (await dislikeRow(page)).likes === '1.2K', frames.slice(-6));
+    await context.close();
+
+    // A 270 px row: room for the dislike count beside the ✦, not for the like count too.
+    const second = await openWatchPage({ returnDislike: true, ask: true });
+    await addDislikeRow(second.page, 270);
+    await second.page.evaluate(() => window.__streamShield.setDislikes('abc123def45', 524443));
+    const narrow = await dislikeRow(second.page);
+    check('Ask on, 270 px row: the dislike count only', narrow.count === '524K' && narrow.likes === null, narrow);
+    await second.context.close();
+}
+{
+    // Full screen: no like count either while it lasts; both back when it ends.
+    const { context, page } = await openWatchPage({ returnDislike: true });
+    await addDislikeRow(page);
+    await page.evaluate(() => window.__streamShield.setDislikes('abc123def45', 524443));
+    check('both counts before full screen', (await dislikeRow(page)).likes === '1.2K', await dislikeRow(page));
+    await page.evaluate(() => document.documentElement.requestFullscreen());
+    await page.waitForFunction(() => !!document.fullscreenElement, null, { timeout: 3000 }).catch(() => {});
+    await sleep(100);
+    check('full screen: the like count is taken out too', (await dislikeRow(page)).likes === null && (await dislikeRow(page)).count === null, await dislikeRow(page));
+    await page.evaluate(() => document.exitFullscreen());
+    await page.waitForFunction(() => !document.fullscreenElement, null, { timeout: 3000 }).catch(() => {});
+    await sleep(150);
+    check('out of full screen: both back', (await dislikeRow(page)).likes === '1.2K' && (await dislikeRow(page)).count === '524K', await dislikeRow(page));
+    await context.close();
+}
+{
+    // Right to left, room for both: the like count's gap is on its icon's side too.
+    const { context, page } = await openWatchPage({ returnDislike: true });
+    await addDislikeRow(page, 300, { dir: 'rtl' });
+    const before = await dislikeRow(page);
+    await page.evaluate(() => window.__streamShield.setDislikes('abc123def45', 524443));
+    const after = await dislikeRow(page);
+    const gap = await page.evaluate(() => {
+        const label = document.getElementById('ss-like-count');
+        return label && Math.round(document.getElementById('rowLikeIcon').getBoundingClientRect().left - label.getBoundingClientRect().right);
+    });
+    check('right to left: both counts, the like count 6 px from its icon; Share and More do not move', after.count === '524K' && after.likes === '1.2K' &&
+        gap === 6 && JSON.stringify([after.share, after.more]) === JSON.stringify([before.share, before.more]), { before, after, gap });
     await context.close();
 }
 

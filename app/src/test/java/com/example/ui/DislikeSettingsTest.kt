@@ -94,6 +94,8 @@ class DislikeSettingsTest {
         assertTrue(RETURN_DISLIKE_INFO_TEXT.contains("returnyoutubedislikeapi.com"))
         assertTrue(RETURN_DISLIKE_INFO_TEXT.contains("video's id and your phone's internet address"))
         assertTrue(RETURN_DISLIKE_INFO_TEXT.contains("never sent"))
+        // The like count beside it is YouTube's own (shield.js section 9): nothing more is asked.
+        assertTrue(RETURN_DISLIKE_INFO_TEXT.contains("YouTube's own like count"))
         show()
         compose.onNodeWithTag("setting_ryd_switch_learn_more").performClick()
         compose.onNodeWithText(RETURN_DISLIKE_INFO_TEXT).assertExists()
