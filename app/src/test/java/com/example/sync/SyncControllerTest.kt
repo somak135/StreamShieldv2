@@ -271,6 +271,7 @@ class SyncControllerTest {
         b.sync.onPasted(SyncPaste.decide(a.engine.inviteQr()!!))
         await("asked") { b.sync.state.value.pasteCheck != null }
         assertEquals(SyncPasteCheck(forComputer = false, postBox = url), b.sync.state.value.pasteCheck)
+        assertNull("the earlier failure no longer shows", b.sync.state.value.message)
         delay(100)
         assertFalse("not joined before the yes", b.sync.state.value.on)
         assertFalse(b.sync.state.value.busy)

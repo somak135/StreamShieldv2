@@ -3377,6 +3377,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
      * know (SyncClipboard). Main thread.
      */
     fun onSyncWindowFocus(window: SyncClipboard.Window, hasFocus: Boolean) = syncClipboard.onWindowFocus(window, hasFocus)
+    /** The activity paused (true) or resumed: leaving pauses before the onStop that hides the code. Main thread. */
+    fun onSyncActivityPaused(paused: Boolean) = syncClipboard.onActivityPaused(paused)
     fun showSyncInvite() = sync.showInvite()
     fun hideSyncInvite() = sync.hideInvite()
     fun loadSyncDevices() = sync.loadDevices()

@@ -60,24 +60,42 @@ class SyncClipboardTest {
         val clear = SyncPaste.Release.CLEAR
         val keep = SyncPaste.Release.KEEP
         val later = SyncPaste.Release.CHECK_LATER
-        fun decide(marker: String?, readable: Boolean, changed: Boolean = false, unseenMs: Long = 0L) =
-            SyncPaste.releaseDecision(marker, readable, copiedMarker = "m1", changedSinceCopy = changed, unseenMs = unseenMs)
-        // The app may look: the mark decides, whatever it saw or for how long it was away.
-        assertEquals(clear, decide("m1", readable = true))
-        assertEquals(clear, decide("m1", readable = true, unseenMs = 60_000))
-        assertEquals(keep, decide("m2", readable = true))
-        assertEquals(keep, decide(null, readable = true))
+        fun decide(ours: Boolean, readable: Boolean, changed: Boolean = false, unseenMs: Long = 0L) =
+            SyncPaste.releaseDecision(stillOurs = ours, readable = readable, changedSinceCopy = changed, unseenMs = unseenMs)
+        // The app may look: whether the clip is its copy decides, whatever it saw or for how long
+        // it was away.
+        assertEquals(clear, decide(ours = true, readable = true))
+        assertEquals(clear, decide(ours = true, readable = true, unseenMs = 60_000))
+        assertEquals(keep, decide(ours = false, readable = true))
+        assertEquals(keep, decide(ours = false, readable = true, unseenMs = 60_000))
         // Android 10+ without focus: it cannot look. In front until just now (the onStop after Home)
         // it saw every change, so it clears unless it saw one.
-        assertEquals(clear, decide(null, readable = false, unseenMs = 0))
-        assertEquals(clear, decide(null, readable = false, unseenMs = 400))
-        assertEquals(clear, decide(null, readable = false, unseenMs = SyncPaste.LEFT_JUST_NOW_MS))
-        assertEquals(keep, decide(null, readable = false, changed = true, unseenMs = 400))
+        assertEquals(clear, decide(ours = false, readable = false, unseenMs = 0))
+        assertEquals(clear, decide(ours = false, readable = false, unseenMs = 400))
+        assertEquals(clear, decide(ours = false, readable = false, unseenMs = SyncPaste.LEFT_JUST_NOW_MS))
+        assertEquals(keep, decide(ours = false, readable = false, changed = true, unseenMs = 400))
         // Out of focus for longer (split screen, the notification shade, the 2 minutes ending
         // meanwhile): something may have been copied unseen, so it looks again once in front.
-        assertEquals(later, decide(null, readable = false, unseenMs = SyncPaste.LEFT_JUST_NOW_MS + 1))
-        assertEquals(later, decide(null, readable = false, unseenMs = 5_000))
-        assertEquals(keep, decide(null, readable = false, changed = true, unseenMs = 5_000))
+        assertEquals(later, decide(ours = false, readable = false, unseenMs = SyncPaste.LEFT_JUST_NOW_MS + 1))
+        assertEquals(later, decide(ours = false, readable = false, unseenMs = 5_000))
+        assertEquals(keep, decide(ours = false, readable = false, changed = true, unseenMs = 5_000))
+    }
+
+    @Test
+    fun `time out of focus counts up to a pause just now, else until now`() {
+        fun unseen(focused: Boolean = false, now: Long, copiedAt: Long = 0, lostAt: Long, pausedAt: Long? = null) =
+            SyncPaste.unseenMs(focused, now, copiedAt, lostAt, pausedAt)
+        assertEquals(0L, unseen(focused = true, now = 50_000, lostAt = 1_000))
+        assertEquals(4_000L, unseen(now = 5_000, lostAt = 1_000))
+        // Counted from the copy at the earliest.
+        assertEquals(1_000L, unseen(now = 5_000, copiedAt = 4_000, lostAt = 1_000))
+        // Leaving: paused 100 ms after losing focus, onStop 2.5 s later (a slow phone).
+        assertEquals(100L, unseen(now = 3_600, lostAt = 1_000, pausedAt = 1_100))
+        // Paused first, focus lost a moment later.
+        assertEquals(0L, unseen(now = 2_000, lostAt = 1_000, pausedAt = 950))
+        // Paused long ago (covered by another app's dialog, still visible): until now.
+        assertEquals(119_000L, unseen(now = 120_000, lostAt = 1_000, pausedAt = 1_000))
+        assertEquals(SyncPaste.STOP_AFTER_PAUSE_MS + 1, unseen(now = 1_000 + SyncPaste.STOP_AFTER_PAUSE_MS + 1, lostAt = 1_000, pausedAt = 1_000))
     }
 
     @Test
@@ -115,14 +133,21 @@ class SyncClipboardTest {
         var clip: ClipData? = null
             private set
         private var onChange: (() -> Unit)? = null
+        /** When each clip was put there, as Android's ClipDescription.getTimestamp tells it. */
+        private val stamps = java.util.IdentityHashMap<ClipDescription, Long>()
+        private var nextStamp = 1L
 
         val text: String? get() = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
 
         /** Another app (or the person, elsewhere) copies [text]. */
         fun copiedElsewhere(text: String) = set(ClipData.newPlainText("other", text))
 
+        /** The emulator's clipboard sharing: the PC's clipboard puts the same text back as its own clip. */
+        fun putBackByThePc() = set(ClipData.newPlainText("host clipboard", text))
+
         private fun set(c: ClipData?) {
             clip = c
+            c?.let { stamps[it.description] = nextStamp++ }
             if (inFront) onChange?.invoke()
         }
 
@@ -136,6 +161,7 @@ class SyncClipboardTest {
         override fun listen(onChange: (() -> Unit)?) {
             this.onChange = onChange
         }
+        override fun stamp(description: ClipDescription): Long? = stamps[description]
     }
 
     /** A clipboard on Android 10+ with a clock, and the app's focus reported as its windows would. */
@@ -211,6 +237,49 @@ class SyncClipboardTest {
     }
 
     @Test
+    fun `leaving on a slow phone still takes the copied code off, as the pause came at once`() {
+        val p = Phone()
+        p.openSheetAndCopy()
+        p.now += 5_000
+        p.loseFocus()
+        p.now += 100
+        p.clip.onActivityPaused(true)
+        p.now += 2_400 // onStop only now
+        p.clip.release(invite)
+        assertNull(p.board.clip)
+    }
+
+    @Test
+    fun `leaving from the notification shade after copying there keeps that copy, pause or not`() {
+        val p = Phone()
+        p.openSheetAndCopy()
+        p.loseFocus() // the shade comes down: no pause
+        p.now += 2_000
+        p.board.copiedElsewhere("123456")
+        p.now += 800
+        p.clip.onActivityPaused(true) // a notification opens another app
+        p.now += 600
+        p.clip.release(invite)
+        assertEquals("123456", p.board.text)
+    }
+
+    @Test
+    fun `covered by another app's window for long, a copy made there survives the code expiring`() {
+        val p = Phone()
+        p.openSheetAndCopy()
+        p.loseFocus()
+        p.clip.onActivityPaused(true) // another app's dialog over the app, still visible
+        p.now += 5_000
+        p.board.copiedElsewhere("copied in the dialog")
+        p.now += 110_000
+        p.clip.release(invite) // its 2 minutes end
+        assertEquals("copied in the dialog", p.board.text)
+        p.clip.onActivityPaused(false)
+        p.regainFocus(SyncClipboard.Window.ACTIVITY)
+        assertEquals("copied in the dialog", p.board.text)
+    }
+
+    @Test
     fun `a change seen while in front is someone else's copy, also once the app cannot look`() {
         val p = Phone()
         p.openSheetAndCopy()
@@ -265,6 +334,59 @@ class SyncClipboardTest {
         assertEquals(invite, p.board.text)
         p.clip.release(invite)
         assertNull(p.board.clip)
+    }
+
+    @Test
+    fun `the same code put back at once by the emulator's clipboard sharing is still the copy`() {
+        val p = Phone()
+        p.openSheetAndCopy()
+        p.now += 300
+        p.board.putBackByThePc()
+        assertEquals(invite, p.board.text)
+        p.now += 10_000
+        // Closing the sheet: the put-back clip is known by when it was put there.
+        p.clip.release(invite)
+        assertNull(p.board.clip)
+    }
+
+    @Test
+    fun `a put-back copy is still cleared when the app is left, or later once back in front`() {
+        val p = Phone()
+        p.openSheetAndCopy()
+        p.now += 200
+        p.board.putBackByThePc()
+        p.loseFocus()
+        p.now += 300
+        p.clip.release(invite) // onStop after Home
+        assertNull(p.board.clip)
+
+        val q = Phone()
+        q.openSheetAndCopy()
+        q.now += 200
+        q.board.putBackByThePc()
+        q.loseFocus()
+        q.now += 120_000
+        q.clip.release(invite) // expired while away
+        assertEquals(invite, q.board.text)
+        q.regainFocus()
+        assertNull(q.board.clip)
+    }
+
+    @Test
+    fun `something else copied soon after, or the same text much later, is not taken for the copy`() {
+        val p = Phone()
+        p.openSheetAndCopy()
+        p.now += 500
+        p.board.copiedElsewhere("something else")
+        p.clip.release(invite)
+        assertEquals("something else", p.board.text)
+
+        val q = Phone()
+        q.openSheetAndCopy()
+        q.now += SyncPaste.PUT_BACK_MS + 1
+        q.board.putBackByThePc()
+        q.clip.release(invite)
+        assertEquals("too late to be a put-back: someone's own copy of it", invite, q.board.text)
     }
 
     @Test

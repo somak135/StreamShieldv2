@@ -408,7 +408,8 @@ class SyncController(
                     onScanned(paste.code)
                 } else {
                     pastedCode = paste.code
-                    local.update { it.copy(pasteCheck = check) }
+                    // An earlier "Nothing to paste yet" no longer applies: a code was read.
+                    local.update { it.copy(pasteCheck = check, message = null) }
                 }
             }
         }

@@ -458,6 +458,14 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         pipJustClosed = false
+        viewModel.onSyncActivityPaused(false)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        // Sync's Copy code: leaving pauses at once, the onStop that takes the code off the
+        // clipboard comes later (SyncClipboard).
+        viewModel.onSyncActivityPaused(true)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

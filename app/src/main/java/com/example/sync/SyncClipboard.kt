@@ -7,6 +7,8 @@ import android.content.Context
 import android.os.Build
 import android.os.PersistableBundle
 import android.os.SystemClock
+import android.util.Log
+import com.example.BuildConfig
 import java.net.URI
 import java.util.UUID
 
@@ -81,8 +83,37 @@ object SyncPaste {
     const val LEFT_JUST_NOW_MS = 1_500L
 
     /**
-     * Whether a copied code is taken off the clipboard when it is hidden. [marker] is the marker in
-     * the clipboard's description if Android let the app look ([readable]): then it decides.
+     * How long after the activity paused a release may count the time out of focus only up to the
+     * pause: leaving (Home, Back, another app opening) pauses at once, and the onStop that hides
+     * the code follows within about a second (1.1 s after losing focus on the emulator), while
+     * nothing can be copied meanwhile. Paused for longer, the app may be covered but still visible
+     * (another app's dialog), where something could be copied.
+     */
+    const val STOP_AFTER_PAUSE_MS = 3_000L
+
+    /**
+     * How long the app has been out of focus since a copy, as far as a release is concerned
+     * ([releaseDecision]): 0 while one of its windows has focus; up to the pause if it paused just
+     * now ([STOP_AFTER_PAUSE_MS]); else until [now]. Counted from the copy at the earliest (a tap,
+     * so the app was in front then even if a focus report was missed).
+     */
+    fun unseenMs(focused: Boolean, now: Long, copiedAt: Long, focusLostAt: Long, pausedAt: Long?): Long {
+        if (focused) return 0L
+        val from = maxOf(focusLostAt, copiedAt)
+        val leaving = pausedAt != null && now - pausedAt <= STOP_AFTER_PAUSE_MS
+        return if (leaving) (pausedAt!! - from).coerceAtLeast(0L) else now - from
+    }
+
+    /**
+     * How soon after a copy the same text coming back as a clip of someone else's still counts as
+     * the app's copy. The emulator's clipboard sharing does that: the copy goes to the PC's
+     * clipboard and comes back at once as a new "host clipboard" clip, without the app's marker.
+     */
+    const val PUT_BACK_MS = 2_000L
+
+    /**
+     * Whether a copied code is taken off the clipboard when it is hidden. If Android let the app
+     * look ([readable]), whether the clip is still the app's copy ([stillOurs]: its marker) decides.
      * Android 10+ shows the clipboard only to the app in front (any of its windows focused) and
      * tells only that app about changes, so otherwise what the app saw counts only up to when it
      * lost focus: if it saw a change ([changedSinceCopy]) the clipboard is someone else's; if it
@@ -92,13 +123,12 @@ object SyncPaste {
      * An empty clipboard also reads as not readable; clearing it again changes nothing.
      */
     fun releaseDecision(
-        marker: String?,
+        stillOurs: Boolean,
         readable: Boolean,
-        copiedMarker: String,
         changedSinceCopy: Boolean,
         unseenMs: Long
     ): Release = when {
-        readable -> if (marker == copiedMarker) Release.CLEAR else Release.KEEP
+        readable -> if (stillOurs) Release.CLEAR else Release.KEEP
         changedSinceCopy -> Release.KEEP
         unseenMs <= LEFT_JUST_NOW_MS -> Release.CLEAR
         else -> Release.CHECK_LATER
@@ -166,7 +196,9 @@ object SyncPaste {
  * copied since. Android 10+ lets only the app in front look at the clipboard or hear of its
  * changes, so the app's windows report their focus ([onWindowFocus]): a release that cannot look
  * goes by what the app saw only if it lost focus just now ([SyncPaste.releaseDecision]), else it
- * looks again when the app is in front. Never logs a code. Called on the main thread.
+ * looks again when the app is in front. The same text put back at once as a clip of its own (the
+ * emulator's clipboard sharing) still counts as the copy ([SyncPaste.PUT_BACK_MS]). Never logs a
+ * code. Called on the main thread.
  */
 class SyncClipboard internal constructor(
     private val board: Board,
@@ -193,23 +225,37 @@ class SyncClipboard internal constructor(
 
         /** [onChange] on each change Android tells the app about; null stops. */
         fun listen(onChange: (() -> Unit)?)
+
+        /** When the clip of [description] was put on the clipboard (Android 8+; null where unknown): it tells clips apart. */
+        fun stamp(description: ClipDescription): Long?
     }
 
     /** The app's windows whose focus counts: the activity's, and the Add a device sheet's own. */
     enum class Window { ACTIVITY, SHEET }
 
-    /** The invitation copied and not yet released, its marker, when it was copied, and whether the clipboard changed since. */
+    /**
+     * How the copied clip is known again without reading its text: the app's [marker], or, once
+     * the same text came back as a clip of its own right after the copy ([SyncPaste.PUT_BACK_MS]),
+     * when that clip was put there ([stamp]).
+     */
+    private class Ours(val marker: String?, val stamp: Long?) {
+        fun isIn(board: Board, description: ClipDescription?): Boolean = description != null &&
+            ((marker != null && SyncPaste.markerOf(description) == marker) || (stamp != null && board.stamp(description) == stamp))
+    }
+
+    /** The invitation copied and not yet released, how it is known, when it was copied, and whether the clipboard changed since. */
     private var copied: String? = null
-    private var copiedMarker: String? = null
+    private var ours: Ours? = null
     private var copiedAt = 0L
     private var changedSinceCopy = false
 
-    /** The marker of a release that could not look ([SyncPaste.Release.CHECK_LATER]): looked at when the app is in front again. */
-    private var pendingMarker: String? = null
+    /** A release that could not look ([SyncPaste.Release.CHECK_LATER]): looked at when the app is in front again. */
+    private var pending: Ours? = null
 
-    /** The app's windows that have focus, and when the last of them lost it. */
+    /** The app's windows that have focus, when the last of them lost it, and when the activity paused (null: not paused). */
     private val focused = HashSet<Window>()
     private var focusLostAt = 0L
+    private var pausedAt: Long? = null
 
     /** "Paste a code": what the clipboard holds, decided; a code is taken off the clipboard. */
     fun paste(): SyncPaste.Decision {
@@ -228,39 +274,57 @@ class SyncClipboard internal constructor(
         val marker = UUID.randomUUID().toString()
         if (runCatching { board.write(SyncPaste.sensitiveClip(code, marker)) }.isFailure) return false
         copied = code
-        copiedMarker = marker
+        ours = Ours(marker, null)
         copiedAt = clock()
         changedSinceCopy = false
         // The new copy replaced whatever an earlier release left to look at.
-        pendingMarker = null
+        pending = null
         board.listen(::onClipChanged)
         return true
     }
 
     /**
      * A change Android told the app about (Android 10+: only while it is in front): unless it is
-     * the app's own copy, the copied code is gone.
+     * the app's own copy, the copied code is gone. The same text back right after the copy as a
+     * clip of its own (the emulator's clipboard sharing) is still the code: known from then on by
+     * when it was put there.
      */
     private fun onClipChanged() {
-        val marker = copiedMarker ?: return
-        if (SyncPaste.markerOf(board.description()) != marker) changedSinceCopy = true
+        val known = ours ?: return
+        val description = board.description()
+        if (known.isIn(board, description)) return
+        if (description != null && clock() - copiedAt <= SyncPaste.PUT_BACK_MS &&
+            board.text()?.toString()?.trim() == copied
+        ) {
+            val stamp = board.stamp(description)
+            if (stamp != null) {
+                ours = Ours(null, stamp)
+                return
+            }
+        }
+        changedSinceCopy = true
     }
 
     /** [code] was hidden: if it is the one copied and still on the clipboard, take it off. */
     fun release(code: String) {
         if (code != copied) return
-        val marker = copiedMarker ?: return
+        val known = ours ?: return
         val changed = changedSinceCopy
         val unseen = unseenMs()
         copied = null
-        copiedMarker = null
+        ours = null
         changedSinceCopy = false
         board.listen(null)
         val description = board.description()
-        when (SyncPaste.releaseDecision(SyncPaste.markerOf(description), description != null, marker, changed, unseen)) {
+        val decision = SyncPaste.releaseDecision(known.isIn(board, description), description != null, changed, unseen)
+        when (decision) {
             SyncPaste.Release.CLEAR -> board.clear()
             SyncPaste.Release.KEEP -> Unit
-            SyncPaste.Release.CHECK_LATER -> pendingMarker = marker
+            SyncPaste.Release.CHECK_LATER -> pending = known
+        }
+        // Test builds only, and never the code: how the release went, for checking on a device.
+        if (BuildConfig.WEBVIEW_DEBUG) {
+            Log.d(TAG, "Copy code released: $decision (could look ${description != null}, change seen $changed, away ${unseen} ms, put back ${known.marker == null})")
         }
     }
 
@@ -278,20 +342,24 @@ class SyncClipboard internal constructor(
     }
 
     private fun backInFront() {
-        if (copiedMarker == null && pendingMarker == null) return
-        val marker = SyncPaste.markerOf(board.description())
-        copiedMarker?.let { if (marker != it) changedSinceCopy = true }
-        pendingMarker?.let {
-            pendingMarker = null
-            if (marker == it) board.clear()
+        if (ours == null && pending == null) return
+        val description = board.description()
+        ours?.let { if (!it.isIn(board, description)) changedSinceCopy = true }
+        pending?.let {
+            pending = null
+            val clear = it.isIn(board, description)
+            if (clear) board.clear()
+            if (BuildConfig.WEBVIEW_DEBUG) Log.d(TAG, "Copy code looked at again in front: ${if (clear) "CLEAR" else "KEEP"}")
         }
     }
 
-    /**
-     * How long the app has been without focus since the copy (0 while in front). The copy itself
-     * was a tap, so the app was in front then even if a focus report was missed.
-     */
-    private fun unseenMs(): Long = if (focused.isNotEmpty()) 0L else clock() - maxOf(focusLostAt, copiedAt)
+    /** The activity paused (leaving, or covered) and has not resumed since; its onStop hides the code. */
+    fun onActivityPaused(paused: Boolean) {
+        pausedAt = if (paused) clock() else null
+    }
+
+    private fun unseenMs(): Long =
+        SyncPaste.unseenMs(focused.isNotEmpty(), clock(), copiedAt, focusLostAt, pausedAt)
 
     /** Android's own clipboard. */
     private class AndroidBoard(private val context: Context) : Board {
@@ -316,6 +384,9 @@ class SyncClipboard internal constructor(
             cm?.let { clear(it) }
         }
 
+        override fun stamp(description: ClipDescription): Long? =
+            if (Build.VERSION.SDK_INT >= 26) description.timestamp.takeIf { it > 0L } else null
+
         override fun listen(onChange: (() -> Unit)?) {
             val cm = cm ?: return
             listener?.let { runCatching { cm.removePrimaryClipChangedListener(it) } }
@@ -328,6 +399,8 @@ class SyncClipboard internal constructor(
     }
 
     companion object {
+        private const val TAG = "SyncClipboard"
+
         /**
          * Empties the clipboard: [ClipboardManager.clearPrimaryClip] from API 28, an empty clip
          * before. [sdk] lets tests take the older way.
