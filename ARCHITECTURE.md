@@ -558,6 +558,32 @@ Import from Google Takeout, NewPipe, Tubular, PipePipe, LibreTube and FreeTube.
   `UpdateInstallReceiver` (Android's answer) and `PackageReplacedReceiver` ("StreamShield
   updated"). Shown by the You tab's card (`UpdateCard` in `LibraryScreen`) and Settings → App.
 
+### `widget/` (home-screen music widget)
+Songs only (YouTube Music and downloaded songs), RemoteViews, updated only on change.
+- `MusicWidget`: drawing and button handling (`onButton`, `ACTION_PLAY_LAST`);
+  `MusicWidgetProvider` (the widget) and `MusicWidgetButtons` (non-exported receiver for the
+  three buttons).
+- `MusicWidgetStore` (`music_widget.xml`: song, play state, process id and start time) and
+  `MusicWidgetRule` (pure: live or "app closed" look, `cardMinHeightDp`).
+- `MusicWidgetViews` (strip and card layouts, size mapping) and `MusicWidgetArt` (the cover, once
+  per song). The ViewModel's `syncWidget` writes the state; `BackgroundPlaybackService` runs the
+  buttons.
+
+### `scrobble/` (optional ListenBrainz)
+Off until the user pastes a token; songs only. `ScrobbleRule` (pure: what counts) and
+`ScrobbleTracker` (one play across player switches), `ScrobbleQueue` (on the phone, 5000),
+`ListenBrainzClient` (HTTP, token cleaning), `ListenBrainzSender` (batches, `stillAllowed`),
+`ListenBrainzWorker` (the unique WorkManager job), `ListenBrainzStore` (token in
+`listenbrainz.xml`), `ListenBrainz` and `ListenBrainzUi` (state for the screen). The card is
+`ui/screens/ListenBrainzSettings.kt`.
+
+### `recap/` (Music Recap)
+This phone's music plays for a month or year; nothing leaves the phone. `MusicRecapRule` (the rule),
+`RecapController` (screen, month-end card, sharing; made by the ViewModel as `recap`),
+`RecapPicture` (1080x1920 Canvas story picture), `RecapShare` (FileProvider `.share` for
+`cache/recap/`, MediaStore save), `RecapTestSeed` (test builds' `TEST_SEED_PLAYS`). The screen is
+`ui/screens/RecapScreen.kt`, drawn over the Music tab's home.
+
 ### `sync/` (library sync)
 The contract is [sync/SPEC.md](sync/SPEC.md) (shared with the post box in `sync/server/` and the
 browser extension); `sync/test-vectors.json` holds the cases every side's tests pass. Details and

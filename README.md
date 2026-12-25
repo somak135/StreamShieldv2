@@ -169,6 +169,15 @@ Step by step, what to avoid and what to do if something goes wrong:
   and the non-music part of music videos (also in YouTube Music), with Undo; a Skip button for
   intros, end cards and previews; marks on the seek bar. Each kind can be Skip, Button or Off
   (Settings → Ad shield → SponsorBlock).
+- **Music widget:** the song playing (YouTube Music or a downloaded song) on the home screen, with
+  its cover, previous, play/pause and next. After the app was closed, Play opens it and plays the
+  last song.
+- **ListenBrainz (optional, off by default):** adds the songs you play to your own ListenBrainz
+  profile, with your token (Settings → ListenBrainz). Listens wait on the phone without a
+  connection.
+- **Music Recap:** your month or year in music on this phone (minutes, top songs and artists, your
+  biggest day) from the chart icon in the Music tab, with a card in a month's first week and a
+  story picture to share or save. It is worked out on the phone and goes nowhere unless you share it.
 - **Dislike counts (optional, off by default):** an estimate from
   [Return YouTube Dislike](https://returnyoutubedislike.com) next to Dislike on a video's page and
   under it in the Shorts tab (Settings → Ad shield → Show dislike count), with YouTube's own like
@@ -273,6 +282,12 @@ Step by step, what to avoid and what to do if something goes wrong:
     the app is on screen (in the clear: unlike SponsorBlock it has no hashed lookup) and your
     phone's internet address; nothing else, and never your likes or dislikes. Answers are kept on
     the phone for an hour;
+  - only if you turn on **ListenBrainz** and paste your token (off by default): `api.listenbrainz.org`
+    (MetaBrainz Foundation). For each song that counts as played it receives the artist, title,
+    the time you started listening, the song's length and "StreamShield" (never a YouTube link);
+    "Send what's playing now" (off by default) also sends the song you are on. Your listens are
+    public on your ListenBrainz profile. The token is in none of the backups and is never logged.
+    **Music Recap** and the widget use only what is on the phone;
   - this project's GitHub page, once a day while **Check for updates** is on (Settings → App)
     and when you tap **Check now** there: `github.com` and GitHub's file servers under
     `githubusercontent.com`, which its downloads come from, to see whether a newer version

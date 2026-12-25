@@ -31,6 +31,20 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **Music widget.** A home-screen widget for songs (YouTube Music and downloads): cover, title,
+  artist, previous / play-pause / next, as a 4x1 strip or a 4x2 card, light and dark. It changes
+  only when the song or its state does. After the app was swiped away, Play opens the app and plays
+  the last song (on Android 14 and later, the first tap after Android itself ended the app may only
+  switch the widget to its "app closed" look).
+- **ListenBrainz (optional, off until you turn it on).** Settings → ListenBrainz: paste your own
+  token and Check token. Songs count at half their length or 4 minutes (for songs of 30 seconds to
+  15 minutes), with the time you started listening; no YouTube link is sent; "Send what's playing
+  now" is off by default. Listens wait on the phone (up to 5,000) and are sent in batches when
+  there is a connection; clearing the watch history clears them. The token stays out of backups.
+- **Music Recap.** The chart icon in the Music tab opens your month or year in music, counted from
+  this phone's plays: minutes, plays, top 5 songs and artists, and your biggest day. A card shows
+  in the first 7 days of the next month (the year's card in the first week of January, then
+  December's). Share a story picture (1080x1920) or save it to Pictures. Nothing leaves the phone.
 - **Synced lyrics.** A Lyrics button on songs playing in YouTube Music and on downloaded songs
   opens the app's own lyrics sheet. The line being sung is bright and the list follows the song;
   tap a line to play from there. Lyrics come from LRCLIB, else from YouTube Music; downloaded

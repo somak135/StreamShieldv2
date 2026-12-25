@@ -483,6 +483,10 @@ installs on a phone over USB.
   cache once packaged a debug APK with versionCode 1 despite `-PversionCode` (check with
   `aapt2 dump badging`). The emulators' YouTube app is signed in to an account: do not swipe or
   play there for comparisons (it adds to that account's history).
+- **Do not start Gradle with little memory free** (2026-12-25). An emulator froze when a Gradle
+  build began with 3.6 GB free while two emulators and another Gradle daemon ran. Keep 4 GB free
+  before a build, and stop the other daemon. The cure was `adb emu kill` and a cold boot; the app's
+  data was put back with the network off, so nothing synced or fetched over it.
 - **Layout after PiP/fullscreen.** YouTube sizes its player in JavaScript. After PiP or fullscreen
   transitions, call `nudgeLayout()` or the player stays cropped.
 - **Two pages, one player.** Only the player page plays. The browse page refuses playback and
@@ -667,7 +671,110 @@ installs on a phone over USB.
   unless it took 15 s, or the play was left while starting for 3 s. Flags are written at once
   (`addPlayFlags`, at most once per flag and play). Quick exits and Music skips leave out plays
   flagged in the last 30 days. Recommendations read 90 days of plays through the index
-  (`listenedTotalsSince`); `play_events` is kept whole for Music Recap.
+  (`listenedTotalsSince`); `play_events` is kept whole for Music Recap (`recap/`, which reads one month or year of it through
+  the `startedAt` index).
+- **Home-screen music widget** (`widget/`, owner's decisions, 25 Dec 2026). Songs only
+  (`WebVideoState.isSong`: YouTube Music's page, or a downloaded song), previous / play-pause /
+  next, built with RemoteViews (no Glance): a 4x1 strip, resizable to a 4x2 card
+  (`MusicWidgetViews`; Android 12+ maps sizes, older versions build `RemoteViews(landscape,
+  portrait)` from `OPTION_APPWIDGET_MIN_HEIGHT` / `MAX_HEIGHT`). Phone figures: the strip is 50 dp
+  high (a row is 51 dp sideways), the card 148 dp and picked from `cardMinHeightDp(fontScale)`
+  (150 dp at normal text, more with large text; the old 110 dp threshold cut the card). Colours:
+  `values(-night)/colors_widget.xml`.
+  - **Updated only on change.** `updatePeriodMillis` is 0. The ViewModel's `syncWidget` writes
+    `MusicWidgetStore` (`music_widget.xml`, out of backups) when the song or its play state
+    changes, and the widget is drawn then, when `BackgroundPlaybackService` starts or ends, and
+    when Android asks. "Live" means the service holds the song and runs in this process; the stored
+    `pid` and process start time keep a dead process's "playing" from being shown
+    (`MusicWidgetRule.aliveHere`).
+  - **Buttons** are broadcasts to `MusicWidgetButtons` (not exported, `goAsync`). With a player
+    they go through the service like the notification's buttons (`BackgroundPlaybackService.control`).
+    Android 8+ stops a started service that is not in the foreground about a minute after the app
+    went to the background (a song paused there loses its notification): the widget stays live while
+    the app's players exist (`PlaybackCommands.hasListeners`), and Play / Next / Previous start the
+    service again with `startForegroundService`, which a widget tap allows on Android 12+ (extra
+    `EXTRA_FOREGROUND` with the song's name, so `startForeground` always follows). Android 14+ limits
+    background starts further: after Android itself ended the app, the first tap may only switch the
+    widget to its "app closed" look.
+  - **Play when the app was closed** is an activity PendingIntent (`MusicWidget.ACTION_PLAY_LAST`
+    -> `playLastSong`: the download if it is still on the phone, else the song on YouTube Music from
+    its start); it is not acted on for a screen recreated from that intent
+    (`MusicWidget.actsOnLaunch`).
+  - **Cover** (`MusicWidgetArt`): loaded once per song and process (a download's saved picture,
+    else Coil), the middle square of the 16:9 picture at 200 px, only while a widget is placed. A
+    finished load is stored only if that song is still the one wanted (an older, slower load once
+    overwrote the current cover).
+  - Robolectric measures text only with `@GraphicsMode(GraphicsMode.Mode.NATIVE)` (works on Windows
+    with 4.16.1); legacy graphics gives every TextView one 35 px line (`WidgetLayoutTest`).
+- **ListenBrainz scrobbling** (`scrobble/`, Settings -> ListenBrainz, off until the user turns it on
+  and pastes their token; owner's decisions, 25 Dec 2026). `ScrobbleRule`'s KDoc is the
+  specification: songs only (YouTube Music and downloaded songs; no Shorts, no videos from the
+  normal player), 30 s to 15 min long, counted once per play at half the song or 4 minutes of real
+  listening (`consumePlayLog`'s `listened`), `listened_at` = the play's start, the artist without
+  " - Topic", no `origin_url` (no YouTube link is sent), no `recording_msid`, `submission_client`
+  StreamShield. "Send what's playing now" is off by default. Nothing is recorded while history is
+  paused; clearing the history clears the queue.
+  - **ScrobbleTracker** holds ListenBrainz's idea of a play (`play_events` rows are unchanged). The
+    same song taken over by another player near its last position (-5 s to +60 s, within 10
+    minutes) is one play with its first `listened_at` (`ScrobbleRule.continues`); a jump from the
+    last 30 s back to the first 30 s is a repeat that counts again (`repeats`). Open: the owner has
+    not yet confirmed that repeats count, nor whether downloaded music videos (category Music, sent
+    with their YouTube title and channel as artist) should be limited to audio downloads.
+  - **Token.** Kept in `listenbrainz.xml` (out of backups and transfers, never logged), saved only
+    after Check token succeeds. `ListenBrainzClient.cleanToken` drops spaces and invisible
+    characters (NBSP, U+200B, U+FEFF, U+200E); anything else outside printable ASCII makes the token
+    "unknown" with no request (an odd pasted character once crashed building the header). The
+    OkHttp request is built inside the `try`. `CrashReports.redact` also replaces UUID-shaped values
+    (the token's form).
+  - **Queue and sender.** Listens wait in `noBackupFilesDir/listenbrainz_queue.jsonl`
+    (`ScrobbleQueue`: 5000 at most, written 3 s after a change) and go out from one unique
+    WorkManager job (`ListenBrainzWorker`: network, APPEND_OR_REPLACE, backoff from 5 min) in
+    batches of 50 at least 1.1 s apart (`ListenBrainzSender`: 400 -> resent one by one, only refused
+    ones dropped; 401 -> "ListenBrainz signed you out", queue kept; 429 / 5xx -> retry). Before
+    every call the sender asks `stillAllowed`: ListenBrainz is on (read live), the token is the
+    same and the user is not signed out, else it stops (`Outcome.STOPPED`). Turning it off or
+    removing the token calls `ListenBrainzWorker.cancel()`; the queue does not enqueue while signed
+    out.
+  - Test builds: `-PlistenBrainzBaseUrl=http://10.0.2.2:8767` (`BuildConfig.LISTENBRAINZ_BASE_URL`,
+    debug and `-PwebviewDebug` builds only). Never test with a real account.
+- **Music Recap** (`recap/`, December 2026, owner's decisions of 25 Dec; `MusicRecapRule`'s KDoc is
+  the specification). The Music tab's chart icon opens it over the music home (like Explore's
+  pages): a calendar month or year in the phone's time zone, from this phone's music plays only
+  (`play_events` with `isMusic`; other devices and imported history are not counted, and the
+  picture says "on this phone"). Minutes include skips; a play counts from 30 s or when the song
+  finished (an interrupted or stalled one, flags 1 and 2, from 60 s); top 5 songs by plays, top 5
+  artists by minutes (" - Topic" folded with `artistKeyOf`); at least 10 plays or 30 minutes, else
+  "Not enough listening yet". One period is read through the `startedAt` index
+  (`OfflineDao.musicPlaysBetween`) when opened; nothing runs in the background and nothing is
+  stored but the card's dismissal (`recap_dismissed`, not in backups). Nothing leaves the phone.
+  - **The card.** In a month's first 7 days the Music tab offers last month's Recap until it is
+    dismissed or opened (it goes on the 8th); no notification. In January the year's card comes
+    first, then December's own card the next time the Music tab shows (`MusicRecapRule.cardPeriods`,
+    `cardPeriod(now, zone, done)`: the first period after the stored key, so one key is enough).
+    It is looked for when the Music home is composed and when the app comes to the front on it
+    (`setAppVisible` calls `recap.checkCard()`). The chart icon opens the showing card's period,
+    else this month so far, never last month just because it is a month's first week.
+  - **Threads.** `RecapController`'s state is main-thread only. `playsChanged()` may be called from
+    any thread (`clearWatchHistory` and sync's `forgetHistoryBefore` run on IO) and posts itself to
+    `Dispatchers.Main.immediate`; a generation check drops a card read from before a clear. The
+    card's dismissal is read from the stored DataStore value (`prefsRepo.preferencesFlow.first()`),
+    not from the preferences StateFlow, which holds the defaults at a cold start (as Continue does).
+  - **Share.** `RecapPicture` draws a 1080x1920 PNG with `android.graphics.Canvas` (the top song's
+    cover only from a download's thumbnail or Coil's cache, with the network off) and sends it
+    through the app's FileProvider (`${applicationId}.share`, `cache/recap/` only); Save to Pictures
+    uses MediaStore (Android 10+). Files older than an hour (`RecapShare.KEEP_MS`) are removed
+    when another is written; only the same period's file is overwritten. `MainActivity` calls
+    `openingOwnScreen()` before starting the share sheet (Android 8-11 call `onUserLeaveHint` and
+    would start PiP). An artist the library knows only by channel id counts in the "artists" number
+    but is not listed (no "UC..." name on screen).
+  - Tests: Coil's `execute` hops to the main thread, so a Robolectric test that waits in
+    `runBlocking` must idle the main looper; androidx `FileProvider` compares paths with "/", so
+    `getUriForFile` fails in Robolectric on Windows (the test makes the address by hand). Test
+    builds (and `DUMP`): `adb shell am broadcast -a com.example.recap.TEST_SEED_PLAYS --ei count 300
+    --ei days 40` adds test plays, `--ez clear true` removes them, `--es card_date 2027-01-03` shows
+    the card as on that day (reset with `--es card_date ''`, quoted inside `adb shell "..."`, or
+    force-stop the app). Until cleared, those plays also count for smart downloads and
+    recommendations; do not use it on a phone that syncs with a real post box.
 - **What lists showed is logged** (`recommend/RecLog.kt`, `rec_home.jsonl` / `rec_music.jsonl`):
   each video or song the first time it is on screen in a list, with its place and score parts,
   and each one opened from the list. Batched in memory, appended on save, cleared with the
