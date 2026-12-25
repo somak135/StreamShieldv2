@@ -90,6 +90,12 @@ another app cannot hand the phone a code. Plain `http://` post boxes work only i
 (debug, or any build made with `-PwebviewDebug=true`) and only to 10.0.2.2, localhost and
 127.0.0.1; the phone's builds take https only.
 
+`SyncBudget` (in `SyncEngine.kt`) is 25,000 records: the most a library may hold to start, join or
+grow by an import. A snapshot is four parts of 1.5 MB and a sealed watch record measured 134-194
+characters, so about 35,000-45,000 fit, and a library that does not fit never gets a snapshot.
+Imports (`com.example.imports.ImportWriter`) go through `LibraryRepository`'s import methods,
+which record per row with the batch recorder calls `watchesChanged` and `videosDetailsChanging`.
+
 ## Tests
 
 ```sh

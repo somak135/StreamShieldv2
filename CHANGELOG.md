@@ -31,6 +31,21 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **Import from other apps.** Settings → Backup & restore → Import reads Google Takeout (the zip
+  as downloaded, in any language), NewPipe, Tubular, PipePipe, LibreTube and FreeTube: history,
+  subscriptions and playlists. A summary shows what was found before anything changes. The import
+  only adds, and importing the same file again changes nothing. Videos without a viewing time go
+  to the bottom of History. Titles a file lacks are looked up on Wi-Fi after the import (at most
+  500). With library sync on, an import keeps the library under about 25,000 items, newest first;
+  a bigger library cannot start or join sync, and the app says so. It replaces "Import YouTube
+  history". New: **Export subscriptions for NewPipe**. Backups are written as they go, so a large
+  library no longer needs a lot of memory.
+- **A better Subscriptions tab.** YouTube's chips (All, Today, Videos, Shorts while Hide Shorts is
+  off, Live, Unwatched, Continue watching); videos reach back months instead of being crowded out
+  by Shorts; started videos show a red bar. A channel that no longer exists on YouTube is marked
+  Unavailable, with an offer to unsubscribe (never done for you). Optional **new upload alerts**
+  for starred channels (Settings → Subscriptions, off by default): checked about every hour;
+  Shorts and videos you have opened are skipped, and more than three at once become one summary.
 - **SponsorBlock, your way.** Choose Skip, Button or Off for each kind of part (sponsors,
   self-promotion, subscribe reminders, intros, end cards, previews, the non-music part of music
   videos, tangents); coloured marks on the seek bar; Undo after a skip. Lookups no longer tell

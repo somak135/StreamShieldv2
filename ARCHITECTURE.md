@@ -385,6 +385,9 @@ video.
   to the top) and `Motion` (the YouTube app's durations and curves for the player slide and page
   transitions). `AppNavigationBar` is a compact 56 dp bar like the YouTube app's; the
   mini-player for songs and downloads is a floating card above it.
+- `SubscriptionsUi.kt`: the Subscriptions tab's chips (`SubChip`, `SubscriptionChips`), the upload
+  alerts row's state and Diagnostics lines (`UploadAlertsUi`), `SubscriptionFeedSeen` and the
+  permission decisions (`UploadAlertPermission`).
 - `theme/`: colours, typography and `MyApplicationTheme` with two schemes, chosen by the Theme
   setting (match the device (default), light, dark; `isAppInDarkTheme`). Dark is pure black, with
   YouTube's dark greys for raised surfaces; light is a faint cream (`#FCFAF4`, also in `shield.js`
@@ -409,9 +412,11 @@ video.
   watching?" time and the Ask switch and language. Counter keys carry a `_v2` suffix because the
   v1 values were seeded with fake numbers. Settings that were removed are deleted once at start
   (`dropRemovedSettings`).
-- `AppDatabase.kt`: Room database `streamshield_offline.db`, version 5, with migrations 1→2
-  (library), 2→3 (downloads, listening log), 3→4 (Shorts flag on feed items) and 4→5 (library
-  sync's `sync_records`, `sync_playlist_ids`, `sync_heard`). The original
+- `AppDatabase.kt`: Room database `streamshield_offline.db`, version 8, with migrations 1→2
+  (library), 2→3 (downloads, listening log), 3→4 (Shorts flag on feed items), 4→5 (library
+  sync's `sync_records`, `sync_playlist_ids`, `sync_heard`), 5→6 (play flags, the `startedAt`
+  index, `sync_heard.at`), 6→7 (`videos.isShort`) and 7→8 (feed kinds, gone channels,
+  `upload_baselines` and `notified_uploads`). The original
   tables `bookmarks`, `watch_history` and `downloads` are kept so the schema stays compatible:
   `downloads` (the original simulated downloads) is unused, and `bookmarks` has no UI any more but
   still goes into and out of backups. `fallbackToDestructiveMigration` is on, so **bumping the
@@ -421,15 +426,34 @@ video.
   built in), feedback ("Not interested", hidden channels, dislikes) and searches.
 - `OfflineEntities.kt`: downloads (`offline_items`), the listening log (`play_events`) and smart
   downloads the rule removed (`smart_removed`).
-- `SubscriptionFeed.kt`: the RSS client and parser (also marks Shorts), the refresher, and the
-  Google Takeout `subscriptions.csv` parser.
+- `SubscriptionFeed.kt`: the feed client (`FeedSource`: the channel's own feed, its Videos
+  playlist UULF and Live playlist UULV), `ChannelClassifier` (video, Short or live), and the
+  refresher (4 requests at a time; feed 404s go to `GoneRule`).
+- `GoneRule.kt`: when a subscribed channel counts as gone (channel-feed 404s 6 h apart, confirmed
+  by YouTube's channel page, `ChannelPageCheck`). A pure rule, unit-tested.
+- `UploadAlerts.kt`: new upload alerts for starred channels: `UploadAlertRule` (pure),
+  `UploadAlertCheck`, the hourly `UploadAlertWorker` (with the test builds' broadcast trigger)
+  and `UploadNotifications` (the "New uploads" channel).
 - `BackupManager.kt`, `AutoBackupWorker.kt`: export/import of the library and settings as one JSON
-  file, the daily automatic backup into a folder the user picked, and Takeout history import.
+  file (written as a stream, `JsonWriter`), and the daily automatic backup into a folder the user
+  picked.
 - `StreamModels.kt`: `WebVideoState`, speed presets, URL and format helpers.
 - `ResumeRule.kt` (where an opened video continues), `SleepRule.kt` (the sleep timer, which pauses after
   the chosen minutes or at the end of the video or song, and "Still watching?": off, 30, 45
   (default), 60, 90 or 120 min) and `ShareLinkRule.kt` (the link shared
   from YouTube's menu): small agreed rules, pure Kotlin, unit-tested.
+
+### `imports/`
+Import from Google Takeout, NewPipe, Tubular, PipePipe, LibreTube and FreeTube.
+
+- `ImportSniffer` (the kind of a file, by its first bytes), `ImportScanner` (zip, tgz, SQLite copy)
+  and the readers (`JsonImport`, `TakeoutText`, `NewPipeDbImport`).
+- `ImportCollector` (adds up what was found and writes the summary text, `ImportTexts`) and
+  `TitleCleaner` (the "Watched …" words of a Takeout, learned from the file).
+- `ImportWriter` + `ImportMerge`: batches of 500 through `LibraryRepository`, the library wins.
+  The sync limit is `SyncBudget` (in `sync/SyncEngine.kt`).
+- `ImportWorker` (WorkManager, one import at a time), `TitleBackfill` (oEmbed titles, Wi-Fi only)
+  and `NewPipeExport` (subscriptions for NewPipe).
 
 ### `download/`
 - `NewPipeSupport.kt`: NewPipe Extractor setup on OkHttp, stream and related-video lists, channel
@@ -769,6 +793,11 @@ only the key, the chosen models and their recent results, and the last answers' 
 - `app/src/test/.../ExampleRobolectricTest.kt` covers the request filter, SponsorBlock parsing,
   config JSON, URL/format helpers, the user-agent rewrite, PiP aspect-ratio clamping, and Ask's
   language and the still-watching time in backups.
+- `data/SubscriptionFeedTest.kt` (kinds, which feeds a refresh asks, gone channels, the feed's
+  limit), `data/GoneRuleTest.kt`, `data/UploadAlertsTest.kt` (rule, check, worker, job),
+  `ui/SubscriptionsChipsTest.kt` and `ui/UploadAlertsSettingsTest.kt`. The `imports/` tests make
+  their own files (`ImportFixtures`, with real-schema NewPipe databases from
+  `src/test/resources/import/`).
 - `app/src/test/.../data/LibraryTest.kt` covers the database migrations, library round trips, the
   RSS and Takeout parsers and page classification; `download/SmartRuleTest.kt` and
   `recommend/ForYouRuleTest.kt` cover the two reviewed rules, `recommend/MusicForYouRuleTest.kt`

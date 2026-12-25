@@ -123,28 +123,27 @@ of this project) carry another key, which is why they do not install over this o
 ## Bring your YouTube subscriptions and history
 
 Coming from the official YouTube or YouTube Music app? Google lets you download your data with
-Google Takeout, and StreamShield can read two files from it. The labels on Google's page may
-differ slightly.
+Google Takeout, and StreamShield can read it as downloaded. The labels on Google's page may
+differ slightly. NewPipe, Tubular, PipePipe, LibreTube and FreeTube backups are read the same
+way (**Settings** → **Backup & restore** → **Import**).
 
 1. In a browser, open [takeout.google.com](https://takeout.google.com) and sign in to your
    Google account.
 2. Click **Deselect all**, then scroll down and tick **YouTube and YouTube Music**.
 3. Under it, click **All YouTube data included**, keep only **history** and **subscriptions**,
    and click OK.
-4. Click **Multiple formats** and set **history** to **JSON** (not HTML). Click OK.
+4. Click **Multiple formats** and set **history** to **JSON** (HTML also works). Click OK.
 5. Click **Next step**, then **Create export**. Google emails you a download link when it is
    ready, usually within minutes, sometimes hours.
-6. Download the `.zip` on your phone and open it in the Files app (Extract). Inside
-   `Takeout/YouTube and YouTube Music/` are the two files you need:
-   `subscriptions/subscriptions.csv` and `history/watch-history.json`.
-7. In StreamShield:
-   - **Subscriptions** tab → the upload icon at the top, next to Refresh (on an empty list:
-     **Import subscriptions.csv**) → choose `subscriptions.csv`.
-   - **Settings** (the gear at the top right of the You tab) → **Backup & restore** →
-     **Import YouTube history** → choose `watch-history.json`.
+6. Download the `.zip` on your phone. You do not need to unzip it.
+7. In StreamShield: **Settings** (the gear at the top right of the You tab) → **Backup & restore**
+   → **Import** → choose the zip (the Subscriptions tab's import button opens the same picker).
+   The app shows what it found before it changes anything. It only adds, and importing the same
+   file again changes nothing.
 
-Your history then shapes "For you" on Home and Quick picks in the Music tab. Your YouTube
-playlists, liked videos and Watch later are not imported; the app keeps its own.
+Your history then shapes "For you" on Home and Quick picks in the Music tab. Videos without a
+viewing time go to the bottom of History. With sync on, an import keeps the library under about
+25,000 items, newest first.
 
 ## Sync your phones and computer
 
@@ -196,6 +195,13 @@ Step by step, what to avoid and what to do if something goes wrong:
 - **The You tab, without an account:** history with resume, Watch later, liked videos, your own
   playlists and your downloads; **Settings** is the gear at its top right. Subscriptions work with
   YouTube's own Subscribe buttons. Back up to a file, or daily to a folder of your choice.
+- **Subscriptions without an account:** YouTube's chips (All, Today, Videos, Shorts, Live,
+  Unwatched, Continue watching), channels that no longer exist on YouTube marked as removed, and
+  optional hourly alerts for new uploads from channels you star (Settings → Subscriptions, off
+  until you turn it on).
+- **Bring your data from other apps:** history, subscriptions and playlists from Google Takeout
+  (the zip as downloaded), NewPipe, Tubular, PipePipe, LibreTube and FreeTube; export your
+  subscriptions for NewPipe.
 - **Downloads:** any video in the quality you pick, or audio only, to play offline (on Android 10
   and newer they are saved in Movies/StreamShield and Music/StreamShield). **Smart downloads**
   keep songs you like ready offline (1 GB by default), and the next few songs are saved as you
@@ -226,7 +232,11 @@ Step by step, what to avoid and what to do if something goes wrong:
     also Home's topic chips, the Music tab's home and Explore, and search suggestions (partly
     through NewPipe Extractor);
   - the RSS feeds on `youtube.com` of channels and artists you subscribe to, watch or listen to
-    often, or that "For you" suggests, to list new uploads;
+    often, or that "For you" suggests, to list new uploads; with upload alerts on, the feeds of
+    your starred channels about once an hour (about 5 MB a month per starred channel); a channel
+    that seems gone is checked once on its YouTube page;
+  - YouTube's oEmbed address, after an import, to look up titles that are missing (Wi-Fi only, at
+    most 500 per import);
   - YouTube, through NewPipe Extractor, for downloads, smart downloads and the next songs kept
     ready;
   - the SponsorBlock API (`sponsor.ajay.app`), which receives only the first 4 characters of a

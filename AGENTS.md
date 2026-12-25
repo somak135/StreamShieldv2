@@ -103,7 +103,11 @@ installs on a phone over USB.
   build with a newer database version, installing an older build over it wipes the library
   (destructive migration also applies to downgrades). Version 7 (24 Dec 2026) adds
   `videos.isShort`; back up an emulator's app data (`run-as … tar`) before installing an older
-  build on it.
+  build on it. Version 8 (25 Dec 2026) adds `feed_items.kind` and its indices on `channelId` and
+  `publishedAt`, the subscriptions' gone columns (`missStreak`, `firstMissAt`, `goneState`,
+  `goneText`, `goneCheckedAt`, `goneNotifiedAt`, `pageAskedAt`) and the tables `upload_baselines`
+  and `notified_uploads`. A device that ran test build 1040 has an earlier, incompatible version 8:
+  restore a version-7 backup before installing 1041 or later.
 - **Reviewed rules.** `SmartRule`, `ForYouRule` and `MusicForYouRule` implement rules the owner
   reviewed; their KDoc is the specification. Change them only with the owner's agreement, and keep their tests in step.
 - **Gradle.** Keep the `signingConfigs` blocks in `app/build.gradle.kts` unchanged; AI Studio
@@ -613,7 +617,10 @@ installs on a phone over USB.
   on watch and pli records (SPEC 3; watch merges it with OR); `fb` records carry none, so a Short
   disliked in the Shorts tab lowers For you only on that device. In Robolectric,
   `AndroidViewModelFactory.getInstance(app)` keeps the first test's Application: use
-  `AndroidViewModelFactory(app)` when a test writes preferences first.
+  `AndroidViewModelFactory(app)` when a test writes preferences first. Robolectric names each
+  test's temp folder after the test method; on Windows a long test name pushes the database path
+  past 260 characters and SQLite cannot open it (`SQLiteCantOpenDatabaseException`), so tests that
+  open a database keep short names (about 60 characters or less).
 - **Learned ranking** (`RecRanker`, `RecLearner`; Home rule version 6, music version 5). A Bayesian
   logistic regression per list on the logged score parts, prior = the rule (each part's weight
   centred on 1, impressions on -0.5, sd 0.5), fitted by Newton's method every 6 h at a refresh
@@ -858,6 +865,118 @@ installs on a phone over USB.
   (watch-next description panel; a Short's `howThisWasMadeSectionViewModel`, link
   answer/15447836; "Captured with a camera" is answer/15446725 and excluded), so only the Shorts
   tab can skip AI videos ("Skip Shorts made with AI", off).
+- **Imports from other apps** (`imports/`, Settings → Backup & restore → Import; the owner's
+  decisions, 25 Dec 2026). One picker (several files at once) for Google Takeout (zip or tgz as
+  downloaded, or its JSON, HTML and CSV files), NewPipe, Tubular and PipePipe (`newpipe.db` or
+  `NewPipeData-….zip`), NewPipe's subscriptions JSON, LibreTube backups and FreeTube's `.db`
+  files (NeDB: the last line per `_id` wins, `$$deleted` removes). Files are told apart by their
+  first bytes (`ImportSniffer`), never by name. Everything is streamed (zip entry by entry, JSON
+  element by element, HTML cell by cell); a SQLite file is copied to `cacheDir/import` and deleted
+  afterwards. A summary (`ImportTexts`) is shown before anything is written. Then `ImportWorker`
+  reads the files a second time and writes in transactions of 500 (`ImportWriter`) through
+  `LibraryRepository`'s `import…` methods, with progress at most every 15 s. Nothing large is kept
+  between the two reads, because the process can die in between. One import runs at a time
+  (WorkManager unique work, KEEP).
+  - **Takeout titles.** `TitleCleaner` learns the account language's "Watched …" words from the
+    file: a prefix or suffix shared by 90 % of at least 20 titles, cut at a word boundary (the
+    library's titles vote for small files; English is checked first). The whole shared part is
+    kept when the library votes for it, or when 100 or more titles share it and the letter next to
+    it varies (glued particles). A title still over 100 characters is stored blank, not wrong. A
+    title that is the video's own address is a removed or private video: counted as removed, or
+    kept with a blank title when it has a channel. `subscriptions.csv` columns are read by position
+    (0 id, 2 title), because the headers are translated. Only rows whose header is YouTube or
+    YouTube Music count ("My Activity" holds other products).
+  - **Merge** (`ImportMerge`). The library wins: titles only fill blanks, and new rows get
+    `updatedAt` 0 so any later title wins. Entries never move backwards: time and position change
+    only for a newer dated viewing, plays and the furthest point only grow. Running the same import
+    again changes nothing (tested).
+  - **No times.** History without viewing times goes to the bottom: a day below the oldest entry,
+    at the latest 400 days back, one second apart in file order. Playlist items without a time get
+    the same, because For you and `RecLearner` read `addedAt` as "saved" or "liked" time, and
+    "now" made fresh seeds and false likes.
+  - **Titles from oEmbed** (`TitleBackfill`): videos left without a title (Takeout's playlist CSVs
+    hold only ids) get title and channel from YouTube's oEmbed after the import. Wi-Fi only, at
+    most 500 per import, 4 at a time, and it stops after three rounds with no answer.
+  - **Sync budget.** A snapshot (SPEC 4) is four parts of 1.5 MB, and a sealed watch record
+    measured 134 to 169 characters (Zipf titles, Latin, Cyrillic, Chinese), so about 35,000 to
+    45,000 fit. A library that does not fit never gets a snapshot, and the post box then fills its
+    space until every sync fails (507). `SyncBudget.RECORDS` (in `sync/SyncEngine.kt`) is 25,000.
+    With sync on, an import adds history only while the library stays within it, newest first
+    (new searches only while the library holds fewer than 1,000); the summary and banner say how
+    many stay out. Without sync there is no limit, but the summary warns when the import passes
+    the budget. Start and Join (and the Cloudflare setup) refuse a library over it
+    (`SyncEngine.tooLargeToSync`) with a message that suggests clearing watch history. Imports
+    record each changed row in batches (`SyncRecorder.watchesChanged`, `videosDetailsChanging`),
+    never with `recordingAllChanges`, which fingerprints the whole library twice. The worker syncs
+    once before writing so the merge sees the other devices' latest. `ImportSyncTest` measures the
+    record size again.
+  - **Not imported**, but counted in the summary: ads, removed videos, posts, other sites,
+    bookmarked or remote playlists, `/user/` and `/@` channels, songs without ids, unreadable
+    files or parts. FreeTube's Favorites becomes a playlist named Favorites. The worker releases
+    the picked files' read permission only on a final result (WorkManager re-runs a stopped
+    worker). Tests make their own files (`ImportFixtures`; real-schema `newpipe.db` files from
+    `src/test/resources/import/*.sql`).
+- **Backups are written as a stream** (`BackupManager.export(OutputStream)`,
+  `android.util.JsonWriter`). Building a large library as one JSON tree and string took several
+  times the file's size (over 100 MB for 100,000 videos). The format is unchanged and "app" comes
+  first (the Import hands StreamShield backups to Merge / Replace by it). Restoring still reads
+  the whole file.
+- **Subscription feeds, gone channels and upload alerts** (`data/SubscriptionFeed.kt`,
+  `data/GoneRule.kt`, `data/UploadAlerts.kt`, `ui/SubscriptionsUi.kt`; measured 24-25 Dec 2026).
+  - **Kinds.** A channel's own feed (`channel_id=UC…`) has its 15 newest uploads of every kind,
+    Shorts linked as `/shorts/`. Its automatic playlists `UULF<id without UC>` (Videos: no Shorts,
+    no live streams, reaching back months) and `UULV…` (Live: past streams and premieres) never
+    share a video. `UU…`, `UUMO…` and `UUMF…` answer 503 and are not used. A refresh reads the
+    channel feed and UULF, and UULV only for entries that are neither and not stored as live
+    already (`ChannelClassifier`). `feed_items.kind` is 0 video, 1 Short, 2 live; `isShort`
+    always equals kind 1. At most 4 requests at a time. Feeds are cached 15 min at YouTube's edge
+    and have no ETag.
+  - **The limit.** Hide Shorts is applied in `observeFeed`'s SQL (`kind != 1`) before its LIMIT
+    (300). Filtered after the limit (until December 2026), Shorts pushed videos out of the list.
+  - **YouTube's feed server answers 503.** `/feeds/videos.xml` ("Server: YouTube RSS Feeds
+    server") answers 503 in bursts, and sometimes for days for every channel (seen from this PC
+    on all of 24-25 Dec 2026; other projects reported the same that week). Playlists a channel
+    does not have answer 503 too. A 503 never counts as a miss, and stored rows are kept. UULF's
+    404 is normal (a channel without long videos): it means an empty Videos playlist, so nothing
+    older is kept. With no answer at all, only the 15 newest older videos are kept. Check from the
+    PC with curl before blaming the app.
+  - **Gone channels** (`GoneRule`; its KDoc is the rule). Only a 404 of the channel's own feed on
+    both tries is a miss, because YouTube answers 404 for existing channels in some daily
+    windows. The second miss must come from a refresh at least 6 h later. Then one MWEB `browse`
+    of the channel page (`ChannelPageCheck`, the Videos tab's params) decides: an ERROR alert is
+    gone, an `externalId` equal to the id is exists, anything else is Unknown and asked again after
+    6 h (at most once a day per channel for a channel whose feed keeps failing). Nothing is
+    unsubscribed automatically. A gone channel shows Unavailable and a notice, is not fetched, and
+    its page is asked again weekly. All of it is in local `subscriptions` columns, not in sync.
+  - **Upload alerts** (off by default, per device; the owner's decisions of 25 Dec 2026: starred
+    channels, about hourly, no interval setting). `UploadAlertWorker` runs hourly (network, 15 min
+    flex; no exact alarms, wake locks or foreground service) and reads only each starred channel's
+    own feed (3 at a time, one try, 8 s). `UploadAlertRule`: a channel without an
+    `upload_baselines` row is recorded silently. After that, uploads newer than the baseline alert
+    unless they are Shorts, older than 48 h, in `notified_uploads` (kept 30 days) or watched (any
+    watch row, also synced ones). They go out oldest first; more than 3 become one summary.
+    Turning alerts on or off clears all baselines, unstarring clears that channel's, and
+    unsubscribing too (also through sync). Baselines move up to the newest upload only while the
+    subscriptions' uploads are on screen (`SubscriptionFeedSeen.shown()`: the Subscriptions tab or
+    Home's Subs chip, app in front), so nothing seen in the app is announced later.
+  - **Switch and permission.** The switch reads on only while `UploadNotifications.allowed()`;
+    when notifications are blocked the setting stays on, the job is cancelled, and it returns when
+    `onResume` sees them allowed. POST_NOTIFICATIONS is asked when the switch is turned on and the
+    permission is missing (`UploadAlertPermission`); refused for good, a dialog leads to Android's
+    notification settings. Data: about 6 KB per starred channel per check (about 5 MB a month).
+  - **Never back from a backup.** A setting that must not come back on through Android Auto
+    Backup or device transfer (alerts need this phone's permission) stores `InstallId`
+    (`noBackupFilesDir/install_id`) instead of true. `uploadAlertsEnabled` uses the key
+    `upload_alerts_device` and reads as on only when the value equals this installation's id. It
+    is also left out of the JSON backup.
+  - **Test trigger** (test builds only, debug or `-PwebviewDebug=true`; the receiver requires
+    DUMP and is registered in `StreamShieldApplication`): `adb shell am broadcast -a
+    com.example.subscriptions.TEST_UPLOAD_ALERTS` runs one check now. `--ei rewind_hours N` sets
+    the starred channels' baselines N hours back, `--ez forget true` forgets the alerts sent. The
+    result is the logcat line "Upload alerts:". A channel with a long upload in the last 48 h is
+    needed to see a notification.
+  - **Chips** (`SubscriptionChips`). Today is the last 24 hours. Unwatched is no watch row, or
+    under 5 % and under 30 s played. Continue watching is 5-90 % of a known length.
 - **Video quality per network** (`data/VideoQuality.kt`, `NetworkMonitor.kind`, shield.js section
   4 "video quality", December 2026, the owner's decision). Settings → Playback → Playback quality: one
   choice for Wi-Fi and one for mobile data (Auto by default; 1080p/720p/480p/360p, 144p for mobile
