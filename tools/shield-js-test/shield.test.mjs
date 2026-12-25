@@ -4342,6 +4342,9 @@ const ids = (list) => list.map((x) => {
             next: next && next.endpoint.videoId };
     }, JSON.stringify(next));
     check('under a video: blocked and filtered videos leave the related list', n.related.join(',') === 'relOk000001', n);
+    const reportedList = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'related' && e[1].seed === 'abc123def45').map((e) => e[1].items.map((i) => i.id)));
+    check("under a video: Home's For you still gets YouTube's related list whole (blocked channel and filtered word included)",
+        reportedList.length === 1 && reportedList[0].join(',') === 'blkAuto0001,relOk000001,relWord0001,inPanel0001', reportedList);
     check("under a video: the page's own title and channel bar, and its panels (comments), are never touched",
         n.own === 2 && n.title === 'My Minecraft video' && n.panel === 2, n);
     check("autoplay: YouTube's pick from a blocked channel gives way to the first video left", n.next === 'relOk000001', n);
@@ -4418,6 +4421,94 @@ const ids = (list) => list.map((x) => {
     await context.close();
 }
 {
+    // Drawn while nothing was filtered: m.youtube links the channel as /@handle, and the app blocks
+    // by channel id. The handle's id comes from the answers' channel links (noted also then).
+    const { context, page } = await openWatchPage({});
+    await page.evaluate((text) => {
+        JSON.parse(text);
+        const item = (id, title, href, byline) => `<ytm-video-with-context-renderer id="${id}"><a href="/watch?v=${id}000"><img alt=""></a>` +
+            `<div class="media-channel"><ytw-channel-thumbnail-with-link-renderer><a href="${href}" aria-label="Go to channel ${byline}"></a></ytw-channel-thumbnail-with-link-renderer></div>` +
+            `<h3 class="media-item-headline"><span class="yt-core-attributed-string">${title}</span></h3>` +
+            `<ytm-badge-and-byline-renderer><span class="ytmBadgeAndBylineRendererItemByline">${byline}</span><span class="ytmBadgeAndBylineRendererItemByline">5 views</span></ytm-badge-and-byline-renderer></ytm-video-with-context-renderer>`;
+        const box = document.createElement('div');
+        box.innerHTML = '<ytm-item-section-renderer>' +
+            item('hndl0001', 'Video by handle', '/@HandleChan', 'Handle Chan') +
+            item('hndl0002', 'Another by handle, never in an answer', '/@HandleChan/videos', 'Handle Chan') +
+            item('lone0001', 'By a channel blocked by name alone', '/@SomeoneElse', 'Lone  name') +
+            item('same0001', 'Same name, another channel', '/@OtherChan', 'Handle Chan') +
+            '</ytm-item-section-renderer>';
+        document.body.appendChild(box);
+    }, JSON.stringify({ responseContext: {}, contents: { itemSectionRenderer: { contents: [
+        fVideo('hndl0001000', 'Video by handle', 'UChandlechan000000000001', { handle: '@HandleChan', name: 'Handle Chan' })] } } }));
+    const ids4 = ['hndl0001', 'hndl0002', 'lone0001', 'same0001'];
+    check('nothing hidden while nothing is filtered', Object.values(await hidden(page, ids4)).every((v) => v === false));
+    await page.evaluate(() => window.__streamShield.setConfig({ filters: { channels: [{ i: 'UChandlechan000000000001', n: 'Handle Chan' }, { n: 'Lone Name' }], words: [] } }));
+    const h = await hidden(page, ids4);
+    check('drawn before the block: a /@handle link is matched by the id noted for it', h.hndl0001 === true && h.hndl0002 === true, h);
+    check('drawn before the block: the byline names a channel blocked by name alone', h.lone0001 === true, h);
+    check('drawn before the block: another channel with the same name stays', h.same0001 === false, h);
+    check('handles noted for diagnostics', (await page.evaluate(() => window.__streamShield.internals.filters().handles)) >= 1);
+    await context.close();
+}
+{
+    // A title YouTube translated: the page shows the original ("Original audio and titles"), and a
+    // filtered word in it hides the video too, also in a continuation that came first.
+    const { context, page } = await openWatchPage({ originalAudio: true, filters: { channels: [], words: ['meccha'] } },
+        undefined, `localStorage.setItem('ss-titles-translated', String(Date.now()));`);
+    await page.route(/www\.youtube\.com\/oembed/, (route) => {
+        const id = new URL(new URL(route.request().url()).searchParams.get('url')).searchParams.get('v');
+        const titles = { trVid000001: 'ESCONDE-ESCONDE NO MECCHA CHAMELEON!' };
+        return route.fulfill({ status: titles[id] ? 200 : 404, contentType: 'application/json',
+            headers: { 'Access-Control-Allow-Origin': 'https://m.youtube.com' },
+            body: titles[id] ? JSON.stringify({ title: titles[id], author_name: 'X' }) : 'Not Found' });
+    });
+    const cont = (ids) => JSON.stringify({ responseContext: {}, onResponseReceivedCommands: [{ appendContinuationItemsAction: { continuationItems:
+        ids.map((id) => fVideo(id, id === 'trVid000001' ? 'Hide-and-seek in Mecha Chameleon!' : 'Mecha robots', OTHER_ID)) } }] });
+    const firstIds = await page.evaluate((text) => {
+        const o = JSON.parse(text);
+        const item = (id, title) => `<ytm-video-with-context-renderer id="item_${id}"><a href="/watch?v=${id}"><img alt=""></a>` +
+            `<h3 class="media-item-headline"><span class="ytAttributedStringHost">${title}</span></h3></ytm-video-with-context-renderer>`;
+        const box = document.createElement('div');
+        box.innerHTML = item('trVid000001', 'Hide-and-seek in Mecha Chameleon!') + item('trVid000002', 'Mecha robots');
+        document.body.insertBefore(box, document.body.firstChild);
+        return o.onResponseReceivedCommands[0].appendContinuationItemsAction.continuationItems.map((x) => x.videoWithContextRenderer.videoId);
+    }, cont(['trVid000001', 'trVid000002']));
+    check('translated: kept while only the translation is known', firstIds.join(',') === 'trVid000001,trVid000002', firstIds);
+    await tickNow(page);
+    await sleep(400);
+    await tickNow(page);
+    const tr = await page.evaluate(() => ({ shown: document.querySelector('#item_trVid000001 span').textContent }));
+    const trHidden = await hidden(page, ['item_trVid000001', 'item_trVid000002']);
+    check('translated: hidden once the original with the word shows', tr.shown === 'ESCONDE-ESCONDE NO MECCHA CHAMELEON!' &&
+        trHidden.item_trVid000001 === true && trHidden.item_trVid000002 === false, { tr, trHidden });
+    const again = await page.evaluate((text) => JSON.parse(text).onResponseReceivedCommands[0].appendContinuationItemsAction.continuationItems
+        .map((x) => x.videoWithContextRenderer.videoId), cont(['trVid000001', 'trVid000002']));
+    check('translated: with the original known, the next answer leaves it out', again.join(',') === 'trVid000002', again);
+    await context.close();
+}
+{
+    // On a blocked channel's own page its videos stay, in more of the page too; a search opened from
+    // there is read before the address changes and is filtered as any search.
+    const { context, page } = await openWatchPage({ filters: { channels: [{ i: BLOCKED_ID }], words: [] } });
+    const r = await page.evaluate(({ chan, search, more }) => {
+        history.pushState({}, '', '/@blocked/videos');
+        JSON.parse(chan);
+        const s = JSON.parse(search).contents.sectionListRenderer.contents[0].itemSectionRenderer.contents.map((x) => x.videoWithContextRenderer.videoId);
+        const m = JSON.parse(more).onResponseReceivedActions[0].appendContinuationItemsAction.continuationItems.map((x) => x.videoWithContextRenderer.videoId);
+        return { search: s, more: m };
+    }, {
+        chan: JSON.stringify({ responseContext: {}, metadata: { channelMetadataRenderer: { externalId: BLOCKED_ID, title: 'Blocked Channel', vanityChannelUrl: 'http://www.youtube.com/@blocked' } },
+            contents: { singleColumnBrowseResultsRenderer: { tabs: [] } } }),
+        search: JSON.stringify({ responseContext: {}, contents: { sectionListRenderer: { contents: [{ itemSectionRenderer: { contents: [
+            fVideo('srchBlk0001', 'From the blocked channel', BLOCKED_ID), fVideo('srchOk00001', 'Someone else', OTHER_ID)] } }] } } }),
+        more: JSON.stringify({ responseContext: {}, onResponseReceivedActions: [{ appendContinuationItemsAction: { continuationItems: [
+            fVideo('ownMore0001', 'More of its own', BLOCKED_ID)] } }] })
+    });
+    check("a search opened from a blocked channel's page leaves its videos out", r.search.join(',') === 'srchOk00001', r);
+    check("more of the blocked channel's own page keeps its videos", r.more.join(',') === 'ownMore0001', r);
+    await context.close();
+}
+{
     const { context, page } = await openWatchPage({ filters: FILTERS }, 'https://music.youtube.com/watch?v=abc123def45');
     const kept = await page.evaluate((text) => JSON.parse(text).contents.itemSectionRenderer.contents.length,
         JSON.stringify({ responseContext: {}, contents: { itemSectionRenderer: { contents: [fVideo('blkId000001', 'Minecraft', BLOCKED_ID)] } } }));
@@ -4445,7 +4536,9 @@ const ids = (list) => list.map((x) => {
     const reel = (id, title, ai) => JSON.stringify({ responseContext: {}, playerResponse: shortPlayerResponse(id, OTHER_ID, 'Other'),
         engagementPanels: ai ? [{ engagementPanelSectionListRenderer: { content: { structuredDescriptionContentRenderer: { items: [
             { howThisWasMadeSectionViewModel: { sectionTitle: { content: 'How this was made' }, bodyHeader: { content: 'Mit KI erstellt' },
-                bodyText: { content: '…', commandRuns: [{ onTap: { innertubeCommand: { urlEndpoint: { url: '//support.google.com/youtube/answer/15447836?hl=de' } } } }] } } }] } } } }] : [] })
+                bodyText: { content: '…', commandRuns: [{ onTap: { innertubeCommand: { urlEndpoint: { url: '//support.google.com/youtube/answer/15447836?hl=de' } } } }]
+                    // "Captured with a camera" (never seen live): also its own article.
+                    .concat(ai === 'camera' ? [{ onTap: { innertubeCommand: { urlEndpoint: { url: '//support.google.com/youtube/answer/15446725?hl=de' } } } }] : []) } } }] } } } }] : [] })
         .replace('"Short ' + id + '"', JSON.stringify(title));
     const swipe = async (id, text) => {
         await page.evaluate(({ id, text }) => {
@@ -4465,6 +4558,8 @@ const ids = (list) => list.map((x) => {
     check('Shorts tab: a Short YouTube labels "Made with AI" (any language) is skipped with the switch on', nav.join(',') === 'next,next', nav);
     nav = await swipe('cleanShort1', reel('cleanShort1', 'A pretty cat', false));
     check('Shorts tab: other Shorts play', nav.join(',') === 'next,next', nav);
+    nav = await swipe('camShort001', reel('camShort001', 'A pretty cat', 'camera'));
+    check('Shorts tab: a disclosure that links the "Captured with a camera" article is not taken for AI', nav.join(',') === 'next,next', nav);
     await swipe('back0000002', reel('back0000002', 'Fine', false));
     nav = await swipe('back0000001', reel('back0000001', 'minecraft again', false));
     check('Shorts tab: swiping back onto a filtered Short skips it backwards', nav.join(',') === 'next,next,prev', nav);

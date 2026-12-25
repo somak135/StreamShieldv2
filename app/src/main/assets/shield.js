@@ -306,6 +306,8 @@
             if (value && typeof value === 'object') {
                 if (AVATAR_KEYS[key]) {
                     try { noteAvatarRenderer(key, value); } catch (e) {}
+                } else if (key === 'browseEndpoint') {
+                    noteHandleChannel(value);
                 }
                 if (AD_RENDERER_KEYS[key]) {
                     delete node[key];
@@ -478,7 +480,14 @@
             return;
         }
         try { noteChannel(obj); } catch (e) {}
-        // Blocked channels and word filters (section 19): before anything reads the lists.
+        // The related list goes to Home's For you as YouTube sent it (the app leaves blocked
+        // channels out of its own lists after ranking; the reviewed rule sees what YouTube relates).
+        if (isPlayerRole()) try {
+            reportRelatedOf(obj);
+            if (obj.response) reportRelatedOf(obj.response);
+            if (obj.watchNextResponse) reportRelatedOf(obj.watchNextResponse);
+        } catch (e) {}
+        // Blocked channels and word filters (section 19): before the page reads the lists.
         if (filterState.active) try { filterLists(obj); } catch (e) {}
         try { dropAppDialogs(obj); } catch (e) {}
         if (isShortsRole()) try {
@@ -928,10 +937,9 @@
             }
         }
         if (!currentId) return;
+        // (A video's related list was reported before the filters ran: reportRelatedOf.)
         if (musicNext) {
             try { reportMusicQueue(queues, currentId); } catch (e) {}
-        } else {
-            try { reportRelated(obj, currentId); } catch (e) {}
         }
         // The current video's entry, found by id: contents can be a window of a long playlist, and
         // currentIndex is the position in the whole playlist, not in contents.
@@ -1021,6 +1029,15 @@
             age: runsText(r.publishedTimeText)
         };
     }
+    // A watch-next answer of m.youtube.com (not YouTube Music's, whose queue is reported by
+    // captureNextVideo): its related list, read before the filters take anything out of it.
+    function reportRelatedOf(obj) {
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return;
+        if (obj.contents && obj.contents.singleColumnMusicWatchNextResultsRenderer) return;
+        var current = endpointOf(obj.currentVideoEndpoint);
+        if (current && current.videoId) reportRelated(obj, current.videoId);
+    }
+
     function reportRelated(obj, currentId) {
         if (isMusicSite() || isBrowsePage() || reportedRelated[currentId]) return;
         var byId = Object.create(null);
@@ -1208,13 +1225,18 @@
     // word of the title (both NFKC, lower case, plain quotes, single spaces), inside longer text in
     // scripts written without spaces (Chinese, Japanese, Korean, Thai, Lao, Khmer, Burmese).
     // - Lists in YouTube's answers (search, channels, under videos, end screens, continuations)
-    //   lose the matching items before the page sees them, in one walk per answer, and only while
+    //   lose the matching items before the page sees them (Home's For you gets the related list
+    //   whole: reportRelatedOf runs first), in one walk per answer, and only while
     //   something is blocked or filtered. Never on YouTube Music, in a playlist being played (it
     //   plays as made), the page's own parts (title, channel header, description, comments), or a
     //   blocked channel's own videos on its own page. Each item's channel and title are noted by
     //   video id for the next point.
     // - Items drawn before the filters changed are hidden by stylesheet and marks (.ss-blocked) in
-    //   the tidy pass, only when the page is seen.
+    //   the tidy pass, only when the page is seen: by what was noted, else by what the item shows
+    //   (its /@handle link turned into the channel id with the links every answer carried).
+    // - A title YouTube translated is also matched as the original the page shows (section 1/3).
+    // - A whole page's answer is read before m.youtube changes the address, so only a
+    //   continuation counts as the channel page shown.
     // - Autoplay: YouTube's pick for after the video, when it is filtered, gives way to the first
     //   video left in the list (the app's background autoplay; YouTube's own countdown keeps its).
     // - The Shorts tab: its sequence names each Short only by id, but the entry's params (a
@@ -1238,6 +1260,13 @@
     var filterInfo = Object.create(null);   // video id -> { c: channel id, h: handle, n: name, t: title }
     var filterInfoCount = 0;
     var FILTER_INFO_MAX = 3000;
+    // Channel ids by handle, noted from the channel links in every answer (the ad walk, section 2,
+    // also while nothing is filtered): m.youtube's items link their channel as /@handle, and a
+    // channel blocked from the app's menus is known by its id. Items drawn before a block are
+    // matched through it (domItemFiltered).
+    var handleChannels = Object.create(null);
+    var handleChannelCount = 0;
+    var HANDLE_CHANNELS_MAX = 5000;
     var filteredObjects = typeof WeakMap === 'function' ? new WeakMap() : null;
     // Video items of YouTube's lists (m.youtube.com, and www's forms).
     var FILTER_ITEM_KEYS = { videoWithContextRenderer: 1, compactVideoRenderer: 1, videoRenderer: 1, gridVideoRenderer: 1,
@@ -1252,6 +1281,23 @@
 
     function ownKey(o, k) {
         return Object.prototype.hasOwnProperty.call(o, k);
+    }
+
+    function noteHandleChannel(be) {
+        var url = be.canonicalBaseUrl;
+        if (typeof url !== 'string' || url.charAt(1) !== '@' || url.charAt(0) !== '/') return;
+        var id = be.browseId;
+        if (typeof id !== 'string' || id.length !== 24 || id.indexOf('UC') !== 0) return;
+        // As the address shows it (the DOM link is the same text); normHandle only when matching.
+        if (handleChannels[url] === id) return;
+        if (!(url in handleChannels)) {
+            if (handleChannelCount >= HANDLE_CHANNELS_MAX) {
+                handleChannels = Object.create(null);
+                handleChannelCount = 0;
+            }
+            handleChannelCount++;
+        }
+        handleChannels[url] = id;
     }
 
     function normText(s) {
@@ -1438,8 +1484,10 @@
         var ch = channelRun(r.shortBylineText) || channelRun(r.longBylineText) || channelRun(r.ownerText) || channelIn(r, 0);
         var info = { c: ch ? ch.c : '', h: ch ? ch.h : '', n: ch ? ch.n : '', t: title };
         if (!info.c && reel) info.c = reelChannel(reel);
+        else if (info.c && info.h) noteHandleChannel({ browseId: info.c, canonicalBaseUrl: info.h });
         if (!info.n) info.n = jsonText(r.shortBylineText) || jsonText(r.longBylineText) || jsonText(r.ownerText);
         if (id) rememberFilterInfo(id, info);
+        info.id = id;
         return info;
     }
 
@@ -1458,14 +1506,30 @@
         return null;
     }
 
-    /** [own]: the channel whose page this is; its own videos stay there. */
-    function infoFiltered(info, own) {
-        return (!(own && info.c === own) && blockedChannel(info.c, info.h, info.n)) || blockedTitle(info.t);
+    // The original of a title YouTube translated, when this page knows it (section 1: the video's
+    // own player response, or YouTube's oEmbed for list items); the page shows that one.
+    function originalTitleOf(id) {
+        return (id && (originalTitles[id] || listTitles[id])) || '';
+    }
+
+    function titleKnown(id) {
+        return !!id && (id in originalTitles || id in listTitles);
+    }
+
+    /**
+     * [own]: the channel whose page this is; its own videos stay there. A filtered word in either
+     * the title YouTube sent or its original (shown when "Original audio and titles" restored it).
+     */
+    function infoFiltered(info, own, id) {
+        if (!(own && info.c === own) && blockedChannel(info.c, info.h, info.n)) return true;
+        if (blockedTitle(info.t)) return true;
+        var original = originalTitleOf(id);
+        return !!original && original !== info.t && blockedTitle(original);
     }
 
     function videoFiltered(id) {
         var info = id && filterState.active ? filterInfo[id] : null;
-        return !!info && infoFiltered(info, '');
+        return !!info && infoFiltered(info, '', id);
     }
 
     function onChannelPage() {
@@ -1476,8 +1540,14 @@
         var m = (obj.metadata && obj.metadata.channelMetadataRenderer) ||
             (obj.response && obj.response.metadata && obj.response.metadata.channelMetadataRenderer);
         if (m && typeof m.externalId === 'string') return m.externalId;
-        // A continuation of the channel page shown.
-        return pageChannel && onChannelPage() ? pageChannel.id : '';
+        // A continuation of the channel page shown (more of its videos as it scrolls). A whole page
+        // without the channel's data is another page, even while the address still names the
+        // channel: m.youtube reads the next page's answer before it changes the address (a search
+        // opened from a blocked channel's page keeps its filtering).
+        var r = obj.response && typeof obj.response === 'object' ? obj.response : obj;
+        var continuation = !r.contents && !r.header &&
+            !!(r.onResponseReceivedActions || r.onResponseReceivedEndpoints || r.onResponseReceivedCommands || r.continuationContents);
+        return continuation && pageChannel && onChannelPage() ? pageChannel.id : '';
     }
 
     function emptyList(a) {
@@ -1508,7 +1578,8 @@
             for (var i = node.length - 1; i >= 0; i--) {
                 var item = filterItemOf(node[i]);
                 if (item) {
-                    if (infoFiltered(itemFilterInfo(item), own)) {
+                    var info = itemFilterInfo(item);
+                    if (infoFiltered(info, own, info.id)) {
                         node.splice(i, 1);
                         removed++;
                         filterStats.pruned++;
@@ -1585,14 +1656,18 @@
         var info = filterInfo[id];
         if (!info) {
             // From an answer read before anything was filtered: what the item itself shows.
+            // A /@handle link names its channel id through the links YouTube's answers carried.
             var titleEl = itemTitleElement(el);
             var link = el.querySelector('a[href^="/@"], a[href^="/channel/UC"]');
             var href = link ? String(link.getAttribute('href') || '') : '';
             var byId = /^\/channel\/(UC[A-Za-z0-9_-]{22})/.exec(href);
-            var byHandle = /^\/(@[^\/?#]+)/.exec(href);
-            info = { c: byId ? byId[1] : '', h: byHandle ? byHandle[1] : '', n: '', t: titleEl ? titleEl.textContent : '' };
+            var byHandle = /^\/@[^\/?#]+/.exec(href);
+            var handle = byHandle ? byHandle[0] : '';
+            var byline = el.querySelector('.ytmBadgeAndBylineRendererItemByline');
+            info = { c: byId ? byId[1] : (handle && handleChannels[handle]) || '', h: handle,
+                n: byline ? byline.textContent : '', t: titleEl ? titleEl.textContent : '' };
         }
-        return infoFiltered(info, pageChannel && onChannelPage() ? pageChannel.id : '');
+        return infoFiltered(info, pageChannel && onChannelPage() ? pageChannel.id : '', id);
     }
 
     function markFiltered() {
@@ -1620,8 +1695,10 @@
             var it = items[i];
             var id = domItemId(it);
             var seen = it.__ssFilter;
-            if (seen && seen.v === filterState.version && seen.id === id) continue;
-            it.__ssFilter = { v: filterState.version, id: id };
+            // Looked at again when the original of a translated title arrived (section 3).
+            var known = titleKnown(id);
+            if (seen && seen.v === filterState.version && seen.id === id && seen.o === known) continue;
+            it.__ssFilter = { v: filterState.version, id: id, o: known };
             // Never the page's own parts (title, channel header, description, comments).
             if (!id || it.closest(SHORTS_NOT_ITEMS) || it.querySelector(SHORTS_PAGE_PARTS)) continue;
             if (domItemFiltered(it, id)) {
@@ -1642,8 +1719,14 @@
     var aiShorts = Object.create(null);
     var shortsAt = { id: '', prev: '' };
     // YouTube's article on "How this content was made" disclosures, linked from the "Made with AI"
-    // label in every language (seen in English, German and Hindi, 24 Dec 2026).
+    // label in every language (seen in English, German and Hindi, 24 Dec 2026). The article is
+    // about all such disclosures: its "Disclosure types" name only "Made with AI", and the other
+    // one, "Captured with a camera" (Content Credentials, no edits), has its own article
+    // (answer/15446725). A camera disclosure was never seen live: one that links its own article is
+    // not taken for AI; one that linked only the general article would be (a known risk, said in
+    // the setting's Learn more).
     var AI_DISCLOSURE_ANSWER = 'answer/15447836';
+    var CAMERA_DISCLOSURE_ANSWER = 'answer/15446725';
     if (isShortsRole()) shortsExempt[currentVideoId()] = true;
 
     function dropBlockedReels(obj) {
@@ -1673,7 +1756,9 @@
             if (!Array.isArray(items)) continue;
             for (var j = 0; j < items.length; j++) {
                 var section = items[j] && items[j].howThisWasMadeSectionViewModel;
-                if (section && JSON.stringify(section).indexOf(AI_DISCLOSURE_ANSWER) !== -1) return true;
+                if (!section) continue;
+                var text = JSON.stringify(section);
+                if (text.indexOf(AI_DISCLOSURE_ANSWER) !== -1 && text.indexOf(CAMERA_DISCLOSURE_ANSWER) === -1) return true;
             }
         }
         return false;
@@ -1729,7 +1814,7 @@
     internals.filters = function () {
         return { active: filterState.active, ai: filterState.ai, version: filterState.version, pruned: filterStats.pruned,
             marked: filterStats.marked, reels: filterStats.reels, skipped: filterStats.skipped, aiSkipped: filterStats.ai,
-            autoplay: filterStats.autoplay, known: filterInfoCount };
+            autoplay: filterStats.autoplay, known: filterInfoCount, handles: handleChannelCount };
     };
     // The matching itself, for the tests (the same cases as ContentFilterTest).
     internals.filterTitle = function (title) { return blockedTitle(title); };
