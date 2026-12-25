@@ -93,7 +93,8 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
             completedAt = e.addedAt,
             smartSection = "",
             smartRank = 0,
-            // YouTube Music's own queue, with its titles and artists: songs for ListenBrainz.
+            // YouTube Music's own queue, with the titles and artists it shows there (never NewPipe's
+            // YouTube names): songs for ListenBrainz, as the same song played on its page.
             fromMusicTab = true
         )
     }

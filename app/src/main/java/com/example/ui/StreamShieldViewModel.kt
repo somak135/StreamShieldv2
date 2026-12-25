@@ -1309,6 +1309,15 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             } catch (_: Exception) {
             }
         }
+        // Once: smart downloads marked as songs for ListenBrainz before only YouTube Music's songs
+        // were (database version 10 first marked them all, music videos included). One statement;
+        // it changes nothing once they are right.
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                offlineDao.markSmartSongs()
+            } catch (_: Exception) {
+            }
+        }
     }
 
     /** Android has a working internet connection (the default network, validated). */
@@ -5104,8 +5113,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
      * Saves the download row and starts its worker. [OfflineItemEntity.fromMusicTab] only ever
      * goes from 0 to 1 for a row: a finished download asked for again in the Music tab becomes a
      * song from there (the file is the one a new download would make), and a song from YouTube
-     * Music's side (a smart download it replaces, a Music tab download that did not finish) asked
-     * for again in the normal player stays one, with the names it had.
+     * Music's side (a smart download of a song it replaces, a Music tab download that did not
+     * finish) asked for again in the normal player stays one, with the names it had. A smart
+     * download of a music video is no song (ScrobbleRule.isArtTrackChannel) and stays none.
      */
     private fun enqueueDownload(target: DownloadTarget, height: Int) {
         val audioOnly = height == 0

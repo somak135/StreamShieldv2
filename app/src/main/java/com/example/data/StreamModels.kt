@@ -86,7 +86,8 @@ data class WebVideoState(
     val lastLowMs: Long = 0,
     /**
      * A download ([isOffline]) that is a song from YouTube Music's side of the app: downloaded in
-     * the Music tab, a smart download or an up-next song ([OfflineItemEntity.fromMusicTab]).
+     * the Music tab, a smart download of a YouTube Music song (an Art Track) or an up-next song
+     * ([OfflineItemEntity.fromMusicTab]).
      * Always false on the pages.
      */
     val fromMusicTab: Boolean = false
@@ -111,9 +112,10 @@ data class WebVideoState(
     /**
      * A song for ListenBrainz ([com.example.scrobble.ScrobbleRule], the owner's decision of 25 Dec
      * 2026: songs only): one on YouTube Music's page, or a downloaded song from YouTube Music's
-     * side of the app ([fromMusicTab]: downloaded in the Music tab, a smart download, an up-next
-     * song). Not a music video downloaded in the normal player: it plays and counts as music
-     * elsewhere, but its YouTube title and channel are not a song's title and artist.
+     * side of the app ([fromMusicTab]: downloaded in the Music tab, a smart download of a YouTube
+     * Music song, an up-next song). Not a music video downloaded in the normal player or picked by
+     * smart downloads: it plays and counts as music elsewhere, but its YouTube title and channel
+     * are not a song's title and artist.
      */
     val isListenBrainzSong: Boolean get() = isSong && (isMusicPage || fromMusicTab)
 

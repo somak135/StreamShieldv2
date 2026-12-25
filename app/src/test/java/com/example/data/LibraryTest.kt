@@ -410,12 +410,12 @@ class LibraryTest {
 
     /**
      * A version-9 database with downloads (made by the migrations up to 9, as on the phones),
-     * opened with version 10: every download is kept; smart downloads become songs for
-     * ListenBrainz, downloads made by hand do not (they cannot tell the Music tab from the normal
-     * player), and new rows keep the mark.
+     * opened with version 10: every download is kept; smart downloads on an "Artist - Topic"
+     * channel become songs for ListenBrainz, smart music videos and downloads made by hand do not
+     * (those cannot tell the Music tab from the normal player), and new rows keep the mark.
      */
     @Test
-    fun `migration 9 to 10 marks smart downloads as songs`() = runBlocking {
+    fun `migration 9 to 10 marks smart songs`() = runBlocking {
         val name = "migration-9-10.db"
         context.deleteDatabase(name)
         val config = androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(context)
@@ -446,16 +446,17 @@ class LibraryTest {
                     StreamShieldDatabase.MIGRATION_6_7.migrate(db)
                     StreamShieldDatabase.MIGRATION_7_8.migrate(db)
                     StreamShieldDatabase.MIGRATION_8_9.migrate(db)
-                    fun download(id: String, origin: String, music: Int, audio: Int) = db.execSQL(
+                    fun download(id: String, origin: String, music: Int, audio: Int, channel: String = "Channel") = db.execSQL(
                         "INSERT INTO offline_items (id, videoId, title, channelId, channelName, durationSec, isMusic, audioOnly, " +
                             "targetHeight, qualityLabel, origin, status, totalBytes, downloadedBytes, location, mimeType, error, " +
                             "createdAt, completedAt, smartSection, smartRank) VALUES " +
-                            "('$id', '${id.substringBefore(':')}', 'Title', '', 'Channel', 200, $music, $audio, " +
+                            "('$id', '${id.substringBefore(':')}', 'Title', '', '$channel', 200, $music, $audio, " +
                             "0, '', '$origin', 'DONE', 1, 1, '/nowhere', 'audio/mp4', '', 1000, 2000, '', 0)"
                     )
-                    // A smart download, then a song and a video downloaded by hand.
-                    download("smart000001:a", "SMART", music = 1, audio = 1)
-                    download("songs000001:a", "MANUAL", music = 1, audio = 1)
+                    // Smart downloads (an Art Track, a music video), then a song and a video downloaded by hand.
+                    download("smart000001:a", "SMART", music = 1, audio = 1, channel = "Singer - Topic")
+                    download("smart000002:a", "SMART", music = 1, audio = 1, channel = "SingerVEVO")
+                    download("songs000001:a", "MANUAL", music = 1, audio = 1, channel = "Singer - Topic")
                     download("video000001:v", "MANUAL", music = 0, audio = 0)
                 }
 
@@ -472,17 +473,22 @@ class LibraryTest {
             .allowMainThreadQueries()
             .build()
         val offline = room.offlineDao()
-        assertEquals(3, offline.allItems().size)
+        assertEquals(4, offline.allItems().size)
         val smart = offline.getItem("smart000001:a")!!
         assertTrue(smart.isSmart && smart.fromMusicTab)
+        val smartVideo = offline.getItem("smart000002:a")!!
+        assertTrue(smartVideo.isSmart && smartVideo.isMusic)
+        assertFalse(smartVideo.fromMusicTab)
         val song = offline.getItem("songs000001:a")!!
         assertTrue(song.isMusic)
         assertFalse(song.fromMusicTab)
         assertFalse(offline.getItem("video000001:v")!!.fromMusicTab)
         assertEquals("Title", song.title)
         assertEquals("/nowhere", song.location)
+        // The migration and the pass at every start agree: nothing left to fix.
+        assertEquals(0, offline.markSmartSongs())
         // The smart downloads' query is untouched.
-        assertEquals(listOf("smart000001:a"), offline.smartItems().map { it.id })
+        assertEquals(listOf("smart000001:a", "smart000002:a"), offline.smartItems().map { it.id }.sorted())
         // New rows keep the mark; one written without it gets the column's default.
         offline.upsertItem(song.copy(id = "songs000002:a", videoId = "songs000002", fromMusicTab = true))
         assertTrue(offline.getItem("songs000002:a")!!.fromMusicTab)
@@ -494,6 +500,65 @@ class LibraryTest {
         )
         assertFalse(offline.getItem("songs000003:a")!!.fromMusicTab)
         room.close()
+    }
+
+    /**
+     * Smart downloads are songs for ListenBrainz only on an "Artist - Topic" channel: rows the first
+     * version 10 marked all alike are fixed by the pass at start (in SQL, the same test as
+     * ScrobbleRule.isArtTrackChannel), and a finished download is marked on the names it is saved
+     * under. Downloads made by hand keep their mark.
+     */
+    @Test
+    fun `smart song marks`() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(context, StreamShieldDatabase::class.java).allowMainThreadQueries().build()
+        val offline = db.offlineDao()
+        fun item(n: Int, origin: OfflineOrigin, channel: String, mark: Boolean, done: Boolean = true) = OfflineItemEntity(
+            id = "vid0000000$n:a", videoId = "vid0000000$n", title = "Title", channelId = "", channelName = channel,
+            durationSec = 200, isMusic = true, audioOnly = true, targetHeight = 0, qualityLabel = "", origin = origin.name,
+            status = if (done) OfflineStatus.DONE.name else OfflineStatus.QUEUED.name, totalBytes = 1, downloadedBytes = 1,
+            location = "", mimeType = "", error = "", createdAt = 1, completedAt = 1, smartSection = "", smartRank = 0,
+            fromMusicTab = mark
+        )
+        // Names the SQL test must judge as ScrobbleRule.isArtTrackChannel does.
+        val channels = listOf(
+            "Singer - Topic", "SingerVEVO", "Universal Music", "Singer - topic", "Singer -Topic", "Singer - Topic ",
+            " - Topic", "Topic", "Beyoncé - Topic", "Singer - Topic - Live"
+        )
+        channels.forEachIndexed { i, channel -> offline.upsertItem(item(i, OfflineOrigin.SMART, channel, mark = true)) }
+        // A smart Art Track not marked yet (chosen under the artist's name), and downloads made by hand.
+        offline.upsertItem(item(10, OfflineOrigin.SMART, "Singer - Topic", mark = false, done = false).copy(id = "smartsong10:a"))
+        offline.upsertItem(item(11, OfflineOrigin.MANUAL, "SingerVEVO", mark = true).copy(id = "musictab011:a"))
+        offline.upsertItem(item(12, OfflineOrigin.MANUAL, "Singer - Topic", mark = false).copy(id = "fromplay012:a"))
+
+        val wrong = channels.count { !com.example.scrobble.ScrobbleRule.isArtTrackChannel(it) } + 1
+        assertEquals(wrong, offline.markSmartSongs())
+        channels.forEachIndexed { i, channel ->
+            assertEquals(channel, com.example.scrobble.ScrobbleRule.isArtTrackChannel(channel), offline.getItem("vid0000000$i:a")!!.fromMusicTab)
+        }
+        assertTrue(offline.getItem("smartsong10:a")!!.fromMusicTab)
+        assertTrue(offline.getItem("musictab011:a")!!.fromMusicTab)
+        assertFalse(offline.getItem("fromplay012:a")!!.fromMusicTab)
+        // Once right, nothing changes (the pass runs at every start).
+        assertEquals(0, offline.markSmartSongs())
+
+        // Saved: a smart download takes the mark the downloader gives (NewPipe's uploader); a
+        // download made by hand keeps its own, also one set while it was downloading.
+        suspend fun done(id: String, channel: String, smartSong: Boolean) =
+            offline.markDone(id, "/x", "audio/mp4", "Audio", 1, 2, "Song", channel, 200, smartSong)
+        offline.upsertItem(item(13, OfflineOrigin.SMART, "Singer", mark = false, done = false).copy(id = "smartdone13:a"))
+        done("smartdone13:a", "Singer - Topic", smartSong = true)
+        assertTrue(offline.getItem("smartdone13:a")!!.let { it.isDone && it.fromMusicTab && it.channelName == "Singer - Topic" })
+        offline.upsertItem(item(14, OfflineOrigin.SMART, "Singer - Topic", mark = true, done = false).copy(id = "smartdone14:a"))
+        done("smartdone14:a", "SingerVEVO", smartSong = false)
+        assertFalse(offline.getItem("smartdone14:a")!!.fromMusicTab)
+        offline.upsertItem(item(15, OfflineOrigin.MANUAL, "Singer", mark = true, done = false).copy(id = "musictab015:a"))
+        done("musictab015:a", "Singer", smartSong = false)
+        assertTrue(offline.getItem("musictab015:a")!!.fromMusicTab)
+        offline.upsertItem(item(16, OfflineOrigin.MANUAL, "SingerVEVO", mark = false, done = false).copy(id = "fromplay016:a"))
+        done("fromplay016:a", "Singer - Topic", smartSong = true)
+        assertFalse(offline.getItem("fromplay016:a")!!.fromMusicTab)
+        assertEquals(0, offline.markSmartSongs())
+        db.close()
     }
 
     @Test

@@ -178,7 +178,7 @@ class ScrobbleVmTest {
         assertEquals(1, queue.count())
         assertEquals(fromPlayer.videoId, MusicWidgetStore(app).read().videoId)
 
-        // Downloaded in the Music tab, and a smart download: sent, as downloaded songs.
+        // Downloaded in the Music tab, and a smart download of a song (an Art Track): sent, as downloaded songs.
         vm.playDownloaded(download("songHHHHHH1", OfflineOrigin.MANUAL, fromMusicTab = true))
         settle({ queue.count() == 2 })
         vm.playDownloaded(download("songIIIIII1", OfflineOrigin.SMART, fromMusicTab = true))
@@ -190,6 +190,37 @@ class ScrobbleVmTest {
         // The log (one consumer, in order) has every play as music, the normal player's download too.
         val plays = runBlocking { StreamShieldDatabase.getInstance(app).offlineDao().musicPlays() }.map { it.videoId }
         assertTrue(plays.containsAll(listOf("songFFFFFF1", "vidGGGGGGG1", "songHHHHHH1", "songIIIIII1")))
+    }
+
+    @Test
+    fun `old smart marks`() {
+        // Smart downloads the first database version 10 marked alike: an Art Track ("Artist -
+        // Topic") and a music video saved under YouTube's names by a label's channel.
+        val dao = StreamShieldDatabase.getInstance(app).offlineDao()
+        val artTrack = download("smartATV001", OfflineOrigin.SMART, fromMusicTab = true)
+            .copy(title = "Smart song", channelName = "Singer - Topic")
+        val musicVideo = download("smartOMV001", OfflineOrigin.SMART, fromMusicTab = true)
+            .copy(title = "Singer - Other song (Official Video)", channelName = "Universal Music")
+        runBlocking {
+            dao.upsertItem(artTrack)
+            dao.upsertItem(musicVideo)
+        }
+        fun row(item: OfflineItemEntity) = runBlocking { dao.getItem(item.id)!! }
+        // The app's start fixes them: the music video is no song for ListenBrainz.
+        val vm = newViewModel()
+        settle({ vm.preferencesLoaded.value && vm.preferences.value.listenBrainzEnabled && !row(musicVideo).fromMusicTab })
+        assertFalse(row(musicVideo).fromMusicTab)
+        assertTrue(row(artTrack).fromMusicTab)
+        val queue = ListenBrainz.get(app).queue
+        val before = queue.count()
+        // Played past half: the music video is not sent, the Art Track is, as the song by the artist.
+        vm.playDownloaded(row(musicVideo))
+        settle({ MusicWidgetStore(app).read().videoId == musicVideo.videoId }, maxMs = 1_000)
+        assertEquals(before, queue.count())
+        vm.playDownloaded(row(artTrack))
+        settle({ queue.count() == before + 1 })
+        val listen = queue.peek(before + 5).last()
+        assertEquals("Smart song" to "Singer", listen.track to listen.artist)
     }
 
     @Test
@@ -293,6 +324,13 @@ class ScrobbleVmTest {
             assertEquals("Smart song" to "Singer - Topic", it.title to it.channelName)
             assertEquals(OfflineStatus.QUEUED.name, it.status)
         }
+        // A smart download of a music video (no song) asked for in the normal player: no song either.
+        val smartVideo = download("dlsmartBBB1", OfflineOrigin.SMART, fromMusicTab = false)
+            .copy(title = "Singer - Video (Official Video)", channelName = "SingerVEVO", location = "")
+        runBlocking { dao.upsertItem(smartVideo) }
+        vm.enqueue(DownloadTarget("dlsmartBBB1", "Singer - Video (Official Video)", "SingerVEVO", isMusic = true))
+        settle({ row("dlsmartBBB1")?.origin == OfflineOrigin.MANUAL.name })
+        assertFalse(row("dlsmartBBB1")!!.fromMusicTab)
     }
 
     @Test

@@ -52,16 +52,20 @@ data class OfflineItemEntity(
     val smartRank: Int,
     /**
      * A song from YouTube Music's side of the app (database version 10): downloaded in the Music
-     * tab (YouTube Music's page in the player, or the Music tab's Quick picks), a smart download,
-     * or a song of the up-next cache (never stored). ListenBrainz hears only of these downloads
-     * (the owner's decision, 25 Dec 2026; [com.example.scrobble.ScrobbleRule]). A music video
-     * downloaded in the normal player is still music ([isMusic]: Music Recap, recommendations,
-     * the music widget, standing in for YouTube Music without a connection), but its title and
+     * tab (YouTube Music's page in the player, or the Music tab's Quick picks), a smart download
+     * that is a YouTube Music song (on an "Artist - Topic" channel,
+     * [com.example.scrobble.ScrobbleRule.isArtTrackChannel]: set when it is chosen, again when it
+     * is saved under NewPipe's names ([OfflineDao.markDone]), and fixed for older rows
+     * ([OfflineDao.markSmartSongs])), or a song of the up-next cache (never stored). ListenBrainz
+     * hears only of these downloads (the owner's decision, 25 Dec 2026;
+     * [com.example.scrobble.ScrobbleRule]). A music video downloaded in the normal player, or
+     * picked by smart downloads, is still music ([isMusic]: Music Recap, recommendations, the
+     * music widget, standing in for YouTube Music without a connection), but its title and
      * channel are YouTube's ("Artist - Song (Official Video)" by the uploader), not a song's.
      * A download made in the Music tab keeps YouTube Music's title and artist
-     * ([com.example.download.OfflineDownloader.keptNames]). Once set, the mark stays: asking for
-     * the same download again in the Music tab sets it, asking again in the normal player does
-     * not clear it (StreamShieldViewModel.enqueueDownload).
+     * ([com.example.download.OfflineDownloader.keptNames]). On a download made by hand, once set,
+     * the mark stays: asking for the same download again in the Music tab sets it, asking again
+     * in the normal player does not clear it (StreamShieldViewModel.enqueueDownload).
      */
     @ColumnInfo(defaultValue = "0") val fromMusicTab: Boolean = false
 ) {
@@ -139,10 +143,17 @@ interface OfflineDao {
     @Query("UPDATE offline_items SET status = :status, error = :error WHERE id = :id")
     suspend fun updateStatus(id: String, status: String, error: String)
 
+    /**
+     * A finished download, saved under [title] and [channelName]. [smartSong]: for a smart
+     * download, whether it is a song for ListenBrainz under those names
+     * ([com.example.scrobble.ScrobbleRule.isArtTrackChannel]); other downloads keep their
+     * [OfflineItemEntity.fromMusicTab] (it may have been set meanwhile).
+     */
     @Query(
         "UPDATE offline_items SET status = 'DONE', error = '', location = :location, mimeType = :mimeType, " +
             "qualityLabel = :qualityLabel, totalBytes = :size, downloadedBytes = :size, completedAt = :completedAt, " +
-            "title = :title, channelName = :channelName, durationSec = :durationSec WHERE id = :id"
+            "title = :title, channelName = :channelName, durationSec = :durationSec, " +
+            "fromMusicTab = CASE WHEN origin = 'SMART' THEN :smartSong ELSE fromMusicTab END WHERE id = :id"
     )
     suspend fun markDone(
         id: String,
@@ -153,8 +164,22 @@ interface OfflineDao {
         completedAt: Long,
         title: String,
         channelName: String,
-        durationSec: Int
+        durationSec: Int,
+        smartSong: Boolean
     )
+
+    /**
+     * Smart downloads are songs for ListenBrainz only on an "Artist - Topic" channel
+     * ([com.example.scrobble.ScrobbleRule.isArtTrackChannel]; `GLOB` is the same exact,
+     * case-sensitive test). Fixes rows marked before that rule (database version 10 first marked
+     * every smart download); run once per start, it changes nothing after that. Returns the rows
+     * changed.
+     */
+    @Query(
+        "UPDATE offline_items SET fromMusicTab = (channelName GLOB '* - Topic') " +
+            "WHERE origin = 'SMART' AND fromMusicTab != (channelName GLOB '* - Topic')"
+    )
+    suspend fun markSmartSongs(): Int
 
     @Query("UPDATE offline_items SET smartSection = :section, smartRank = :rank WHERE id = :id")
     suspend fun updateSmartRank(id: String, section: String, rank: Int)

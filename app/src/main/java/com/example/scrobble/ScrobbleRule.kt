@@ -25,11 +25,17 @@ enum class ListenType(val key: String) { SINGLE("single"), IMPORT("import"), PLA
 
 /**
  * Which plays go to ListenBrainz, and when one counts (the owner's decisions, 25 Dec 2026):
- * - songs only: songs on YouTube Music's page, and downloaded songs from YouTube Music's side of
- *   the app (downloaded in the Music tab, smart downloads, the up-next cache:
- *   [com.example.data.WebVideoState.isListenBrainzSong]); never videos played in the normal player
- *   (music videos included), never a music video downloaded there (its YouTube title and channel
- *   are not a song's title and artist; the owner's decision of 25 Dec 2026), never Shorts;
+ * - songs only, so the public record stays right: songs on YouTube Music's page, and downloaded
+ *   songs from YouTube Music's side of the app ([com.example.data.WebVideoState.isListenBrainzSong],
+ *   [com.example.data.OfflineItemEntity.fromMusicTab]): downloaded in the Music tab; the up-next
+ *   cache (YouTube Music's own queue, with the names it shows there, as a play on its page); and
+ *   smart downloads that are YouTube Music songs, those on YouTube's "Artist - Topic" channel
+ *   ([isArtTrackChannel]: its Art Tracks, the songs YouTube Music plays, carry the song's own
+ *   title). Never videos played in the normal player (music videos included), never a music video
+ *   downloaded there, never a music video a smart download picked (from the library's music,
+ *   YouTube's related lists or a music channel's uploads; saved as "Artist - Song (Official
+ *   Video)" by an artist's or label's channel): their YouTube title and channel are not a song's
+ *   title and artist (the owner's decisions of 25 Dec 2026). Never Shorts;
  * - [MIN_DURATION_SEC] to [MAX_DURATION_SEC] long (DJ sets, podcasts and long mixes filed as
  *   music are left out);
  * - a play counts once half the song, or [CAP_SEC] (4 minutes), was really listened to,
@@ -42,8 +48,8 @@ enum class ListenType(val key: String) { SINGLE("single"), IMPORT("import"), PLA
  *   ([repeats]; the design note's "a repeated song counts again after its own full threshold");
  * - the artist without YouTube's " - Topic"; the title as YouTube Music shows it (its page's
  *   player data; a download made in the Music tab keeps the names from there,
- *   [com.example.download.OfflineDownloader.keptNames]; smart downloads and other downloads carry
- *   YouTube's, as NewPipe reads them);
+ *   [com.example.download.OfflineDownloader.keptNames]; a smart download carries YouTube's, as
+ *   NewPipe reads them, which for an Art Track are the song's title and its artist's channel);
  * - sent: artist, title, start, length, `submission_client` "StreamShield" and, for songs played
  *   on YouTube Music, `music_service` "music.youtube.com". Never the YouTube link (`origin_url`),
  *   never a `recording_msid` (the server gives those out, clients do not send them).
@@ -95,6 +101,19 @@ object ScrobbleRule {
 
     /** "Artist - Topic" (YouTube's channels for an artist's songs) is the artist. */
     fun cleanArtist(name: String): String = name.trim().replace(TOPIC_SUFFIX, "").trim()
+
+    /** How the name of YouTube's channel for an artist's songs ends ("Artist - Topic"). */
+    const val TOPIC_CHANNEL_END = " - Topic"
+
+    /**
+     * [channel] is YouTube's channel for an artist's songs ("Artist - Topic"), where its Art Tracks
+     * are: the songs YouTube Music plays, titled with the song's own title. A smart download is a
+     * song for ListenBrainz only then (SmartDownloads when it is chosen, OfflineDownloader when it
+     * is saved under NewPipe's names; the same test in SQL:
+     * [com.example.data.OfflineDao.markSmartSongs]). Exact, as YouTube names those channels; a
+     * music video's channel (the artist's own, a label's, "ArtistVEVO") is not one.
+     */
+    fun isArtTrackChannel(channel: String): Boolean = channel.endsWith(TOPIC_CHANNEL_END)
 
     private val TOPIC_SUFFIX = Regex("(^|\\s)-\\s*Topic$")
 

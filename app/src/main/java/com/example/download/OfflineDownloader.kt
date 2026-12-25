@@ -5,6 +5,7 @@ import com.example.data.OfflineDao
 import com.example.data.OfflineItemEntity
 import com.example.data.OfflineOrigin
 import com.example.data.OfflineStatus
+import com.example.scrobble.ScrobbleRule
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
@@ -150,7 +151,9 @@ class OfflineDownloader(
                 completedAt = System.currentTimeMillis(),
                 title = title,
                 channelName = channel,
-                durationSec = if (duration > 0) duration.toInt() else item.durationSec
+                durationSec = if (duration > 0) duration.toInt() else item.durationSec,
+                // A smart download is a song for ListenBrainz only on an "Artist - Topic" channel.
+                smartSong = ScrobbleRule.isArtTrackChannel(channel)
             )
             onProgress(title, 1f)
             cleanTemp(tempBase)
@@ -253,7 +256,9 @@ class OfflineDownloader(
          * and artist YouTube Music showed there (its page in the player, Quick picks): a music
          * video's YouTube title is "Artist - Song (Official Video)" by the uploader. Smart
          * downloads take YouTube's: their names come from the library or YouTube's lists, which
-         * are no better. Blank names are filled from the other side.
+         * are no better; only those on an "Artist - Topic" channel (Art Tracks, titled with the
+         * song's own title) are songs for ListenBrainz ([OfflineDao.markDone]'s `smartSong`).
+         * Blank names are filled from the other side.
          */
         internal fun keptNames(item: OfflineItemEntity, youTubeTitle: String?, youTubeChannel: String?): Pair<String, String> {
             val keep = item.fromMusicTab && item.origin == OfflineOrigin.MANUAL.name
