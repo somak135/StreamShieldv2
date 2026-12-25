@@ -40,14 +40,16 @@ class ListenBrainzClient(
         data class Retry(val afterMs: Long = -1L) : Submit
     }
 
+    /** A token that cannot be one ([cleanToken] refuses it) is [TokenCheck.Invalid], unasked. */
     fun validate(token: String): TokenCheck {
-        if (token.isBlank()) return TokenCheck.Invalid
-        val request = Request.Builder()
-            .url("$baseUrl/1/validate-token")
-            .header("Authorization", "Token ${token.trim()}")
-            .header("User-Agent", userAgent)
-            .build()
+        val clean = cleanToken(token) ?: return TokenCheck.Invalid
         return try {
+            // Built inside the try: OkHttp refuses a header value it cannot send by throwing.
+            val request = Request.Builder()
+                .url("$baseUrl/1/validate-token")
+                .header("Authorization", "Token $clean")
+                .header("User-Agent", userAgent)
+                .build()
             http.newCall(request).execute().use { response ->
                 when {
                     response.code == 401 || response.code == 400 -> TokenCheck.Invalid
@@ -64,15 +66,17 @@ class ListenBrainzClient(
         }
     }
 
+    /** A token that cannot be one is [Submit.SignedOut] (Settings then asks for a token again), unsent. */
     fun submit(token: String, type: ListenType, listens: List<Listen>): Submit {
         if (listens.isEmpty()) return Submit.Sent()
-        val request = Request.Builder()
-            .url("$baseUrl/1/submit-listens")
-            .header("Authorization", "Token ${token.trim()}")
-            .header("User-Agent", userAgent)
-            .post(ScrobbleRule.submitBody(type, listens).toRequestBody(JSON))
-            .build()
+        val clean = cleanToken(token) ?: return Submit.SignedOut
         return try {
+            val request = Request.Builder()
+                .url("$baseUrl/1/submit-listens")
+                .header("Authorization", "Token $clean")
+                .header("User-Agent", userAgent)
+                .post(ScrobbleRule.submitBody(type, listens).toRequestBody(JSON))
+                .build()
             http.newCall(request).execute().use { response ->
                 when {
                     response.isSuccessful -> Submit.Sent(rateLimitWaitMs(response))
@@ -112,6 +116,19 @@ class ListenBrainzClient(
         ): String {
             val base = configured.trim().trimEnd('/')
             return if (testBuild && (base.startsWith("http://") || base.startsWith("https://"))) base else BASE_URL
+        }
+
+        /**
+         * A pasted token as it can be sent: without spaces, line breaks and invisible characters
+         * (a zero-width space or byte-order mark copied with it); null when nothing is left, or
+         * when something remains that a header cannot carry (ListenBrainz's tokens are letters,
+         * digits and dashes): OkHttp would refuse it by throwing.
+         */
+        fun cleanToken(raw: String): String? {
+            val clean = raw.filterNot {
+                Character.isWhitespace(it) || Character.isSpaceChar(it) || Character.getType(it) == Character.FORMAT.toInt()
+            }
+            return clean.takeIf { it.isNotEmpty() && it.all { c -> c in '!'..'~' } }
         }
 
         /** No calls left in ListenBrainz's window: wait until it opens again. */

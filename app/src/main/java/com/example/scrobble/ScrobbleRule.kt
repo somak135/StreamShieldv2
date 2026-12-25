@@ -33,6 +33,10 @@ enum class ListenType(val key: String) { SINGLE("single"), IMPORT("import"), PLA
  *   whichever comes first (ListenBrainz's own rule, as Last.fm's); seeks do not count
  *   (the listening log's `listened`);
  * - at most one listen per play; `listened_at` is when the play started;
+ * - one play goes on when another player takes the same song over near where it was (downloaded
+ *   songs standing in for YouTube Music, and back: [continues]); a song played again from the
+ *   start after its end (repeat) is a new play, counted again after its own threshold
+ *   ([repeats]; the design note's "a repeated song counts again after its own full threshold");
  * - the artist without YouTube's " - Topic"; the title as YouTube Music shows it;
  * - sent: artist, title, start, length, `submission_client` "StreamShield" and, for songs played
  *   on YouTube Music, `music_service` "music.youtube.com". Never the YouTube link (`origin_url`),
@@ -59,6 +63,29 @@ object ScrobbleRule {
     /** A play of a song of [durationSec] listened to for [listenedSec] counts as a listen. */
     fun counts(durationSec: Int, listenedSec: Int): Boolean =
         durationSec in MIN_DURATION_SEC..MAX_DURATION_SEC && listenedSec >= thresholdSec(durationSec)
+
+    /** A new play of the same song this soon after its last report may continue that play. */
+    const val CONTINUE_MS = 10 * 60_000L
+    /** How far before / after the last reported place a continuing player may start (reports come every ~15 s). */
+    const val CONTINUE_BACK_SEC = 5
+    const val CONTINUE_AHEAD_SEC = 60
+    /** A repeat goes from the song's last [REPEAT_EDGE_SEC] back to its first. */
+    const val REPEAT_EDGE_SEC = 30
+
+    /**
+     * A play that starts at [positionSec] ([atMs]) continues the one before: the same song
+     * ([sameSong]), taken over near where it was last reported ([lastPositionSec], [lastAtMs])
+     * rather than started again from the beginning (songs always start at 0:00).
+     */
+    fun continues(sameSong: Boolean, lastPositionSec: Int, lastAtMs: Long, positionSec: Int, atMs: Long): Boolean =
+        sameSong && positionSec > 0 &&
+            positionSec >= lastPositionSec - CONTINUE_BACK_SEC && positionSec <= lastPositionSec + CONTINUE_AHEAD_SEC &&
+            atMs - lastAtMs in 0..CONTINUE_MS
+
+    /** The song went from its end back to its start ([lastPositionSec] → [positionSec]): played again. */
+    fun repeats(lastPositionSec: Int, positionSec: Int, durationSec: Int): Boolean =
+        durationSec > 0 && lastPositionSec >= durationSec - REPEAT_EDGE_SEC && positionSec in 0..REPEAT_EDGE_SEC &&
+            lastPositionSec - positionSec >= durationSec / 2
 
     /** "Artist - Topic" (YouTube's channels for an artist's songs) is the artist. */
     fun cleanArtist(name: String): String = name.trim().replace(TOPIC_SUFFIX, "").trim()

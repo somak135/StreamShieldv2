@@ -64,11 +64,26 @@ class BackgroundPlaybackService : Service() {
                 playing = intent.getBooleanExtra(EXTRA_PLAYING, false)
                 render()
             }
-            ACTION_PLAY -> handleControl(PlaybackCommand.PLAY)
-            ACTION_PAUSE -> handleControl(PlaybackCommand.PAUSE)
-            ACTION_STOP -> handleControl(PlaybackCommand.STOP)
-            ACTION_NEXT -> handleControl(PlaybackCommand.NEXT)
-            ACTION_PREVIOUS -> handleControl(PlaybackCommand.PREVIOUS)
+            ACTION_PLAY, ACTION_PAUSE, ACTION_STOP, ACTION_NEXT, ACTION_PREVIOUS -> {
+                // The music widget started the service again (Android had stopped it while the
+                // song was paused in the background): the song's name until the app's update.
+                if (title.isBlank()) {
+                    title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
+                    artist = intent.getStringExtra(EXTRA_ARTIST).orEmpty()
+                }
+                handleControl(
+                    when (intent.action) {
+                        ACTION_PLAY -> PlaybackCommand.PLAY
+                        ACTION_PAUSE -> PlaybackCommand.PAUSE
+                        ACTION_STOP -> PlaybackCommand.STOP
+                        ACTION_NEXT -> PlaybackCommand.NEXT
+                        else -> PlaybackCommand.PREVIOUS
+                    }
+                )
+                // Started with startForegroundService(): startForeground() must follow even when
+                // the command itself drew nothing (next, previous); render() does it.
+                if (intent.getBooleanExtra(EXTRA_FOREGROUND, false) && !isForeground && intent.action != ACTION_STOP) render()
+            }
             ACTION_SHUTDOWN -> {
                 // May arrive right after startForegroundService(): honour that contract first.
                 if (!isForeground) startForegroundSafely(buildNotification())
@@ -290,6 +305,8 @@ class BackgroundPlaybackService : Service() {
         private const val EXTRA_ARTIST = "extra_artist"
         private const val EXTRA_DURATION = "extra_duration"
         private const val EXTRA_PLAYING = "extra_playing"
+        /** The control started the service with startForegroundService(). */
+        private const val EXTRA_FOREGROUND = "extra_foreground"
 
         /** The service runs in this process (the music widget's buttons reach the player only then). */
         @Volatile
@@ -297,11 +314,14 @@ class BackgroundPlaybackService : Service() {
             internal set
 
         /**
-         * A control from the music widget, handled as the notification's buttons are (the
-         * service is running: [isRunning]). Falls back to the players directly if Android
-         * refuses.
+         * A control from the music widget, handled as the notification's buttons are. When the
+         * service is not running ([isRunning]: Android stops it about a minute after a paused
+         * song went to the background), Play, Next and Previous start it again as a foreground
+         * service, with the song's [title] and [artist] until the app updates it: a tap on a
+         * widget lets an app start one from the background (Android 12+). Falls back to the
+         * players directly if Android refuses.
          */
-        fun control(context: Context, command: PlaybackCommand) {
+        fun control(context: Context, command: PlaybackCommand, title: String = "", artist: String = "") {
             val action = when (command) {
                 PlaybackCommand.PLAY -> ACTION_PLAY
                 PlaybackCommand.PAUSE -> ACTION_PAUSE
@@ -312,15 +332,24 @@ class BackgroundPlaybackService : Service() {
             }
             try {
                 if (action == null) throw IllegalArgumentException()
-                context.startService(Intent(context, BackgroundPlaybackService::class.java).setAction(action))
+                val intent = Intent(context, BackgroundPlaybackService::class.java).setAction(action)
+                val restart = !isRunning && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    (command == PlaybackCommand.PLAY || command == PlaybackCommand.NEXT || command == PlaybackCommand.PREVIOUS)
+                if (restart) {
+                    intent.putExtra(EXTRA_FOREGROUND, true).putExtra(EXTRA_TITLE, title).putExtra(EXTRA_ARTIST, artist)
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
             } catch (_: Exception) {
                 PlaybackCommands.send(command)
             }
         }
 
         /**
-         * Mirrors the page's playback state. [alreadyRunning] selects startService over
-         * startForegroundService, which Android 12+ refuses from the background.
+         * Mirrors the page's playback state. [alreadyRunning] (the app's session is on and the
+         * service runs: [isRunning]) selects startService over startForegroundService, which
+         * Android 12+ refuses from the background.
          */
         fun update(
             context: Context,

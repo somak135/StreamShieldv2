@@ -1750,11 +1750,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         var playVideo = ""
         var lastPosition = 0
         var listened = 0
-        // ListenBrainz: the play's start, the song as last reported, and what was sent for it.
-        var playStartedAt = 0L
-        var song: com.example.scrobble.SongPlay? = null
-        var scrobbled = false
-        var announced = false
+        // ListenBrainz: its own idea of a play (a song taken over by another player goes on, a
+        // repeat is a new one), its start, the song as last reported and what was sent for it.
+        val scrobbles = com.example.scrobble.ScrobbleTracker()
         for (op in playLog) {
             try {
                 when (op) {
@@ -1763,10 +1761,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                         playVideo = op.videoId
                         lastPosition = op.position
                         listened = 0
-                        playStartedAt = op.at
-                        song = op.song
-                        scrobbled = false
-                        announced = op.song == null || announceSong(op.song, op.duration)
+                        if (!scrobbles.start(op.videoId, op.at, op.position, op.song)) {
+                            scrobbles.announced = op.song == null || announceSong(op.song, op.duration)
+                        }
                         playId = offlineDao.insertPlay(
                             PlayEventEntity(
                                 videoId = op.videoId,
@@ -1788,12 +1785,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                         // ListenBrainz (ScrobbleRule): at most one listen per play, once half the
                         // song (at most 4 minutes) was really listened to; before the write below,
                         // so a failed write does not lose it.
-                        if (op.song != null) song = op.song
-                        song?.let { s ->
-                            if (!announced) announced = announceSong(s, op.duration)
-                            if (!scrobbled && !s.short && com.example.scrobble.ScrobbleRule.counts(op.duration, listened)) {
-                                scrobbled = scrobble(s, playStartedAt, op.duration)
-                            }
+                        val counts = scrobbles.progress(op.position, op.duration, op.song, System.currentTimeMillis())
+                        scrobbles.song?.let { s ->
+                            if (!scrobbles.announced) scrobbles.announced = announceSong(s, op.duration)
+                            if (counts) scrobbles.scrobbled = scrobble(s, scrobbles.startedAt, op.duration)
                         }
                         val completed = (op.duration > 0 && listened >= 0.8 * op.duration) ||
                             (op.ended && op.duration > 0 && listened >= 0.5 * op.duration)
@@ -1858,6 +1853,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun toggleListenBrainz(enabled: Boolean) {
+        // Off: a run sending a long queue stops now (it also checks before each call).
+        if (!enabled) com.example.scrobble.ListenBrainzWorker.cancel(getApplication())
         viewModelScope.launch {
             prefsRepo.setListenBrainzEnabled(enabled)
             if (enabled) listenBrainz.sendWaiting()
@@ -1873,9 +1870,16 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
      * accepts is saved with its account name, and what waits is sent; one it refuses is not saved.
      */
     fun checkListenBrainzToken(typed: String) {
-        val token = typed.trim().ifEmpty { listenBrainz.store.token }
-        if (token.isBlank()) return
+        val raw = typed.trim().ifEmpty { listenBrainz.store.token }
+        if (raw.isBlank()) return
         listenBrainzCheckJob?.cancel()
+        // Spaces and invisible characters pasted with it are dropped; anything else a token
+        // cannot hold makes it one ListenBrainz cannot know (nothing is asked).
+        val token = com.example.scrobble.ListenBrainzClient.cleanToken(raw)
+        if (token == null) {
+            _listenBrainzStatus.value = ListenBrainzUi.UNKNOWN_TOKEN
+            return
+        }
         _listenBrainzStatus.value = ListenBrainzUi.CHECKING
         listenBrainzCheckJob = viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { listenBrainz.client.validate(token) }
@@ -1896,6 +1900,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         listenBrainzCheckJob?.cancel()
         _listenBrainzStatus.value = ""
         listenBrainz.store.remove()
+        com.example.scrobble.ListenBrainzWorker.cancel(getApplication())
         viewModelScope.launch(Dispatchers.IO) { listenBrainz.queue.clear() }
     }
 
@@ -2032,7 +2037,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             artist = state.channel,
             durationSec = state.durationSec,
             playing = playing,
-            alreadyRunning = bgSessionActive
+            // Android stops a paused song's service about a minute after the app went to the
+            // background: starting it again then needs startForegroundService.
+            alreadyRunning = bgSessionActive && BackgroundPlaybackService.isRunning
         )
         bgSessionActive = true
         lastBgSignature = signature

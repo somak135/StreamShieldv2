@@ -31,20 +31,32 @@ internal object MusicWidgetArt {
     /** [videoId]'s picture when loaded, else null (the widget shows a note meanwhile). */
     fun bitmapFor(videoId: String): Bitmap? = current?.takeIf { it.first == videoId }?.second
 
-    /** Loads [videoId]'s picture unless tried already; [done] runs once it is there. The load, or null. */
+    /** How a picture is fetched (tests put a stand-in here). */
+    @Volatile
+    internal var fetcher: suspend (Context, String) -> Bitmap? = ::fetch
+
+    /**
+     * Loads [videoId]'s picture unless tried already; [done] runs once it is there. The load, or
+     * null. A load that ends after another song's load started is dropped: a slow picture of the
+     * song before must not replace the current song's.
+     */
     fun load(context: Context, videoId: String, scope: CoroutineScope, done: () -> Unit): Job? {
         if (videoId.isBlank() || attempted == videoId) return null
         attempted = videoId
         val app = context.applicationContext
+        val fetchNow = fetcher
         return scope.launch {
             val bitmap = try {
-                fetch(app, videoId)
+                fetchNow(app, videoId)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
                 null
             } ?: return@launch
-            current = videoId to bitmap
+            synchronized(this@MusicWidgetArt) {
+                if (attempted != videoId) return@launch
+                current = videoId to bitmap
+            }
             done()
         }
     }
@@ -86,6 +98,7 @@ internal object MusicWidgetArt {
     internal fun resetForTest() {
         current = null
         attempted = ""
+        fetcher = ::fetch
     }
 
     /** Tests: [videoId]'s picture is there already (nothing is loaded). */

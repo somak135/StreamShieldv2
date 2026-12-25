@@ -129,7 +129,8 @@ internal fun ListenBrainzSettingsCard(
             val status = state.statusLine
             val waiting = state.waitingLine
             if (status.isNotBlank() || waiting.isNotBlank()) {
-                SettingBlock(bottom = 0.dp) {
+                // The rows' own space below (the divider under it touched the text without it).
+                SettingBlock {
                     if (status.isNotBlank()) {
                         Text(status, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("listenbrainz_status"))
                     }

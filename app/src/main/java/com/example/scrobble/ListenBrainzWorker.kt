@@ -19,21 +19,32 @@ import java.util.concurrent.TimeUnit
  * enqueued when a listen was added (and written), when a token is saved or ListenBrainz turned
  * on with listens waiting; it waits for a network, and backs off from 5 minutes when
  * ListenBrainz is busy or out of reach. Does nothing while ListenBrainz is off, without a token
- * or after a 401. WorkManager's own R8 rules keep this class (as the other workers).
+ * or after a 401, and stops before its next call when one of those changes during the run
+ * (turning ListenBrainz off or removing the token also cancels it: [cancel]). WorkManager's own
+ * R8 rules keep this class (as the other workers).
  */
 class ListenBrainzWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
         runPending = false
         val listenBrainz = ListenBrainz.get(applicationContext)
-        val on = UserPreferencesRepository(applicationContext).preferencesFlow.first().listenBrainzEnabled
+        val prefs = UserPreferencesRepository(applicationContext)
         val store = listenBrainz.store
         val token = store.token
-        if (!on || token.isBlank() || store.account.value.signedOut) return Result.success()
-        val outcome = ListenBrainzSender(listenBrainz.queue, { type, listens -> listenBrainz.client.submit(token, type, listens) }).sendAll()
+        // Read live before every call: a run sending a long queue (up to ~2 minutes) stops when
+        // ListenBrainz is turned off, the token changes or ListenBrainz signed the user out.
+        val allowed: suspend () -> Boolean = {
+            prefs.preferencesFlow.first().listenBrainzEnabled && store.token == token && !store.account.value.signedOut
+        }
+        if (token.isBlank() || !allowed()) return Result.success()
+        val outcome = ListenBrainzSender(
+            listenBrainz.queue,
+            { type, listens -> listenBrainz.client.submit(token, type, listens) },
+            stillAllowed = allowed
+        ).sendAll()
         listenBrainz.queue.saveNow()
         return when (outcome) {
-            ListenBrainzSender.Outcome.DONE -> Result.success()
+            ListenBrainzSender.Outcome.DONE, ListenBrainzSender.Outcome.STOPPED -> Result.success()
             ListenBrainzSender.Outcome.RETRY -> Result.retry()
             ListenBrainzSender.Outcome.SIGNED_OUT -> {
                 store.markSignedOut()
@@ -58,6 +69,18 @@ class ListenBrainzWorker(context: Context, params: WorkerParameters) : Coroutine
                 WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, request())
             } catch (_: Exception) {
                 runPending = false
+            }
+        }
+
+        /**
+         * ListenBrainz turned off or the token removed: the waiting run, or the one under way
+         * (stopped at its next pause), is cancelled. What was not sent stays in the queue.
+         */
+        fun cancel(context: Context) {
+            runPending = false
+            try {
+                WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+            } catch (_: Exception) {
             }
         }
 

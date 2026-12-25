@@ -14,15 +14,18 @@ import com.example.MainActivity
 import com.example.R
 import com.example.service.BackgroundPlaybackService
 import com.example.service.PlaybackCommands
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -135,10 +138,125 @@ class MusicWidgetTest {
                 assertEquals(MusicWidgetViews.DIMMED_ALPHA, button.imageAlpha)
             }
         }
-        // Android before 12: the card from 110 dp high, else the strip.
-        val tall = android.os.Bundle().apply { putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 180) }
-        assertEquals(R.layout.widget_music_card, MusicWidgetViews.build(context, live, null, tall).layoutId)
+        // Android before 12: the card where it fits, upright and sideways; else the strip.
+        assertEquals(R.layout.widget_music_card, MusicWidgetViews.build(context, live, null, heights(300, 160)).layoutId)
         assertEquals(R.layout.widget_music_strip, MusicWidgetViews.build(context, live, null, android.os.Bundle()).layoutId)
+    }
+
+    private fun heights(upright: Int, sideways: Int) = android.os.Bundle().apply {
+        putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, upright)
+        putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, sideways)
+    }
+
+    @Test
+    fun `before Android 12 each way gets the layout that fits it`() {
+        val strip = R.layout.widget_music_strip
+        val card = R.layout.widget_music_card
+        // (sideways, upright)
+        assertEquals(strip to card, MusicWidgetViews.layoutsFor(heights(220, 116)))
+        assertEquals(card to card, MusicWidgetViews.layoutsFor(heights(300, 160)))
+        assertEquals(strip to strip, MusicWidgetViews.layoutsFor(heights(102, 51)))
+        // Two short rows (the old 110 dp threshold drew a card with its buttons cut off).
+        assertEquals(strip to strip, MusicWidgetViews.layoutsFor(heights(140, 110)))
+        assertEquals(strip to strip, MusicWidgetViews.layoutsFor(null))
+        // A card upright and a strip sideways: drawn upright here (the test's screen), as the card.
+        val live = MusicWidgetRule.look(song.copy(live = true, playing = true), alive = true, serviceRunning = true)
+        val both = MusicWidgetViews.build(context, live, null, heights(220, 116)).apply(context, FrameLayout(context))
+        assertEquals(android.widget.LinearLayout.VERTICAL, (both as android.widget.LinearLayout).orientation)
+        assertEquals("One More Time", both.findViewById<TextView>(R.id.widget_title).text.toString())
+    }
+
+    @Test
+    fun `a slow cover of the song before never replaces the current one`() = runBlocking<Unit> {
+        val slow = CompletableDeferred<Bitmap?>()
+        val coverA = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+        val coverB = Bitmap.createBitmap(5, 5, Bitmap.Config.ARGB_8888)
+        MusicWidgetArt.fetcher = { _, id -> if (id == "songAAAAAAA") slow.await() else coverB }
+        val scope = CoroutineScope(Dispatchers.Default)
+        var redraws = 0
+        try {
+            val loadA = MusicWidgetArt.load(context, "songAAAAAAA", scope) { redraws++ }!!
+            val loadB = MusicWidgetArt.load(context, "songBBBBBBB", scope) { redraws++ }!!
+            loadB.join()
+            assertSame(coverB, MusicWidgetArt.bitmapFor("songBBBBBBB"))
+            // The first song's picture comes after all: dropped.
+            slow.complete(coverA)
+            loadA.join()
+            assertSame(coverB, MusicWidgetArt.bitmapFor("songBBBBBBB"))
+            assertNull(MusicWidgetArt.bitmapFor("songAAAAAAA"))
+            assertEquals(1, redraws)
+            // Each song's picture is asked for once.
+            assertNull(MusicWidgetArt.load(context, "songBBBBBBB", scope) { })
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a resize in a process without the cover loads it`() {
+        val manager = AppWidgetManager.getInstance(context)
+        val id = shadowOf(manager).createWidget(MusicWidgetProvider::class.java, R.layout.widget_music_strip)
+        val cover = Bitmap.createBitmap(MusicWidgetArt.SIZE_PX, MusicWidgetArt.SIZE_PX, Bitmap.Config.ARGB_8888)
+        val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
+        MusicWidgetArt.fetcher = { _, videoId -> asked += videoId; cover }
+        // The last song, written by a process that has ended.
+        MusicWidgetStore(context).write(song.copy(updatedAt = 1L, pid = Process.myPid() + 1))
+        MusicWidgetProvider().onAppWidgetOptionsChanged(context, manager, id, heights(102, 51))
+        val until = System.currentTimeMillis() + 5_000
+        while (MusicWidgetArt.bitmapFor("abcdefghijk") == null && System.currentTimeMillis() < until) Thread.sleep(10)
+        assertSame(cover, MusicWidgetArt.bitmapFor("abcdefghijk"))
+        assertEquals(listOf("abcdefghijk"), asked.toList())
+    }
+
+    @Test
+    fun `a paused song's service stopped by Android keeps the widget live, and Play starts it again`() {
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        // The app's screen and players are there.
+        scope.launch { PlaybackCommands.flow.collect { } }
+        try {
+            BackgroundPlaybackService.isRunning = true
+            MusicWidget.update(context, song, live = true, playing = false)
+            // About a minute after the app went to the background, Android stops the paused service.
+            BackgroundPlaybackService.isRunning = false
+            val look = MusicWidget.currentLook(context)
+            assertTrue(look.live)
+            assertFalse(look.playing)
+            assertEquals(MusicWidget.ACTION_PLAY, MusicWidgetViews.playAction(look))
+            MusicWidget.onButton(context, MusicWidget.ACTION_PLAY)
+            // Started again as a foreground service (a widget tap allows it), with the song's name.
+            val play = shadowOf(app).nextStartedService
+            assertEquals("com.example.action.BG_PLAY", play.action)
+            assertTrue(play.getBooleanExtra("extra_foreground", false))
+            assertEquals("One More Time", play.getStringExtra("extra_title"))
+            assertEquals("Daft Punk", play.getStringExtra("extra_artist"))
+            assertNull(shadowOf(app).nextStartedActivity)
+            // With the service running, a plain start as the notification's buttons.
+            BackgroundPlaybackService.isRunning = true
+            MusicWidget.onButton(context, MusicWidget.ACTION_NEXT)
+            val next = shadowOf(app).nextStartedService
+            assertEquals("com.example.action.BG_NEXT", next.action)
+            assertFalse(next.getBooleanExtra("extra_foreground", false))
+        } finally {
+            scope.cancel()
+        }
+        // Without the app's players (swiped away) and without the service: the last song, Play opening the app.
+        BackgroundPlaybackService.isRunning = false
+        val gone = MusicWidgetRule.look(MusicWidgetStore(context).read(), alive = true, serviceRunning = false, playersHere = false)
+        assertFalse(gone.live)
+        assertEquals(MusicWidget.ACTION_PLAY_LAST, MusicWidgetViews.playAction(gone))
+    }
+
+    @Test
+    fun `the widget's taps act only when they opened the screen`() {
+        assertTrue(MusicWidget.actsOnLaunch(restored = false, intentFlags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        // Android recreated the screen, or Recents opened it again with the old intent.
+        assertFalse(MusicWidget.actsOnLaunch(restored = true, intentFlags = 0))
+        assertFalse(
+            MusicWidget.actsOnLaunch(
+                restored = false,
+                intentFlags = android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY or android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+            )
+        )
     }
 
     @Test
@@ -158,7 +276,10 @@ class MusicWidgetTest {
     fun `a tap on a widget drawn before the process died opens the app and the widget goes idle`() {
         // Written by a process that has since died (another pid), as "playing".
         MusicWidgetStore(context).write(song.copy(live = true, playing = true, updatedAt = System.currentTimeMillis(), pid = Process.myPid() + 1))
-        MusicWidget.onButton(context, MusicWidget.ACTION_PLAY)
+        // The receiver's process is kept until the redraw is done.
+        val finished = java.util.concurrent.CountDownLatch(1)
+        MusicWidget.onButton(context, MusicWidget.ACTION_PLAY) { finished.countDown() }
+        assertTrue(finished.await(5, java.util.concurrent.TimeUnit.SECONDS))
         val state = MusicWidgetStore(context).read()
         assertFalse(state.live || state.playing)
         assertEquals("abcdefghijk", state.videoId)

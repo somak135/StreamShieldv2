@@ -169,6 +169,28 @@ class ScrobbleQueueTest {
     }
 
     @Test
+    fun `turned off during a run, nothing more goes out`() {
+        val q = queue()
+        (1..120).forEach { q.add(listen(it)) }
+        val fake = FakeListenBrainz(mutableListOf())
+        var allowed = true
+        val outcome = runBlocking {
+            // Turned off while the first batch was on its way.
+            ListenBrainzSender(q, { type, listens -> fake.submit(type, listens).also { allowed = false } }, stillAllowed = { allowed }, sleep = { }).sendAll()
+        }
+        assertEquals(ListenBrainzSender.Outcome.STOPPED, outcome)
+        assertEquals(1, fake.calls.size)
+        // The first 50 went; the rest stays for when it is on again.
+        assertEquals(70, q.count())
+        assertEquals(listen(51), q.peek(1).single())
+        // Not allowed from the start (signed out, another token): no call at all.
+        val none = FakeListenBrainz(mutableListOf())
+        assertEquals(ListenBrainzSender.Outcome.STOPPED, runBlocking { ListenBrainzSender(q, none::submit, stillAllowed = { false }, sleep = { }).sendAll() })
+        assertTrue(none.calls.isEmpty())
+        assertEquals(70, q.count())
+    }
+
+    @Test
     fun `401 stops and keeps everything`() {
         val q = queue()
         (1..3).forEach { q.add(listen(it)) }

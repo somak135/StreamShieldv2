@@ -60,6 +60,15 @@ object MusicWidget {
     fun lastState(context: Context): MusicWidgetState = MusicWidgetStore(context.applicationContext).read()
 
     /**
+     * MainActivity acts on the widget's taps ([ACTION_PLAY_LAST], [ACTION_SHOW]) only when they
+     * started the screen: not when Android recreates it ([restored]: from saved state) or opens it
+     * again from Recents with the old intent (after the process ended), which would play a song
+     * nobody asked for.
+     */
+    fun actsOnLaunch(restored: Boolean, intentFlags: Int): Boolean =
+        !restored && (intentFlags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
+
+    /**
      * The app's report (main thread): the song now ([song]: title, artist, ids; null when
      * something that is not a song took the player), whether the playback service holds it
      * ([live]) and whether it plays. Written and drawn only when something changed.
@@ -135,49 +144,44 @@ object MusicWidget {
         }
     }
 
-    /** One widget (resized: Android before 12 picks the layout from its size). */
-    fun refreshOne(context: Context, id: Int) {
-        val app = context.applicationContext
-        val manager = AppWidgetManager.getInstance(app) ?: return
-        synchronized(lock) {
-            val look = currentLook(app)
-            try {
-                manager.updateAppWidget(id, MusicWidgetViews.build(app, look, MusicWidgetArt.bitmapFor(look.artKey), manager.getAppWidgetOptions(id)))
-            } catch (_: Exception) {
-            }
-        }
-    }
-
     internal fun currentLook(context: Context): MusicWidgetRule.Look {
         val state = MusicWidgetStore(context).read()
         val alive = MusicWidgetRule.aliveHere(state, Process.myPid(), processStartedAt)
-        return MusicWidgetRule.look(state, alive, BackgroundPlaybackService.isRunning)
+        return MusicWidgetRule.look(state, alive, BackgroundPlaybackService.isRunning, PlaybackCommands.hasListeners)
     }
 
     /**
-     * A widget button (main thread, from [MusicWidgetButtons]). With the app's player there, the
-     * command goes through the playback service as the notification's buttons do. Without it
-     * (the widget was drawn before the app was swiped away or killed), the widget is drawn as it
-     * is now (the last song, Play opening the app), and Play also asks Android to open the app
-     * with that song (Android may refuse to open it from here; the next tap on Play does).
+     * A widget button (main thread, from [MusicWidgetButtons]); [done] once it is handled (a
+     * redraw included). With the app's players there, the command goes through the playback
+     * service as the notification's buttons do; Android may have stopped a paused song's service
+     * in the background meanwhile, and a widget tap may start it again in the foreground
+     * ([BackgroundPlaybackService.control]). Without the players (the widget was drawn before the
+     * app was swiped away or killed), the widget is drawn as it is now (the last song, Play
+     * opening the app), and Play also asks Android to open the app with that song (Android may
+     * refuse to open it from here; the next tap on Play does).
      */
-    fun onButton(context: Context, action: String) {
+    fun onButton(context: Context, action: String, done: () -> Unit = {}) {
         val command = when (action) {
             ACTION_PLAY -> PlaybackCommand.PLAY
             ACTION_PAUSE -> PlaybackCommand.PAUSE
             ACTION_NEXT -> PlaybackCommand.NEXT
             ACTION_PREVIOUS -> PlaybackCommand.PREVIOUS
-            else -> return
+            else -> {
+                done()
+                return
+            }
         }
         val app = context.applicationContext
         if (currentLook(app).live && PlaybackCommands.hasListeners) {
-            BackgroundPlaybackService.control(app, command)
+            val state = MusicWidgetStore(app).read()
+            BackgroundPlaybackService.control(app, command, state.title, state.artist)
+            done()
             return
         }
         val store = MusicWidgetStore(app)
         val old = store.read()
         store.write(old.copy(live = false, playing = false), now = true)
-        refreshAsync(app)
+        refreshAsync(app, done)
         if (command == PlaybackCommand.PLAY && old.hasSong) {
             try {
                 app.startActivity(

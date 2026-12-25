@@ -106,10 +106,16 @@ object MusicWidgetRule {
     fun aliveHere(state: MusicWidgetState, pid: Int, processStartedAt: Long): Boolean =
         state.pid == pid && state.updatedAt >= processStartedAt
 
-    /** [alive]: [aliveHere]; [serviceRunning]: the playback service runs in this process. */
-    fun look(state: MusicWidgetState, alive: Boolean, serviceRunning: Boolean): Look {
+    /**
+     * [alive]: [aliveHere]; [serviceRunning]: the playback service runs in this process;
+     * [playersHere]: the app's players listen for commands in this process. Android stops a
+     * paused song's service about a minute after the app went to the background (it is no longer
+     * in the foreground then), while the app and its players are still there: the buttons still
+     * reach them (Play starts the service again, MusicWidget.onButton), so the widget stays live.
+     */
+    fun look(state: MusicWidgetState, alive: Boolean, serviceRunning: Boolean, playersHere: Boolean = false): Look {
         if (!state.hasSong) return Look(EMPTY_TITLE, EMPTY_SUBTITLE, hasSong = false, live = false, playing = false, artKey = "")
-        val live = state.live && alive && serviceRunning
+        val live = state.live && alive && (serviceRunning || playersHere)
         return Look(
             title = state.title.ifBlank { "Song" },
             subtitle = state.artist,

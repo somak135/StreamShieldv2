@@ -22,7 +22,10 @@ class MusicWidgetProvider : AppWidgetProvider() {
     }
 
     override fun onAppWidgetOptionsChanged(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, newOptions: Bundle) {
-        MusicWidget.refreshOne(context, appWidgetId)
+        // Resized (Android before 12 picks the layout from each widget's size): all are drawn,
+        // with the picture loaded if this process has not got it yet (a process started for this).
+        val pending: PendingResult? = goAsync()
+        MusicWidget.refreshAsync(context) { pending?.finish() }
     }
 }
 
@@ -32,6 +35,9 @@ class MusicWidgetProvider : AppWidgetProvider() {
  */
 class MusicWidgetButtons : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        MusicWidget.onButton(context, intent.action ?: return)
+        val action = intent.action ?: return
+        // A redraw may follow (a widget drawn before the app was swiped away): keep the process for it.
+        val pending: PendingResult? = goAsync()
+        MusicWidget.onButton(context, action) { pending?.finish() }
     }
 }

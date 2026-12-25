@@ -12,13 +12,18 @@ import kotlinx.coroutines.delay
  * - 401: stops, the queue is kept ([Outcome.SIGNED_OUT]: Settings says "ListenBrainz signed you out");
  * - 429, a server error, no connection: stops and keeps the queue ([Outcome.RETRY], WorkManager's
  *   backoff), unless ListenBrainz asked to wait [SHORT_RETRY_MS] or less (waited here, a few times).
+ *
+ * [stillAllowed] is asked right before every call (ListenBrainz still on, the same token, not
+ * signed out): turned off or signed out during a long run, nothing more goes out
+ * ([Outcome.STOPPED]) and what was not sent stays in the queue.
  */
 class ListenBrainzSender(
     private val queue: ScrobbleQueue,
     private val submit: (ListenType, List<Listen>) -> ListenBrainzClient.Submit,
+    private val stillAllowed: suspend () -> Boolean = { true },
     private val sleep: suspend (Long) -> Unit = { delay(it) }
 ) {
-    enum class Outcome { DONE, RETRY, SIGNED_OUT }
+    enum class Outcome { DONE, RETRY, SIGNED_OUT, STOPPED }
 
     private var calls = 0
     private var waitMs = 0L
@@ -28,7 +33,7 @@ class ListenBrainzSender(
         while (calls < MAX_CALLS) {
             val batch = queue.peek(BATCH)
             if (batch.isEmpty()) return Outcome.DONE
-            when (val result = call(batch)) {
+            when (val result = call(batch) ?: return Outcome.STOPPED) {
                 is ListenBrainzClient.Submit.Sent -> {
                     queue.remove(batch)
                     shortRetries = 0
@@ -38,7 +43,7 @@ class ListenBrainzSender(
                         queue.remove(batch)
                     } else {
                         for (listen in batch) {
-                            when (call(listOf(listen))) {
+                            when (call(listOf(listen)) ?: return Outcome.STOPPED) {
                                 is ListenBrainzClient.Submit.Sent, ListenBrainzClient.Submit.Rejected -> queue.remove(listOf(listen))
                                 ListenBrainzClient.Submit.SignedOut -> return Outcome.SIGNED_OUT
                                 is ListenBrainzClient.Submit.Retry -> return Outcome.RETRY
@@ -60,9 +65,13 @@ class ListenBrainzSender(
         return Outcome.DONE
     }
 
-    /** One call, [GAP_MS] (or what ListenBrainz asked) after the one before. */
-    private suspend fun call(listens: List<Listen>): ListenBrainzClient.Submit {
+    /**
+     * One call, [GAP_MS] (or what ListenBrainz asked) after the one before; null, without a call,
+     * when sending is no longer allowed.
+     */
+    private suspend fun call(listens: List<Listen>): ListenBrainzClient.Submit? {
         if (calls > 0) sleep(maxOf(GAP_MS, waitMs))
+        if (!stillAllowed()) return null
         waitMs = 0L
         calls++
         val result = submit(ScrobbleRule.typeFor(listens.size), listens)

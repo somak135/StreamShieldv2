@@ -405,7 +405,7 @@ class MainActivity : ComponentActivity() {
         // After the collectors above: a shared link is loaded through them. The music widget's
         // Play is acted on only when it started this screen, not when Android recreates the
         // screen from it later (Recents after the process ended).
-        val fresh = savedInstanceState == null && ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
+        val fresh = MusicWidget.actsOnLaunch(restored = savedInstanceState != null, intentFlags = intent?.flags ?: 0)
         handleIncomingIntent(intent, widgetActions = fresh)
 
         setContent {

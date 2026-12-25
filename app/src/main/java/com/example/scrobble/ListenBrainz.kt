@@ -20,7 +20,13 @@ class ListenBrainz private constructor(context: Context) {
     val store = ListenBrainzStore(app)
     /** Made on first call (the HTTP client is not needed to count or clear listens). */
     val client: ListenBrainzClient by lazy { ListenBrainzClient() }
-    val queue = ScrobbleQueue(File(app.noBackupFilesDir, QUEUE_FILE), scope, onAdded = { ListenBrainzWorker.enqueue(app) })
+    /**
+     * A new listen written starts the sender, except while ListenBrainz signed the user out (a run
+     * would only start and stop): checking the token again sends what waits ([sendWaiting]).
+     */
+    val queue = ScrobbleQueue(File(app.noBackupFilesDir, QUEUE_FILE), scope, onAdded = {
+        if (!store.account.value.signedOut) ListenBrainzWorker.enqueue(app)
+    })
 
     /** A song counted: kept until sent (also while signed out). Nothing is kept without a token. */
     fun listened(listen: Listen) {

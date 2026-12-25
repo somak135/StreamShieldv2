@@ -14,30 +14,62 @@ import com.example.R
 
 /**
  * The widget's RemoteViews for a [MusicWidgetRule.Look]: a strip (4x1: picture, title and artist,
- * previous / play-pause / next in a row) or, from [CARD_MIN_HEIGHT_DP] high, a card (4x2: picture
- * and text above, the buttons below). Android 12+ picks between the two as the widget is
- * resized; older versions get the one that fits the size the launcher reported.
+ * previous / play-pause / next in a row; [STRIP_HEIGHT_DP] high) or, from [cardMinHeightDp] high
+ * ([CARD_MIN_HEIGHT_DP] at the normal font size), a card (4x2: picture and text above, the
+ * buttons below; that high). Android's own figures for a phone: one row is 102 dp upright and
+ * 51 dp sideways, two rows 220 and 116 dp, so the strip fits one row both ways and a two-row
+ * widget is a card upright and a strip sideways. Android 12+ picks between the two as the widget
+ * is resized or turned; older versions get the one that fits each way from the sizes the
+ * launcher reported ([layoutsFor]).
  *
  * The buttons are broadcasts to [MusicWidgetButtons] (which checks at tap time that a player is
  * there); Play without one opens the app and plays the last song ([MusicWidget.ACTION_PLAY_LAST]),
  * a tap elsewhere opens the app at the song ([MusicWidget.ACTION_SHOW]).
  */
 internal object MusicWidgetViews {
-    const val CARD_MIN_HEIGHT_DP = 110
+    /**
+     * widget_music_card.xml around its top row: 12 padding + 8 + 52 play button + 12 padding,
+     * and 2 to spare. The row is the picture ([CARD_ART_DP]) or the text beside it, whichever is
+     * higher: two title lines and the artist, [CARD_TEXT_DP] at the normal font size (measured).
+     */
+    private const val CARD_FIXED_DP = 86
+    private const val CARD_ART_DP = 64
+    private const val CARD_TEXT_DP = 62
+    /** The card's height at the normal font size. */
+    const val CARD_MIN_HEIGHT_DP = CARD_FIXED_DP + CARD_ART_DP
+    /** The strip's height (widget_music_strip.xml: 3 + 44 picture + 3); one row sideways is 51 dp. */
+    const val STRIP_HEIGHT_DP = 50
     private const val MIN_WIDTH_DP = 160f
     private const val MIN_HEIGHT_DP = 40f
     /** Previous / next while nothing can be skipped: dimmed (as a disabled control). */
     const val DIMMED_ALPHA = 97
 
+    /** The card's height with the phone's font size ([fontScale]: larger text makes its top row higher). */
+    fun cardMinHeightDp(fontScale: Float): Int =
+        CARD_FIXED_DP + maxOf(CARD_ART_DP, Math.ceil(CARD_TEXT_DP * fontScale.coerceAtLeast(0.5f).toDouble()).toInt())
+
     fun build(context: Context, look: MusicWidgetRule.Look, art: Bitmap?, options: Bundle?): RemoteViews {
-        val strip = views(context, R.layout.widget_music_strip, look, art)
-        val card = views(context, R.layout.widget_music_card, look, art)
+        val cardHeight = cardMinHeightDp(context.resources.configuration.fontScale)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            return RemoteViews(mapOf(SizeF(MIN_WIDTH_DP, MIN_HEIGHT_DP) to strip, SizeF(MIN_WIDTH_DP, CARD_MIN_HEIGHT_DP.toFloat()) to card))
+            val strip = views(context, R.layout.widget_music_strip, look, art)
+            val card = views(context, R.layout.widget_music_card, look, art)
+            return RemoteViews(mapOf(SizeF(MIN_WIDTH_DP, MIN_HEIGHT_DP) to strip, SizeF(MIN_WIDTH_DP, cardHeight.toFloat()) to card))
         }
-        // Held upright, the widget is as high as the largest height the launcher reported.
-        val height = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0) ?: 0
-        return if (height >= CARD_MIN_HEIGHT_DP) card else strip
+        val (landscape, portrait) = layoutsFor(options, cardHeight)
+        if (landscape == portrait) return views(context, portrait, look, art)
+        return RemoteViews(views(context, landscape, look, art), views(context, portrait, look, art))
+    }
+
+    /**
+     * Android before 12: the layouts (sideways, upright) for a widget of the reported size.
+     * Upright it is [AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT] high, sideways
+     * [AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT] (0 when not reported: the strip).
+     */
+    fun layoutsFor(options: Bundle?, cardHeightDp: Int = CARD_MIN_HEIGHT_DP): Pair<Int, Int> {
+        fun layout(height: Int) = if (height >= cardHeightDp) R.layout.widget_music_card else R.layout.widget_music_strip
+        val upright = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0) ?: 0
+        val sideways = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) ?: 0
+        return layout(sideways) to layout(upright)
     }
 
     fun views(context: Context, layout: Int, look: MusicWidgetRule.Look, art: Bitmap?): RemoteViews {

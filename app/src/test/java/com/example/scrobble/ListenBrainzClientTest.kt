@@ -100,6 +100,26 @@ class ListenBrainzClientTest {
     }
 
     @Test
+    fun `a pasted token with characters a header cannot carry never crashes`() {
+        val valid = """{"code":200,"message":"Token valid.","valid":true,"user_name":"tester"}"""
+        // Invisible characters and line breaks copied with it are dropped, and the rest is sent.
+        assertEquals(ListenBrainzClient.TokenCheck.Valid("tester"), client(200, valid).validate("abc\u200b"))
+        assertEquals("Token abc", requests.last().header("Authorization"))
+        assertEquals(ListenBrainzClient.TokenCheck.Valid("tester"), client(200, valid).validate("\uFEFFab-c\nd\u00A0"))
+        assertEquals("Token ab-cd", requests.last().header("Authorization"))
+        // Letters a token cannot hold (OkHttp throws on them): "unknown", nothing asked.
+        val asked = requests.size
+        for (bad in listOf("é", "tokén", "ab\u0007c", "🎵", "\u200b", " ")) {
+            assertEquals(bad, ListenBrainzClient.TokenCheck.Invalid, client(200, valid).validate(bad))
+            assertEquals(bad, ListenBrainzClient.Submit.SignedOut, client(200).submit(bad, ListenType.SINGLE, listOf(listen)))
+        }
+        assertEquals(asked, requests.size)
+        assertEquals("0f1e2d3c-4b5a", ListenBrainzClient.cleanToken(" 0f1e2d3c-4b5a\r\n"))
+        assertEquals(null, ListenBrainzClient.cleanToken("0f1e\u00e9"))
+        assertEquals(null, ListenBrainzClient.cleanToken("\u200e"))
+    }
+
+    @Test
     fun `only test builds may talk to a stand-in`() {
         assertEquals("http://10.0.2.2:8767", ListenBrainzClient.apiBase("http://10.0.2.2:8767/", testBuild = true))
         assertEquals(ListenBrainzClient.BASE_URL, ListenBrainzClient.apiBase("http://10.0.2.2:8767", testBuild = false))
@@ -122,6 +142,11 @@ class ListenBrainzClientTest {
         assertEquals(WorkInfo.State.ENQUEUED, job.state)
         assertEquals(NetworkType.CONNECTED, job.constraints.requiredNetworkType)
         assertTrue(job.periodicityInfo == null)
+        // Turned off (or the token removed): the run is cancelled, and a later listen enqueues again.
+        ListenBrainzWorker.cancel(context)
+        assertEquals(WorkInfo.State.CANCELLED, WorkManager.getInstance(context).getWorkInfosForUniqueWork(ListenBrainzWorker.WORK_NAME).get().single().state)
+        ListenBrainzWorker.enqueue(context)
+        assertTrue(WorkManager.getInstance(context).getWorkInfosForUniqueWork(ListenBrainzWorker.WORK_NAME).get().any { it.state == WorkInfo.State.ENQUEUED })
         ListenBrainzWorker.resetForTest()
 
         // ListenBrainz off (the default): the run sends nothing and ends.
