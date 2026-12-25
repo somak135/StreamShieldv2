@@ -77,6 +77,8 @@ function watchPage() {
     videoId: ytInitialPlayerResponse.videoDetails.videoId,
     bg: ytInitialPlayerResponse.playabilityStatus.backgroundability
   };
+  // What YouTube's player would read when it starts (video quality tests).
+  window.__storedQualityAtStart = localStorage.getItem('yt-player-quality');
   window.__visibilityEvents = 0;
   window.__inputBlurEvents = 0;
   window.__resizeEvents = 0;
@@ -4103,6 +4105,221 @@ for (const hideShorts of [false, true]) {
     const r = await page.evaluate(() => ({ ids: window.__seq.entries.length, dislike: !!document.getElementById('ss-dislike'),
         cls: document.documentElement.classList.contains('ss-shorts-tab'), bg: !!window.__bg }));
     check('the player page: no steering, no Dislike copy, Shorts backgroundable as videos', r.ids === 3 && !r.dislike && !r.cls && r.bg, r);
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log('Video quality (config.quality)');
+// YouTube's player API as the live m.youtube.com has it (December 2026): the range asked for,
+// the levels the video has, and the quality YouTube names (the range's top; Auto: its own pick).
+const QUALITY_MOCK = `
+  window.__qCalls = [];
+  window.__q = 'hd720';
+  window.__levels = ['hd1080', 'hd720', 'large', 'medium', 'small', 'tiny', 'auto'];
+  HTMLDivElement.prototype.setPlaybackQualityRange = function (min, max) {
+    window.__qCalls.push(min + '|' + max);
+    window.__q = max === 'auto' ? 'medium' : max;
+    // YouTube keeps the choice for later videos (0: auto).
+    var h = { hd1080: 1080, hd720: 720, large: 480, medium: 360, small: 240, tiny: 144 }[max] || 0;
+    localStorage.setItem('yt-player-quality', JSON.stringify({ data: JSON.stringify({ quality: h }) }));
+  };
+  HTMLDivElement.prototype.getAvailableQualityLevels = function () { return window.__levels.slice(); };
+  HTMLDivElement.prototype.getPlaybackQuality = function () { return window.__q; };`;
+{
+    const calls = (page) => page.evaluate(() => window.__qCalls.slice());
+    const last = async (page) => (await calls(page)).slice(-1)[0];
+    const stored = (page) => page.evaluate(() => {
+        const s = localStorage.getItem('yt-player-quality');
+        return s ? JSON.parse(JSON.parse(s).data).quality : null;
+    });
+    const playingWithBuffer = (page) => page.waitForFunction(() => {
+        const v = document.querySelector('video');
+        return !v.paused && v.readyState >= 3 && v.buffered.length > 0 && v.buffered.end(v.buffered.length - 1) - v.currentTime >= 5;
+    }, null, { timeout: 5000 });
+
+    // A quality chosen for the network: YouTube's stored choice is set before its player starts,
+    // and the video is asked for it when it loads (no reload).
+    let { context, page } = await openWatchPage({ quality: 'large' }, undefined, QUALITY_MOCK);
+    await page.waitForFunction(() => window.__qCalls.length > 0, null, { timeout: 3000 }).catch(() => {});
+    const atStart = await page.evaluate(() => window.__storedQualityAtStart);
+    check("page load: YouTube's stored choice is 480p before its scripts run",
+        !!atStart && JSON.parse(JSON.parse(atStart).data).quality === 480, atStart);
+    check('the video is asked for 480p when it loads, without a reload', (await calls(page)).join() === 'auto|large', await calls(page));
+
+    // Another network (the app re-sends its config): its quality, again without a reload.
+    await page.evaluate(() => window.__streamShield.setConfig({ quality: 'hd720' }));
+    check('another network: its quality, without a reload', (await last(page)) === 'auto|hd720', await calls(page));
+    await page.evaluate(() => { window.__streamShield.setConfig({ pageShown: false }); window.__streamShield.setConfig({ pageShown: true }); });
+    check('other config changes leave the quality alone', (await calls(page)).length === 2, await calls(page));
+    await page.evaluate(() => window.__streamShield.reportState());
+    let state = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'state').pop()[1]);
+    check('reported for Diagnostics: asked and YouTube\'s quality', state.qAsk === 'hd720' && state.qNow === 'hd720' && state.qLow === false, state);
+    await page.evaluate(() => window.__streamShield.setConfig({ quality: 'auto' }));
+    check('Auto again: YouTube chooses again (auto..auto)', (await last(page)) === 'auto|auto', await calls(page));
+    await page.evaluate(() => window.__streamShield.setConfig({ quality: 'auto', appVisible: true }));
+    check('Auto: left alone after that', (await calls(page)).length === 3, await calls(page));
+    check("Auto: the app's mark on YouTube's stored choice is gone", (await page.evaluate(() => localStorage.getItem('ss-quality'))) === null);
+
+    // Only the sound: the lowest after a while (not for a glance), and the picture back when seen.
+    await page.evaluate(() => {
+        window.__streamShield.internals.setQualityTimes(300, 200);
+        window.__streamShield.setConfig({ quality: 'large' });
+        document.querySelector('video').play();
+    });
+    await playingWithBuffer(page);
+    await page.evaluate(() => window.__streamShield.setConfig({ appVisible: false }));
+    check('hidden: not switched at once', (await last(page)) === 'auto|large', await calls(page));
+    await sleep(400);
+    await page.evaluate(() => window.__streamShield.setConfig({}));     // as the heartbeat does
+    check('only the sound for a while: the lowest the video has, without a reload', (await last(page)) === 'auto|tiny', await calls(page));
+    await page.evaluate(() => window.__streamShield.reportState());
+    state = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'state').pop()[1]);
+    check('reported: the lowest while only the sound plays', state.qLow === true && state.qAsk === 'tiny', state);
+    await sleep(300);
+    await page.evaluate(() => window.__streamShield.setConfig({ appVisible: true }));
+    check('seen again while it plays: the chosen quality at once (reloaded)', (await last(page)) === 'large|large', await calls(page));
+    check('...and still playing', await page.evaluate(() => !document.querySelector('video').paused));
+
+    // PiP shows the video: never the lowest there.
+    const before = (await calls(page)).length;
+    await page.evaluate(() => window.__streamShield.setConfig({ appVisible: false, pip: true }));
+    await sleep(400);
+    await page.evaluate(() => window.__streamShield.setConfig({}));
+    check('in PiP the video is seen: no lowest', (await calls(page)).length === before, await calls(page));
+    await page.evaluate(() => window.__streamShield.setConfig({ appVisible: true, pip: false }));
+
+    // A paused video is not switched; once it plays, it is.
+    await page.evaluate(() => { document.querySelector('video').pause(); window.__streamShield.setConfig({ appVisible: false }); });
+    await sleep(400);
+    await page.evaluate(() => window.__streamShield.setConfig({}));
+    check('paused: not switched to the lowest', (await calls(page)).length === before, await calls(page));
+    await page.evaluate(() => document.querySelector('video').play());
+    await playingWithBuffer(page);
+    await page.evaluate(() => window.__streamShield.setConfig({}));
+    check('playing again: switched to the lowest', (await last(page)) === 'auto|tiny', await calls(page));
+
+    // A wait for data right after that switch: no more switches on this page (and no switch back).
+    await page.evaluate(() => document.querySelector('video').dispatchEvent(new Event('waiting')));
+    let q = await page.evaluate(() => window.__streamShield.internals.quality());
+    check('a wait for data after the switch is counted and stops further switches', q.stalls === 1 && q.blocked && q.low, q);
+    const afterStall = (await calls(page)).length;
+    await page.evaluate(() => window.__streamShield.setConfig({}));
+    check('...and the quality is kept while hidden', (await calls(page)).length === afterStall, await calls(page));
+    await sleep(300);
+    await page.evaluate(() => window.__streamShield.setConfig({ appVisible: true }));
+    check('seen again: the chosen quality', (await last(page)) === 'large|large', await calls(page));
+    await page.evaluate(() => window.__streamShield.setConfig({ appVisible: false }));
+    await sleep(400);
+    await page.evaluate(() => window.__streamShield.setConfig({}));
+    check('hidden again on that page: no switch any more', (await last(page)) === 'large|large', await calls(page));
+    await page.evaluate(() => window.__streamShield.reportState());
+    state = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'state').pop()[1]);
+    check('reported: the wait after the switch', state.qStall === 1, state);
+    await context.close();
+
+    // The heartbeat switches by itself (no timer of its own); a video without 144p gets its lowest.
+    ({ context, page } = await openWatchPage({ quality: 'hd720' }, undefined, QUALITY_MOCK + `window.__levels = ['hd720', 'large', 'small', 'auto'];`));
+    await page.evaluate(() => { window.__streamShield.internals.setQualityTimes(300, 200); document.querySelector('video').play(); });
+    await playingWithBuffer(page);
+    await page.evaluate(() => window.__streamShield.setConfig({ appVisible: false }));
+    await page.waitForFunction(() => window.__qCalls.slice(-1)[0] === 'auto|small', null, { timeout: 7000 }).catch(() => {});
+    check('the heartbeat switches to the lowest the video has (240p here)', (await last(page)) === 'auto|small', await calls(page));
+    await context.close();
+
+    // A page loaded while only the sound plays (autoplay in the background) starts at the lowest.
+    ({ context, page } = await openWatchPage({ quality: 'large', appVisible: false }, undefined, QUALITY_MOCK));
+    const hiddenStart = await page.evaluate(() => window.__storedQualityAtStart);
+    check('page loaded while hidden: YouTube starts it at 144p',
+        !!hiddenStart && JSON.parse(JSON.parse(hiddenStart).data).quality === 144, hiddenStart);
+    await page.evaluate(() => { window.__streamShield.internals.setQualityTimes(300, 200); document.querySelector('video').play(); });
+    await playingWithBuffer(page);
+    await page.evaluate(() => window.__streamShield.setConfig({ appVisible: true }));
+    check('seen: the chosen quality at once', (await last(page)) === 'large|large', await calls(page));
+    await context.close();
+
+    // The same with Auto: the picture comes back in the quality YouTube names, the next video is
+    // YouTube's choice again.
+    ({ context, page } = await openWatchPage({ appVisible: false }, undefined, QUALITY_MOCK));
+    await page.evaluate(() => { window.__streamShield.internals.setQualityTimes(300, 200); document.querySelector('video').play(); });
+    await playingWithBuffer(page);
+    await page.evaluate(() => window.__streamShield.setConfig({ appVisible: true }));
+    check('Auto, seen again: YouTube chooses, and its pick is loaded at once',
+        (await calls(page)).slice(-2).join() === 'auto|auto,medium|medium', await calls(page));
+    await page.evaluate(() => {
+        history.pushState({}, '', '/watch?v=other123456');
+        document.querySelector('video').dispatchEvent(new Event('loadedmetadata'));
+    });
+    check('Auto: the next video is YouTube\'s choice again', (await last(page)) === 'auto|auto', await calls(page));
+    await page.evaluate(() => {
+        history.pushState({}, '', '/watch?v=third123456');
+        document.querySelector('video').dispatchEvent(new Event('loadedmetadata'));
+    });
+    check('Auto: and left alone after that', (await calls(page)).slice(-2).join() === 'medium|medium,auto|auto', await calls(page));
+    await context.close();
+
+    // Auto leaves YouTube alone, also a choice made in YouTube's own menu.
+    ({ context, page } = await openWatchPage({}, undefined,
+        QUALITY_MOCK + `localStorage.setItem('yt-player-quality', JSON.stringify({ data: JSON.stringify({ quality: 1080 }) }));`));
+    await page.evaluate(() => window.__streamShield.setConfig({ pageShown: true }));
+    check('Auto: YouTube is not asked anything', (await calls(page)).length === 0, await calls(page));
+    check("Auto: YouTube's own stored choice is left as it was", (await stored(page)) === 1080, await stored(page));
+    await context.close();
+
+    // Shorts opened in the player page are left alone.
+    ({ context, page } = await openWatchPage({ quality: 'large' }, undefined, QUALITY_MOCK));
+    await page.waitForFunction(() => window.__qCalls.length > 0, null, { timeout: 3000 }).catch(() => {});
+    await page.evaluate(() => {
+        history.pushState({}, '', '/shorts/short123456');
+        document.querySelector('video').dispatchEvent(new Event('loadedmetadata'));
+        window.__streamShield.setConfig({ quality: 'hd720' });
+    });
+    check('a Short in the player page: untouched', (await calls(page)).join() === 'auto|large', await calls(page));
+    await page.evaluate(() => window.__streamShield.reportState());
+    state = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'state').pop()[1]);
+    check('a Short: no quality reported', state.qNow === '', state);
+    await context.close();
+
+    // YouTube Music's songs are left alone, and so is its stored choice.
+    ({ context, page } = await openWatchPage({ quality: 'large' }, 'https://music.youtube.com/watch?v=abc123def45', QUALITY_MOCK));
+    await page.evaluate(() => { window.__streamShield.setConfig({ quality: 'hd720', appVisible: false }); document.querySelector('video').play(); });
+    await sleep(300);
+    await page.evaluate(() => window.__streamShield.reportState());
+    state = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'state').pop()[1]);
+    check('YouTube Music: songs untouched', (await calls(page)).length === 0 && (await stored(page)) === null && state.qNow === '',
+        { calls: await calls(page), stored: await stored(page), qNow: state.qNow });
+    await context.close();
+
+    // The Shorts tab (its own page) is left alone too.
+    ({ context, page } = await openShortsPage({ quality: 'large' }, QUALITY_MOCK));
+    await sleep(300);
+    check('the Shorts tab: untouched', (await calls(page)).length === 0 && (await stored(page)) === null,
+        { calls: await calls(page), stored: await stored(page) });
+    await context.close();
+
+    // The lowest is never left behind for what plays next: the app closed while only the sound
+    // played (the Shorts tab, which shares YouTube's stored choice, must not start at 144p) ...
+    const leftLow = `localStorage.setItem('yt-player-quality', JSON.stringify({ data: JSON.stringify({ quality: 144 }) }));
+        localStorage.setItem('ss-quality', 'tiny'); localStorage.setItem('ss-quality-low', '1');`;
+    ({ context, page } = await openShortsPage({}, QUALITY_MOCK + leftLow));
+    check('the Shorts tab after the app was closed on the lowest: YouTube chooses again',
+        (await stored(page)) === null && (await page.evaluate(() => localStorage.getItem('ss-quality-low'))) === null);
+    await context.close();
+    ({ context, page } = await openShortsPage({}, QUALITY_MOCK +
+        `localStorage.setItem('yt-player-quality', JSON.stringify({ data: JSON.stringify({ quality: 480 }) })); localStorage.setItem('ss-quality', 'large');`));
+    check('the Shorts tab: a chosen quality (not the lowest) is left as it is', (await stored(page)) === 480);
+    await context.close();
+    // ... nor when the player page left the video for a Short while only the sound played.
+    ({ context, page } = await openWatchPage({ quality: 'large' }, undefined, QUALITY_MOCK));
+    await page.evaluate(() => { window.__streamShield.internals.setQualityTimes(300, 200); document.querySelector('video').play(); });
+    await playingWithBuffer(page);
+    await page.evaluate(() => window.__streamShield.setConfig({ appVisible: false }));
+    await sleep(400);
+    await page.evaluate(() => window.__streamShield.setConfig({}));
+    const lowMark = await page.evaluate(() => localStorage.getItem('ss-quality-low'));
+    await page.evaluate(() => { history.pushState({}, '', '/shorts/short123456'); window.__streamShield.setConfig({ appVisible: true }); });
+    check('left for a Short on the lowest, seen again: YouTube\'s stored choice is the chosen one again',
+        lowMark === '1' && (await stored(page)) === 480 && (await page.evaluate(() => localStorage.getItem('ss-quality-low'))) === null,
+        { lowMark, stored: await stored(page) });
     await context.close();
 }
 

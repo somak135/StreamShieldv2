@@ -66,7 +66,17 @@ data class WebVideoState(
     val freshLoad: Boolean = false,
     val domMs: Int = -1,
     val controlsMs: Int = -1,
-    val pageMs: Int = -1
+    val pageMs: Int = -1,
+    /**
+     * Video quality (Settings → Diagnostics, [VideoQuality.diagnosticsLine]): what the page asked
+     * YouTube for (its level name; blank: left to YouTube), whether that was the lowest while only
+     * the sound plays, YouTube's own quality now (player.getPlaybackQuality(); blank on YouTube
+     * Music and Shorts) and how often playback waited for data soon after a switch to the lowest.
+     */
+    val qualityAsked: String = "",
+    val qualityLow: Boolean = false,
+    val qualityNow: String = "",
+    val qualityLowStalls: Int = 0
 ) {
     /** Best known duration: the player response's length, else the media element's. */
     val bestDurationSec: Int get() = if (lengthSec > 0) lengthSec else durationSec

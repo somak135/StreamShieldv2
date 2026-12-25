@@ -31,11 +31,13 @@ import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.semantics.Role
 import com.example.data.SleepRule
+import com.example.data.VideoQuality
 import com.example.data.durationLabel
 import kotlinx.coroutines.launch
 import androidx.compose.material.icons.filled.CheckBox
@@ -358,6 +360,103 @@ fun AskLanguageSheet(language: String, onSelect: (name: String) -> Unit, onDismi
                         }
                         .testTag("ask_language_${lang.name}")
                 )
+            }
+        }
+    }
+}
+
+/**
+ * Settings → Playback → Video quality: one list for Wi-Fi and one for mobile data
+ * ([VideoQuality]), as YouTube's own quality preferences have. A choice applies at once and the
+ * sheet stays open for the other list (Back or a swipe closes it); the chosen one is bold with a
+ * check mark, as in [StillWatchingSheet].
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VideoQualitySheet(
+    wifi: VideoQuality,
+    mobile: VideoQuality,
+    onSelect: (wifi: Boolean, quality: VideoQuality) -> Unit,
+    onDismiss: () -> Unit
+) {
+    // Opened fully: half open, the mobile data list would be below the edge.
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = state,
+        shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        // Scrolls on a short (landscape) screen.
+        Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp).testTag("video_quality_sheet")) {
+            Text(
+                "Video quality",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
+            Text(
+                "Videos play in this quality, or the nearest lower one they have. While only the sound " +
+                    "plays, they drop to the lowest to save data and battery.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+            )
+            VideoQualityChoices("On Wi-Fi", null, VideoQuality.WIFI_CHOICES, wifi, "wifi") { onSelect(true, it) }
+            VideoQualityChoices(
+                "On mobile data",
+                "Also a phone's hotspot and Wi-Fi set as metered",
+                VideoQuality.MOBILE_CHOICES,
+                mobile,
+                "mobile"
+            ) { onSelect(false, it) }
+        }
+    }
+}
+
+/** One of [VideoQualitySheet]'s lists: a heading, an optional note and the choices as radio rows. */
+@Composable
+private fun VideoQualityChoices(
+    title: String,
+    note: String?,
+    choices: List<VideoQuality>,
+    selected: VideoQuality,
+    tag: String,
+    onSelect: (VideoQuality) -> Unit
+) {
+    Text(
+        title,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp)
+    )
+    if (note != null) {
+        Text(
+            note,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 20.dp)
+        )
+    }
+    Column(modifier = Modifier.selectableGroup().padding(top = 4.dp)) {
+        choices.forEach { q ->
+            val chosen = q == selected
+            // The row is a selectable radio button, so TalkBack already says "selected".
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .selectable(selected = chosen, role = Role.RadioButton) { onSelect(q) }
+                    .padding(horizontal = 20.dp)
+                    .testTag("video_quality_${tag}_${q.key}")
+            ) {
+                Text(
+                    if (q == VideoQuality.AUTO) "Auto (YouTube chooses)" else q.label,
+                    fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal,
+                    modifier = Modifier.weight(1f)
+                )
+                if (chosen) Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.flareTint())
             }
         }
     }

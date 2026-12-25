@@ -61,7 +61,12 @@ object AdBlockShieldEngine {
         /** "Ask about this video" is on: the page shows the ✦ button under videos. */
         ask: Boolean = false,
         /** The Shorts tab: the app's own Shorts its feed starts with (ShortsTab.startQueue). */
-        shortsQueue: List<String> = emptyList()
+        shortsQueue: List<String> = emptyList(),
+        /**
+         * Video quality for the current network: YouTube's level name ([VideoQuality.level]),
+         * "auto" to leave YouTube's own choice. Only the player page applies it.
+         */
+        quality: String = "auto"
     ): String {
         // Only the player page plays in the background, in PiP and with the app's speed; the
         // Shorts tab plays only while it is on screen, at YouTube's own speed.
@@ -87,6 +92,7 @@ object AdBlockShieldEngine {
             .put("hideShorts", prefs.hideShorts && !shorts)
             .put("originalAudio", prefs.originalAudio)
             .put("shortsQueue", JSONArray(if (shorts) shortsQueue else emptyList<String>()))
+            .put("quality", if (player) quality else "auto")
             .toString()
     }
 }

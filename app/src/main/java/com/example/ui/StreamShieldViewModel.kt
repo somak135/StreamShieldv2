@@ -75,6 +75,8 @@ import com.example.recommend.YouTubeDestinations
 import com.example.data.formatAgo
 import com.example.data.ResumeRule
 import com.example.data.SleepRule
+import com.example.data.NetworkKind
+import com.example.data.VideoQuality
 import coil.imageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
@@ -984,6 +986,17 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     // ---- downloaded songs when the connection is gone (FallbackRule) and the up-next cache ----
     private val network = NetworkMonitor(application)
 
+    /** Whether the phone's network costs data: which "Video quality" choice applies. */
+    val networkKind: StateFlow<NetworkKind> get() = network.kind
+
+    /**
+     * The video quality the player page applies now: YouTube's level name for the choice on the
+     * current network ("auto": YouTube's own). Eager: the page reads its config at document start.
+     */
+    val pageQuality: StateFlow<String> = combine(preferences, network.kind) { p, kind ->
+        VideoQuality.forNetwork(p.qualityWifi, p.qualityMobile, kind).level
+    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, VideoQuality.AUTO.level)
+
     // ---- Ask about this video (optional, the user's own Gemini key; ai/AskController) ----
     private val geminiKeys = com.example.ai.GeminiKeyStore(application)
     private val _askTranscriptRequests = MutableSharedFlow<String>(extraBufferCapacity = 2)
@@ -1870,6 +1883,14 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     /** "Original audio and titles": applies to videos opened from now on (shield.js). */
     fun toggleOriginalAudio(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setOriginalAudio(enabled) }
+    }
+
+    /**
+     * "Video quality" on Wi-Fi ([wifi] true) or on mobile data. The page gets it with its config
+     * ([pageQuality]) and the playing video changes once what it has already loaded has played.
+     */
+    fun setVideoQuality(wifi: Boolean, quality: VideoQuality) {
+        viewModelScope.launch { prefsRepo.setVideoQuality(wifi, quality) }
     }
 
     /** The page reported YouTube's bot check for the video on it (the bridge posts this to the main thread). */

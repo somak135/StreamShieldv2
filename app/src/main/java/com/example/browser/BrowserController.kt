@@ -647,11 +647,18 @@ class BrowserController(
                 combine(
                     viewModel.preferences, viewModel.isInPipMode, viewModel.appVisible, viewModel.playerPullMode, viewModel.playerPageCovered
                 ) { prefs, pip, visible, pull, covered ->
-                    { hold: Boolean -> AdBlockShieldEngine.configJson(prefs, pip, appVisible = visible, pull = pull, pageShown = !covered, hold = hold, ask = prefs.askEnabled) }
+                    { hold: Boolean, quality: String ->
+                        AdBlockShieldEngine.configJson(
+                            prefs, pip, appVisible = visible, pull = pull, pageShown = !covered, hold = hold, ask = prefs.askEnabled,
+                            quality = quality
+                        )
+                    }
                 },
                 // Downloaded songs playing in the page's place: the page stays silent (see shield.js).
-                viewModel.playbackSource
-            ) { json, source -> json(source == PlaybackSource.OFFLINE) }
+                viewModel.playbackSource,
+                // The quality chosen for the network in use (Wi-Fi / mobile data): re-sent when either changes.
+                viewModel.pageQuality
+            ) { json, source, quality -> json(source == PlaybackSource.OFFLINE, quality) }
                 .distinctUntilChanged().collect { pushConfig(it) }
         }
         activity.lifecycleScope.launch {
@@ -701,7 +708,8 @@ class BrowserController(
             pull = viewModel.playerPullMode.value,
             pageShown = !viewModel.playerPageCovered.value,
             hold = viewModel.playbackSource.value == PlaybackSource.OFFLINE,
-            ask = viewModel.preferences.value.askEnabled
+            ask = viewModel.preferences.value.askEnabled,
+            quality = viewModel.pageQuality.value
         )
 
     private fun pushConfig(json: String = currentConfigJson()) {
@@ -1269,7 +1277,11 @@ class BrowserController(
                     freshLoad = o.optBoolean("fresh"),
                     domMs = o.optInt("domMs", -1),
                     controlsMs = o.optInt("ctlMs", -1),
-                    pageMs = o.optInt("listMs", -1)
+                    pageMs = o.optInt("listMs", -1),
+                    qualityAsked = o.optString("qAsk"),
+                    qualityLow = o.optBoolean("qLow"),
+                    qualityNow = o.optString("qNow"),
+                    qualityLowStalls = o.optInt("qStall")
                 )
             } catch (_: Exception) {
                 null
