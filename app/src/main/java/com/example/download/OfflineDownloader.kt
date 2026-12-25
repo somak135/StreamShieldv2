@@ -17,8 +17,11 @@ import org.schabi.newpipe.extractor.stream.StreamInfo
 import java.io.File
 import java.io.IOException
 
-/** How one download attempt ended. */
-enum class DownloadOutcome { DONE, RETRY, FAILED, SKIPPED }
+/**
+ * How one download attempt ended. [REPLACED]: a smart download asked for by hand while it was
+ * fetched; the regular download that took its row fetches its own file (OfflineDownloader.markSaved).
+ */
+enum class DownloadOutcome { DONE, RETRY, FAILED, SKIPPED, REPLACED }
 
 /**
  * Downloads one offline item: finds its streams, fetches them, merges / remuxes them and saves
@@ -53,7 +56,8 @@ class OfflineDownloader(
                 return DownloadOutcome.SKIPPED
             }
             var plan = choosePlan(info, item) ?: throw IOException("No downloadable stream for this video")
-            val (title, channel) = keptNames(item, info.name, info.uploaderName)
+            // The title shown while it downloads; the names it is saved under are read when it is saved.
+            val title = keptNames(item, info.name, info.uploaderName).first
             // The file is named after YouTube's title, as always.
             val fileTitle = info.name.orEmpty().ifBlank { item.title }
 
@@ -135,32 +139,22 @@ class OfflineDownloader(
             } else {
                 OfflineStorage.savePublic(context, result, fileTitle, container, audioOnly)
             }
-            if (dao.getItem(itemId) == null) {
-                // Deleted while it was being fetched: do not leave a file nothing refers to.
-                OfflineStorage.delete(context, location)
-                cleanTemp(tempBase)
-                throw CancellationException("Download deleted")
-            }
+            // Deleted while it was being fetched, or asked for by hand while it was a smart download
+            // (now a regular download, which fetches its own file): do not leave a file nothing
+            // refers to, nor overwrite the regular download.
+            val row = dao.getItem(itemId)
+            if (row == null || row.origin != item.origin) return dropSaved(location, tempBase, deleted = row == null)
             OfflineStorage.saveThumbnail(context, item.videoId)
-            dao.markDone(
-                id = itemId,
-                location = location,
-                mimeType = OfflineStorage.mimeType(container, audioOnly),
-                qualityLabel = label,
-                size = result.length(),
-                completedAt = System.currentTimeMillis(),
-                title = title,
-                channelName = channel,
-                durationSec = if (duration > 0) duration.toInt() else item.durationSec,
-                // A smart download is a song for ListenBrainz only on an "Artist - Topic" channel.
-                smartSong = ScrobbleRule.isArtTrackChannel(channel)
-            )
-            onProgress(title, 1f)
+            val seconds = if (duration > 0) duration.toInt() else item.durationSec
+            val (savedTitle, savedChannel) = markSaved(
+                dao, item, info.name, info.uploaderName, location, OfflineStorage.mimeType(container, audioOnly), label,
+                result.length(), seconds, System.currentTimeMillis()
+            ) ?: return dropSaved(location, tempBase, deleted = dao.getItem(itemId) == null)
+            onProgress(savedTitle, 1f)
             cleanTemp(tempBase)
             // A song's lyrics are kept with it, for playing without a connection ("Synced lyrics" on).
             if (item.isMusic) {
-                val seconds = if (duration > 0) duration.toInt() else item.durationSec
-                keepLyrics(com.example.lyrics.LyricsSong(item.videoId, title, channel, seconds))
+                keepLyrics(com.example.lyrics.LyricsSong(item.videoId, savedTitle, savedChannel, seconds))
             }
             return DownloadOutcome.DONE
         } catch (e: CancellationException) {
@@ -242,6 +236,17 @@ class OfflineDownloader(
 
     private fun cleanTemp(tempBase: File) = deleteTemp(tempBase)
 
+    /**
+     * A file saved for a row that is gone ([deleted]: stopped, as before) or that became another
+     * kind of download while it was fetched ([DownloadOutcome.REPLACED]) is deleted.
+     */
+    private fun dropSaved(location: String, tempBase: File, deleted: Boolean): DownloadOutcome {
+        OfflineStorage.delete(context, location)
+        cleanTemp(tempBase)
+        if (deleted) throw CancellationException("Download deleted")
+        return DownloadOutcome.REPLACED
+    }
+
     companion object {
         /**
          * Progress is written to the library this often (each write refreshes the downloads
@@ -257,7 +262,7 @@ class OfflineDownloader(
          * video's YouTube title is "Artist - Song (Official Video)" by the uploader. Smart
          * downloads take YouTube's: their names come from the library or YouTube's lists, which
          * are no better; only those on an "Artist - Topic" channel (Art Tracks, titled with the
-         * song's own title) are songs for ListenBrainz ([OfflineDao.markDone]'s `smartSong`).
+         * song's own title) are songs for ListenBrainz ([markSaved]).
          * Blank names are filled from the other side.
          */
         internal fun keptNames(item: OfflineItemEntity, youTubeTitle: String?, youTubeChannel: String?): Pair<String, String> {
@@ -265,6 +270,46 @@ class OfflineDownloader(
             val title = if (keep && item.title.isNotBlank()) item.title else youTubeTitle.orEmpty().ifBlank { item.title }
             val channel = if (keep && item.channelName.isNotBlank()) item.channelName else youTubeChannel.orEmpty().ifBlank { item.channelName }
             return title to channel
+        }
+
+        /**
+         * Marks [item]'s download (fetched as [item] was then) done, saved at [location], under
+         * the [keptNames] of the row as it is now: a download asked for again in the Music tab
+         * while it was fetched keeps YouTube Music's names, not YouTube's. A smart download is a
+         * song for ListenBrainz only on an Art Track's channel (by NewPipe's uploader,
+         * [ScrobbleRule.isArtTrackChannel]). Only while the row is still of the kind it was
+         * fetched as ([OfflineDao.markDone]): returns the names saved, or null when the row is gone
+         * or became another kind of download (a smart download asked for by hand), whose row this
+         * leaves alone; the file is then the caller's to delete.
+         */
+        internal suspend fun markSaved(
+            dao: OfflineDao,
+            item: OfflineItemEntity,
+            youTubeTitle: String?,
+            youTubeChannel: String?,
+            location: String,
+            mimeType: String,
+            qualityLabel: String,
+            size: Long,
+            durationSec: Int,
+            completedAt: Long
+        ): Pair<String, String>? {
+            val row = dao.getItem(item.id)?.takeIf { it.origin == item.origin } ?: return null
+            val (title, channel) = keptNames(row, youTubeTitle, youTubeChannel)
+            val changed = dao.markDone(
+                id = item.id,
+                origin = item.origin,
+                location = location,
+                mimeType = mimeType,
+                qualityLabel = qualityLabel,
+                size = size,
+                completedAt = completedAt,
+                title = title,
+                channelName = channel,
+                durationSec = durationSec,
+                smartSong = ScrobbleRule.isArtTrackChannel(channel)
+            )
+            return if (changed > 0) title to channel else null
         }
 
         /** Manual and smart downloads of the same song use separate temp files. */

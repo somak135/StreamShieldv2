@@ -9,6 +9,7 @@ import com.example.download.OfflineDownloader
 import com.example.download.RankedSong
 import com.example.download.SmartDownloads
 import com.example.download.SongInfo
+import com.example.offline.QueueSong
 import com.example.offline.UpNextCache
 import com.example.recommend.MusicSong
 import com.example.recommend.MusicSource
@@ -121,7 +122,10 @@ class ScrobbleRuleTest {
             "Topic Band" to false,
             "Daft Punk - Topics" to false,
             "Daft Punk - topic" to false,
-            "" to false
+            "" to false,
+            // Compilations' songs: the artist would be "Various Artists".
+            "Various Artists - Topic" to false,
+            "The Various Artists - Topic" to true
         )
         for ((channel, song) in channels) assertEquals(channel, song, ScrobbleRule.isArtTrackChannel(channel))
 
@@ -136,6 +140,7 @@ class ScrobbleRuleTest {
         assertTrue(musicVideo.isSmart && musicVideo.isMusic)
         assertFalse(musicVideo.fromMusicTab)
         assertFalse(chosen("Singer - Song (Official Video)", "Universal Music", SmartSection.YOUR_MUSIC).fromMusicTab)
+        assertFalse(chosen("Song", "Various Artists - Topic", SmartSection.DISCOVER).fromMusicTab)
 
         // Played (after the download, under NewPipe's names, OfflineDao.markDone's smartSong): the
         // Art Track goes to ListenBrainz as the song by the artist, the music video never.
@@ -148,6 +153,38 @@ class ScrobbleRuleTest {
         // Downloaded again from the player showing it, the music video is no song either.
         assertFalse(downloadTargetOf(played(doneMusicVideo)).fromMusicTab)
         assertTrue(downloadTargetOf(played(doneArtTrack)).fromMusicTab)
+    }
+
+    @Test
+    fun `up-next songs are songs under the queue's names or an Art Track's`() {
+        // YouTube Music's queue gave both names: a song, whatever YouTube calls the video.
+        val queued = QueueSong("vid00000004", "Song", "Singer", "UCx", 200)
+        assertEquals(queued to true, UpNextCache.named(queued, "Singer - Song (Official Video)", "SingerVEVO"))
+        // A name the queue left blank comes from YouTube: still a song on an Art Track's channel
+        // (its YouTube title is the song's)...
+        assertEquals(
+            queued.copy(artist = "Singer - Topic") to true,
+            UpNextCache.named(queued.copy(artist = ""), "Song", "Singer - Topic")
+        )
+        assertEquals(
+            queued.copy(title = "Song", artist = "Singer - Topic") to true,
+            UpNextCache.named(queued.copy(title = "", artist = ""), "Song", "Singer - Topic")
+        )
+        // ...but a music video's YouTube names are not a song's title and artist.
+        assertEquals(
+            queued.copy(artist = "SingerVEVO") to false,
+            UpNextCache.named(queued.copy(artist = ""), "Singer - Song (Official Video)", "SingerVEVO")
+        )
+        assertEquals(
+            queued.copy(title = "Singer - Song (Official Video)") to false,
+            UpNextCache.named(queued.copy(title = ""), "Singer - Song (Official Video)", "SingerVEVO")
+        )
+        assertFalse(UpNextCache.named(queued.copy(artist = ""), "Song", "Various Artists - Topic").second)
+        assertFalse(UpNextCache.named(queued.copy(artist = ""), null, null).second)
+        // Played from the cache, only the songs go to ListenBrainz.
+        val cached = download(UpNextCache.ORIGIN, fromMusicTab = false)
+        assertFalse(played(cached).isListenBrainzSong)
+        assertTrue(played(cached).isSong)
     }
 
     @Test

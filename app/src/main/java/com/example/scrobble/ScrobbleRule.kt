@@ -28,14 +28,17 @@ enum class ListenType(val key: String) { SINGLE("single"), IMPORT("import"), PLA
  * - songs only, so the public record stays right: songs on YouTube Music's page, and downloaded
  *   songs from YouTube Music's side of the app ([com.example.data.WebVideoState.isListenBrainzSong],
  *   [com.example.data.OfflineItemEntity.fromMusicTab]): downloaded in the Music tab; the up-next
- *   cache (YouTube Music's own queue, with the names it shows there, as a play on its page); and
- *   smart downloads that are YouTube Music songs, those on YouTube's "Artist - Topic" channel
- *   ([isArtTrackChannel]: its Art Tracks, the songs YouTube Music plays, carry the song's own
- *   title). Never videos played in the normal player (music videos included), never a music video
- *   downloaded there, never a music video a smart download picked (from the library's music,
- *   YouTube's related lists or a music channel's uploads; saved as "Artist - Song (Official
- *   Video)" by an artist's or label's channel): their YouTube title and channel are not a song's
- *   title and artist (the owner's decisions of 25 Dec 2026). Never Shorts;
+ *   cache (YouTube Music's own queue, with the names it shows there, as a play on its page; a song
+ *   whose title or artist the queue left blank, named from YouTube instead, only on an
+ *   "Artist - Topic" channel: [com.example.offline.UpNextCache.named]); and smart downloads that
+ *   are YouTube Music songs, those on YouTube's "Artist - Topic" channel ([isArtTrackChannel]: its
+ *   Art Tracks, the songs YouTube Music plays, carry the song's own title; not "Various Artists -
+ *   Topic", whose songs would go out under the artist "Various Artists"). Never videos played in
+ *   the normal player (music videos included), never a music video downloaded there, never a music
+ *   video a smart download picked (from the library's music, YouTube's related lists or a music
+ *   channel's uploads; saved as "Artist - Song (Official Video)" by an artist's or label's
+ *   channel): their YouTube title and channel are not a song's title and artist (the owner's
+ *   decisions of 25 Dec 2026). Never Shorts;
  * - [MIN_DURATION_SEC] to [MAX_DURATION_SEC] long (DJ sets, podcasts and long mixes filed as
  *   music are left out);
  * - a play counts once half the song, or [CAP_SEC] (4 minutes), was really listened to,
@@ -106,14 +109,31 @@ object ScrobbleRule {
     const val TOPIC_CHANNEL_END = " - Topic"
 
     /**
-     * [channel] is YouTube's channel for an artist's songs ("Artist - Topic"), where its Art Tracks
-     * are: the songs YouTube Music plays, titled with the song's own title. A smart download is a
-     * song for ListenBrainz only then (SmartDownloads when it is chosen, OfflineDownloader when it
-     * is saved under NewPipe's names; the same test in SQL:
-     * [com.example.data.OfflineDao.markSmartSongs]). Exact, as YouTube names those channels; a
-     * music video's channel (the artist's own, a label's, "ArtistVEVO") is not one.
+     * YouTube's Topic channel for compilations' songs: an Art Track there has the song's title, but
+     * its "artist" would be "Various Artists", which is no artist for ListenBrainz.
      */
-    fun isArtTrackChannel(channel: String): Boolean = channel.endsWith(TOPIC_CHANNEL_END)
+    const val VARIOUS_ARTISTS_CHANNEL = "Various Artists - Topic"
+
+    /**
+     * [channel] is YouTube's channel for one artist's songs ("Artist - Topic"), where its Art Tracks
+     * are: the songs YouTube Music plays, titled with the song's own title, the channel naming the
+     * artist. Not [VARIOUS_ARTISTS_CHANNEL]. A smart download is a song for ListenBrainz only then
+     * (SmartDownloads when it is chosen, OfflineDownloader when it is saved under NewPipe's names),
+     * and so is an up-next song whose names YouTube Music's queue did not give
+     * ([com.example.offline.UpNextCache.named]). Exact, as YouTube names those channels; a music
+     * video's channel (the artist's own, a label's, "ArtistVEVO") is not one. The same test in
+     * SQL is [ART_TRACK_CHANNEL_SQL]: change the two together.
+     */
+    fun isArtTrackChannel(channel: String): Boolean =
+        channel.endsWith(TOPIC_CHANNEL_END) && channel != VARIOUS_ARTISTS_CHANNEL
+
+    /**
+     * [isArtTrackChannel] in SQL, on `offline_items.channelName` (`GLOB` is exact and
+     * case-sensitive, as [String.endsWith]), 1 or 0: [com.example.data.OfflineDao.markSmartSongs]
+     * and MIGRATION_9_10 mark smart downloads with it.
+     */
+    const val ART_TRACK_CHANNEL_SQL =
+        "(channelName GLOB '*$TOPIC_CHANNEL_END' AND channelName <> '$VARIOUS_ARTISTS_CHANNEL')"
 
     private val TOPIC_SUFFIX = Regex("(^|\\s)-\\s*Topic$")
 

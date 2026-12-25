@@ -8,6 +8,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import com.example.scrobble.ScrobbleRule
 import kotlinx.coroutines.flow.Flow
 
 /*
@@ -53,11 +54,12 @@ data class OfflineItemEntity(
     /**
      * A song from YouTube Music's side of the app (database version 10): downloaded in the Music
      * tab (YouTube Music's page in the player, or the Music tab's Quick picks), a smart download
-     * that is a YouTube Music song (on an "Artist - Topic" channel,
+     * that is a YouTube Music song (on one artist's "Artist - Topic" channel,
      * [com.example.scrobble.ScrobbleRule.isArtTrackChannel]: set when it is chosen, again when it
-     * is saved under NewPipe's names ([OfflineDao.markDone]), and fixed for older rows
-     * ([OfflineDao.markSmartSongs])), or a song of the up-next cache (never stored). ListenBrainz
-     * hears only of these downloads (the owner's decision, 25 Dec 2026;
+     * is saved under NewPipe's names ([OfflineDao.markDone]), and fixed once for older rows
+     * ([OfflineDao.markSmartSongs])), or a song of the up-next cache (never stored; named by
+     * YouTube Music's queue, or on an Art Track's channel: [com.example.offline.UpNextCache.named]).
+     * ListenBrainz hears only of these downloads (the owner's decision, 25 Dec 2026;
      * [com.example.scrobble.ScrobbleRule]). A music video downloaded in the normal player, or
      * picked by smart downloads, is still music ([isMusic]: Music Recap, recommendations, the
      * music widget, standing in for YouTube Music without a connection), but its title and
@@ -147,16 +149,21 @@ interface OfflineDao {
      * A finished download, saved under [title] and [channelName]. [smartSong]: for a smart
      * download, whether it is a song for ListenBrainz under those names
      * ([com.example.scrobble.ScrobbleRule.isArtTrackChannel]); other downloads keep their
-     * [OfflineItemEntity.fromMusicTab] (it may have been set meanwhile).
+     * [OfflineItemEntity.fromMusicTab] (it may have been set meanwhile). Only while the row is
+     * still of [origin], the kind the download was fetched as: a smart download asked for by hand
+     * meanwhile became a regular download (its own file, perhaps YouTube Music's names), which
+     * this must not overwrite. Returns the rows changed: 0 when the row is gone or changed kind.
      */
     @Query(
         "UPDATE offline_items SET status = 'DONE', error = '', location = :location, mimeType = :mimeType, " +
             "qualityLabel = :qualityLabel, totalBytes = :size, downloadedBytes = :size, completedAt = :completedAt, " +
             "title = :title, channelName = :channelName, durationSec = :durationSec, " +
-            "fromMusicTab = CASE WHEN origin = 'SMART' THEN :smartSong ELSE fromMusicTab END WHERE id = :id"
+            "fromMusicTab = CASE WHEN origin = 'SMART' THEN :smartSong ELSE fromMusicTab END " +
+            "WHERE id = :id AND origin = :origin"
     )
     suspend fun markDone(
         id: String,
+        origin: String,
         location: String,
         mimeType: String,
         qualityLabel: String,
@@ -166,18 +173,18 @@ interface OfflineDao {
         channelName: String,
         durationSec: Int,
         smartSong: Boolean
-    )
+    ): Int
 
     /**
-     * Smart downloads are songs for ListenBrainz only on an "Artist - Topic" channel
-     * ([com.example.scrobble.ScrobbleRule.isArtTrackChannel]; `GLOB` is the same exact,
-     * case-sensitive test). Fixes rows marked before that rule (database version 10 first marked
-     * every smart download); run once per start, it changes nothing after that. Returns the rows
-     * changed.
+     * Smart downloads are songs for ListenBrainz only on one artist's "Artist - Topic" channel
+     * ([ScrobbleRule.ART_TRACK_CHANNEL_SQL], the SQL form of [ScrobbleRule.isArtTrackChannel]).
+     * Fixes rows marked before that rule (the first database version 10 marked every smart
+     * download). Run once (StreamShieldViewModel, behind a flag), so that a later rule marking
+     * smart downloads from another signal is not undone at every start. Returns the rows changed.
      */
     @Query(
-        "UPDATE offline_items SET fromMusicTab = (channelName GLOB '* - Topic') " +
-            "WHERE origin = 'SMART' AND fromMusicTab != (channelName GLOB '* - Topic')"
+        "UPDATE offline_items SET fromMusicTab = " + ScrobbleRule.ART_TRACK_CHANNEL_SQL + " " +
+            "WHERE origin = 'SMART' AND fromMusicTab != " + ScrobbleRule.ART_TRACK_CHANNEL_SQL
     )
     suspend fun markSmartSongs(): Int
 

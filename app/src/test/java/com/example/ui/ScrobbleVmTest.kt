@@ -183,6 +183,9 @@ class ScrobbleVmTest {
         settle({ queue.count() == 2 })
         vm.playDownloaded(download("songIIIIII1", OfflineOrigin.SMART, fromMusicTab = true))
         settle({ queue.count() == 3 })
+        // A late listen of the normal player's download would show here.
+        settle(maxMs = 300)
+        assertEquals(3, queue.count())
         val listens = queue.peek(5)
         assertEquals(listOf("Page song", "Title songHHHHHH1", "Title songIIIIII1"), listens.map { it.track })
         assertEquals(listOf("music.youtube.com", "", ""), listens.map { it.service })
@@ -219,8 +222,22 @@ class ScrobbleVmTest {
         assertEquals(before, queue.count())
         vm.playDownloaded(row(artTrack))
         settle({ queue.count() == before + 1 })
-        val listen = queue.peek(before + 5).last()
+        // A late listen of the music video would show here: only the Art Track is queued.
+        settle(maxMs = 300)
+        assertEquals(before + 1, queue.count())
+        val listens = queue.peek(before + 5)
+        assertTrue(listens.none { it.track.contains("Official Video") })
+        val listen = listens.last()
         assertEquals("Smart song" to "Singer", listen.track to listen.artist)
+
+        // The fix runs once: a smart download marked as a song later (by another rule) keeps its
+        // mark at the next start.
+        val later = download("smartLTR001", OfflineOrigin.SMART, fromMusicTab = true).copy(channelName = "Singer")
+        runBlocking { dao.upsertItem(later) }
+        val next = newViewModel()
+        settle({ next.preferencesLoaded.value })
+        settle(maxMs = 300)
+        assertTrue(row(later).fromMusicTab)
     }
 
     @Test

@@ -453,9 +453,11 @@ class LibraryTest {
                             "('$id', '${id.substringBefore(':')}', 'Title', '', '$channel', 200, $music, $audio, " +
                             "0, '', '$origin', 'DONE', 1, 1, '/nowhere', 'audio/mp4', '', 1000, 2000, '', 0)"
                     )
-                    // Smart downloads (an Art Track, a music video), then a song and a video downloaded by hand.
+                    // Smart downloads (an Art Track, a music video, a compilation's song), then a song
+                    // and a video downloaded by hand.
                     download("smart000001:a", "SMART", music = 1, audio = 1, channel = "Singer - Topic")
                     download("smart000002:a", "SMART", music = 1, audio = 1, channel = "SingerVEVO")
+                    download("smart000003:a", "SMART", music = 1, audio = 1, channel = "Various Artists - Topic")
                     download("songs000001:a", "MANUAL", music = 1, audio = 1, channel = "Singer - Topic")
                     download("video000001:v", "MANUAL", music = 0, audio = 0)
                 }
@@ -473,22 +475,23 @@ class LibraryTest {
             .allowMainThreadQueries()
             .build()
         val offline = room.offlineDao()
-        assertEquals(4, offline.allItems().size)
+        assertEquals(5, offline.allItems().size)
         val smart = offline.getItem("smart000001:a")!!
         assertTrue(smart.isSmart && smart.fromMusicTab)
         val smartVideo = offline.getItem("smart000002:a")!!
         assertTrue(smartVideo.isSmart && smartVideo.isMusic)
         assertFalse(smartVideo.fromMusicTab)
+        assertFalse(offline.getItem("smart000003:a")!!.fromMusicTab)
         val song = offline.getItem("songs000001:a")!!
         assertTrue(song.isMusic)
         assertFalse(song.fromMusicTab)
         assertFalse(offline.getItem("video000001:v")!!.fromMusicTab)
         assertEquals("Title", song.title)
         assertEquals("/nowhere", song.location)
-        // The migration and the pass at every start agree: nothing left to fix.
+        // The migration and the pass at start agree: nothing left to fix.
         assertEquals(0, offline.markSmartSongs())
         // The smart downloads' query is untouched.
-        assertEquals(listOf("smart000001:a", "smart000002:a"), offline.smartItems().map { it.id }.sorted())
+        assertEquals(listOf("smart000001:a", "smart000002:a", "smart000003:a"), offline.smartItems().map { it.id }.sorted())
         // New rows keep the mark; one written without it gets the column's default.
         offline.upsertItem(song.copy(id = "songs000002:a", videoId = "songs000002", fromMusicTab = true))
         assertTrue(offline.getItem("songs000002:a")!!.fromMusicTab)
@@ -522,7 +525,8 @@ class LibraryTest {
         // Names the SQL test must judge as ScrobbleRule.isArtTrackChannel does.
         val channels = listOf(
             "Singer - Topic", "SingerVEVO", "Universal Music", "Singer - topic", "Singer -Topic", "Singer - Topic ",
-            " - Topic", "Topic", "Beyoncé - Topic", "Singer - Topic - Live"
+            " - Topic", "Topic", "Beyoncé - Topic", "Singer - Topic - Live", "Various Artists - Topic",
+            "The Various Artists - Topic", "various artists - Topic"
         )
         channels.forEachIndexed { i, channel -> offline.upsertItem(item(i, OfflineOrigin.SMART, channel, mark = true)) }
         // A smart Art Track not marked yet (chosen under the artist's name), and downloads made by hand.
@@ -538,26 +542,95 @@ class LibraryTest {
         assertTrue(offline.getItem("smartsong10:a")!!.fromMusicTab)
         assertTrue(offline.getItem("musictab011:a")!!.fromMusicTab)
         assertFalse(offline.getItem("fromplay012:a")!!.fromMusicTab)
-        // Once right, nothing changes (the pass runs at every start).
+        // Once right, running it again changes nothing.
         assertEquals(0, offline.markSmartSongs())
 
         // Saved: a smart download takes the mark the downloader gives (NewPipe's uploader); a
         // download made by hand keeps its own, also one set while it was downloading.
-        suspend fun done(id: String, channel: String, smartSong: Boolean) =
-            offline.markDone(id, "/x", "audio/mp4", "Audio", 1, 2, "Song", channel, 200, smartSong)
+        suspend fun done(id: String, origin: OfflineOrigin, channel: String, smartSong: Boolean) =
+            offline.markDone(id, origin.name, "/x", "audio/mp4", "Audio", 1, 2, "Song", channel, 200, smartSong)
         offline.upsertItem(item(13, OfflineOrigin.SMART, "Singer", mark = false, done = false).copy(id = "smartdone13:a"))
-        done("smartdone13:a", "Singer - Topic", smartSong = true)
+        assertEquals(1, done("smartdone13:a", OfflineOrigin.SMART, "Singer - Topic", smartSong = true))
         assertTrue(offline.getItem("smartdone13:a")!!.let { it.isDone && it.fromMusicTab && it.channelName == "Singer - Topic" })
         offline.upsertItem(item(14, OfflineOrigin.SMART, "Singer - Topic", mark = true, done = false).copy(id = "smartdone14:a"))
-        done("smartdone14:a", "SingerVEVO", smartSong = false)
+        done("smartdone14:a", OfflineOrigin.SMART, "SingerVEVO", smartSong = false)
         assertFalse(offline.getItem("smartdone14:a")!!.fromMusicTab)
         offline.upsertItem(item(15, OfflineOrigin.MANUAL, "Singer", mark = true, done = false).copy(id = "musictab015:a"))
-        done("musictab015:a", "Singer", smartSong = false)
+        done("musictab015:a", OfflineOrigin.MANUAL, "Singer", smartSong = false)
         assertTrue(offline.getItem("musictab015:a")!!.fromMusicTab)
         offline.upsertItem(item(16, OfflineOrigin.MANUAL, "SingerVEVO", mark = false, done = false).copy(id = "fromplay016:a"))
-        done("fromplay016:a", "Singer - Topic", smartSong = true)
+        done("fromplay016:a", OfflineOrigin.MANUAL, "Singer - Topic", smartSong = true)
         assertFalse(offline.getItem("fromplay016:a")!!.fromMusicTab)
         assertEquals(0, offline.markSmartSongs())
+
+        // A smart download asked for by hand in the Music tab while it was fetched: the row is now
+        // a regular download with YouTube Music's names. The smart fetch's save changes nothing
+        // (its file is deleted), so the regular download fetches its own and keeps those names.
+        val fetched = item(17, OfflineOrigin.SMART, "SingerVEVO", mark = false, done = false).copy(id = "replaced017:a")
+        offline.upsertItem(fetched)
+        val askedFor = fetched.copy(origin = OfflineOrigin.MANUAL.name, title = "Song", channelName = "Singer", fromMusicTab = true)
+        offline.upsertItem(askedFor)
+        assertEquals(0, done("replaced017:a", OfflineOrigin.SMART, "SingerVEVO", smartSong = false))
+        assertEquals(askedFor, offline.getItem("replaced017:a"))
+        assertEquals(0, done("nowhere0018:a", OfflineOrigin.SMART, "Singer - Topic", smartSong = true))
+        db.close()
+    }
+
+    /**
+     * OfflineDownloader.markSaved: a finished download is saved under the names of its row as it
+     * is when saved, and only while the row is of the kind it was fetched as.
+     */
+    @Test
+    fun `saved downloads`() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(context, StreamShieldDatabase::class.java).allowMainThreadQueries().build()
+        val offline = db.offlineDao()
+        fun item(id: String, origin: OfflineOrigin, title: String, channel: String, mark: Boolean) = OfflineItemEntity(
+            id = "$id:a", videoId = id, title = title, channelId = "", channelName = channel, durationSec = 200, isMusic = true,
+            audioOnly = true, targetHeight = 0, qualityLabel = "", origin = origin.name, status = OfflineStatus.DOWNLOADING.name,
+            totalBytes = 0, downloadedBytes = 0, location = "", mimeType = "", error = "", createdAt = 1, completedAt = 0,
+            smartSection = "", smartRank = 0, fromMusicTab = mark
+        )
+        // What NewPipe reads: YouTube's title and uploader.
+        suspend fun save(fetchedAs: OfflineItemEntity, title: String, channel: String) = com.example.download.OfflineDownloader.markSaved(
+            offline, fetchedAs, title, channel, "/saved", "audio/mp4", "Audio", 5, 200, 9
+        )
+
+        // Smart downloads: a song only on an Art Track's channel, by NewPipe's uploader.
+        val artTrack = item("smart000001", OfflineOrigin.SMART, "Song", "Singer", mark = false).also { offline.upsertItem(it) }
+        assertEquals("Song" to "Singer - Topic", save(artTrack, "Song", "Singer - Topic"))
+        assertTrue(offline.getItem(artTrack.id)!!.let { it.isDone && it.fromMusicTab && it.location == "/saved" })
+        val musicVideo = item("smart000002", OfflineOrigin.SMART, "Song", "Singer - Topic", mark = true).also { offline.upsertItem(it) }
+        assertEquals("Singer - Song (Official Video)" to "SingerVEVO", save(musicVideo, "Singer - Song (Official Video)", "SingerVEVO"))
+        assertFalse(offline.getItem(musicVideo.id)!!.fromMusicTab)
+
+        // Asked for by hand in the Music tab while the smart download was fetched: left alone.
+        val smart = item("smart000003", OfflineOrigin.SMART, "Singer - Song (Official Video)", "SingerVEVO", mark = false)
+        offline.upsertItem(smart)
+        val manual = smart.copy(origin = OfflineOrigin.MANUAL.name, title = "Song", channelName = "Singer", fromMusicTab = true,
+            status = OfflineStatus.QUEUED.name)
+        offline.upsertItem(manual)
+        assertNull(save(smart, "Singer - Song (Official Video)", "SingerVEVO"))
+        assertEquals(manual, offline.getItem(manual.id))
+        // Its own fetch then keeps YouTube Music's names, and the mark.
+        assertEquals("Song" to "Singer", save(manual, "Singer - Song (Official Video)", "SingerVEVO"))
+        assertTrue(offline.getItem(manual.id)!!.let { it.isDone && it.fromMusicTab && it.title == "Song" && it.channelName == "Singer" })
+
+        // Downloaded in the normal player, then asked for again in the Music tab while fetched:
+        // saved under YouTube Music's names, as the row has them now.
+        val fromPlayer = item("manual00004", OfflineOrigin.MANUAL, "Singer - Song (Official Video)", "SingerVEVO", mark = false)
+        offline.upsertItem(fromPlayer)
+        offline.upsertItem(fromPlayer.copy(title = "Song", channelName = "Singer", fromMusicTab = true))
+        assertEquals("Song" to "Singer", save(fromPlayer, "Singer - Song (Official Video)", "SingerVEVO"))
+        assertTrue(offline.getItem(fromPlayer.id)!!.let { it.isDone && it.fromMusicTab && it.title == "Song" })
+        // Only in the normal player: YouTube's names, no song.
+        val plain = item("manual00005", OfflineOrigin.MANUAL, "Song", "Singer", mark = false).also { offline.upsertItem(it) }
+        assertEquals("Singer - Song (Official Video)" to "SingerVEVO", save(plain, "Singer - Song (Official Video)", "SingerVEVO"))
+        assertFalse(offline.getItem(plain.id)!!.fromMusicTab)
+
+        // Deleted while it was fetched: nothing saved.
+        val deleted = item("smart000006", OfflineOrigin.SMART, "Song", "Singer - Topic", mark = true)
+        assertNull(save(deleted, "Song", "Singer - Topic"))
+        assertNull(offline.getItem(deleted.id))
         db.close()
     }
 

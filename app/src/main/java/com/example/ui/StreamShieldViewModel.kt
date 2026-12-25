@@ -385,6 +385,11 @@ private const val PENDING_AFTER_FRAME_MS = 350L
 private const val SHORTS_PREFS = "shorts_tab"
 private const val SHORTS_SEEN_KEY = "seen"
 
+/** One-time fixes of the downloads' rows that are done (a flag each). */
+private const val OFFLINE_FIXES_PREFS = "offline_fixes"
+/** Smart downloads' song marks fixed once ([com.example.data.OfflineDao.markSmartSongs]). */
+private const val SMART_SONG_MARKS_KEY = "smart_song_marks_v1"
+
 /** New channel pictures are written this long after they arrive (at most once per this). */
 private const val AVATARS_SAVE_DELAY_MS = 60_000L
 
@@ -1309,12 +1314,16 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             } catch (_: Exception) {
             }
         }
-        // Once: smart downloads marked as songs for ListenBrainz before only YouTube Music's songs
-        // were (database version 10 first marked them all, music videos included). One statement;
-        // it changes nothing once they are right.
+        // Once ever: smart downloads marked as songs for ListenBrainz before only YouTube Music's
+        // songs were (the first database version 10 marked them all, music videos included). Only
+        // once, so that a later rule marking smart downloads from another signal is not undone.
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                offlineDao.markSmartSongs()
+                val fixes = getApplication<Application>().getSharedPreferences(OFFLINE_FIXES_PREFS, android.content.Context.MODE_PRIVATE)
+                if (!fixes.getBoolean(SMART_SONG_MARKS_KEY, false)) {
+                    offlineDao.markSmartSongs()
+                    fixes.edit().putBoolean(SMART_SONG_MARKS_KEY, true).apply()
+                }
             } catch (_: Exception) {
             }
         }
