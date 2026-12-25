@@ -1777,6 +1777,42 @@ console.log('Picture-in-picture layout');
     const outPip = await page.evaluate(() => ({ style: !!document.getElementById('streamshield-pip'), resizes: window.__resizeEvents }));
     check('PiP style removed on exit', outPip.style === false, outPip);
     check('resize re-dispatched so the player re-lays out (fixes cropped view)', outPip.resizes >= 5, outPip);
+
+    // The PiP window closed (Android 17: the app stops, then PiP ends): the page is nudged again
+    // when the app is shown, as it settles to its real size then.
+    const resizesAfter = async (change) => {
+        await page.evaluate(() => { window.__resizeEvents = 0; });
+        await page.evaluate(change);
+        await sleep(1200);
+        return page.evaluate(() => window.__resizeEvents);
+    };
+    await page.evaluate(() => window.__streamShield.setConfig({ pip: true }));
+    await page.evaluate(() => window.__streamShield.setConfig({ appVisible: false }));
+    await page.evaluate(() => window.__streamShield.setConfig({ pip: false }));
+    await sleep(1200);
+    const shownAfterClose = await resizesAfter(() => window.__streamShield.setConfig({ appVisible: true }));
+    check('PiP window closed (stopped first): shown again, the page is nudged', shownAfterClose >= 5, shownAfterClose);
+    const shownAgain = await resizesAfter(async () => {
+        window.__streamShield.setConfig({ appVisible: false });
+        window.__streamShield.setConfig({ appVisible: true });
+    });
+    check('only once: a later return without PiP is not nudged', shownAgain === 0, shownAgain);
+    // Older Android versions: PiP ends, then the app stops.
+    await page.evaluate(() => window.__streamShield.setConfig({ pip: true }));
+    await page.evaluate(() => { window.__streamShield.setConfig({ pip: false }); window.__streamShield.setConfig({ appVisible: false }); });
+    await sleep(1200);
+    const shownAfterOldOrder = await resizesAfter(() => window.__streamShield.setConfig({ appVisible: true }));
+    check('PiP window closed (PiP ended first): shown again, the page is nudged', shownAfterOldOrder >= 5, shownAfterOldOrder);
+    // PiP expanded to the app (nothing hidden): the nudge on leaving PiP is enough; a return
+    // to the app later is not nudged.
+    await page.evaluate(() => window.__streamShield.setConfig({ pip: true }));
+    await page.evaluate(() => window.__streamShield.setConfig({ pip: false }));
+    await sleep(2200);
+    const shownAfterExpand = await resizesAfter(async () => {
+        window.__streamShield.setConfig({ appVisible: false });
+        window.__streamShield.setConfig({ appVisible: true });
+    });
+    check('PiP expanded, the app left and shown later: no extra nudge', shownAfterExpand === 0, shownAfterExpand);
     await context.close();
 }
 
