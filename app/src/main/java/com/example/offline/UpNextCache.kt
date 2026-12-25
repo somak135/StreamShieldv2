@@ -8,6 +8,7 @@ import com.example.download.NewPipeSupport
 import com.example.download.OfflineStorage
 import com.example.download.RangeFetcher
 import com.example.download.StreamChoice
+import com.example.scrobble.ScrobbleRule
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,7 +44,16 @@ data class QueueSong(
  */
 class UpNextCache(private val context: Context, private val scope: CoroutineScope) {
 
-    data class Entry(val song: QueueSong, val file: File, val bytes: Long, val mimeType: String, val addedAt: Long)
+    /** A cached song; [listenBrainzSong]: a song for ListenBrainz under [song]'s names ([named]). */
+    data class Entry(
+        val song: QueueSong,
+        val file: File,
+        val bytes: Long,
+        val mimeType: String,
+        val addedAt: Long,
+        val listenBrainzSong: Boolean
+    )
+
     data class Stats(val songs: Int = 0, val bytes: Long = 0L, val fetched: Int = 0, val failed: Int = 0)
 
     private val dir: File get() = dirOf(context)
@@ -93,8 +103,9 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
             completedAt = e.addedAt,
             smartSection = "",
             smartRank = 0,
-            // YouTube Music's own queue, with its titles and artists: songs for ListenBrainz.
-            fromMusicTab = true
+            // YouTube Music's own queue, with the titles and artists it shows there: songs for
+            // ListenBrainz, as the same song played on its page; named from YouTube, only an Art Track.
+            fromMusicTab = e.listenBrainzSong
         )
     }
 
@@ -191,12 +202,14 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
             }
             val now = System.currentTimeMillis()
             val durationSec = if (info.duration > 0) info.duration.toInt() else song.durationSec
+            val (named, listenBrainzSong) = named(song, info.name, info.uploaderName)
             entries[id] = Entry(
-                song.copy(title = song.title.ifBlank { info.name.orEmpty() }, artist = song.artist.ifBlank { info.uploaderName.orEmpty() }, durationSec = durationSec),
+                named.copy(durationSec = durationSec),
                 target,
                 target.length(),
                 OfflineStorage.mimeType(plan.container, audioOnly = true),
-                now
+                now,
+                listenBrainzSong
             )
             fetched++
             // Over the cap after all (estimates are rough): drop what is not needed.
@@ -251,6 +264,23 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
         private const val DIR = "upnext"
 
         fun dirOf(context: Context): File = File(context.cacheDir, DIR)
+
+        /**
+         * [song] as it is cached, its blank title or artist filled from YouTube's ([youTubeTitle],
+         * [youTubeChannel], as NewPipe reads them), and whether it is a song for ListenBrainz under
+         * those names: when YouTube Music's queue gave both, or when YouTube's channel is one
+         * artist's songs channel ([ScrobbleRule.isArtTrackChannel]: an Art Track's YouTube title is
+         * the song's). Otherwise not: a music video's YouTube names ("Artist - Song (Official
+         * Video)", a label's channel) are not a song's title and artist.
+         */
+        internal fun named(song: QueueSong, youTubeTitle: String?, youTubeChannel: String?): Pair<QueueSong, Boolean> {
+            val fromQueue = song.title.isNotBlank() && song.artist.isNotBlank()
+            val named = song.copy(
+                title = song.title.ifBlank { youTubeTitle.orEmpty() },
+                artist = song.artist.ifBlank { youTubeChannel.orEmpty() }
+            )
+            return named to (fromQueue || ScrobbleRule.isArtTrackChannel(youTubeChannel.orEmpty()))
+        }
 
         /** Removes the folder (app start, swipe-away). */
         fun clearDir(context: Context) {

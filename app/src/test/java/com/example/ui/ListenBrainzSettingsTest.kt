@@ -98,8 +98,9 @@ class ListenBrainzSettingsTest {
         compose.onNodeWithText("1 listen waiting to send").assertExists()
         assertTrue(LISTENBRAINZ_INFO_TEXT.contains("ListenBrainz shows your listens to everyone on your profile"))
         assertTrue(LISTENBRAINZ_INFO_TEXT.contains("Not the YouTube link"))
-        // Downloads count only from the Music tab (the owner's decision of 25 Dec 2026).
-        assertTrue(LISTENBRAINZ_INFO_TEXT.contains("songs you downloaded in the Music tab and smart downloads"))
-        assertTrue(LISTENBRAINZ_INFO_TEXT.contains("music videos downloaded from a video's page are never sent"))
+        // Downloads count only from the Music tab, smart downloads only when they are songs (the
+        // owner's decisions of 25 Dec 2026).
+        assertTrue(LISTENBRAINZ_INFO_TEXT.contains("songs you downloaded in the Music tab and smart downloads of songs"))
+        assertTrue(LISTENBRAINZ_INFO_TEXT.contains("music videos downloaded from a video's page and smart downloads of music videos are never sent"))
     }
 }

@@ -37,7 +37,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             showProgress(id, title, fraction)
         }
         when (outcome) {
-            DownloadOutcome.DONE, DownloadOutcome.SKIPPED -> Result.success()
+            DownloadOutcome.DONE, DownloadOutcome.SKIPPED, DownloadOutcome.REPLACED -> Result.success()
             DownloadOutcome.RETRY -> if (runAttemptCount < 3) Result.retry() else Result.failure()
             DownloadOutcome.FAILED -> Result.failure()
         }

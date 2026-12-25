@@ -41,8 +41,8 @@ internal const val LISTENBRAINZ_NOTE = "Your listens are public on ListenBrainz"
 
 /** "Learn more" on the ListenBrainz card: what counts, what is sent, where, and the token. */
 internal const val LISTENBRAINZ_INFO_TEXT =
-    "• Only songs: songs on YouTube Music, songs you downloaded in the Music tab and smart downloads, 30 seconds to 15 minutes long. " +
-        "Videos, Shorts and music videos downloaded from a video's page are never sent.\n" +
+    "• Only songs: songs on YouTube Music, songs you downloaded in the Music tab and smart downloads of songs, 30 seconds to 15 minutes long. " +
+        "Videos, Shorts, music videos downloaded from a video's page and smart downloads of music videos are never sent.\n" +
         "• A song counts once you have listened to half of it, or 4 minutes, whichever comes first.\n" +
         "• Sent to ListenBrainz: the song's title and artist, when you started it, its length and \"StreamShield\". Not the YouTube link.\n" +
         "• ListenBrainz shows your listens to everyone on your profile.\n" +

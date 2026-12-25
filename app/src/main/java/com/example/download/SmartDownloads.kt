@@ -20,6 +20,7 @@ import com.example.data.PlayEventEntity
 import com.example.data.SmartSection
 import com.example.data.StreamShieldDatabase
 import com.example.data.UserPreferencesRepository
+import com.example.scrobble.ScrobbleRule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
@@ -241,7 +242,8 @@ object SmartDownloads {
         }
     }
 
-    private fun newSmartItem(r: RankedSong, now: Long) = OfflineItemEntity(
+    /** The row for a song [SmartRule] chose, before it is downloaded. */
+    internal fun newSmartItem(r: RankedSong, now: Long) = OfflineItemEntity(
         id = OfflineItemEntity.idFor(r.song.videoId, true),
         videoId = r.song.videoId,
         title = r.song.title,
@@ -263,8 +265,10 @@ object SmartDownloads {
         completedAt = 0L,
         smartSection = r.section.name,
         smartRank = 0,
-        // Smart downloads are songs for ListenBrainz, as Music tab downloads (the owner's decision).
-        fromMusicTab = true
+        // A song for ListenBrainz only when it is a YouTube Music song (an Art Track, on an
+        // "Artist - Topic" channel), not a music video: smart downloads pick both. Decided again
+        // on NewPipe's names when it is saved (OfflineDownloader).
+        fromMusicTab = ScrobbleRule.isArtTrackChannel(r.song.channelName)
     )
 
     /** ".../channel/UCxxxx" -> "UCxxxx" (empty for other URL shapes). */

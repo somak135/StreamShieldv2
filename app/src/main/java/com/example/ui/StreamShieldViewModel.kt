@@ -385,6 +385,11 @@ private const val PENDING_AFTER_FRAME_MS = 350L
 private const val SHORTS_PREFS = "shorts_tab"
 private const val SHORTS_SEEN_KEY = "seen"
 
+/** One-time fixes of the downloads' rows that are done (a flag each). */
+private const val OFFLINE_FIXES_PREFS = "offline_fixes"
+/** Smart downloads' song marks fixed once ([com.example.data.OfflineDao.markSmartSongs]). */
+private const val SMART_SONG_MARKS_KEY = "smart_song_marks_v1"
+
 /** New channel pictures are written this long after they arrive (at most once per this). */
 private const val AVATARS_SAVE_DELAY_MS = 60_000L
 
@@ -1306,6 +1311,19 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             try {
                 val cache = com.example.lyrics.LyricsCache(com.example.lyrics.LyricsCache.dirOf(getApplication<Application>().noBackupFilesDir))
                 if (cache.keptIds().isNotEmpty()) cache.pruneKept(offlineDao.allItems().mapTo(HashSet()) { it.videoId })
+            } catch (_: Exception) {
+            }
+        }
+        // Once ever: smart downloads marked as songs for ListenBrainz before only YouTube Music's
+        // songs were (the first database version 10 marked them all, music videos included). Only
+        // once, so that a later rule marking smart downloads from another signal is not undone.
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val fixes = getApplication<Application>().getSharedPreferences(OFFLINE_FIXES_PREFS, android.content.Context.MODE_PRIVATE)
+                if (!fixes.getBoolean(SMART_SONG_MARKS_KEY, false)) {
+                    offlineDao.markSmartSongs()
+                    fixes.edit().putBoolean(SMART_SONG_MARKS_KEY, true).apply()
+                }
             } catch (_: Exception) {
             }
         }
@@ -5104,8 +5122,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
      * Saves the download row and starts its worker. [OfflineItemEntity.fromMusicTab] only ever
      * goes from 0 to 1 for a row: a finished download asked for again in the Music tab becomes a
      * song from there (the file is the one a new download would make), and a song from YouTube
-     * Music's side (a smart download it replaces, a Music tab download that did not finish) asked
-     * for again in the normal player stays one, with the names it had.
+     * Music's side (a smart download of a song it replaces, a Music tab download that did not
+     * finish) asked for again in the normal player stays one, with the names it had. A smart
+     * download of a music video is no song (ScrobbleRule.isArtTrackChannel) and stays none.
      */
     private fun enqueueDownload(target: DownloadTarget, height: Int) {
         val audioOnly = height == 0
