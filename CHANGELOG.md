@@ -31,6 +31,14 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **A play queue,** as in the YouTube app: Play next and Add to queue in a video's ⋮ menu.
+  Queued videos play before YouTube's autoplay, also with the screen off and from the lock
+  screen's Next; "Queue · N" under the video lists them (play now, move, remove, clear).
+- **Video quality per network:** Settings → Playback → Video quality has one choice for Wi-Fi
+  and one for mobile data (Auto until you pick one). While only the sound plays, videos drop to
+  the lowest quality to save data and battery, and the picture comes back when you look again.
+  On a slow connection YouTube is left to lower it, so playback doesn't stall. Songs are not
+  changed.
 - **Sync without the camera.** Settings → Sync has **Paste a code** next to every scan, and
   **Copy code** under the Add a device code. A pasted code asks first, naming the post box,
   before it joins a library or sends your library's key; a copied code is hidden from Android's

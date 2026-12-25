@@ -791,6 +791,47 @@ installs on a phone over USB.
   the player holds the new video, so a seek at that moment lands on the old one; `pendingSeek`
   with `afterLoad` waits for `loadedmetadata` after the URL change (or a matching length). Only
   the video whose link was tapped resumes, so autoplay and mixes start at 0:00.
+- **Play queue** (`ui/PlayQueue.kt`, `ui/components/PlayQueueSheet.kt`, December 2026, the owner's
+  decision; `PlayQueueRule`'s KDoc is the specification). "Play next" / "Add to queue" in every
+  video ⋮ menu the app draws (ItemMenuSheet; History and playlists through `queueMenuActions`),
+  never for songs or Shorts (`canQueue`; History and playlist rows carry `isShort` from
+  `videos.isShort`). The end of a video comes from the page's state reports, not a bridge call:
+  `QueueEndWatch` counts an end only for a video seen playing for 2 s, or first seen more than
+  12 s from its end (positions come in 10 s steps), once per play, because during an in-page open
+  the address names the new video while the old one's ended media is still there. The first
+  queued video opens through `startOpening(expand = false)` and `BrowserController.open(url,
+  autoStart = true)` (`openInPage(url, 'app queue')`: the page clears `userPaused` and sets
+  `pendingStart`; do not use `noteAdvance`, which would resume the old media); the player stays
+  full size, minimized or floating. While the queue has videos the page gets `appQueue` and holds
+  its own autoplay back (`waitForAppQueue`, 5 s fallback so playback never stalls); YouTube Music
+  ignores it. PlaybackCommand.NEXT (notification, lock screen, headset, PiP) tries the queue first.
+  An end-of-video sleep timer wins over the queue. A video that ended and stays ended (Autoplay
+  off, a live end, the sleep timer) counts as "nothing playing": Play next / Add to queue then
+  opens the first queued video at once ("Playing now"), and Play opens the next queued one. With
+  nothing (or a song/download) in the player, queueing starts the video in the mini-player. The
+  queue (max 200) is this phone's session: `noBackupFilesDir/play_queue.json`, written 3 s after
+  a change and on leaving, out of backups and sync. A For you or Quick picks video played through
+  the queue logs no RecLog opening (RecRanker counts taps only): change only with the owner.
+- **Video quality per network** (`data/VideoQuality.kt`, `NetworkMonitor.kind`, shield.js section
+  4 "video quality", December 2026, the owner's decision). Settings → Playback → Video quality: one
+  choice for Wi-Fi and one for mobile data (Auto by default; 1080p/720p/480p/360p, 144p for mobile
+  data). NOT_METERED is Wi-Fi, every metered network is mobile data, a VPN over Wi-Fi counts as
+  Wi-Fi. The player page gets YouTube's level name in `config.quality` and applies it only on
+  m.youtube.com watch and live pages (not YouTube Music, not Shorts). Measured on the live site
+  (Playwright, CDP throttling, 2026-12-24): `setPlaybackQualityRange('auto', q)` never reloads
+  (a change shows after what is loaded, 15-40 s) but it is not a cap YouTube adapts below: at
+  400 kbps it held q until playback ran dry (8-20 s stalls). So a choice is held only while the
+  connection keeps up (8 s loaded ahead after 10 s had been, no non-seek `waiting`); otherwise the
+  page hands over to ('auto','auto') and caps again when YouTube fetches above it with 20 s
+  ahead: no stalls measured at 250-1000 kbps. While only the sound plays (app hidden, not PiP),
+  after 10 s and with 5 s loaded ahead it asks for the lowest; seen again, the picture comes back
+  with one (q, q) reload on the next `playing` (a reload while paused reports currentTime 0), then
+  the range is reopened with ('auto', q) or the rest of the video stays pinned. `yt-player-quality`
+  in localStorage is written at document start so a page load starts right; a choice from
+  YouTube's own menu is saved as `ss-quality-prev` and given back with Auto; the Shorts tab (same
+  localStorage) gives back any value the app stored. Diagnostics: "Video quality: asked … ·
+  YouTube … · picture … · last sound only: 144p for N min"; long Diagnostics values are drawn
+  under their label.
 - **Ask about this video** (optional, off by default; `ai/`, `ui/components/AskSheet.kt`, December
   2026). The owner's own Gemini key (Google AI Studio, free tier) answers questions about a video
   as YouTube's Premium "Ask" does; the design copies YouTube's panel as seen on the emulator
