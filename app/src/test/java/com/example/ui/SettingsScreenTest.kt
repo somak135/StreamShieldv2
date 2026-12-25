@@ -116,7 +116,7 @@ class SettingsScreenTest {
                     onToggleAutoBackup = {},
                     onChooseBackupFolder = {},
                     onBackupNow = {},
-                    onImportTakeoutHistory = {},
+                   
                     onSetAskLanguage = { askLanguage = it },
                     qualityLine = qualityLine,
                     onSetVideoQuality = { wifi, q -> qualityCalls += wifi to q },
@@ -146,7 +146,7 @@ class SettingsScreenTest {
     @Test
     fun `Diagnostics is the last row, folded until it is tapped`() {
         show()
-        scrollTo("setting_import_history_row")
+        scrollTo("setting_export_newpipe_row")
         scrollTo("settings_diagnostics_row")
         compose.onNodeWithTag("settings_diagnostics_row").assertIsDisplayed()
         // Below everything else, the Backup card's last row included: Diagnostics is the list's
@@ -427,7 +427,7 @@ class SettingsScreenTest {
                     onToggleAutoPip = {}, onOpenSpeedSheet = {}, onSetThemeMode = {}, onResetCounts = {},
                     onToggleAutoplay = {}, onToggleShowStartTime = {}, onSetSmartSize = {}, onRefreshSmart = {},
                     onExportBackup = {}, onImportBackup = {}, onToggleAutoBackup = {},
-                    onChooseBackupFolder = {}, onBackupNow = {}, onImportTakeoutHistory = {},
+                    onChooseBackupFolder = {}, onBackupNow = {},
                     updateState = state,
                     onCheckForUpdates = { checks++ },
                     onStartUpdate = { updates++ }
@@ -480,7 +480,7 @@ class SettingsScreenTest {
                     onToggleAutoPip = {}, onOpenSpeedSheet = {}, onSetThemeMode = {}, onResetCounts = {},
                     onToggleAutoplay = {}, onToggleShowStartTime = {}, onSetSmartSize = {}, onRefreshSmart = {},
                     onExportBackup = {}, onImportBackup = {}, onToggleAutoBackup = {},
-                    onChooseBackupFolder = {}, onBackupNow = {}, onImportTakeoutHistory = {},
+                    onChooseBackupFolder = {}, onBackupNow = {},
                     updateState = state,
                     onToggleNightlyUpdates = { on -> toggles += on; preferences = preferences.copy(nightlyUpdates = on) }
                 )
@@ -534,7 +534,7 @@ class SettingsScreenTest {
                     onToggleAutoPip = {}, onOpenSpeedSheet = {}, onSetThemeMode = {}, onResetCounts = {},
                     onToggleAutoplay = {}, onToggleShowStartTime = {}, onSetSmartSize = {}, onRefreshSmart = {},
                     onExportBackup = {}, onImportBackup = {}, onToggleAutoBackup = {},
-                    onChooseBackupFolder = {}, onBackupNow = {}, onImportTakeoutHistory = {},
+                    onChooseBackupFolder = {}, onBackupNow = {},
                     updateState = state,
                     onDismissNotice = { id -> dismissed += id; state = state.copy(notice = null) }
                 )

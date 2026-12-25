@@ -782,6 +782,23 @@ class SyncEngine(
             return write()
         }
 
+        override suspend fun watchesChanged(videoIds: Collection<String>) {
+            if (videoIds.isEmpty()) return
+            guard { library.recordWatches(videoIds) }
+        }
+
+        override suspend fun <T> videosDetailsChanging(videoIds: Collection<String>, write: suspend () -> T): T {
+            if (!recording || videoIds.isEmpty()) return write()
+            try {
+                return library.keepingRecordsOf(videoIds, write)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // As videoDetailsChanging: write without keeping (the library must not fail).
+            }
+            return write()
+        }
+
         override suspend fun <T> recordingAllChanges(block: suspend () -> T): T {
             if (!recording) return block()
             val before = try {

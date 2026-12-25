@@ -34,6 +34,8 @@ import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AvTimer
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CloudOff
@@ -43,7 +45,6 @@ import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.HideSource
 import androidx.compose.material.icons.filled.HighQuality
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.ImportExport
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.RecordVoiceOver
@@ -191,7 +192,12 @@ fun SettingsScreen(
     onToggleAutoBackup: (Boolean) -> Unit,
     onChooseBackupFolder: () -> Unit,
     onBackupNow: () -> Unit,
-    onImportTakeoutHistory: () -> Unit,
+    /** Import from Google Takeout, NewPipe, Tubular, PipePipe, LibreTube or FreeTube (com.example.imports). */
+    onImport: () -> Unit = {},
+    /** While an import runs: its progress ("Importing… 12,000 of 40,000"), else null. */
+    importStatus: String? = null,
+    /** Subscriptions in NewPipe's format (NewPipe, Tubular, PipePipe, LibreTube and FreeTube import it). */
+    onExportNewPipe: () -> Unit = {},
     /** Channels hidden with "Don't recommend channel". */
     hiddenChannels: Int = 0,
     onShowHiddenChannels: () -> Unit = {},
@@ -495,12 +501,21 @@ fun SettingsScreen(
                         }
                         SettingDivider()
                         SettingRow(
-                            icon = Icons.Default.History,
-                            title = "Import YouTube history",
-                            subtitle = "From Google Takeout (watch-history.json)",
+                            icon = Icons.Default.FileUpload,
+                            title = "Import",
+                            subtitle = importStatus ?: "From Google Takeout, NewPipe, LibreTube, FreeTube and similar apps",
                             modifier = Modifier
-                                .clickable(role = Role.Button, onClick = onImportTakeoutHistory)
-                                .testTag("setting_import_history_row")
+                                .clickable(role = Role.Button, enabled = importStatus == null, onClick = onImport)
+                                .testTag("setting_import_row")
+                        )
+                        SettingDivider()
+                        SettingRow(
+                            icon = Icons.Default.SaveAlt,
+                            title = "Export subscriptions for NewPipe",
+                            subtitle = "A file NewPipe, Tubular, PipePipe, LibreTube and FreeTube can import",
+                            modifier = Modifier
+                                .clickable(role = Role.Button, onClick = onExportNewPipe)
+                                .testTag("setting_export_newpipe_row")
                         )
                     }
                 }

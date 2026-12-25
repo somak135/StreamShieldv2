@@ -1,0 +1,232 @@
+package com.example.imports
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.BuiltInPlaylist
+import com.example.data.LibraryRepository
+import com.example.data.PlaylistKind
+import com.example.data.StreamShieldDatabase
+import com.example.data.SubscriptionEntity
+import com.example.data.SubscriptionFeedClient
+import com.example.data.VideoEntity
+import com.example.data.WatchEntryEntity
+import com.example.imports.ImportFixtures.DESPACITO
+import com.example.imports.ImportFixtures.GANGNAM
+import com.example.imports.ImportFixtures.KURZGESAGT
+import com.example.imports.ImportFixtures.RICK
+import com.example.imports.ImportFixtures.RICK_CHANNEL
+import com.example.imports.ImportFixtures.VERITASIUM
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.ByteArrayInputStream
+import java.io.File
+
+/** How an import meets the library: what is there wins, it only adds, and a second run changes nothing. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class ImportMergeTest {
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+    private lateinit var db: StreamShieldDatabase
+    private lateinit var library: LibraryRepository
+    private val clock = SubscriptionFeedClient.parseIso8601("2026-12-24T12:00:00Z")
+    private val day = 24L * 60 * 60 * 1000
+
+    @Before
+    fun setUp() {
+        db = Room.inMemoryDatabaseBuilder(context, StreamShieldDatabase::class.java).allowMainThreadQueries().build()
+        library = LibraryRepository(db.libraryDao()) { clock }
+    }
+
+    @After
+    fun tearDown() = db.close()
+
+    private fun import(vararg files: Pair<ByteArray, String>): ImportResult = runBlocking {
+        val c = ImportCollector()
+        val scanner = ImportScanner(File(context.cacheDir, "import-merge"))
+        for ((bytes, name) in files) scanner.read(ByteArrayInputStream(bytes), name, c)
+        c.finish { ids -> db.libraryDao().videosFor(ids).associate { it.videoId to it.title } }
+        val writer = ImportWriter(db, library) { clock }
+        writer.write(c, writer.planHistory(c, syncOn = false))
+    }
+
+    private fun everything(): List<Pair<ByteArray, String>> {
+        val np = ImportFixtures.newPipeDb(File(context.cacheDir, "merge-np.db"), "import/newpipe_schema_9.sql", 9)
+        return listOf(
+            ImportFixtures.takeoutZipEn() to "takeout.zip",
+            ImportFixtures.takeoutZipDe() to "takeout-de.zip",
+            ImportFixtures.takeoutHistoryHtml.toByteArray() to "watch-history.html",
+            np.readBytes() to "newpipe.db",
+            ImportFixtures.libreTube.toByteArray() to "libretube.json",
+            ImportFixtures.freeTubeProfiles.toByteArray() to "profiles.db",
+            ImportFixtures.freeTubeHistory.toByteArray() to "history.db",
+            ImportFixtures.freeTubePlaylists.toByteArray() to "playlists.db",
+            ImportFixtures.freeTubeSearch.toByteArray() to "search.db"
+        )
+    }
+
+    /** The whole library as text. */
+    private fun dump(): String = runBlocking {
+        val dao = db.libraryDao()
+        listOf(
+            dao.allVideos().sortedBy { it.videoId },
+            dao.allWatchEntries().sortedBy { it.videoId },
+            dao.allSubscriptions().sortedBy { it.channelId },
+            dao.allPlaylists().sortedBy { it.id },
+            dao.allPlaylistItems(),
+            dao.allSearches().sortedBy { it.query }
+        ).joinToString("\n")
+    }
+
+    @Test
+    fun `importing the same files again changes nothing`() {
+        val first = import(*everything().toTypedArray())
+        assertEquals(29, first.historyAdded)
+        assertEquals(3, first.subscriptionsAdded)
+        val before = dump()
+        val second = import(*everything().toTypedArray())
+        assertEquals(ImportResult(), second)
+        assertEquals(before, dump())
+    }
+
+    @Test
+    fun `an existing entry never goes backwards`() = runBlocking {
+        val dao = db.libraryDao()
+        val oct15 = SubscriptionFeedClient.parseIso8601("2026-10-15T00:00:00Z")
+        val dec20 = SubscriptionFeedClient.parseIso8601("2026-12-20T00:00:00Z")
+        dao.upsertWatchEntry(WatchEntryEntity(RICK, 100, 213, 0.47f, oct15, dec20, 1, false))
+        dao.upsertVideo(VideoEntity(RICK, "Rick Astley - Never Gonna Give You Up (Official Video)", "", "", 213, 0, false, 5L))
+        import(ImportFixtures.takeoutHistoryEn.toByteArray() to "watch-history.json")
+        val w = dao.getWatchEntry(RICK)!!
+        assertEquals("watched on this phone after Takeout's views: position and time stay", 100, w.positionSec)
+        assertEquals(dec20, w.lastWatchedAt)
+        assertEquals("the first view was earlier", SubscriptionFeedClient.parseIso8601("2026-10-01T09:00:00Z"), w.firstWatchedAt)
+        assertEquals(2, w.playCount)
+        assertEquals(0.95f, w.watchedFraction)
+        val v = dao.getVideo(RICK)!!
+        assertEquals("the app's title wins", "Rick Astley - Never Gonna Give You Up (Official Video)", v.title)
+        assertEquals("a blank channel is filled", RICK_CHANNEL, v.channelId)
+        assertEquals(5L, v.updatedAt)
+    }
+
+    @Test
+    fun `a newer viewing moves the time, and the position only when the import knows one`() = runBlocking {
+        val dao = db.libraryDao()
+        val sep1 = SubscriptionFeedClient.parseIso8601("2026-09-01T00:00:00Z")
+        dao.upsertWatchEntry(WatchEntryEntity(RICK, 50, 213, 0.2f, sep1, sep1, 4, false))
+        import(ImportFixtures.takeoutHistoryEn.toByteArray() to "watch-history.json")
+        var w = dao.getWatchEntry(RICK)!!
+        assertEquals(SubscriptionFeedClient.parseIso8601("2026-11-02T10:00:00Z"), w.lastWatchedAt)
+        assertEquals("Takeout has no position", 50, w.positionSec)
+        assertEquals("plays only grow", 4, w.playCount)
+        // FreeTube knows where it was left, later still.
+        import(ImportFixtures.freeTubeHistory.toByteArray() to "history.db")
+        w = dao.getWatchEntry(RICK)!!
+        assertEquals(1796000000000L, w.lastWatchedAt)
+        assertEquals(213, w.positionSec)
+        assertEquals(1f, w.watchedFraction)
+    }
+
+    @Test
+    fun `subscriptions keep their names, blank names are filled, none is removed`() = runBlocking {
+        val dao = db.libraryDao()
+        dao.insertSubscription(SubscriptionEntity(KURZGESAGT, "Kurzgesagt (mine)", 1L, 0L, false))
+        dao.insertSubscription(SubscriptionEntity(VERITASIUM, "", 1L, 0L, false))
+        dao.insertSubscription(SubscriptionEntity("UCaaaaaaaaaaaaaaaaaaaaaa", "Not in the file", 1L, 0L, false))
+        val result = import(ImportFixtures.subscriptionsEn.toByteArray() to "subscriptions.csv")
+        assertEquals(0, result.subscriptionsAdded)
+        val subs = dao.allSubscriptions().associateBy { it.channelId }
+        assertEquals("Kurzgesagt (mine)", subs.getValue(KURZGESAGT).name)
+        assertEquals("Veritasium, Science", subs.getValue(VERITASIUM).name)
+        assertEquals(3, subs.size)
+    }
+
+    @Test
+    fun `built-in lists, Favorites as its own playlist, playlists found again by name`() = runBlocking {
+        val dao = db.libraryDao()
+        val chill = library.createPlaylist("Chill")
+        library.addToPlaylist(chill, GANGNAM)
+        val result = import(
+            ImportFixtures.watchLaterCsv.toByteArray() to "Watch later-videos.csv",
+            ImportFixtures.freeTubePlaylists.toByteArray() to "playlists.db",
+            ImportFixtures.libreTube.toByteArray() to "libretube.json",
+            ImportFixtures.takeoutLikes.toByteArray() to "likes.json"
+        )
+        val lists = dao.allPlaylists()
+        val watchLater = lists.single { it.builtIn == BuiltInPlaylist.WATCH_LATER.name }
+        val liked = lists.single { it.builtIn == BuiltInPlaylist.LIKED.name }
+        val items = dao.allPlaylistItems().groupBy { it.playlistId }
+        assertEquals(listOf(GANGNAM, RICK), items.getValue(watchLater.id).sortedBy { it.position }.map { it.videoId })
+        assertEquals(listOf(GANGNAM), items.getValue(liked.id).map { it.videoId })
+        val favorites = lists.single { it.name == "Favorites" }
+        assertEquals(null, favorites.builtIn)
+        assertEquals(listOf(DESPACITO), items.getValue(favorites.id).map { it.videoId })
+        // "Chill" was there: the import's song goes after what it held.
+        assertEquals(1, lists.count { it.name == "Chill" && it.kind == PlaylistKind.VIDEO.name })
+        assertEquals(listOf(GANGNAM, ImportFixtures.QUEEN_SONG), items.getValue(chill).sortedBy { it.position }.map { it.videoId })
+        assertEquals("Favorites and Piped list are new", 2, result.playlistsCreated)
+        assertEquals("Bohemian Rhapsody", dao.getVideo(ImportFixtures.QUEEN_SONG)!!.title)
+    }
+
+    @Test
+    fun `history without times goes to the bottom, in its order`() = runBlocking {
+        val dao = db.libraryDao()
+        val jan2020 = SubscriptionFeedClient.parseIso8601("2020-01-01T00:00:00Z")
+        dao.upsertWatchEntry(WatchEntryEntity("oldvideo001", 0, 0, 1f, jan2020, jan2020, 1, false))
+        import(ImportFixtures.libreTube.toByteArray() to "libretube.json")
+        val rick = dao.getWatchEntry(RICK)!!
+        val despacito = dao.getWatchEntry(DESPACITO)!!
+        val gangnam = dao.getWatchEntry(GANGNAM)!!
+        assertTrue(rick.lastWatchedAt <= jan2020 - day)
+        assertTrue(rick.lastWatchedAt > despacito.lastWatchedAt)
+        assertTrue(despacito.lastWatchedAt > gangnam.lastWatchedAt)
+        assertEquals(dao.recentHistory(10).first().videoId, "oldvideo001")
+        // Positions from the file; no position: watched.
+        assertEquals(141, despacito.positionSec)
+        assertEquals(0.5f, despacito.watchedFraction, 0.001f)
+        assertEquals(0.95f, gangnam.watchedFraction)
+        // An empty library: at the latest 400 days ago (out of the recommendations' 90 days).
+        dao.clearLibrary()
+        import(ImportFixtures.libreTube.toByteArray() to "libretube.json")
+        assertTrue(dao.getWatchEntry(RICK)!!.lastWatchedAt <= clock - 400 * day)
+    }
+
+    @Test
+    fun `searches, a later time wins and those without one go below`() = runBlocking {
+        val dao = db.libraryDao()
+        library.recordSearch("lofi")
+        import(ImportFixtures.freeTubeSearch.toByteArray() to "search.db", ImportFixtures.libreTube.toByteArray() to "lt.json")
+        assertEquals("the phone's own search is later", clock, dao.getSearch("lofi")!!.lastUsedAt)
+        assertTrue(dao.getSearch("lofi hip hop")!!.lastUsedAt <= clock - 400 * day)
+    }
+
+    @Test
+    fun `with sync on, history beyond what a snapshot carries stays out, the newest first`() = runBlocking {
+        val dao = db.libraryDao()
+        dao.upsertWatchEntry(WatchEntryEntity(RICK, 0, 0, 1f, 1L, 1L, 1, false))
+        val c = ImportCollector()
+        ImportScanner(context.cacheDir).read(ByteArrayInputStream(ImportFixtures.takeoutWrapped(30) { "Watched $it" }.toByteArray()), "w.json", c)
+        ImportScanner(context.cacheDir).read(ByteArrayInputStream(ImportFixtures.takeoutHistoryEn.toByteArray()), "w2.json", c)
+        c.finish()
+        val writer = ImportWriter(db, library) { clock }
+        // 1 row in the library, 32 videos in the files (Rick is there already), room for 11 in all.
+        val plan = writer.planHistory(c, syncOn = true, budget = 11)
+        assertEquals(32, c.history.size)
+        assertEquals("Rick (already there) and the 10 newest", 11, plan.kept.size)
+        assertTrue(plan.kept.any { it.videoId == RICK })
+        assertEquals(21, plan.leftOut)
+        val newest = c.history.values.filter { it.videoId != RICK }.sortedByDescending { it.last }.take(10).map { it.videoId }.toSet()
+        assertEquals(newest, plan.kept.map { it.videoId }.filter { it != RICK }.toSet())
+        assertEquals(32, writer.planHistory(c, syncOn = false).kept.size)
+        val result = writer.write(c, plan)
+        assertEquals(21, result.historyLeftOut)
+        assertEquals(11, dao.allWatchEntries().size)
+    }
+}

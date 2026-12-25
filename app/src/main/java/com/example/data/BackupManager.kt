@@ -236,43 +236,6 @@ class BackupManager(
         }
     }
 
-    /**
-     * Google Takeout "watch-history.json" (YouTube and YouTube Music history). Takeout has no
-     * watch progress, so entries count as watched. Returns the number of videos imported.
-     */
-    suspend fun importTakeoutHistory(text: String): Int {
-        val array = try { JSONArray(text.trim()) } catch (e: Exception) {
-            throw IllegalArgumentException("Not a watch-history.json file (choose the JSON format in Takeout)")
-        }
-        data class Agg(var title: String, var channel: String, var channelId: String, var music: Boolean,
-                       var first: Long, var last: Long, var count: Int)
-        val byId = LinkedHashMap<String, Agg>()
-        for (i in 0 until array.length()) {
-            val o = array.optJSONObject(i) ?: continue
-            val url = o.optString("titleUrl")
-            val id = Regex("[?&]v=([A-Za-z0-9_-]{11})").find(url)?.groupValues?.get(1) ?: continue
-            val time = SubscriptionFeedClient.parseIso8601(o.optString("time"))
-            val sub = o.optJSONArray("subtitles")?.optJSONObject(0)
-            val channelId = sub?.optString("url")?.let { Regex("channel/(UC[A-Za-z0-9_-]{22})").find(it)?.groupValues?.get(1) }.orEmpty()
-            val title = o.optString("title").removePrefix("Watched ").trim()
-            val music = o.optString("header").contains("Music", ignoreCase = true)
-            val agg = byId.getOrPut(id) { Agg(title, sub?.optString("name").orEmpty(), channelId, music, time, time, 0) }
-            agg.count++
-            if (time in 1 until agg.first) agg.first = time
-            if (time > agg.last) agg.last = time
-        }
-        sync.recordingAllChanges {
-            db.withTransaction {
-                for ((id, a) in byId) {
-                    library.rememberVideo(id, a.title, a.channelId, a.channel, 0, 0, a.music)
-                    val incoming = WatchEntryEntity(id, 0, 0, TAKEOUT_FRACTION, a.first, a.last, a.count, a.music)
-                    dao.upsertWatchEntry(mergeWatch(dao.getWatchEntry(id), incoming))
-                }
-            }
-        }
-        return byId.size
-    }
-
     private fun mergeWatch(old: WatchEntryEntity?, new: WatchEntryEntity): WatchEntryEntity {
         if (old == null) return new
         val newer = if (new.lastWatchedAt >= old.lastWatchedAt) new else old
@@ -302,7 +265,6 @@ class BackupManager(
 
     companion object {
         const val FORMAT = 1
-        private const val TAKEOUT_FRACTION = 0.95f
 
         fun defaultFileName(now: Long = System.currentTimeMillis()): String =
             "streamshield-backup-" + SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(now)) + ".json"

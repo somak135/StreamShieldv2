@@ -46,7 +46,22 @@ interface SyncRecorder {
      */
     suspend fun <T> videoDetailsChanging(videoId: String, write: suspend () -> T): T = write()
 
-    /** Runs [block] (a bulk write such as a backup restore) and records whatever it changed. */
+    /** Watch entries of [videoIds] were written (an import's batch): one change each, recorded together. */
+    suspend fun watchesChanged(videoIds: Collection<String>) {
+        for (id in videoIds) watchChanged(id)
+    }
+
+    /**
+     * [videoDetailsChanging] for many videos at once (an import's batch): [write] changes their
+     * rows; their records first keep what they show.
+     */
+    suspend fun <T> videosDetailsChanging(videoIds: Collection<String>, write: suspend () -> T): T = write()
+
+    /**
+     * Runs [block] (a bulk write such as a backup restore) and records whatever it changed. It
+     * compares the whole library before and after; imports from other apps, which can be large,
+     * record each row they change instead ([watchesChanged], [videosDetailsChanging]).
+     */
     suspend fun <T> recordingAllChanges(block: suspend () -> T): T = block()
 
     companion object {

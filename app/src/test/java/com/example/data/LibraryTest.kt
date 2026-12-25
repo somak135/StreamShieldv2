@@ -399,17 +399,6 @@ class LibraryTest {
     }
 
     @Test
-    fun `takeout csv is parsed by header names`() {
-        val csv = "Channel Id,Channel Url,Channel Title\n" +
-            "UCcccccccccccccccccccccc,http://www.youtube.com/channel/UCcccccccccccccccccccccc,\"Music, Live\"\n" +
-            "garbage,,\n"
-        val channels = TakeoutSubscriptionsParser.parse(csv)
-        assertEquals(1, channels.size)
-        assertEquals("UCcccccccccccccccccccccc", channels[0].channelId)
-        assertEquals("Music, Live", channels[0].name)
-    }
-
-    @Test
     fun `video pages hide the tabs, every other page keeps them`() {
         assertTrue(isYouTubeVideoPage("https://m.youtube.com/watch?v=dQw4w9WgXcQ"))
         assertTrue(isYouTubeVideoPage("https://m.youtube.com/shorts/abcdefghijk"))

@@ -285,6 +285,97 @@ class LibraryRepository(
         sync.searchChanged(query)
     }
 
+    // ---- imports (com.example.imports.ImportWriter) -------------------------------------------
+    // Called inside the writer's batch transactions. Rows are read a batch at a time, only what
+    // changed is written and recorded for sync, so importing the same file again sends nothing.
+
+    /**
+     * A subscription from an import: added if missing (true); an existing one keeps its name
+     * unless it has none. Never unsubscribes.
+     */
+    suspend fun importSubscription(channelId: String, name: String): Boolean {
+        if (!CHANNEL_ID.matches(channelId)) return false
+        val old = dao.getSubscription(channelId)
+        if (old == null) {
+            dao.insertSubscription(SubscriptionEntity(channelId, name.trim(), now(), lastRefreshedAt = 0L, stale = false))
+            sync.subscriptionChanged(channelId)
+            return true
+        }
+        if (old.name.isBlank() && name.isNotBlank()) {
+            dao.renameSubscription(channelId, name.trim())
+            sync.subscriptionChanged(channelId)
+        }
+        return false
+    }
+
+    /**
+     * Video details from an import: only blanks are filled ([com.example.imports.ImportMerge.video]).
+     * Their watch and playlist records keep what they showed, as for [rememberVideo].
+     */
+    suspend fun importVideos(videos: List<com.example.imports.ImportedVideo>) {
+        if (videos.isEmpty()) return
+        val old = dao.videosFor(videos.map { it.videoId }.distinct()).associateBy { it.videoId }
+        val changed = videos.mapNotNull { v ->
+            val before = old[v.videoId]
+            com.example.imports.ImportMerge.video(before, v)?.takeIf { it != before }
+        }.distinctBy { it.videoId }
+        if (changed.isEmpty()) return
+        sync.videosDetailsChanging(changed.map { it.videoId }) { dao.upsertVideos(changed) }
+    }
+
+    /** Watched videos from an import ([com.example.imports.ImportMerge.watch]); returns (added, updated). */
+    suspend fun importWatches(entries: List<com.example.imports.ImportedWatch>): Pair<Int, Int> {
+        if (entries.isEmpty()) return 0 to 0
+        val old = dao.watchEntriesFor(entries.map { it.videoId }.distinct()).associateBy { it.videoId }
+        var added = 0
+        var updated = 0
+        val changed = ArrayList<WatchEntryEntity>()
+        for (e in entries) {
+            val before = old[e.videoId]
+            val merged = com.example.imports.ImportMerge.watch(before, e)
+            if (merged == before) continue
+            if (before == null) added++ else updated++
+            changed += merged
+        }
+        if (changed.isEmpty()) return 0 to 0
+        dao.upsertWatchEntries(changed)
+        sync.watchesChanged(changed.map { it.videoId })
+        return added to updated
+    }
+
+    /** A playlist of its own from an import: the existing one of that name and kind, else a new one. Returns its id and whether it is new. */
+    suspend fun importPlaylist(name: String, kind: PlaylistKind = PlaylistKind.VIDEO): Pair<Long, Boolean> {
+        val clean = name.trim().take(80).ifBlank { "Playlist" }
+        dao.customPlaylistNamed(clean, kind.name)?.let { return it.id to false }
+        return createPlaylist(clean, kind) to true
+    }
+
+    /** Videos added to a playlist by an import, in order, after what it holds; those already in it stay where they are. Returns how many were added. */
+    suspend fun importPlaylistItems(playlistId: Long, items: List<Pair<String, Long>>): Int {
+        if (items.isEmpty()) return 0
+        val present = dao.playlistVideoIds(playlistId).toHashSet()
+        val fresh = items.filter { present.add(it.first) }
+        if (fresh.isEmpty()) return 0
+        sync.playlistItemsChanging(playlistId)
+        var position = dao.maxPosition(playlistId)
+        for ((videoId, addedAt) in fresh) {
+            dao.insertPlaylistItem(PlaylistItemEntity(playlistId, videoId, ++position, if (addedAt > 0) addedAt else now()))
+            sync.playlistItemChanged(playlistId, videoId)
+        }
+        return fresh.size
+    }
+
+    /** A search from an import: kept unless the library has it from a later time. Returns true if written. */
+    suspend fun importSearch(query: String, at: Long): Boolean {
+        val stored = query.trim().take(120)
+        if (stored.isEmpty()) return false
+        val old = dao.getSearch(stored)
+        if (old != null && old.lastUsedAt >= at) return false
+        dao.upsertSearch(SearchHistoryEntity(stored, at))
+        sync.searchChanged(stored)
+        return true
+    }
+
     companion object {
         /** YouTube channel ids: "UC" + 22 characters. */
         val CHANNEL_ID = Regex("^UC[A-Za-z0-9_-]{22}$")

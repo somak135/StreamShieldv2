@@ -1,0 +1,73 @@
+package com.example.imports
+
+/** What Settings says about an import (the summary before it, the banner after it). */
+object ImportTexts {
+
+    /** "Import from Google Takeout?" */
+    fun title(summary: ImportSummary): String {
+        val names = summary.sources.map { it.label }.distinct()
+        return when (names.size) {
+            0 -> "Import these files?"
+            1 -> "Import from ${names[0]}?"
+            else -> "Import from ${names.dropLast(1).joinToString(", ")} and ${names.last()}?"
+        }
+    }
+
+    /** The summary: what was found, what will be left out and how it meets the library. */
+    fun body(summary: ImportSummary, leftOutForSync: Int): String = buildString {
+        val found = listOfNotNull(
+            plural(summary.subscriptions, "subscription", "subscriptions"),
+            plural(summary.watched, "watched video", "watched videos"),
+            plural(summary.playlists, "playlist", "playlists")?.let { p ->
+                if (summary.playlistVideos > 0) "$p (${plural(summary.playlistVideos, "video", "videos")})" else p
+            },
+            plural(summary.searches, "search", "searches")
+        )
+        append("Found: ").append(found.joinToString(", ")).append('.')
+        if (summary.undated > 0) {
+            append("\n\n")
+            append(
+                if (summary.undated == summary.watched) "The file has no viewing times, so these videos go to the bottom of History."
+                else "${plural(summary.undated, "watched video has", "watched videos have")} no viewing time; they go to the bottom of History."
+            )
+        }
+        if (leftOutForSync > 0) {
+            append("\n\n")
+            append("Library sync is on and can carry about ${formatCount(SyncBudget.RECORDS)} items, so ")
+            append(if (leftOutForSync == 1) "the oldest watched video stays out." else "the ${formatCount(leftOutForSync)} oldest watched videos stay out.")
+        }
+        val skipped = summary.skipped.filterValues { it > 0 }
+        if (skipped.isNotEmpty()) {
+            append("\n\n")
+            append("Not imported: ").append(skipped.entries.joinToString(", ") { it.key.count(it.value) }).append('.')
+        }
+        append("\n\n")
+        append("Nothing on this phone is removed or replaced; the import only adds. Importing the same file again changes nothing.")
+    }
+
+    /** The banner when an import finished. */
+    fun done(r: ImportResult): String {
+        val parts = listOfNotNull(
+            plural(r.subscriptionsAdded, "subscription", "subscriptions"),
+            plural(r.historyAdded, "watched video", "watched videos"),
+            plural(r.playlistsCreated, "playlist", "playlists"),
+            plural(r.playlistVideosAdded, "video in playlists", "videos in playlists"),
+            plural(r.searchesAdded, "search", "searches")
+        )
+        val main = if (parts.isEmpty()) {
+            if (r.historyUpdated > 0) "Import finished: ${plural(r.historyUpdated, "watched video", "watched videos")} brought up to date"
+            else "Import finished: everything was already here"
+        } else {
+            "Imported " + parts.joinToString(", ")
+        }
+        return if (r.historyLeftOut > 0) "$main (${formatCount(r.historyLeftOut)} older videos left out for sync)" else main
+    }
+
+    /** "1 search", "903 searches"; null for 0. */
+    private fun plural(n: Int, one: String, many: String): String? =
+        if (n <= 0) null else "${formatCount(n)} ${if (n == 1) one else many}"
+
+    /** While an import runs (under the Import row). */
+    fun progress(done: Int, total: Int): String =
+        if (total <= 0) "Importing… reading the files" else "Importing… ${formatCount(done)} of ${formatCount(total)}"
+}

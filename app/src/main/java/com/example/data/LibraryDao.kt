@@ -271,6 +271,45 @@ abstract class LibraryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun upsertWatchEntries(items: List<WatchEntryEntity>)
 
+    // ---- imports (com.example.imports): rows read a batch at a time ----------------------------
+
+    @Query("SELECT * FROM watch_entries WHERE videoId IN (:videoIds)")
+    abstract suspend fun watchEntriesFor(videoIds: List<String>): List<WatchEntryEntity>
+
+    @Query("SELECT videoId FROM watch_entries WHERE videoId IN (:videoIds)")
+    abstract suspend fun watchedIdsAmong(videoIds: List<String>): List<String>
+
+    @Query("SELECT * FROM videos WHERE videoId IN (:videoIds)")
+    abstract suspend fun videosFor(videoIds: List<String>): List<VideoEntity>
+
+    @Query("SELECT MIN(lastWatchedAt) FROM watch_entries WHERE lastWatchedAt > 0")
+    abstract suspend fun oldestWatchedAt(): Long?
+
+    @Query("SELECT MIN(lastUsedAt) FROM search_history WHERE lastUsedAt > 0")
+    abstract suspend fun oldestSearchAt(): Long?
+
+    @Query("SELECT * FROM search_history WHERE `query` = :query LIMIT 1")
+    abstract suspend fun getSearch(query: String): SearchHistoryEntity?
+
+    @Query("UPDATE subscriptions SET name = :name WHERE channelId = :channelId")
+    abstract suspend fun renameSubscription(channelId: String, name: String)
+
+    @Query("SELECT videoId FROM playlist_items WHERE playlistId = :playlistId")
+    abstract suspend fun playlistVideoIds(playlistId: Long): List<String>
+
+    @Query("SELECT * FROM playlists WHERE builtIn IS NULL AND name = :name AND kind = :kind ORDER BY createdAt ASC LIMIT 1")
+    abstract suspend fun customPlaylistNamed(name: String, kind: String): PlaylistEntity?
+
+    /** Rows that are records for library sync (SPEC 3), to keep an import within what a snapshot carries. */
+    @Query(
+        """
+        SELECT (SELECT COUNT(*) FROM watch_entries) + (SELECT COUNT(*) FROM subscriptions) +
+               (SELECT COUNT(*) FROM playlist_items) + (SELECT COUNT(*) FROM playlists WHERE builtIn IS NULL) +
+               (SELECT COUNT(*) FROM search_history) + (SELECT COUNT(*) FROM feedback)
+        """
+    )
+    abstract suspend fun syncedRowCount(): Int
+
     @Query("DELETE FROM videos")
     abstract suspend fun clearVideos()
 
