@@ -208,6 +208,23 @@ class ImportMergeTest {
     }
 
     @Test
+    fun `an imported library backs up as a stream and the backup is recognised as StreamShield's`() = runBlocking {
+        import(*everything().toTypedArray())
+        val backup = com.example.data.BackupManager(db, com.example.data.UserPreferencesRepository(context)) { clock }
+        val out = java.io.ByteArrayOutputStream()
+        backup.export(out)
+        val text = out.toString("UTF-8")
+        assertTrue("app comes first", text.startsWith("{\"app\":\"StreamShield\""))
+        val summary = backup.summarize(text)
+        assertEquals(db.libraryDao().allWatchEntries().size, summary.history)
+        assertEquals(db.libraryDao().allSubscriptions().size, summary.subscriptions)
+        val c = ImportCollector()
+        ImportScanner(context.cacheDir).read(ByteArrayInputStream(out.toByteArray()), "streamshield-backup.json", c)
+        assertTrue(c.summary().ownBackup)
+        assertTrue(c.summary().isEmpty)
+    }
+
+    @Test
     fun `titles the files did not give are asked for, only blank ones, and not for long without answers`() = runBlocking {
         val dao = db.libraryDao()
         import(ImportFixtures.watchLaterCsv.toByteArray() to "Watch later-videos.csv")

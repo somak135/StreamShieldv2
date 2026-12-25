@@ -4242,8 +4242,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     fun exportBackup(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             val ok = try {
-                val json = backup.export()
-                getApplication<Application>().contentResolver.openOutputStream(uri, "wt")?.use { it.write(json.toByteArray()) } != null
+                getApplication<Application>().contentResolver.openOutputStream(uri, "wt")?.use { backup.export(it) } != null
             } catch (_: Exception) {
                 false
             }
@@ -4314,7 +4313,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                 showBanner("Choose a backup folder first")
                 return@launch
             }
-            val ok = BackupFolder.writeAutoBackup(getApplication(), folder, backup.export())
+            val ok = BackupFolder.writeAutoBackup(getApplication(), folder, { backup.export(it) })
             if (ok) prefsRepo.setLastAutoBackup(System.currentTimeMillis())
             showBanner(if (ok) "Backed up to ${BackupFolder.displayName(folder)}" else "Backup failed (folder no longer accessible?)")
         }

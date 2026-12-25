@@ -17,8 +17,8 @@ class AutoBackupWorker(context: Context, params: WorkerParameters) : CoroutineWo
         val prefsRepo = UserPreferencesRepository(applicationContext)
         val prefs = prefsRepo.preferencesFlow.first()
         if (!prefs.autoBackupEnabled || prefs.autoBackupFolder.isBlank()) return Result.success()
-        val json = BackupManager(StreamShieldDatabase.getInstance(applicationContext), prefsRepo).export()
-        val ok = BackupFolder.writeAutoBackup(applicationContext, prefs.autoBackupFolder, json)
+        val backup = BackupManager(StreamShieldDatabase.getInstance(applicationContext), prefsRepo)
+        val ok = BackupFolder.writeAutoBackup(applicationContext, prefs.autoBackupFolder, { backup.export(it) })
         if (ok) prefsRepo.setLastAutoBackup(System.currentTimeMillis())
         return if (ok || runAttemptCount >= 3) Result.success() else Result.retry()
     }
