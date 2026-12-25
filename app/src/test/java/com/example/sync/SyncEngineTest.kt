@@ -431,6 +431,15 @@ class SyncEngineTest {
             assertEquals("Could not reach the post box at $address. Check that this phone can open it, then try again.", failed.message)
             assertTrue("took $tookMs ms", tookMs < 5_000)
             assertFalse(engine.isOn)
+            // A client with a shorter whole-call limit of its own keeps it for a code's post box.
+            val strict = SyncEngine(
+                db, MemorySyncStateStore(), http.newBuilder().callTimeout(500, java.util.concurrent.TimeUnit.MILLISECONDS).build(),
+                { clock }, SecureRandom(), "Phone", SyncEngine.Config(codeCallTimeoutMs = 60_000)
+            )
+            val strictStarted = System.currentTimeMillis()
+            assertFalse(strict.joinFromInvite(SyncCodec.inviteQr(address, ByteArray(32) { 4 })).ok)
+            val strictMs = System.currentTimeMillis() - strictStarted
+            assertTrue("took $strictMs ms", strictMs < 5_000)
             synchronized(held) { held.forEach { it.close() } }
             silent.close()
             acceptor.join(2_000)

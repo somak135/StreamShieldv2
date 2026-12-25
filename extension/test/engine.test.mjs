@@ -843,6 +843,30 @@ test('answering a join code at a post box this computer cannot reach: a plain er
     assert.ok(await openJoinAnswer(keys.privateKey, rid, await (await w.box.fetch(URL_ + '/v1/rendezvous/' + rid)).json()));
 });
 
+test("a code's post box never waits longer than the engine's other post box calls", async () => {
+    const w = world();
+    const a = device(w, 'A');
+    await a.engine.start(URL_);
+    const secret = fromBase64Url((await a.engine.getSync()).s);
+    // Shorter limits for every call (as in tests, or a tighter default later), none of its own
+    // for a code's post box: those calls end within the shorter ones, not after 15 s.
+    const b = device(w, 'B', { timeouts: { answerMs: 150, idleMs: 150 } });
+    b.engine.fetch = () => new Promise(() => {});
+    const started = Date.now();
+    await assert.rejects(b.engine.join(secret, 'http://10.0.2.2:8799', 'Phone'), (e) => e.code === 'unreachable');
+    assert.ok(Date.now() - started < 3000, 'ended by the shorter limit');
+    assert.equal(await b.engine.getSync(), null);
+    // Each limit is the smaller of the two, key by key; other limits are kept.
+    const limits = (engine) => engine.codePostBox('http://10.0.2.2:8799').timeouts;
+    assert.deepEqual(
+        [limits(b.engine).answerMs, limits(b.engine).idleMs, limits(b.engine).uploadCharsPerSecond],
+        [150, 150, 25_000]);
+    const c = device(w, 'C', { timeouts: { answerMs: 60_000, idleMs: 5_000 } });
+    assert.deepEqual([limits(c.engine).answerMs, limits(c.engine).idleMs], [15_000, 5_000]);
+    const d = device(w, 'D');
+    assert.deepEqual([limits(d.engine).answerMs, limits(d.engine).idleMs], [15_000, 15_000]);
+});
+
 test('clearing history on one device clears older watches everywhere, newer ones stay', async () => {
     const w = world();
     const a = device(w, 'A');

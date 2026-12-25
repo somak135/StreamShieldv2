@@ -101,10 +101,13 @@ class SyncEngine(
      * computer's post box on its own localhost, a test post box only the PC reaches): the person
      * waits on "Joining…" or "Sending…", so the call ends after [Config.codeCallTimeoutMs] even
      * when several addresses of the name, or the DNS fallback, are tried one after the other
-     * (each connection may take 15 s). Shares [http]'s connections.
+     * (each connection may take 15 s). Shares [http]'s connections. A shorter whole-call limit
+     * [http] has already (0: none) is kept: a code's post box never waits longer than the others.
      */
     private val codeHttp: OkHttpClient by lazy {
-        http.newBuilder().callTimeout(config.codeCallTimeoutMs, TimeUnit.MILLISECONDS).build()
+        val own = http.callTimeoutMillis.toLong()
+        val limit = if (own > 0) minOf(own, config.codeCallTimeoutMs) else config.codeCallTimeoutMs
+        http.newBuilder().callTimeout(limit, TimeUnit.MILLISECONDS).build()
     }
 
     private val state = SyncState(store, defaultDeviceName, random)

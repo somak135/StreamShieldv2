@@ -19,7 +19,7 @@ import { fromBase64Url, toBase64Url } from './b64.js';
 import {
     SealError, answerJoin, deriveSpaceKeys, inviteCode, newSecret, openBatch, sealBatch, randomId
 } from './crypto.js';
-import { PostBox, PostBoxError, describeError, normalizeUrl } from './postbox.js';
+import { DEFAULT_TIMEOUTS, PostBox, PostBoxError, describeError, normalizeUrl } from './postbox.js';
 import { applyClear, isLive, merge, ownTime, recordId, sameRecord } from './records.js';
 import { nextDirtyMark } from './store.js';
 
@@ -286,9 +286,18 @@ export class SyncEngine {
         return new PostBox(url, this.fetch, this.timeouts);
     }
 
-    /** The post box a code named, with the shorter limits ([CODE_ADDRESS_TIMEOUTS]). */
+    /**
+     * The post box a code named, with the shorter limits ([CODE_ADDRESS_TIMEOUTS]): each is the
+     * smaller of that limit and this engine's own for other calls (shorter in tests), so a code's
+     * post box never waits longer than the others.
+     */
     codePostBox(url) {
-        return new PostBox(url, this.fetch, { ...this.timeouts, ...this.codeTimeouts });
+        const general = { ...DEFAULT_TIMEOUTS, ...this.timeouts };
+        const limits = { ...this.timeouts };
+        for (const [key, ms] of Object.entries(this.codeTimeouts)) {
+            limits[key] = Number.isFinite(general[key]) ? Math.min(general[key], ms) : ms;
+        }
+        return new PostBox(url, this.fetch, limits);
     }
 
     /** What the status line and the Sync page show. Never includes the secret. */
