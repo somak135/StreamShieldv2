@@ -101,6 +101,9 @@ class LocalHistoryTest {
         assertEquals(5, result.historyAdded)
         assertEquals(3, result.historyLocal)
         assertEquals(setOf("old00000001", "old00000002", "und00000001"), a.local())
+        // Imported while syncing: each keeps the time its version would have carried.
+        assertEquals(listOf(clock), a.dao.allWatchEntries().filter { it.localOnly }.map { it.localSince }.distinct())
+        assertEquals(0L, a.dao.getWatchEntry("new00000001")!!.localSince)
         // All five in History; only the recent two have versions to send.
         assertEquals(5, a.history().size)
         assertEquals(setOf("new00000001", "new00000002"), a.versioned())
@@ -153,6 +156,8 @@ class LocalHistoryTest {
         // Not said without sync, but marked: sync can be turned on later at any size.
         assertEquals(0, result.historyLocal)
         assertEquals(setOf("old00000001"), a.local())
+        // Without sync it counts by its own time, as joining marks a record.
+        assertEquals(0L, a.dao.getWatchEntry("old00000001")!!.localSince)
         assertTrue(a.engine.startNew(URL).ok)
         assertEquals(setOf("new00000001"), a.versioned())
         assertEquals(listOf("watch|new00000001"), sentBy(a).filter { it.t == SyncTypes.WATCH }.map { it.id })
@@ -232,15 +237,23 @@ class LocalHistoryTest {
     }
 
     @Test
-    fun `a clear removes local rows by their own time`() = runBlocking {
+    fun `a clear removes local rows by their time`() = runBlocking {
         val a = Phone("Phone")
-        a.dao.upsertWatchEntries(listOf(localEntry("old00000001", daysAgo(200)), localEntry("old00000002", daysAgo(100))))
+        a.dao.upsertWatchEntries(
+            listOf(
+                localEntry("old00000001", daysAgo(200)), localEntry("old00000002", daysAgo(100)),
+                // Made local history while syncing: the time its version would have carried counts too.
+                localEntry("old00000003", daysAgo(200)).copy(localSince = daysAgo(140)),
+                localEntry("old00000004", daysAgo(200)).copy(localSince = daysAgo(160))
+            )
+        )
         val lib = SyncLibrary(a.db, { "selfDeviceAAAAAAAAAAAAA" }, { clock }, SecureRandom())
         // Another device cleared its history 150 days ago (by its clock).
         lib.apply(listOf(SyncRecord(SyncTypes.CLEAR, SyncTypes.WATCH, daysAgo(150), OTHER, false)))
         assertNull(a.dao.getWatchEntry("old00000001"))
         assertNotNull(a.dao.getWatchEntry("old00000002"))
-        assertEquals(setOf("old00000002"), a.local())
+        assertNull(a.dao.getWatchEntry("old00000004"))
+        assertEquals(setOf("old00000002", "old00000003"), a.local())
         assertEquals(emptySet<String>(), a.versioned())
         // This device's own Clear history takes it too.
         a.repo.clearHistory()
@@ -252,7 +265,9 @@ class LocalHistoryTest {
         val a = Phone("Phone")
         val self = "selfDeviceAAAAAAAAAAAAA"
         val old = daysAgo(200)
-        a.dao.upsertWatchEntries(listOf(localEntry("old00000001", old, position = 590, fraction = 0.98f, plays = 3), localEntry("old00000002", old)))
+        a.dao.upsertWatchEntries(
+            listOf(localEntry("old00000001", old, position = 590, fraction = 0.98f, plays = 3).copy(localSince = daysAgo(1)), localEntry("old00000002", old))
+        )
         val lib = SyncLibrary(a.db, { self }, { clock }, SecureRandom())
         val body = mapOf(
             "p" to 120L, "n" to 600L, "f" to 0.2, "f0" to clock, "l" to clock, "m" to false,
@@ -261,6 +276,7 @@ class LocalHistoryTest {
         assertEquals(1, lib.apply(listOf(SyncRecord(SyncTypes.WATCH, "old00000001", clock, OTHER, false, body))))
         val w = a.dao.getWatchEntry("old00000001")!!
         assertFalse(w.localOnly)
+        assertEquals(0L, w.localSince)
         // The newer watching's place; the larger furthest point and this phone's plays stay.
         assertEquals(120, w.positionSec)
         assertEquals(clock, w.lastWatchedAt)
@@ -346,6 +362,105 @@ class LocalHistoryTest {
         assertEquals(setOf("old00000001"), b.local())
         assertEquals(setOf("old00000001", "old00000002", "own00000001"), b.history())
         assertEquals(setOf("old00000002", "own00000001"), b.versioned())
+        // Restored while syncing: the time a version written now would carry.
+        assertEquals(clock, b.dao.getWatchEntry("old00000001")!!.localSince)
+        // Without sync: 0 (by its own time).
+        val d = Phone("Laptop")
+        BackupManager(d.db, prefs, d.engine.recorder) { clock }.import(json, ImportMode.MERGE)
+        assertEquals(setOf("old00000001", "old00000002"), d.local())
+        assertEquals(0L, d.dao.getWatchEntry("old00000001")!!.localSince)
+
+        // A file from another phone that watched one of them last week (not local history there):
+        // that newer viewing makes the row ordinary and it syncs; an older viewing leaves it local.
+        clock += 60_000
+        b.dao.upsertWatchEntry(localEntry("old00000009", daysAgo(200)))
+        val c = Phone("Other")
+        c.dao.upsertWatchEntries(
+            listOf(
+                WatchEntryEntity("old00000001", 100, 600, 0.2f, daysAgo(7), daysAgo(7), 1, false),
+                WatchEntryEntity("old00000009", 10, 600, 0.1f, daysAgo(300), daysAgo(300), 1, false)
+            )
+        )
+        val other = BackupManager(c.db, prefs) { clock }.export()
+        BackupManager(b.db, prefs, b.engine.recorder) { clock }.import(other, ImportMode.MERGE)
+        val w = b.dao.getWatchEntry("old00000001")!!
+        assertFalse(w.localOnly)
+        assertEquals(0L, w.localSince)
+        assertEquals(daysAgo(7), w.lastWatchedAt)
+        assertEquals(setOf("old00000009"), b.local())
+        assertEquals(setOf("old00000001", "old00000002", "own00000001"), b.versioned())
+        // old00000009 changed (its first viewing moved earlier): written now, while syncing.
+        assertEquals(clock, b.dao.getWatchEntry("old00000009")!!.localSince)
+    }
+
+    @Test
+    fun `a clear before a syncing import leaves it`() = runBlocking {
+        val a = Phone("Phone")
+        assertTrue(a.engine.startNew(URL).ok)
+        val b = Phone("Tablet")
+        assertTrue(b.engine.joinFromInvite(a.engine.inviteQr()!!).ok)
+        // B clears its history: the space's clear.
+        clock += 60_000
+        b.repo.recordProgress("own00000001", 30, 600, false, newSession = true)
+        b.repo.clearHistory()
+        b.sync()
+        a.sync()
+        val cleared = a.db.syncDao().get(SyncTypes.CLEAR, SyncTypes.WATCH)!!.u
+        // A imports after it, with sync on.
+        clock += 60_000
+        val imported = clock
+        a.import("old00000001" to daysAgo(400), "old00000002" to daysAgo(100), "new00000001" to daysAgo(30))
+        assertEquals(setOf("old00000001", "old00000002"), a.local())
+        assertTrue(a.dao.getWatchEntry("old00000001")!!.localSince > cleared)
+        a.sync()
+        b.sync()
+        assertEquals(setOf("new00000001"), b.history())
+
+        // A stops and joins again: joining forgets its copy of the clear and the pull brings it
+        // back. The import stays whole, its local history as its ordinary rows.
+        clock += 60_000
+        assertTrue(a.engine.stop().ok)
+        val joined = a.engine.joinFromInvite(b.engine.inviteQr()!!)
+        assertTrue(joined.message, joined.ok)
+        assertEquals(cleared, a.db.syncDao().get(SyncTypes.CLEAR, SyncTypes.WATCH)!!.u)
+        assertEquals(setOf("old00000001", "old00000002", "new00000001"), a.history())
+        assertEquals(setOf("old00000001", "old00000002"), a.local())
+        assertEquals(setOf("new00000001"), a.versioned())
+
+        // A clear made on an offline device before the import, arriving late, leaves it too.
+        val lib = SyncLibrary(a.db, { a.engine.deviceId }, { clock }, SecureRandom())
+        assertEquals(1, lib.apply(listOf(SyncRecord(SyncTypes.CLEAR, SyncTypes.WATCH, imported - 1, OTHER, false))))
+        assertEquals(setOf("old00000001", "old00000002", "new00000001"), a.history())
+        // One made after the import takes it all (the end-to-end test below goes through B).
+        lib.apply(listOf(SyncRecord(SyncTypes.CLEAR, SyncTypes.WATCH, clock + 1, OTHER, false)))
+        assertEquals(emptySet<String>(), a.history())
+        assertEquals(0, a.dao.localHistoryCount())
+    }
+
+    @Test
+    fun `importing before joining, the space's clear counts`() = runBlocking {
+        val a = Phone("Phone")
+        assertTrue(a.engine.startNew(URL).ok)
+        clock += 60_000
+        a.repo.recordProgress("own00000001", 30, 600, false, newSession = true)
+        a.repo.clearHistory()
+        a.sync()
+        // B imports with sync off after that clear, then joins. As joining marks its ordinary
+        // rows with their own time (SPEC 4: history older than the space's clear stays out of
+        // it, whichever device brings it), its local history counts by its own time too: what is
+        // older than the clear goes, local and ordinary alike; what is newer stays.
+        clock += 60_000
+        val b = Phone("Tablet")
+        b.import(
+            "old00000001" to daysAgo(400), "new00000001" to daysAgo(30), "new00000002" to clock - 1_000,
+            syncOn = false
+        )
+        assertEquals(setOf("old00000001"), b.local())
+        assertEquals(0L, b.dao.getWatchEntry("old00000001")!!.localSince)
+        val joined = b.engine.joinFromInvite(a.engine.inviteQr()!!)
+        assertTrue(joined.message, joined.ok)
+        assertEquals(setOf("new00000002"), b.history())
+        assertEquals(0, b.dao.localHistoryCount())
     }
 
     @Test

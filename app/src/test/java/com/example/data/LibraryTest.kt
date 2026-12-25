@@ -12,6 +12,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -385,15 +386,23 @@ class LibraryTest {
         val dao = room.libraryDao()
         assertEquals(WatchEntryEntity("video000001", 30, 600, 0.05f, 1000, 2000, 1, false), dao.getWatchEntry("video000001"))
         assertFalse(dao.getWatchEntry("video000001")!!.localOnly)
+        assertEquals(0L, dao.getWatchEntry("video000001")!!.localSince)
         assertEquals(1, dao.syncedRowCount())
-        // The new column works: local history is counted apart and is not what syncs.
-        dao.upsertWatchEntry(WatchEntryEntity("video000002", 0, 0, 0.95f, 500, 500, 1, false, localOnly = true))
+        // The new columns work: local history is counted apart and is not what syncs.
+        dao.upsertWatchEntry(WatchEntryEntity("video000002", 0, 0, 0.95f, 500, 500, 1, false, localOnly = true, localSince = 700))
         assertEquals(1, dao.localHistoryCount())
         assertEquals(1, dao.syncedRowCount())
         assertEquals(listOf("video000001"), dao.syncedWatchEntries().map { it.videoId })
         assertEquals(listOf("video000002"), dao.localWatchIdsAmong(listOf("video000001", "video000002")))
+        // A clear goes by both times: at 600 the row stays (made local at 700), ordinary rows are not touched.
+        assertEquals(0, dao.deleteLocalHistoryBefore(600))
+        assertEquals(700L, dao.getWatchEntry("video000002")!!.localSince)
+        dao.upsertWatchEntry(WatchEntryEntity("video000003", 0, 0, 0.95f, 500, 500, 1, false, localOnly = true))
+        assertEquals(1, dao.deleteLocalHistoryBefore(600))
+        assertNull(dao.getWatchEntry("video000003"))
         dao.endLocalHistory("video000002")
         assertEquals(0, dao.localHistoryCount())
+        assertEquals(0L, dao.getWatchEntry("video000002")!!.localSince)
         // History shows both, as before.
         assertEquals(2, dao.recentHistory(10).size)
         room.close()

@@ -315,7 +315,8 @@ Choices made where the spec was silent, ambiguous or in conflict, and known limi
     import out of sync, so an import of any size works with sync on. The extension has no
     import, holds no local history and needs no change: those videos never arrive here. Joins,
     snapshots, clears and merges work as before (a `watch` clear from this browser also removes
-    them on the phone, by their own time; when the phone watches one again, or receives a record
+    them on the phone, as it would if they synced: a clear made before the phone imported them
+    does not; when the phone watches one again, or receives a record
     of it, it becomes an ordinary record and arrives as any watch). The phone's 25,000-record
     budget counts only what syncs, so a browser joining that phone's library sees at most that.
 26. **Continue from another device** (`src/lib/continue.js`, the same rule as the phone's

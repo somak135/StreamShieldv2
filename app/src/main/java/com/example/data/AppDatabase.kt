@@ -273,12 +273,14 @@ abstract class StreamShieldDatabase : RoomDatabase() {
 
         /**
          * Version 9 (25 December 2026): imported history more than 90 days old stays on this
-         * phone, out of library sync (`watch_entries.localOnly`, see [WatchEntryEntity]).
-         * Existing rows get 0: they sync as before.
+         * phone, out of library sync (`watch_entries.localOnly`, and `localSince`, the time a
+         * watch clear is measured against; see [WatchEntryEntity]). Existing rows get 0: they
+         * sync as before.
          */
         val MIGRATION_8_9 = object : Migration(8, 9) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE `watch_entries` ADD COLUMN `localOnly` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `watch_entries` ADD COLUMN `localSince` INTEGER NOT NULL DEFAULT 0")
             }
         }
 

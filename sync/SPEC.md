@@ -99,7 +99,9 @@ Types:
   Every record of that type with `u` below the clear's `u` counts as a tombstone (on arrival and
   when the clear arrives). Merged by the larger `u`. A clear whose key is another type is kept
   and passed on but not applied (a later version may define it). A `watch` clear also removes a
-  device's local history (section 4) whose `l` is below the clear's `u`.
+  device's local history (section 4) that it would remove if those entries synced: an entry
+  counts with the larger of its `l` and the time it became local history on a device that was
+  syncing then (section 4).
 
 **`short`** (in `watch` and `pli`; added December 2026): `true` when the device knows the video is
 a YouTube Short (the Android app: liked, disliked or saved in its Shorts tab or at a `/shorts/`
@@ -181,8 +183,14 @@ a new watch behind an old clear nor leave history a new clear should remove.
   recommendations and backup files. Such an entry becomes an ordinary one when the video is
   watched again on that device (a local change: a new version as usual) or when a `watch` record
   for it arrives (merged as section 3 says; the result is stored as any applied record and sent
-  if it differs from the incoming one). A `watch` `clear`, from any device, removes the entries
-  whose `l` is below its `u`. Imported history from the last 90 days, and everything else an
+  if it differs from the incoming one). A `watch` `clear`, from any device, removes them as it
+  would if they synced: an entry made local history while the device syncs keeps that time (the
+  `u` its version would have had: the device's time, after its `watch` clear), and a clear
+  removes it only when its `u` is above both that time and the entry's `l`; an entry made local
+  history while the device does not sync counts by its own `l` (as joining marks a record). So
+  a clear made before a syncing device imported (arriving late, or brought back when that
+  device joins again) leaves it, as it leaves that import's other history; the device's own
+  Clear history removes it. Imported history from the last 90 days, and everything else an
   import brings (subscriptions, playlists, searches), syncs as usual. Other devices need to do
   nothing: they never see local history. A device without imports (the extension) has none.
 - **Catching up from a snapshot**: every pull answer names the latest complete snapshot. When

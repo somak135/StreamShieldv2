@@ -859,6 +859,18 @@ class SyncEngine(
             if (before != null) guard { library.recordDifferences(before) }
             return result
         }
+
+        override suspend fun localHistoryVersion(): Long {
+            if (!recording) return 0L
+            return try {
+                library.localHistoryVersion()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Now is above every clear this device made or applied (clocks permitting).
+                now()
+            }
+        }
     }
 
     companion object {

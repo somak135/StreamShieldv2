@@ -64,6 +64,14 @@ interface SyncRecorder {
      */
     suspend fun <T> recordingAllChanges(block: suspend () -> T): T = block()
 
+    /**
+     * For a row being made local history now (an import or restore,
+     * [com.example.data.WatchEntryEntity.localSince]): the `u` a sync version written now would
+     * carry while this device syncs (above its watch `clear`); 0 while it does not, and the row
+     * then counts by its own time, as joining marks a record. Records nothing.
+     */
+    suspend fun localHistoryVersion(): Long = 0L
+
     companion object {
         /** The recorder of a library that does not sync. */
         val None: SyncRecorder = object : SyncRecorder {}

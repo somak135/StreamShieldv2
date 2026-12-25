@@ -395,6 +395,8 @@ class LibraryRepository(
      * history) and holds no sync version of it (a removal included: such a video syncs as before).
      * A row this phone had as its own stays ordinary, and local history the import brings into
      * the last 90 days becomes ordinary and is recorded. [Long.MIN_VALUE]: nothing becomes local.
+     * A local row written here keeps the time its version would carry
+     * ([WatchEntryEntity.localSince], from [SyncRecorder.localHistoryVersion]: 0 without sync).
      */
     suspend fun importWatches(entries: List<com.example.imports.ImportedWatch>, localBefore: Long = Long.MIN_VALUE): ImportedWatches {
         if (entries.isEmpty()) return ImportedWatches(0, 0, 0)
@@ -405,14 +407,24 @@ class LibraryRepository(
         var updated = 0
         var local = 0
         val changed = ArrayList<WatchEntryEntity>()
+        var version: Long? = null
         for (e in entries) {
             val before = old[e.videoId]
             val merged = com.example.imports.ImportMerge.watch(before, e)
             val makeLocal = (before == null || before.localOnly) && e.videoId !in versioned &&
                 localBefore != Long.MIN_VALUE && (!e.dated || merged.lastWatchedAt < localBefore)
             if (makeLocal) local++
-            val row = if (merged.localOnly == makeLocal) merged else merged.copy(localOnly = makeLocal)
-            if (row == before) continue
+            val base = if (merged.localOnly == makeLocal) merged else merged.copy(localOnly = makeLocal)
+            if (base == before) continue
+            val row = when {
+                // Written now: as a new version would be (an unchanged row keeps its time, above).
+                makeLocal -> {
+                    val now = version ?: sync.localHistoryVersion().also { version = it }
+                    base.copy(localSince = maxOf(before?.takeIf { it.localOnly }?.localSince ?: 0L, now))
+                }
+                base.localSince != 0L -> base.copy(localSince = 0L)
+                else -> base
+            }
             if (before == null) added++ else updated++
             changed += row
         }

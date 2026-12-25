@@ -108,10 +108,20 @@ A local row never has a `watch` version in `sync_records`: the import and a rest
 local only without one. It ends (becomes an ordinary row without a version) when the video is
 watched here again (`recordProgress` writes a fresh row) or a watch record for it arrives
 (`applyOne` ends it first, `endLocalHistory`, then merges as for any row never versioned: the
-larger `f`, this phone's plays, sent back when the result differs). A `clear` removes it by its own
-`l` (`cover`). Backups carry `"localOnly": true` and a restore keeps the mark for rows this phone
-did not have (and holds no version of). Settings → Sync → Devices counts it ("36,000 older videos
-stay on this phone").
+larger `f`, this phone's plays, sent back when the result differs; one primary-key update per
+watch record without a version, which matches nothing in a library without local history). A
+`clear` removes it as it would the row had it synced (`cover`, one `DELETE`): each local row
+keeps `localSince`, the `u` its version would have carried when it was written
+(`SyncRecorder.localHistoryVersion`: now, after the watch clear, while syncing; 0 while not, so
+it counts by its own `l`, as a join marks it), and goes when the clear's `u` is above both. So a
+clear made before a syncing phone imported (late from an offline device, or brought back by
+`forgetRemovals` when the phone joins again) leaves it, as it leaves the same import's ordinary
+rows (versions at the import time), while a phone that imported with sync off and then joins a
+space loses the history older than the space's last clear, local and ordinary alike (SPEC 4's
+join rule). Backups carry `"localOnly": true` and a restore keeps the mark for rows this phone
+did not have (and holds no version of); a restored newer viewing that is not local history makes
+a local row ordinary. Settings → Sync → Devices counts it ("36,000 older videos stay on this
+phone").
 
 ## Tests
 

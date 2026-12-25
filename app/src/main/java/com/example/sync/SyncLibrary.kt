@@ -38,7 +38,9 @@ import java.util.TreeMap
  * invariant: a local row never has a `watch` version in `sync_records` (the import and a
  * restore make a row local only without one). A watch record arriving for it ends it first
  * ([applyOne]): the row is then an ordinary one without a version, merged as such. A `clear`
- * removes it by its own `l`, as a row never versioned ([cover]).
+ * removes it when its `u` is above both the row's own `l` and [WatchEntryEntity.localSince] (the
+ * time its version would have carried: see [localHistoryVersion]), as it would remove the row
+ * had it synced ([cover]).
  */
 internal class SyncLibrary(
     private val db: StreamShieldDatabase,
@@ -141,11 +143,6 @@ internal class SyncLibrary(
 
         /** `u` of the live `clear` record of [type], or Long.MIN_VALUE. */
         suspend fun clearU(type: String): Long = clears.getOrPut(type) { clearRowU(type) }
-
-        private var localHistory: Boolean? = null
-
-        /** Whether the library holds any local history (asked once per session; most libraries hold none). */
-        suspend fun hasLocalHistory(): Boolean = localHistory ?: lib.hasLocalHistory().also { localHistory = it }
 
         fun setClear(type: String, u: Long) {
             clears[type] = u
@@ -324,7 +321,8 @@ internal class SyncLibrary(
         val row = sync.get(inc.t, inc.k)
         // A watch record for a video of local history: it becomes an ordinary row without a
         // version (SPEC 4), merged as one (its own time, this device's plays, the larger `f`).
-        if (inc.t == SyncTypes.WATCH && row == null && s.hasLocalHistory()) lib.endLocalHistory(inc.k)
+        // One primary-key update, which matches nothing in a library without local history.
+        if (inc.t == SyncTypes.WATCH && row == null) lib.endLocalHistory(inc.k)
         val local = read(inc.t, inc.k, row, s.src)
         val merged = SyncMerge.merge(local, inc)
         // The post box has `inc`; it has the local version too unless that is still to be sent.
@@ -359,6 +357,11 @@ internal class SyncLibrary(
      * time before it: this device's plays (so a later watch's `heard` counts from the clear, not
      * from before it, SPEC 3) and the old history table go too, and [onWatchCleared] tells the
      * app to forget its logs.
+     *
+     * Local history goes when the clear is newer than both its own time and the time its version
+     * would have carried ([WatchEntryEntity.localSince]): as an ordinary row, a clear made before
+     * a syncing phone imported it (arriving late, or brought back when the phone joins again)
+     * leaves it.
      */
     private suspend fun cover(type: String, clearU: Long, s: Session) {
         val rows = sync.ofType(type)
@@ -368,11 +371,14 @@ internal class SyncLibrary(
             if (!row.x) removeLive(SyncRecord.tombstone(type, row.key, row.u, row.d), s)
             sync.delete(type, row.key)
         }
-        // Rows never versioned count with their own time, and so does local history (SPEC 4).
+        // Rows never versioned count with their own time.
         when (type) {
             SyncTypes.WATCH -> {
-                lib.allWatchEntries().forEach {
-                    if ((it.localOnly || it.videoId !in versioned) && it.lastWatchedAt < clearU) {
+                // Local history in one statement (it can be tens of thousands of rows); it has no
+                // versions, so no other device's plays (`sync_heard`) either.
+                lib.deleteLocalHistoryBefore(clearU)
+                lib.syncedWatchEntries().forEach {
+                    if (it.videoId !in versioned && it.lastWatchedAt < clearU) {
                         lib.deleteWatchEntry(it.videoId)
                         sync.deleteHeard(it.videoId)
                     }
@@ -780,6 +786,16 @@ internal class SyncLibrary(
     }
 
     // ---- local changes (the recorder) ---------------------------------------------------------
+
+    /**
+     * The `u` a new watch version made now would carry ([recordLocal]: now, and after the watch
+     * `clear`): what a row made local history now keeps as [WatchEntryEntity.localSince], so
+     * clears treat it as they would the same row had it synced (SPEC 4).
+     */
+    suspend fun localHistoryVersion(): Long {
+        val clear = clearRowU(SyncTypes.WATCH)
+        return if (clear == Long.MIN_VALUE) now() else maxOf(now(), clear + 1)
+    }
 
     /**
      * A local change of `(t, k)`: a new version `u = max(now, previous u + 1)` (and after the

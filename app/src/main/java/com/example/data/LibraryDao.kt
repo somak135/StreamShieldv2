@@ -410,17 +410,23 @@ abstract class LibraryDao {
     @Query("SELECT COUNT(*) FROM watch_entries WHERE localOnly = 1")
     abstract suspend fun localHistoryCount(): Int
 
-    /** Whether there is any local history (stops at the first row; sync asks once per batch it applies). */
-    @Query("SELECT EXISTS(SELECT 1 FROM watch_entries WHERE localOnly = 1)")
-    abstract suspend fun hasLocalHistory(): Boolean
-
     /** The watch entries library sync sees: every one but local history. */
     @Query("SELECT * FROM watch_entries WHERE localOnly = 0")
     abstract suspend fun syncedWatchEntries(): List<WatchEntryEntity>
 
-    /** A record for [videoId] arrived from another device: its local history becomes an ordinary row. */
-    @Query("UPDATE watch_entries SET localOnly = 0 WHERE videoId = :videoId AND localOnly = 1")
+    /**
+     * A record for [videoId] arrived from another device: its local history becomes an ordinary
+     * row. One primary-key update, which changes nothing in a library without local history.
+     */
+    @Query("UPDATE watch_entries SET localOnly = 0, localSince = 0 WHERE videoId = :videoId AND localOnly = 1")
     abstract suspend fun endLocalHistory(videoId: String)
+
+    /**
+     * A watch `clear` at [u] arrived: removes the local history it covers, every row whose own
+     * time and [WatchEntryEntity.localSince] are both below it (SPEC 3/4), in one statement.
+     */
+    @Query("DELETE FROM watch_entries WHERE localOnly = 1 AND lastWatchedAt < :u AND localSince < :u")
+    abstract suspend fun deleteLocalHistoryBefore(u: Long): Int
 
     /**
      * Rows that are records for library sync (SPEC 3), to keep an import within what a snapshot

@@ -56,7 +56,18 @@ data class WatchEntryEntity(
      * write makes a fresh row) or a watch record for it arrives from another device. A local row
      * never has a `sync_records` version ([com.example.sync.SyncLibrary] keeps it so).
      */
-    @ColumnInfo(defaultValue = "0") val localOnly: Boolean = false
+    @ColumnInfo(defaultValue = "0") val localOnly: Boolean = false,
+    /**
+     * For a row of local history: the `u` a sync version written at the same moment would have
+     * carried, which is what a watch `clear` is measured against (SPEC 3/4; database version 9).
+     * Made local history while this device syncs: that time (above the watch clear it held
+     * then, [com.example.sync.SyncRecorder.localHistoryVersion]), so a clear made before the
+     * import (arriving late, or again when this device joins once more) does not take it, as it
+     * does not take the import's ordinary rows. Made while not syncing: 0, and the row counts by
+     * its own [lastWatchedAt], as joining marks a record. A clear removes the row when its `u` is
+     * above both. Always 0 on an ordinary row.
+     */
+    @ColumnInfo(defaultValue = "0") val localSince: Long = 0L
 )
 
 @Entity(tableName = "subscriptions")
