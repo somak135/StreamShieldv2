@@ -217,6 +217,8 @@ class ReturnDislikeTest {
     fun `the page call`() {
         assertEquals("setDislikes(\"dQw4w9WgXcQ\", 524443)", DislikeCount("dQw4w9WgXcQ", 524_443L).pageCall())
         assertEquals("setDislikes(\"aaaaaaaaaaa\", null)", DislikeCount("aaaaaaaaaaa", null).pageCall())
+        // A failed lookup reaches the page as "none known" (its like count waits for an answer).
+        assertEquals("setDislikes(\"aaaaaaaaaaa\", null)", DislikeCount("aaaaaaaaaaa", null, failed = true).pageCall())
     }
 
     @Test

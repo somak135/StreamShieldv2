@@ -22,9 +22,11 @@ data class DislikeLookup(val dislikes: Long?, val failed: Boolean = false) {
 
 /**
  * A video's estimated dislike count for a page to show by its Dislike button ([count] null: none
- * known, the page shows nothing). Handed to the page as `setDislikes(videoId, count)`.
+ * known, the page shows nothing). Handed to the page as `setDislikes(videoId, count)`. [failed]: the
+ * lookup failed; the page gets it as "none known" (a video page then shows YouTube's own like count
+ * alone, which needs no lookup), and the video is asked about again when the app shows next.
  */
-data class DislikeCount(val videoId: String, val count: Long?) {
+data class DislikeCount(val videoId: String, val count: Long?, val failed: Boolean = false) {
     /** The page call (shield.js `window.__streamShield.setDislikes`). */
     fun pageCall(): String = "setDislikes(${JSONObject.quote(videoId)}, ${count ?: "null"})"
 }

@@ -1881,14 +1881,15 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     private fun askDislikes(slot: DislikeSlot, videoId: String?, enabled: Boolean) {
         if (!enabled || videoId.isNullOrBlank() || !_appVisible.value || _isInPipMode.value) return
-        if (slot.count.value?.videoId == videoId) return
+        if (slot.count.value?.let { it.videoId == videoId && !it.failed } == true) return
         if (slot.videoId == videoId && slot.job?.isActive == true) return
         slot.job?.cancel()
         slot.videoId = videoId
         slot.job = viewModelScope.launch {
             val lookup = withContext(Dispatchers.IO) { returnDislike.lookup(videoId) }
-            // A failure shows nothing; the video is asked about again when the app shows next.
-            if (!lookup.failed) slot.count.value = DislikeCount(videoId, lookup.dislikes)
+            // A failure shows no dislike count, but the page is told (YouTube's own like count
+            // waits for an answer about the video); it is asked about again when the app shows next.
+            slot.count.value = DislikeCount(videoId, lookup.dislikes.takeUnless { lookup.failed }, failed = lookup.failed)
         }
     }
 

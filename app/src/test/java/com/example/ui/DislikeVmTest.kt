@@ -42,6 +42,9 @@ class DislikeVmTest {
     private val stores = ArrayList<ViewModelStore>()
     /** The video ids the service was asked about. */
     private val asked: MutableList<String> = Collections.synchronizedList(ArrayList())
+    /** The service answers 503 (down) while this is set. */
+    @Volatile
+    private var serviceDown = false
 
     @Before
     fun setUp() {
@@ -61,9 +64,14 @@ class DislikeVmTest {
         val vm = ViewModelProvider(store, ViewModelProvider.AndroidViewModelFactory(app))[StreamShieldViewModel::class.java]
         val service = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
             asked += chain.request().url.queryParameter("videoId").orEmpty()
-            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                .body("{\"likes\":9,\"rawDislikes\":3,\"dislikes\":1234,\"deleted\":false}".toResponseBody("application/json".toMediaType()))
-                .build()
+            if (serviceDown) {
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(503).message("Unavailable")
+                    .body("".toResponseBody("text/plain".toMediaType())).build()
+            } else {
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                    .body("{\"likes\":9,\"rawDislikes\":3,\"dislikes\":1234,\"deleted\":false}".toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
         }).build()
         StreamShieldViewModel::class.java.getDeclaredField("returnDislike").apply { isAccessible = true }
             .set(vm, ReturnDislikeClient(service))
@@ -137,6 +145,34 @@ class DislikeVmTest {
         vm.setPipMode(false)
         settle({ vm.playerDislikes.value?.videoId == "videoAAAAA3" })
         assertEquals(3, asked.size)
+    }
+
+    @Test
+    fun `a failed lookup is handed over`() {
+        val vm = newViewModel()
+        vm.selectTab(AppTab.LIBRARY)
+        setting(vm, true)
+        // The service is down: the page is told there is no count (its like count, YouTube's
+        // own, waits for an answer about the video), and it is not kept as the answer.
+        serviceDown = true
+        vm.onVideoState(video("videoAAAAA1"))
+        settle({ vm.playerDislikes.value != null })
+        assertEquals(DislikeCount("videoAAAAA1", null, failed = true), vm.playerDislikes.value)
+        assertEquals("setDislikes(\"videoAAAAA1\", null)", vm.playerDislikes.value?.pageCall())
+        // Asked again when the app shows next; the count then replaces it.
+        serviceDown = false
+        vm.setAppVisible(false)
+        settle(maxMs = 200)
+        vm.setAppVisible(true)
+        settle({ vm.playerDislikes.value?.failed == false })
+        assertEquals(DislikeCount("videoAAAAA1", 1234L), vm.playerDislikes.value)
+        assertEquals(listOf("videoAAAAA1", "videoAAAAA1"), asked.toList())
+        // A count known is not asked for again.
+        vm.setAppVisible(false)
+        settle(maxMs = 200)
+        vm.setAppVisible(true)
+        settle(maxMs = 300)
+        assertEquals(2, asked.size)
     }
 
     @Test
