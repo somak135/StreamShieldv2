@@ -31,6 +31,8 @@ class LibraryRepository(
     fun history(limit: Int = 300): Flow<List<WatchedVideo>> = dao.observeHistory(limit)
     /** The subscriptions' newest uploads; [hideShorts] leaves Shorts out before the limit ("Hide Shorts"). */
     fun feed(limit: Int = FEED_LIMIT, hideShorts: Boolean = false): Flow<List<FeedItemEntity>> = dao.observeFeed(limit, hideShorts)
+    /** Ids of every Short in the subscriptions' feeds, whatever [feed] leaves out. */
+    fun feedShortIds(): Flow<Set<String>> = dao.observeFeedShortIds().map { it.toHashSet() }
     /** Watch rows of the feed's videos (the Subscriptions tab's chips). */
     fun feedWatchEntries(): Flow<List<WatchEntryEntity>> = dao.observeFeedWatchEntries()
     fun playlistVideos(playlistId: Long): Flow<List<PlaylistVideo>> = dao.observePlaylistVideos(playlistId)
@@ -185,7 +187,7 @@ class LibraryRepository(
      */
     suspend fun setChannelHealth(channelId: String, health: GoneRule.Health) = dao.setSubscriptionHealth(
         channelId, health.missStreak, health.firstMissAt, if (health.gone) GoneRule.GONE else 0,
-        health.goneText, health.goneCheckedAt, health.goneNotifiedAt
+        health.goneText, health.goneCheckedAt, health.goneNotifiedAt, health.pageAskedAt
     )
 
     /** The "no longer exists" notice for a gone channel was dismissed. */
@@ -202,10 +204,10 @@ class LibraryRepository(
     /** A channel's alerts start again silently (unstarred). */
     suspend fun forgetAlertBaseline(channelId: String) = dao.deleteBaseline(channelId)
 
-    /** Alerts turned off: turned on again, they start silently. */
+    /** Alerts turned off or on: they start silently (also over baselines a backup brought back). */
     suspend fun forgetAlertBaselines() = dao.clearBaselines()
 
-    /** After a refresh shown in the app: what it brought is not announced later. */
+    /** The subscriptions' uploads were on screen: what is stored now is not announced later. */
     suspend fun advanceAlertBaselines() = dao.advanceBaselinesToFeed()
 
     suspend fun notifiedAmong(videoIds: Collection<String>): Set<String> =

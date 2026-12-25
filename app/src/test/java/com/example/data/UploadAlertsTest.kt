@@ -12,6 +12,7 @@ import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -181,6 +182,30 @@ class UploadAlertsTest {
         assertEquals(listOf(chan), feeds.asked)
         assertEquals(listOf("fresh".padEnd(11, '0')), sent.single().map { it.videoId })
         assertEquals(1, status.channels)
+    }
+
+    @Test
+    fun `alerts turned on start silently, also over baselines a backup brought back`() = runBlocking {
+        library.subscribe(chan, "Chan")
+        // Android restored the library from the old phone: its baseline is 30 hours old.
+        library.saveAlertBaselines(mapOf(chan to clock - 30 * hour))
+        val feeds = Feeds(mutableMapOf(chan to ok(chan, "Chan", upload("a", clock - 2 * hour), upload("b", clock - 20 * hour))))
+        val sent = ArrayList<List<FeedItemEntity>>()
+        val repo = UserPreferencesRepository(context)
+        repo.setStarred(chan, true)
+        UploadAlertSwitch.set(library, repo, enabled = true)
+        val check = UploadAlertCheck(
+            context, library, { repo.preferencesFlow.first() }, feeds,
+            notificationsAllowed = { true }, notify = { sent += it }, now = { clock }
+        )
+        assertEquals(0, check.run().sent)
+        assertTrue(sent.isEmpty())
+        assertEquals(mapOf(chan to clock - 2 * hour), library.alertBaselines())
+        // Off forgets them too.
+        UploadAlertSwitch.set(library, repo, enabled = false)
+        assertTrue(library.alertBaselines().isEmpty())
+        assertEquals("off", check.run().skipped)
+        repo.setStarred(chan, false)
     }
 
     @Test

@@ -94,6 +94,20 @@ object UploadAlertRule {
     }
 }
 
+/**
+ * The switch (Settings → Subscriptions → New upload alerts), once Android allows notifications.
+ * Either way the baselines are forgotten first, so the first check after turning alerts on is
+ * silent, also over baselines that Android's backup or a device transfer brought back with the
+ * library (they could announce two days of uploads at once). The setting itself never comes back
+ * on from a backup ([UserPreferencesRepository.setUploadAlerts]).
+ */
+object UploadAlertSwitch {
+    suspend fun set(library: LibraryRepository, preferences: UserPreferencesRepository, enabled: Boolean) {
+        library.forgetAlertBaselines()
+        preferences.setUploadAlerts(enabled)
+    }
+}
+
 /** What the last check did (Settings → Diagnostics), kept in its own small preferences file. */
 data class UploadAlertStatus(
     val lastCheckAt: Long = 0L,

@@ -217,9 +217,13 @@ class SubscriptionFeedClient(
  *   playlist [FeedKind.LIVE], not in it [FeedKind.VIDEO]; when the Live playlist was not asked
  *   or did not answer, the kind stored before, else [FeedKind.VIDEO] (an entry is never lost).
  * Videos only in the Videos playlist (older than the channel feed reaches) are added as videos.
- * When the Videos playlist did not answer 200, the older videos stored before are kept.
+ * When the Videos playlist gave no answer (503, a timeout), the newest [KEEP_WITHOUT_ANSWER] older
+ * videos stored before are kept; after a 404 (a channel without long videos, which answers so
+ * every time) nothing older is kept, so rows the channel feed no longer lists leave the list.
  */
 object ChannelClassifier {
+    /** Older videos kept while the Videos playlist does not answer: as many as its feed lists. */
+    const val KEEP_WITHOUT_ANSWER = 15
 
     /**
      * True when the Live playlist is worth asking: the Videos playlist answered ([uploads] not
@@ -234,7 +238,8 @@ object ChannelClassifier {
 
     /**
      * The channel's rows to store.
-     * [uploads]: the Videos playlist's entries; null when it did not answer (404 or other).
+     * [uploads]: the Videos playlist's entries; empty after a 404 (no such playlist), null when
+     * it gave no answer (503, other errors, a timeout).
      * [uploadIds]: the ids classified as videos (the playlist's; empty after a 404).
      * [live]: the Live playlist's ids; null when not asked or no answer.
      */
@@ -264,10 +269,14 @@ object ChannelClassifier {
                 }
             }
         } else {
-            // No Videos playlist this time: the older videos it brought before stay.
-            for (item in stored) {
-                if (item.videoId !in out && item.kind == FeedKind.VIDEO) out[item.videoId] = item.copy(channelName = channelName)
-            }
+            // No answer from the Videos playlist this time: the older videos it brought before
+            // stay, as many as it lists (a playlist that never answers must not keep every
+            // video the channel feed ever listed).
+            stored.asSequence()
+                .filter { it.videoId !in out && it.kind == FeedKind.VIDEO }
+                .sortedByDescending { it.publishedAt }
+                .take(KEEP_WITHOUT_ANSWER)
+                .forEach { out[it.videoId] = it.copy(channelName = channelName) }
         }
         return out.values.toList()
     }
@@ -312,9 +321,8 @@ class SubscriptionRefresher(
         var health = GoneRule.health(sub)
         if (health.gone) {
             if (!GoneRule.recheckDue(health, now())) return Outcome.GONE
-            val page = permits.withPermit { pages.check(id) }
-            if (page == GoneRule.Page.Unknown) return Outcome.GONE   // asked again at the next refresh
-            health = GoneRule.afterPage(health, page, now())
+            // No answer stays gone and notes the try (asked again after GoneRule.RETRY_MS).
+            health = GoneRule.afterPage(health, permits.withPermit { pages.check(id) }, now())
             library.setChannelHealth(id, health)
             if (health.gone) return Outcome.GONE
             // Back on YouTube: refreshed as before.
@@ -347,15 +355,14 @@ class SubscriptionRefresher(
         val id = sub.channelId
         val name = feed.channelName.ifBlank { sub.name }
         val stored = library.channelFeed(id)
-        val uploadsResult = permits.withPermit { client.uploads(id) }
-        val uploads = (uploadsResult as? FeedResult.Ok)?.feed?.items
         // A 404 means no Videos playlist (a channel without long videos): every other entry is
-        // then a stream or a new video, which the Live playlist tells apart.
-        val uploadIds: Set<String>? = when (uploadsResult) {
-            is FeedResult.Ok -> uploadsResult.feed.items.mapTo(HashSet()) { it.videoId }
-            FeedResult.NotFound -> emptySet()
+        // then a stream or a new video, which the Live playlist tells apart. No answer: null.
+        val uploads: List<FeedItemEntity>? = when (val result = permits.withPermit { client.uploads(id) }) {
+            is FeedResult.Ok -> result.feed.items
+            FeedResult.NotFound -> emptyList()
             FeedResult.Transient -> null
         }
+        val uploadIds: Set<String>? = uploads?.mapTo(HashSet()) { it.videoId }
         val live = if (ChannelClassifier.needsLiveCheck(feed.items, uploadIds, stored)) {
             (permits.withPermit { client.live(id) } as? FeedResult.Ok)?.feed?.items?.mapTo(HashSet()) { it.videoId }
         } else {

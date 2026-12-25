@@ -107,6 +107,36 @@ class SubscriptionsChipsTest {
         assertEquals(0.4f, SubscriptionChips.progress(watched("x", 0.4f, now)), 0.001f)
     }
 
+    @Test
+    fun `a live entry's line has the plain time, never Streamed (it may be live now or upcoming)`() {
+        val views = { n: Long -> n.toString() }
+        assertEquals("Chan · 1 hour ago", SubscriptionChips.meta(stream, "1 hour ago", views))
+        assertEquals("Chan · 12 views · 1 hour ago", SubscriptionChips.meta(stream.copy(viewCount = 12), "1 hour ago", views))
+        assertEquals(SubscriptionChips.meta(today, "1 hour ago", views), SubscriptionChips.meta(stream.copy(kind = FeedKind.VIDEO), "1 hour ago", views))
+        show(hideShorts = true)
+        compose.onAllNodesWithText("Streamed", substring = true, useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun `the subscriptions' uploads count as seen only while their list is on screen`() {
+        val subs = AppTab.SUBSCRIPTIONS
+        assertTrue(SubscriptionFeedSeen.shown(subs, playerExpanded = false, browseTab = null, homeChip = "all", appShown = true))
+        assertTrue(SubscriptionFeedSeen.shown(AppTab.HOME, false, null, SubscriptionFeedSeen.HOME_SUBS_CHIP, true))
+        // Home's other chips, another tab (the app opened to play music), a video or a browse
+        // page over the list, the app in the background, PiP or Settings: not seen.
+        assertFalse(SubscriptionFeedSeen.shown(AppTab.HOME, false, null, "all", true))
+        assertFalse(SubscriptionFeedSeen.shown(AppTab.MUSIC, false, null, SubscriptionFeedSeen.HOME_SUBS_CHIP, true))
+        assertFalse(SubscriptionFeedSeen.shown(subs, playerExpanded = true, browseTab = null, homeChip = "all", appShown = true))
+        assertFalse(SubscriptionFeedSeen.shown(subs, false, browseTab = AppTab.SUBSCRIPTIONS, homeChip = "all", appShown = true))
+        assertTrue(SubscriptionFeedSeen.shown(subs, false, browseTab = AppTab.HOME, homeChip = "all", appShown = true))
+        assertFalse(SubscriptionFeedSeen.shown(subs, false, null, "all", appShown = false))
+        // Home's chip keys come from HomeChip.
+        assertEquals(
+            SubscriptionFeedSeen.HOME_SUBS_CHIP,
+            com.example.recommend.HomeChip(com.example.recommend.HomeChipKind.SUBS, "Subs").key
+        )
+    }
+
     private val sub = SubscriptionEntity(chan, "Chan", 0, 0, stale = false)
 
     private fun show(

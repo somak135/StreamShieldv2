@@ -71,6 +71,32 @@ object SubscriptionChips {
     /** The red bar under a started video's picture (0 when not started). */
     fun progress(entry: WatchEntryEntity?): Float =
         if (entry == null || entry.watchedFraction < STARTED) 0f else entry.watchedFraction.coerceIn(0f, 1f)
+
+    /**
+     * A card's line: channel, views, time. Live entries get no "Streamed": the Live playlist
+     * also lists streams that are live now, upcoming ones and premieres, and the feed's time is
+     * when the entry was made, so only the plain time is true for all of them.
+     */
+    fun meta(item: FeedItemEntity, ago: String, views: (Long) -> String): String = listOfNotNull(
+        item.channelName.takeIf { it.isNotBlank() },
+        item.viewCount.takeIf { it > 0 }?.let { "${views(it)} views" },
+        ago.takeIf { it.isNotBlank() }
+    ).joinToString(" · ")
+}
+
+/**
+ * When the subscriptions' uploads are on screen: the Subscriptions tab's own list or Home's
+ * Subs chip, not under a video or a browse page, with the app in front ([appShown]: visible, not
+ * picture-in-picture, no Settings over it). Upload alerts treat what is stored then as seen, so
+ * a refresh alone (the one at start, while the app shows something else) does not silence them.
+ */
+object SubscriptionFeedSeen {
+    /** [com.example.recommend.HomeChip.key] of Home's Subs chip. */
+    const val HOME_SUBS_CHIP = "subs"
+
+    fun shown(tab: AppTab, playerExpanded: Boolean, browseTab: AppTab?, homeChip: String, appShown: Boolean): Boolean =
+        appShown && !playerExpanded && browseTab != tab &&
+            (tab == AppTab.SUBSCRIPTIONS || (tab == AppTab.HOME && homeChip == HOME_SUBS_CHIP))
 }
 
 /**
@@ -96,7 +122,8 @@ data class UploadAlertsUi(
     fun subtitle(enabled: Boolean): String = when {
         blocked(enabled) -> BLOCKED
         !hasStarred -> NO_STARS
-        else -> NORMAL
+        enabled -> NORMAL
+        else -> OFF
     }
 
     /** Diagnostics: the subscriptions' state and what the last check did (nothing without either). */
@@ -123,6 +150,8 @@ data class UploadAlertsUi(
 
     companion object {
         const val NORMAL = "Starred channels, checked about every hour"
+        /** Off (with channels starred): what turning it on does, not that checks run. */
+        const val OFF = "A notification when a starred channel uploads"
         const val NO_STARS = "Star channels in Subscriptions first"
         const val BLOCKED = "Blocked in Android settings"
     }

@@ -244,8 +244,8 @@ class LibraryTest {
     /**
      * A version-7 database with subscriptions and feed items (made by the migrations up to 7, as
      * on the phones), opened with version 8: everything is kept, feed Shorts become kind 1 and the
-     * rest 0, subscriptions get no misses and are not gone, and the alert tables work (Room checks
-     * the rest against the entities).
+     * rest 0, feed items get their indices, subscriptions get no misses and are not gone, and the
+     * alert tables work (Room checks the rest against the entities).
      */
     @Test
     fun `migration 7 to 8 keeps the feed and subscriptions and adds kinds, gone channels and alerts`() = runBlocking {
@@ -313,12 +313,18 @@ class LibraryTest {
         val repo = LibraryRepository(dao) { 10_000L }
         assertEquals(listOf("video000001"), repo.feed(10, hideShorts = true).first().map { it.videoId })
         // The new columns and tables work.
-        repo.setChannelHealth("UCaaaaaaaaaaaaaaaaaaaaaa", GoneRule.Health(missStreak = 2, firstMissAt = 3, gone = true, goneText = "gone", goneCheckedAt = 4))
+        repo.setChannelHealth(
+            "UCaaaaaaaaaaaaaaaaaaaaaa",
+            GoneRule.Health(missStreak = 2, firstMissAt = 3, gone = true, goneText = "gone", goneCheckedAt = 4, pageAskedAt = 6)
+        )
         assertEquals("gone", dao.getSubscription("UCaaaaaaaaaaaaaaaaaaaaaa")!!.goneText)
+        assertEquals(6L, dao.getSubscription("UCaaaaaaaaaaaaaaaaaaaaaa")!!.pageAskedAt)
         repo.saveAlertBaselines(mapOf("UCaaaaaaaaaaaaaaaaaaaaaa" to 5_000L))
         repo.recordNotified(listOf("video000001"))
         assertEquals(mapOf("UCaaaaaaaaaaaaaaaaaaaaaa" to 5_000L), repo.alertBaselines())
         assertEquals(setOf("video000001"), repo.notifiedAmong(listOf("video000001", "short000001")))
+        // The feed's indices (a refresh reads and replaces one channel's rows).
+        assertTrue(indexes(room, "feed_items").containsAll(listOf("index_feed_items_channelId", "index_feed_items_publishedAt")))
         room.close()
     }
 

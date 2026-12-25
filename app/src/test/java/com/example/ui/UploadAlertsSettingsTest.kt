@@ -92,13 +92,16 @@ class UploadAlertsSettingsTest {
             .assertIsOff()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
         compose.onNodeWithText("New upload alerts", useUnmergedTree = true).performClick()
-        compose.onNodeWithText(UploadAlertsUi.NORMAL, useUnmergedTree = true).performClick()
+        // Off, the row says what alerts do, not that checks run (the tester's note, 25 Dec 2026).
+        compose.onNodeWithText(UploadAlertsUi.NORMAL, useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText(UploadAlertsUi.OFF, useUnmergedTree = true).performClick()
         assertEquals(listOf(true, true), toggles)
     }
 
     @Test
     fun `on while notifications are allowed, off from the row`() {
         show(ShieldPreferencesState(uploadAlertsEnabled = true), UploadAlertsUi(hasStarred = true))
+        compose.onNodeWithText(UploadAlertsUi.NORMAL).assertExists()
         compose.onNodeWithTag("setting_upload_alerts").assertIsOn().performClick()
         assertEquals(listOf(false), toggles)
     }
@@ -125,7 +128,7 @@ class UploadAlertsSettingsTest {
     @Test
     fun `alerts off with notifications blocked show no blocked note, the usual description`() {
         show(ui = UploadAlertsUi(notificationsAllowed = false, hasStarred = true))
-        compose.onNodeWithText(UploadAlertsUi.NORMAL).assertExists()
+        compose.onNodeWithText(UploadAlertsUi.OFF).assertExists()
         compose.onNodeWithTag("setting_upload_alerts_link").assertDoesNotExist()
     }
 
@@ -174,6 +177,35 @@ class UploadAlertsSettingsTest {
         repo.setUploadAlerts(true)
         assertFalse(repo.toBackupJson(repo.preferencesFlow.first()).has("uploadAlertsEnabled"))
         repo.setUploadAlerts(false)
+    }
+
+    /**
+     * Android's own Auto Backup and device transfer copy the settings file (DataStore) but never
+     * noBackupFilesDir. Alerts on store this installation's id, so the copied value on a new
+     * phone (or after a reinstall) reads as off until the switch is turned on there.
+     */
+    @Test
+    fun `settings Android restores from a backup or another phone leave alerts off`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val repo = UserPreferencesRepository(context)
+        repo.setUploadAlerts(true)
+        assertTrue(repo.preferencesFlow.first().uploadAlertsEnabled)
+        val idFile = java.io.File(context.noBackupFilesDir, com.example.data.InstallId.FILE)
+        assertTrue(idFile.exists())
+
+        // The new phone: the same settings file, an empty noBackupFilesDir.
+        assertTrue(idFile.delete())
+        val restored = UserPreferencesRepository(context)
+        assertFalse(restored.preferencesFlow.first().uploadAlertsEnabled)
+        // ... until the switch is turned on there; off removes the value.
+        restored.setUploadAlerts(true)
+        assertTrue(restored.preferencesFlow.first().uploadAlertsEnabled)
+        assertTrue(UserPreferencesRepository(context).preferencesFlow.first().uploadAlertsEnabled)
+        restored.setUploadAlerts(false)
+        assertFalse(restored.preferencesFlow.first().uploadAlertsEnabled)
+        restored.setUploadAlerts(true)
+        assertTrue(restored.preferencesFlow.first().uploadAlertsEnabled)
+        restored.setUploadAlerts(false)
     }
 
     @Test

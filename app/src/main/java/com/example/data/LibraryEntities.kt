@@ -2,15 +2,17 @@ package com.example.data
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /**
  * Local library (added in database version 2). Nothing here needs a YouTube account: subscriptions,
  * history, playlists and likes live only on the device.
  *
- * Every table has a plain primary key and no indices, so the hand-written migrations in
- * [StreamShieldDatabase] stay easy to keep in sync with these classes. A column added later needs
- * a default in both the entity (`@ColumnInfo(defaultValue = …)`) and its `ALTER TABLE`.
+ * Every table has a plain primary key, so the hand-written migrations in [StreamShieldDatabase]
+ * stay easy to keep in sync with these classes; the only indices are feed_items' (version 8),
+ * made by name in the migration. A column added later needs a default in both the entity
+ * (`@ColumnInfo(defaultValue = …)`) and its `ALTER TABLE`.
  */
 
 /** Metadata cache for any video the app has seen (page state, feeds, imports). */
@@ -68,7 +70,9 @@ data class SubscriptionEntity(
     /** When YouTube's channel page was last asked about this channel (at most daily, weekly once gone). */
     @ColumnInfo(defaultValue = "0") val goneCheckedAt: Long = 0L,
     /** When the "no longer exists" notice for this gone channel was dismissed; 0 = still shown. */
-    @ColumnInfo(defaultValue = "0") val goneNotifiedAt: Long = 0L
+    @ColumnInfo(defaultValue = "0") val goneNotifiedAt: Long = 0L,
+    /** When the channel page was last asked, whatever it answered (no answer: tried again after [GoneRule.RETRY_MS]). */
+    @ColumnInfo(defaultValue = "0") val pageAskedAt: Long = 0L
 ) {
     val isGone: Boolean get() = goneState == GoneRule.GONE
 }
@@ -83,8 +87,12 @@ object FeedKind {
     const val LIVE = 2
 }
 
-/** Latest uploads of subscribed channels, from the channel RSS feeds. */
-@Entity(tableName = "feed_items")
+/**
+ * Latest uploads of subscribed channels, from the channel RSS feeds. Indexed by channel (each
+ * refresh reads and replaces one channel's rows; a 2000-channel import made that a full scan per
+ * channel) and by time (the feed's newest first, up to its limit). Indices since version 8.
+ */
+@Entity(tableName = "feed_items", indices = [Index("channelId"), Index("publishedAt")])
 data class FeedItemEntity(
     @PrimaryKey val videoId: String,
     val channelId: String,

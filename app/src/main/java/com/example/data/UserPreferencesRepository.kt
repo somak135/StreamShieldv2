@@ -12,10 +12,14 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.util.UUID
 import kotlin.math.roundToInt
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "streamshield_prefs")
@@ -100,8 +104,9 @@ data class ShieldPreferencesState(
     val starredChannels: Set<String> = emptySet(),
     /**
      * "New upload alerts" for starred channels (UploadAlerts.kt). Off by default; this phone's
-     * own: not in backup files (it needs this phone's notification permission), so a restore
-     * never turns it on.
+     * own (it needs this phone's notification permission), so no restore turns it on: not in
+     * backup files, and on only while the stored value is this installation's id ([InstallId]),
+     * which Android's own backup and device transfer do not copy.
      */
     val uploadAlertsEnabled: Boolean = false,
     /** Ads removed from YouTube responses or skipped in the player. */
@@ -110,7 +115,35 @@ data class ShieldPreferencesState(
     val requestsBlockedCount: Long = 0L
 )
 
+/**
+ * This installation's own random id, kept in `noBackupFilesDir`: Android's Auto Backup and
+ * device-to-device transfer never copy that folder, and uninstalling deletes it. A setting that
+ * must not come back from a backup of this or another phone stores this id instead of `true`
+ * (the settings file itself is backed up): restored elsewhere, or after a reinstall, the ids
+ * differ and it reads as off. Read once per instance, on first need.
+ */
+internal class InstallId(private val dir: () -> File) {
+    @Volatile private var cached: String? = null
+
+    fun get(): String = cached ?: synchronized(LOCK) {
+        cached ?: run {
+            val file = File(dir(), FILE)
+            val id = runCatching { file.readText().trim() }.getOrNull()?.takeIf { it.isNotEmpty() }
+                ?: UUID.randomUUID().toString().also { runCatching { file.parentFile?.mkdirs(); file.writeText(it) } }
+            id.also { cached = it }
+        }
+    }
+
+    companion object {
+        const val FILE = "install_id"
+        /** One lock for every instance: two of them must not each make an id for the same phone. */
+        private val LOCK = Any()
+    }
+}
+
 class UserPreferencesRepository(private val context: Context) {
+
+    private val installId = InstallId { context.noBackupFilesDir }
 
     private object Keys {
         /** Before the theme setting: an on/off switch that started "on" (always dark). */
@@ -151,7 +184,8 @@ class UserPreferencesRepository(private val context: Context) {
         val LAST_SMART_REFRESH = longPreferencesKey("last_smart_refresh")
         val SMART_SUMMARY = stringPreferencesKey("smart_summary")
         val STARRED_CHANNELS = stringSetPreferencesKey("starred_channels")
-        val UPLOAD_ALERTS = booleanPreferencesKey("upload_alerts")
+        /** On: this installation's [InstallId] (a restored value from elsewhere does not match); off: absent. */
+        val UPLOAD_ALERTS = stringPreferencesKey("upload_alerts_device")
         // v2 keys: the v1 counters were seeded with made-up numbers, so they are not carried over.
         val ADS_BLOCKED = longPreferencesKey("ads_blocked_count_v2")
         val REQUESTS_BLOCKED = longPreferencesKey("requests_blocked_count_v2")
@@ -191,7 +225,8 @@ class UserPreferencesRepository(private val context: Context) {
             lastSmartRefreshAt = prefs[Keys.LAST_SMART_REFRESH] ?: 0L,
             smartSummary = prefs[Keys.SMART_SUMMARY] ?: "",
             starredChannels = prefs[Keys.STARRED_CHANNELS] ?: emptySet(),
-            uploadAlertsEnabled = prefs[Keys.UPLOAD_ALERTS] ?: false,
+            // The install id is read only when the key is there (alerts were turned on somewhere).
+            uploadAlertsEnabled = prefs[Keys.UPLOAD_ALERTS]?.let { it == installId.get() } ?: false,
             adsBlockedCount = prefs[Keys.ADS_BLOCKED] ?: 0L,
             requestsBlockedCount = prefs[Keys.REQUESTS_BLOCKED] ?: 0L
         )
@@ -386,8 +421,10 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
+    /** On stores this installation's id ([InstallId]), so a copy of the settings elsewhere stays off. */
     suspend fun setUploadAlerts(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.UPLOAD_ALERTS] = enabled }
+        val id = if (enabled) withContext(Dispatchers.IO) { installId.get() } else null
+        context.dataStore.edit { if (id != null) it[Keys.UPLOAD_ALERTS] = id else it.remove(Keys.UPLOAD_ALERTS) }
     }
 
     suspend fun setShowStartTime(enabled: Boolean) {

@@ -108,7 +108,8 @@ abstract class LibraryDao {
     /** Feed misses and the gone state ([GoneRule.Health]); local columns, not synced. */
     @Query(
         "UPDATE subscriptions SET missStreak = :missStreak, firstMissAt = :firstMissAt, goneState = :goneState, " +
-            "goneText = :goneText, goneCheckedAt = :goneCheckedAt, goneNotifiedAt = :goneNotifiedAt WHERE channelId = :channelId"
+            "goneText = :goneText, goneCheckedAt = :goneCheckedAt, goneNotifiedAt = :goneNotifiedAt, " +
+            "pageAskedAt = :pageAskedAt WHERE channelId = :channelId"
     )
     abstract suspend fun setSubscriptionHealth(
         channelId: String,
@@ -117,7 +118,8 @@ abstract class LibraryDao {
         goneState: Int,
         goneText: String,
         goneCheckedAt: Long,
-        goneNotifiedAt: Long
+        goneNotifiedAt: Long,
+        pageAskedAt: Long
     )
 
     @Query("UPDATE subscriptions SET goneNotifiedAt = :at WHERE channelId = :channelId")
@@ -167,6 +169,10 @@ abstract class LibraryDao {
     /** One channel's stored feed items (a refresh keeps older videos when its Videos feed fails). */
     @Query("SELECT * FROM feed_items WHERE channelId = :channelId")
     abstract suspend fun feedForChannel(channelId: String): List<FeedItemEntity>
+
+    /** Every Short in the subscriptions' feeds, also while "Hide Shorts" keeps them out of [observeFeed]. */
+    @Query("SELECT videoId FROM feed_items WHERE kind = 1")
+    abstract fun observeFeedShortIds(): Flow<List<String>>
 
     /** Watch rows of the subscriptions' feed items (the Subscriptions tab's chips and progress bars). */
     @Query("SELECT w.* FROM watch_entries w INNER JOIN feed_items f ON f.videoId = w.videoId")

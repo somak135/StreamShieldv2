@@ -147,7 +147,7 @@ class SubscriptionFeedTest {
     }
 
     @Test
-    fun `without the Videos playlist the older videos stored before stay, its Shorts and streams do not`() {
+    fun `without an answer from the Videos playlist the older videos stored before stay, its Shorts and streams do not`() {
         val olderVideo = item("oldvideo", 1)
         val oldShort = item("oldshort", 2, short = true).copy(kind = FeedKind.SHORT)
         val oldStream = item("oldstream", 3).copy(kind = FeedKind.LIVE)
@@ -156,6 +156,54 @@ class SubscriptionFeedTest {
             stored = listOf(olderVideo, oldShort, oldStream)
         ).map { it.videoId }.toSet()
         assertEquals(setOf(item("video", 8).videoId, olderVideo.videoId), rows)
+    }
+
+    @Test
+    fun `a Videos playlist that keeps failing keeps only as many older videos as it lists`() {
+        // Each refresh the channel feed moves on by 5 entries and the Videos playlist answers 503.
+        var stored = emptyList<FeedItemEntity>()
+        for (refresh in 0 until 10) {
+            val channel = (0 until 15).map { val upload = refresh * 5 + 15 - it; item("u%03d".format(upload), upload.toLong()) }
+            stored = ChannelClassifier.classify("Chan", channel, uploads = null, uploadIds = emptySet(), live = null, stored = stored)
+        }
+        // The channel feed's 15 (uploads 46-60) and the 15 newest before them (31-45), not all 45 seen.
+        assertEquals(15 + ChannelClassifier.KEEP_WITHOUT_ANSWER, stored.size)
+        assertEquals(31L, stored.minOf { it.publishedAt })
+    }
+
+    @Test
+    fun `after a 404 of the Videos playlist (no long videos) nothing older is kept, refresh after refresh`() {
+        // A streamer's channel: no Videos playlist, and the Live playlist did not answer the time
+        // a stream came in, so it was stored as a video.
+        val stream = item("stream", 5)
+        var stored = ChannelClassifier.classify("Chan", listOf(stream), uploads = emptyList(), uploadIds = emptySet(), live = null, stored = emptyList())
+        assertEquals(listOf(FeedKind.VIDEO), stored.map { it.kind })
+        repeat(3) { n ->
+            // Off the channel feed's 15 entries now: it leaves the list, wrong kind and all.
+            stored = ChannelClassifier.classify(
+                "Chan", listOf(item("new$n", 10L + n)), uploads = emptyList(), uploadIds = emptySet(), live = null, stored = stored
+            )
+            assertEquals(listOf(item("new$n", 10L + n).videoId), stored.map { it.videoId })
+        }
+    }
+
+    @Test
+    fun `a refresh after a 404 of the Videos playlist does not keep a stream that left the channel feed`() = runBlocking {
+        library.subscribe(chan, "Chan")
+        val feeds = FakeFeeds()
+        val refresher = SubscriptionRefresher(library, feeds, FakePages()) { clock }
+        val stream = item("stream", clock - 2 * hour)
+        feeds.channel = feed(stream)
+        feeds.uploads = FeedResult.NotFound
+        feeds.live = FeedResult.Transient   // 503: the stream is stored as a video for now
+        refresher.refreshAll()
+        assertEquals(mapOf(stream.videoId to FeedKind.VIDEO), library.channelFeed(chan).associate { it.videoId to it.kind })
+        clock += 2 * hour
+        val next = item("next", clock - 1 * hour)
+        feeds.channel = feed(next)
+        feeds.live = FeedResult.Ok(ChannelFeed(chan, "Chan", listOf(next)))
+        refresher.refreshAll()
+        assertEquals(mapOf(next.videoId to FeedKind.LIVE), library.channelFeed(chan).associate { it.videoId to it.kind })
     }
 
     @Test
@@ -209,6 +257,23 @@ class SubscriptionFeedTest {
         assertEquals(150, library.feed(150, hideShorts = false).first().size)
         assertEquals(250, library.feed().first().size)   // the default limit is 300
         assertEquals(300, LibraryRepository.FEED_LIMIT)
+        // The Shorts are still known as Shorts (the player marks them so), whatever the list leaves out.
+        assertEquals(shorts.map { it.videoId }.toSet(), library.feedShortIds().first())
+    }
+
+    @Test
+    fun `a channel's rows and the newest uploads are read through indices`() = runBlocking {
+        val plan = { sql: String ->
+            val out = StringBuilder()
+            db.openHelper.readableDatabase.query("EXPLAIN QUERY PLAN $sql").use { c ->
+                while (c.moveToNext()) out.append(c.getString(c.columnCount - 1)).append('\n')
+            }
+            out.toString()
+        }
+        val byChannel = plan("SELECT * FROM feed_items WHERE channelId = 'UCaaaaaaaaaaaaaaaaaaaaaa'")
+        assertTrue(byChannel, byChannel.contains("index_feed_items_channelId"))
+        val delete = plan("DELETE FROM feed_items WHERE channelId = 'UCaaaaaaaaaaaaaaaaaaaaaa'")
+        assertTrue(delete, delete.contains("index_feed_items_channelId"))
     }
 
     @Test
@@ -293,21 +358,27 @@ class SubscriptionFeedTest {
     }
 
     @Test
-    fun `no answer from the channel page asks again at the next refresh, at most daily`() = runBlocking {
+    fun `no answer from the channel page asks again six hours later, an answer at most daily`() = runBlocking {
         library.subscribe(chan, "Chan")
         val feeds = FakeFeeds().apply { channel = FeedResult.NotFound }
         val pages = FakePages(GoneRule.Page.Unknown)
         val refresher = SubscriptionRefresher(library, feeds, pages) { clock }
         refresher.refreshAll()
         clock += 6 * hour
+        refresher.refreshAll()   // second miss: the page is asked, and does not answer
+        assertEquals(1, pages.asked)
+        clock += 1 * hour
         refresher.refreshAll()
         clock += 1 * hour
         refresher.refreshAll()
+        assertEquals(1, pages.asked)   // not at every refresh (it used to be: ~150 KB each)
+        clock += 4 * hour
+        refresher.refreshAll()   // six hours after the try
         assertEquals(2, pages.asked)
         assertFalse(library.subscription(chan)!!.isGone)
         // A page saying the channel exists is remembered: no second look the same day.
         pages.answer = GoneRule.Page.Exists
-        clock += 1 * hour
+        clock += 6 * hour
         refresher.refreshAll()
         assertEquals(3, pages.asked)
         clock += 7 * hour
@@ -315,5 +386,24 @@ class SubscriptionFeedTest {
         clock += 7 * hour
         refresher.refreshAll()   // second miss, but the page was asked less than a day ago
         assertEquals(3, pages.asked)
+    }
+
+    @Test
+    fun `a gone channel whose page does not answer at its weekly look is asked again six hours later`() = runBlocking {
+        library.subscribe(chan, "Chan")
+        library.setChannelHealth(chan, GoneRule.Health(gone = true, goneText = "This channel does not exist.", goneCheckedAt = clock))
+        val feeds = FakeFeeds()
+        val pages = FakePages(GoneRule.Page.Unknown)
+        val refresher = SubscriptionRefresher(library, feeds, pages) { clock }
+        clock += GoneRule.RECHECK_MS
+        refresher.refreshAll()
+        clock += 1 * hour
+        refresher.refreshAll()
+        assertEquals(1, pages.asked)
+        assertTrue(library.subscription(chan)!!.isGone)
+        assertTrue(feeds.asked.isEmpty())
+        clock += GoneRule.RETRY_MS
+        refresher.refreshAll()
+        assertEquals(2, pages.asked)
     }
 }

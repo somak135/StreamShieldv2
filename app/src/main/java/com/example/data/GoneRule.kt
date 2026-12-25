@@ -25,8 +25,8 @@ import java.util.concurrent.TimeUnit
  * 3. After [MISSES] misses YouTube's channel page is asked once ([ChannelPageCheck], the
  *    website's own InnerTube request): an ERROR alert ("This channel does not exist.") makes the
  *    channel gone; a page for the channel ends the misses (the feed endpoint misbehaved); no
- *    answer asks again at the next refresh. The page is asked at most once in [CONFIRM_GAP_MS]
- *    per channel.
+ *    answer (an error, a timeout, a page that cannot be read) is asked again after [RETRY_MS]. A
+ *    page that answered is asked at most once in [CONFIRM_GAP_MS] per channel.
  *
  * Nothing is unsubscribed automatically: a gone channel keeps its row and its videos, shows
  * "Unavailable", and the Subscriptions tab offers Unsubscribe. Its feed is not fetched again;
@@ -40,6 +40,12 @@ object GoneRule {
     const val MISS_GAP_MS = 6 * 60 * 60_000L
     const val CONFIRM_GAP_MS = 24 * 60 * 60_000L
     const val RECHECK_MS = 7 * 24 * 60 * 60_000L
+    /**
+     * After no answer from the channel page (~150 KB for a channel that exists), the next try
+     * waits this long: an unreadable answer (YouTube changed the page's shape, say) is asked for
+     * at most four times a day, not at every refresh.
+     */
+    const val RETRY_MS = 6 * 60 * 60_000L
 
     /** A subscription's feed misses and gone state (its local columns). */
     data class Health(
@@ -48,11 +54,13 @@ object GoneRule {
         val gone: Boolean = false,
         val goneText: String = "",
         val goneCheckedAt: Long = 0L,
-        val goneNotifiedAt: Long = 0L
+        val goneNotifiedAt: Long = 0L,
+        /** When the channel page was last asked, whatever it answered ([RETRY_MS]). */
+        val pageAskedAt: Long = 0L
     )
 
     fun health(sub: SubscriptionEntity) = Health(
-        sub.missStreak, sub.firstMissAt, sub.isGone, sub.goneText, sub.goneCheckedAt, sub.goneNotifiedAt
+        sub.missStreak, sub.firstMissAt, sub.isGone, sub.goneText, sub.goneCheckedAt, sub.goneNotifiedAt, sub.pageAskedAt
     )
 
     /** How the channel's own feed answered. */
@@ -75,20 +83,24 @@ object GoneRule {
                 now - h.firstMissAt >= MISS_GAP_MS -> h.copy(missStreak = minOf(h.missStreak + 1, MISSES))
                 else -> h
             }
-            next to (next.missStreak >= MISSES && now - next.goneCheckedAt >= CONFIRM_GAP_MS)
+            next to (next.missStreak >= MISSES && now - next.goneCheckedAt >= CONFIRM_GAP_MS && now - next.pageAskedAt >= RETRY_MS)
         }
     }
 
-    /** The health after YouTube's channel page answered. */
+    /** The health after YouTube's channel page was asked (no answer only notes when). */
     fun afterPage(h: Health, page: Page, now: Long): Health = when (page) {
         // A channel newly gone shows its notice again, even if an earlier one was dismissed.
-        is Page.Gone -> h.copy(gone = true, goneText = page.text, goneCheckedAt = now, goneNotifiedAt = if (h.gone) h.goneNotifiedAt else 0L)
-        Page.Exists -> Health(goneCheckedAt = now)
-        Page.Unknown -> h
+        is Page.Gone -> h.copy(
+            gone = true, goneText = page.text, goneCheckedAt = now,
+            goneNotifiedAt = if (h.gone) h.goneNotifiedAt else 0L, pageAskedAt = now
+        )
+        Page.Exists -> Health(goneCheckedAt = now, pageAskedAt = now)
+        Page.Unknown -> h.copy(pageAskedAt = now)
     }
 
-    /** A gone channel's page is asked again after a week. */
-    fun recheckDue(h: Health, now: Long): Boolean = h.gone && now - h.goneCheckedAt >= RECHECK_MS
+    /** A gone channel's page is asked again after a week ([RETRY_MS] apart while it does not answer). */
+    fun recheckDue(h: Health, now: Long): Boolean =
+        h.gone && now - h.goneCheckedAt >= RECHECK_MS && now - h.pageAskedAt >= RETRY_MS
 
     /**
      * The Subscriptions tab's notice for a gone channel. YouTube's own words say whether it was

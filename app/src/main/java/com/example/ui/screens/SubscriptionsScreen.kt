@@ -50,7 +50,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.FeedItemEntity
-import com.example.data.FeedKind
 import com.example.data.GoneRule
 import com.example.data.SubscriptionEntity
 import com.example.data.WatchEntryEntity
@@ -280,17 +279,11 @@ fun SubscriptionsScreen(
             items(shown, key = { it.videoId }) { item ->
                 // Full-width cards as in the YouTube app's Subscriptions (and Home); their ⋮ sheet
                 // has Watch later, playlists, download and share.
-                val ago = formatAgo(item.publishedAt)
                 FeedVideoCard(
                     videoId = item.videoId,
                     title = item.title,
                     channelName = item.channelName,
-                    meta = listOfNotNull(
-                        item.channelName.takeIf { it.isNotBlank() },
-                        item.viewCount.takeIf { it > 0 }?.let { "${formatCount(it)} views" },
-                        // A past stream, as YouTube writes it.
-                        ago.takeIf { it.isNotBlank() }?.let { if (item.kind == FeedKind.LIVE) "Streamed $it" else it }
-                    ).joinToString(" · "),
+                    meta = SubscriptionChips.meta(item, formatAgo(item.publishedAt), ::formatCount),
                     durationSec = 0,
                     onClick = { onOpenVideo(item.videoId) },
                     onChannelClick = item.channelId.takeIf { it.startsWith("UC") }?.let { id -> { onOpenChannel(id) } },

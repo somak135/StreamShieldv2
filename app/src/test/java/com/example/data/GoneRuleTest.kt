@@ -53,8 +53,26 @@ class GoneRuleTest {
         assertEquals("This channel does not exist.", gone.goneText)
         assertEquals(t0 + 7 * hour, gone.goneCheckedAt)
         val exists = GoneRule.afterPage(asked, GoneRule.Page.Exists, t0 + 7 * hour)
-        assertEquals(GoneRule.Health(goneCheckedAt = t0 + 7 * hour), exists)
-        assertEquals(asked, GoneRule.afterPage(asked, GoneRule.Page.Unknown, t0 + 7 * hour))
+        assertEquals(GoneRule.Health(goneCheckedAt = t0 + 7 * hour, pageAskedAt = t0 + 7 * hour), exists)
+        // No answer decides nothing and notes only when it was asked.
+        assertEquals(asked.copy(pageAskedAt = t0 + 7 * hour), GoneRule.afterPage(asked, GoneRule.Page.Unknown, t0 + 7 * hour))
+    }
+
+    @Test
+    fun `a page that does not answer is asked again only six hours later, gone or not`() {
+        val t1 = t0 + 7 * hour
+        val unanswered = GoneRule.afterPage(GoneRule.Health(missStreak = 2, firstMissAt = t0), GoneRule.Page.Unknown, t1)
+        assertFalse(GoneRule.afterFeed(unanswered, GoneRule.Feed.NOT_FOUND, t1 + 1 * hour).second)
+        assertFalse(GoneRule.afterFeed(unanswered, GoneRule.Feed.NOT_FOUND, t1 + 5 * hour).second)
+        assertTrue(GoneRule.afterFeed(unanswered, GoneRule.Feed.NOT_FOUND, t1 + GoneRule.RETRY_MS).second)
+        // A gone channel past its weekly look whose page does not answer: not at every refresh.
+        val gone = GoneRule.Health(gone = true, goneText = "x", goneCheckedAt = t0)
+        val week = t0 + GoneRule.RECHECK_MS
+        assertTrue(GoneRule.recheckDue(gone, week))
+        val stillGone = GoneRule.afterPage(gone, GoneRule.Page.Unknown, week)
+        assertTrue(stillGone.gone)
+        assertFalse(GoneRule.recheckDue(stillGone, week + 1 * hour))
+        assertTrue(GoneRule.recheckDue(stillGone, week + GoneRule.RETRY_MS))
     }
 
     @Test
