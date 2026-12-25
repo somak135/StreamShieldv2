@@ -739,7 +739,8 @@ installs on a phone over USB.
   and pastes their token; owner's decisions, 25 Dec 2026). `ScrobbleRule`'s KDoc is the
   specification: songs only: YouTube Music's page, and downloads from YouTube Music's side of the
   app (`offline_items.fromMusicTab`: the Download button on YouTube Music's page in the player,
-  Quick picks, smart downloads, the up-next cache; `WebVideoState.isListenBrainzSong`). Never
+  Quick picks, the up-next cache, and smart downloads on an "Artist - Topic" channel;
+  `WebVideoState.isListenBrainzSong`). Never
   videos in the normal player, never a music video downloaded there (its YouTube title, the
   uploader as artist), never Shorts. `isSong` (widget, Recap, recommendations, lyrics, the offline
   stand-in) is unchanged: every music download is still music.
@@ -761,9 +762,18 @@ installs on a phone over USB.
     finished download marks it and takes YouTube Music's names without fetching it again; asking
     again in the normal player never clears it. While downloads stand in for YouTube Music, the
     song that was playing keeps the page's title and artist (`fallbackResumedSong`), so its play
-    continues and counts once, whichever download stands in. Known gap: smart downloads can also
-    be music videos (candidates include normal-player music videos, YouTube's related list and
-    VEVO uploads; `SmartRule` is a reviewed rule), and they go out under YouTube's names.
+    continues and counts once, whichever download stands in.
+  - **Smart downloads** (owner's decision, 25 Dec 2026: only songs, so the public record stays
+    right). Smart downloads also pick music videos (library music, YouTube's related lists, music or
+    VEVO channels' uploads) and are saved under NewPipe's YouTube names, so one counts only on
+    YouTube's "Artist - Topic" channel, the Art Tracks that carry the song's own title
+    (`ScrobbleRule.isArtTrackChannel`; "Various Artists - Topic" compilations excluded). The mark
+    is set when the song is chosen (the candidate's channel) and again when it is saved
+    (`OfflineDao.markDone`, NewPipe's uploader); a fetch writes only to a row still of the kind it
+    fetches, so a smart download replaced by a manual one meanwhile keeps the manual row's names.
+    `OfflineDao.markSmartSongs()` fixed rows the first version-10 migration marked alike, once per
+    install (`offline_fixes`). `SmartRule` is untouched. The up-next cache stays a song (YouTube
+    Music's queue names; `UpNextCache.named`).
   - **Token.** Kept in `listenbrainz.xml` (out of backups and transfers, never logged), saved only
     after Check token succeeds. `ListenBrainzClient.cleanToken` drops spaces and invisible
     characters (NBSP, U+200B, U+FEFF, U+200E); anything else outside printable ASCII makes the token

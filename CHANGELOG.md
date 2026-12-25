@@ -45,8 +45,9 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
   token and Check token. Songs count at half their length or 4 minutes (for songs of 30 seconds to
   15 minutes), with the time you started listening; no YouTube link is sent; "Send what's playing
   now" is off by default. Only songs from YouTube Music are sent: songs played there, songs
-  downloaded in the Music tab and smart downloads, under YouTube Music's title and artist; each
-  full replay counts. Music videos downloaded from a video's page are no longer sent. A song you
+  downloaded in the Music tab and smart downloads of songs (on an "Artist - Topic" channel), under
+  YouTube Music's title and artist; each full replay counts. Smart downloads of music videos are
+  never sent. Music videos downloaded from a video's page are no longer sent. A song you
   downloaded before this update counts once you tap Download on it again in the Music tab (nothing
   is downloaded again). Listens wait on the phone (up to 5,000) and are sent in batches when
   there is a connection; clearing the watch history clears them. The token stays out of backups.

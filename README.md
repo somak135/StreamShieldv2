@@ -174,7 +174,7 @@ Step by step, what to avoid and what to do if something goes wrong:
   last song.
 - **ListenBrainz (optional, off by default):** adds the songs you play to your own ListenBrainz
   profile, with your token (Settings → ListenBrainz): songs on YouTube Music, songs downloaded in
-  the Music tab and smart downloads (not music videos downloaded from a video's page). Listens
+  the Music tab and smart downloads of songs (never music videos). Listens
   wait on the phone without a connection.
 - **Music Recap:** your month or year in music on this phone (minutes, top songs and artists, your
   biggest day) from the chart icon in the Music tab, with a card in a month's first week and a
