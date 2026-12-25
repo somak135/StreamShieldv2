@@ -133,7 +133,12 @@ data class ImportResult(
     val historyLeftOut: Int = 0,
     val playlistsCreated: Int = 0,
     val playlistVideosAdded: Int = 0,
-    val searchesAdded: Int = 0
+    val searchesAdded: Int = 0,
+    /**
+     * With sync on: the import's watched videos that are local history afterwards (older than 90
+     * days, they stay on this phone; [com.example.data.WatchEntryEntity.localOnly]). 0 without sync.
+     */
+    val historyLocal: Int = 0
 )
 
 internal fun formatCount(n: Int): String = String.format(java.util.Locale.US, "%,d", n)

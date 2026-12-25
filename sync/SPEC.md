@@ -98,7 +98,8 @@ Types:
 - **`clear`**, key = a type name (`watch` or `search`): "all of that type was cleared at `u`".
   Every record of that type with `u` below the clear's `u` counts as a tombstone (on arrival and
   when the clear arrives). Merged by the larger `u`. A clear whose key is another type is kept
-  and passed on but not applied (a later version may define it).
+  and passed on but not applied (a later version may define it). A `watch` clear also removes a
+  device's local history (section 4) whose `l` is below the clear's `u`.
 
 **`short`** (in `watch` and `pli`; added December 2026): `true` when the device knows the video is
 a YouTube Short (the Android app: liked, disliked or saved in its Shorts tab or at a `/shorts/`
@@ -114,6 +115,14 @@ A device that kept `short` as an unknown field and then learns the field marks t
 knows the video as a Short. A Short disliked in the app's Shorts tab has no `watch` or `pli`
 record, so other devices know nothing of its channel and their "For you" is not lowered by it
 (only the video itself is left out there), as for any disliked video they have no record of.
+
+**Local history** (December 2026): a device may keep watched videos it imported from another app
+or service out of sync (section 4, "Local history"). No record exists for them: to the other
+devices they are not there. A `watch` record for such a video that arrives merges with it as a
+live version of the receiving device with `u` = its `l` and `d` = that device (as section 4
+marks a record when joining), by the `watch` rules above (`p`, `n`, `l` from the larger `u`, the
+larger `f`, its plays counted as that device's), and a newer tombstone removes it. From then on
+it is an ordinary record.
 
 Times inside records (`at`, `l`, `f0`) are the user-visible times; `u` is only for merging. A
 device that changes a record sets `u = max(now, previous u + 1)`, so a slightly slow clock cannot
@@ -142,8 +151,9 @@ a new watch behind an old clear nor leave history a new clear should remove.
   local row, write the local tables accordingly **without** marking it dirty. Remote watch
   counts (`heard` of other devices) add to the play log totals the recommendations use
   (Android: table `sync_heard`), so "For you" learns from every device.
-- **Joining with an existing library** (and starting a new space): every live local record is
-  marked dirty with `u` = its own time (`l`, `at`, ...) and `d` = this device, then pushed;
+- **Joining with an existing library** (and starting a new space): every live local record
+  (local history excepted, below) is marked dirty with `u` = its own time (`l`, `at`, ...) and
+  `d` = this device, then pushed;
   nothing is lost on either side. **Joining only adds**: the device first forgets its own
   tombstones and `clear` records (removals made before it joined this space) and never sends
   them; they would remove the space's records on every device. The space's own `clear` records
@@ -157,11 +167,24 @@ a new watch behind an old clear nor leave history a new clear should remove.
   `S` and starts syncing, so a marking cut short leaves it not syncing and is done again when
   the user starts or joins again.
 - **Snapshots**: every 7 days, or after 2,000 deltas since the last snapshot, a device uploads
-  its whole state (every record, tombstones and clears included) as a snapshot: one to four
-  parts, each at most 1.5 MB sealed, sent with `base` = its cursor after its last pull and
-  push. The post box then deletes deltas with id ≤ `base`. A state that does not fit in four
+  its whole state (every record, tombstones and clears included; not its local history) as a
+  snapshot: one to four parts, each at most 1.5 MB sealed, sent with `base` = its cursor after
+  its last pull and push. The post box then deletes deltas with id ≤ `base`. A state that does not fit in four
   parts is not sent (the device notes it in Diagnostics and tries again at the next occasion).
   Tombstones older than 365 days are left out of snapshots.
+- **Local history** (December 2026; the Android app, which imports other apps' and Google
+  Takeout's history): watched videos a device imported whose `l` is more than 90 days before the
+  import (imported history without viewing times counts as older) may stay on that device, out
+  of sync. The device makes no record for them and never sends them (no tombstone either when
+  one is removed from its history), leaves them out of joins and of its snapshots, and does not
+  count them against its size limits. They stay in its history, resume positions,
+  recommendations and backup files. Such an entry becomes an ordinary one when the video is
+  watched again on that device (a local change: a new version as usual) or when a `watch` record
+  for it arrives (merged as section 3 says; the result is stored as any applied record and sent
+  if it differs from the incoming one). A `watch` `clear`, from any device, removes the entries
+  whose `l` is below its `u`. Imported history from the last 90 days, and everything else an
+  import brings (subscriptions, playlists, searches), syncs as usual. Other devices need to do
+  nothing: they never see local history. A device without imports (the extension) has none.
 - **Catching up from a snapshot**: every pull answer names the latest complete snapshot. When
   its `base` is greater than the `after` the device sent (its cursor), deltas the device has not
   seen may have been deleted, so it fetches that snapshot, applies it like any batch, sets its

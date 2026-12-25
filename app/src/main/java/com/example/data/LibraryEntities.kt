@@ -45,7 +45,18 @@ data class WatchEntryEntity(
     val firstWatchedAt: Long,
     val lastWatchedAt: Long,
     val playCount: Int,
-    val isMusic: Boolean
+    val isMusic: Boolean,
+    /**
+     * Local history (database version 9, the owner's decision of 25 December 2026; SPEC 3/4): a
+     * video imported from another app or service whose last viewing was more than 90 days before
+     * the import. It stays on this phone, out of library sync: no record is made or sent for it,
+     * joins and snapshots leave it out and the sync budget does not count it
+     * ([com.example.sync.SyncBudget]). History, resume and the recommendations use it as any row.
+     * It becomes an ordinary row (false) when the video is watched here again (every progress
+     * write makes a fresh row) or a watch record for it arrives from another device. A local row
+     * never has a `sync_records` version ([com.example.sync.SyncLibrary] keeps it so).
+     */
+    @ColumnInfo(defaultValue = "0") val localOnly: Boolean = false
 )
 
 @Entity(tableName = "subscriptions")

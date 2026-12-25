@@ -106,7 +106,9 @@ class LibraryRepository(
     /**
      * Records the playback position. [newSession] is true for the first write after the video
      * started playing; it increments the play count. Returns the entry as written (what its
-     * watch record carries to the other devices), or null for a blank id.
+     * watch record carries to the other devices), or null for a blank id. The row is written
+     * afresh, so a video of local history watched again becomes an ordinary, synced one
+     * ([WatchEntryEntity.localOnly]).
      */
     suspend fun recordProgress(videoId: String, positionSec: Int, durationSec: Int, isMusic: Boolean, newSession: Boolean): WatchEntryEntity? {
         if (videoId.isBlank()) return null
@@ -131,9 +133,11 @@ class LibraryRepository(
 
     suspend fun recentHistory(limit: Int): List<WatchedVideo> = dao.recentHistory(limit)
 
+    /** Removes one video from History; local history ([WatchEntryEntity.localOnly]) goes here only (it never synced). */
     suspend fun deleteHistoryEntry(videoId: String) {
+        val local = dao.getWatchEntry(videoId)?.localOnly == true
         dao.deleteWatchEntry(videoId)
-        sync.watchChanged(videoId)
+        if (!local) sync.watchChanged(videoId)
     }
 
     suspend fun clearHistory() {
@@ -378,24 +382,45 @@ class LibraryRepository(
         sync.videosDetailsChanging(changed.map { it.videoId }) { dao.upsertVideos(changed) }
     }
 
-    /** Watched videos from an import ([com.example.imports.ImportMerge.watch]); returns (added, updated). */
-    suspend fun importWatches(entries: List<com.example.imports.ImportedWatch>): Pair<Int, Int> {
-        if (entries.isEmpty()) return 0 to 0
-        val old = dao.watchEntriesFor(entries.map { it.videoId }.distinct()).associateBy { it.videoId }
+    /** What [importWatches] did with a batch: rows added, rows changed, and how many of the batch are local history afterwards. */
+    data class ImportedWatches(val added: Int, val updated: Int, val local: Int)
+
+    /**
+     * Watched videos from an import ([com.example.imports.ImportMerge.watch]), one batch (at most
+     * 500 different videos).
+     *
+     * Local history (the owner's decision, 25 December 2026; [WatchEntryEntity.localOnly]): a video
+     * last watched before [localBefore] (ms since 1970; an undated one too) becomes local history,
+     * written but never recorded for sync, if this phone did not have it (or had it as local
+     * history) and holds no sync version of it (a removal included: such a video syncs as before).
+     * A row this phone had as its own stays ordinary, and local history the import brings into
+     * the last 90 days becomes ordinary and is recorded. [Long.MIN_VALUE]: nothing becomes local.
+     */
+    suspend fun importWatches(entries: List<com.example.imports.ImportedWatch>, localBefore: Long = Long.MIN_VALUE): ImportedWatches {
+        if (entries.isEmpty()) return ImportedWatches(0, 0, 0)
+        val ids = entries.map { it.videoId }.distinct()
+        val old = dao.watchEntriesFor(ids).associateBy { it.videoId }
+        val versioned = if (localBefore == Long.MIN_VALUE) emptySet() else dao.versionedWatchIdsAmong(ids).toHashSet()
         var added = 0
         var updated = 0
+        var local = 0
         val changed = ArrayList<WatchEntryEntity>()
         for (e in entries) {
             val before = old[e.videoId]
             val merged = com.example.imports.ImportMerge.watch(before, e)
-            if (merged == before) continue
+            val makeLocal = (before == null || before.localOnly) && e.videoId !in versioned &&
+                localBefore != Long.MIN_VALUE && (!e.dated || merged.lastWatchedAt < localBefore)
+            if (makeLocal) local++
+            val row = if (merged.localOnly == makeLocal) merged else merged.copy(localOnly = makeLocal)
+            if (row == before) continue
             if (before == null) added++ else updated++
-            changed += merged
+            changed += row
         }
-        if (changed.isEmpty()) return 0 to 0
+        if (changed.isEmpty()) return ImportedWatches(0, 0, local)
         dao.upsertWatchEntries(changed)
-        sync.watchesChanged(changed.map { it.videoId })
-        return added to updated
+        // Local history makes no record (SPEC 4); a row leaving it gets its first version here.
+        sync.watchesChanged(changed.filter { !it.localOnly }.map { it.videoId })
+        return ImportedWatches(added, updated, local)
     }
 
     /** A playlist of its own from an import: the existing one of that name and kind, else a new one. Returns its id and whether it is new. */

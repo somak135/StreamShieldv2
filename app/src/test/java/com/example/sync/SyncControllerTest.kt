@@ -488,9 +488,14 @@ class SyncControllerTest {
         await("synced") { a.notes.lastOrNull() == "Synced." }
         idle(a)
         assertEquals(1, a.db.libraryDao().allSubscriptions().size)
+        // Imported history older than 90 days (local history, SPEC 4): counted when Devices opens.
+        a.db.libraryDao().upsertWatchEntries(
+            List(3) { i -> com.example.data.WatchEntryEntity("old0000000$i", 0, 0, 0.95f, 1L, 1L, 1, false, localOnly = true) }
+        )
 
         a.sync.loadDevices()
         await("devices") { a.sync.state.value.devices != null && !a.sync.state.value.devicesLoading }
+        assertEquals(3, a.sync.state.value.localHistory)
         val devices = a.sync.state.value.devices!!
         assertEquals(2, devices.size)
         assertTrue("this device first", devices[0].isThisDevice)

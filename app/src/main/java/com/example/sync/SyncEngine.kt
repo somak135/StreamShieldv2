@@ -295,16 +295,21 @@ class SyncEngine(
     }
 
     /**
-     * Why this library cannot start syncing, or null. A library above [SyncBudget.RECORDS] (a
-     * large import made while sync was off) would be marked and pushed whole, but its snapshot
-     * would never fit four parts: the post box would keep every delta until its space is full
-     * and sync would then stop for good. Refusing up front keeps the library as it is and says
-     * why. Also asked by Settings before a post box is set up ([SyncController.setUpPostBox]).
+     * Why this library cannot start syncing, or null. A library whose synced part is above
+     * [SyncBudget.RECORDS] would be marked and pushed whole, but its snapshot would never fit
+     * four parts: the post box would keep every delta until its space is full and sync would
+     * then stop for good. Refusing up front keeps the library as it is and says why. Local
+     * history (imported history more than 90 days old, SPEC 4) does not count: it stays on this
+     * phone, so a large import does not stop sync. Also asked by Settings before a post box is
+     * set up ([SyncController.setUpPostBox]).
      */
     suspend fun tooLargeToSync(): SyncResult? {
         val records = withContext(Dispatchers.IO) { db.libraryDao().syncedRowCount() }
         return if (records > SyncBudget.RECORDS) SyncResult(false, SyncBudget.tooLargeMessage(records)) else null
     }
+
+    /** How many watched videos stay on this phone, out of sync (local history, SPEC 4); one count. */
+    suspend fun localHistoryCount(): Int = withContext(Dispatchers.IO) { db.libraryDao().localHistoryCount() }
 
     /** True while [markThenBegin] runs: the recorder records as if sync were on. */
     @Volatile
@@ -915,9 +920,11 @@ class SyncEngine(
  * Chinese titles; ImportSyncTest measures it, December 2026), so four parts carry about
  * 35,000-45,000; [RECORDS] stays about 30 % below the Chinese case, for the library to grow. (It
  * was 30,000 until the measurement used varied titles: with 20 words, records sealed to 85-110.)
- * An import with sync on adds history only up to it
- * ([com.example.imports.ImportWriter.planHistory]); Start syncing and Join refuse a library above
- * it ([SyncEngine.startNew]), since its first snapshot would already fail.
+ * Only what syncs counts: local history (imported history more than 90 days old, SPEC 4;
+ * [com.example.data.WatchEntryEntity.localOnly]) stays on the phone, at any size. An import with
+ * sync on adds the history that syncs only up to it ([com.example.imports.ImportWriter.planHistory]);
+ * Start syncing and Join refuse a library whose synced part is above it ([SyncEngine.startNew]),
+ * since its first snapshot would already fail.
  */
 object SyncBudget {
     const val RECORDS = 25_000
@@ -928,7 +935,7 @@ object SyncBudget {
 
     /** Why Start syncing or Join did nothing with a library of [records] records. */
     fun tooLargeMessage(records: Int): String =
-        "Sync was not turned on: this phone's library has ${format(records)} items (mostly watched videos), " +
+        "Sync was not turned on: this phone's library has ${format(records)} items that sync (mostly watched videos), " +
             "more than library sync can carry (about ${format(RECORDS)}). With more, it would stop working once the post box is full. " +
             "Clearing the watch history (You → History) makes room."
 

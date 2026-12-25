@@ -31,6 +31,14 @@ import java.util.TreeMap
  * [onWatchCleared] hears, after the transaction, that a `clear` of the watch history from
  * another device was applied (its `u`): the app then forgets what its own Clear history also
  * forgets outside the library (the For you and Music logs, Home's topics).
+ *
+ * Local history (SPEC 4; [WatchEntryEntity.localOnly]: imported history more than 90 days old)
+ * is invisible here: the sources leave it out, so no record is read, made, marked for a join or
+ * put in a snapshot for it, and the recorder makes none ([recordLocal], [recordWatches]). Second
+ * invariant: a local row never has a `watch` version in `sync_records` (the import and a
+ * restore make a row local only without one). A watch record arriving for it ends it first
+ * ([applyOne]): the row is then an ordinary one without a version, merged as such. A `clear`
+ * removes it by its own `l`, as a row never versioned ([cover]).
  */
 internal class SyncLibrary(
     private val db: StreamShieldDatabase,
@@ -64,7 +72,8 @@ internal class SyncLibrary(
 
     private inner class DbSource : Source {
         private var own: Map<String, Int>? = null
-        override suspend fun watchEntry(id: String) = lib.getWatchEntry(id)
+        // Local history is not part of sync (see the class).
+        override suspend fun watchEntry(id: String) = lib.getWatchEntry(id)?.takeUnless { it.localOnly }
         override suspend fun video(id: String) = lib.getVideo(id)
         override suspend fun heard(id: String) = sync.heardFor(id)
         override suspend fun ownHeard(id: String): Int {
@@ -109,7 +118,8 @@ internal class SyncLibrary(
         val ids = HashMap<String, Long>()
         sync.allPlaylistIds().forEach { ids[it.syncId] = it.localId }
         return BulkSource(
-            watch = lib.allWatchEntries().associateBy { it.videoId },
+            // Local history is not part of sync (see the class); not even loaded.
+            watch = lib.syncedWatchEntries().associateBy { it.videoId },
             videos = lib.allVideos().associateBy { it.videoId },
             heardBy = sync.allHeard().groupBy { it.videoId },
             own = sync.ownListenedTotals().associate { it.videoId to it.listenedSec },
@@ -131,6 +141,12 @@ internal class SyncLibrary(
 
         /** `u` of the live `clear` record of [type], or Long.MIN_VALUE. */
         suspend fun clearU(type: String): Long = clears.getOrPut(type) { clearRowU(type) }
+
+        private var localHistory: Boolean? = null
+
+        /** Whether the library holds any local history (asked once per session; most libraries hold none). */
+        suspend fun hasLocalHistory(): Boolean = localHistory ?: lib.hasLocalHistory().also { localHistory = it }
+
         fun setClear(type: String, u: Long) {
             clears[type] = u
         }
@@ -306,6 +322,9 @@ internal class SyncLibrary(
         if (inc.t == SyncTypes.CLEAR) return applyClear(inc, s)
         if (inc.t in SyncTypes.CLEARABLE && inc.u < s.clearU(inc.t)) return false // cleared since
         val row = sync.get(inc.t, inc.k)
+        // A watch record for a video of local history: it becomes an ordinary row without a
+        // version (SPEC 4), merged as one (its own time, this device's plays, the larger `f`).
+        if (inc.t == SyncTypes.WATCH && row == null && s.hasLocalHistory()) lib.endLocalHistory(inc.k)
         val local = read(inc.t, inc.k, row, s.src)
         val merged = SyncMerge.merge(local, inc)
         // The post box has `inc`; it has the local version too unless that is still to be sent.
@@ -349,11 +368,11 @@ internal class SyncLibrary(
             if (!row.x) removeLive(SyncRecord.tombstone(type, row.key, row.u, row.d), s)
             sync.delete(type, row.key)
         }
-        // Rows never versioned count with their own time.
+        // Rows never versioned count with their own time, and so does local history (SPEC 4).
         when (type) {
             SyncTypes.WATCH -> {
                 lib.allWatchEntries().forEach {
-                    if (it.videoId !in versioned && it.lastWatchedAt < clearU) {
+                    if ((it.localOnly || it.videoId !in versioned) && it.lastWatchedAt < clearU) {
                         lib.deleteWatchEntry(it.videoId)
                         sync.deleteHeard(it.videoId)
                     }
@@ -702,7 +721,10 @@ internal class SyncLibrary(
         for (chunk in videoIds.distinct().chunked(BATCH_KEYS)) {
             val rows = sync.getMany(t, chunk).associateBy { it.key }
             val present = lib.watchedIdsAmong(chunk).toHashSet()
+            // Local history makes no record (the import leaves it out already).
+            val local = lib.localWatchIdsAmong(chunk).toHashSet()
             for (k in chunk) {
+                if (k in local) continue
                 // A row that is not there after all: the single path makes its tombstone.
                 if (k !in present) { recordLocal(t, k); continue }
                 val row = rows[k]
@@ -769,6 +791,8 @@ internal class SyncLibrary(
      * log itself stays, as this device's own removal leaves it.
      */
     suspend fun recordLocal(t: String, k: String, deleted: Boolean? = null): Unit = db.withTransaction {
+        // Local history makes no record, nor a removal (SPEC 4): it was never sent.
+        if (t == SyncTypes.WATCH && lib.getWatchEntry(k)?.localOnly == true) return@withTransaction
         val row = sync.get(t, k)
         var u = maxOf(now(), (row?.u ?: Long.MIN_VALUE) + 1)
         if (t in SyncTypes.CLEARABLE) clearRowU(t).takeIf { it != Long.MIN_VALUE }?.let { u = maxOf(u, it + 1) }
@@ -821,7 +845,7 @@ internal class SyncLibrary(
     }
 
     private suspend fun exists(t: String, k: String): Boolean = when (t) {
-        SyncTypes.WATCH -> lib.getWatchEntry(k) != null
+        SyncTypes.WATCH -> lib.getWatchEntry(k)?.let { !it.localOnly } ?: false
         SyncTypes.SUB -> lib.getSubscription(k) != null
         SyncTypes.FB -> SyncRecord.splitFbKey(k)?.let { (type, target) -> sync.feedback(target, type) != null } ?: false
         SyncTypes.PL -> sync.localIdFor(k)?.let { id -> lib.getPlaylist(id)?.let { it.builtIn == null } } ?: false
@@ -967,7 +991,8 @@ internal class SyncLibrary(
      * that went, its items' versions).
      *
      * Records no table holds (unknown types, the built-in lists' own records) are sent as they
-     * are; items of a playlist that is not on this device are not sent.
+     * are; items of a playlist that is not on this device are not sent. Local history is not
+     * marked (SPEC 4: it stays on this device).
      */
     suspend fun markAllForJoin(): Int = db.withTransaction {
         sync.forgetRemovals()
@@ -1037,7 +1062,7 @@ internal class SyncLibrary(
 
     /**
      * Every record for a snapshot (SPEC 4): live ones from the tables, tombstones, `clear` and
-     * kept records; tombstones made before [tombstoneCutoff] are left out.
+     * kept records; tombstones made before [tombstoneCutoff] are left out, and so is local history.
      */
     suspend fun snapshotRecords(tombstoneCutoff: Long): List<SyncRecord> = db.withTransaction {
         ensureBuiltIns()

@@ -424,15 +424,18 @@ data class PendingImport(val text: String, val summary: BackupSummary)
 /**
  * Files picked under Settings → Backup & restore → Import, read and waiting for the user's
  * confirmation ([summary]); [leftOutForSync] watched videos and [searchesLeftOut] searches stay
- * out so that sync keeps working. [recordsWithoutSync]: with sync off, the items the library holds
- * afterwards (0 with sync on); the summary says when sync could not be turned on with that many.
+ * out so that sync keeps working. [recordsWithoutSync]: with sync off, the items that sync the
+ * library holds afterwards (0 with sync on); the summary says when sync could not be turned on
+ * with that many. [localHistory]: with sync on, the watched videos older than 90 days that stay
+ * on this phone (local history, SPEC 4; 0 with sync off).
  */
 data class ImportPreview(
     val uris: List<Uri>,
     val summary: ImportSummary,
     val leftOutForSync: Int,
     val searchesLeftOut: Int = 0,
-    val recordsWithoutSync: Int = 0
+    val recordsWithoutSync: Int = 0,
+    val localHistory: Int = 0
 )
 
 /** An import running in the background: [done] of [total] rows written (0 of 0 while the files are read). */
@@ -4799,7 +4802,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                         val plan = ImportWriter(database, library).planHistory(collector, syncOn)
                         _importPreview.value = ImportPreview(
                             uris, summary, plan.leftOut, plan.searchesLeftOut,
-                            recordsWithoutSync = if (syncOn) 0 else plan.recordsAfter
+                            recordsWithoutSync = if (syncOn) 0 else plan.recordsAfter,
+                            localHistory = if (syncOn) plan.local else 0
                         )
                     }
                 }
@@ -4849,7 +4853,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                     when (mine.state) {
                         androidx.work.WorkInfo.State.SUCCEEDED -> {
                             val result = ImportWorker.resultOf(mine.outputData)
-                            showBannerFor(ImportTexts.done(result), 6000L)
+                            // Longer when it also says what stays on this phone.
+                            showBannerFor(ImportTexts.done(result), if (result.historyLocal > 0) 10_000L else 6000L)
                             // New channels: their uploads (the feed refresh is what a subscribe does too).
                             if (result.subscriptionsAdded > 0) refreshFeeds()
                         }

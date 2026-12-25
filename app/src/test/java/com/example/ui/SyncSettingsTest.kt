@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -40,6 +41,7 @@ import com.example.ui.screens.SYNC_INVITE_HELP
 import com.example.ui.screens.SYNC_OFF_DESCRIPTION
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SyncSettingsActions
+import com.example.ui.screens.localHistoryLine
 import com.example.ui.screens.devicesSummary
 import com.example.ui.screens.diagnosticItems
 import com.example.ui.screens.DiagnosticItem
@@ -503,10 +505,19 @@ class SyncSettingsTest {
         compose.onNodeWithText("This phone").assertExists()
         compose.onNodeWithText("Chrome on Windows").assertExists()
         compose.onNodeWithText("Last seen 5 minutes ago").assertExists()
+        // No local history: nothing said about it.
+        compose.onNodeWithTag("sync_local_history").assertDoesNotExist()
 
         state = on.copy(devices = emptyList())
         compose.waitForIdle()
         compose.onNodeWithText("Couldn't load the list. Check your connection.").assertExists()
+
+        // Imported history older than 90 days stays on this phone (SPEC 4): counted under the list.
+        state = on.copy(devices = emptyList(), localHistory = 36_000)
+        compose.waitForIdle()
+        compose.onNodeWithTag("sync_local_history").assertTextEquals("36,000 older videos stay on this phone")
+        assertEquals("1 older video stays on this phone", localHistoryLine(1))
+        assertEquals(null, localHistoryLine(0))
     }
 
     @Test

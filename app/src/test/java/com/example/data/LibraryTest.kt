@@ -24,7 +24,7 @@ class LibraryTest {
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()
 
-    /** Builds a version-1 database exactly as Room created it, then opens it with the current version (migrations 1 → 8). */
+    /** Builds a version-1 database exactly as Room created it, then opens it with the current version (migrations 1 → 9). */
     @Test
     fun `migration 1 to 2 keeps old history and matches the entities`() = runBlocking {
         val name = "migration-test.db"
@@ -56,7 +56,7 @@ class LibraryTest {
             .addMigrations(
                 StreamShieldDatabase.MIGRATION_1_2, StreamShieldDatabase.MIGRATION_2_3, StreamShieldDatabase.MIGRATION_3_4,
                 StreamShieldDatabase.MIGRATION_4_5, StreamShieldDatabase.MIGRATION_5_6, StreamShieldDatabase.MIGRATION_6_7,
-                StreamShieldDatabase.MIGRATION_7_8
+                StreamShieldDatabase.MIGRATION_7_8, StreamShieldDatabase.MIGRATION_8_9
             )
             .allowMainThreadQueries()
             .build()
@@ -148,7 +148,7 @@ class LibraryTest {
         }
 
         val room = Room.databaseBuilder(context, StreamShieldDatabase::class.java, name)
-            .addMigrations(StreamShieldDatabase.MIGRATION_5_6, StreamShieldDatabase.MIGRATION_6_7, StreamShieldDatabase.MIGRATION_7_8)
+            .addMigrations(StreamShieldDatabase.MIGRATION_5_6, StreamShieldDatabase.MIGRATION_6_7, StreamShieldDatabase.MIGRATION_7_8, StreamShieldDatabase.MIGRATION_8_9)
             .allowMainThreadQueries()
             .build()
         val offline = room.offlineDao()
@@ -222,7 +222,7 @@ class LibraryTest {
         }
 
         val room = Room.databaseBuilder(context, StreamShieldDatabase::class.java, name)
-            .addMigrations(StreamShieldDatabase.MIGRATION_6_7, StreamShieldDatabase.MIGRATION_7_8)
+            .addMigrations(StreamShieldDatabase.MIGRATION_6_7, StreamShieldDatabase.MIGRATION_7_8, StreamShieldDatabase.MIGRATION_8_9)
             .allowMainThreadQueries()
             .build()
         val dao = room.libraryDao()
@@ -300,7 +300,7 @@ class LibraryTest {
         }
 
         val room = Room.databaseBuilder(context, StreamShieldDatabase::class.java, name)
-            .addMigrations(StreamShieldDatabase.MIGRATION_7_8)
+            .addMigrations(StreamShieldDatabase.MIGRATION_7_8, StreamShieldDatabase.MIGRATION_8_9)
             .allowMainThreadQueries()
             .build()
         val dao = room.libraryDao()
@@ -325,6 +325,77 @@ class LibraryTest {
         assertEquals(setOf("video000001"), repo.notifiedAmong(listOf("video000001", "short000001")))
         // The feed's indices (a refresh reads and replaces one channel's rows).
         assertTrue(indexes(room, "feed_items").containsAll(listOf("index_feed_items_channelId", "index_feed_items_publishedAt")))
+        room.close()
+    }
+
+    /**
+     * A version-8 database with watched videos (made by the migrations up to 8, as on the
+     * phones), opened with version 9: the videos are kept and sync as before (not local history);
+     * local history can then be written, counted and left out of what syncs.
+     */
+    @Test
+    fun `migration 8 to 9 keeps history and adds the local history mark`() = runBlocking {
+        val name = "migration-8-9.db"
+        context.deleteDatabase(name)
+        val config = androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(name)
+            .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(8) {
+                override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `downloads` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `videoId` TEXT NOT NULL, " +
+                            "`title` TEXT NOT NULL, `channelName` TEXT NOT NULL, `thumbnailUrl` TEXT NOT NULL, `qualityOptionId` TEXT NOT NULL, " +
+                            "`qualityBadge` TEXT NOT NULL, `formatContainer` TEXT NOT NULL, `fileExtension` TEXT NOT NULL, " +
+                            "`isAudioOnly` INTEGER NOT NULL, `durationSeconds` INTEGER NOT NULL, `totalBytes` INTEGER NOT NULL, " +
+                            "`downloadedBytes` INTEGER NOT NULL, `storageSavedBytes` INTEGER NOT NULL, `status` TEXT NOT NULL, " +
+                            "`localFilePath` TEXT NOT NULL, `sourceStreamUrl` TEXT NOT NULL, `sourcePageUrl` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)"
+                    )
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `bookmarks` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, " +
+                            "`url` TEXT NOT NULL, `category` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)"
+                    )
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `watch_history` (`videoUrl` TEXT NOT NULL, `title` TEXT NOT NULL, `channelName` TEXT NOT NULL, " +
+                            "`playbackSpeedUsed` REAL NOT NULL, `visitedAt` INTEGER NOT NULL, PRIMARY KEY(`videoUrl`))"
+                    )
+                    StreamShieldDatabase.MIGRATION_1_2.migrate(db)
+                    StreamShieldDatabase.MIGRATION_2_3.migrate(db)
+                    StreamShieldDatabase.MIGRATION_3_4.migrate(db)
+                    StreamShieldDatabase.MIGRATION_4_5.migrate(db)
+                    StreamShieldDatabase.MIGRATION_5_6.migrate(db)
+                    StreamShieldDatabase.MIGRATION_6_7.migrate(db)
+                    StreamShieldDatabase.MIGRATION_7_8.migrate(db)
+                    db.execSQL(
+                        "INSERT INTO watch_entries (videoId, positionSec, durationSec, watchedFraction, firstWatchedAt, lastWatchedAt, playCount, isMusic) " +
+                            "VALUES ('video000001', 30, 600, 0.05, 1000, 2000, 1, 0)"
+                    )
+                }
+
+                override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+            })
+            .build()
+        androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory().create(config).let { helper ->
+            helper.writableDatabase.version
+            helper.close()
+        }
+
+        val room = Room.databaseBuilder(context, StreamShieldDatabase::class.java, name)
+            .addMigrations(StreamShieldDatabase.MIGRATION_8_9)
+            .allowMainThreadQueries()
+            .build()
+        val dao = room.libraryDao()
+        assertEquals(WatchEntryEntity("video000001", 30, 600, 0.05f, 1000, 2000, 1, false), dao.getWatchEntry("video000001"))
+        assertFalse(dao.getWatchEntry("video000001")!!.localOnly)
+        assertEquals(1, dao.syncedRowCount())
+        // The new column works: local history is counted apart and is not what syncs.
+        dao.upsertWatchEntry(WatchEntryEntity("video000002", 0, 0, 0.95f, 500, 500, 1, false, localOnly = true))
+        assertEquals(1, dao.localHistoryCount())
+        assertEquals(1, dao.syncedRowCount())
+        assertEquals(listOf("video000001"), dao.syncedWatchEntries().map { it.videoId })
+        assertEquals(listOf("video000002"), dao.localWatchIdsAmong(listOf("video000001", "video000002")))
+        dao.endLocalHistory("video000002")
+        assertEquals(0, dao.localHistoryCount())
+        // History shows both, as before.
+        assertEquals(2, dao.recentHistory(10).size)
         room.close()
     }
 

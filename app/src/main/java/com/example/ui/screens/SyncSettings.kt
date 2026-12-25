@@ -695,6 +695,14 @@ private fun DevicesSheet(state: SyncUiState, now: Long, onDismiss: () -> Unit) {
                     )
                 }
             }
+            localHistoryLine(state.localHistory)?.let { line ->
+                Text(
+                    line,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp).testTag("sync_local_history")
+                )
+            }
             Text(
                 "To remove a device, stop syncing on it.",
                 style = MaterialTheme.typography.bodyMedium,
@@ -703,6 +711,16 @@ private fun DevicesSheet(state: SyncUiState, now: Long, onDismiss: () -> Unit) {
             )
         }
     }
+}
+
+/**
+ * Under the devices: imported history older than 90 days that stays on this phone (local
+ * history, SPEC 4), "36,000 older videos stay on this phone"; null when there is none.
+ */
+internal fun localHistoryLine(videos: Int): String? = when {
+    videos <= 0 -> null
+    videos == 1 -> "1 older video stays on this phone"
+    else -> "${String.format(java.util.Locale.US, "%,d", videos)} older videos stay on this phone"
 }
 
 /** "This phone", or when a device was last seen ("Last seen 5 minutes ago"). */
