@@ -58,6 +58,10 @@ data class OfflineItemEntity(
      * downloaded in the normal player is still music ([isMusic]: Music Recap, recommendations,
      * the music widget, standing in for YouTube Music without a connection), but its title and
      * channel are YouTube's ("Artist - Song (Official Video)" by the uploader), not a song's.
+     * A download made in the Music tab keeps YouTube Music's title and artist
+     * ([com.example.download.OfflineDownloader.keptNames]). Once set, the mark stays: asking for
+     * the same download again in the Music tab sets it, asking again in the normal player does
+     * not clear it (StreamShieldViewModel.enqueueDownload).
      */
     @ColumnInfo(defaultValue = "0") val fromMusicTab: Boolean = false
 ) {
@@ -154,6 +158,14 @@ interface OfflineDao {
 
     @Query("UPDATE offline_items SET smartSection = :section, smartRank = :rank WHERE id = :id")
     suspend fun updateSmartRank(id: String, section: String, rank: Int)
+
+    /**
+     * A finished download asked for again in the Music tab: the same file becomes a song from
+     * there ([OfflineItemEntity.fromMusicTab]) with YouTube Music's title and artist, as a new
+     * download from there would be (StreamShieldViewModel.enqueueDownload).
+     */
+    @Query("UPDATE offline_items SET fromMusicTab = 1, title = :title, channelName = :channelName WHERE id = :id")
+    suspend fun markFromMusicTab(id: String, title: String, channelName: String)
 
     @Query("DELETE FROM offline_items WHERE id = :id")
     suspend fun deleteItem(id: String)

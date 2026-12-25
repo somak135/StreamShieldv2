@@ -91,6 +91,7 @@ import com.example.recommend.YtmKind
 import com.example.recommend.YtmLink
 import com.example.recommend.YtmShelf
 import com.example.ui.DownloadTarget
+import com.example.ui.downloadTargetOf
 import com.example.ui.MusicBrowsePage
 import com.example.ui.components.AppTopBar
 import com.example.ui.components.ChipRow
@@ -257,9 +258,7 @@ fun MusicScreen(
                             val block = LocalVideoMenuActions.current?.blockChannel
                             SongColumns(
                                 rows = quickPicks.map { s ->
-                                    val target = DownloadTarget(
-                                        s.videoId, s.title, s.artist, s.channelId, s.durationSec, isMusic = true, fromMusicTab = true
-                                    )
+                                    val target = downloadTargetOf(s)
                                     SongRowData(
                                         id = s.videoId,
                                         image = songImage(s.videoId),

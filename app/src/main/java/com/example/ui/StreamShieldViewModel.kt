@@ -303,6 +303,11 @@ fun downloadTargetOf(v: WebVideoState): DownloadTarget = DownloadTarget(
     fromMusicTab = v.isMusicPage || (v.isOffline && v.fromMusicTab)
 )
 
+/** Download in a song's menu in the Music tab's Quick picks: YouTube Music's title and artist, a song from there. */
+fun downloadTargetOf(song: MusicSong): DownloadTarget = DownloadTarget(
+    song.videoId, song.title, song.artist, song.channelId, song.durationSec, isMusic = true, fromMusicTab = true
+)
+
 /** The quality sheet: options load from YouTube when it opens. */
 data class DownloadSheetState(
     val target: DownloadTarget,
@@ -1316,6 +1321,12 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     private var fallbackQueue: List<QueueSong> = emptyList()
     private var fallbackListId = ""
     private val fallbackPlayed = LinkedHashSet<String>()
+    /**
+     * The YouTube Music song the switch resumed from a download (its id, and the song as the page
+     * reported it): while that download stands in, ListenBrainz goes on with the page's title and
+     * artist ([listenBrainzSong]), also when the download was made in the normal player.
+     */
+    private var fallbackResumedSong: Pair<String, com.example.scrobble.SongPlay>? = null
     private var fallbackTicks = 0
     private val _offlinePauseAtEnd = MutableStateFlow(false)
     /** The offline player stops at the end of the song (YouTube Music continues then). */
@@ -1812,9 +1823,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             }
             if (lookAfter) lookForContinueOffer("watching here")
         } }
-        // A song (YouTube Music, a downloaded song from there) as it is now, for ListenBrainz;
-        // a music video downloaded in the normal player is not one (the widget still shows it).
-        val song = if (state.isListenBrainzSong) com.example.scrobble.SongPlay(state.title, state.channel, state.isOffline, isPlayerShort(state)) else null
+        val song = listenBrainzSong(state)
         if (newSession) {
             val now = System.currentTimeMillis()
             // A stall the previous play was left in goes with that play, before the new one.
@@ -1824,6 +1833,24 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             playLog.trySend(PlayLogOp.Start(state.videoId, now, position, duration, state.isMusic, song))
         } else {
             playLog.trySend(PlayLogOp.Progress(state.videoId, position, duration, state.ended, song))
+        }
+    }
+
+    /**
+     * The play as a song for ListenBrainz, as it is now, or null: a song on YouTube Music's page
+     * or a downloaded song from there ([WebVideoState.isListenBrainzSong]); a music video
+     * downloaded in the normal player is none (the widget still shows it). The song YouTube Music
+     * was playing when downloaded songs stood in for it keeps the page's title and artist
+     * ([fallbackResumedSong]), so its play goes on (ScrobbleRule.continues) whichever download
+     * stands in.
+     */
+    private fun listenBrainzSong(state: WebVideoState): com.example.scrobble.SongPlay? {
+        val resumed = fallbackResumedSong
+        if (resumed != null && fallbackActive && state.isOffline && state.videoId == resumed.first) return resumed.second
+        return if (state.isListenBrainzSong) {
+            com.example.scrobble.SongPlay(state.title, state.channel, state.isOffline, isPlayerShort(state))
+        } else {
+            null
         }
     }
 
@@ -3811,6 +3838,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             fallbackQueue = queue
             fallbackListId = listId
             fallbackPlayed.clear()
+            fallbackResumedSong = if (first != null && state.isListenBrainzSong) {
+                from to com.example.scrobble.SongPlay(state.title, state.channel, offline = true, short = isPlayerShort(state))
+            } else {
+                null
+            }
             if (!resumeCurrent) fallbackPlayed.add(from)
             upNext.frozen = true
             upNext.stopFetching()
@@ -3876,6 +3908,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         _offlinePauseAtEnd.value = false
         upNext.frozen = false
         fallbackPlayed.clear()
+        fallbackResumedSong = null
         fallbackQueue = emptyList()
         fallbackListId = ""
     }
@@ -4987,6 +5020,13 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         _downloadSheet.value = null
     }
 
+    /**
+     * Saves the download row and starts its worker. [OfflineItemEntity.fromMusicTab] only ever
+     * goes from 0 to 1 for a row: a finished download asked for again in the Music tab becomes a
+     * song from there (the file is the one a new download would make), and a song from YouTube
+     * Music's side (a smart download it replaces, a Music tab download that did not finish) asked
+     * for again in the normal player stays one, with the names it had.
+     */
     private fun enqueueDownload(target: DownloadTarget, height: Int) {
         val audioOnly = height == 0
         val id = OfflineItemEntity.idFor(target.videoId, audioOnly)
@@ -4994,18 +5034,24 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch(Dispatchers.IO) {
             val existing = offlineDao.getItem(id)
             if (existing != null && !existing.isSmart && existing.isDone && OfflineStorage.exists(app, existing.location)) {
+                if (target.fromMusicTab && !existing.fromMusicTab) {
+                    offlineDao.markFromMusicTab(
+                        id, target.title.ifBlank { existing.title }, target.channelName.ifBlank { existing.channelName }
+                    )
+                }
                 showBanner("Already downloaded")
                 return@launch
             }
             // A smart download of the same song becomes a regular download (saved to Music).
             if (existing != null && existing.isSmart) OfflineDownloader.deleteFiles(app, existing)
+            val stillSong = existing?.takeIf { it.fromMusicTab && !target.fromMusicTab }
             offlineDao.upsertItem(
                 OfflineItemEntity(
                     id = id,
                     videoId = target.videoId,
-                    title = target.title,
+                    title = stillSong?.title.orEmpty().ifBlank { target.title },
                     channelId = target.channelId,
-                    channelName = target.channelName,
+                    channelName = stillSong?.channelName.orEmpty().ifBlank { target.channelName },
                     durationSec = target.durationSec,
                     isMusic = target.isMusic,
                     audioOnly = audioOnly,
@@ -5022,8 +5068,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                     completedAt = 0L,
                     smartSection = "",
                     smartRank = 0,
-                    // Where it was asked for decides, also for a smart download it replaces.
-                    fromMusicTab = target.fromMusicTab
+                    fromMusicTab = target.fromMusicTab || stillSong != null
                 )
             )
             DownloadWorker.enqueue(app, id, restart = existing != null && existing.status == OfflineStatus.FAILED.name)

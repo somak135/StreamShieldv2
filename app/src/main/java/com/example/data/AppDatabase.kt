@@ -291,8 +291,10 @@ abstract class StreamShieldDatabase : RoomDatabase() {
          * ones do. A download made by hand before this version does not tell whether it was made
          * in the Music tab or in the normal player (both were saved alike, as music), so it gets
          * 0: a music video from the normal player would otherwise go to ListenBrainz under its
-         * YouTube title. Downloaded again from the Music tab, such a song counts. The up-next
-         * cache is never stored, so it has no rows here.
+         * YouTube title. Downloaded again in the Music tab, such a song counts: the download
+         * that is there gets the mark and YouTube Music's names, without being fetched again
+         * (StreamShieldViewModel.enqueueDownload). The up-next cache is never stored, so it has
+         * no rows here.
          */
         val MIGRATION_9_10 = object : Migration(9, 10) {
             override fun migrate(db: SupportSQLiteDatabase) {

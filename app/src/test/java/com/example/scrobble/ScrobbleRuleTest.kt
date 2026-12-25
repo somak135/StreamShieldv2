@@ -4,7 +4,10 @@ import com.example.data.OfflineItemEntity
 import com.example.data.OfflineOrigin
 import com.example.data.OfflineStatus
 import com.example.data.WebVideoState
+import com.example.download.OfflineDownloader
 import com.example.offline.UpNextCache
+import com.example.recommend.MusicSong
+import com.example.recommend.MusicSource
 import com.example.ui.downloadTargetOf
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -96,6 +99,26 @@ class ScrobbleRuleTest {
         assertTrue(downloadTargetOf(video).isMusic)
         assertTrue(downloadTargetOf(played(download(OfflineOrigin.SMART.name, fromMusicTab = true))).fromMusicTab)
         assertFalse(downloadTargetOf(fromPlayer).fromMusicTab)
+        // Download in Quick picks: YouTube Music's title and artist, a song from there.
+        val pick = downloadTargetOf(MusicSong("vid00000002", "Pick", "Singer", "UCx", 200, 0L, 0L, false, MusicSource.RELATED))
+        assertEquals(listOf("Pick", "Singer"), listOf(pick.title, pick.channelName))
+        assertTrue(pick.isMusic && pick.fromMusicTab)
+    }
+
+    @Test
+    fun `a Music tab download keeps YouTube Music's names`() {
+        // What NewPipe reads for a music video: YouTube's title, by the uploader.
+        fun kept(item: OfflineItemEntity) = OfflineDownloader.keptNames(item, "Singer - Song (Official Video)", "SingerVEVO")
+        val youTube = "Singer - Song (Official Video)" to "SingerVEVO"
+        // Downloaded in the Music tab: the title and artist YouTube Music showed there.
+        val musicTab = download(OfflineOrigin.MANUAL.name, fromMusicTab = true).copy(title = "Song", channelName = "Singer")
+        assertEquals("Song" to "Singer", kept(musicTab))
+        // In the normal player, and smart downloads (names from the library or YouTube's lists): YouTube's.
+        assertEquals(youTube, kept(musicTab.copy(fromMusicTab = false)))
+        assertEquals(youTube, kept(musicTab.copy(origin = OfflineOrigin.SMART.name)))
+        // A blank name is filled from the other side.
+        assertEquals("Singer - Song (Official Video)" to "Singer", kept(musicTab.copy(title = "")))
+        assertEquals("Song" to "Singer", OfflineDownloader.keptNames(musicTab.copy(fromMusicTab = false), null, ""))
     }
 
     @Test

@@ -12,7 +12,10 @@ import com.example.data.OfflineStatus
 import com.example.data.StreamShieldDatabase
 import com.example.data.UserPreferencesRepository
 import com.example.data.WebVideoState
+import com.example.offline.FallbackTrigger
 import com.example.recommend.ChannelAvatars
+import com.example.recommend.MusicSong
+import com.example.recommend.MusicSource
 import com.example.scrobble.ListenBrainz
 import com.example.scrobble.ListenBrainzWorker
 import com.example.widget.MusicWidget
@@ -187,6 +190,109 @@ class ScrobbleVmTest {
         // The log (one consumer, in order) has every play as music, the normal player's download too.
         val plays = runBlocking { StreamShieldDatabase.getInstance(app).offlineDao().musicPlays() }.map { it.videoId }
         assertTrue(plays.containsAll(listOf("songFFFFFF1", "vidGGGGGGG1", "songHHHHHH1", "songIIIIII1")))
+    }
+
+    @Test
+    fun `a stand-in keeps the page song`() {
+        val vm = newViewModel()
+        settle({ vm.preferencesLoaded.value && vm.preferences.value.listenBrainzEnabled })
+        val queue = ListenBrainz.get(app).queue
+        // The song YouTube Music plays was once downloaded in the normal player (no song of its own).
+        val item = download("songJJJJJJ1", OfflineOrigin.MANUAL, fromMusicTab = false)
+        runBlocking { StreamShieldDatabase.getInstance(app).offlineDao().upsertItem(item) }
+        settle({ vm.offlineItems.value.any { it.id == item.id } })
+        val page = WebVideoState(
+            videoId = "songJJJJJJ1", url = "https://music.youtube.com/watch?v=songJJJJJJ1",
+            title = "Page song", channel = "Singer - Topic", durationSec = 200, lengthSec = 200
+        )
+        val before = System.currentTimeMillis() / 1000
+        vm.play(page, 0, 40)
+        vm.play(page, 40, 80)
+        settle(maxMs = 300)
+        // YouTube Music waits for data at 80 s: the download stands in from there and passes half.
+        StreamShieldViewModel::class.java
+            .getDeclaredMethod("startFallback", FallbackTrigger::class.java, String::class.java, WebVideoState::class.java)
+            .apply { isAccessible = true }
+            .invoke(vm, FallbackTrigger.STALLED, page.videoId, page.copy(positionSec = 80))
+        settle({ vm.playbackSource.value == PlaybackSource.OFFLINE })
+        vm.onOfflineState(WebVideoState.ofDownload(item, durationSec = 200, positionSec = 80, isPlaying = true, ended = false))
+        vm.onOfflineState(WebVideoState.ofDownload(item, durationSec = 200, positionSec = 101, isPlaying = false, ended = false))
+        // One play, counted once, under the page's names and with its start.
+        settle({ queue.count() == 1 })
+        val listen = queue.peek(5).single()
+        assertEquals("Page song", listen.track)
+        assertEquals("Singer", listen.artist)
+        assertTrue(listen.listenedAt in before..(System.currentTimeMillis() / 1000))
+    }
+
+    /** [StreamShieldViewModel.confirmDownload]'s step without the quality lookup (no network in tests). */
+    private fun StreamShieldViewModel.enqueue(target: DownloadTarget) {
+        StreamShieldViewModel::class.java
+            .getDeclaredMethod("enqueueDownload", DownloadTarget::class.java, Int::class.javaPrimitiveType)
+            .apply { isAccessible = true }
+            .invoke(this, target, 0)
+    }
+
+    @Test
+    fun `downloads store the mark`() {
+        val vm = newViewModel()
+        settle({ vm.preferencesLoaded.value })
+        val dao = StreamShieldDatabase.getInstance(app).offlineDao()
+        fun row(videoId: String) = runBlocking { dao.getItem(OfflineItemEntity.idFor(videoId, audioOnly = true)) }
+
+        // The player's Download button on YouTube Music's page: a song from the Music tab.
+        vm.onVideoState(WebVideoState(
+            videoId = "dlsongAAAA1", url = "https://music.youtube.com/watch?v=dlsongAAAA1",
+            title = "Song", channel = "Singer", durationSec = 200, lengthSec = 200
+        ))
+        vm.enqueue(downloadTargetOf(vm.videoState.value))
+        settle({ row("dlsongAAAA1") != null })
+        assertTrue(row("dlsongAAAA1")!!.fromMusicTab)
+        // The same button on a music video in the normal player: music, but no song from there.
+        vm.onVideoState(WebVideoState(
+            videoId = "dlvideoAAA1", url = "https://m.youtube.com/watch?v=dlvideoAAA1",
+            title = "Singer - Song (Official Video)", channel = "SingerVEVO", category = "Music", durationSec = 200, lengthSec = 200
+        ))
+        vm.enqueue(downloadTargetOf(vm.videoState.value))
+        settle({ row("dlvideoAAA1") != null })
+        assertFalse(row("dlvideoAAA1")!!.fromMusicTab)
+        assertTrue(row("dlvideoAAA1")!!.isMusic)
+        // Download in Quick picks.
+        vm.enqueue(downloadTargetOf(MusicSong("dlpickAAAA1", "Pick", "Singer", "", 200, 0L, 0L, false, MusicSource.RELATED)))
+        settle({ row("dlpickAAAA1") != null })
+        assertTrue(row("dlpickAAAA1")!!.fromMusicTab)
+
+        // A finished download from the normal player, asked for again in the Music tab: the same
+        // file gets the mark and YouTube Music's names, and is not fetched again.
+        val file = java.io.File(app.filesDir, "dlagain.m4a").apply { writeText("x") }
+        val done = download("dlagainAAA1", OfflineOrigin.MANUAL, fromMusicTab = false)
+            .copy(title = "Singer - Again (Official Video)", channelName = "SingerVEVO", location = file.absolutePath)
+        runBlocking { dao.upsertItem(done) }
+        vm.enqueue(DownloadTarget("dlagainAAA1", "Again", "Singer", isMusic = true, fromMusicTab = true))
+        settle({ row("dlagainAAA1")?.fromMusicTab == true })
+        row("dlagainAAA1")!!.let {
+            assertTrue(it.fromMusicTab)
+            assertEquals("Again" to "Singer", it.title to it.channelName)
+            assertEquals(OfflineStatus.DONE.name to file.absolutePath, it.status to it.location)
+        }
+        // Asked for again in the normal player: it stays a song from there.
+        vm.enqueue(DownloadTarget("dlagainAAA1", "Singer - Again (Official Video)", "SingerVEVO", isMusic = true))
+        settle(maxMs = 300)
+        assertTrue(row("dlagainAAA1")!!.fromMusicTab)
+        assertEquals("Again", row("dlagainAAA1")!!.title)
+
+        // A smart download asked for in the normal player becomes a regular download, still a
+        // song, with the names it had.
+        val smart = download("dlsmartAAA1", OfflineOrigin.SMART, fromMusicTab = true)
+            .copy(title = "Smart song", channelName = "Singer - Topic", location = "")
+        runBlocking { dao.upsertItem(smart) }
+        vm.enqueue(DownloadTarget("dlsmartAAA1", "Singer - Smart song (Official Video)", "SingerVEVO", isMusic = true))
+        settle({ row("dlsmartAAA1")?.origin == OfflineOrigin.MANUAL.name })
+        row("dlsmartAAA1")!!.let {
+            assertTrue(it.fromMusicTab)
+            assertEquals("Smart song" to "Singer - Topic", it.title to it.channelName)
+            assertEquals(OfflineStatus.QUEUED.name, it.status)
+        }
     }
 
     @Test

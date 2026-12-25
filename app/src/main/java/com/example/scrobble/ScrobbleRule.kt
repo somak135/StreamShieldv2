@@ -40,7 +40,10 @@ enum class ListenType(val key: String) { SINGLE("single"), IMPORT("import"), PLA
  *   songs standing in for YouTube Music, and back: [continues]); a song played again from the
  *   start after its end (repeat) is a new play, counted again after its own threshold
  *   ([repeats]; the design note's "a repeated song counts again after its own full threshold");
- * - the artist without YouTube's " - Topic"; the title as YouTube Music shows it;
+ * - the artist without YouTube's " - Topic"; the title as YouTube Music shows it (its page's
+ *   player data; a download made in the Music tab keeps the names from there,
+ *   [com.example.download.OfflineDownloader.keptNames]; smart downloads and other downloads carry
+ *   YouTube's, as NewPipe reads them);
  * - sent: artist, title, start, length, `submission_client` "StreamShield" and, for songs played
  *   on YouTube Music, `music_service` "music.youtube.com". Never the YouTube link (`origin_url`),
  *   never a `recording_msid` (the server gives those out, clients do not send them).

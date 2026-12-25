@@ -52,8 +52,9 @@ class OfflineDownloader(
                 return DownloadOutcome.SKIPPED
             }
             var plan = choosePlan(info, item) ?: throw IOException("No downloadable stream for this video")
-            val title = info.name.orEmpty().ifBlank { item.title }
-            val channel = info.uploaderName.orEmpty().ifBlank { item.channelName }
+            val (title, channel) = keptNames(item, info.name, info.uploaderName)
+            // The file is named after YouTube's title, as always.
+            val fileTitle = info.name.orEmpty().ifBlank { item.title }
 
             var parts = Parts(null, null)
             val progress = Progress()
@@ -131,7 +132,7 @@ class OfflineDownloader(
             val location = if (item.origin == OfflineOrigin.SMART.name) {
                 OfflineStorage.saveSmart(context, result, item.videoId, container)
             } else {
-                OfflineStorage.savePublic(context, result, title, container, audioOnly)
+                OfflineStorage.savePublic(context, result, fileTitle, container, audioOnly)
             }
             if (dao.getItem(itemId) == null) {
                 // Deleted while it was being fetched: do not leave a file nothing refers to.
@@ -244,6 +245,22 @@ class OfflineDownloader(
          * list and redraws what shows it; 750 ms before, the notification moves by whole percents).
          */
         private const val PROGRESS_REPORT_MS = 2_000L
+
+        /**
+         * The title and channel a finished download is listed, played and sent to ListenBrainz
+         * under: YouTube's ([youTubeTitle], [youTubeChannel], from NewPipe), except for a download
+         * made by hand in the Music tab ([OfflineItemEntity.fromMusicTab]), which keeps the title
+         * and artist YouTube Music showed there (its page in the player, Quick picks): a music
+         * video's YouTube title is "Artist - Song (Official Video)" by the uploader. Smart
+         * downloads take YouTube's: their names come from the library or YouTube's lists, which
+         * are no better. Blank names are filled from the other side.
+         */
+        internal fun keptNames(item: OfflineItemEntity, youTubeTitle: String?, youTubeChannel: String?): Pair<String, String> {
+            val keep = item.fromMusicTab && item.origin == OfflineOrigin.MANUAL.name
+            val title = if (keep && item.title.isNotBlank()) item.title else youTubeTitle.orEmpty().ifBlank { item.title }
+            val channel = if (keep && item.channelName.isNotBlank()) item.channelName else youTubeChannel.orEmpty().ifBlank { item.channelName }
+            return title to channel
+        }
 
         /** Manual and smart downloads of the same song use separate temp files. */
         private fun tempBaseFor(context: Context, item: OfflineItemEntity): File {
