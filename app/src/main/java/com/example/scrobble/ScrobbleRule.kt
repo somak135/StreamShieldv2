@@ -25,8 +25,11 @@ enum class ListenType(val key: String) { SINGLE("single"), IMPORT("import"), PLA
 
 /**
  * Which plays go to ListenBrainz, and when one counts (the owner's decisions, 25 Dec 2026):
- * - songs only: songs on YouTube Music's page and downloaded songs; never videos played in the
- *   normal player (music videos included), never Shorts;
+ * - songs only: songs on YouTube Music's page, and downloaded songs from YouTube Music's side of
+ *   the app (downloaded in the Music tab, smart downloads, the up-next cache:
+ *   [com.example.data.WebVideoState.isListenBrainzSong]); never videos played in the normal player
+ *   (music videos included), never a music video downloaded there (its YouTube title and channel
+ *   are not a song's title and artist; the owner's decision of 25 Dec 2026), never Shorts;
  * - [MIN_DURATION_SEC] to [MAX_DURATION_SEC] long (DJ sets, podcasts and long mixes filed as
  *   music are left out);
  * - a play counts once half the song, or [CAP_SEC] (4 minutes), was really listened to,

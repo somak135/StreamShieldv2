@@ -15,7 +15,8 @@ import kotlinx.coroutines.flow.Flow
  * user removed from smart downloads. Same conventions as LibraryEntities.kt (plain primary keys,
  * no indices or defaults) so the hand-written migration stays easy to check. Version 6 adds the
  * listening log's index on `startedAt` and its `flags` column, declared in both the entity and the
- * migration (StreamShieldDatabase.MIGRATION_5_6).
+ * migration (StreamShieldDatabase.MIGRATION_5_6). Version 10 adds `offline_items.fromMusicTab`
+ * (StreamShieldDatabase.MIGRATION_9_10), its default also in both.
  */
 
 /** A downloaded (or downloading) video or song. */
@@ -48,7 +49,17 @@ data class OfflineItemEntity(
     val completedAt: Long,
     /** Smart downloads: [SmartSection] name and rank at the last refresh; empty / 0 otherwise. */
     val smartSection: String,
-    val smartRank: Int
+    val smartRank: Int,
+    /**
+     * A song from YouTube Music's side of the app (database version 10): downloaded in the Music
+     * tab (YouTube Music's page in the player, or the Music tab's Quick picks), a smart download,
+     * or a song of the up-next cache (never stored). ListenBrainz hears only of these downloads
+     * (the owner's decision, 25 Dec 2026; [com.example.scrobble.ScrobbleRule]). A music video
+     * downloaded in the normal player is still music ([isMusic]: Music Recap, recommendations,
+     * the music widget, standing in for YouTube Music without a connection), but its title and
+     * channel are YouTube's ("Artist - Song (Official Video)" by the uploader), not a song's.
+     */
+    @ColumnInfo(defaultValue = "0") val fromMusicTab: Boolean = false
 ) {
     val isDone: Boolean get() = status == OfflineStatus.DONE.name
     val isSmart: Boolean get() = origin == OfflineOrigin.SMART.name

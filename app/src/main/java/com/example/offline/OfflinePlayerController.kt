@@ -174,20 +174,14 @@ class OfflinePlayerController(
         val durationSec = if (durationMs != C.TIME_UNSET && durationMs > 0) (durationMs / 1000).toInt() else item.durationSec
         val size = player.videoSize
         viewModel.onOfflineState(
-            WebVideoState(
-                videoId = item.videoId,
-                url = "offline:" + item.id,
-                title = item.title,
-                channel = item.channelName,
+            WebVideoState.ofDownload(
+                item,
                 durationSec = durationSec,
-                isPlaying = player.isPlaying,
-                videoWidth = size.width,
-                videoHeight = size.height,
-                channelId = item.channelId,
-                lengthSec = durationSec,
-                category = if (item.isMusic) "Music" else "",
                 positionSec = (player.currentPosition / 1000).toInt(),
-                ended = player.playbackState == Player.STATE_ENDED || pausedAtEnd
+                isPlaying = player.isPlaying,
+                ended = player.playbackState == Player.STATE_ENDED || pausedAtEnd,
+                videoWidth = size.width,
+                videoHeight = size.height
             )
         )
     }

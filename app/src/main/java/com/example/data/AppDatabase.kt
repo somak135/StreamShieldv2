@@ -86,7 +86,7 @@ interface WatchHistoryDao {
         SyncRecordEntity::class, SyncPlaylistIdEntity::class, SyncHeardEntity::class,
         UploadBaselineEntity::class, NotifiedUploadEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class StreamShieldDatabase : RoomDatabase() {
@@ -284,6 +284,23 @@ abstract class StreamShieldDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Version 10 (25 December 2026): a download knows whether it is a song from YouTube
+         * Music's side of the app (`offline_items.fromMusicTab`, see [OfflineItemEntity]), because
+         * ListenBrainz hears only of songs (the owner's decision). Smart downloads get 1, as new
+         * ones do. A download made by hand before this version does not tell whether it was made
+         * in the Music tab or in the normal player (both were saved alike, as music), so it gets
+         * 0: a music video from the normal player would otherwise go to ListenBrainz under its
+         * YouTube title. Downloaded again from the Music tab, such a song counts. The up-next
+         * cache is never stored, so it has no rows here.
+         */
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `offline_items` ADD COLUMN `fromMusicTab` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE `offline_items` SET `fromMusicTab` = 1 WHERE `origin` = 'SMART'")
+            }
+        }
+
         fun getInstance(context: Context): StreamShieldDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -291,7 +308,7 @@ abstract class StreamShieldDatabase : RoomDatabase() {
                     StreamShieldDatabase::class.java,
                     "streamshield_offline.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                     .fallbackToDestructiveMigration(true)
                     .build()
                     .also { INSTANCE = it }

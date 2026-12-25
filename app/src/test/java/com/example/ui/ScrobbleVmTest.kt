@@ -6,6 +6,10 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
+import com.example.data.OfflineItemEntity
+import com.example.data.OfflineOrigin
+import com.example.data.OfflineStatus
+import com.example.data.StreamShieldDatabase
 import com.example.data.UserPreferencesRepository
 import com.example.data.WebVideoState
 import com.example.recommend.ChannelAvatars
@@ -128,6 +132,61 @@ class ScrobbleVmTest {
         assertEquals("Daft Punk", widget.artist)
         assertFalse(widget.playing)
         assertEquals("songAAAAAA1", MusicWidget.lastState(app).videoId)
+    }
+
+    /** A finished download, marked as each way of downloading marks it ([OfflineItemEntity.fromMusicTab]). */
+    private fun download(videoId: String, origin: OfflineOrigin, fromMusicTab: Boolean) = OfflineItemEntity(
+        id = OfflineItemEntity.idFor(videoId, audioOnly = true), videoId = videoId, title = "Title $videoId", channelId = "",
+        channelName = "Artist - Topic", durationSec = 200, isMusic = true, audioOnly = true, targetHeight = 0, qualityLabel = "Audio",
+        origin = origin.name, status = OfflineStatus.DONE.name, totalBytes = 1, downloadedBytes = 1, location = "/nowhere",
+        mimeType = "audio/mp4", error = "", createdAt = 1L, completedAt = 1L, smartSection = "", smartRank = 0,
+        fromMusicTab = fromMusicTab
+    )
+
+    /** Plays [item] in the app's player past half its length (each pause is written to the log). */
+    private fun StreamShieldViewModel.playDownloaded(item: OfflineItemEntity) {
+        playDownload(item, listOf(item))
+        for ((from, to) in listOf(0 to 40, 40 to 80, 80 to 101)) {
+            onOfflineState(WebVideoState.ofDownload(item, durationSec = 200, positionSec = from, isPlaying = true, ended = false))
+            onOfflineState(WebVideoState.ofDownload(item, durationSec = 200, positionSec = to, isPlaying = false, ended = false))
+        }
+    }
+
+    @Test
+    fun `only YouTube Music downloads count`() {
+        val vm = newViewModel()
+        settle({ vm.preferencesLoaded.value && vm.preferences.value.listenBrainzEnabled })
+        val queue = ListenBrainz.get(app).queue
+        // A song on YouTube Music's page.
+        val page = WebVideoState(
+            videoId = "songFFFFFF1", url = "https://music.youtube.com/watch?v=songFFFFFF1",
+            title = "Page song", channel = "Artist - Topic", durationSec = 200, lengthSec = 200
+        )
+        vm.play(page, 0, 40)
+        vm.play(page, 40, 80)
+        vm.play(page, 80, 101)
+        settle({ queue.count() == 1 })
+
+        // A music video downloaded in the normal player: played past half, never sent. It is still
+        // a song for the widget, and still music for the listening log.
+        val fromPlayer = download("vidGGGGGGG1", OfflineOrigin.MANUAL, fromMusicTab = false)
+        vm.playDownloaded(fromPlayer)
+        settle({ MusicWidgetStore(app).read().videoId == fromPlayer.videoId }, maxMs = 1_000)
+        assertEquals(1, queue.count())
+        assertEquals(fromPlayer.videoId, MusicWidgetStore(app).read().videoId)
+
+        // Downloaded in the Music tab, and a smart download: sent, as downloaded songs.
+        vm.playDownloaded(download("songHHHHHH1", OfflineOrigin.MANUAL, fromMusicTab = true))
+        settle({ queue.count() == 2 })
+        vm.playDownloaded(download("songIIIIII1", OfflineOrigin.SMART, fromMusicTab = true))
+        settle({ queue.count() == 3 })
+        val listens = queue.peek(5)
+        assertEquals(listOf("Page song", "Title songHHHHHH1", "Title songIIIIII1"), listens.map { it.track })
+        assertEquals(listOf("music.youtube.com", "", ""), listens.map { it.service })
+        assertEquals(listOf("Artist", "Artist", "Artist"), listens.map { it.artist })
+        // The log (one consumer, in order) has every play as music, the normal player's download too.
+        val plays = runBlocking { StreamShieldDatabase.getInstance(app).offlineDao().musicPlays() }.map { it.videoId }
+        assertTrue(plays.containsAll(listOf("songFFFFFF1", "vidGGGGGGG1", "songHHHHHH1", "songIIIIII1")))
     }
 
     @Test

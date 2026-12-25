@@ -257,7 +257,9 @@ fun MusicScreen(
                             val block = LocalVideoMenuActions.current?.blockChannel
                             SongColumns(
                                 rows = quickPicks.map { s ->
-                                    val target = DownloadTarget(s.videoId, s.title, s.artist, s.channelId, s.durationSec, isMusic = true)
+                                    val target = DownloadTarget(
+                                        s.videoId, s.title, s.artist, s.channelId, s.durationSec, isMusic = true, fromMusicTab = true
+                                    )
                                     SongRowData(
                                         id = s.videoId,
                                         image = songImage(s.videoId),

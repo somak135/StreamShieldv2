@@ -25,7 +25,7 @@ class LibraryTest {
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()
 
-    /** Builds a version-1 database exactly as Room created it, then opens it with the current version (migrations 1 → 9). */
+    /** Builds a version-1 database exactly as Room created it, then opens it with the current version (migrations 1 → 10). */
     @Test
     fun `migration 1 to 2 keeps old history and matches the entities`() = runBlocking {
         val name = "migration-test.db"
@@ -57,7 +57,7 @@ class LibraryTest {
             .addMigrations(
                 StreamShieldDatabase.MIGRATION_1_2, StreamShieldDatabase.MIGRATION_2_3, StreamShieldDatabase.MIGRATION_3_4,
                 StreamShieldDatabase.MIGRATION_4_5, StreamShieldDatabase.MIGRATION_5_6, StreamShieldDatabase.MIGRATION_6_7,
-                StreamShieldDatabase.MIGRATION_7_8, StreamShieldDatabase.MIGRATION_8_9
+                StreamShieldDatabase.MIGRATION_7_8, StreamShieldDatabase.MIGRATION_8_9, StreamShieldDatabase.MIGRATION_9_10
             )
             .allowMainThreadQueries()
             .build()
@@ -149,7 +149,7 @@ class LibraryTest {
         }
 
         val room = Room.databaseBuilder(context, StreamShieldDatabase::class.java, name)
-            .addMigrations(StreamShieldDatabase.MIGRATION_5_6, StreamShieldDatabase.MIGRATION_6_7, StreamShieldDatabase.MIGRATION_7_8, StreamShieldDatabase.MIGRATION_8_9)
+            .addMigrations(StreamShieldDatabase.MIGRATION_5_6, StreamShieldDatabase.MIGRATION_6_7, StreamShieldDatabase.MIGRATION_7_8, StreamShieldDatabase.MIGRATION_8_9, StreamShieldDatabase.MIGRATION_9_10)
             .allowMainThreadQueries()
             .build()
         val offline = room.offlineDao()
@@ -223,7 +223,7 @@ class LibraryTest {
         }
 
         val room = Room.databaseBuilder(context, StreamShieldDatabase::class.java, name)
-            .addMigrations(StreamShieldDatabase.MIGRATION_6_7, StreamShieldDatabase.MIGRATION_7_8, StreamShieldDatabase.MIGRATION_8_9)
+            .addMigrations(StreamShieldDatabase.MIGRATION_6_7, StreamShieldDatabase.MIGRATION_7_8, StreamShieldDatabase.MIGRATION_8_9, StreamShieldDatabase.MIGRATION_9_10)
             .allowMainThreadQueries()
             .build()
         val dao = room.libraryDao()
@@ -301,7 +301,7 @@ class LibraryTest {
         }
 
         val room = Room.databaseBuilder(context, StreamShieldDatabase::class.java, name)
-            .addMigrations(StreamShieldDatabase.MIGRATION_7_8, StreamShieldDatabase.MIGRATION_8_9)
+            .addMigrations(StreamShieldDatabase.MIGRATION_7_8, StreamShieldDatabase.MIGRATION_8_9, StreamShieldDatabase.MIGRATION_9_10)
             .allowMainThreadQueries()
             .build()
         val dao = room.libraryDao()
@@ -380,7 +380,7 @@ class LibraryTest {
         }
 
         val room = Room.databaseBuilder(context, StreamShieldDatabase::class.java, name)
-            .addMigrations(StreamShieldDatabase.MIGRATION_8_9)
+            .addMigrations(StreamShieldDatabase.MIGRATION_8_9, StreamShieldDatabase.MIGRATION_9_10)
             .allowMainThreadQueries()
             .build()
         val dao = room.libraryDao()
@@ -405,6 +405,94 @@ class LibraryTest {
         assertEquals(0L, dao.getWatchEntry("video000002")!!.localSince)
         // History shows both, as before.
         assertEquals(2, dao.recentHistory(10).size)
+        room.close()
+    }
+
+    /**
+     * A version-9 database with downloads (made by the migrations up to 9, as on the phones),
+     * opened with version 10: every download is kept; smart downloads become songs for
+     * ListenBrainz, downloads made by hand do not (they cannot tell the Music tab from the normal
+     * player), and new rows keep the mark.
+     */
+    @Test
+    fun `migration 9 to 10 marks smart downloads as songs`() = runBlocking {
+        val name = "migration-9-10.db"
+        context.deleteDatabase(name)
+        val config = androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(name)
+            .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(9) {
+                override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `downloads` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `videoId` TEXT NOT NULL, " +
+                            "`title` TEXT NOT NULL, `channelName` TEXT NOT NULL, `thumbnailUrl` TEXT NOT NULL, `qualityOptionId` TEXT NOT NULL, " +
+                            "`qualityBadge` TEXT NOT NULL, `formatContainer` TEXT NOT NULL, `fileExtension` TEXT NOT NULL, " +
+                            "`isAudioOnly` INTEGER NOT NULL, `durationSeconds` INTEGER NOT NULL, `totalBytes` INTEGER NOT NULL, " +
+                            "`downloadedBytes` INTEGER NOT NULL, `storageSavedBytes` INTEGER NOT NULL, `status` TEXT NOT NULL, " +
+                            "`localFilePath` TEXT NOT NULL, `sourceStreamUrl` TEXT NOT NULL, `sourcePageUrl` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)"
+                    )
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `bookmarks` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, " +
+                            "`url` TEXT NOT NULL, `category` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)"
+                    )
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `watch_history` (`videoUrl` TEXT NOT NULL, `title` TEXT NOT NULL, `channelName` TEXT NOT NULL, " +
+                            "`playbackSpeedUsed` REAL NOT NULL, `visitedAt` INTEGER NOT NULL, PRIMARY KEY(`videoUrl`))"
+                    )
+                    StreamShieldDatabase.MIGRATION_1_2.migrate(db)
+                    StreamShieldDatabase.MIGRATION_2_3.migrate(db)
+                    StreamShieldDatabase.MIGRATION_3_4.migrate(db)
+                    StreamShieldDatabase.MIGRATION_4_5.migrate(db)
+                    StreamShieldDatabase.MIGRATION_5_6.migrate(db)
+                    StreamShieldDatabase.MIGRATION_6_7.migrate(db)
+                    StreamShieldDatabase.MIGRATION_7_8.migrate(db)
+                    StreamShieldDatabase.MIGRATION_8_9.migrate(db)
+                    fun download(id: String, origin: String, music: Int, audio: Int) = db.execSQL(
+                        "INSERT INTO offline_items (id, videoId, title, channelId, channelName, durationSec, isMusic, audioOnly, " +
+                            "targetHeight, qualityLabel, origin, status, totalBytes, downloadedBytes, location, mimeType, error, " +
+                            "createdAt, completedAt, smartSection, smartRank) VALUES " +
+                            "('$id', '${id.substringBefore(':')}', 'Title', '', 'Channel', 200, $music, $audio, " +
+                            "0, '', '$origin', 'DONE', 1, 1, '/nowhere', 'audio/mp4', '', 1000, 2000, '', 0)"
+                    )
+                    // A smart download, then a song and a video downloaded by hand.
+                    download("smart000001:a", "SMART", music = 1, audio = 1)
+                    download("songs000001:a", "MANUAL", music = 1, audio = 1)
+                    download("video000001:v", "MANUAL", music = 0, audio = 0)
+                }
+
+                override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+            })
+            .build()
+        androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory().create(config).let { helper ->
+            helper.writableDatabase.version
+            helper.close()
+        }
+
+        val room = Room.databaseBuilder(context, StreamShieldDatabase::class.java, name)
+            .addMigrations(StreamShieldDatabase.MIGRATION_9_10)
+            .allowMainThreadQueries()
+            .build()
+        val offline = room.offlineDao()
+        assertEquals(3, offline.allItems().size)
+        val smart = offline.getItem("smart000001:a")!!
+        assertTrue(smart.isSmart && smart.fromMusicTab)
+        val song = offline.getItem("songs000001:a")!!
+        assertTrue(song.isMusic)
+        assertFalse(song.fromMusicTab)
+        assertFalse(offline.getItem("video000001:v")!!.fromMusicTab)
+        assertEquals("Title", song.title)
+        assertEquals("/nowhere", song.location)
+        // The smart downloads' query is untouched.
+        assertEquals(listOf("smart000001:a"), offline.smartItems().map { it.id })
+        // New rows keep the mark; one written without it gets the column's default.
+        offline.upsertItem(song.copy(id = "songs000002:a", videoId = "songs000002", fromMusicTab = true))
+        assertTrue(offline.getItem("songs000002:a")!!.fromMusicTab)
+        room.openHelper.writableDatabase.execSQL(
+            "INSERT INTO offline_items (id, videoId, title, channelId, channelName, durationSec, isMusic, audioOnly, " +
+                "targetHeight, qualityLabel, origin, status, totalBytes, downloadedBytes, location, mimeType, error, " +
+                "createdAt, completedAt, smartSection, smartRank) VALUES " +
+                "('songs000003:a', 'songs000003', 'T', '', 'C', 200, 1, 1, 0, '', 'MANUAL', 'DONE', 1, 1, '', '', '', 1, 1, '', 0)"
+        )
+        assertFalse(offline.getItem("songs000003:a")!!.fromMusicTab)
         room.close()
     }
 

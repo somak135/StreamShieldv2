@@ -283,7 +283,24 @@ data class DownloadTarget(
      * SURFACE_HOME_CHIP in Home's other chips; "" elsewhere): a pick queued from there counts as
      * opened from that list when it plays from the queue (the owner's decision, 25 Dec 2026).
      */
-    val listSurface: String = ""
+    val listSurface: String = "",
+    /**
+     * A song from the Music tab (YouTube Music's page in the player, the Music tab's own lists):
+     * its download is a song for ListenBrainz ([OfflineItemEntity.fromMusicTab]). Not set for
+     * the normal player, Home, the library's lists or playlists (they cannot tell a song from a
+     * music video).
+     */
+    val fromMusicTab: Boolean = false
+)
+
+/**
+ * What the player's Download button downloads ([StreamShieldViewModel.downloadCurrent]): the video
+ * or song open in [v]. A song on YouTube Music's page, or a downloaded song from there, is a song
+ * for ListenBrainz; a music video in the normal player is only music.
+ */
+fun downloadTargetOf(v: WebVideoState): DownloadTarget = DownloadTarget(
+    v.videoId, v.title, v.channel, v.channelId, v.bestDurationSec, v.isMusic,
+    fromMusicTab = v.isMusicPage || (v.isOffline && v.fromMusicTab)
 )
 
 /** The quality sheet: options load from YouTube when it opens. */
@@ -372,7 +389,10 @@ private val CHANNEL_ID_PATTERN = Regex("^UC[A-Za-z0-9_-]{22}$")
 
 /** Listening-log operations, applied in order by one consumer. */
 private sealed interface PlayLogOp {
-    /** [song]: the play is a song (YouTube Music, a downloaded song), for ListenBrainz; else null. */
+    /**
+     * [song]: the play is a song for ListenBrainz (YouTube Music, a downloaded song from there:
+     * [WebVideoState.isListenBrainzSong]); else null.
+     */
     data class Start(
         val videoId: String,
         val at: Long,
@@ -1792,8 +1812,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             }
             if (lookAfter) lookForContinueOffer("watching here")
         } }
-        // A song (YouTube Music, a downloaded song) as it is now, for ListenBrainz.
-        val song = if (state.isSong) com.example.scrobble.SongPlay(state.title, state.channel, state.isOffline, isPlayerShort(state)) else null
+        // A song (YouTube Music, a downloaded song from there) as it is now, for ListenBrainz;
+        // a music video downloaded in the normal player is not one (the widget still shows it).
+        val song = if (state.isListenBrainzSong) com.example.scrobble.SongPlay(state.title, state.channel, state.isOffline, isPlayerShort(state)) else null
         if (newSession) {
             val now = System.currentTimeMillis()
             // A stall the previous play was left in goes with that play, before the new one.
@@ -4949,11 +4970,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    /** Download button in the player: the video or song that is open. */
+    /** Download button in the player: the video or song that is open ([downloadTargetOf]). */
     fun downloadCurrent() {
         val v = _videoState.value
         if (v.videoId.isBlank()) return
-        requestDownload(DownloadTarget(v.videoId, v.title, v.channel, v.channelId, v.bestDurationSec, v.isMusic))
+        requestDownload(downloadTargetOf(v))
     }
 
     fun confirmDownload(option: QualityOption) {
@@ -5000,7 +5021,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                     createdAt = System.currentTimeMillis(),
                     completedAt = 0L,
                     smartSection = "",
-                    smartRank = 0
+                    smartRank = 0,
+                    // Where it was asked for decides, also for a smart download it replaces.
+                    fromMusicTab = target.fromMusicTab
                 )
             )
             DownloadWorker.enqueue(app, id, restart = existing != null && existing.status == OfflineStatus.FAILED.name)
