@@ -77,6 +77,8 @@ import com.example.recommend.YouTubeDestinations
 import com.example.data.formatAgo
 import com.example.data.ResumeRule
 import com.example.data.SleepRule
+import com.example.data.NetworkKind
+import com.example.data.VideoQuality
 import coil.imageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
@@ -244,7 +246,13 @@ data class DownloadTarget(
     val durationSec: Int = 0,
     val isMusic: Boolean = false,
     /** A Short (saved from the Shorts tab): its library row is marked as one. */
-    val isShort: Boolean = false
+    val isShort: Boolean = false,
+    /**
+     * The For you list it was shown in when its menu was opened (RecLog.SURFACE_HOME on For you,
+     * SURFACE_HOME_CHIP in Home's other chips; "" elsewhere): a pick queued from there counts as
+     * opened from that list when it plays from the queue (the owner's decision, 25 Dec 2026).
+     */
+    val listSurface: String = ""
 )
 
 /** The quality sheet: options load from YouTube when it opens. */
@@ -293,6 +301,9 @@ data class OfflinePlayRequest(val items: List<OfflineItemEntity>, val index: Int
 
 /** Largest gap between two progress writes that still counts as listening (seconds). */
 private const val MAX_LISTEN_STEP_SEC = 45
+
+/** The play queue is written this long after its last change (and when the app is left). */
+private const val QUEUE_SAVE_DELAY_MS = 3_000L
 
 /** The opening-video placeholder goes away after this at most, or this long after the page loaded. */
 private const val PENDING_MAX_MS = 5_000L
@@ -582,6 +593,25 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     private val _showSpeedSheet = MutableStateFlow(false)
     val showSpeedSheet: StateFlow<Boolean> = _showSpeedSheet.asStateFlow()
 
+    // ---- play queue (PlayQueueRule; the functions are under "Play queue" below) ----
+    private val queueStore = PlayQueueStore(java.io.File(application.noBackupFilesDir, "play_queue.json"))
+    private val _playQueue = MutableStateFlow<List<QueuedVideo>>(emptyList())
+    /** The videos that play after the current one, before YouTube's autoplay ("Play next" / "Add to queue"). */
+    val playQueue: StateFlow<List<QueuedVideo>> = _playQueue.asStateFlow()
+    private val _showQueueSheet = MutableStateFlow(false)
+    val showQueueSheet: StateFlow<Boolean> = _showQueueSheet.asStateFlow()
+    /** Queued videos for the player page (BrowserController starts them although nobody tapped them). */
+    private val _queueOpenRequests = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val queueOpenRequests: SharedFlow<String> = _queueOpenRequests
+    /** Ends of videos that played (main thread). */
+    private val queueEnds = QueueEndWatch()
+    /** The last video seen starting to play (main thread): a queued one that starts leaves the queue. */
+    private var queueLastStarted = ""
+    private var queueLoaded = false
+    private var queueDirty = false
+    private var queueSaveJob: Job? = null
+    private val queueSaveMutex = Mutex()
+
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
@@ -617,6 +647,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             musicForYou.persist()
             ChannelAvatars.persist()
         }
+        if (!visible) saveQueueNow()
     }
 
     // ---- For you (Home) ----
@@ -998,6 +1029,17 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     // ---- downloaded songs when the connection is gone (FallbackRule) and the up-next cache ----
     private val network = NetworkMonitor(application)
+
+    /** Whether the phone's network costs data: which "Video quality" choice applies. */
+    val networkKind: StateFlow<NetworkKind> get() = network.kind
+
+    /**
+     * The video quality the player page applies now: YouTube's level name for the choice on the
+     * current network ("auto": YouTube's own). Eager: the page reads its config at document start.
+     */
+    val pageQuality: StateFlow<String> = combine(preferences, network.kind) { p, kind ->
+        VideoQuality.forNetwork(p.qualityWifi, p.qualityMobile, kind).level
+    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, VideoQuality.AUTO.level)
 
     // ---- Ask about this video (optional, the user's own Gemini key; ai/AskController) ----
     private val geminiKeys = com.example.ai.GeminiKeyStore(application)
@@ -1384,10 +1426,13 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
         recordProgress(previous, state)
         noteInterruptions(previous, state)
+        val videoEnded = queueOnState(state)
 
         // Before the notification update: going back to YouTube Music changes the source.
         trackForFallback(state)
-        sleepAtEnd(state)
+        // The sleep timer's pause at the end of this video wins over the queue.
+        val sleeping = sleepAtEnd(state)
+        if (videoEnded) advanceQueueAtEnd(sleeping)
 
         syncBackgroundService(state)
     }
@@ -1887,6 +1932,14 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch { prefsRepo.setOriginalAudio(enabled) }
     }
 
+    /**
+     * "Video quality" on Wi-Fi ([wifi] true) or on mobile data. The page gets it with its config
+     * ([pageQuality]) and the playing video changes once what it has already loaded has played.
+     */
+    fun setVideoQuality(wifi: Boolean, quality: VideoQuality) {
+        viewModelScope.launch { prefsRepo.setVideoQuality(wifi, quality) }
+    }
+
     /** The page reported YouTube's bot check for the video on it (the bridge posts this to the main thread). */
     fun onBotCheck(notice: BotCheckNotice) {
         _botCheckStats.update { BotCheckStats(it.count + 1, System.currentTimeMillis()) }
@@ -2007,11 +2060,13 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     /**
      * The app's side of opening [url] (a video page or YouTube Music) in the player page: the
      * player expands, the opening placeholder shows and the start is timed. Returns the address
-     * for the player page (with the resume point).
+     * for the player page (with the resume point). [expand] false: a queued video, which plays
+     * where the player is (full size or minimized); [known]: its title and channel.
      */
-    private fun startOpening(url: String): String {
+    private fun startOpening(url: String, expand: Boolean = true, known: Pair<String, String>? = null): String {
         switchToWebPlayback()
-        _showSettings.value = false
+        // A queued video coming on by itself leaves Settings open, as YouTube's autoplay does.
+        if (expand) _showSettings.value = false
         _botCheck.value = null
         val id = extractYouTubeVideoId(url)
         val target = withResume(url)
@@ -2022,13 +2077,13 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         // The page reloads even for the video already loaded (e.g. after closing the
         // mini-player), so the placeholder covers that too.
         if (id != null && isYouTubeVideoPage(url)) {
-            val known = knownVideo(id)
+            val titles = known ?: knownVideo(id)
             pendingVideoJob?.cancel()
             pendingClearAt = Long.MAX_VALUE
-            _pendingVideo.value = PendingVideo(id, known?.first.orEmpty(), known?.second.orEmpty())
+            _pendingVideo.value = PendingVideo(id, titles?.first.orEmpty(), titles?.second.orEmpty())
             schedulePendingClear(PENDING_MAX_MS)
         }
-        _playerExpanded.value = true
+        if (expand) _playerExpanded.value = true
         _webPageUrl.value = target
         return target
     }
@@ -2491,7 +2546,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     /**
      * "Block channel" in a video's ⋮ menu: the channel's videos are hidden wherever videos are
-     * listed (ContentFilter, shield.js section 18). "Don't recommend channel" stays separate: it
+     * listed (ContentFilter, shield.js section 19). "Don't recommend channel" stays separate: it
      * only keeps the channel out of the recommendations. A subscription is kept (its uploads are
      * hidden; unsubscribing is the person's own step, and would reach their other devices).
      */
@@ -2547,7 +2602,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch { prefsRepo.removeWordFilter(word) }
     }
 
-    /** "Skip Shorts made with AI" (the Shorts tab; shield.js section 18). */
+    /** "Skip Shorts made with AI" (the Shorts tab; shield.js section 19). */
     fun toggleSkipAiShorts(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setSkipAiShorts(enabled) }
     }
@@ -3218,16 +3273,18 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    /** An end-of-video timer: with each state of the playing video or song. */
-    private fun sleepAtEnd(state: WebVideoState) {
+    /** An end-of-video timer: with each state of the playing video or song. True if it paused now. */
+    private fun sleepAtEnd(state: WebVideoState): Boolean {
         val t = _sleepTimer.value
-        if (!t.endOfVideo || state.videoId.isBlank()) return
+        if (!t.endOfVideo || state.videoId.isBlank()) return false
         if (t.videoId.isBlank()) {
             // Set while nothing played: the first video or song that plays.
             _sleepTimer.value = t.copy(videoId = state.videoId)
         } else if (SleepRule.endReached(t.videoId, state.videoId, state.ended)) {
             pauseForSleep("Sleep timer: paused at the end")
+            return true
         }
+        return false
     }
 
     private fun pauseForSleep(message: String) {
@@ -3278,6 +3335,207 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         // Someone just chose, so a pending question is answered; with Off it must not pause at all.
         _stillWatching.value = 0L
         viewModelScope.launch { prefsRepo.setStillWatching(minutes) }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Play queue (PlayQueueRule): "Play next" / "Add to queue" in a video's ⋮ menu. The queued
+    // videos play after the current one, before YouTube's autoplay suggestion or a mix's next
+    // video; the page holds its own autoplay back meanwhile (`appQueue` in shield.js).
+    // ---------------------------------------------------------------------------------------
+
+    init {
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) { queueStore.load() }
+            // Anything queued while the file was read stays first.
+            val now = _playQueue.value
+            _playQueue.value = (now + saved.filter { s -> now.none { it.videoId == s.videoId } }).take(PlayQueueRule.MAX_SIZE)
+            queueLoaded = true
+            if (queueDirty) scheduleQueueSave()
+        }
+    }
+
+    fun playNext(target: DownloadTarget) = queueVideo(target, next = true)
+
+    fun addToQueue(target: DownloadTarget) = queueVideo(target, next = false)
+
+    private fun queueVideo(target: DownloadTarget, next: Boolean) {
+        if (!PlayQueueRule.canQueue(target)) return
+        // A For you pick remembers the list, page and place it was chosen from (its opening is
+        // logged against them, see openFromQueue); not in the current list: it is not a pick now.
+        val video = QueuedVideo.of(target).let { v ->
+            if (v.fromSurface != RecLog.SURFACE_HOME && v.fromSurface != RecLog.SURFACE_HOME_CHIP) v.copy(fromSurface = "")
+            else forYou.placeOf(v.videoId)?.let { (g, pg, p0) -> v.copy(fromGeneration = g, fromPage = pg, fromPlace = p0) }
+                ?: v.copy(fromSurface = "")
+        }
+        val player = playerNow()
+        if (PlayQueueRule.startsNow(player)) {
+            // Nothing to wait behind (see PlayQueueRule): it plays now, in the mini-player.
+            openFromQueue(video, expand = false)
+            showBanner("Playing now")
+            return
+        }
+        val change = if (next) PlayQueueRule.playNext(_playQueue.value, video) else PlayQueueRule.add(_playQueue.value, video)
+        if (change.queue != _playQueue.value) setQueue(change.queue)
+        // The video in the player has ended and nothing moves on from it: the queue goes on now.
+        if (PlayQueueRule.movesOnNow(player)) {
+            val first = _playQueue.value.firstOrNull()
+            if (first != null) {
+                openFromQueue(first, expand = false)
+                if (first.videoId == video.videoId) {
+                    showBanner("Playing now")
+                    return
+                }
+            }
+        }
+        showBanner(
+            when (change.result) {
+                PlayQueueRule.Result.PLAYS_NEXT -> "Plays next"
+                PlayQueueRule.Result.ADDED -> "Added to queue"
+                PlayQueueRule.Result.ALREADY_QUEUED -> "Already in the queue"
+                PlayQueueRule.Result.FULL -> "The queue is full (${PlayQueueRule.MAX_SIZE} videos)"
+            }
+        )
+    }
+
+    /** What the player page holds now, for the queue's rules. */
+    private fun playerNow(): PlayerNow {
+        val state = _videoState.value
+        val page = _webPageUrl.value
+        // A video being opened has no report yet: the page the player was asked for names it.
+        val pageVideo = if (isYouTubeVideoPage(page)) extractYouTubeVideoId(page) else null
+        val id = state.videoId.ifBlank { pageVideo.orEmpty() }
+        return PlayerNow(
+            videoId = id,
+            webPlayback = _playbackSource.value == PlaybackSource.WEB,
+            musicPage = state.isMusicPage || (state.videoId.isBlank() && page.startsWith(MUSIC_HOME_URL)),
+            short = ShortsTab.shortId(state.url.ifBlank { page }) != null,
+            closed = id.isNotBlank() && id == _miniPlayerDismissedFor.value,
+            // Ended after playing (not an old video's end under a new address), and no other
+            // video asked of the page since (the queue's own open, a tap: the address changes).
+            ended = state.ended && queueEnds.endedNow(state.videoId) && (pageVideo == null || pageVideo == state.videoId)
+        )
+    }
+
+    /**
+     * Opens a queued [video] the way a tapped one opens (inside the loaded page, else a load),
+     * where the player is: full size stays full size, minimized stays minimized ([expand] true
+     * brings the player page up). It leaves the queue.
+     *
+     * A For you pick queued from its list ([QueuedVideo.fromSurface]) counts as opened from that
+     * list when it plays this way, as a tap does (the owner's decision, 25 Dec 2026: queuing a
+     * pick is choosing it; RecRanker's labels then judge how it was watched).
+     */
+    private fun openFromQueue(video: QueuedVideo, expand: Boolean) {
+        if ((video.fromSurface == RecLog.SURFACE_HOME || video.fromSurface == RecLog.SURFACE_HOME_CHIP) && video.fromGeneration >= 0) {
+            forYou.openedFromQueue(video.videoId, video.fromSurface, video.fromGeneration, video.fromPage, video.fromPlace)
+        }
+        val left = PlayQueueRule.remove(_playQueue.value, video.videoId)
+        if (left.size != _playQueue.value.size) setQueue(left)
+        _miniPlayerDismissedFor.value = ""
+        val url = startOpening(
+            watchUrl(video.videoId),
+            expand = expand,
+            known = (video.title to video.channelName).takeIf { video.title.isNotBlank() }
+        )
+        _queueOpenRequests.tryEmit(url)
+    }
+
+    /** Each report of the player page: a queued video that starts leaves the queue; true at the end of a video that played. */
+    private fun queueOnState(state: WebVideoState): Boolean {
+        if (state.isPlaying && !state.ended && state.videoId.isNotBlank() && state.videoId != queueLastStarted) {
+            queueLastStarted = state.videoId
+            val left = PlayQueueRule.started(_playQueue.value, state.videoId)
+            if (left.size != _playQueue.value.size) setQueue(left)
+        }
+        return queueEnds.onState(
+            state.videoId, state.isPlaying, state.ended, android.os.SystemClock.elapsedRealtime(),
+            positionSec = state.positionSec, durationSec = state.durationSec
+        )
+    }
+
+    /** The player's video ended ([sleeping]: the sleep timer paused it there): the first queued video opens. */
+    private fun advanceQueueAtEnd(sleeping: Boolean) {
+        val next = PlayQueueRule.next(_playQueue.value, playerNow(), sleepAtEnd = sleeping) ?: return
+        openFromQueue(next, expand = false)
+    }
+
+    /**
+     * "Next" from the notification, lock screen, headset, mini-player or PiP window: the first
+     * queued video, if there is one and a YouTube video plays (BrowserController). False: the
+     * page's own next, as without a queue.
+     */
+    fun playNextFromQueue(): Boolean {
+        val next = PlayQueueRule.next(_playQueue.value, playerNow()) ?: return false
+        openFromQueue(next, expand = false)
+        return true
+    }
+
+    /**
+     * Play (notification, lock screen, mini-player) while the player's video has ended and nothing
+     * moved on from it (the sleep timer's pause at the end, Autoplay off): the first queued video
+     * rather than the ended one again from 0:00. False: play as without a queue.
+     */
+    fun playQueuedAfterEnd(): Boolean {
+        val player = playerNow()
+        if (!PlayQueueRule.movesOnNow(player)) return false
+        val next = PlayQueueRule.next(_playQueue.value, player) ?: return false
+        openFromQueue(next, expand = false)
+        return true
+    }
+
+    fun openQueueSheet() {
+        _showQueueSheet.value = true
+    }
+
+    fun dismissQueueSheet() {
+        _showQueueSheet.value = false
+    }
+
+    /** A video tapped in the queue sheet plays now (the rest of the queue follows it). */
+    fun playFromQueueNow(videoId: String) {
+        val video = _playQueue.value.firstOrNull { it.videoId == videoId } ?: return
+        _showQueueSheet.value = false
+        openFromQueue(video, expand = true)
+    }
+
+    fun removeFromQueue(videoId: String) {
+        setQueue(PlayQueueRule.remove(_playQueue.value, videoId))
+    }
+
+    fun moveInQueue(from: Int, to: Int) {
+        setQueue(PlayQueueRule.move(_playQueue.value, from, to))
+    }
+
+    fun clearQueue() {
+        if (_playQueue.value.isEmpty()) return
+        setQueue(emptyList())
+        _showQueueSheet.value = false
+        showBanner("Queue cleared")
+    }
+
+    private fun setQueue(queue: List<QueuedVideo>) {
+        if (queue == _playQueue.value) return
+        _playQueue.value = queue
+        queueDirty = true
+        scheduleQueueSave()
+    }
+
+    /** Saved a few seconds after the last change (a burst of edits is one write), and on leaving the app. */
+    private fun scheduleQueueSave() {
+        if (!queueLoaded) return   // written once the saved queue has been read and merged
+        queueSaveJob?.cancel()
+        queueSaveJob = viewModelScope.launch {
+            delay(QUEUE_SAVE_DELAY_MS)
+            saveQueueNow()
+        }
+    }
+
+    private fun saveQueueNow(scope: kotlinx.coroutines.CoroutineScope = viewModelScope) {
+        if (!queueLoaded || !queueDirty) return
+        queueDirty = false
+        queueSaveJob?.cancel()
+        // The latest queue at write time, so writes that overlap end with the newest.
+        scope.launch(Dispatchers.IO) { queueSaveMutex.withLock { queueStore.save(_playQueue.value) } }
     }
 
     fun toggleUpNextCache(enabled: Boolean) {
@@ -4161,6 +4419,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         if (snapshot.ads > 0L || snapshot.requests > 0L) {
             finalFlushScope.launch { flushCounts() }
         }
+        // A queue change of the last few seconds.
+        saveQueueNow(finalFlushScope)
         super.onCleared()
     }
 

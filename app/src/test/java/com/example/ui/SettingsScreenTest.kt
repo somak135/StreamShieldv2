@@ -9,12 +9,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -32,6 +35,7 @@ import com.example.ai.AskUiState
 import com.example.ai.GeminiClient
 import com.example.data.ShieldPreferencesState
 import com.example.data.UserPreferencesRepository
+import com.example.data.VideoQuality
 import com.example.diagnostics.AppExit
 import com.example.diagnostics.CrashReport
 import com.example.diagnostics.CrashReports
@@ -70,9 +74,14 @@ class SettingsScreenTest {
 
     private val calls = mutableListOf<Pair<String, Boolean>>()
     private var askLanguage: String? = null
+    private val qualityCalls = mutableListOf<Pair<Boolean, VideoQuality>>()
     private var context: Context? = null
 
-    private fun show(preferences: ShieldPreferencesState = ShieldPreferencesState(), crashState: CrashState = CrashState()) {
+    private fun show(
+        preferences: ShieldPreferencesState = ShieldPreferencesState(),
+        crashState: CrashState = CrashState(),
+        qualityLine: String? = null
+    ) {
         compose.setContent {
             context = LocalContext.current
             MaterialTheme {
@@ -110,6 +119,8 @@ class SettingsScreenTest {
                     onBackupNow = {},
                     onImportTakeoutHistory = {},
                     onSetAskLanguage = { askLanguage = it },
+                    qualityLine = qualityLine,
+                    onSetVideoQuality = { wifi, q -> qualityCalls += wifi to q },
                     hiddenChannels = 2,
                     recStats = RecStats(shown = 116, opened = 1, dislikes = DislikeCounts(3, 1)) to RecStats(shown = 40, opened = 2),
                     crashState = crashState
@@ -216,7 +227,9 @@ class SettingsScreenTest {
     fun `downloads always ask, with no quality or folder rows, and remembered qualities in an older backup are ignored`() = runBlocking {
         show()
         scrollTo("setting_up_next_cache_switch")
-        compose.onNodeWithText("Video quality").assertDoesNotExist()
+        // The only "Playback quality" row is Playback's (what videos play in, not downloads).
+        val qualityRows = compose.onAllNodesWithText("Playback quality").fetchSemanticsNodes()
+        assertTrue(qualityRows.all { it.config.getOrNull(SemanticsProperties.TestTag) == "setting_video_quality_row" })
         compose.onNodeWithText("Song quality").assertDoesNotExist()
         compose.onNodeWithText("Download folders").assertDoesNotExist()
         // A backup made before 24 Dec 2026 can carry remembered qualities: restoring it neither
@@ -282,7 +295,7 @@ class SettingsScreenTest {
             "\nInstalled by: ",
             "\nSigned with StreamShield's key: ",
             "\nUpdates: releases",
-            "\nSettings: ad blocking on · SponsorBlock off · background play on · auto PiP on · autoplay on · speed 1.0x kept · theme match device · sync off",
+            "\nSettings: ad blocking on · SponsorBlock off · background play on · auto PiP on · autoplay on · speed 1.0x kept · quality Wi-Fi auto, mobile data auto · theme match device · sync off",
             "\nCopied: "
         ).forEach { assertTrue("missing: $it\n$header", header.contains(it)) }
         assertFalse(text.contains("workers.dev"))
@@ -325,6 +338,37 @@ class SettingsScreenTest {
         compose.onNodeWithText("45 min").assertExists()
         compose.onNodeWithTag("setting_still_watching_row").performClick()
         compose.onNodeWithTag("still_watching_choice_30").assertExists()
+    }
+
+    @Test
+    fun `the video quality row says both choices and its sheet sets each`() {
+        show(ShieldPreferencesState(qualityMobile = VideoQuality.P480))
+        scrollTo("setting_video_quality_row")
+        compose.onNodeWithText("Auto on Wi-Fi · 480p on mobile data").assertExists()
+        compose.onNodeWithTag("setting_video_quality_row").performClick()
+        compose.onNodeWithTag("video_quality_wifi_auto").assertIsSelected()
+        compose.onNodeWithTag("video_quality_mobile_480p").assertIsSelected()
+        compose.onNodeWithTag("video_quality_mobile_auto").assertIsNotSelected()
+        // 144p is offered for mobile data only.
+        compose.onAllNodesWithTag("video_quality_wifi_144p").assertCountEquals(0)
+        // Each choice applies at once; the sheet stays for the other list.
+        compose.onNodeWithTag("video_quality_wifi_720p").performClick()
+        compose.onNodeWithTag("video_quality_mobile_144p").performClick()
+        assertEquals(listOf(true to VideoQuality.P720, false to VideoQuality.P144), qualityCalls)
+        compose.onNodeWithTag("video_quality_sheet").assertExists()
+    }
+
+    @Test
+    fun `Diagnostics shows the last video's quality`() {
+        show(qualityLine = "asked 480p on mobile data · YouTube 480p · picture 360p")
+        scrollTo("settings_diagnostics_row")
+        compose.onNodeWithTag("settings_diagnostics_row").performClick()
+        compose.waitForIdle()
+        scrollTo("diagnostics_copy")
+        compose.onNodeWithTag("diagnostics_copy").performClick()
+        val text = copiedDiagnostics()
+        assertTrue(text, text.contains("\nPlayback quality: asked 480p on mobile data · YouTube 480p · picture 360p\n"))
+        assertTrue(text, text.contains("quality Wi-Fi auto, mobile data auto"))
     }
 
     @Test

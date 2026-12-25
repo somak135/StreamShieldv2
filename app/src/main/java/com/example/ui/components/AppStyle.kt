@@ -212,7 +212,11 @@ fun FeedVideoCard(
     badge: String = "",
     /** For the channel's picture ([LocalChannelAvatars]); [avatarUrl] when the list gave one. */
     channelId: String = "",
-    avatarUrl: String = ""
+    avatarUrl: String = "",
+    /** A Short (the Subscriptions feed with "Hide Shorts" off): its sheet has no queue rows. */
+    isShort: Boolean = false,
+    /** The For you list the card is a pick in (DownloadTarget.listSurface; "" for other cards). */
+    listSurface: String = ""
 ) {
     Column(
         modifier = modifier
@@ -289,7 +293,7 @@ fun FeedVideoCard(
             if (menu.isNotEmpty() || LocalVideoMenuActions.current != null) {
                 OverflowMenu(
                     menu,
-                    video = com.example.ui.DownloadTarget(videoId, title, channelName, channelId, durationSec),
+                    video = com.example.ui.DownloadTarget(videoId, title, channelName, channelId, durationSec, isShort = isShort, listSurface = listSurface),
                     canDownload = badge.isBlank(),
                     // Level with the title's first line and in from the edge, as YouTube's.
                     modifier = Modifier.padding(end = 8.dp).offset(y = (-8).dp)

@@ -239,8 +239,10 @@ data class RankedVideos(val videos: List<ScoredVideo>, val shares: Map<Int, Doub
  * What the learning counts (version 7, December 2026; [RecRanker] has the details): an opening
  * counts only for the list and page it was tapped in, on For you itself or in a Home chip that
  * shows For you's videos (a tap there matches the pick's showing on For you; what those chips
- * show is not logged, so a pick seen only there teaches nothing); a rejection only
- * within a day after the pick was shown, and "Don't recommend channel" then counts against the
+ * show is not logged, so a pick seen only there teaches nothing; a pick queued from those lists
+ * counts as opened from the list it was queued from when it plays from the queue, the owner's
+ * decision of 25 December 2026); a rejection only within a day after the pick was shown, and
+ * "Don't recommend channel" then counts against the
  * channel's picks shown in the day before it; "left at once" is under 30 seconds and under a
  * quarter, like a quick exit; a like makes a pick good only if given within a day after it was
  * shown; other devices' playing within a day counts; an opening that never started, or was

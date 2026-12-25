@@ -101,12 +101,13 @@ class AppReportTest {
             rememberSpeedAcrossVideos = false,
             themeMode = ThemeMode.DARK,
             syncServerUrl = "https://ss-1a2b3c4d.workers.dev",
-            askEnabled = true
+            askEnabled = true,
+            qualityMobile = com.example.data.VideoQuality.P480
         )
         val line = AppReport.settingsLine(p, syncOn = true)
         assertEquals(
             "ad blocking on · SponsorBlock off · background play on · auto PiP off · autoplay on · " +
-                "speed 1.25x reset each video · theme dark · sync on",
+                "speed 1.25x reset each video · quality Wi-Fi auto, mobile data 480p · theme dark · sync on",
             line
         )
         val header = AppReport.diagnosticsHeader(AppReport.info(context), line)

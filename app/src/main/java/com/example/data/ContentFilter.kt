@@ -28,7 +28,7 @@ data class BlockedChannel(
  * videos from a blocked channel, and videos whose title has a filtered word or phrase, are
  * hidden wherever videos are listed: Home and all its chips, the Subscriptions feed, the Music
  * tab's own picks, the Shorts tab's start, and YouTube's pages (search, channels, under videos,
- * the Shorts feed; shield.js section 18 matches the same way). A video opened directly (a link,
+ * the Shorts feed; shield.js section 19 matches the same way). A video opened directly (a link,
  * the library) still plays. The library (history, playlists, Watch later) is the person's own and
  * is not filtered.
  *

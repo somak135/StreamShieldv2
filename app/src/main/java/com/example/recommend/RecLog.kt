@@ -20,7 +20,8 @@ import java.io.File
  *   and the numbers the ranking used for it (`f`, [features]). Lines written before December
  *   2026 have the place in `p` (the index in the list as it then was) and no `pg` or `ch`.
  * - opened (`o`): it was opened, with the list (`g`), page (`pg`) and place (`p0`) it was opened
- *   from and where on screen (`sf`, [SURFACE_HOME] ...). Older lines have none of these.
+ *   from and where on screen (`sf`, [SURFACE_HOME] ...); for a pick played from the play queue,
+ *   the list it was queued from, as it was then. Older lines have none of these.
  *
  * How long it was then watched comes from the play log (play_events). The titles and channel
  * names of what was shown go to a file of their own that stays out of Android's backups

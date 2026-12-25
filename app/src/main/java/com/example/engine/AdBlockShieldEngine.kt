@@ -61,7 +61,14 @@ object AdBlockShieldEngine {
         /** "Ask about this video" is on: the page shows the ✦ button under videos. */
         ask: Boolean = false,
         /** The Shorts tab: the app's own Shorts its feed starts with (ShortsTab.startQueue). */
-        shortsQueue: List<String> = emptyList()
+        shortsQueue: List<String> = emptyList(),
+        /** Videos wait in the app's play queue: at a video's end the app opens the next one (shield.js). */
+        appQueue: Boolean = false,
+        /**
+         * Video quality for the current network: YouTube's level name ([VideoQuality.level]),
+         * "auto" to leave YouTube's own choice. Only the player page applies it.
+         */
+        quality: String = "auto"
     ): String {
         // Only the player page plays in the background, in PiP and with the app's speed; the
         // Shorts tab plays only while it is on screen, at YouTube's own speed.
@@ -87,12 +94,14 @@ object AdBlockShieldEngine {
             .put("hideShorts", prefs.hideShorts && !shorts)
             .put("originalAudio", prefs.originalAudio)
             .put("shortsQueue", JSONArray(if (shorts) shortsQueue else emptyList<String>()))
+            .put("appQueue", appQueue && player)
+            .put("quality", if (player) quality else "auto")
             .put("filters", filtersJson(prefs, shorts))
             .toString()
     }
 
     /**
-     * Blocked channels and word filters for the page script (shield.js section 18 matches them as
+     * Blocked channels and word filters for the page script (shield.js section 19 matches them as
      * ContentFilter does): `channels` as {i: id, h: handle, n: name}, `words` as typed, and `ai`
      * ("Skip Shorts made with AI", the Shorts tab only).
      */

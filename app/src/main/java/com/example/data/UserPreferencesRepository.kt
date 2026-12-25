@@ -53,6 +53,12 @@ data class ShieldPreferencesState(
      * included), and show their own titles, not YouTube's translation (shield.js). On by default.
      */
     val originalAudio: Boolean = true,
+    /**
+     * "Video quality" on Wi-Fi and on mobile data ([VideoQuality], [NetworkKind]): Auto (YouTube's
+     * own choice, the default) or a quality videos on m.youtube.com play in (shield.js).
+     */
+    val qualityWifi: VideoQuality = VideoQuality.AUTO,
+    val qualityMobile: VideoQuality = VideoQuality.AUTO,
     /** Daily automatic backup into a folder the user picked (a persisted document-tree URI). */
     val autoBackupEnabled: Boolean = false,
     val autoBackupFolder: String = "",
@@ -101,7 +107,7 @@ data class ShieldPreferencesState(
     val wordFilters: List<String> = emptyList(),
     /**
      * "Skip Shorts made with AI": the Shorts tab moves on past a Short YouTube labels "Made with
-     * AI" (shield.js section 18; YouTube marks it only on the Short itself, not in lists). Off by
+     * AI" (shield.js section 19; YouTube marks it only on the Short itself, not in lists). Off by
      * default.
      */
     val skipAiShorts: Boolean = false,
@@ -127,6 +133,9 @@ class UserPreferencesRepository(private val context: Context) {
         val AUTOPLAY = booleanPreferencesKey("autoplay")
         val HIDE_SHORTS = booleanPreferencesKey("hide_shorts")
         val ORIGINAL_AUDIO = booleanPreferencesKey("original_audio")
+        /** [VideoQuality.key]s. */
+        val QUALITY_WIFI = stringPreferencesKey("quality_wifi")
+        val QUALITY_MOBILE = stringPreferencesKey("quality_mobile")
         /** The original app's "Autoplay next video" (PiP/background only); used as the default of [AUTOPLAY] until that is set. */
         val LEGACY_AUTO_ADVANCE = booleanPreferencesKey("auto_advance")
         val AUTO_BACKUP = booleanPreferencesKey("auto_backup")
@@ -190,6 +199,8 @@ class UserPreferencesRepository(private val context: Context) {
             autoplayEnabled = prefs[Keys.AUTOPLAY] ?: prefs[Keys.LEGACY_AUTO_ADVANCE] ?: true,
             hideShorts = prefs[Keys.HIDE_SHORTS] ?: true,
             originalAudio = prefs[Keys.ORIGINAL_AUDIO] ?: true,
+            qualityWifi = VideoQuality.ofWifi(prefs[Keys.QUALITY_WIFI]),
+            qualityMobile = VideoQuality.ofMobile(prefs[Keys.QUALITY_MOBILE]),
             autoBackupEnabled = prefs[Keys.AUTO_BACKUP] ?: false,
             autoBackupFolder = prefs[Keys.AUTO_BACKUP_FOLDER] ?: "",
             lastAutoBackupAt = prefs[Keys.LAST_AUTO_BACKUP] ?: 0L,
@@ -272,6 +283,8 @@ class UserPreferencesRepository(private val context: Context) {
         .put("autoplayEnabled", p.autoplayEnabled)
         .put("hideShorts", p.hideShorts)
         .put("originalAudio", p.originalAudio)
+        .put("qualityWifi", p.qualityWifi.key)
+        .put("qualityMobile", p.qualityMobile.key)
         .put("showStartTime", p.showStartTime)
         .put("askEnabled", p.askEnabled)
         .put("askLanguage", p.askLanguage)
@@ -314,6 +327,9 @@ class UserPreferencesRepository(private val context: Context) {
             // Only an address: a backup from a phone that used the build's own keeps the one set here.
             json.optString("syncServerUrl").trim().takeIf { it.isNotEmpty() }?.let { prefs[Keys.SYNC_SERVER_URL] = it }
             bool("upNextCacheEnabled", Keys.UP_NEXT_CACHE)
+            // A value edited by hand, or one not offered there, becomes Auto.
+            if (json.has("qualityWifi")) prefs[Keys.QUALITY_WIFI] = VideoQuality.ofWifi(json.optString("qualityWifi")).key
+            if (json.has("qualityMobile")) prefs[Keys.QUALITY_MOBILE] = VideoQuality.ofMobile(json.optString("qualityMobile")).key
             fun int(name: String, key: Preferences.Key<Int>) {
                 if (json.has(name)) prefs[key] = json.optInt(name)
             }
@@ -417,6 +433,17 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setOriginalAudio(enabled: Boolean) {
         context.dataStore.edit { it[Keys.ORIGINAL_AUDIO] = enabled }
+    }
+
+    /**
+     * "Video quality" on Wi-Fi ([wifi] true) or on mobile data. A choice that is not offered
+     * there (144p on Wi-Fi) is stored as Auto.
+     */
+    suspend fun setVideoQuality(wifi: Boolean, quality: VideoQuality) {
+        context.dataStore.edit {
+            if (wifi) it[Keys.QUALITY_WIFI] = VideoQuality.ofWifi(quality.key).key
+            else it[Keys.QUALITY_MOBILE] = VideoQuality.ofMobile(quality.key).key
+        }
     }
 
     suspend fun setUpdateChecks(enabled: Boolean) {

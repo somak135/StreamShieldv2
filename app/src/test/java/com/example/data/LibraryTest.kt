@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.sync.SyncHeardEntity
 import com.example.sync.SyncPlaylistIdEntity
 import com.example.sync.SyncRecordEntity
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -260,6 +261,32 @@ class LibraryTest {
         repo.markShort("unknown0001")
         assertTrue(db.libraryDao().getVideo("video000001")!!.isShort)
         assertEquals(null, db.libraryDao().getVideo("unknown0001"))
+        db.close()
+    }
+
+    @Test
+    fun `history and playlist rows carry the Short mark (no queue actions for Shorts)`() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(context, StreamShieldDatabase::class.java).allowMainThreadQueries().build()
+        val repo = LibraryRepository(db.libraryDao()) { 10_000L }
+        repo.rememberVideo("short000001", "A Short", "", "", 30, 0, false, isShort = true)
+        repo.rememberVideo("video000001", "A video", "", "", 600, 0, false)
+        repo.recordProgress("short000001", 10, 30, false, newSession = true)
+        repo.recordProgress("video000001", 10, 600, false, newSession = true)
+        // Watched without a row in videos (LEFT JOIN): not a Short.
+        repo.recordProgress("unknown0001", 10, 600, false, newSession = true)
+        val history = repo.recentHistory(5).associate { it.videoId to it.isShort }
+        assertEquals(mapOf("short000001" to true, "video000001" to false, "unknown0001" to false), history)
+        assertEquals(history, repo.history(5).first().associate { it.videoId to it.isShort })
+
+        repo.ensureBuiltInPlaylists()
+        val liked = repo.builtInPlaylistId(BuiltInPlaylist.LIKED)
+        repo.addToPlaylist(liked, "short000001")
+        repo.addToPlaylist(liked, "video000001")
+        repo.addToPlaylist(liked, "unknown0001")
+        assertEquals(
+            mapOf("short000001" to true, "video000001" to false, "unknown0001" to false),
+            repo.playlistVideos(liked).first().associate { it.videoId to it.isShort }
+        )
         db.close()
     }
 

@@ -6,6 +6,7 @@ import android.webkit.WebView
 import com.example.BuildConfig
 import com.example.data.ShieldPreferencesState
 import com.example.data.ThemeMode
+import com.example.data.VideoQuality
 import com.example.data.formatSpeedBadge
 import com.example.update.AppSigning
 import java.text.SimpleDateFormat
@@ -139,7 +140,8 @@ object AppReport {
     /**
      * The settings that most often explain a problem, on one line: ad blocking, SponsorBlock,
      * background play, automatic PiP, autoplay, the playback speed and whether it is kept for
-     * every video, the theme and whether sync is on. Never the post box, keys or the library.
+     * every video, the video quality on Wi-Fi and mobile data, the theme and whether sync is on.
+     * Never the post box, keys or the library.
      */
     fun settingsLine(p: ShieldPreferencesState, syncOn: Boolean): String {
         fun onOff(on: Boolean) = if (on) "on" else "off"
@@ -155,6 +157,7 @@ object AppReport {
             "auto PiP ${onOff(p.autoPipOnLeave)}",
             "autoplay ${onOff(p.autoplayEnabled)}",
             "speed ${formatSpeedBadge(p.playbackSpeed)} " + if (p.rememberSpeedAcrossVideos) "kept" else "reset each video",
+            VideoQuality.reportText(p.qualityWifi, p.qualityMobile),
             "theme $theme",
             "sync ${onOff(syncOn)}"
         ).joinToString(" · ")

@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.HideSource
+import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.ImportExport
 import androidx.compose.material.icons.filled.PictureInPictureAlt
@@ -97,6 +98,7 @@ import com.example.browser.BotCheckStats
 import com.example.data.BackupFolder
 import com.example.data.ShieldPreferencesState
 import com.example.data.ThemeMode
+import com.example.data.VideoQuality
 import com.example.data.durationLabel
 import com.example.data.formatAgo
 import com.example.data.formatCount
@@ -129,6 +131,7 @@ import com.example.ui.components.SettingSwitchRow
 import com.example.ui.components.SettingTextAction
 import com.example.ui.components.SettingValueRow
 import com.example.ui.components.StillWatchingSheet
+import com.example.ui.components.VideoQualitySheet
 import com.example.ui.components.flareBackground
 import com.example.ui.components.flareTint
 import java.util.Locale
@@ -149,6 +152,10 @@ fun SettingsScreen(
     pipStats: PipStats,
     recentBlocked: List<String>,
     onClose: () -> Unit,
+    /** Diagnostics: the last video's quality, asked and actual ([VideoQuality.diagnosticsLine]; null: none). */
+    qualityLine: String? = null,
+    /** "Video quality" on Wi-Fi (true) or on mobile data. */
+    onSetVideoQuality: (wifi: Boolean, quality: VideoQuality) -> Unit = { _, _ -> },
     /** Play/pause taps the page missed and the app applied (this session), and what was on top. */
     tapFixes: Pair<Int, String> = 0 to "",
     /** YouTube's bot checks (this session). */
@@ -222,6 +229,7 @@ fun SettingsScreen(
     BackHandler(onBack = onClose)
     var showStillWatching by rememberSaveable { mutableStateOf(false) }
     var showAskLanguage by rememberSaveable { mutableStateOf(false) }
+    var showVideoQuality by rememberSaveable { mutableStateOf(false) }
 
     Surface(color = MaterialTheme.colorScheme.background, modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -363,6 +371,17 @@ fun SettingsScreen(
                             active = true,
                             onClick = onOpenSpeedSheet,
                             testTag = "setting_open_speed_row"
+                        )
+                        SettingDivider()
+                        // Both choices in one sheet, as YouTube's own quality preferences; the
+                        // description is the value (too long for the row's end).
+                        SettingRow(
+                            icon = Icons.Default.HighQuality,
+                            title = "Playback quality",
+                            subtitle = VideoQuality.settingText(preferences.qualityWifi, preferences.qualityMobile),
+                            modifier = Modifier
+                                .clickable(role = Role.Button, onClick = { showVideoQuality = true })
+                                .testTag("setting_video_quality_row")
                         )
                     }
                 }
@@ -528,6 +547,7 @@ fun SettingsScreen(
                 item {
                     DiagnosticsCard(
                         lastStart = lastStart,
+                        qualityLine = qualityLine,
                         pipStats = pipStats,
                         tapFixes = tapFixes,
                         autoplay = autoplayDiagnostics,
@@ -563,6 +583,14 @@ fun SettingsScreen(
             language = preferences.askLanguage,
             onSelect = onSetAskLanguage,
             onDismiss = { showAskLanguage = false }
+        )
+    }
+    if (showVideoQuality) {
+        VideoQualitySheet(
+            wifi = preferences.qualityWifi,
+            mobile = preferences.qualityMobile,
+            onSelect = onSetVideoQuality,
+            onDismiss = { showVideoQuality = false }
         )
     }
 }
@@ -736,7 +764,9 @@ internal fun diagnosticItems(
     recentBlocked: List<String> = emptyList(),
     sync: SyncUiState = SyncUiState(),
     crashes: CrashState = CrashState(),
-    botChecks: BotCheckStats = BotCheckStats()
+    botChecks: BotCheckStats = BotCheckStats(),
+    /** The last video's quality, asked and actual ([VideoQuality.diagnosticsLine]). */
+    quality: String? = null
 ): List<DiagnosticItem> = buildList {
     fun seconds(ms: Int, missing: String = "?") =
         if (ms >= 0) String.format(Locale.US, "%.1f s", ms / 1000.0) else missing
@@ -773,6 +803,9 @@ internal fun diagnosticItems(
         add(DiagnosticItem.Value("Time in ad state", if (lastStart.adMs > 0) seconds(lastStart.adMs) else "none"))
         add(DiagnosticItem.Value("Skipped 17 s timers", lastStart.timersBoosted.toString()))
     }
+    // Settings → Playback → Video quality at work: what the app asked, what YouTube fetches and
+    // the picture's size (YouTube may name a quality before its picture arrives).
+    if (quality != null) add(DiagnosticItem.Value("Playback quality", quality))
     if (pipStats.refusedPauses > 0 || pipStats.systemPauses > 0 || pipStats.stalls > 0) {
         add(DiagnosticItem.Value("PiP: page pauses refused", pipStats.refusedPauses.toString()))
         add(DiagnosticItem.Value("PiP: system pauses", pipStats.systemPauses.toString()))
@@ -790,6 +823,7 @@ internal fun diagnosticItems(
             "player" -> "the page's next track"
             "none" -> "nothing to play next"
             "app" -> "back from downloaded songs"
+            "app queue" -> "the next video in the queue"
             else -> autoplay.method
         }
         add(DiagnosticItem.Value("Background autoplay (${clock(autoplay.methodAt)})", how))
@@ -880,6 +914,7 @@ internal fun diagnosticsText(header: String, items: List<DiagnosticItem>): Strin
 @Composable
 private fun DiagnosticsCard(
     lastStart: StartDiagnostics?,
+    qualityLine: String?,
     pipStats: PipStats,
     tapFixes: Pair<Int, String>,
     autoplay: AutoplayDiagnostics,
@@ -949,7 +984,10 @@ private fun DiagnosticsCard(
                 )
                 SettingFullDivider()
                 DiagnosticsData(
-                    diagnosticItems(lastStart, pipStats, tapFixes, autoplay, upNext, fallback, recStats, askTrace, recentBlocked, sync, crashes, botChecks = botChecks),
+                    diagnosticItems(
+                        lastStart, pipStats, tapFixes, autoplay, upNext, fallback, recStats, askTrace, recentBlocked, sync, crashes,
+                        botChecks = botChecks, quality = qualityLine
+                    ),
                     settingsLine = settingsLine,
                     updatesLine = updatesLine
                 )
@@ -1033,6 +1071,20 @@ private fun DiagnosticsData(items: List<DiagnosticItem>, settingsLine: String, u
 
 @Composable
 private fun DiagnosticLine(label: String, value: String) {
+    // A long value (the video quality line) goes under its label: in the row it took the whole
+    // width, the label was left none and grew one letter per line, a tall empty gap (emulator,
+    // December 2026).
+    if (value.length > LONG_DIAGNOSTIC_VALUE) {
+        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(text = value, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+        }
+        return
+    }
     Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
         Text(
             text = label,
@@ -1043,6 +1095,9 @@ private fun DiagnosticLine(label: String, value: String) {
         Text(text = value, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
     }
 }
+
+/** Diagnostics values longer than this (characters) go under their label ([DiagnosticLine]). */
+private const val LONG_DIAGNOSTIC_VALUE = 28
 
 /** The short line about what Ask sends; the rest is behind "Learn more" ([ASK_INFO_TEXT]). */
 internal const val ASK_DATA_NOTE = "Your questions and the video's details go to Google"

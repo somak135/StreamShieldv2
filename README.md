@@ -182,6 +182,11 @@ Step by step, what to avoid and what to do if something goes wrong:
   fullscreen, playback speed from 0.25× to 3×, a **sleep timer**, a **"Still watching?"** check
   after a time you choose (30 min to 2 hr, or never), and autoplay that keeps going with the
   screen off.
+- **Play queue:** Play next and Add to queue in any video's ⋮ menu. Queued videos play after the
+  current one, before YouTube's autoplay, also with the screen off; "Queue · N" under the video
+  shows, reorders and clears them.
+- **Video quality per network:** one quality for Wi-Fi and one for mobile data; while only the
+  sound plays, videos use the lowest quality to save data and battery.
 - **The You tab, without an account:** history with resume, Watch later, liked videos, your own
   playlists and your downloads; **Settings** is the gear at its top right. Subscriptions work with
   YouTube's own Subscribe buttons. Back up to a file, or daily to a folder of your choice.

@@ -421,7 +421,8 @@ private fun ForYouPage(
                         onOpenVideo(v.videoId, 0)
                     },
                     onChannelClick = v.channelId.takeIf { it.startsWith("UC") }?.let { id -> { onOpenChannel(id) } },
-                    menu = forYouMenu(v, onNotInterested, onHideChannel)
+                    menu = forYouMenu(v, onNotInterested, onHideChannel),
+                    listSurface = RecLog.SURFACE_HOME
                 )
             }
             if (extending || (end && shown >= forYou.size)) {
@@ -530,7 +531,8 @@ private fun LazyListScope.cardItems(
                 onOpenVideo(c.videoId, 0)
             },
             onChannelClick = c.channelId.takeIf { it.startsWith("UC") }?.let { id -> { onOpenChannel(id) } },
-            menu = if (fromForYou != null && onNotInterested != null) forYouMenu(fromForYou, onNotInterested, onHideChannel) else emptyList()
+            menu = if (fromForYou != null && onNotInterested != null) forYouMenu(fromForYou, onNotInterested, onHideChannel) else emptyList(),
+            listSurface = if (fromForYou != null && onForYouOpened != null) RecLog.SURFACE_HOME_CHIP else ""
         )
     }
 }
@@ -620,7 +622,8 @@ private fun ChipFeedPage(
                         onOpenVideo(v.videoId, 0)
                     },
                     onChannelClick = v.channelId.takeIf { it.startsWith("UC") }?.let { id -> { onOpenChannel(id) } },
-                    menu = emptyList()
+                    menu = emptyList(),
+                    listSurface = if (v.videoId in picks) RecLog.SURFACE_HOME_CHIP else ""
                 )
             }
         }

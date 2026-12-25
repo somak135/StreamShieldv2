@@ -234,6 +234,45 @@ class RecHousekeepingTest {
     }
 
     @Test
+    fun `a pick played from the queue is logged against the list it was queued from`() = runBlocking<Unit> {
+        val file = File(context.filesDir, "for_you.json")
+        file.writeText(
+            JSONObject().put("v", 2).put("at", System.currentTimeMillis()).put("gen", 5)
+                .put("items", JSONArray().put(videoJson("videoAAAAAA", "UCaaaaaaaaaaaaaaaaaaaaaa")).put(videoJson("videoBBBBBB", "UCbbbbbbbbbbbbbbbbbbbbbb")))
+                .toString()
+        )
+        RecLog(context, RecLog.HOME_FILE).clear()
+        val repo = ForYouRepository(context)
+        repo.load()
+        repo.markSeen(listOf("videoAAAAAA", "videoBBBBBB"))
+        // Queued from For you: where it was then.
+        assertEquals(Triple(5, 0, 1), repo.placeOf("videoBBBBBB"))
+        assertEquals(null, repo.placeOf("notInTheList"))
+        // Plays from the queue while list 5 is still the current one: logged with it, and it is
+        // not counted as shown in the next list (no impression).
+        repo.openedFromQueue("videoBBBBBB", RecLog.SURFACE_HOME, 5, 0, 1)
+        repo.persist()
+        fun seenIn() = JSONObject(file.readText()).getJSONArray("seen").let { a -> (0 until a.length()).map { a.getString(it) } }
+        assertEquals(listOf("videoAAAAAA"), seenIn())
+        // A pick queued from an older list (4) plays now: logged against that list, and the
+        // current list's bookkeeping is left alone.
+        repo.openedFromQueue("videoAAAAAA", RecLog.SURFACE_HOME_CHIP, 4, 1, 7)
+        repo.persist()
+        assertEquals(listOf("videoAAAAAA"), seenIn())
+        val (shown, opened) = repo.readLog(0L)
+        assertEquals(listOf(5, 0, 1, "h"), opened.single { it.id == "videoBBBBBB" }.let { listOf(it.generation, it.page, it.place, it.surface) })
+        assertEquals(listOf(4, 1, 7, "hc"), opened.single { it.id == "videoAAAAAA" }.let { listOf(it.generation, it.page, it.place, it.surface) })
+        // The learner matches the first to its showing and does not credit list 5's showing of the second.
+        val sB = shown.single { it.id == "videoBBBBBB" }
+        val sA = shown.single { it.id == "videoAAAAAA" }
+        val openings = RecRanker.Openings(opened, RecLog.SURFACE_HOME)
+        assertEquals("videoBBBBBB", openings.match(sB.id, sB.at, sB.generation, sB.page)?.id)
+        assertEquals(null, openings.match(sA.id, sA.at, sA.generation, sA.page))
+        repo.clearLog()
+        file.delete()
+    }
+
+    @Test
     fun `an opening from a chip matches the pick's showing on for you`() = runBlocking<Unit> {
         val file = File(context.filesDir, "for_you.json")
         file.writeText(
