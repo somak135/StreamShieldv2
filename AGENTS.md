@@ -417,7 +417,10 @@ installs on a phone over USB.
   coming back jumps to the top. Library sub-screens, downloads and browse pages are not kept.
 - **Home's hiding top bar** (`ui/components/HideOnScroll.kt`) lies over the list and is only
   translated while scrolling (no relayout). Near the top it stays with the list's first item
-  (the list registers through `rememberTabListState`). The bar takes all touches on itself:
+  (the list registers through `rememberTabListState`; For you's first item is the always-present
+  Continue card slot, a 1 dp sliver without a card, which reports its height with
+  `Modifier.leadingSlot`, so the bar follows the first video near the top, also while a tap on
+  the tab glides back to the top). The bar takes all touches on itself:
   without that, a tap on its empty part opened the card scrolled underneath.
 - **Page tidying only when the page is seen.** `shield.js`'s heartbeat tidies the page (labels,
   "Open app" buttons, prompts, Subscribe/Like marks; it scans the whole page) only when
@@ -977,6 +980,61 @@ installs on a phone over USB.
     needed to see a notification.
   - **Chips** (`SubscriptionChips`). Today is the last 24 hours. Unwatched is no watch row, or
     under 5 % and under 30 s played. Continue watching is 5-90 % of a known length.
+- **Continue on another device** (`sync/ContinueRule.kt`, `ui/components/ContinueCard.kt`,
+  25 Dec 2026, the owner's decisions). A card at the top of Home's For you list and of the You tab
+  for a video left part way on another synced device in the last 60 minutes: "Continue <title>",
+  "From 12:34 on Laptop · 5 min ago", Continue (opens at that position) and ✕ (Dismiss). On by
+  default (Settings → Sync → "Continue from other devices", `continueOffers`, in backups); no
+  notification. `ContinueRule`'s KDoc is the rule, and the extension's `lib/continue.js` must
+  decide the same: the newest watch record whose `d` is not this device and that is not a
+  tombstone, with `now - l <= 60 min` and `l <= now + 5 min` (clock skew),
+  `ResumeRule.resumeAt > 0`, nothing watched here since (a record with `d` = this device and
+  `l` at or after it, or the last progress write in memory), not dismissed and not playing
+  here. Only the 5 newest live watch records by `l` are looked at (`ContinueRule.CANDIDATES`;
+  the extension's `CONTINUE_CANDIDATES`: change both together), and the extension offers nothing
+  while not syncing and, like the app, stores the dismiss key when the card is opened.
+  - **Age is judged on `l`, never on `u`**: joining re-versions every record with `u` = `l` and
+    `d` = the joining device, and re-sends after a lost space keep the old `u` and `d`.
+  - **Dismissal** stores `<videoId>@<l>` (`continueDismissed`, not in backups, left out of
+    `sameExceptCounts`). It hides that watching and every older one (`l` at or before the
+    key's): with one stored key, anything less made two cards take turns. A newer watching is a
+    new offer. Opening the card stores the key too. A card's "N min ago" counts to the last look
+    (`ContinueOffer.checkedAt`).
+  - **Where it runs.** `SyncDao.newestWatches(5)` (one query: watch_entries, videos,
+    sync_records) through `SyncEngine.continueOffer`, which answers "sync off" without touching
+    the database; no SPEC, schema or record change. The ViewModel looks on a sync that applied
+    watch records (`onWatchesArrived`, set by `SyncController`'s `watchesArrived`; a watch clear
+    counts), the app coming to the front, a dismiss, the stored settings, the setting or sync
+    turning on or off, a new local play while a card shows, a cleared history and one wait until
+    the shown card's hour ends. All go through one flow with `collectLatest`, so a newer look
+    cancels the running one and its wait. No polling.
+  - **Push on stop** (`SyncScheduleRule.pushOnPlaybackStopped`): when playback stops while the
+    app is hidden, one sync starts, so the position reaches the other device in seconds. Only
+    when something waits, 30 s after the last sync (`Timing.stopGapMs`) and only when the entry
+    just written could be offered (`ContinueRule.couldOffer`: a video paused part way; never a
+    song, a finished video or the moment between two videos, or listening in the background would
+    sync at every track). The notification's Stop does not push itself (the pause it causes is
+    written and pushes). A stop while a sync runs makes one more sync only if that one ended with
+    records still waiting (`SyncController.stoppedDuringSync`). In PiP the app counts as visible:
+    a pause there goes with the usual debounced push.
+  - **Home's first item is always there** (`continue_card`, a 1 dp spacer without a card), and so
+    is the You tab's (empty, zero height; the rows below have no keys): a card arriving at the top
+    shows and pushes the list down, a scrolled list does not move, and the saved list place stays
+    right. Do not make either conditional. Home's hiding top bar follows the slot
+    (`HideOnScrollState` leading slot).
+  - Test builds (debug or `-PwebviewDebug=true`) log `Continue offer: shown|none (<trigger>:
+    <reason>)` and `Sync: pushed on playback stop`, never a title or a device name. Test with two
+    emulators: play past 0:10 on one, press Home and pause, and bring the other to the front. On
+    an emulator, `MEDIA_PAUSE` key events did not pause a locked one;
+    `adb shell cmd media_session dispatch pause` did.
+  - **`preferencesLoaded` turns true just before `preferences.value` holds the stored values**
+    (the `onEach` runs before `stateIn` stores it, and collectors on `Main.immediate` can resume
+    inline). Code started by that flag must read `prefsRepo.preferencesFlow.first()`, as
+    `openInPlayer` and the Continue look do.
+  - **Robolectric**: a test that writes Compose snapshot state outside a composition (a state
+    holder's unit test) must do it inside `Snapshot.takeMutableSnapshot().enter { }` and then
+    dispose the snapshot; a global write leaves every later Compose test in the run failing with
+    "Compose did not get idle" (found with `HideOnScrollTest`).
 - **Video quality per network** (`data/VideoQuality.kt`, `NetworkMonitor.kind`, shield.js section
   4 "video quality", December 2026, the owner's decision). Settings → Playback → Playback quality: one
   choice for Wi-Fi and one for mobile data (Auto by default; 1080p/720p/480p/360p, 144p for mobile
@@ -1144,7 +1202,8 @@ installs on a phone over USB.
   - **When it syncs** is `SyncScheduleRule` (5 s after start so a video opened at once comes first,
     on coming to the front unless a sync started < 30 s ago, ~30 s after a change while open but
     at most 2 minutes into a stream of changes such as playback progress, on leaving only when
-    something waits, hourly from WorkManager with a network). Never sync per event.
+    something waits, once when playback stops while the app is hidden (see Continue on another
+    device below), hourly from WorkManager with a network). Never sync per event.
   - **Secrets**: the sync secret is in `sync.xml` (out of Auto Backup and device transfer, like
     `gemini_key.xml`) and in the invitation QR code, shown only on request for 2 minutes and
     hidden when the app is left. Never log the secret, auth token or keys. Only builds made with

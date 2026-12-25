@@ -31,6 +31,13 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **Continue where you stopped on your other device.** With sync on, a video you left part way on
+  another phone or computer in the last hour shows as a card at the top of Home and You (and on
+  the extension's library Home and in its popup): "Continue <title>", where you stopped and on
+  which device. Continue opens it from there; ✕ hides it, along with older videos from that
+  hour. Settings → Sync → Continue from other devices turns it off. No notification. A video
+  paused while StreamShield is in the background is sent to your other devices at once (not songs
+  or finished videos, so listening in the background costs no extra sync).
 - **Import from other apps.** Settings → Backup & restore → Import reads Google Takeout (the zip
   as downloaded, in any language), NewPipe, Tubular, PipePipe, LibreTube and FreeTube: history,
   subscriptions and playlists. A summary shows what was found before anything changes. The import

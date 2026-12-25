@@ -11,7 +11,8 @@ the app: when it syncs, Settings → Sync, the QR codes, the scanner and the hou
 |---|---|
 | `SyncEngine.kt` | The public API (KDoc at the top): start, invite, join with a code, sync, stop, status. |
 | `SyncController.kt` | The app's side (stage 2): when to sync, `SyncUiState` for Settings, the Settings actions, scanned codes routed by kind. |
-| `SyncScheduleRule.kt` | When the app syncs on its own (pure; timings in `Timing`). |
+| `SyncScheduleRule.kt` | When the app syncs on its own (pure; timings in `Timing`), including `pushOnPlaybackStopped`. |
+| `ContinueRule.kt` | Which video to offer as "Continue on another device" (pure; KDoc is the rule; the extension's `lib/continue.js` is the same). |
 | `SyncWorker.kt` | The hourly WorkManager job (with a network), on while sync is on. |
 | `SyncClipboard.kt` | "Paste a code" and "Copy code": `SyncPaste` holds the decisions (empty / not a code / a code; clear after a paste only if the clipboard still holds it; whether a copied code is still there) and the sensitive clip; `SyncClipboard` reads only on a tap, clears a pasted code, and takes a copied invitation off again when `SyncController.codeHidden` reports it hidden, never clearing something copied since. |
 | `SyncScanner.kt`, `SyncScanActivity.kt` | The code scanner: ZXing's open-source camera screen (zxing-android-embedded), upright. `MainActivity` asks for the camera only when a scan starts, then opens it; `SyncScanner` holds the decisions (start, refusal message, outcome) and the scan options (QR only, no beep). |
@@ -56,7 +57,15 @@ When it syncs (`SyncScheduleRule`): 5 s after the app starts (a video opened at 
 first), on coming to the front unless a sync started less than 30 s ago, 30 s after a local
 change while the app is open (each change moves it on, but at most 2 minutes after the first:
 playback progress is written every 15 s), on going to the background only when something waits
-(no request otherwise), and about hourly from `SyncWorker` with a network.
+(no request otherwise), once when playback stops while the app is hidden (a video paused part
+way; `pushOnPlaybackStopped`, 30 s after the last sync), and about hourly from `SyncWorker` with a
+network.
+
+What the app shows from sync besides the library: **Continue on another device**, a card at the
+top of Home's For you and the You tab for a video left part way on another device in the last 60
+minutes (`ContinueRule`, fed by `SyncDao.newestWatches(5)` through `SyncEngine.continueOffer`;
+age judged on `l`, never `u`). `SyncController`'s `watchesArrived` tells the ViewModel when a
+sync applied watch records. Settings → Sync → "Continue from other devices" turns it off.
 
 Settings → Sync (`ui/screens/SyncSettings.kt`, rows from `SettingRows.kt`): off, "Sync your
 library" with **Start syncing** and **Join** (scans an invitation); on, the status line with

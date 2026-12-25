@@ -23,9 +23,13 @@ and Firefox 128+ (Manifest V3, event page). No Safari. No ad blocking in this ve
   - only when nobody is signed in to YouTube: YouTube's own Subscribe button (watch and channel
     pages) and Like / Dislike (watch pages) change the synced library instead of asking you to
     sign in, and show its state. Signed in, YouTube's buttons are left alone.
-- **Toolbar popup**: the video in the current tab with Watch later and Like, the sync status and
-  "Open library".
-- **Library page** (also the extension's options page): Home (Continue watching and new videos of
+- **Toolbar popup**: at the top, the video you stopped part way on another synced device in the
+  last hour ("Continue <title>", "From 12:05 on Pixel 9 Pro · 5 min ago"; it opens there in a new
+  tab, the X dismisses it), then the video in the current tab with Watch later and Like, the sync
+  status and "Open library". It syncs first when the last sync is over 2 minutes old; once the
+  pointer is over the popup, a later change leaves the line as it is until the next open.
+- **Library page** (also the extension's options page): Home (Continue watching, with the video another
+  device played in the last hour at the top: Continue or dismiss it; and new videos of
   your subscriptions from their public feeds), History (remove, clear all), Watch later, Liked
   videos, Playlists, Subscriptions (unsubscribe) and Sync: Start syncing, Join from another device
   (a code your phone scans, or that you copy into another browser; once answered, it joins only
@@ -132,6 +136,7 @@ Then:
 | `src/lib/engine.js` | start, join, pull, apply, push, snapshots, stop, device names |
 | `src/lib/postbox.js` | the post box HTTP API and its errors in plain words |
 | `src/lib/feeds.js`, `resume.js` | channel feeds for Home; the resume rule |
+| `src/lib/continue.js` | continue from another device: the rule (`continueOffer`, its KDoc the specification, the same as the phone's `ContinueRule`) and its wording |
 | `src/background.js` | alarms, messages (YouTube tabs may only send progress and button presses) |
 | `src/content/page.js` | page world: reads YouTube's player data, seeks |
 | `src/content/content.js` | progress, resume, Subscribe / Like |
@@ -310,3 +315,21 @@ Choices made where the spec was silent, ambiguous or in conflict, and known limi
     `name` and from a part's `names` for the devices list; a part's own `name` wins over what
     another device's `names` says, this browser's own entry is never taken from others, and
     entries that are not text (or not a device id) are skipped.
+25. **Continue from another device** (`lib/continue.js`, the phone's rule; its KDoc is the
+    specification). Offered: another device's newest live watch by `l` (never `u`: joining
+    re-versions every record with `u` = `l`), at most 60 minutes old and 5 minutes ahead, that
+    would continue (resume rule), newer than anything watched on this browser and not playing
+    here (YouTube tabs making sound, `tabs.query({audible})`, no extra permission). Only the 5
+    newest live watchings are looked at (`CONTINUE_CANDIDATES`, as the phone's `CANDIDATES`;
+    change both together), and nothing is offered while not syncing. The X, and opening the
+    card or line, keep `continueDismissed` = `<videoId>@<l>` in `storage.local` (not synced); it
+    hides that watching and older ones, so a dismissal never brings up an older video, and a
+    newer watching is a new offer. A message sent as a page unloads can be lost (about 1 in 3 in
+    the end-to-end test), so a plain click waits for the answer, then navigates (library:
+    `location.assign`; popup: `tabs.create`, then `window.close`). The background keeps the 5
+    newest watchings for the popup and drops them in `announceChange` (watch, clear) and around
+    start, join and stop (`markForJoining` re-makes records without announcing): add a drop to
+    any new path that writes watch records without announcing. No badge, nothing in YouTube's
+    pages, no timers: Home's 30 s status tick moves "N min ago" on and drops the offer after the
+    hour. Home keeps its uploads heading (`data-anchor`) in place when a redraw adds or removes
+    something above it while scrolled.

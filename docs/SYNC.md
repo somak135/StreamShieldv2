@@ -19,6 +19,14 @@ What you need:
 
 Sync is off until you turn it on.
 
+When you stop a video part way on one device, your other devices show a card for it for an hour:
+at the top of Home and You on a phone, on Home in the extension's library and in its popup. It
+says "Continue <title>", where you stopped and on which device. Continue opens it from there; the
+cross hides it, and older videos from that hour with it. Songs, live streams, videos you barely
+started or nearly finished, and videos you watched on this device since are not offered. Turn it
+off in Settings → Sync → Continue from other devices. Nothing new is sent for this: it uses the
+watch history sync already carries.
+
 ## Set up sync on your first phone
 
 1. In StreamShield, open **You** → the gear (Settings) → **Sync** → **This is my first device**.

@@ -547,6 +547,15 @@ the choices where the SPEC leaves room: [app/src/main/java/com/example/sync/READ
   screen (zxing-android-embedded, `SyncScanActivity`), opened by `MainActivity` after asking for
   the camera (only then). The card is `ui/screens/SyncSettings.kt`, the QR drawing
   `ui/components/QrCode.kt` (zxing).
+- `ContinueRule.kt`: which video to offer as "Continue on another device" (pure; the newest of
+  the 5 newest watch records, from `SyncDao.newestWatches` through `SyncEngine.continueOffer`;
+  age judged on `l`, not `u`; the extension's `lib/continue.js` mirrors it).
+  `ui/components/ContinueCard.kt` draws the card at the top of Home's For you list and the You
+  tab. The ViewModel looks again on events only (a sync that brought watch records, the app
+  shown, a dismiss, a setting), never by polling. When playback stops while the app is hidden,
+  `SyncScheduleRule.pushOnPlaybackStopped` starts one sync, so the other device sees the
+  position soon. In the browser extension, `src/lib/continue.js` is the same rule; the library
+  page's Home shows the card and the toolbar popup a line.
 
 ## Key flows
 

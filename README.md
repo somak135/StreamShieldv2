@@ -153,6 +153,10 @@ extension. There is no StreamShield account or server: your devices pass encrypt
 a small free post box in **your own** Cloudflare account, which the app sets up for you in about 5
 minutes (Settings → Sync → **This is my first device**). Other devices join by scanning a code.
 
+Continue where you stopped on your other device: a video you left part way on another synced
+device in the last hour shows as a card at the top of Home and You (in the extension, on its
+library's Home and in its popup). Settings → Sync → Continue from other devices turns it off.
+
 Step by step, what to avoid and what to do if something goes wrong:
 **[docs/SYNC.md](docs/SYNC.md)**.
 
