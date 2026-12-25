@@ -1,6 +1,7 @@
-// The toolbar popup: the YouTube video in the current tab with Watch later and Like, the sync
-// status, and the way to the library.
+// The toolbar popup: the video to continue from another device (if any), the YouTube video in
+// the current tab with Watch later and Like, the sync status, and the way to the library.
 
+import { offerDetail, offerTitle, offerUrl } from '../lib/continue.js';
 import { api, ask, formatTime, h, icon, statusLine, thumb, watchUrl } from '../ui/ui.js';
 
 const main = document.getElementById('video');
@@ -74,6 +75,40 @@ async function render() {
     );
 }
 
+const offerSlot = document.getElementById('continue');
+let offerToken = 0;
+let offerTimer = null;
+
+/**
+ * "Continue from another device" (lib/continue.js): one line at the top while there is an
+ * offer; it opens the video at that place in a new tab. `sync`: ask the background to sync
+ * first when it has not in the last 2 minutes (what that brings arrives as 'changed').
+ */
+async function renderOffer(sync = false) {
+    const token = ++offerToken;
+    const r = await ask({ type: 'continueOffer', sync });
+    if (token !== offerToken) return;   // a later answer draws it
+    const offer = r && !r.error ? r.offer : null;
+    if (!offer) {
+        offerSlot.hidden = true;
+        offerSlot.replaceChildren();
+        return;
+    }
+    const dismiss = h('button', { class: 'btn icon-only', type: 'button', title: 'Dismiss', 'aria-label': 'Dismiss', onclick: async () => {
+        dismiss.disabled = true;
+        await ask({ type: 'dismissContinue', videoId: offer.videoId, watchedAt: offer.watchedAt });
+        renderOffer();
+    } }, icon('close', 20));
+    offerSlot.replaceChildren(h('div', { class: 'offer' },
+        h('a', { class: 'offer-link', href: offerUrl(offer), target: '_blank' },
+            h('div', { class: 'offer-frame' }, h('img', { src: thumb(offer.videoId), alt: '' })),
+            h('div', { class: 'offer-text' },
+                h('div', { class: 'offer-title', text: offerTitle(offer), title: offer.title || '' }),
+                h('div', { class: 'muted small offer-detail', text: offerDetail(offer, Date.now()) }))),
+        dismiss));
+    offerSlot.hidden = false;
+}
+
 async function renderStatus() {
     const st = await ask({ type: 'syncState' });
     const line = statusLine(st);
@@ -93,7 +128,13 @@ document.getElementById('open').addEventListener('click', async () => {
 
 api.runtime.onMessage.addListener((msg) => {
     if (msg && msg.type === 'status') renderStatus();
+    if (msg && msg.type === 'changed' && Array.isArray(msg.types) &&
+        msg.types.some((t) => t === 'watch' || t === 'clear' || t === 'continue')) {
+        clearTimeout(offerTimer);
+        offerTimer = setTimeout(() => renderOffer(), 300);
+    }
 });
 
+renderOffer(true);
 render();
 renderStatus();

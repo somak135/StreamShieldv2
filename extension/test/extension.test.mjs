@@ -20,7 +20,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { build } from '../scripts/build.mjs';
-import { answerJoin, deriveSpaceKeys, joinCode as makeJoinCode, newJoinKeys, openBatch, parseCode, randomId } from '../src/lib/crypto.js';
+import {
+    answerJoin, deriveSpaceKeys, joinCode as makeJoinCode, newJoinKeys, openBatch, parseCode, randomId, sealBatch
+} from '../src/lib/crypto.js';
 import { FakePostBox } from './fake-postbox.mjs';
 import { CHANNEL_A, watchPage } from './fixtures/youtube.mjs';
 
@@ -543,7 +545,8 @@ test('release notices: the first for the extension, until dismissed, read once a
     const inTab = await contentScriptOf(n, yt);
     const fromTab = (m) => inTab('(async () => { try { return await chrome.runtime.sendMessage(' + JSON.stringify(m) + '); }' +
         ' catch (e) { return { thrown: e.message }; } })()');
-    for (const m of [{ type: 'diagnostics' }, { type: 'notice' }, { type: 'dismissNotice', id: 'x' }, { type: 'syncState' }, { type: 'syncInvite' }]) {
+    for (const m of [{ type: 'diagnostics' }, { type: 'notice' }, { type: 'dismissNotice', id: 'x' }, { type: 'syncState' }, { type: 'syncInvite' },
+        { type: 'continueOffer' }, { type: 'dismissContinue', videoId: 'vidAAAAAAA01', watchedAt: 1 }]) {
         assert.deepEqual(await fromTab(m), { error: 'not allowed' }, m.type);
     }
     assert.deepEqual((await lib.evaluate(() => chrome.storage.local.get('dismissedNotices'))).dismissedNotices, ['player', 'everyone']);
@@ -553,4 +556,101 @@ test('release notices: the first for the extension, until dismissed, read once a
 
     assert.deepEqual(n.errors, []);
     noticeFile = null;
+});
+
+test('continue from another device: a card on Home and a line in the popup until dismissed or watched here; the popup syncs when stale', { skip, timeout: 120000 }, async () => {
+    const a = await launch('continue');
+    await a.lib.getByRole('button', { name: 'Start syncing' }).click();
+    await a.lib.getByText(/^Synced /).first().waitFor();
+    // A phone in the same space sends what it watched (as its delta would).
+    const keys = await deriveSpaceKeys(parseCode((await a.msg({ type: 'syncInvite' })).code).secret);
+    const PHONE = 'testPhoneDevice01';
+    const phoneSends = async (records) => {
+        box.inject(keys.spaceId, PHONE, await sealBatch(keys, PHONE, 'delta', { v: 1, device: PHONE, name: 'Test phone', at: Date.now(), records }));
+        await a.msg({ type: 'syncNow' });
+    };
+    const watched = (k, ti, l, p, more = {}) => ({ t: 'watch', k, u: l, d: PHONE, x: false, p, n: 600, f: p / 600, f0: l, l, m: false, ti, cn: 'Channel A', ci: CHANNEL_A, ...more });
+    const at = Date.now() - 3 * 60 * 1000;
+    await phoneSends([
+        watched('vidPHONE0001', 'Phone video', at, 125),
+        // Watched two days ago, versioned now (as when the phone joined): in the row, not offered.
+        watched('vidOLDPHONE1', 'Old phone video', Date.now() - 2 * 86400000, 60, { u: Date.now() })
+    ]);
+
+    // Home: the card at the top of Continue watching, the video not again in the row under it.
+    await a.open('home');
+    const card = a.lib.locator('.offer');
+    await card.waitFor();
+    assert.equal(await card.locator('.offer-title').textContent(), 'Continue Phone video');
+    assert.equal(await card.locator('.offer-detail').textContent(), 'From 2:05 on Test phone · 3 min ago');
+    const href = 'https://www.youtube.com/watch?v=vidPHONE0001&t=125s';
+    assert.equal(await card.getByRole('link', { name: 'Continue', exact: true }).getAttribute('href'), href);
+    assert.equal(await card.getByRole('button', { name: 'Dismiss' }).count(), 1);
+    await shot(a.lib, 'continue-home', a.lib.locator('main'));
+    const rowTitles = () => a.lib.locator('.row .vtitle').allTextContents();
+    assert.deepEqual(await rowTitles(), ['Old phone video']);
+    assert.ok(await a.lib.evaluate(() => {
+        const h2 = [...document.querySelectorAll('h2')].find((e) => e.textContent === 'Continue watching');
+        return !!h2 && h2.nextElementSibling === document.querySelector('.offer');
+    }), 'the card is the first thing under "Continue watching"');
+
+    // The popup: one line at the top, opening the video there in a new tab.
+    const popup = await a.ctx.newPage();
+    const popupErrors = [];
+    popup.on('pageerror', (e) => popupErrors.push(e.message));
+    await popup.goto('chrome-extension://' + a.id + '/popup/popup.html');
+    const line = popup.locator('#continue .offer');
+    await line.waitFor();
+    assert.equal(await line.locator('.offer-title').textContent(), 'Continue Phone video');
+    assert.equal(await line.locator('.offer-detail').textContent(), 'From 2:05 on Test phone · 3 min ago');
+    const link = line.locator('a.offer-link');
+    assert.equal(await link.getAttribute('href'), href);
+    assert.equal(await link.getAttribute('target'), '_blank');
+    assert.equal(await popup.evaluate(() => document.querySelector('header').nextElementSibling.id), 'continue');
+    if (SHOTS) await popup.setViewportSize({ width: 340, height: 300 });
+    await shot(popup, 'continue-popup', popup.locator('body'));
+
+    // Dismissed in the popup: kept on this browser as videoId@l, gone from the popup and Home,
+    // and the video is back in the row.
+    await line.getByRole('button', { name: 'Dismiss' }).click();
+    await waitFor(() => popup.locator('#continue').isHidden(), 'the popup line gone');
+    assert.equal((await a.lib.evaluate(() => chrome.storage.local.get('continueDismissed'))).continueDismissed, 'vidPHONE0001@' + at);
+    await waitFor(async () => (await card.count()) === 0, 'the Home card gone');
+    await waitFor(async () => (await rowTitles()).length === 2, 'the video back in the row');
+    assert.equal((await a.msg({ type: 'continueOffer' })).offer, null);
+
+    // The phone goes on with it: a new offer, dismissed here with the card's X.
+    const at2 = Date.now() - 1000;
+    await phoneSends([watched('vidPHONE0001', 'Phone video', at2, 200)]);
+    await a.lib.reload();   // (Home follows progress only once a minute)
+    await card.waitFor();
+    assert.equal(await card.locator('.offer-detail').textContent(), 'From 3:20 on Test phone · just now');
+    await card.getByRole('button', { name: 'Dismiss' }).click();
+    await waitFor(async () => (await card.count()) === 0, 'the card dismissed');
+    assert.equal((await a.lib.evaluate(() => chrome.storage.local.get('continueDismissed'))).continueDismissed, 'vidPHONE0001@' + at2);
+
+    // Another video on the phone is offered, until something is watched on this browser.
+    await phoneSends([watched('vidPHONE0002', 'Second phone video', Date.now() - 500, 90)]);
+    assert.equal((await a.msg({ type: 'continueOffer' })).offer.videoId, 'vidPHONE0002');
+    await a.msg({ type: 'progress', videoId: 'vidLOCAL0001', title: 'Here', channelId: CHANNEL_A, channelName: 'Channel A',
+        duration: 300, position: 30, newSession: true, heard: 30 });
+    assert.equal((await a.msg({ type: 'continueOffer' })).offer, null);
+
+    // The popup asks for a sync when the last one is more than 2 minutes old, and not otherwise.
+    await a.open('history');
+    const pulls = () => box.requests.filter((r) => r.method === 'GET' && r.path === '/v1/spaces/' + keys.spaceId + '/batches').length;
+    await a.lib.evaluate(() => chrome.storage.local.get('syncStatus').then(({ syncStatus }) =>
+        chrome.storage.local.set({ syncStatus: { ...syncStatus, lastOk: Date.now() - 3 * 60 * 1000, lastErrorAt: 0 } })));
+    let before = pulls();
+    await popup.reload();
+    await waitFor(() => pulls() > before, 'a sync from the popup');
+    await waitFor(async () => !(await a.msg({ type: 'syncState' })).running, 'the sync done');
+    before = pulls();
+    await popup.reload();
+    await popup.locator('#status').filter({ hasText: /^Synced / }).waitFor();
+    await popup.waitForTimeout(1000);
+    assert.equal(pulls(), before, 'no sync when the last one was just now');
+    assert.equal(await popup.locator('#continue').isHidden(), true);
+    assert.deepEqual(popupErrors, []);
+    assert.deepEqual(a.errors, []);
 });

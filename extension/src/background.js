@@ -6,6 +6,7 @@
 
 import { DEFAULT_SYNC_URL, NOTICE_URL } from './config.js';
 import { fromBase64Url, randomId } from './lib/b64.js';
+import { dismissKey, dismissedAt } from './lib/continue.js';
 import { parseCode } from './lib/crypto.js';
 import { SyncEngine, deviceNameFrom } from './lib/engine.js';
 import { feedsStale, homeFeed, refreshFeeds } from './lib/feeds.js';
@@ -156,16 +157,53 @@ function isList(id) {
     return id === WATCH_LATER || id === LIKED || /^[A-Za-z0-9_-]{6,64}$/.test(String(id || ''));
 }
 
-async function home(library, { refresh = false, force = false } = {}) {
+async function home(library, engine, { refresh = false, force = false } = {}) {
     const subs = await library.subscriptions();
     if (refresh) await refreshFeeds(store, subs.map((s) => s.k), { force });
     const stale = await feedsStale(store, subs);
     return {
+        continueOffer: await continueOfferNow(library, engine),
         continueWatching: await library.continueWatching(12),
         uploads: await homeFeed(store, subs, 60),
         subscriptions: subs.length,
         stale
     };
+}
+
+// ---- Continue from another device ---------------------------------------------------------------
+
+/** The offer last dismissed on this browser, `"<videoId>@<l>"` (lib/continue.js). Not synced. */
+const CONTINUE_DISMISSED = 'continueDismissed';
+
+function watchIdOf(url) {
+    try {
+        const u = new URL(url);
+        return u.hostname === 'www.youtube.com' && u.pathname === '/watch' ? (u.searchParams.get('v') || '') : '';
+    } catch (e) {
+        return '';
+    }
+}
+
+/**
+ * The videos playing on this browser now: YouTube tabs making sound. Without the "tabs"
+ * permission a tab's address shows only for YouTube (the host permission), which is all it needs.
+ */
+async function playingHere() {
+    try {
+        return (await api.tabs.query({ audible: true })).map((t) => watchIdOf(t.url)).filter(Boolean);
+    } catch (e) {
+        return [];
+    }
+}
+
+/** What the library's Home and the popup offer to continue, or null. */
+async function continueOfferNow(library, engine) {
+    const [saved, sync, playing] = await Promise.all([settings.get(CONTINUE_DISMISSED), engine.getSync(), playingHere()]);
+    return library.continueOffer({
+        dismissed: (saved && saved[CONTINUE_DISMISSED]) || '',
+        playingVideoIds: playing,
+        deviceNames: (sync && sync.names) || {}
+    });
 }
 
 async function handle(msg, sender) {
@@ -203,7 +241,19 @@ async function handle(msg, sender) {
             return { ok: true };
         case 'home':
             syncIfStale();
-            return home(library, { refresh: !!msg.refresh, force: !!msg.force });
+            return home(library, engine, { refresh: !!msg.refresh, force: !!msg.force });
+        case 'continueOffer':
+            // The popup: sync first when that has not happened in the last 2 minutes (the pages
+            // hear of what it brings through 'changed').
+            if (msg.sync) syncIfStale();
+            return { offer: await continueOfferNow(library, engine) };
+        case 'dismissContinue': {
+            const key = dismissKey({ videoId: String(msg.videoId || ''), watchedAt: Number(msg.watchedAt) });
+            if (!dismissedAt(key)) return { error: 'bad offer' };
+            await settings.set({ [CONTINUE_DISMISSED]: key });
+            announceChange(['continue']);
+            return { ok: true };
+        }
         case 'history':
             return { items: await library.history() };
         case 'removeHistory':

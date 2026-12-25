@@ -4,6 +4,7 @@
 import { BUILD_COMMIT } from '../config.js';
 import { toBase64Url } from '../lib/b64.js';
 import { joinCode, newJoinKeys, openJoinAnswer, randomId } from '../lib/crypto.js';
+import { offerDetail, offerExpired, offerTitle, offerUrl } from '../lib/continue.js';
 import { diagnosticsText, readEnvironment } from '../lib/diagnostics.js';
 import { JOIN_POLL_MS, PostBox, PostBoxError, describeError, joinPollDelay, typedPostBoxUrl } from '../lib/postbox.js';
 import { encodeQr } from '../vendor/qr.js';
@@ -190,16 +191,56 @@ function views(n) {
 
 // ---- Home ---------------------------------------------------------------------------------------
 
+/** The "Continue from another device" offer shown on Home, if any. */
+let shownOffer = null;
+
+/**
+ * "Continue from another device" (lib/continue.js): the video watched on another device in the
+ * last hour, at the top of Continue watching. The X dismisses it on this browser only.
+ */
+function continueCard(offer) {
+    const dismiss = h('button', { class: 'btn icon-only', type: 'button', title: 'Dismiss', 'aria-label': 'Dismiss', onclick: async () => {
+        dismiss.disabled = true;
+        await ask({ type: 'dismissContinue', videoId: offer.videoId, watchedAt: offer.watchedAt });
+        render();
+    } }, icon('close', 20));
+    const url = offerUrl(offer);
+    return h('div', { class: 'offer' },
+        h('a', { class: 'frame', href: url, tabindex: '-1', 'aria-hidden': 'true' },
+            h('img', { src: thumb(offer.videoId), alt: '' }), progressBar(offer.positionSec, offer.durationSec)),
+        h('a', { class: 'text', href: url },
+            h('div', { class: 'offer-title', text: offerTitle(offer), title: offer.title || '' }),
+            h('div', { class: 'vmeta offer-detail', text: offerDetail(offer, Date.now()) })),
+        h('div', { class: 'btns' }, h('a', { class: 'btn primary', href: url }, 'Continue'), dismiss));
+}
+
+/** A Home left open: the offer's "N min ago" moves on, and it goes once it is an hour old. */
+function refreshContinueCard() {
+    const card = main.querySelector('.offer');
+    if (!card || !shownOffer) return;
+    if (offerExpired(shownOffer, Date.now())) {
+        if (route().name === 'home') render();
+        return;
+    }
+    const detail = card.querySelector('.offer-detail');
+    if (detail) detail.textContent = offerDetail(shownOffer, Date.now());
+}
+
 async function renderHome() {
     const data = await ask({ type: 'home' });
     if (data.error) return [heading('Home'), empty('The library could not be read.')];
     const out = [heading('Home')];
-    if (data.continueWatching.length) {
-        out.push(h('h2', { text: 'Continue watching' }),
-            h('div', { class: 'row' }, data.continueWatching.map((r) => videoCard({
-                id: r.k, title: r.ti, p: r.p, n: r.n, showDuration: false,
-                meta: [r.cn, 'stopped at ' + formatTime(r.p)]
-            }))));
+    const offer = data.continueOffer || null;
+    shownOffer = offer;
+    // The offered video is in the card: not again in the row under it.
+    const rest = data.continueWatching.filter((r) => !offer || r.k !== offer.videoId);
+    if (offer || rest.length) out.push(h('h2', { text: 'Continue watching' }));
+    if (offer) out.push(continueCard(offer));
+    if (rest.length) {
+        out.push(h('div', { class: 'row' }, rest.map((r) => videoCard({
+            id: r.k, title: r.ti, p: r.p, n: r.n, showDuration: false,
+            meta: [r.cn, 'stopped at ' + formatTime(r.p)]
+        }))));
     }
     const refresh = h('button', { class: 'btn text', type: 'button', onclick: async () => {
         refresh.disabled = true;
@@ -827,7 +868,7 @@ async function renderSideStatus() {
 
 // What each section shows, by record type: other changes leave it as it is.
 const SHOWS = {
-    home: ['watch', 'sub', 'clear'],
+    home: ['watch', 'sub', 'clear', 'continue'],
     history: ['watch', 'clear'],
     'watch-later': ['pli', 'pl'],
     liked: ['pli', 'pl'],
@@ -886,8 +927,12 @@ api.runtime.onMessage.addListener((msg) => {
 render();
 renderSideStatus();
 setInterval(() => {
-    if (!document.hidden) renderSideStatus();
+    if (document.hidden) return;
+    renderSideStatus();
+    refreshContinueCard();
 }, 30000);
 document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) renderSideStatus();
+    if (document.hidden) return;
+    renderSideStatus();
+    refreshContinueCard();
 });

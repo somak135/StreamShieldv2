@@ -104,6 +104,41 @@ h2 { font-size: 18px; line-height: 24px; font-weight: 700; margin: 28px 0 12px; 
     font-weight: 500;
 }
 
+/* "Continue from another device": one card at the top of Continue watching. */
+.offer {
+    display: grid;
+    grid-template-columns: 160px minmax(0, 1fr) auto;
+    gap: 16px;
+    align-items: center;
+    max-width: 760px;
+    margin-bottom: 16px;
+    padding: 12px;
+    border-radius: 16px;
+    background: var(--surface);
+    border: 1px solid var(--divider);
+}
+.offer .frame {
+    position: relative;
+    display: block;
+    aspect-ratio: 16 / 9;
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--chip);
+}
+.offer img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.offer .frame:hover { filter: brightness(.92); }
+.offer .text { min-width: 0; }
+.offer-title {
+    font-size: 16px;
+    line-height: 22px;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.offer .btns { display: flex; align-items: center; gap: 8px; }
+.offer .btns a.btn { text-decoration: none; }
+
 /* Video rows (lists) */
 .list { display: flex; flex-direction: column; gap: 12px; max-width: 960px; }
 .vrow {
@@ -271,6 +306,8 @@ dialog .btns { display: flex; justify-content: flex-end; gap: 8px; }
     .nav hr, .side-status { display: none; }
     main { padding: 16px; }
     .vrow { grid-template-columns: 140px 1fr auto; }
+    .offer { grid-template-columns: 120px minmax(0, 1fr); }
+    .offer .btns { grid-column: 1 / -1; justify-content: flex-end; }
     .pairing { grid-template-columns: 1fr; }
 }
 

@@ -2,6 +2,7 @@
 // likes and dislikes, Watch later, playlists. Every change becomes a record version made by this
 // device (sync/SPEC.md sections 3 and 4) and is marked dirty for the next push.
 
+import { continueOffer, newestLocalWatch } from './continue.js';
 import { CLEARABLE, isLive, nextU, nextUAfterClear, recordId, tombstone } from './records.js';
 import { nextDirtyMark } from './store.js';
 import { resumeForRecord } from './resume.js';
@@ -154,6 +155,19 @@ export class Library {
     /** Videos stopped part way that would continue (not music), last watched first. */
     async continueWatching(limit = 12) {
         return (await this.history()).filter((r) => resumeForRecord(r) > 0).slice(0, limit);
+    }
+
+    /**
+     * "Continue from another device" ([continueOffer]): read from every watch record this
+     * browser holds, tombstones included, with their version header.
+     */
+    async continueOffer({ dismissed = '', playingVideoIds = [], deviceNames = {} } = {}) {
+        const records = (await this.store.listType('watch')).map((e) => e.rec);
+        return continueOffer({
+            records, now: this.now(), deviceId: this.deviceId,
+            localWatchedAt: newestLocalWatch(records, this.deviceId),
+            dismissed, playingVideoIds, deviceNames
+        });
     }
 
     // ---- Subscriptions -----------------------------------------------------------------------
