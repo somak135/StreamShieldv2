@@ -29,6 +29,11 @@ enum class SkipReason(private val one: String, private val many: String) {
     OTHER_SITE("item from another site", "items from other sites"),
     CHANNEL_WITHOUT_ID("channel without a channel id", "channels without a channel id"),
     BOOKMARKED_PLAYLIST("bookmarked playlist", "bookmarked playlists"),
+    /**
+     * A search made in YouTube Music. Home's searches are YouTube's (synced, and For you reads
+     * them); the Music tab's recent searches are only those made on this phone.
+     */
+    MUSIC_SEARCH("YouTube Music search", "YouTube Music searches"),
     UNREADABLE("file that could not be read", "files that could not be read"),
     /** A part of a database (its playlists, its searches ...) kept in a way this version does not read. */
     UNREADABLE_PART("part of a file that could not be read", "parts of files that could not be read");

@@ -809,7 +809,10 @@ class BrowserController(
             mainHandler.post { if (!destroyed && webView.canGoBack()) webView.goBack() }
             return
         }
-        viewModel.onPageChanged(url, loading)
+        // Back in the page's history: the pages after this one are still there (a new address,
+        // also one pushed by the page, drops them). A search page reached so is not recorded again.
+        val revisit = url != previous && view.copyBackForwardList().let { it.currentIndex in 0 until it.size - 1 }
+        viewModel.onPageChanged(url, loading, revisit)
     }
 
     private inner class PageBridge {

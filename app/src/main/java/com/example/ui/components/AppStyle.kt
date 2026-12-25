@@ -324,11 +324,15 @@ fun FeedVideoCard(
     }
 }
 
+/** Recent searches a search screen lists before anything is typed (the apps show about as many). */
+const val RECENT_SHOWN = 8
+
 /**
- * Full-screen search as in the apps: Back, the query field (focused), then recent searches, and
- * while typing the matching recent searches and [suggestions] (each with an arrow that puts it
- * in the field). [recent] and [suggestions] may be empty; [onRemove] null hides the remove
- * buttons; [onQueryChange] gets every change (for suggestions).
+ * Full-screen search as in the apps: Back, the query field (focused), then the newest
+ * [RECENT_SHOWN] recent searches, and while typing the matching recent searches (from all of
+ * [recent]) and [suggestions] (each with an arrow that puts it in the field). [recent] (newest
+ * first) and [suggestions] may be empty; [onRemove] null hides the remove buttons;
+ * [onQueryChange] gets every change (for suggestions).
  */
 @Composable
 fun SearchScreen(
@@ -355,11 +359,12 @@ fun SearchScreen(
     }
     val typed = query.trim()
     val rows: List<Pair<String, Boolean>> = if (typed.isEmpty()) {
-        recent.map { it to true }
+        recent.take(RECENT_SHOWN).map { it to true }
     } else {
         val mine = recent.filter { it.contains(typed, ignoreCase = true) && !it.equals(typed, ignoreCase = true) }.take(3)
+        // Distinct: the rows are keyed by their text, and a repeated key throws.
         mine.map { it to true } +
-            suggestions.filter { sug -> mine.none { it.equals(sug, ignoreCase = true) } }.take(10).map { it to false }
+            suggestions.distinct().filter { sug -> mine.none { it.equals(sug, ignoreCase = true) } }.take(10).map { it to false }
     }
     Column(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 8.dp)) {

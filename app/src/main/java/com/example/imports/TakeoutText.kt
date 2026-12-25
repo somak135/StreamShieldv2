@@ -237,7 +237,11 @@ internal object TakeoutHtml {
                     )
                 )
             }
-            is YouTubeRef.Search -> sink.add(ImportItem.Search(ref.query, time))
+            // YouTube Music's searches stay out of Home's (YouTube's) search history.
+            is YouTubeRef.Search -> sink.add(
+                if (ref.music || header.contains("Music", ignoreCase = true)) ImportItem.Skip(SkipReason.MUSIC_SEARCH)
+                else ImportItem.Search(ref.query, time)
+            )
             else -> sink.add(ImportItem.Skip(SkipReason.NOT_A_VIDEO))
         }
     }

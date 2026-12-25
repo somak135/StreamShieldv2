@@ -50,6 +50,16 @@ object ImportFixtures {
         activity("Searched for kurzgesagt", "https://www.youtube.com/results?search_query=kurzgesagt", "2026-10-01T10:00:00Z")
     ).joinToString(",") + "]"
 
+    /**
+     * search-history.json with YouTube Music rows: its own address, and its header with a
+     * YouTube address. Only the YouTube search is Home's.
+     */
+    val takeoutSearchMixed: String = "[" + listOf(
+        activity("Searched for lofi hip hop", "https://www.youtube.com/results?search_query=lofi+hip+hop", "2026-11-01T10:00:00Z"),
+        activity("Searched for dua lipa", "https://music.youtube.com/search?q=dua+lipa", "2026-11-02T10:00:00Z", header = "YouTube Music"),
+        activity("Searched for queen", "https://www.youtube.com/results?search_query=queen", "2026-11-03T10:00:00Z", header = "YouTube Music")
+    ).joinToString(",") + "]"
+
     private val WORDS = listOf(
         "Sonne", "Berge", "Reise", "Kochen", "Musik", "Physik", "Quanten", "Zug", "Meer", "Wald", "Stadt", "Nacht", "Licht", "Katze",
         "Hund", "Garten", "Brot", "Kaffee", "Schach", "Fußball", "Gitarre", "Klavier", "Sterne", "Mond", "Winter", "Sommer", "Herbst"
@@ -104,6 +114,12 @@ object ImportFixtures {
         // Removed before the export: the link's text is the address, and no channel.
         htmlCell("Watched <a href=\"https://www.youtube.com/watch?v=$GANGNAM\">https://www.youtube.com/watch?v=$GANGNAM</a><br>Mar 8, 2018, 3:30:00 PM CET<br>") +
         htmlCell("Searched for <a href=\"https://www.google.com/search?q=weather\">weather</a><br>Mar 8, 2018, 3:00:00 PM CET<br>", header = "Search") +
+        "</div></body></html>"
+
+    /** search-history.html: a YouTube search and a YouTube Music one. */
+    val takeoutSearchHtml: String = "<!DOCTYPE html><html><head></head><body><div class=\"mdl-grid\">" +
+        htmlCell("Searched for <a href=\"https://www.youtube.com/results?search_query=kurzgesagt\">kurzgesagt</a><br>Mar 8, 2018, 5:14:40\u202FPM CET<br>") +
+        htmlCell("Searched for <a href=\"https://music.youtube.com/search?q=dua+lipa\">dua lipa</a><br>Mar 8, 2018, 5:20:00\u202FPM CET<br>", header = "YouTube Music") +
         "</div></body></html>"
 
     val subscriptionsEn = "Channel Id,Channel Url,Channel Title\n" +

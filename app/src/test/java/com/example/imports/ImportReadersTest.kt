@@ -70,6 +70,21 @@ class ImportReadersTest {
     }
 
     @Test
+    fun `YouTube Music searches stay out of Home's searches`() {
+        assertEquals(YouTubeRef.Search("dua lipa", music = true), YouTubeRefs.classify("https://music.youtube.com/search?q=dua+lipa"))
+        assertEquals(YouTubeRef.Search("dua lipa", music = false), YouTubeRefs.classify("https://www.youtube.com/results?search_query=dua+lipa"))
+
+        val json = read(ImportFixtures.takeoutSearchMixed, "search-history.json")
+        assertEquals(setOf("lofi hip hop"), json.searches.keys)
+        assertEquals(2, json.skipped[SkipReason.MUSIC_SEARCH])
+        assertTrue(ImportTexts.body(json.summary(), 0).contains("Not imported: 2 YouTube Music searches."))
+
+        val html = read(ImportFixtures.takeoutSearchHtml, "search-history.html")
+        assertEquals(setOf("kurzgesagt"), html.searches.keys)
+        assertEquals(1, html.skipped[SkipReason.MUSIC_SEARCH])
+    }
+
+    @Test
     fun `a translated prefix and suffix are learned from the titles (German stand-in, real words unverified)`() {
         val c = read(ImportFixtures.takeoutWrapped(25) { "Du hast $it angesehen" }, "Wiedergabeverlauf.json")
         val titles = ImportFixtures.titles(25)

@@ -120,4 +120,28 @@ class YouTubeMusicHomeTest {
         assertNull(shelf.more)
         assertNotNull(YouTubeMusicHome.restore(YouTubeMusicHome.save(YtmHomeState(shelves = p.shelves))))
     }
+
+    @Test
+    fun searchSuggestionsAreReadFromTheLiveAnswer() {
+        // music/get_search_suggestions for "dua", signed out, 25 Dec 2026 (tracking values and
+        // the visitor's context taken out): six text suggestions, then artist and song rows.
+        val root = JSONObject(javaClass.classLoader!!.getResource("search/ytm_suggestions_dua.json")!!.readText())
+        assertEquals(
+            listOf("dua lipa", "duality slipknot", "dua lipa training season", "duality", "dua lipa levitating", "dua lipa elton john"),
+            YouTubeMusicHome.parseSuggestions(root)
+        )
+    }
+
+    @Test
+    fun searchSuggestionsWithoutAQueryUseTheirText() {
+        val root = JSONObject(
+            """{"contents":[{"searchSuggestionsSectionRenderer":{"contents":[
+              {"searchSuggestionRenderer":{"suggestion":{"runs":[{"text":"abb","bold":true},{"text":"a gold"}]}}},
+              {"searchSuggestionRenderer":{"suggestion":{"runs":[{"text":"abba gold"}]},"navigationEndpoint":{"searchEndpoint":{"query":"abba gold"}}}},
+              {"searchSuggestionRenderer":{"suggestion":{"runs":[{"text":" "}]}}},
+              {"musicResponsiveListItemRenderer":{"flexColumns":[]}}]}}]}"""
+        )
+        assertEquals(listOf("abba gold"), YouTubeMusicHome.parseSuggestions(root))
+        assertTrue(YouTubeMusicHome.parseSuggestions(JSONObject("{}")).isEmpty())
+    }
 }

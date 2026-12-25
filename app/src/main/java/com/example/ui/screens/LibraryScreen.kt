@@ -104,6 +104,8 @@ fun LibraryScreen(
     onDeleteHistoryEntry: (String) -> Unit,
     onClearHistory: () -> Unit,
     onToggleHistoryPaused: (Boolean) -> Unit,
+    /** History's "Search history · Clear": Home's and the Music tab's recent searches. */
+    onClearSearches: () -> Unit = {},
     onCreatePlaylist: (String) -> Unit,
     onRenamePlaylist: (Long, String) -> Unit,
     onDeletePlaylist: (Long) -> Unit,
@@ -158,6 +160,7 @@ fun LibraryScreen(
             onDelete = onDeleteHistoryEntry,
             onClear = onClearHistory,
             onTogglePaused = onToggleHistoryPaused,
+            onClearSearches = onClearSearches,
             onDownload = onDownload,
             modifier = modifier
         )
@@ -449,10 +452,12 @@ private fun HistoryList(
     onDelete: (String) -> Unit,
     onClear: () -> Unit,
     onTogglePaused: (Boolean) -> Unit,
+    onClearSearches: () -> Unit,
     onDownload: (DownloadTarget) -> Unit,
     modifier: Modifier
 ) {
     var confirmClear by remember { mutableStateOf(false) }
+    var confirmSearchClear by remember { mutableStateOf(false) }
     Column(modifier = modifier.fillMaxSize()) {
         TitleBar("History", onBack) {
             IconButton(onClick = { confirmClear = true }, enabled = history.isNotEmpty()) {
@@ -467,6 +472,16 @@ private fun HistoryList(
         ) {
             Text("Pause history", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
             FlareSwitch(checked = historyPaused, onCheckedChange = onTogglePaused, modifier = Modifier.testTag("history_pause_switch"))
+        }
+        // Searches are kept apart from watch history, as in the YouTube apps.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Search history", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            TextButton(onClick = { confirmSearchClear = true }, modifier = Modifier.testTag("clear_search_history")) { Text("Clear") }
         }
         if (history.isEmpty()) {
             EmptyState(Icons.Default.History, "No history", "Videos you watch appear here.")
@@ -513,6 +528,23 @@ private fun HistoryList(
                 }) { Text("Clear") }
             },
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } }
+        )
+    }
+    if (confirmSearchClear) {
+        AlertDialog(
+            onDismissRequest = { confirmSearchClear = false },
+            title = { Text("Clear search history?") },
+            text = { Text("This removes your recent searches on Home and in the Music tab. Home's also go from the devices you sync with.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onClearSearches()
+                        confirmSearchClear = false
+                    },
+                    modifier = Modifier.testTag("clear_search_history_confirm")
+                ) { Text("Clear") }
+            },
+            dismissButton = { TextButton(onClick = { confirmSearchClear = false }) { Text("Cancel") } }
         )
     }
 }

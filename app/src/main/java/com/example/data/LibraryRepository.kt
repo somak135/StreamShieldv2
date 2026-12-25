@@ -357,6 +357,12 @@ class LibraryRepository(
         sync.searchChanged(query)
     }
 
+    /** "Clear search history": all of Home's searches, here and (sync's `clear` record) on the other devices. */
+    suspend fun clearSearches() {
+        dao.clearSearches()
+        sync.searchesCleared()
+    }
+
     // ---- imports (com.example.imports.ImportWriter) -------------------------------------------
     // Called inside the writer's batch transactions. Rows are read a batch at a time, only what
     // changed is written and recorded for sync, so importing the same file again sends nothing.
