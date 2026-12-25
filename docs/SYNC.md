@@ -164,6 +164,11 @@ address. They cannot read your library.
   brackets. If you ask for help, include that part.
 - **"No connection to the post box"**: your phone or computer is offline, or the post box was
   deleted in Cloudflare. Your devices keep working and catch up when they reach it again.
+- **"Could not reach the post box at …"** while joining: the code names an address this phone or
+  computer cannot open. A test post box on an emulator (`http://10.0.2.2:…`) or another
+  computer's `localhost` is out of reach from anywhere else. Nothing was changed; check that the
+  address opens from this device, or make a new code from a device that uses a reachable post box,
+  then try again.
 - **"This code was already used"**: make a new code on the computer and scan that.
 - **"Nothing to paste yet. Copy the code on your other device…"**: copy the code first (Copy
   code on a phone, Copy next to the code on a computer), then tap **Paste a code** again.

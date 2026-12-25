@@ -335,9 +335,23 @@ installs on a phone over USB.
 - **Opening a video without a reload (tier 2).** `BrowserController.open` asks the loaded
   m.youtube.com page to open a video itself (`window.__streamShield.openInPage`: a click on a
   temporary `/watch?v=…` link, which YouTube's router handles like a tapped related video).
-  'same' (already showing) only expands and plays; 'no' (another site, Shorts, no app shell yet)
-  and an address that has not changed after 1.5 s fall back to `load`. YouTube honours `&t=`, so
-  resume needs nothing more. An in-page open must count as "the new page started"
+  'same' (already showing) expands and plays, and seeks first when the open's time was asked for
+  (below); 'no' (another site, Shorts, no app shell yet) and an address that has not changed
+  after 1.5 s fall back to `load`. YouTube honours `&t=`, so resume needs nothing more.
+  **An asked time** (`PlayerOpen(url, seekIfShown)`, set where the open starts; the owner's
+  decision, 25 Dec 2026: tapping a Continue card jumps to the card's time even when that video is
+  already loaded on the phone). Only a time asked for moves a video that is showing: a Continue
+  card (`openContinueOffer`) and a link that names a time (`t=` / `start=`: shared, pasted or
+  searched links, a link tapped in a YouTube page, a YouTube Music song link). The app's own
+  resume point and the positions History and Continue watching rows pass (`openVideo`, `withResume`,
+  the queue, `playSong`) never do; nothing moves on its own, as two browser tabs on one video do
+  not follow each other. On 'same' the page runs `seekWhenReady` (at once, or when a video still
+  loading can seek) and then `play()`. On 'watching' (still bringing the video from an earlier
+  in-page open; `comingOpen` remembers that open's start time, set on 'ok') an asked time that
+  differs from it loads the page at that time: a seek would land on the old video or race
+  YouTube's own start (YouTube Music also gets `seekAfterLoad` / `startSongAfterLoad`). The
+  choices are `InPageAnswer` (pure, tested without a WebView) with `ResumeRule.startSec` (reads
+  `t=83s`, `1m23s`, `1h2m`, `83`, `start=83`), `seekWhenShown` and `reloadWhileComing`. An in-page open must count as "the new page started"
   (`onOpenedInPage` sets `lastOpen.pageStartedAt`), or the placeholder ignores the first-frame
   report. YouTube reports such a video as playing while it still buffers (~0.6 s), so placeholder
   fallbacks keyed on "playing" must be longer than that (1.5 s; the page fallback is 1.8 s).
@@ -493,7 +507,11 @@ installs on a phone over USB.
   before a build, and stop the other daemon. The cure was `adb emu kill` and a cold boot; the app's
   data was put back with the network off, so nothing synced or fetched over it.
 - **Layout after PiP/fullscreen.** YouTube sizes its player in JavaScript. After PiP or fullscreen
-  transitions, call `nudgeLayout()` or the player stays cropped.
+  transitions, call `nudgeLayout()` or the player stays cropped. Closing the PiP window stops the
+  app before (Android 17) or just after PiP ends, so the nudge for leaving PiP can run while the
+  page still has the PiP window's size; `shield.js` nudges once more when the app is shown after a
+  PiP that ended while hidden (either order; a PiP expanded to the app is not nudged again later).
+  Without it the paused video once stayed smaller than its slot (a black strip right and below).
 - **Two pages, one player.** Only the player page plays. The browse page refuses playback and
   hands video taps over; the player page hands channel, playlist and search links to the browse
   page. Keep the routing in `shield.js` and the URL fallbacks in both controllers in step.
@@ -881,6 +899,13 @@ installs on a phone over USB.
   `customIndexColumn`, and an empty `musicShelfRenderer` (Charts' country menu). None of these
   pages had continuations. The pages lie over the music home (which keeps its place) and must
   take every touch, or taps fall through to the home's cards. Kept in memory 30 min (12 pages).
+- **YouTube Music's own ⌄ on a song** (`browser/MusicMinimize.kt`, shield.js `onMusicMinimize`,
+  25 Dec 2026). For a song the app opened, YouTube Music's minimize showed its website home with
+  its own player bar in the Music tab (a second music home), and Back there opened the song
+  again. The page stops the tap on the arrow and reports it (a no-op bridge method on the browse
+  and Shorts pages too); the app does what its Back does: back to the YouTube Music page the song
+  was opened from in this visit (a search, an album, YouTube Music's home), else the app's music
+  home with the song in its mini-player. An earlier song before it is never gone back to.
 - **"Use the app" prompts.** YouTube Music shows them after a page load (pull-to-refresh, coming
   back to the app, autoplay opening the next song's page). `dismissAppUpsell` finds them by the
   app button's label or by a small dialog's own text about the app and presses its own Not now /
@@ -1296,6 +1321,10 @@ installs on a phone over USB.
     key's): with one stored key, anything less made two cards take turns. A newer watching is a
     new offer. Opening the card stores the key too. A card's "N min ago" counts to the last look
     (`ContinueOffer.checkedAt`).
+  - **Continue jumps** (owner, 25 Dec 2026). Opening the card passes `seekIfShown = true`, so the
+    video jumps to the card's time even when the same video is already loaded on the phone
+    (paused, minimized, or its mini-player closed); see "Opening a video without a reload".
+    Nothing else moves a showing video on its own.
   - **Where it runs.** `SyncDao.newestWatches(5)` (one query: watch_entries, videos,
     sync_records) through `SyncEngine.continueOffer`, which answers "sync off" without touching
     the database; no SPEC, schema or record change. The ViewModel looks on a sync that applied
@@ -1623,6 +1652,17 @@ installs on a phone over USB.
     `-PwebviewDebug=true`) also reach a post box on the PC over http at 10.0.2.2, localhost or
     127.0.0.1 (`network_security_config_local.xml`, picked by a manifest placeholder in
     `app/build.gradle.kts`; `SyncCodec.LOCAL_HTTP_ALLOWED` must match it).
+  - **A post box named by a code may not be reachable** (an emulator's `http://10.0.2.2:…`, another
+    computer's `localhost`). Calls to an address taken from a code have short limits, so joining
+    ends with a plain error instead of waiting: the phone's `joinFromInvite` and `sendToJoiner` get
+    a 20 s whole-call limit (`SyncEngine.Config.codeCallTimeoutMs`, covering several addresses of a
+    name and the DNS fallback); the extension's join check and its answer to a join code use
+    `CODE_ADDRESS_TIMEOUTS` (15 s for the answer and for idle, under the 30 s after which Chrome may
+    stop an MV3 service worker) and throw `UnreachablePostBoxError` (`unreachable`). Text: "Could
+    not reach the post box at <address>. Check that this phone|computer can open it, then try
+    again." Nothing changes before that check, and a computer's post box failing does not write the
+    phone's own sync error line. An address the user typed keeps the old "No connection" message.
+    SPEC is unchanged.
   - Nothing brings androidx.fragment 1.0.0 since the code scanner is ZXing's (December 2026). If
     a dependency brings it again, lint stops the fast build
     (InvalidFragmentVersionForActivityResult); the commented-out constraint in

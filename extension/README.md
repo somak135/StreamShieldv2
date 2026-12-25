@@ -125,6 +125,13 @@ Then:
   Add a device, paste it under "Another browser" and click **Add**; when both show the same six
   digits, click **Yes, join** here.
 
+Calls to a post box that a code names (the join's first check, the answer to another browser's
+join code) get 15 s limits (`CODE_ADDRESS_TIMEOUTS` in `engine.js`: answer and idle, under the 30 s
+after which Chrome may stop an MV3 service worker). A failure throws `UnreachablePostBoxError`
+(`unreachable`; background `guarded()` passes its message on): "Could not reach the post box at
+<address>. Check that this computer can open it, then try again." Nothing is changed before that
+check, and **Yes, join** works again once the address answers. SPEC is unchanged.
+
 ## How it is built
 
 | Path | |

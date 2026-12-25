@@ -163,6 +163,9 @@ left to Chromium's normal background throttling.
   the still of the video shown over the first full-screen frames.
 - `FullscreenDragLayout.kt`: holds the full-screen view and leaves full screen on a downward
   swipe on the video (not in the top and bottom bands, where the controls are).
+- `InPageAnswer.kt`: what `BrowserController.open` does with the page's answer to an in-page open
+  ('ok', 'same', 'watching', else load), including when an asked time moves a video that shows.
+- `MusicMinimize.kt`: where YouTube Music's own down arrow on a song goes (back, or the music home).
 - `PageLoadRetry.kt`: loads a YouTube page again after its loading failed on a network error
   (see the controllers).
 - `YouTubePageTheme.kt`: sets the light/dark bit in YouTube's `PREF` cookie (`f6`, 0x40000000),

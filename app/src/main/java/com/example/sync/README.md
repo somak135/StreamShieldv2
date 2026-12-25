@@ -99,6 +99,15 @@ another app cannot hand the phone a code. Plain `http://` post boxes work only i
 (debug, or any build made with `-PwebviewDebug=true`) and only to 10.0.2.2, localhost and
 127.0.0.1; the phone's builds take https only.
 
+An address taken from a code (an invitation, or a computer's join code answered through the post
+box) may not be reachable from this phone (an emulator's `http://10.0.2.2:…` on another device, a
+computer's `localhost`). `joinFromInvite` and `sendToJoiner` therefore run under a whole-call limit
+(`SyncEngine.Config.codeCallTimeoutMs`, 20 s: OkHttp's 15 s connect / 30 s read limits could add up
+over several addresses of a name and the DNS fallback) and fail with "Could not reach the post box
+at <address>. Check that this phone can open it, then try again." Nothing is changed first, and a
+computer's post box failing does not set the phone's own sync error line. An address the user typed
+keeps the old "No connection to the post box." message.
+
 `SyncBudget` (in `SyncEngine.kt`) is 25,000 records: the most a library's synced part may hold to
 start, join or grow by an import. A snapshot is four parts of 1.5 MB and a sealed watch record
 measured 134-194 characters, so about 35,000-45,000 fit, and a library that does not fit never

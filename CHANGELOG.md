@@ -31,6 +31,14 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **Joining through a post box that cannot be reached.** Joining with a code that names a post box
+  this phone or computer cannot open (an emulator's or another computer's local test post box)
+  now ends within 15-20 seconds with "Could not reach the post box at <address>…" instead of
+  waiting, and changes nothing; Join works once the address answers.
+- **Music tab: YouTube Music's down arrow.** On a song, the arrow now does what Back does: back to
+  the YouTube Music page the song was opened from, or the music home with the song in the
+  mini-player (it showed a second music home before). Also: the video no longer stays smaller than
+  its slot after the PiP window was closed.
 - **Music tab search history.** The Music tab's search now shows your recent music searches (its
   own list, newest 8 shown, each with an X), kept on this phone and apart from Home's YouTube
   searches; music searches no longer go into Home's synced search history. Tapping an artist or
@@ -79,7 +87,10 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
   the extension's library Home and in its popup): "Continue <title>", where you stopped and on
   which device. It never offers a Short, and a video you watched to the end before and have now
   stopped part way on another device is offered (it judges "finished" by where you left it, not
-  by the furthest point ever reached). Continue opens it from there; ✕ hides it, along with older
+  by the furthest point ever reached). Continue opens it from there, also when that video is
+  already loaded on the phone (it jumps to the card's time; only a time you asked for, a card or a
+  link that names one, moves a video that is showing; History and Continue watching rows keep
+  their place, and nothing moves on its own); ✕ hides it, along with older
   videos from that hour. Settings → Sync → Continue from other devices turns it off. No notification. A video
   paused while StreamShield is in the background is sent to your other devices at once (not songs
   or finished videos, so listening in the background costs no extra sync).
