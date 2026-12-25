@@ -476,6 +476,14 @@ class ShortsPageController(
         /** As [onOpenFailed]: only the player page's opens are watched. */
         @JavascriptInterface
         fun onOpenArrived(json: String?) = Unit
+
+        /** Shorts have no Lyrics sheet: only the player page names songs' lyrics. */
+        @JavascriptInterface
+        fun onLyricsInfo(json: String?) = Unit
+
+        /** Only the player page gets the Lyrics sheet's line times. */
+        @JavascriptInterface
+        fun onLyricLine(json: String?) = Unit
     }
 
     private inner class Client(owner: WebView, scope: CoroutineScope) : WebViewClient() {

@@ -127,6 +127,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.example.browser.BrowserController
 import com.example.browser.YouTubePageTheme
 import com.example.browser.BrowsePageController
@@ -136,6 +137,7 @@ import com.example.data.WebVideoState
 import com.example.data.OfflineStatus
 import com.example.offline.OfflinePlayerController
 import com.example.ui.PlaybackSource
+import com.example.ui.LyricsAvailability
 import com.example.ui.components.DownloadQualitySheet
 import com.example.ui.components.NowPlayingDownloadStrip
 import com.example.ui.screens.BrowsePageScreen
@@ -838,6 +840,8 @@ fun StreamShieldApp(
     val webPull by viewModel.webPull.collectAsStateWithLifecycle()
     val webRefreshing by viewModel.webRefreshing.collectAsStateWithLifecycle()
     val pendingVideo by viewModel.pendingVideo.collectAsStateWithLifecycle()
+    // Only whether the Lyrics sheet is open: its lines and the line playing are read in LyricsSheetHost.
+    val lyricsOpen by viewModel.lyricsOpen.collectAsStateWithLifecycle()
     val unsubscribeRequest by viewModel.unsubscribeRequest.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
@@ -1022,6 +1026,15 @@ fun StreamShieldApp(
                 browserState.url.startsWith(MUSIC_HOME_URL)
             val tabsUnderPage = musicMode || (playerExpanded && !videoPage)
             val musicPlaying = musicMode && videoState.videoId.isNotBlank() && videoState.isMusicPage
+            // The Lyrics sheet shows over YouTube Music's page while a song plays there, or over the
+            // player for downloads; anywhere else (another tab, PiP, the player minimized) it closes.
+            val lyricsCanOpen = LyricsAvailability.canOpen(videoState, playbackSource, preferences)
+            val lyricsOnWeb = lyricsOpen && musicPlaying && !isInPipMode
+            val lyricsOnOffline = lyricsOpen && offlineActive && offlineExpanded && !isInPipMode
+            LaunchedEffect(lyricsOpen, lyricsOnWeb, lyricsOnOffline) {
+                if (lyricsOpen && !lyricsOnWeb && !lyricsOnOffline) viewModel.closeLyrics()
+            }
+            val toggleLyrics = { if (lyricsOpen) viewModel.closeLyrics() else viewModel.openLyrics() }
 
             // The tabs: hidden behind an open video (kept until the player has slid over them,
             // and while it is pulled down) and in the Music tab, where YouTube Music's page shows.
@@ -1104,7 +1117,9 @@ fun StreamShieldApp(
                                     title = videoState.title,
                                     onDownload = viewModel::downloadCurrent,
                                     sleepLabel = sleepLabel,
-                                    onSleep = viewModel::openSleepSheet
+                                    onSleep = viewModel::openSleepSheet,
+                                    onLyrics = if (lyricsCanOpen) toggleLyrics else null,
+                                    lyricsOpen = lyricsOnWeb
                                 )
                             }
                             // A download playing (or paused) keeps its mini-player in the Music tab.
@@ -1154,6 +1169,20 @@ fun StreamShieldApp(
                         com.example.ui.components.BotCheckMessage(
                             onRetry = { viewModel.retryBotCheck()?.let(browser::load) },
                             onClose = viewModel::dismissBotCheck
+                        )
+                    }
+                },
+                lyricsSheet = {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = lyricsOnWeb,
+                        enter = androidx.compose.animation.slideInVertically(tween(Motion.PLAYER_MIN_MAX_MS, easing = DecelerateEasing)) { it },
+                        exit = androidx.compose.animation.slideOutVertically(tween(220)) { it }
+                    ) {
+                        LyricsSheetHost(
+                            viewModel = viewModel,
+                            isPlaying = videoState.isPlaying,
+                            onSeek = browser::seekToMs,
+                            positionMs = null
                         )
                     }
                 },
@@ -1506,7 +1535,23 @@ fun StreamShieldApp(
                     onEnterPip = onEnterPip,
                     modifier = Modifier.zIndex(3f),
                     sleepLabel = sleepLabel,
-                    onOpenSleepTimer = viewModel::openSleepSheet
+                    onOpenSleepTimer = viewModel::openSleepSheet,
+                    onLyrics = if (lyricsCanOpen) toggleLyrics else null,
+                    lyricsOpen = lyricsOnOffline,
+                    lyricsSheet = {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = lyricsOnOffline,
+                            enter = androidx.compose.animation.slideInVertically(tween(Motion.PLAYER_MIN_MAX_MS, easing = DecelerateEasing)) { it },
+                            exit = androidx.compose.animation.slideOutVertically(tween(220)) { it }
+                        ) {
+                            LyricsSheetHost(
+                                viewModel = viewModel,
+                                isPlaying = videoState.isPlaying,
+                                onSeek = { ms -> offline.player.seekTo(ms) },
+                                positionMs = { offline.player.currentPosition }
+                            )
+                        }
+                    }
                 )
             }
 
@@ -1626,6 +1671,7 @@ fun StreamShieldApp(
                     blockCounts = blockCounts,
                     lastStart = lastStart,
                     pipStats = PipStats(videoState.pipBlockedPauses, videoState.pipSystemPauses, videoState.pipStalls),
+                    lyricsLine = com.example.lyrics.LyricsService.lastLookupLine(),
                     qualityLine = VideoQuality.diagnosticsLine(
                         asked = videoState.qualityAsked,
                         low = videoState.qualityLow,
@@ -1658,6 +1704,7 @@ fun StreamShieldApp(
                     onToggleAutoplay = viewModel::toggleAutoplay,
                     onToggleHideShorts = viewModel::toggleHideShorts,
                     onToggleOriginalAudio = viewModel::toggleOriginalAudio,
+                    onToggleSyncedLyrics = viewModel::toggleSyncedLyrics,
                     onToggleShowStartTime = viewModel::toggleShowStartTime,
                     askTrace = askTrace,
                     geminiHasKey = geminiHasKey,
@@ -1983,4 +2030,49 @@ private fun downloadsSummary(items: List<OfflineItemEntity>): String {
         if (active > 0) add("$active in progress")
     }
     return if (manual == 0 && smart == 0 && active == 0) "Nothing downloaded yet" else parts.joinToString(" · ")
+}
+
+/**
+ * The Lyrics sheet with its state, read here and not at the app's top level (a line change
+ * redraws only the sheet). [positionMs]: the player for downloads, whose position is read every
+ * 200 ms while the sheet shows and the app is in front (never in the background or PiP); null
+ * for YouTube Music, whose page reports the line itself.
+ */
+@Composable
+private fun LyricsSheetHost(
+    viewModel: StreamShieldViewModel,
+    isPlaying: Boolean,
+    onSeek: (Long) -> Unit,
+    positionMs: (() -> Long)?
+) {
+    val current by viewModel.lyrics.collectAsStateWithLifecycle()
+    // While the sheet slides away after closing, it keeps showing what it showed.
+    val lastOpen = remember { arrayOf(current) }
+    if (current.open) lastOpen[0] = current
+    val state = lastOpen[0]
+    val pageLine by viewModel.lyricLine.collectAsStateWithLifecycle()
+    var playerLine by remember { mutableIntStateOf(-1) }
+    if (positionMs != null) {
+        val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+        val lyrics = state.lyrics
+        LaunchedEffect(lyrics, lifecycle) {
+            playerLine = -1
+            val times = lyrics?.takeIf { it.synced && it.lines.isNotEmpty() }?.times ?: return@LaunchedEffect
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    playerLine = com.example.lyrics.LyricsLines.indexAt(times, positionMs() + com.example.lyrics.LyricsLines.LEAD_MS)
+                    delay(200)
+                }
+            }
+        }
+    }
+    com.example.ui.components.LyricsSheet(
+        state = state,
+        line = if (positionMs != null) playerLine else pageLine,
+        isPlaying = isPlaying,
+        onClose = viewModel::closeLyrics,
+        onSeek = onSeek,
+        onTogglePlay = { PlaybackCommands.send(PlaybackCommand.TOGGLE) },
+        onRetry = viewModel::retryLyrics
+    )
 }

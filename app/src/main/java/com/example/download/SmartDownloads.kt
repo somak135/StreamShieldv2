@@ -234,7 +234,11 @@ object SmartDownloads {
         OfflineDownloader.deleteFiles(context, item)
         dao.deleteItem(item.id)
         // The cover image is shared with a regular download of the same video, if there is one.
-        if (dao.allItems().none { it.videoId == item.videoId }) OfflineStorage.deleteThumbnail(context, item.videoId)
+        if (dao.allItems().none { it.videoId == item.videoId }) {
+            OfflineStorage.deleteThumbnail(context, item.videoId)
+            // Lyrics kept with the download go with it.
+            com.example.lyrics.LyricsService.get(context).dropDownload(item.videoId)
+        }
     }
 
     private fun newSmartItem(r: RankedSong, now: Long) = OfflineItemEntity(

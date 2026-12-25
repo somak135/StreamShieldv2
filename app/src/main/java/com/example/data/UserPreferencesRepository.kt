@@ -66,6 +66,12 @@ data class ShieldPreferencesState(
      */
     val originalAudio: Boolean = true,
     /**
+     * "Synced lyrics" (Settings → Playback): a Lyrics button on songs (YouTube Music and
+     * downloads) and its sheet, looked up from LRCLIB, else YouTube Music (com.example.lyrics).
+     * On by default (the owner's choice); off, there is no button and no lyrics request.
+     */
+    val syncedLyrics: Boolean = true,
+    /**
      * "Video quality" on Wi-Fi and on mobile data ([VideoQuality], [NetworkKind]): Auto (YouTube's
      * own choice, the default) or a quality videos on m.youtube.com play in (shield.js).
      */
@@ -206,6 +212,7 @@ class UserPreferencesRepository(private val context: Context) {
         val AUTOPLAY = booleanPreferencesKey("autoplay")
         val HIDE_SHORTS = booleanPreferencesKey("hide_shorts")
         val ORIGINAL_AUDIO = booleanPreferencesKey("original_audio")
+        val SYNCED_LYRICS = booleanPreferencesKey("synced_lyrics")
         /** [VideoQuality.key]s. */
         val QUALITY_WIFI = stringPreferencesKey("quality_wifi")
         val QUALITY_MOBILE = stringPreferencesKey("quality_mobile")
@@ -277,6 +284,7 @@ class UserPreferencesRepository(private val context: Context) {
             autoplayEnabled = prefs[Keys.AUTOPLAY] ?: prefs[Keys.LEGACY_AUTO_ADVANCE] ?: true,
             hideShorts = prefs[Keys.HIDE_SHORTS] ?: true,
             originalAudio = prefs[Keys.ORIGINAL_AUDIO] ?: true,
+            syncedLyrics = prefs[Keys.SYNCED_LYRICS] ?: true,
             qualityWifi = VideoQuality.ofWifi(prefs[Keys.QUALITY_WIFI]),
             qualityMobile = VideoQuality.ofMobile(prefs[Keys.QUALITY_MOBILE]),
             autoBackupEnabled = prefs[Keys.AUTO_BACKUP] ?: false,
@@ -375,6 +383,7 @@ class UserPreferencesRepository(private val context: Context) {
         .put("autoplayEnabled", p.autoplayEnabled)
         .put("hideShorts", p.hideShorts)
         .put("originalAudio", p.originalAudio)
+        .put("syncedLyrics", p.syncedLyrics)
         .put("qualityWifi", p.qualityWifi.key)
         .put("qualityMobile", p.qualityMobile.key)
         .put("showStartTime", p.showStartTime)
@@ -418,6 +427,7 @@ class UserPreferencesRepository(private val context: Context) {
             bool("autoplayEnabled", Keys.AUTOPLAY)
             bool("hideShorts", Keys.HIDE_SHORTS)
             bool("originalAudio", Keys.ORIGINAL_AUDIO)
+            bool("syncedLyrics", Keys.SYNCED_LYRICS)
             bool("showStartTime", Keys.SHOW_START_TIME)
             bool("askEnabled", Keys.ASK_ENABLED)
             bool("updateChecks", Keys.UPDATE_CHECKS)
@@ -531,6 +541,10 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setHideShorts(enabled: Boolean) {
         context.dataStore.edit { it[Keys.HIDE_SHORTS] = enabled }
+    }
+
+    suspend fun setSyncedLyrics(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SYNCED_LYRICS] = enabled }
     }
 
     suspend fun setOriginalAudio(enabled: Boolean) {

@@ -1,0 +1,265 @@
+{
+ "responseContext": {
+  "visitorData": "x"
+ },
+ "contents": {
+  "elementRenderer": {
+   "trackingParams": "x",
+   "newElement": {
+    "type": {
+     "componentType": {
+      "model": {
+       "timedLyricsModel": {
+        "lyricsData": {
+         "timedLyricsData": [
+          {
+           "lyricLine": "Line 1"
+          },
+          {
+           "lyricLine": "Line 2"
+          },
+          {
+           "lyricLine": "Line 3"
+          },
+          {
+           "lyricLine": "Line 4"
+          },
+          {
+           "lyricLine": "Line 5"
+          },
+          {
+           "lyricLine": "Line 6"
+          },
+          {
+           "lyricLine": "Line 7"
+          },
+          {
+           "lyricLine": "Line 8"
+          },
+          {
+           "lyricLine": "Line 9"
+          },
+          {
+           "lyricLine": "Line 10"
+          },
+          {
+           "lyricLine": "Line 11"
+          },
+          {
+           "lyricLine": "Line 12"
+          },
+          {
+           "lyricLine": "Line 13"
+          },
+          {
+           "lyricLine": "Line 14"
+          },
+          {
+           "lyricLine": "Line 15"
+          },
+          {
+           "lyricLine": "Line 16"
+          },
+          {
+           "lyricLine": "Line 17"
+          },
+          {
+           "lyricLine": "Line 18"
+          },
+          {
+           "lyricLine": "Line 19"
+          },
+          {
+           "lyricLine": "Line 20"
+          },
+          {
+           "lyricLine": "Line 21"
+          },
+          {
+           "lyricLine": "Line 22"
+          },
+          {
+           "lyricLine": "Line 23"
+          },
+          {
+           "lyricLine": "Line 24"
+          },
+          {
+           "lyricLine": "Line 25"
+          },
+          {
+           "lyricLine": "Line 26"
+          },
+          {
+           "lyricLine": "Line 27"
+          },
+          {
+           "lyricLine": "Line 28"
+          },
+          {
+           "lyricLine": "Line 29"
+          },
+          {
+           "lyricLine": "Line 30"
+          },
+          {
+           "lyricLine": "Line 31"
+          },
+          {
+           "lyricLine": "Line 32"
+          },
+          {
+           "lyricLine": "Line 33"
+          },
+          {
+           "lyricLine": "Line 34"
+          },
+          {
+           "lyricLine": "Line 35"
+          },
+          {
+           "lyricLine": "Line 36"
+          },
+          {
+           "lyricLine": "Line 37"
+          },
+          {
+           "lyricLine": "Line 38"
+          },
+          {
+           "lyricLine": "Line 39"
+          },
+          {
+           "lyricLine": "Line 40"
+          },
+          {
+           "lyricLine": "Line 41"
+          },
+          {
+           "lyricLine": "Line 42"
+          },
+          {
+           "lyricLine": "Line 43"
+          },
+          {
+           "lyricLine": "Line 44"
+          },
+          {
+           "lyricLine": "Line 45"
+          },
+          {
+           "lyricLine": "Line 46"
+          },
+          {
+           "lyricLine": "Line 47"
+          },
+          {
+           "lyricLine": "Line 48"
+          },
+          {
+           "lyricLine": "Line 49"
+          },
+          {
+           "lyricLine": "Line 50"
+          },
+          {
+           "lyricLine": "Line 51"
+          },
+          {
+           "lyricLine": "Line 52"
+          },
+          {
+           "lyricLine": "Line 53"
+          },
+          {
+           "lyricLine": "Line 54"
+          },
+          {
+           "lyricLine": "Line 55"
+          },
+          {
+           "lyricLine": "Line 56"
+          },
+          {
+           "lyricLine": "Line 57"
+          },
+          {
+           "lyricLine": "Line 58"
+          },
+          {
+           "lyricLine": "Line 59"
+          },
+          {
+           "lyricLine": "Line 60"
+          },
+          {
+           "lyricLine": "Line 61"
+          },
+          {
+           "lyricLine": "Line 62"
+          },
+          {
+           "lyricLine": "Line 63"
+          },
+          {
+           "lyricLine": "Line 64"
+          },
+          {
+           "lyricLine": "Line 65"
+          },
+          {
+           "lyricLine": "Line 66"
+          },
+          {
+           "lyricLine": "Line 67"
+          },
+          {
+           "lyricLine": "Line 68"
+          },
+          {
+           "lyricLine": "Line 69"
+          },
+          {
+           "lyricLine": "Line 70"
+          },
+          {
+           "lyricLine": "Line 71"
+          },
+          {
+           "lyricLine": "Line 72"
+          },
+          {
+           "lyricLine": "Line 73"
+          },
+          {
+           "lyricLine": "Line 74"
+          },
+          {
+           "lyricLine": "Line 75"
+          },
+          {
+           "lyricLine": "Line 76"
+          },
+          {
+           "lyricLine": "Line 77"
+          },
+          {
+           "lyricLine": "Line 78"
+          },
+          {
+           "lyricLine": "Line 79"
+          }
+         ],
+         "sourceMessage": "Source: LyricFind",
+         "colorSamplePaletteEntityKey": "x"
+        },
+        "context": {}
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "frameworkUpdates": {}
+}

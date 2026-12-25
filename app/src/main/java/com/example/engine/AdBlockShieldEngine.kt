@@ -98,6 +98,8 @@ object AdBlockShieldEngine {
             .put("autoplay", prefs.autoplayEnabled && !shorts)
             .put("hold", hold && player)
             .put("ask", ask && player)
+            // "Synced lyrics" on: YouTube Music's page names each song's Lyrics tab (onLyricsInfo).
+            .put("lyrics", prefs.syncedLyrics && player)
             // Both pages: Shorts and translated titles are in search results and channels too.
             // The Shorts tab shows Shorts whatever the setting (it is there only when it is off).
             .put("hideShorts", prefs.hideShorts && !shorts)

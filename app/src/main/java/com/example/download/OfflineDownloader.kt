@@ -9,6 +9,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.schabi.newpipe.extractor.stream.StreamInfo
@@ -152,6 +153,11 @@ class OfflineDownloader(
             )
             onProgress(title, 1f)
             cleanTemp(tempBase)
+            // A song's lyrics are kept with it, for playing without a connection ("Synced lyrics" on).
+            if (item.isMusic) {
+                val seconds = if (duration > 0) duration.toInt() else item.durationSec
+                keepLyrics(com.example.lyrics.LyricsSong(item.videoId, title, channel, seconds))
+            }
             return DownloadOutcome.DONE
         } catch (e: CancellationException) {
             // Stopped (user deleted it, or the conditions for the work are gone): resume later.
@@ -167,6 +173,24 @@ class OfflineDownloader(
             dao.updateStatus(itemId, OfflineStatus.FAILED.name, DownloadErrors.describe(e))
             cleanTemp(tempBase)
             return DownloadOutcome.FAILED
+        }
+    }
+
+    /**
+     * One lyrics lookup for a downloaded song (none with "Synced lyrics" off). Never fails the
+     * download, which is saved already: a stop meanwhile (cancellation included) only skips the
+     * lyrics, which the sheet looks up when it opens. Deleted during the lookup (a smart
+     * download's worker is not stopped by a delete), nothing is kept.
+     */
+    private suspend fun keepLyrics(song: com.example.lyrics.LyricsSong) {
+        try {
+            val prefs = com.example.data.UserPreferencesRepository(context).preferencesFlow.first()
+            if (prefs.syncedLyrics) {
+                com.example.lyrics.LyricsService.get(context).forDownload(song) {
+                    dao.allItems().any { it.videoId == song.videoId }
+                }
+            }
+        } catch (_: Exception) {
         }
     }
 

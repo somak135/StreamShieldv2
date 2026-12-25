@@ -1,0 +1,828 @@
+{
+ "responseContext": {
+  "visitorData": "x"
+ },
+ "contents": {
+  "elementRenderer": {
+   "trackingParams": "x",
+   "newElement": {
+    "type": {
+     "componentType": {
+      "model": {
+       "timedLyricsModel": {
+        "lyricsData": {
+         "timedLyricsData": [
+          {
+           "lyricLine": "♪",
+           "cueRange": {
+            "startTimeMilliseconds": "0",
+            "endTimeMilliseconds": "6540",
+            "metadata": {
+             "id": "0"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 1",
+           "cueRange": {
+            "startTimeMilliseconds": "6540",
+            "endTimeMilliseconds": "8740",
+            "metadata": {
+             "id": "1"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 2",
+           "cueRange": {
+            "startTimeMilliseconds": "8740",
+            "endTimeMilliseconds": "11970",
+            "metadata": {
+             "id": "2"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 3",
+           "cueRange": {
+            "startTimeMilliseconds": "11970",
+            "endTimeMilliseconds": "17060",
+            "metadata": {
+             "id": "3"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 4",
+           "cueRange": {
+            "startTimeMilliseconds": "17060",
+            "endTimeMilliseconds": "17950",
+            "metadata": {
+             "id": "4"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 5",
+           "cueRange": {
+            "startTimeMilliseconds": "17950",
+            "endTimeMilliseconds": "20120",
+            "metadata": {
+             "id": "5"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 6",
+           "cueRange": {
+            "startTimeMilliseconds": "20120",
+            "endTimeMilliseconds": "20250",
+            "metadata": {
+             "id": "6"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 7",
+           "cueRange": {
+            "startTimeMilliseconds": "20250",
+            "endTimeMilliseconds": "25250",
+            "metadata": {
+             "id": "7"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 8",
+           "cueRange": {
+            "startTimeMilliseconds": "25250",
+            "endTimeMilliseconds": "30720",
+            "metadata": {
+             "id": "8"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 9",
+           "cueRange": {
+            "startTimeMilliseconds": "30720",
+            "endTimeMilliseconds": "35950",
+            "metadata": {
+             "id": "9"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 10",
+           "cueRange": {
+            "startTimeMilliseconds": "35950",
+            "endTimeMilliseconds": "41110",
+            "metadata": {
+             "id": "10"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 11",
+           "cueRange": {
+            "startTimeMilliseconds": "41110",
+            "endTimeMilliseconds": "44800",
+            "metadata": {
+             "id": "11"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 12",
+           "cueRange": {
+            "startTimeMilliseconds": "44800",
+            "endTimeMilliseconds": "47680",
+            "metadata": {
+             "id": "12"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 13",
+           "cueRange": {
+            "startTimeMilliseconds": "47680",
+            "endTimeMilliseconds": "52540",
+            "metadata": {
+             "id": "13"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 14",
+           "cueRange": {
+            "startTimeMilliseconds": "52540",
+            "endTimeMilliseconds": "55620",
+            "metadata": {
+             "id": "14"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 15",
+           "cueRange": {
+            "startTimeMilliseconds": "55620",
+            "endTimeMilliseconds": "58340",
+            "metadata": {
+             "id": "15"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 16",
+           "cueRange": {
+            "startTimeMilliseconds": "58340",
+            "endTimeMilliseconds": "61580",
+            "metadata": {
+             "id": "16"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 17",
+           "cueRange": {
+            "startTimeMilliseconds": "61580",
+            "endTimeMilliseconds": "64200",
+            "metadata": {
+             "id": "17"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 18",
+           "cueRange": {
+            "startTimeMilliseconds": "64200",
+            "endTimeMilliseconds": "66930",
+            "metadata": {
+             "id": "18"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 19",
+           "cueRange": {
+            "startTimeMilliseconds": "66930",
+            "endTimeMilliseconds": "69600",
+            "metadata": {
+             "id": "19"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 20",
+           "cueRange": {
+            "startTimeMilliseconds": "69600",
+            "endTimeMilliseconds": "73180",
+            "metadata": {
+             "id": "20"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 21",
+           "cueRange": {
+            "startTimeMilliseconds": "73180",
+            "endTimeMilliseconds": "75140",
+            "metadata": {
+             "id": "21"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 22",
+           "cueRange": {
+            "startTimeMilliseconds": "75140",
+            "endTimeMilliseconds": "77730",
+            "metadata": {
+             "id": "22"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 23",
+           "cueRange": {
+            "startTimeMilliseconds": "77730",
+            "endTimeMilliseconds": "80460",
+            "metadata": {
+             "id": "23"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 24",
+           "cueRange": {
+            "startTimeMilliseconds": "80460",
+            "endTimeMilliseconds": "84440",
+            "metadata": {
+             "id": "24"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 25",
+           "cueRange": {
+            "startTimeMilliseconds": "84440",
+            "endTimeMilliseconds": "85350",
+            "metadata": {
+             "id": "25"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 26",
+           "cueRange": {
+            "startTimeMilliseconds": "85350",
+            "endTimeMilliseconds": "87080",
+            "metadata": {
+             "id": "26"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 27",
+           "cueRange": {
+            "startTimeMilliseconds": "87080",
+            "endTimeMilliseconds": "89000",
+            "metadata": {
+             "id": "27"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 28",
+           "cueRange": {
+            "startTimeMilliseconds": "89000",
+            "endTimeMilliseconds": "91720",
+            "metadata": {
+             "id": "28"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 29",
+           "cueRange": {
+            "startTimeMilliseconds": "91720",
+            "endTimeMilliseconds": "95870",
+            "metadata": {
+             "id": "29"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 30",
+           "cueRange": {
+            "startTimeMilliseconds": "95870",
+            "endTimeMilliseconds": "99700",
+            "metadata": {
+             "id": "30"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 31",
+           "cueRange": {
+            "startTimeMilliseconds": "99700",
+            "endTimeMilliseconds": "102430",
+            "metadata": {
+             "id": "31"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 32",
+           "cueRange": {
+            "startTimeMilliseconds": "102430",
+            "endTimeMilliseconds": "105000",
+            "metadata": {
+             "id": "32"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 33",
+           "cueRange": {
+            "startTimeMilliseconds": "105000",
+            "endTimeMilliseconds": "107210",
+            "metadata": {
+             "id": "33"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 34",
+           "cueRange": {
+            "startTimeMilliseconds": "107210",
+            "endTimeMilliseconds": "108420",
+            "metadata": {
+             "id": "34"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 35",
+           "cueRange": {
+            "startTimeMilliseconds": "108420",
+            "endTimeMilliseconds": "109820",
+            "metadata": {
+             "id": "35"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 36",
+           "cueRange": {
+            "startTimeMilliseconds": "109820",
+            "endTimeMilliseconds": "111190",
+            "metadata": {
+             "id": "36"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 37",
+           "cueRange": {
+            "startTimeMilliseconds": "111190",
+            "endTimeMilliseconds": "113950",
+            "metadata": {
+             "id": "37"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 38",
+           "cueRange": {
+            "startTimeMilliseconds": "113950",
+            "endTimeMilliseconds": "116760",
+            "metadata": {
+             "id": "38"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 39",
+           "cueRange": {
+            "startTimeMilliseconds": "116760",
+            "endTimeMilliseconds": "119380",
+            "metadata": {
+             "id": "39"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 40",
+           "cueRange": {
+            "startTimeMilliseconds": "119380",
+            "endTimeMilliseconds": "122090",
+            "metadata": {
+             "id": "40"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 41",
+           "cueRange": {
+            "startTimeMilliseconds": "122090",
+            "endTimeMilliseconds": "124750",
+            "metadata": {
+             "id": "41"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 42",
+           "cueRange": {
+            "startTimeMilliseconds": "124750",
+            "endTimeMilliseconds": "127270",
+            "metadata": {
+             "id": "42"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 43",
+           "cueRange": {
+            "startTimeMilliseconds": "127270",
+            "endTimeMilliseconds": "130080",
+            "metadata": {
+             "id": "43"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 44",
+           "cueRange": {
+            "startTimeMilliseconds": "130080",
+            "endTimeMilliseconds": "132840",
+            "metadata": {
+             "id": "44"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 45",
+           "cueRange": {
+            "startTimeMilliseconds": "132840",
+            "endTimeMilliseconds": "135580",
+            "metadata": {
+             "id": "45"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 46",
+           "cueRange": {
+            "startTimeMilliseconds": "135580",
+            "endTimeMilliseconds": "138140",
+            "metadata": {
+             "id": "46"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 47",
+           "cueRange": {
+            "startTimeMilliseconds": "138140",
+            "endTimeMilliseconds": "140890",
+            "metadata": {
+             "id": "47"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 48",
+           "cueRange": {
+            "startTimeMilliseconds": "140890",
+            "endTimeMilliseconds": "143620",
+            "metadata": {
+             "id": "48"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 49",
+           "cueRange": {
+            "startTimeMilliseconds": "143620",
+            "endTimeMilliseconds": "146160",
+            "metadata": {
+             "id": "49"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 50",
+           "cueRange": {
+            "startTimeMilliseconds": "146160",
+            "endTimeMilliseconds": "149870",
+            "metadata": {
+             "id": "50"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 51",
+           "cueRange": {
+            "startTimeMilliseconds": "149870",
+            "endTimeMilliseconds": "151790",
+            "metadata": {
+             "id": "51"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 52",
+           "cueRange": {
+            "startTimeMilliseconds": "151790",
+            "endTimeMilliseconds": "154360",
+            "metadata": {
+             "id": "52"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 53",
+           "cueRange": {
+            "startTimeMilliseconds": "154360",
+            "endTimeMilliseconds": "157100",
+            "metadata": {
+             "id": "53"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 54",
+           "cueRange": {
+            "startTimeMilliseconds": "157100",
+            "endTimeMilliseconds": "160330",
+            "metadata": {
+             "id": "54"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 55",
+           "cueRange": {
+            "startTimeMilliseconds": "160330",
+            "endTimeMilliseconds": "162590",
+            "metadata": {
+             "id": "55"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 56",
+           "cueRange": {
+            "startTimeMilliseconds": "162590",
+            "endTimeMilliseconds": "165030",
+            "metadata": {
+             "id": "56"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 57",
+           "cueRange": {
+            "startTimeMilliseconds": "165030",
+            "endTimeMilliseconds": "167830",
+            "metadata": {
+             "id": "57"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 58",
+           "cueRange": {
+            "startTimeMilliseconds": "167830",
+            "endTimeMilliseconds": "171610",
+            "metadata": {
+             "id": "58"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 59",
+           "cueRange": {
+            "startTimeMilliseconds": "171610",
+            "endTimeMilliseconds": "172630",
+            "metadata": {
+             "id": "59"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 60",
+           "cueRange": {
+            "startTimeMilliseconds": "172630",
+            "endTimeMilliseconds": "174150",
+            "metadata": {
+             "id": "60"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 61",
+           "cueRange": {
+            "startTimeMilliseconds": "174150",
+            "endTimeMilliseconds": "176330",
+            "metadata": {
+             "id": "61"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 62",
+           "cueRange": {
+            "startTimeMilliseconds": "176330",
+            "endTimeMilliseconds": "178950",
+            "metadata": {
+             "id": "62"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 63",
+           "cueRange": {
+            "startTimeMilliseconds": "178950",
+            "endTimeMilliseconds": "183070",
+            "metadata": {
+             "id": "63"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 64",
+           "cueRange": {
+            "startTimeMilliseconds": "183070",
+            "endTimeMilliseconds": "186590",
+            "metadata": {
+             "id": "64"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 65",
+           "cueRange": {
+            "startTimeMilliseconds": "186590",
+            "endTimeMilliseconds": "189770",
+            "metadata": {
+             "id": "65"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 66",
+           "cueRange": {
+            "startTimeMilliseconds": "189770",
+            "endTimeMilliseconds": "192470",
+            "metadata": {
+             "id": "66"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 67",
+           "cueRange": {
+            "startTimeMilliseconds": "192470",
+            "endTimeMilliseconds": "194630",
+            "metadata": {
+             "id": "67"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 68",
+           "cueRange": {
+            "startTimeMilliseconds": "194630",
+            "endTimeMilliseconds": "197260",
+            "metadata": {
+             "id": "68"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 69",
+           "cueRange": {
+            "startTimeMilliseconds": "197260",
+            "endTimeMilliseconds": "199990",
+            "metadata": {
+             "id": "69"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 70",
+           "cueRange": {
+            "startTimeMilliseconds": "199990",
+            "endTimeMilliseconds": "203950",
+            "metadata": {
+             "id": "70"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 71",
+           "cueRange": {
+            "startTimeMilliseconds": "203950",
+            "endTimeMilliseconds": "206710",
+            "metadata": {
+             "id": "71"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 72",
+           "cueRange": {
+            "startTimeMilliseconds": "206710",
+            "endTimeMilliseconds": "209160",
+            "metadata": {
+             "id": "72"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 73",
+           "cueRange": {
+            "startTimeMilliseconds": "209160",
+            "endTimeMilliseconds": "211560",
+            "metadata": {
+             "id": "73"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 74",
+           "cueRange": {
+            "startTimeMilliseconds": "211560",
+            "endTimeMilliseconds": "215230",
+            "metadata": {
+             "id": "74"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 75",
+           "cueRange": {
+            "startTimeMilliseconds": "215230",
+            "endTimeMilliseconds": "217510",
+            "metadata": {
+             "id": "75"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 76",
+           "cueRange": {
+            "startTimeMilliseconds": "217510",
+            "endTimeMilliseconds": "219790",
+            "metadata": {
+             "id": "76"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 77",
+           "cueRange": {
+            "startTimeMilliseconds": "219790",
+            "endTimeMilliseconds": "222350",
+            "metadata": {
+             "id": "77"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 78",
+           "cueRange": {
+            "startTimeMilliseconds": "222350",
+            "endTimeMilliseconds": "225120",
+            "metadata": {
+             "id": "78"
+            }
+           }
+          },
+          {
+           "lyricLine": "Line 79",
+           "cueRange": {
+            "startTimeMilliseconds": "225120",
+            "endTimeMilliseconds": "228000",
+            "metadata": {
+             "id": "79"
+            }
+           }
+          }
+         ],
+         "sourceMessage": "Source: LyricFind",
+         "colorSamplePaletteEntityKey": "x"
+        },
+        "context": {}
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "frameworkUpdates": {}
+}

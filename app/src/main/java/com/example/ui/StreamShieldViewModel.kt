@@ -1187,6 +1187,42 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     val ask: StateFlow<com.example.ai.AskUiState> = askController.state
     val geminiHasKey: StateFlow<Boolean> = geminiKeys.hasKey
     val geminiKeyStatus: StateFlow<String> = askController.keyStatus
+
+    // ---- Synced lyrics (Settings → Playback; com.example.lyrics) ----
+    private val lyricsController = com.example.lyrics.LyricsController(viewModelScope) {
+        com.example.lyrics.LyricsService.get(getApplication())
+    }
+    /** The Lyrics sheet: its song, status and lines. Collected only where the sheet is drawn. */
+    val lyrics: StateFlow<com.example.lyrics.LyricsUiState> = lyricsController.state
+    /** The line playing in YouTube Music's page (-1: none), for the sheet. */
+    val lyricLine: StateFlow<Int> = lyricsController.line
+    /** The sheet is open (without the line changes, for the app's top level). */
+    val lyricsOpen: StateFlow<Boolean> = lyricsController.open
+    /** Line times for the player page while its song's synced lyrics show (BrowserController). */
+    val lyricPageTimes: StateFlow<com.example.lyrics.PageLyricTimes?> = lyricsController.pageTimes
+
+    init {
+        // The sheet follows the song that plays (a lookup only while it is open and seen).
+        viewModelScope.launch {
+            combine(_videoState, _playbackSource) { video, source -> LyricsAvailability.songOf(video, source) }
+                .distinctUntilChanged()
+                .collect { (song, player) -> lyricsController.onSong(song, player) }
+        }
+        viewModelScope.launch { _appVisible.collect { lyricsController.onVisible(it) } }
+        viewModelScope.launch {
+            preferences.map { it.syncedLyrics }.distinctUntilChanged().collect { on -> if (!on) lyricsController.close() }
+        }
+        // Once: lyrics kept for downloads that are gone (deleted during their lookup, or the app
+        // ended in between). One listing of a small folder; the downloads are read only if it has files.
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val cache = com.example.lyrics.LyricsCache(com.example.lyrics.LyricsCache.dirOf(getApplication<Application>().noBackupFilesDir))
+                if (cache.keptIds().isNotEmpty()) cache.pruneKept(offlineDao.allItems().mapTo(HashSet()) { it.videoId })
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     /** Android has a working internet connection (the default network, validated). */
     val networkOnline: StateFlow<Boolean> get() = network.online
     private val upNext = UpNextCache(application, viewModelScope)
@@ -2149,6 +2185,31 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     /** The page's captions and details for Ask (WebView's bridge thread). */
     fun onAskTranscript(json: String) = askController.onPageVideo(json)
+
+    /** The Lyrics button: the sheet opens on the song playing and looks up its lyrics. */
+    fun openLyrics() {
+        if (!preferences.value.syncedLyrics) return
+        val (song, player) = LyricsAvailability.songOf(_videoState.value, _playbackSource.value)
+        lyricsController.open(song, player)
+    }
+
+    fun closeLyrics() = lyricsController.close()
+
+    /** "Try again" in the Lyrics sheet. */
+    fun retryLyrics() = lyricsController.retry()
+
+    /** A YouTube Music song's own title, artist and Lyrics tab (WebView's bridge thread). */
+    fun onLyricsInfo(json: String) {
+        if (preferences.value.syncedLyrics) lyricsController.onHint(json)
+    }
+
+    /** The page's line for the Lyrics sheet (main thread). */
+    fun onLyricLine(videoId: String, index: Int) = lyricsController.onLine(videoId, index)
+
+    /** "Synced lyrics": off, the button goes and nothing is looked up (an open sheet closes). */
+    fun toggleSyncedLyrics(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setSyncedLyrics(enabled) }
+    }
 
     fun toggleAutoplay(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setAutoplay(enabled) }
@@ -4627,7 +4688,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             if (!item.isSmart) DownloadWorker.cancel(app, item.id)
             OfflineDownloader.deleteFiles(app, item)
             offlineDao.deleteItem(item.id)
-            if (offlineDao.allItems().none { it.videoId == item.videoId }) OfflineStorage.deleteThumbnail(app, item.videoId)
+            if (offlineDao.allItems().none { it.videoId == item.videoId }) {
+                OfflineStorage.deleteThumbnail(app, item.videoId)
+                // Lyrics kept with the download go with it.
+                com.example.lyrics.LyricsService.get(app).dropDownload(item.videoId)
+            }
             if (item.isSmart) offlineDao.insertRemoved(SmartRemovedEntity(item.videoId, System.currentTimeMillis()))
             showBanner("Download deleted")
         }

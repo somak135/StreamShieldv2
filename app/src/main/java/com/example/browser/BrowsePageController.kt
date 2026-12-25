@@ -330,6 +330,14 @@ class BrowsePageController(
         /** Only the player page opens videos inside itself (openInPage). */
         @JavascriptInterface
         fun onOpenArrived(json: String?) = Unit
+
+        /** Songs play only in the player page: only it names their lyrics. */
+        @JavascriptInterface
+        fun onLyricsInfo(json: String?) = Unit
+
+        /** Only the player page gets the Lyrics sheet's line times. */
+        @JavascriptInterface
+        fun onLyricLine(json: String?) = Unit
     }
 
     /** Loads the page again after a network error (a Wi-Fi to mobile data hop), see [PageLoadRetry]. */

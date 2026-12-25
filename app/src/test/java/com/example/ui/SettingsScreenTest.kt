@@ -239,7 +239,8 @@ class SettingsScreenTest {
         show()
         scrollTo("setting_up_next_cache_switch")
         compose.onNodeWithText("Saves the next ${UpNextCache.WINDOW} songs", substring = true).assertExists()
-        compose.onNodeWithText("Learn more").performClick()
+        // Its own Learn more: other rows near it have one too.
+        compose.onNodeWithTag("setting_up_next_cache_switch_learn_more").performClick()
         assertTrue(calls.none { it.first == "upNext" })
         val text = upNextInfoText()
         assertTrue(text.contains("next ${UpNextCache.WINDOW} songs"))
@@ -370,6 +371,8 @@ class SettingsScreenTest {
     fun `the video quality row says both choices and its sheet sets each`() {
         show(ShieldPreferencesState(qualityMobile = VideoQuality.P480))
         scrollTo("setting_video_quality_row")
+        // The card below in view too: the row is then whole on screen, and the tap lands on it.
+        scrollTo("setting_theme_system")
         compose.onNodeWithText("Auto on Wi-Fi · 480p on mobile data").assertExists()
         compose.onNodeWithTag("setting_video_quality_row").performClick()
         compose.onNodeWithTag("video_quality_wifi_auto").assertIsSelected()
