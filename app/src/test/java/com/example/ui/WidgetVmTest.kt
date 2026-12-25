@@ -98,7 +98,7 @@ class WidgetVmTest {
         val opened = Collections.synchronizedList(mutableListOf<String>())
         val offline = Collections.synchronizedList(mutableListOf<OfflinePlayRequest>())
         val commands = Collections.synchronizedList(mutableListOf<PlaybackCommand>())
-        scope.launch { vm.openUrlRequests.collect { opened += it } }
+        scope.launch { vm.openUrlRequests.collect { opened += it.url } }
         scope.launch { vm.offlinePlayRequests.collect { offline += it } }
         scope.launch { PlaybackCommands.flow.collect { commands += it } }
 

@@ -87,8 +87,28 @@ class SyncEngine(
         /** Most parts the post box takes for one snapshot (SPEC 5, 413 `too_large`). */
         val maxSnapshotParts: Int = MAX_SNAPSHOT_PARTS,
         val rendezvousPollMs: Long = 2_000,
-        val rendezvousTimeoutMs: Long = 10 * 60_000L
+        val rendezvousTimeoutMs: Long = 10 * 60_000L,
+        /**
+         * The whole call to a post box a scanned or pasted code names (joining from an
+         * invitation, answering a computer's join code), whatever its routes and DNS fallback
+         * add up to; see [codeHttp].
+         */
+        val codeCallTimeoutMs: Long = 20_000
     )
+
+    /**
+     * For calls to the post box a code names. That address may not work from this phone (a
+     * computer's post box on its own localhost, a test post box only the PC reaches): the person
+     * waits on "Joining…" or "Sending…", so the call ends after [Config.codeCallTimeoutMs] even
+     * when several addresses of the name, or the DNS fallback, are tried one after the other
+     * (each connection may take 15 s). Shares [http]'s connections. A shorter whole-call limit
+     * [http] has already (0: none) is kept: a code's post box never waits longer than the others.
+     */
+    private val codeHttp: OkHttpClient by lazy {
+        val own = http.callTimeoutMillis.toLong()
+        val limit = if (own > 0) minOf(own, config.codeCallTimeoutMs) else config.codeCallTimeoutMs
+        http.newBuilder().callTimeout(limit, TimeUnit.MILLISECONDS).build()
+    }
 
     private val state = SyncState(store, defaultDeviceName, random)
     private val library = SyncLibrary(db, { state.deviceId }, now, random) { before ->
@@ -234,13 +254,16 @@ class SyncEngine(
             val key = SyncCrypto.joinKey(z, qr.rid)
             val payload = SyncCodec.encodeJoinPayload(SyncCodec.JoinPayload(secret, url, state.deviceName))
             val blob = SyncCrypto.seal(key, SyncCrypto.joinAad(qr.rid), payload, random)
-            SyncClient(qr.serverUrl, http).putRendezvous(qr.rid, SyncBase64.encodeUrl(SyncCrypto.encodePublic(keyPair.public)), blob)
+            SyncClient(qr.serverUrl, codeHttp).putRendezvous(qr.rid, SyncBase64.encodeUrl(SyncCrypto.encodePublic(keyPair.public)), blob)
             val check = SyncCrypto.showCheckCode(SyncCrypto.checkCode(z, qr.rid))
             SyncResult(true, "Check that the computer shows $check.", checkCode = check)
         } catch (e: CancellationException) {
             throw e
         } catch (e: SyncHttpException) {
             if (e.status == 409) SyncResult(false, CODE_ALREADY_USED) else fail(e)
+        } catch (e: IOException) {
+            // The computer's post box, not this phone's: its sync status stays as it is.
+            SyncResult(false, unreachableMessage(qr.serverUrl))
         } catch (e: Exception) {
             fail(e)
         }
@@ -258,9 +281,13 @@ class SyncEngine(
         tooLargeToSync()?.let { return@locked it }
         val keys = SyncCrypto.deriveKeys(secret)
         try {
-            SyncClient(serverUrl, http).createSpace(auth(keys))
+            SyncClient(serverUrl, codeHttp).createSpace(auth(keys))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            return@locked fail(e)
+            // Nothing changed yet: no connection to the address the code named says which one
+            // it was (one this phone cannot open), so the person can check it and scan again.
+            return@locked if (e is IOException && e !is SyncHttpException) SyncResult(false, unreachableMessage(serverUrl)) else fail(e)
         }
         // Marked before the first pull (the same result as after it): local versions then
         // merge with the space's like any others, and nothing is lost on either side.
@@ -883,6 +910,13 @@ class SyncEngine(
         const val CODE_ALREADY_USED = "This code was already used. Make a new one on the computer."
 
         const val SNAPSHOT_TOO_LARGE = "The library is too big for a snapshot. Changes still sync."
+
+        /**
+         * A code named a post box this phone could not reach (no connection, or no answer within
+         * [Config.codeCallTimeoutMs]), with its address as the code gave it.
+         */
+        fun unreachableMessage(serverUrl: String): String =
+            "Could not reach the post box at ${serverUrl.trim().trimEnd('/')}. Check that this phone can open it, then try again."
 
         val defaultHttpClient: OkHttpClient by lazy {
             OkHttpClient.Builder()

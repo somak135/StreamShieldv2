@@ -19,7 +19,7 @@ import { fromBase64Url, toBase64Url } from './b64.js';
 import {
     SealError, answerJoin, deriveSpaceKeys, inviteCode, newSecret, openBatch, sealBatch, randomId
 } from './crypto.js';
-import { PostBox, PostBoxError, describeError, normalizeUrl } from './postbox.js';
+import { DEFAULT_TIMEOUTS, PostBox, PostBoxError, describeError, normalizeUrl } from './postbox.js';
 import { applyClear, isLive, merge, ownTime, recordId, sameRecord } from './records.js';
 import { nextDirtyMark } from './store.js';
 
@@ -116,6 +116,42 @@ export class NoPostBoxError extends Error {
     }
 }
 
+/**
+ * Joining asks the post box the other device named (in its answer to this browser's join code,
+ * or in its invite), and answering a join code puts the answer at the post box that code names.
+ * That address may not work from this computer: a phone set up with a test post box at
+ * http://10.0.2.2:…, which only the Android emulator reaches, or one on another computer's
+ * localhost. Those calls get a shorter limit than other post box calls ([DEFAULT_TIMEOUTS]),
+ * well inside the 30 s after which a Chrome extension's service worker may be stopped while no
+ * extension event arrives (the page waiting for its answer would hear nothing).
+ */
+export const CODE_ADDRESS_TIMEOUTS = Object.freeze({ answerMs: 15_000, idleMs: 15_000 });
+
+/**
+ * The post box a code named could not be reached (no connection, or no answer in time). Nothing
+ * was changed on this browser. The message names the address, so a person can tell that it is
+ * one this computer cannot open (an emulator's 10.0.2.2, another computer's localhost).
+ */
+export class UnreachablePostBoxError extends Error {
+    constructor(url) {
+        // No full stop at the end: the pages add it, as for the other errors.
+        super('Could not reach the post box at ' + url + '. Check that this computer can open it, then try again');
+        this.name = 'UnreachablePostBoxError';
+        this.code = 'unreachable';
+        this.url = url;
+    }
+}
+
+/** A call to a post box a code named: no connection there becomes [UnreachablePostBoxError]. */
+async function atCodeAddress(url, call) {
+    try {
+        return await call();
+    } catch (e) {
+        if (e instanceof PostBoxError && e.code === 'network') throw new UnreachablePostBoxError(url);
+        throw e;
+    }
+}
+
 /** Choosing another post box while syncing (the space and the cursor belong to the old one). */
 export class SyncingError extends Error {
     constructor() {
@@ -136,10 +172,12 @@ export class SyncEngine {
      * @param version the batch version this code understands (tests: a newer build)
      * @param limits [DEFAULT_LIMITS] (tests: smaller)
      * @param timeouts for post box calls, see [DEFAULT_TIMEOUTS] in postbox.js (tests: shorter)
+     * @param codeTimeouts for calls to the post box a code names, see [CODE_ADDRESS_TIMEOUTS]
+     *   (tests: shorter)
      */
     constructor({ store, settings, device, fetch = globalThis.fetch.bind(globalThis), now = Date.now,
         defaultUrl = '', onApplied = () => {}, onStatus = () => {},
-        version = BATCH_VERSION, limits = {}, timeouts = {} }) {
+        version = BATCH_VERSION, limits = {}, timeouts = {}, codeTimeouts = {} }) {
         this.store = store;
         this.settings = settings;
         this.device = device;
@@ -151,6 +189,7 @@ export class SyncEngine {
         this.version = version;
         this.limits = { ...DEFAULT_LIMITS, ...limits };
         this.timeouts = timeouts;
+        this.codeTimeouts = { ...CODE_ADDRESS_TIMEOUTS, ...codeTimeouts };
         this.keysFor = null;    // {s, keys}
         this.running = null;
         this.again = false;
@@ -247,6 +286,20 @@ export class SyncEngine {
         return new PostBox(url, this.fetch, this.timeouts);
     }
 
+    /**
+     * The post box a code named, with the shorter limits ([CODE_ADDRESS_TIMEOUTS]): each is the
+     * smaller of that limit and this engine's own for other calls (shorter in tests), so a code's
+     * post box never waits longer than the others.
+     */
+    codePostBox(url) {
+        const general = { ...DEFAULT_TIMEOUTS, ...this.timeouts };
+        const limits = { ...this.timeouts };
+        for (const [key, ms] of Object.entries(this.codeTimeouts)) {
+            limits[key] = Number.isFinite(general[key]) ? Math.min(general[key], ms) : ms;
+        }
+        return new PostBox(url, this.fetch, limits);
+    }
+
     /** What the status line and the Sync page show. Never includes the secret. */
     async state() {
         const sync = await this.getSync();
@@ -310,14 +363,16 @@ export class SyncEngine {
      * once the person confirmed the check code, SPEC 6): checks the sync code, marks this
      * browser's own library ([markForJoining]), then pulls everything and pushes. Like [start],
      * it has succeeded once the secret is saved (`{ok: true, firstSync}`), and the library is
-     * marked before that.
+     * marked before that. A post box this computer cannot reach throws
+     * [UnreachablePostBoxError] (naming the address) within [CODE_ADDRESS_TIMEOUTS], with nothing
+     * changed, so the person can try again.
      */
     async join(secret, url, from = '') {
         const address = await this.requirePostBoxUrl(url);
         const s = toBase64Url(secret);
         const auth = await this.auth({ s });
-        // Throws for a wrong code or a space that is gone; nothing is changed then.
-        await this.postBox(address).getBatches(auth, 0, 1);
+        // Throws for a wrong code, a space that is gone or no connection; nothing is changed then.
+        await atCodeAddress(address, () => this.codePostBox(address).getBatches(auth, 0, 1));
         if (this.running) await this.running.catch(() => {});
         await this.markForJoining();
         await this.saveSync({
@@ -416,14 +471,16 @@ export class SyncEngine {
      * key only, so it never travels as text. `code` is a parsed `join` code. Returns
      * `{check}`, the check code to show once the answer is stored ("Check that the other browser
      * shows 752 218", SPEC 6), or null while not syncing. A code answered before (by anyone)
-     * throws [PostBoxError] `exists`.
+     * throws [PostBoxError] `exists`; a post box this computer cannot reach
+     * [UnreachablePostBoxError].
      */
     async answerJoinCode(code) {
         const sync = await this.getSync();
         if (!sync) return null;
         const answer = await answerJoin(code, fromBase64Url(sync.s), sync.url, this.device.name);
         // The new device asks the post box it named in its code.
-        await this.postBox(code.url).putRendezvous(answer.rid, answer.body);
+        const address = normalizeUrl(code.url);
+        await atCodeAddress(address, () => this.codePostBox(address).putRendezvous(answer.rid, answer.body));
         return { check: answer.check };
     }
 

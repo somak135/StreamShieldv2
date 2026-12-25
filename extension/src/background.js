@@ -402,7 +402,8 @@ async function guarded(fn) {
         const result = await fn();
         return result && typeof result === 'object' ? result : { ok: true };
     } catch (e) {
-        if (e && (e.code === 'syncing' || e.code === 'no_post_box')) return { error: e.message, code: e.code };
+        // These say what to do in their own words (an unreachable post box names its address).
+        if (e && (e.code === 'syncing' || e.code === 'no_post_box' || e.code === 'unreachable')) return { error: e.message, code: e.code };
         if (e instanceof PostBoxError) return { error: describeError(e), code: e.code };
         if (e && e.name === 'SealError') return { error: 'That code could not be read' };
         if (e instanceof TypeError || (e && /url|http/i.test(String(e.message)))) return { error: 'That post box address does not look right' };

@@ -369,6 +369,84 @@ class SyncEngineTest {
     }
 
     @Test
+    fun `a code naming a post box this phone cannot reach says which one and changes nothing`() = runBlocking {
+        val (a) = space("Phone A")
+        a.repo.subscribe(chan1, "Channel one")
+        a.sync()
+        // An invitation whose post box this phone cannot reach: not joined, nothing marked.
+        val b = Phone("Phone B")
+        b.repo.subscribe(chan2, "Channel two")
+        b.online = false
+        val failed = b.engine.joinFromInvite(a.engine.inviteQr()!!)
+        assertFalse(failed.ok)
+        assertEquals("Could not reach the post box at https://sync.test. Check that this phone can open it, then try again.", failed.message)
+        assertFalse(b.engine.isOn)
+        assertEquals(0, b.db.syncDao().dirtyCount())
+        assertNull(b.engine.status.value.lastError)
+        // Reachable again: the same invitation joins.
+        b.online = true
+        assertTrue(b.engine.joinFromInvite(a.engine.inviteQr()!!).ok)
+        syncAll(a, b)
+        assertSameLibrary(a, b)
+
+        // A computer's join code naming its own post box, which this phone cannot reach: the
+        // phone's own sync status stays as it is, and the code can be answered again.
+        val laptop = Phone("Laptop")
+        val code = laptop.engine.makeJoinCode("https://laptop.test/")
+        a.online = false
+        val unsent = a.engine.sendToJoiner(code.qr)
+        assertFalse(unsent.ok)
+        assertEquals("Could not reach the post box at https://laptop.test. Check that this phone can open it, then try again.", unsent.message)
+        assertNull(a.engine.status.value.lastError)
+        a.online = true
+        assertTrue(a.engine.sendToJoiner(code.qr).ok)
+    }
+
+    @Test
+    fun `a post box that never answers a code ends within the call limit`() = runBlocking {
+        // Accepts the connection and never answers, as an address that only another network
+        // reaches can do; the phone's own timeouts (15 s connect, 30 s read) would wait longer.
+        java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1")).use { silent ->
+            val held = ArrayList<java.net.Socket>()
+            val acceptor = thread(isDaemon = true) {
+                try {
+                    while (true) {
+                        val socket = silent.accept()
+                        synchronized(held) { held += socket }
+                    }
+                } catch (_: java.io.IOException) {
+                }
+            }
+            val db = Room.inMemoryDatabaseBuilder(context, StreamShieldDatabase::class.java).allowMainThreadQueries().build().also { opened += it }
+            val http = okhttp3.OkHttpClient.Builder()
+                .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+            val engine = SyncEngine(db, MemorySyncStateStore(), http, { clock }, SecureRandom(), "Phone", SyncEngine.Config(codeCallTimeoutMs = 500))
+            val address = "http://127.0.0.1:${silent.localPort}"
+            val started = System.currentTimeMillis()
+            val failed = engine.joinFromInvite(SyncCodec.inviteQr(address, ByteArray(32) { 3 }))
+            val tookMs = System.currentTimeMillis() - started
+            assertFalse(failed.ok)
+            assertEquals("Could not reach the post box at $address. Check that this phone can open it, then try again.", failed.message)
+            assertTrue("took $tookMs ms", tookMs < 5_000)
+            assertFalse(engine.isOn)
+            // A client with a shorter whole-call limit of its own keeps it for a code's post box.
+            val strict = SyncEngine(
+                db, MemorySyncStateStore(), http.newBuilder().callTimeout(500, java.util.concurrent.TimeUnit.MILLISECONDS).build(),
+                { clock }, SecureRandom(), "Phone", SyncEngine.Config(codeCallTimeoutMs = 60_000)
+            )
+            val strictStarted = System.currentTimeMillis()
+            assertFalse(strict.joinFromInvite(SyncCodec.inviteQr(address, ByteArray(32) { 4 })).ok)
+            val strictMs = System.currentTimeMillis() - strictStarted
+            assertTrue("took $strictMs ms", strictMs < 5_000)
+            synchronized(held) { held.forEach { it.close() } }
+            silent.close()
+            acceptor.join(2_000)
+        }
+    }
+
+    @Test
     fun `someone who answers a join code first gives the computer another check code`() = runBlocking {
         val (a) = space("Phone A")
         a.repo.subscribe(chan1, "Channel one")

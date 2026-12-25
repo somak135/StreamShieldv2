@@ -461,6 +461,69 @@ test('a build with no post box built in (the published one) asks for the address
     assert.deepEqual(b.errors, []);
 });
 
+test('a phone answer naming a post box this computer cannot reach (the emulator\'s 10.0.2.2): a plain error naming it, nothing joined; Yes again joins once it answers', { skip, timeout: 120000 }, async () => {
+    // The phone's library, on the fake post box.
+    const secret = crypto.getRandomValues(new Uint8Array(32));
+    const keys = await deriveSpaceKeys(secret);
+    const made = await fetch(url + '/v1/spaces/' + keys.spaceId, {
+        method: 'PUT', body: '{}',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + keys.authToken, 'X-Device': 'phoneDeviceIdAAAAAAAAAA' }
+    });
+    assert.equal(made.status, 201);
+    // The address the phone names: accepts the connection and never answers, until `silent` is
+    // turned off (then it is the fake post box).
+    let silent = true;
+    let asked = 0;
+    const far = http.createServer(async (req, res) => {
+        asked++;
+        res.on('error', () => {});
+        const chunks = [];
+        for await (const c of req) chunks.push(c);
+        if (silent) return;
+        const body = Buffer.concat(chunks).toString('utf8');
+        const r = await box.fetch('http://localhost' + req.url, { method: req.method, headers: req.headers, body: body || undefined });
+        res.writeHead(r.status, Object.fromEntries(r.headers));
+        res.end(await r.text());
+    });
+    await new Promise((resolve) => far.listen(0, '127.0.0.1', resolve));
+    const farUrl = 'http://127.0.0.1:' + far.address().port;
+    try {
+        const j = await launch('far');
+        await j.lib.getByRole('button', { name: 'Join from another device' }).click();
+        await j.lib.locator('svg.qr').waitFor();
+        const answer = await answerJoin(await readQr(j.lib), secret, farUrl, 'Test phone');
+        const put = await fetch(url + '/v1/rendezvous/' + answer.rid, {
+            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(answer.body)
+        });
+        assert.equal(put.status, 201);
+        await j.lib.getByRole('heading', { name: 'Does Test phone show this code?' }).waitFor({ timeout: 20000 });
+        const yes = j.lib.getByRole('button', { name: 'Yes, join' });
+        await yes.click();
+        await j.lib.getByText('Joining…').waitFor();
+        const started = Date.now();
+        const error = j.lib.getByText(/^Could not reach the post box at /);
+        await error.waitFor({ timeout: 30000 });
+        assert.ok(Date.now() - started < 25000, 'ended by the join limit (15 s), not left waiting');
+        assert.equal((await error.textContent()).trim(),
+            'Could not reach the post box at ' + farUrl + '. Check that this computer can open it, then try again.');
+        assert.ok(asked > 0, 'the address the phone named was asked');
+        const st = await j.msg({ type: 'syncState' });
+        assert.equal(st.syncing, false, 'nothing joined');
+        assert.equal(st.pending, 0);
+        assert.equal(st.lastError, '', 'the status line is not touched');
+        // The same answer, once the address works from this computer.
+        assert.equal(await yes.isDisabled(), false);
+        silent = false;
+        await yes.click();
+        await j.lib.getByText('Joined with Test phone.').waitFor({ timeout: 20000 });
+        assert.equal((await j.msg({ type: 'syncState' })).url, farUrl);
+        assert.deepEqual(j.errors, []);
+    } finally {
+        far.closeAllConnections();
+        far.close();
+    }
+});
+
 test('release notices: the first for the extension, until dismissed, read once a day; About this build and Copy diagnostics; not for YouTube tabs', { skip, timeout: 120000 }, async () => {
     noticeFile = JSON.stringify({ notices: [
         { id: 'phone-only', text: 'Only for the phone app.', platform: 'app', fixedIn: 48 },
