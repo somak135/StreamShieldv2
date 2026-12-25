@@ -31,6 +31,11 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **Music tab search history.** The Music tab's search now shows your recent music searches (its
+  own list, newest 8 shown, each with an X), kept on this phone and apart from Home's YouTube
+  searches; music searches no longer go into Home's synced search history. Tapping an artist or
+  going Back does not add to it. You > History > Search history > Clear empties both lists.
+  Imported Takeout files no longer put YouTube Music searches into Home's searches.
 - **Music widget.** A home-screen widget for songs (YouTube Music and downloads): cover, title,
   artist, previous / play-pause / next, as a 4x1 strip or a 4x2 card, light and dark. It changes
   only when the song or its state does. After the app was swiped away, Play opens the app and plays
@@ -39,7 +44,11 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 - **ListenBrainz (optional, off until you turn it on).** Settings → ListenBrainz: paste your own
   token and Check token. Songs count at half their length or 4 minutes (for songs of 30 seconds to
   15 minutes), with the time you started listening; no YouTube link is sent; "Send what's playing
-  now" is off by default. Listens wait on the phone (up to 5,000) and are sent in batches when
+  now" is off by default. Only songs from YouTube Music are sent: songs played there, songs
+  downloaded in the Music tab and smart downloads, under YouTube Music's title and artist; each
+  full replay counts. Music videos downloaded from a video's page are no longer sent. A song you
+  downloaded before this update counts once you tap Download on it again in the Music tab (nothing
+  is downloaded again). Listens wait on the phone (up to 5,000) and are sent in batches when
   there is a connection; clearing the watch history clears them. The token stays out of backups.
 - **Music Recap.** The chart icon in the Music tab opens your month or year in music, counted from
   this phone's plays: minutes, plays, top 5 songs and artists, and your biggest day. A card shows

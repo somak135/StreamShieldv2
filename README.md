@@ -173,8 +173,9 @@ Step by step, what to avoid and what to do if something goes wrong:
   its cover, previous, play/pause and next. After the app was closed, Play opens it and plays the
   last song.
 - **ListenBrainz (optional, off by default):** adds the songs you play to your own ListenBrainz
-  profile, with your token (Settings → ListenBrainz). Listens wait on the phone without a
-  connection.
+  profile, with your token (Settings → ListenBrainz): songs on YouTube Music, songs downloaded in
+  the Music tab and smart downloads (not music videos downloaded from a video's page). Listens
+  wait on the phone without a connection.
 - **Music Recap:** your month or year in music on this phone (minutes, top songs and artists, your
   biggest day) from the chart icon in the Music tab, with a card in a month's first week and a
   story picture to share or save. It is worked out on the phone and goes nowhere unless you share it.
@@ -192,7 +193,9 @@ Step by step, what to avoid and what to do if something goes wrong:
   on the full-screen video to leave it.
 - **A Music tab like YouTube Music:** speed dial, quick picks, mixes, radios and YouTube Music's
   own home shelves, and the compass opens Explore (new releases, charts, moods and genres,
-  podcasts). Songs play in YouTube Music, whose radio carries on after them.
+  podcasts). Songs play in YouTube Music, whose radio carries on after them. Its search remembers
+  your recent music searches (on this phone only, apart from Home's YouTube searches) and
+  suggests as you type.
 - **Picks worked out on your phone:** "For you" on Home and Quick picks in the Music tab start
   from what you watch and play here, mix in new uploads from your subscriptions and channels new
   to you, and learn which picks you actually watch. **⋮ → Not interested** or **Don't recommend

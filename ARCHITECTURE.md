@@ -437,12 +437,13 @@ video.
   watching?" time and the Ask switch and language. Counter keys carry a `_v2` suffix because the
   v1 values were seeded with fake numbers. Settings that were removed are deleted once at start
   (`dropRemovedSettings`).
-- `AppDatabase.kt`: Room database `streamshield_offline.db`, version 9, with migrations 1→2
+- `AppDatabase.kt`: Room database `streamshield_offline.db`, version 10, with migrations 1→2
   (library), 2→3 (downloads, listening log), 3→4 (Shorts flag on feed items), 4→5 (library
   sync's `sync_records`, `sync_playlist_ids`, `sync_heard`), 5→6 (play flags, the `startedAt`
   index, `sync_heard.at`), 6→7 (`videos.isShort`) and 7→8 (feed kinds, gone channels,
   `upload_baselines` and `notified_uploads`) and 8→9 (`watch_entries.localOnly` and `localSince`,
-  local history). The original
+  local history) and 9→10 (`offline_items.fromMusicTab`, downloads from YouTube Music's side, for
+  ListenBrainz). The original
   tables `bookmarks`, `watch_history` and `downloads` are kept so the schema stays compatible:
   `downloads` (the original simulated downloads) is unused, and `bookmarks` has no UI any more but
   still goes into and out of backups. `fallbackToDestructiveMigration` is on, so **bumping the
@@ -450,6 +451,8 @@ video.
 - `LibraryEntities.kt`, `LibraryDao.kt`, `LibraryRepository.kt`: videos, watch entries (resume
   position, watched fraction), subscriptions, feed items, playlists (Watch later and Liked are
   built in), feedback ("Not interested", hidden channels, dislikes) and searches.
+- `MusicSearchHistory.kt`: the Music tab's own recent searches (SharedPreferences
+  `music_searches`, the 30 newest, this phone only), kept apart from Home's synced `search_history`.
 - `OfflineEntities.kt`: downloads (`offline_items`), the listening log (`play_events`) and smart
   downloads the rule removed (`smart_removed`).
 - `SubscriptionFeed.kt`: the feed client (`FeedSource`: the channel's own feed, its Videos
@@ -570,7 +573,8 @@ Songs only (YouTube Music and downloaded songs), RemoteViews, updated only on ch
   buttons.
 
 ### `scrobble/` (optional ListenBrainz)
-Off until the user pastes a token; songs only. `ScrobbleRule` (pure: what counts) and
+Off until the user pastes a token; songs only (YouTube Music's page; downloads from the Music tab,
+smart downloads and the up-next cache: `WebVideoState.isListenBrainzSong`). `ScrobbleRule` (pure: what counts) and
 `ScrobbleTracker` (one play across player switches), `ScrobbleQueue` (on the phone, 5000),
 `ListenBrainzClient` (HTTP, token cleaning), `ListenBrainzSender` (batches, `stillAllowed`),
 `ListenBrainzWorker` (the unique WorkManager job), `ListenBrainzStore` (token in

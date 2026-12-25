@@ -111,7 +111,12 @@ installs on a phone over USB.
   `watch_entries.localOnly` and `localSince` (local history: imported history more than 90 days
   old, out of sync). Its layout changed before release (build 1060 had only `localOnly`): an
   emulator that ran build 1060 must get its version-8 backup back before a newer build is
-  installed.
+  installed. Version 10 (25 Dec 2026) adds `offline_items.fromMusicTab` (default 0 in the entity
+  and the `ALTER TABLE`). `MIGRATION_9_10` sets 1 for existing smart downloads; existing manual
+  downloads get 0, because nothing tells the Music tab from the normal player. Tap Download on such
+  a song again in the Music tab: the download already there is marked, not fetched again. Versions
+  8-10 are unpublished, so phones on build 49 (database 7) migrate 7 to 10 at once. Installing a
+  version-9 build over version 10 wipes the library.
 - **Reviewed rules.** `SmartRule`, `ForYouRule` and `MusicForYouRule` implement rules the owner
   reviewed; their KDoc is the specification. Change them only with the owner's agreement, and keep their tests in step.
 - **Gradle.** Keep the `signingConfigs` blocks in `app/build.gradle.kts` unchanged; AI Studio
@@ -706,10 +711,39 @@ installs on a phone over USB.
     overwrote the current cover).
   - Robolectric measures text only with `@GraphicsMode(GraphicsMode.Mode.NATIVE)` (works on Windows
     with 4.16.1); legacy graphics gives every TextView one 35 px line (`WidgetLayoutTest`).
+- **Two search histories** (December 2026, the owner's request). Home's searches are YouTube's:
+  the synced `search_history` table, which feeds Home's chips and For you (the reviewed
+  `ForYouRule`'s source E, the 2 newest searches of the last 14 days, now sees YouTube searches
+  only; the rule is unchanged, its input changed). The Music tab keeps its own list in
+  `data/MusicSearchHistory.kt`: SharedPreferences `music_searches`, the 30 newest, one per query
+  whatever its case, newest first, written off the main thread. It is not synced and not in the
+  app's backup file (Android Auto Backup takes it with `shared_prefs`). The search screen shows
+  the newest 8 (`RECENT_SHOWN`) with an X each and matches what is typed against all of them. A
+  music search is recorded when typed, when a suggestion or recent search is tapped, or when a
+  `music.youtube.com/search` page is reached by typing in YouTube Music's own box
+  (`handleSearchPage`). Never recorded: a pasted link, an artist tap that searches for the name
+  (`openMusicArtist` -> `openMusicSearch(record = false)`; the page's address is also skipped for
+  60 s), or a search page reached by Back (`BrowserController.reportPage` passes `revisit` when
+  the WebView still holds pages after the current one; the player page only, Home's browse page
+  still re-records on Back). Takeout and JSON imports skip YouTube Music searches
+  (`SkipReason.MUSIC_SEARCH`: "Not imported: N YouTube Music searches"). You > History > "Search
+  history - Clear" clears both, with sync's `clear` record for Home's (`searchesCleared`). Older
+  music searches already in Home's list stay there. "Pause history" covers watch history only.
+  `MusicForYouRule` does not read searches. YouTube Music's suggestions
+  (`YouTubeMusicHome.suggestions`, WEB_REMIX, signed out) were checked live on 2026-12-25 and work;
+  the answer has text suggestions (`searchSuggestionRenderer`, the query in
+  `navigationEndpoint.searchEndpoint.query`) and a second section of artist and song rows that the
+  app does not show. `parseSuggestions` is tested on a saved answer
+  (`app/src/test/resources/search/ytm_suggestions_dua.json`).
 - **ListenBrainz scrobbling** (`scrobble/`, Settings -> ListenBrainz, off until the user turns it on
   and pastes their token; owner's decisions, 25 Dec 2026). `ScrobbleRule`'s KDoc is the
-  specification: songs only (YouTube Music and downloaded songs; no Shorts, no videos from the
-  normal player), 30 s to 15 min long, counted once per play at half the song or 4 minutes of real
+  specification: songs only: YouTube Music's page, and downloads from YouTube Music's side of the
+  app (`offline_items.fromMusicTab`: the Download button on YouTube Music's page in the player,
+  Quick picks, smart downloads, the up-next cache; `WebVideoState.isListenBrainzSong`). Never
+  videos in the normal player, never a music video downloaded there (its YouTube title, the
+  uploader as artist), never Shorts. `isSong` (widget, Recap, recommendations, lyrics, the offline
+  stand-in) is unchanged: every music download is still music.
+  30 s to 15 min long, counted once per play at half the song or 4 minutes of real
   listening (`consumePlayLog`'s `listened`), `listened_at` = the play's start, the artist without
   " - Topic", no `origin_url` (no YouTube link is sent), no `recording_msid`, `submission_client`
   StreamShield. "Send what's playing now" is off by default. Nothing is recorded while history is
@@ -717,9 +751,19 @@ installs on a phone over USB.
   - **ScrobbleTracker** holds ListenBrainz's idea of a play (`play_events` rows are unchanged). The
     same song taken over by another player near its last position (-5 s to +60 s, within 10
     minutes) is one play with its first `listened_at` (`ScrobbleRule.continues`); a jump from the
-    last 30 s back to the first 30 s is a repeat that counts again (`repeats`). Open: the owner has
-    not yet confirmed that repeats count, nor whether downloaded music videos (category Music, sent
-    with their YouTube title and channel as artist) should be limited to audio downloads.
+    last 30 s back to the first 30 s is a repeat that counts again (`repeats`). Repeats count again,
+    and downloaded music videos count only when downloaded in the Music tab (both the owner's
+    decisions, 25 Dec 2026).
+  - **Downloads and the song mark.** A download made in the Music tab keeps the title and artist
+    YouTube Music showed (`OfflineDownloader.keptNames`; the file is still named after YouTube's
+    title); smart downloads and other downloads carry NewPipe's (YouTube's) names. The mark only
+    goes from 0 to 1 for a row (`enqueueDownload`): tapping Download again in the Music tab on a
+    finished download marks it and takes YouTube Music's names without fetching it again; asking
+    again in the normal player never clears it. While downloads stand in for YouTube Music, the
+    song that was playing keeps the page's title and artist (`fallbackResumedSong`), so its play
+    continues and counts once, whichever download stands in. Known gap: smart downloads can also
+    be music videos (candidates include normal-player music videos, YouTube's related list and
+    VEVO uploads; `SmartRule` is a reviewed rule), and they go out under YouTube's names.
   - **Token.** Kept in `listenbrainz.xml` (out of backups and transfers, never logged), saved only
     after Check token succeeds. `ListenBrainzClient.cleanToken` drops spaces and invisible
     characters (NBSP, U+200B, U+FEFF, U+200E); anything else outside printable ASCII makes the token
