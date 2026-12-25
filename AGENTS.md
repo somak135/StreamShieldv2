@@ -817,6 +817,47 @@ installs on a phone over USB.
   take the credit; its bookkeeping changes only if that list is still current). The same video
   queued again keeps the list it was chosen from (`keepingFrom`). The owner's decision, 25 Dec
   2026; RecRanker and ForYouRule KDoc say so. Like any opening it counts within a day of the showing.
+- **SponsorBlock** (`engine/SponsorBlockClient.kt`, `engine/SponsorCategories.kt`, shield.js section 4,
+  Settings → Ad shield → SponsorBlock; December 2026, the owner's choices). Lookups are hashed: `GET
+  /api/skipSegments/<first 4 hex of sha256(videoId)>?categories=[…]&actionTypes=["skip","mute","poi","full"]`
+  answers with every video sharing the prefix (~150, ~14.5 KB gzipped); the app keeps its own
+  (`videoID`), never sends the plain id, 404 is "none", answers are kept an hour (24 videos). Only
+  categories not Off are asked for; modes travel in `config.sponsorModes` (read live: Skip ↔ Button
+  needs no new lookup, turning one on does). Defaults: sponsor, self-promotion, subscribe reminders,
+  non-music part = Skip; intro, end cards, preview = Button; filler = Off; highlight = a seek-bar mark.
+  Only choices made by hand are stored (`sponsor_categories`). Mute parts are muted (the owner's
+  choice). Both sites seek the `<video>`; on m.youtube nothing is skipped while the video's length
+  differs from the known one by 2 s (the address changes before the player holds the new video).
+  The chip (Undo 5 s, "Skip <name>") shows only when the page is seen full size (`config.pageFull`),
+  not in PiP or an ad, on a player of at least 200x100 px (YouTube Music's minimized player is a
+  48 px thumbnail); otherwise the app's banner offers Undo while the app is visible. The chip's
+  stylesheet stays on the player page even with SponsorBlock off, and turning it off removes the
+  element (an unstyled chip filled the player). The tap fix ignores taps on `#ss-sb-chip`. Undo
+  lasts until another video's parts arrive. Marks go into `#player-container-id`'s `yt-progress-bar`
+  line, or `yt-chaptered-progress-bar-line` on videos with chapters, and YouTube Music's
+  `#progressContainer`; drawn boxes are remembered (no whole-page query per heartbeat). Test videos:
+  -NNCca97v98 (chapters: intro 39.9-45.8, sponsor 702-788.5), kJQP7kiw5Fk (non-music 0-21.8, also on
+  YouTube Music).
+- **Blocked channels and word filters** (`data/ContentFilter.kt`, `ui/screens/FilterSettings.kt`,
+  shield.js section 19; the owner's choices, December 2026). "Block channel" is in every ⋮ menu the
+  app draws; YouTube's own menus are not touched. Blocking a subscribed channel offers "Unsubscribe"
+  in the banner (kept otherwise). Lists are preferences (`blocked_channels`, `word_filters`,
+  `skip_ai_shorts`), in backups (a restore adds), not synced (the owner's choice). The app filters
+  its lists where shown (For you and every Home chip, Subscriptions, Quick picks, Music history
+  shelves, the Shorts tab's start); the library, downloads, playlists and YouTube Music are not
+  filtered, nor a blocked channel's own page or a video opened by link. `ContentFilter`'s KDoc is
+  the matching spec and shield.js's `blockedChannel` / `blockedTitle` must match it (shared test
+  table). Channels match by id, then handle, by name only without either; CJK/Thai words match
+  inside text. On YouTube's pages items leave the responses in one walk (`filterLists`, at the start
+  of `noteDetails`; related lists are reported to For you BEFORE it, so the reviewed rule's input
+  is unchanged); items already drawn get a stylesheet + marks. m.youtube links channels as
+  `/@handle`: handle → id is noted from every answer's browseEndpoints inside the ad walk (cap
+  5000). A translated title is matched against both the translation and the original. The pages'
+  config is built from `pagePreferences` (`sameExceptCounts`), so counter writes do not
+  re-serialise the lists. YouTube's "Made with AI" label is only on the video's own page
+  (watch-next description panel; a Short's `howThisWasMadeSectionViewModel`, link
+  answer/15447836; "Captured with a camera" is answer/15446725 and excluded), so only the Shorts
+  tab can skip AI videos ("Skip Shorts made with AI", off).
 - **Video quality per network** (`data/VideoQuality.kt`, `NetworkMonitor.kind`, shield.js section
   4 "video quality", December 2026, the owner's decision). Settings → Playback → Playback quality: one
   choice for Wi-Fi and one for mobile data (Auto by default; 1080p/720p/480p/360p, 144p for mobile

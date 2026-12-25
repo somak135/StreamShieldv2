@@ -198,7 +198,7 @@ internal const val BLOCKED_CHANNELS_INFO =
         "hidden in Home and all its chips, Subscriptions, the Music tab's picks, search results, the lists " +
         "under videos and the Shorts tab.\n\n" +
         "Still shown: a video you open by link, your own history, playlists and Watch later, and the " +
-        "channel's own page. Blocking keeps a subscription; unsubscribe yourself if you want to.\n\n" +
+        "channel's own page. Blocking a channel you subscribe to asks whether to unsubscribe too; otherwise the subscription stays.\n\n" +
         "\"Don't recommend channel\" is lighter: it only keeps a channel out of your recommendations."
 
 /** What a tap on "Word filters" explains. */

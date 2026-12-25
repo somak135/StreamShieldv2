@@ -31,8 +31,8 @@ the app; new uploads come from each channel's public RSS feed. "For you" reads Y
 lists with the same light InnerTube request m.youtube.com makes (`recommend/RelatedLists`) and
 YouTube Music's radios (`YouTubeMusicHome.radio`), and the player page hands over the lists of
 what it plays; NewPipe Extractor (JitPack) is the fallback there and does searches, downloads and
-smart downloads. The only other services are SponsorBlock (it gets the video ID only) and, if
-the user turns on "Ask about this video", Google's Gemini API with the user's own key and
+smart downloads. The only other services are SponsorBlock (it gets only a 4-character SHA-256
+prefix of the video ID, shared by many videos) and, if the user turns on "Ask about this video", Google's Gemini API with the user's own key and
 Google's public Gemini price page (`ai/`), and, if the user turns on library sync, the post box
 (`sync/`) that passes the library, encrypted on the phone, between the person's devices.
 
@@ -219,7 +219,10 @@ parts (the file numbers its own sections in another order):
    - a `MutationObserver` on the player's `class` attribute only; when `ad-showing` appears, it
      mutes the ad, presses skip and seeks to the end, then restores sound and speed;
    - speed enforcement;
-   - SponsorBlock segment skipping on `timeupdate`;
+   - SponsorBlock on `timeupdate`: automatic skips with an Undo chip, "Skip …" chips for Button
+     parts, muting of mute parts; seek-bar marks placed from the heartbeat;
+   - blocked channels and word filters (section 19, `config.filters`): list items leave YouTube's
+     responses, items already drawn are marked, the Shorts tab drops matching Shorts;
    - state reporting (sent only when the state changes);
    - a heartbeat that re-finds the player after single-page navigation: every 1.5 s while the
      app is on screen (`config.appVisible`), every 5 s in the background (playback state only,
@@ -307,8 +310,12 @@ apply). Bridge methods run on a background thread; the controllers post to the m
   them, as uBlock Origin does.
 - `AdBlockShieldEngine.kt`: the empty 204 response for blocked requests, cached loading of
   `shield.js`, and the config JSON sent to the page.
-- `SponsorBlockClient.kt`: fetches skip segments from `sponsor.ajay.app` and parses them. It sends
-  only the video ID.
+- `SponsorBlockClient.kt`: hashed lookups on `sponsor.ajay.app` (only a 4-character SHA-256 prefix
+  of the id is sent), keeps this video's parts in the categories not Off, caches answers for an
+  hour; `SponsorCategories.kt`: the categories, their modes (Skip / Button / Off; the highlight
+  Show / Off) and defaults, `SponsorEvent` and `SponsorDiagnostics`. `data/ContentFilter.kt`: blocked
+  channels and word filters as one matcher (the app's lists are filtered with it in MainActivity;
+  `ui/screens/FilterSettings.kt` is Settings → Filters).
 
 ### `ai/` (optional "Ask about this video")
 Off by default (Settings → Ask). While it is off, the page shows no ✦ (`config.ask`) and nothing

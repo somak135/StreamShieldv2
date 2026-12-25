@@ -2636,8 +2636,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     /**
      * "Block channel" in a video's ⋮ menu: the channel's videos are hidden wherever videos are
      * listed (ContentFilter, shield.js section 19). "Don't recommend channel" stays separate: it
-     * only keeps the channel out of the recommendations. A subscription is kept (its uploads are
-     * hidden; unsubscribing is the person's own step, and would reach their other devices).
+     * only keeps the channel out of the recommendations. A subscribed channel is asked about: the
+     * banner offers "Unsubscribe" for 8 s (the owner's choice, 25 Dec 2026); without the tap the
+     * subscription is kept and only its uploads are hidden (unsubscribing reaches the other devices).
      */
     fun blockChannel(target: DownloadTarget) = blockChannel(target.channelId, target.channelName)
 
@@ -2649,13 +2650,18 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             val added = prefsRepo.blockChannel(BlockedChannel(id, name, at = System.currentTimeMillis()))
             val label = name.ifBlank { "the channel" }
             val subscribed = id.isNotEmpty() && id in library.subscribedIds.first()
-            showBanner(
-                when {
-                    !added -> "You can block up to ${ContentFilter.MAX_CHANNELS} channels"
-                    subscribed -> "Blocked $label. Still subscribed: its videos are hidden"
-                    else -> "Blocked $label"
-                }
-            )
+            when {
+                !added -> showBanner("You can block up to ${ContentFilter.MAX_CHANNELS} channels")
+                // Subscribed: ask whether to unsubscribe too (kept unless the button is tapped).
+                // Not unsubscribe(): its own "Unsubscribed" banner, shown later from IO, would replace this one.
+                subscribed -> showBannerFor("Blocked $label. Unsubscribe too?", 8000L, BannerAction("Unsubscribe") {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        library.unsubscribe(id)
+                        showBanner("Blocked and unsubscribed from $label")
+                    }
+                })
+                else -> showBanner("Blocked $label")
+            }
         }
     }
 

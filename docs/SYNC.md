@@ -1,8 +1,8 @@
 # Sync your devices
 
 StreamShield can keep your library the same on your phones and computers: watch history and where
-you stopped, subscriptions, likes, Watch later, playlists, "Not interested" and searches. There is
-no StreamShield account and no StreamShield server.
+you stopped, subscriptions, likes, Watch later, playlists, "Not interested" and searches. Blocked channels
+and word filters stay on each device. There is no StreamShield account and no StreamShield server.
 
 Your devices pass their changes to each other through a **post box**: a small free service in
 **your own** Cloudflare account. Everything is encrypted on your devices with a key only they have,

@@ -31,6 +31,15 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **SponsorBlock, your way.** Choose Skip, Button or Off for each kind of part (sponsors,
+  self-promotion, subscribe reminders, intros, end cards, previews, the non-music part of music
+  videos, tangents); coloured marks on the seek bar; Undo after a skip. Lookups no longer tell
+  SponsorBlock which video you watch. Songs in the Music tab are covered too.
+- **Block channels and word filters** (Settings → Filters). "Block channel" in a video's ⋮ menu
+  hides that channel's videos from Home, Subscriptions, Music's picks, search, channel pages, the
+  videos under a video and the Shorts tab (for a channel you subscribe to, the app offers to
+  unsubscribe too); word filters hide videos whose title has a word or phrase. Optional "Skip
+  Shorts made with AI" in the Shorts tab. Kept on this phone and in backup files.
 - **A play queue,** as in the YouTube app: Play next and Add to queue in a video's ⋮ menu.
   Queued videos play before YouTube's autoplay, also with the screen off and from the lock
   screen's Next; "Queue · N" under the video lists them (play now, move, remove, clear).

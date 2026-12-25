@@ -161,7 +161,13 @@ Step by step, what to avoid and what to do if something goes wrong:
 
 - **No ads.** Video ads are removed before YouTube's player sees them; ad slots in feeds and
   promotions are hidden, and requests to ad and tracking servers are refused.
-  [SponsorBlock](https://sponsor.ajay.app) skips sponsor segments (can be turned off).
+  [SponsorBlock](https://sponsor.ajay.app) skips sponsors, self-promotion, subscribe reminders
+  and the non-music part of music videos (also in YouTube Music), with Undo; a Skip button for
+  intros, end cards and previews; marks on the seek bar. Each kind can be Skip, Button or Off
+  (Settings → Ad shield → SponsorBlock).
+- **Block channels and filter words:** a blocked channel's videos disappear from Home,
+  Subscriptions, search, channel pages, the videos under a video and the Shorts tab; word filters
+  hide videos whose title has a word or phrase (Settings → Filters).
 - **Feels like the YouTube app:** Home with topic chips and channel pictures, a top bar that
   slides away as you scroll, menus with Watch later, playlists, download and share, and the
   YouTube app's sizes and timings. Pull a video down and it keeps playing in a small floating
@@ -223,8 +229,9 @@ Step by step, what to avoid and what to do if something goes wrong:
     often, or that "For you" suggests, to list new uploads;
   - YouTube, through NewPipe Extractor, for downloads, smart downloads and the next songs kept
     ready;
-  - the SponsorBlock API (`sponsor.ajay.app`), which receives the ID of each video you open, while
-    SponsorBlock is on;
+  - the SponsorBlock API (`sponsor.ajay.app`), which receives only the first 4 characters of a
+    SHA-256 hash of each video's ID (a code many videos share, so it cannot tell which one you
+    watch), while SponsorBlock is on;
   - this project's GitHub page, once a day while **Check for updates** is on (Settings → App)
     and when you tap **Check now** there: `github.com` and GitHub's file servers under
     `githubusercontent.com`, which its downloads come from, to see whether a newer version
