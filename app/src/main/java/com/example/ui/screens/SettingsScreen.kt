@@ -749,12 +749,14 @@ private fun SubscriptionsSettingsCard(
 
 /** "Learn more" for upload alerts: what is checked, how often, what it costs, Android's limits. */
 internal const val UPLOAD_ALERTS_INFO_TEXT =
-    "About once an hour, StreamShield reads the public upload feed of each channel you starred in " +
-        "Subscriptions and tells you about new videos. Shorts and videos you've already opened are skipped. " +
-        "Nothing else leaves your phone, and alerts start from when you turn them on.\n\n" +
-        "Each check reads about 6 KB per starred channel: roughly 5 MB a month for each one.\n\n" +
-        "Android decides when background work runs: checks wait while the phone sleeps, and an app you " +
-        "rarely open is checked less often."
+    "About once an hour while your phone is on Wi-Fi, StreamShield reads the public upload feed of each " +
+        "channel you starred in Subscriptions and tells you about new videos. Shorts and videos you've already " +
+        "opened are skipped. Nothing else leaves your phone, and alerts start from when you turn them on.\n\n" +
+        "Checks use Wi-Fi only, never mobile data. Each one reads about 6 KB per starred channel: roughly " +
+        "5 MB of Wi-Fi a month for each one. While YouTube's feeds are down, a check reads the starred " +
+        "channels' video pages instead (about 11 KB each), at most every 3 hours.\n\n" +
+        "Android decides when background work runs: checks wait while the phone sleeps or is off Wi-Fi, and " +
+        "an app you rarely open is checked less often."
 
 /** The dialog when alerts cannot be turned on because Android blocks the app's notifications. */
 internal const val UPLOAD_ALERTS_BLOCKED_TEXT =

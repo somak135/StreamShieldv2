@@ -166,6 +166,16 @@ abstract class LibraryDao {
     )
     abstract fun observeFeed(limit: Int, hideShorts: Boolean): Flow<List<FeedItemEntity>>
 
+    /**
+     * Seconds played per channel, over this device's plays started at or after [since] (through
+     * the play log's time index; the videos table names the channel). The feed fallback's priority.
+     */
+    @Query(
+        "SELECT v.channelId AS channelId, SUM(p.listenedSec) AS seconds FROM play_events p " +
+            "JOIN videos v ON v.videoId = p.videoId WHERE p.startedAt >= :since AND v.channelId != '' GROUP BY v.channelId"
+    )
+    abstract suspend fun channelPlaySecondsSince(since: Long): List<ChannelPlayTime>
+
     /** One channel's stored feed items (a refresh keeps older videos when its Videos feed fails). */
     @Query("SELECT * FROM feed_items WHERE channelId = :channelId")
     abstract suspend fun feedForChannel(channelId: String): List<FeedItemEntity>

@@ -17,7 +17,10 @@ import com.example.data.ImportMode
 import com.example.data.BuiltInPlaylist
 import com.example.data.BlockedChannel
 import com.example.data.ContentFilter
+import com.example.data.FeedFallbackStatus
+import com.example.data.FeedFallbackStore
 import com.example.data.FeedItemEntity
+import com.example.data.FeedRefreshText
 import com.example.data.FeedbackType
 import com.example.data.LibraryRepository
 import com.example.data.PlaylistKind
@@ -32,6 +35,7 @@ import com.example.data.UploadAlertStatus
 import com.example.data.UploadAlertSwitch
 import com.example.data.UploadAlertWorker
 import com.example.data.UploadNotifications
+import com.example.data.UploadsPageClient
 import com.example.data.UserPreferencesRepository
 import com.example.data.WatchEntryEntity
 import com.example.data.WatchedVideo
@@ -460,7 +464,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     /** Library sync (sync/): one engine per process, shared with SyncWorker; it hears every library change. */
     private val syncEngine = SyncEngine.getInstance(application)
     private val library = LibraryRepository(database.libraryDao(), syncEngine.recorder)
-    private val refresher = SubscriptionRefresher(library)
+    /** Subscriptions: their feeds, and their pages while YouTube's feeds are down (FeedFallbackRule). */
+    private val refresher = SubscriptionRefresher(library, uploadsPages = UploadsPageClient(), store = FeedFallbackStore.Prefs(application))
     private val backup = BackupManager(database, prefsRepo, syncEngine.recorder)
     private val offlineDao = database.offlineDao()
 
@@ -545,6 +550,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     /** What the last upload alert check did (Diagnostics; read when Settings opens). */
     private val _uploadAlertStatus = MutableStateFlow(UploadAlertStatus())
     val uploadAlertStatus: StateFlow<UploadAlertStatus> = _uploadAlertStatus.asStateFlow()
+    /** When subscriptions were last read from channel pages (Diagnostics; FeedFallbackRule). */
+    private val _feedFallbackStatus = MutableStateFlow(FeedFallbackStatus())
+    val feedFallbackStatus: StateFlow<FeedFallbackStatus> = _feedFallbackStatus.asStateFlow()
 
     val playlists: StateFlow<List<PlaylistSummary>> = library.playlists
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -1297,7 +1305,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             // refresh decides: a channel whose feed keeps failing never gets a new time.
             val subs = library.allSubscriptions()
             val newest = subs.maxOfOrNull { it.lastRefreshedAt } ?: Long.MAX_VALUE
-            if (subs.isNotEmpty() && System.currentTimeMillis() - newest > 60 * 60_000L) refreshFeeds()
+            if (subs.isNotEmpty() && System.currentTimeMillis() - newest > 60 * 60_000L) refreshFeeds(manual = false)
         }
         viewModelScope.launch {
             PlaybackCommands.flow.collect { command ->
@@ -2732,7 +2740,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         homeRefreshJob = viewModelScope.launch(Dispatchers.IO) {
             _homeRefreshing.value = true
             try {
-                if (library.allSubscriptions().isNotEmpty()) refreshFeedsNow()
+                if (library.allSubscriptions().isNotEmpty()) refreshFeedsNow(manual = true)
                 forYou.refresh(prefsRepo.preferencesFlow.first().starredChannels, force = true)
             } finally {
                 _homeRefreshing.value = false
@@ -4166,7 +4174,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     /** Settings opened: what the last check did (Diagnostics). */
     fun loadUploadAlertStatus() {
-        viewModelScope.launch(Dispatchers.IO) { _uploadAlertStatus.value = UploadAlertStatus.read(getApplication()) }
+        viewModelScope.launch(Dispatchers.IO) {
+            _uploadAlertStatus.value = UploadAlertStatus.read(getApplication())
+            _feedFallbackStatus.value = FeedFallbackStore.Prefs(getApplication()).read()
+        }
     }
 
     /** "Dismiss" on a gone channel's notice in the Subscriptions tab. */
@@ -4275,7 +4286,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                 _unsubscribeRequest.value = UnsubscribeRequest(id, known.ifBlank { "this channel" })
             } else if (library.subscribe(id, name)) {
                 // The channel's feed also brings its proper name (the page may not have shown it).
-                refresher.refreshOne(id, name)
+                refresher.refreshOne(id, name, preferences.value.hideShorts)
                 val known = library.subscriptionName(id).orEmpty().ifBlank { name }
                 showBanner("Subscribed to ${known.ifBlank { "this channel" }}")
             }
@@ -4332,7 +4343,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             if (subscribe) {
                 if (library.subscribe(channelId, name)) {
                     showBanner("Subscribed to ${name.ifBlank { "channel" }}")
-                    refresher.refreshOne(channelId, name)
+                    refresher.refreshOne(channelId, name, preferences.value.hideShorts)
                 }
             } else {
                 library.unsubscribe(channelId)
@@ -4465,16 +4476,22 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     // Subscriptions
     // ---------------------------------------------------------------------------------------
 
-    fun refreshFeeds() {
+    /**
+     * [manual]: the pull-down or the refresh button (while YouTube's feeds are down, channel pages
+     * may be read each time); false for the app's own refreshes (at most every 3 hours; FeedFallbackRule).
+     */
+    fun refreshFeeds(manual: Boolean = true) {
         if (_feedRefresh.value.running) return
-        viewModelScope.launch(Dispatchers.IO) { refreshFeedsNow() }
+        viewModelScope.launch(Dispatchers.IO) { refreshFeedsNow(manual) }
     }
 
-    private suspend fun refreshFeedsNow() {
+    private suspend fun refreshFeedsNow(manual: Boolean) {
         if (_feedRefresh.value.running) return
         _feedRefresh.value = FeedRefreshState(running = true)
         val result = try {
-            refresher.refreshAll()
+            // The settings now (Shorts shown: their pages too; starred channels first).
+            val prefs = preferences.value
+            refresher.refreshAll(manual, prefs.hideShorts, prefs.starredChannels)
         } catch (e: Exception) {
             null
         }
@@ -4483,11 +4500,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         if (result != null && subscriptionFeedShown.value) advanceAlertBaselinesIfOn()
         _feedRefresh.value = FeedRefreshState(
             running = false,
-            lastMessage = when {
-                result == null -> "Refresh failed"
-                result.failed > 0 -> "${result.failed} channel(s) could not be refreshed (will retry)"
-                else -> null
-            }
+            lastMessage = if (result == null) "Refresh failed" else FeedRefreshText.message(result)
         )
     }
 
@@ -4717,7 +4730,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             try {
                 backup.import(pending.text, mode)
                 showBanner(if (mode == ImportMode.MERGE) "Backup merged" else "Backup restored")
-                refreshFeeds()
+                refreshFeeds(manual = false)
             } catch (e: Exception) {
                 showBanner("Import failed: ${e.message ?: "unknown error"}")
             }
@@ -4851,7 +4864,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                             val result = ImportWorker.resultOf(mine.outputData)
                             showBannerFor(ImportTexts.done(result), 6000L)
                             // New channels: their uploads (the feed refresh is what a subscribe does too).
-                            if (result.subscriptionsAdded > 0) refreshFeeds()
+                            if (result.subscriptionsAdded > 0) refreshFeeds(manual = false)
                         }
                         androidx.work.WorkInfo.State.CANCELLED -> showBanner("Import stopped. What was imported so far is kept.")
                         else -> showBannerFor("Import stopped: " + (mine.outputData.getString(ImportWorker.KEY_ERROR) ?: "unknown error") +

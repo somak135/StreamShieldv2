@@ -182,6 +182,10 @@ class LibraryRepository(
     /** One channel's stored feed items. */
     suspend fun channelFeed(channelId: String): List<FeedItemEntity> = dao.feedForChannel(channelId)
 
+    /** Seconds played per channel in this device's plays since [since] (the feed fallback's priority). */
+    suspend fun channelPlaySecondsSince(since: Long): Map<String, Long> =
+        dao.channelPlaySecondsSince(since).associate { it.channelId to it.seconds }
+
     /**
      * Stores a channel's feed misses and gone state ([GoneRule]). These columns are this phone's
      * own (SPEC's `sub` records carry only the name and time), so sync is not told.

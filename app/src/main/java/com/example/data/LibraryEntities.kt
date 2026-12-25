@@ -109,6 +109,9 @@ data class FeedItemEntity(
     @ColumnInfo(defaultValue = "0") val kind: Int = if (isShort) FeedKind.SHORT else FeedKind.VIDEO
 )
 
+/** Seconds played of one channel's videos ([LibraryDao.channelPlaySecondsSince]); not a table. */
+data class ChannelPlayTime(val channelId: String, val seconds: Long)
+
 /**
  * New upload alerts (UploadAlerts.kt): the newest upload time seen in a starred channel's feed.
  * A starred channel without a row is checked silently the first time (alerts start from then).
