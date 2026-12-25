@@ -416,6 +416,10 @@ class ShortsPageController(
             mainHandler.post { viewModel.onHomeLogoTapped() }
         }
 
+        /** YouTube Music's ⌄ on a song's page: only the player page shows YouTube Music. */
+        @JavascriptInterface
+        fun onMusicMinimize(url: String?) = Unit
+
         // Playing Shorts stays out of the app's history, related lists and player: these keep
         // the bridge surface identical to the other pages'.
 
