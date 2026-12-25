@@ -183,6 +183,22 @@ class PlayQueueTest {
     }
 
     @Test
+    fun `a pick queued from For you or a Home chip keeps its list, also after a restart`() {
+        val fromForYou = QueuedVideo.of(DownloadTarget("forYouAAAAA", "Pick", "Channel", listSurface = com.example.recommend.RecLog.SURFACE_HOME))
+        val fromChip = QueuedVideo.of(DownloadTarget("forYouBBBBB", "Pick", "Channel", listSurface = com.example.recommend.RecLog.SURFACE_HOME_CHIP))
+        val elsewhere = QueuedVideo.of(DownloadTarget("historyCCCC", "Video", "Channel"))
+        assertEquals("h", fromForYou.fromSurface)
+        assertEquals("hc", fromChip.fromSurface)
+        assertEquals("", elsewhere.fromSurface)
+        val q = listOf(fromForYou, fromChip, elsewhere)
+        val store = PlayQueueStore(File(folder.root, "play_queue_sf.json"))
+        store.save(q)
+        assertEquals(q, PlayQueueStore(File(folder.root, "play_queue_sf.json")).load())
+        // Only a pick carries the list in the file.
+        assertEquals(2, Regex("\"sf\"").findAll(PlayQueueRule.toJson(q)).count())
+    }
+
+    @Test
     fun `a broken or odd file gives what can be read`() {
         assertEquals(emptyList<QueuedVideo>(), PlayQueueRule.fromJson("not json"))
         val odd = """{"v":1,"items":[{"id":"abcdefghijk","t":"A"},{"id":"bad"},{"id":"abcdefghijk","t":"again"},{"t":"no id"}]}"""

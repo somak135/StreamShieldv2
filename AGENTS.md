@@ -810,10 +810,12 @@ installs on a phone over USB.
   opens the first queued video at once ("Playing now"), and Play opens the next queued one. With
   nothing (or a song/download) in the player, queueing starts the video in the mini-player. The
   queue (max 200) is this phone's session: `noBackupFilesDir/play_queue.json`, written 3 s after
-  a change and on leaving, out of backups and sync. A For you or Quick picks video played through
-  the queue logs no RecLog opening (RecRanker counts taps only): change only with the owner.
+  a change and on leaving, out of backups and sync. A For you pick queued from For you or one of
+  Home's chips (`DownloadTarget.listSurface` → `QueuedVideo.fromSurface`, saved as `sf`) is logged
+  as opened from that list when it plays from the queue (the owner's decision, 25 Dec 2026; RecRanker
+  and ForYouRule KDoc say so).
 - **Video quality per network** (`data/VideoQuality.kt`, `NetworkMonitor.kind`, shield.js section
-  4 "video quality", December 2026, the owner's decision). Settings → Playback → Video quality: one
+  4 "video quality", December 2026, the owner's decision). Settings → Playback → Playback quality: one
   choice for Wi-Fi and one for mobile data (Auto by default; 1080p/720p/480p/360p, 144p for mobile
   data). NOT_METERED is Wi-Fi, every metered network is mobile data, a VPN over Wi-Fi counts as
   Wi-Fi. The player page gets YouTube's level name in `config.quality` and applies it only on
@@ -829,7 +831,7 @@ installs on a phone over USB.
   the range is reopened with ('auto', q) or the rest of the video stays pinned. `yt-player-quality`
   in localStorage is written at document start so a page load starts right; a choice from
   YouTube's own menu is saved as `ss-quality-prev` and given back with Auto; the Shorts tab (same
-  localStorage) gives back any value the app stored. Diagnostics: "Video quality: asked … ·
+  localStorage) gives back any value the app stored. Diagnostics: "Playback quality: asked … ·
   YouTube … · picture … · last sound only: 144p for N min"; long Diagnostics values are drawn
   under their label.
 - **Ask about this video** (optional, off by default; `ai/`, `ui/components/AskSheet.kt`, December

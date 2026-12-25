@@ -10,11 +10,13 @@ data class QueuedVideo(
     val title: String,
     val channelName: String,
     val channelId: String = "",
-    val durationSec: Int = 0
+    val durationSec: Int = 0,
+    /** The For you list it was queued from (DownloadTarget.listSurface; "" elsewhere). */
+    val fromSurface: String = ""
 ) {
     companion object {
         fun of(target: DownloadTarget) =
-            QueuedVideo(target.videoId, target.title, target.channelName, target.channelId, target.durationSec)
+            QueuedVideo(target.videoId, target.title, target.channelName, target.channelId, target.durationSec, target.listSurface)
     }
 }
 
@@ -136,6 +138,7 @@ object PlayQueueRule {
                     .apply {
                         if (v.channelId.isNotBlank()) put("ci", v.channelId)
                         if (v.durationSec > 0) put("d", v.durationSec)
+                        if (v.fromSurface.isNotBlank()) put("sf", v.fromSurface)
                     }
             )
         }
@@ -155,7 +158,7 @@ object PlayQueueRule {
             val o = items.optJSONObject(i) ?: continue
             val id = o.optString("id")
             if (!VIDEO_ID.matches(id) || !seen.add(id)) continue
-            queue.add(QueuedVideo(id, o.optString("t"), o.optString("c"), o.optString("ci"), o.optInt("d").coerceAtLeast(0)))
+            queue.add(QueuedVideo(id, o.optString("t"), o.optString("c"), o.optString("ci"), o.optInt("d").coerceAtLeast(0), o.optString("sf")))
             if (queue.size >= MAX_SIZE) break
         }
         return queue

@@ -35,7 +35,9 @@ import kotlin.random.Random
  * other shelves are lists of their own); Home's For you counts taps on its videos in For you and
  * in Home's chips that show them (Recent, New to you, Watched and the topics show For you
  * filtered; what those chips show is not logged, by the owner's choice of 24 December 2026, so
- * such a tap counts only against the pick's showing on For you). Openings logged before lists were (no
+ * such a tap counts only against the pick's showing on For you). A pick queued from one of those
+ * lists (Play next / Add to queue) is logged as opened from it, with that surface, when it plays
+ * from the queue: queuing it is choosing it (the owner's decision, 25 December 2026). Openings logged before lists were (no
  * list, page or surface; for up to 90 days after the update) match by video id within a day,
  * for any surface, as they did then. Then, in this order:
  * - rejected (weight [FEEDBACK_WEIGHT]): "Not interested" or a dislike of the pick within

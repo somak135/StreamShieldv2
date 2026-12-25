@@ -244,7 +244,13 @@ data class DownloadTarget(
     val durationSec: Int = 0,
     val isMusic: Boolean = false,
     /** A Short (saved from the Shorts tab): its library row is marked as one. */
-    val isShort: Boolean = false
+    val isShort: Boolean = false,
+    /**
+     * The For you list it was shown in when its menu was opened (RecLog.SURFACE_HOME on For you,
+     * SURFACE_HOME_CHIP in Home's other chips; "" elsewhere): a pick queued from there counts as
+     * opened from that list when it plays from the queue (the owner's decision, 25 Dec 2026).
+     */
+    val listSurface: String = ""
 )
 
 /** The quality sheet: options load from YouTube when it opens. */
@@ -3332,12 +3338,14 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
      * where the player is: full size stays full size, minimized stays minimized ([expand] true
      * brings the player page up). It leaves the queue.
      *
-     * A For you or Quick picks video played this way logs no opening in [RecLog] (only a tap in
-     * the list does, RecRanker's labels count taps): queued from the list and watched, it is
-     * judged "passed over" after 6 h. Whether a queued pick should count as opened from its list
-     * is the owner's call (reviewed rules); not changed yet.
+     * A For you pick queued from its list ([QueuedVideo.fromSurface]) counts as opened from that
+     * list when it plays this way, as a tap does (the owner's decision, 25 Dec 2026: queuing a
+     * pick is choosing it; RecRanker's labels then judge how it was watched).
      */
     private fun openFromQueue(video: QueuedVideo, expand: Boolean) {
+        if (video.fromSurface == RecLog.SURFACE_HOME || video.fromSurface == RecLog.SURFACE_HOME_CHIP) {
+            forYouOpened(video.videoId, video.fromSurface)
+        }
         val left = PlayQueueRule.remove(_playQueue.value, video.videoId)
         if (left.size != _playQueue.value.size) setQueue(left)
         _miniPlayerDismissedFor.value = ""
