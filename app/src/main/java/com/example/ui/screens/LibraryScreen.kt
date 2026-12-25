@@ -79,6 +79,7 @@ import com.example.ui.components.SectionHeader
 import com.example.ui.components.VideoCard
 import com.example.ui.components.VideoRow
 import com.example.ui.components.VideoThumbnail
+import com.example.ui.components.queueMenuActions
 import com.example.ui.components.rememberTabListState
 import kotlinx.coroutines.flow.Flow
 
@@ -448,6 +449,13 @@ private fun HistoryList(
         }
         LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
             items(history, key = { it.videoId }) { video ->
+                val target = DownloadTarget(
+                    video.videoId, video.title, video.channelName, video.channelId, video.durationSec, video.isMusic,
+                    isShort = video.isShort
+                )
+                // Play next / Add to queue (not for songs: the history cannot tell a song from a
+                // music video, and songs go on through YouTube Music's own queue; nor for Shorts).
+                val queueActions = queueMenuActions(target)
                 VideoRow(
                     videoId = video.videoId,
                     title = video.title,
@@ -458,10 +466,8 @@ private fun HistoryList(
                     durationSec = video.durationSec,
                     progress = video.watchedFraction,
                     onClick = { onOpenVideo(video.videoId, if (video.watchedFraction < 0.9f) video.positionSec else 0) },
-                    menu = listOf(
-                        MenuAction("Download", Icons.Default.Download) {
-                            onDownload(DownloadTarget(video.videoId, video.title, video.channelName, video.channelId, video.durationSec, video.isMusic))
-                        },
+                    menu = queueActions + listOf(
+                        MenuAction("Download", Icons.Default.Download) { onDownload(target) },
                         MenuAction("Remove from history", Icons.Default.Delete) { onDelete(video.videoId) }
                     )
                 )
@@ -517,15 +523,17 @@ private fun PlaylistDetail(
         }
         LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
             itemsIndexed(items, key = { _, item -> item.videoId }) { index, video ->
+                val target = DownloadTarget(
+                    video.videoId, video.title, video.channelName, video.channelId, video.durationSec,
+                    isMusic = summary?.kind == "MUSIC",
+                    isShort = video.isShort
+                )
+                // Play next / Add to queue: videos only (a music playlist's songs have YouTube
+                // Music's own queue; Shorts saved or liked in the Shorts tab play there).
+                val queueActions = queueMenuActions(target)
                 val menu = buildList {
-                    add(MenuAction("Download", Icons.Default.Download) {
-                        onDownload(
-                            DownloadTarget(
-                                video.videoId, video.title, video.channelName, video.channelId, video.durationSec,
-                                isMusic = summary?.kind == "MUSIC"
-                            )
-                        )
-                    })
+                    addAll(queueActions)
+                    add(MenuAction("Download", Icons.Default.Download) { onDownload(target) })
                     if (index > 0) add(MenuAction("Move up", Icons.Default.ArrowUpward) { onMove(items, index, -1) })
                     if (index < items.lastIndex) add(MenuAction("Move down", Icons.Default.ArrowDownward) { onMove(items, index, 1) })
                     add(MenuAction("Remove", Icons.Default.Delete) { onRemove(video.videoId) })

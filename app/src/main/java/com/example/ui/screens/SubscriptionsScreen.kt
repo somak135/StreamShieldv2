@@ -212,7 +212,8 @@ fun SubscriptionsScreen(
                     durationSec = 0,
                     onClick = { onOpenVideo(item.videoId) },
                     onChannelClick = item.channelId.takeIf { it.startsWith("UC") }?.let { id -> { onOpenChannel(id) } },
-                    channelId = item.channelId
+                    channelId = item.channelId,
+                    isShort = item.isShort
                 )
             }
         }

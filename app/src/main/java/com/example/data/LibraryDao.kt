@@ -52,7 +52,8 @@ abstract class LibraryDao {
                w.watchedFraction AS watchedFraction,
                w.lastWatchedAt AS lastWatchedAt,
                w.playCount AS playCount,
-               w.isMusic AS isMusic
+               w.isMusic AS isMusic,
+               COALESCE(v.isShort, 0) AS isShort
         FROM watch_entries w LEFT JOIN videos v ON v.videoId = w.videoId
         ORDER BY w.lastWatchedAt DESC
         LIMIT :limit
@@ -71,7 +72,8 @@ abstract class LibraryDao {
                w.watchedFraction AS watchedFraction,
                w.lastWatchedAt AS lastWatchedAt,
                w.playCount AS playCount,
-               w.isMusic AS isMusic
+               w.isMusic AS isMusic,
+               COALESCE(v.isShort, 0) AS isShort
         FROM watch_entries w LEFT JOIN videos v ON v.videoId = w.videoId
         ORDER BY w.lastWatchedAt DESC
         LIMIT :limit
@@ -195,7 +197,8 @@ abstract class LibraryDao {
                COALESCE(v.title, '') AS title,
                COALESCE(v.channelId, '') AS channelId,
                COALESCE(v.channelName, '') AS channelName,
-               COALESCE(v.durationSec, 0) AS durationSec
+               COALESCE(v.durationSec, 0) AS durationSec,
+               COALESCE(v.isShort, 0) AS isShort
         FROM playlist_items i LEFT JOIN videos v ON v.videoId = i.videoId
         WHERE i.playlistId = :playlistId
         ORDER BY i.position ASC, i.addedAt ASC

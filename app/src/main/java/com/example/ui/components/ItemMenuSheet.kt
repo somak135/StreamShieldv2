@@ -13,9 +13,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddToQueue
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.QueuePlayNext
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.WatchLater
 import androidx.compose.material.icons.outlined.WatchLater
@@ -44,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.BuiltInPlaylist
 import com.example.data.PlaylistSummary
 import com.example.ui.DownloadTarget
+import com.example.ui.PlayQueueRule
 import com.example.ui.screens.NameDialog
 import com.example.ui.theme.BrandAccent
 import kotlinx.coroutines.flow.Flow
@@ -51,8 +54,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /**
- * What the ⋮ sheet can do with a video in a list, as in the YouTube app's menu: Watch later, a
- * playlist, download, share. Provided by the activity ([LocalVideoMenuActions]).
+ * What the ⋮ sheet can do with a video in a list, as in the YouTube app's menu: play next or add
+ * to the queue, Watch later, a playlist, download, share. Provided by the activity
+ * ([LocalVideoMenuActions]); without [playNext] / [addToQueue] the sheet has no queue rows.
  */
 class VideoMenuActions(
     val playlists: StateFlow<List<PlaylistSummary>>,
@@ -61,10 +65,32 @@ class VideoMenuActions(
     val togglePlaylist: (DownloadTarget, playlistId: Long, currentlyIn: Boolean) -> Unit,
     val createPlaylist: (DownloadTarget, name: String) -> Unit,
     val download: (DownloadTarget) -> Unit,
-    val share: (DownloadTarget) -> Unit
+    val share: (DownloadTarget) -> Unit,
+    val playNext: ((DownloadTarget) -> Unit)? = null,
+    val addToQueue: ((DownloadTarget) -> Unit)? = null
 )
 
 val LocalVideoMenuActions = staticCompositionLocalOf<VideoMenuActions?> { null }
+
+/**
+ * "Play next" and "Add to queue" for [video], for lists whose ⋮ menu is their own list of actions
+ * (History, a playlist). Empty for a song or a Short (PlayQueueRule.canQueue) and without the
+ * activity's actions.
+ */
+@Composable
+fun queueMenuActions(video: DownloadTarget): List<MenuAction> {
+    val actions = LocalVideoMenuActions.current ?: return emptyList()
+    val playNext = actions.playNext ?: return emptyList()
+    val addToQueue = actions.addToQueue ?: return emptyList()
+    if (!PlayQueueRule.canQueue(video)) return emptyList()
+    return listOf(
+        MenuAction(PLAY_NEXT, Icons.Default.QueuePlayNext) { playNext(video) },
+        MenuAction(ADD_TO_QUEUE, Icons.Default.AddToQueue) { addToQueue(video) }
+    )
+}
+
+private const val PLAY_NEXT = "Play next"
+private const val ADD_TO_QUEUE = "Add to queue"
 
 /**
  * The ⋮ menu as a sheet from the bottom, like the YouTube app's: for a [video], its standard
@@ -126,6 +152,13 @@ fun ItemMenuSheet(
                     }
                     SheetRow(Icons.Default.Add, "New playlist", testTag = "menu_new_playlist") { creating = true }
                 } else {
+                    // The queue first, as in the YouTube app's menu; not for songs and Shorts.
+                    val playNext = videoActions.playNext
+                    val addToQueue = videoActions.addToQueue
+                    if (playNext != null && addToQueue != null && PlayQueueRule.canQueue(video)) {
+                        SheetRow(Icons.Default.QueuePlayNext, PLAY_NEXT, testTag = "menu_play_next") { close { playNext(video) } }
+                        SheetRow(Icons.Default.AddToQueue, ADD_TO_QUEUE, testTag = "menu_add_to_queue") { close { addToQueue(video) } }
+                    }
                     val inLater = laterId != null && laterId in inLists
                     SheetRow(
                         icon = if (inLater) Icons.Default.WatchLater else Icons.Outlined.WatchLater,

@@ -58,7 +58,9 @@
     // pull: what a pull-down from the top of the page does in the app: 'refresh', 'minimize'
     // (the video page shrinks to the mini-player) or 'off'. hideShorts and originalAudio are the
     // app's "Hide Shorts" and "Original audio and titles" settings (both on unless turned off).
-    var config = { adBlock: true, bgPlay: true, speed: 1.0, pip: false, sponsorSkip: true, autoplay: true, role: 'player', appVisible: true, pull: 'off', hold: false, ask: false, hideShorts: false, originalAudio: false };
+    // appQueue: videos wait in the app's play queue, so at a video's end the app opens the next
+    // one and the page holds its own autoplay back (waitForAppQueue).
+    var config = { adBlock: true, bgPlay: true, speed: 1.0, pip: false, sponsorSkip: true, autoplay: true, role: 'player', appVisible: true, pull: 'off', hold: false, ask: false, hideShorts: false, originalAudio: false, appQueue: false };
     try {
         if (bridge && bridge.getConfig) {
             var initial = JSON.parse(String(bridge.getConfig()));
@@ -1105,9 +1107,10 @@
     // Expose pure helpers for tests.
     var internals = { nextByVideo: nextByVideo };
     internals.setAutoplayDelay = function (ms) { AUTOPLAY_DELAY_MS = ms; };
-    internals.setAdvanceDelays = function (first, musicFallback) {
+    internals.setAdvanceDelays = function (first, musicFallback, queueWait) {
         ADVANCE_DELAY_MS = first;
         MUSIC_PAGE_FALLBACK_MS = musicFallback;
+        if (typeof queueWait === 'number') QUEUE_WAIT_MS = queueWait;
     };
     internals.diag = function () { return diag; };
     internals.flushAvatars = flushAvatars;
@@ -2879,7 +2882,8 @@
             reportState();
             // Shorts loop; the Shorts tab never moves on to other videos.
             if (!isPlayerRole()) return;
-            if (hiddenForAutoplay()) scheduleAutoAdvance(video);
+            if (config.appQueue && !isMusicSite()) waitForAppQueue(video);
+            else if (hiddenForAutoplay()) scheduleAutoAdvance(video);
             else scheduleAutoplay();
         });
         video.addEventListener('waiting', function () {
@@ -3094,6 +3098,26 @@
         }, ADVANCE_DELAY_MS));
     }
 
+    // The app's play queue (config.appQueue): at a video's end the app opens the next queued video
+    // itself (the same way it opens a tapped one), before YouTube's suggestion or the mix's next
+    // video. So the page does not move on by itself: hidden, it only notes the advance, so the
+    // video the app opens starts although nobody tapped it (resumeAfterAdvance). Should the app
+    // not open one (its queue emptied meanwhile), the page's own autoplay runs after
+    // QUEUE_WAIT_MS, as without a queue. A pause (the sleep timer, the notification) cancels it.
+    var QUEUE_WAIT_MS = 5000;
+    function waitForAppQueue(video) {
+        cancelAutoAdvance();
+        if (adActive || userPaused) return;
+        var id = playingVideoId();
+        if (hiddenForAutoplay()) noteAdvance('app queue');
+        advanceTimers.push(setTimeout(function () {
+            if (playingVideoId() !== id || !video.ended || userPaused || adActive) return;
+            clearAdvanceFlag();
+            if (hiddenForAutoplay()) scheduleAutoAdvance(video);
+            else scheduleAutoplay();
+        }, QUEUE_WAIT_MS));
+    }
+
     // After autoplay moved on (possibly to a freshly loaded page), start the new video even
     // though nobody tapped it. Called when a video loads, when it is hooked and on each tick.
     // A song the app opened (a tap in its lists, a shared link) that YouTube Music loaded but never
@@ -3108,7 +3132,10 @@
         if (!pendingStart) return;
         var now = Date.now();
         var id = currentVideoId();
-        if (now > pendingStart.until || userPaused || (id && id !== pendingStart.id)) { pendingStart = null; return; }
+        // [from]: the video an in-page open leaves (openingByApp), still named until the router
+        // changes the address; any other video ends it.
+        var other = id && id !== pendingStart.id && id !== pendingStart.from;
+        if (now > pendingStart.until || userPaused || other) { pendingStart = null; return; }
         var v = hookedVideo || findVideo();
         if (!v || v.ended || adActive || id !== pendingStart.id) return;
         if (!v.paused) {
@@ -3120,6 +3147,19 @@
         if (v.readyState < 2 || (state !== -1 && state !== 5) || now - lastPendingTryAt < 3000) return;
         lastPendingTryAt = now;
         resumeVideo(v);
+    }
+
+    // A video the app opens inside this page by itself (openInPage's [how]: its play queue, at a
+    // video's end or on "next" from the lock screen, notification or PiP window). Like next(), it
+    // clears the user's pause of the last video; and should YouTube leave the new video unstarted
+    // (the app hidden, nobody tapped), startIfPending starts it. Not noteAdvance: its
+    // resumeAfterAdvance would resume whatever video is there, so the last one, paused, would play
+    // again under the new address until YouTube has loaded the new one. startIfPending starts only
+    // a video that never started, and only once the address names it.
+    function openingByApp(id) {
+        userPaused = false;
+        pendingStart = { id: id, from: currentVideoId(), until: Date.now() + START_PENDING_MS };
+        lastPendingTryAt = 0;
     }
 
     // YouTube Music: a song opened inside the loaded page through YouTube Music's own navigation
@@ -5151,9 +5191,10 @@
             try { return shortsBack(); } catch (e) { return false; }
         },
         // The app opened a song's page itself (back from downloaded songs when the connection
-        // returned): start it although nobody tapped it, as after autoplay moved on.
-        autoStart: function () {
-            noteAdvance('app');
+        // returned), or loaded a queued video while hidden ([how] 'app queue', for Diagnostics):
+        // start it although nobody tapped it, as after autoplay moved on.
+        autoStart: function (how) {
+            noteAdvance(typeof how === 'string' && how ? how : 'app');
             var v = hookedVideo || findVideo();
             if (v) resumeAfterAdvance(v);
         },
@@ -5199,8 +5240,10 @@
         // 'ok': navigating (watched until its page is there, section 16); 'same': this video is
         // already the page's; 'watching': it is still coming from an earlier open (watched); 'no':
         // not possible here (another site, no YouTube app shell yet, not a watch link, or this
-        // video's page never came) - the app loads the page.
-        openInPage: function (url) {
+        // video's page never came) - the app loads the page. [how] ('app queue'): a video the app
+        // opens by itself (its play queue: a video's end, "next" from the lock screen,
+        // notification or PiP window), see openingByApp.
+        openInPage: function (url, how) {
             // The app opens a video here only when the page is its player again.
             config.hold = false;
             try {
@@ -5239,6 +5282,7 @@
                 a.href = '/watch' + target.search;
                 a.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
                 document.body.appendChild(a);
+                if (typeof how === 'string' && how) openingByApp(id);
                 // Watched from before the click: YouTube's router sends its request inside it.
                 watchOpen(id, false);
                 a.click();

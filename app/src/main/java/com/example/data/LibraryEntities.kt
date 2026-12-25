@@ -129,7 +129,9 @@ data class WatchedVideo(
     val watchedFraction: Float,
     val lastWatchedAt: Long,
     val playCount: Int,
-    val isMusic: Boolean
+    val isMusic: Boolean,
+    /** A Short ([VideoEntity.isShort]): no Play next / Add to queue for it. */
+    val isShort: Boolean = false
 )
 
 /** A playlist entry with its metadata. */
@@ -140,7 +142,9 @@ data class PlaylistVideo(
     val title: String,
     val channelId: String,
     val channelName: String,
-    val durationSec: Int
+    val durationSec: Int,
+    /** A Short saved or liked in the Shorts tab ([VideoEntity.isShort]): no Play next / Add to queue. */
+    val isShort: Boolean = false
 )
 
 /** A playlist with its size and first video (for the thumbnail). */

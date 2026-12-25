@@ -152,6 +152,7 @@ import com.example.ui.StreamShieldViewModel
 import com.example.ui.components.AppNavigationBar
 import com.example.ui.components.MiniPlayer
 import com.example.ui.components.SleepTimerSheet
+import com.example.ui.components.PlayQueueSheet
 import com.example.data.SleepRule
 import com.example.ui.components.TabsScaffold
 import com.example.ui.components.VideoActionsSheet
@@ -333,6 +334,8 @@ class MainActivity : ComponentActivity() {
         // Native screens ask for pages through the view model; the WebView lives here.
         // Videos open inside the loaded YouTube page when possible (no reload), else load.
         lifecycleScope.launch { viewModel.openUrlRequests.collect { url -> browser.open(url) } }
+        // Queued videos (the play queue) open the same way, also with the app hidden.
+        lifecycleScope.launch { viewModel.queueOpenRequests.collect { url -> browser.open(url, autoStart = true) } }
         // Ask: the page loads a video's captions; a time in an answer jumps the video.
         lifecycleScope.launch { viewModel.askTranscriptRequests.collect { id -> browser.askTranscript(id) } }
         lifecycleScope.launch { viewModel.seekRequests.collect { seconds -> browser.seekTo(seconds) } }
@@ -394,7 +397,9 @@ class MainActivity : ComponentActivity() {
                     togglePlaylist = viewModel::toggleInPlaylist,
                     createPlaylist = viewModel::createPlaylistWith,
                     download = viewModel::requestDownload,
-                    share = { video -> shareVideo(video.videoId) }
+                    share = { video -> shareVideo(video.videoId) },
+                    playNext = viewModel::playNext,
+                    addToQueue = viewModel::addToQueue
                 )
             }
 
@@ -763,6 +768,8 @@ fun StreamShieldApp(
     val searchSuggestions by viewModel.searchSuggestions.collectAsStateWithLifecycle()
     val sleepLabel by viewModel.sleepLabel.collectAsStateWithLifecycle()
     val showSleepSheet by viewModel.showSleepSheet.collectAsStateWithLifecycle()
+    val playQueue by viewModel.playQueue.collectAsStateWithLifecycle()
+    val showQueueSheet by viewModel.showQueueSheet.collectAsStateWithLifecycle()
     val stillWatching by viewModel.stillWatching.collectAsStateWithLifecycle()
     val homeRefreshing by viewModel.homeRefreshing.collectAsStateWithLifecycle()
     val musicForYouState by viewModel.musicForYouState.collectAsStateWithLifecycle()
@@ -1075,6 +1082,8 @@ fun StreamShieldApp(
                 onOpenActions = viewModel::openActionsSheet,
                 onOpenSpeedSheet = viewModel::openSpeedSheet,
                 onDownload = viewModel::downloadCurrent,
+                queueCount = playQueue.size,
+                onOpenQueue = viewModel::openQueueSheet,
                 // Only while the page is open full size: minimized, the floating card would show
                 // a shrunken copy of the message (and Back belongs to the tabs).
                 notice = botCheck?.takeIf { playerExpanded || musicMode }?.let {
@@ -1709,6 +1718,19 @@ fun StreamShieldApp(
                 startWithPlaylists = true
             )
         }
+    }
+
+    // The play queue, from "Queue · N" under the video.
+    if (showQueueSheet && !isInPipMode) {
+        PlayQueueSheet(
+            queue = playQueue,
+            current = videoState,
+            onPlay = viewModel::playFromQueueNow,
+            onRemove = viewModel::removeFromQueue,
+            onMove = viewModel::moveInQueue,
+            onClear = viewModel::clearQueue,
+            onDismiss = viewModel::dismissQueueSheet
+        )
     }
 
     if (showSleepSheet && !isInPipMode) {

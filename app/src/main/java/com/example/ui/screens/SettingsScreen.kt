@@ -773,6 +773,7 @@ internal fun diagnosticItems(
             "player" -> "the page's next track"
             "none" -> "nothing to play next"
             "app" -> "back from downloaded songs"
+            "app queue" -> "the next video in the queue"
             else -> autoplay.method
         }
         add(DiagnosticItem.Value("Background autoplay (${clock(autoplay.methodAt)})", how))
