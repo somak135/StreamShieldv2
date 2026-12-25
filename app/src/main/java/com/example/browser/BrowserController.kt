@@ -50,6 +50,7 @@ import com.example.service.PlaybackCommands
 import com.example.ui.StreamShieldViewModel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -226,11 +227,14 @@ class BrowserController(
      * fetch on a slow connection); anything else, or if that does not get going within
      * [IN_PAGE_FALLBACK_MS], loads as before, and so does an in-page open whose page did not
      * arrive (the page reports it, [InPageOpenFallback]). A song the app opens is started once it
-     * can play if YouTube Music leaves it unstarted (shield.js `startWhenReady`).
+     * can play if YouTube Music leaves it unstarted (shield.js `startWhenReady`). [autoStart]: a
+     * queued video the app opens by itself (the play queue); if its page is loaded while the app
+     * is hidden, it is started although nobody tapped it (shield.js `autoStart`).
      */
-    fun open(url: String) {
+    fun open(url: String, autoStart: Boolean = false) {
         if (destroyed) return
         openFallback.cancel()
+        autoStartVideo = if (autoStart) extractYouTubeVideoId(url) else null
         val current = webView.url.orEmpty()
         val targetId = extractYouTubeVideoId(url)
         val currentHost = RequestFilter.hostOf(current)
@@ -293,6 +297,9 @@ class BrowserController(
 
     /** A YouTube Music song the app loaded: started once it can play (shield.js `startWhenReady`). */
     private var startSongAfterLoad: String? = null
+
+    /** A queued video the app opened ([open] with autoStart): started if its page loads while the app is hidden. */
+    private var autoStartVideo: String? = null
 
     /** The video or song still wants to play ([InPageOpenFallback.stillWanted]). */
     private fun stillWanted(videoId: String): Boolean =
@@ -647,11 +654,18 @@ class BrowserController(
                 combine(
                     viewModel.preferences, viewModel.isInPipMode, viewModel.appVisible, viewModel.playerPullMode, viewModel.playerPageCovered
                 ) { prefs, pip, visible, pull, covered ->
-                    { hold: Boolean -> AdBlockShieldEngine.configJson(prefs, pip, appVisible = visible, pull = pull, pageShown = !covered, hold = hold, ask = prefs.askEnabled) }
+                    { hold: Boolean, queued: Boolean ->
+                        AdBlockShieldEngine.configJson(
+                            prefs, pip, appVisible = visible, pull = pull, pageShown = !covered, hold = hold, ask = prefs.askEnabled,
+                            appQueue = queued
+                        )
+                    }
                 },
                 // Downloaded songs playing in the page's place: the page stays silent (see shield.js).
-                viewModel.playbackSource
-            ) { json, source -> json(source == PlaybackSource.OFFLINE) }
+                viewModel.playbackSource,
+                // Videos queued in the app: the page leaves the next video to the app.
+                viewModel.playQueue.map { it.isNotEmpty() }.distinctUntilChanged()
+            ) { json, source, queued -> json(source == PlaybackSource.OFFLINE, queued) }
                 .distinctUntilChanged().collect { pushConfig(it) }
         }
         activity.lifecycleScope.launch {
@@ -682,7 +696,8 @@ class BrowserController(
                     PlaybackCommand.PLAY -> play()
                     PlaybackCommand.PAUSE, PlaybackCommand.STOP -> pause()
                     PlaybackCommand.TOGGLE -> togglePlay()
-                    PlaybackCommand.NEXT -> next()
+                    // The play queue first; without one, the page's own next video.
+                    PlaybackCommand.NEXT -> if (!viewModel.playNextFromQueue()) next()
                     PlaybackCommand.PREVIOUS -> previous()
                 }
             }
@@ -701,7 +716,8 @@ class BrowserController(
             pull = viewModel.playerPullMode.value,
             pageShown = !viewModel.playerPageCovered.value,
             hold = viewModel.playbackSource.value == PlaybackSource.OFFLINE,
-            ask = viewModel.preferences.value.askEnabled
+            ask = viewModel.preferences.value.askEnabled,
+            appQueue = viewModel.playQueue.value.isNotEmpty()
         )
 
     private fun pushConfig(json: String = currentConfigJson()) {
@@ -1044,6 +1060,15 @@ class BrowserController(
                 if (!loadRetry.pending && extractYouTubeVideoId(url.orEmpty()) == id) {
                     startSongAfterLoad = null
                     runPageCommand("startWhenReady(${JSONObject.quote(id)})")
+                }
+            }
+            autoStartVideo?.let { id ->
+                // A queued video whose page was loaded (not opened inside the page): with the
+                // screen off or in PiP nobody taps it, so it is started as after autoplay. On
+                // screen YouTube starts a loaded video itself.
+                if (!loadRetry.pending && extractYouTubeVideoId(url.orEmpty()) == id) {
+                    autoStartVideo = null
+                    if (!viewModel.appVisible.value || viewModel.isInPipMode.value) runPageCommand("autoStart('app queue')")
                 }
             }
         }

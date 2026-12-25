@@ -49,7 +49,8 @@ data class WebVideoState(
     /**
      * The last time the page moved on to the next video while the app was hidden, and how:
      * "page" (opened the next video's page), "queue" (YouTube Music's next track), "player" (the
-     * page's next track), "none" (nothing to play next). Empty if it has not happened.
+     * page's next track), "none" (nothing to play next), "app queue" (the app opens the next
+     * video of its play queue). Empty if it has not happened.
      */
     val autoAdvance: String = "",
     val autoAdvanceAt: Long = 0L,

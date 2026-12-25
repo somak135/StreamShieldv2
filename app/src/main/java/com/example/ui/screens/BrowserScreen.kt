@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Download
@@ -89,7 +90,10 @@ fun BrowserScreen(
     /** "Ask about this video": shown below the video, over the rest of the page and the controls. */
     askSheet: (@Composable () -> Unit)? = null,
     /** A message over the page, above the controls (YouTube's bot check: BotCheckMessage). */
-    notice: (@Composable () -> Unit)? = null
+    notice: (@Composable () -> Unit)? = null,
+    /** Videos in the play queue: "Queue · N" in the controls opens the queue sheet ([onOpenQueue]). */
+    queueCount: Int = 0,
+    onOpenQueue: () -> Unit = {}
 ) {
     // Only while the page is shown full screen; with the tabs on top, Back belongs to them.
     BackHandler(enabled = backEnabled && !isInPipMode, onBack = onBack)
@@ -154,7 +158,9 @@ fun BrowserScreen(
                 onMinimize = onMinimize,
                 onOpenActions = onOpenActions,
                 onOpenSpeedSheet = onOpenSpeedSheet,
-                onDownload = onDownload
+                onDownload = onDownload,
+                queueCount = queueCount,
+                onOpenQueue = onOpenQueue
             )
         }
     }
@@ -216,7 +222,8 @@ private fun VideoPlaceholder(video: PendingVideo) {
  * The row under the video: Minimize, Save, Download and the speed. No Settings button: it opened
  * the whole app's Settings (not the video's) next to YouTube's own player gear, and the YouTube
  * app has none there. Settings is at You → gear; speed and the sleep timer are in the speed
- * sheet. Internal for the UI test (`YouTabTest`).
+ * sheet. While videos are queued, "Queue · N" opens the queue sheet. Internal for the UI test
+ * (`YouTabTest`, `PlayQueueUiTest`).
  */
 @Composable
 internal fun PlayerControlBar(
@@ -225,7 +232,9 @@ internal fun PlayerControlBar(
     onMinimize: () -> Unit,
     onOpenActions: () -> Unit,
     onOpenSpeedSheet: () -> Unit,
-    onDownload: () -> Unit
+    onDownload: () -> Unit,
+    queueCount: Int = 0,
+    onOpenQueue: () -> Unit = {}
 ) {
     Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
         Column {
@@ -263,6 +272,16 @@ internal fun PlayerControlBar(
                     testTag = "browser_download_button",
                     enabled = actionsEnabled
                 )
+                if (queueCount > 0) {
+                    ControlButton(
+                        icon = Icons.AutoMirrored.Filled.PlaylistPlay,
+                        label = "Queue · $queueCount",
+                        active = true,
+                        activeColor = BrandAccent,
+                        onClick = onOpenQueue,
+                        testTag = "browser_queue_button"
+                    )
+                }
                 ControlButton(
                     icon = Icons.Default.Speed,
                     label = formatSpeedBadge(playbackSpeed),
