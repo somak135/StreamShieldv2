@@ -655,7 +655,7 @@ class BrowserController(
         activity.lifecycleScope.launch {
             combine(
                 combine(
-                    viewModel.preferences, viewModel.isInPipMode, viewModel.appVisible, viewModel.playerPullMode, viewModel.playerPageCovered
+                    viewModel.pagePreferences, viewModel.isInPipMode, viewModel.appVisible, viewModel.playerPullMode, viewModel.playerPageCovered
                 ) { prefs, pip, visible, pull, covered ->
                     { hold: Boolean, queued: Boolean, quality: String ->
                         AdBlockShieldEngine.configJson(

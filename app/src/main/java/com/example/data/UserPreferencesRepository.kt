@@ -115,7 +115,17 @@ data class ShieldPreferencesState(
     val adsBlockedCount: Long = 0L,
     /** Ad / tracker network requests refused. */
     val requestsBlockedCount: Long = 0L
-)
+) {
+    /**
+     * The same settings but for the block counters, which are written every few seconds while
+     * requests are refused (also during background playback). The pages' config, which carries
+     * up to 1000 blocked channels and 300 words, is made again only when this is false. Lists
+     * compare by identity first (the repository keeps them while unchanged).
+     */
+    fun sameExceptCounts(other: ShieldPreferencesState): Boolean =
+        this === other || copy(adsBlockedCount = 0L, requestsBlockedCount = 0L) ==
+            other.copy(adsBlockedCount = 0L, requestsBlockedCount = 0L)
+}
 
 class UserPreferencesRepository(private val context: Context) {
 

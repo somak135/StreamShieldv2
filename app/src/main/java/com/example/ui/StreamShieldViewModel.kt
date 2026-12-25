@@ -439,6 +439,13 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         .stateIn(viewModelScope, SharingStarted.Eagerly, ShieldPreferencesState())
 
     /**
+     * [preferences] for the pages' config (the three page controllers): the block counters'
+     * frequent writes do not count as a change, so the config (with the blocked channels and word
+     * filters) is not serialised again for nothing.
+     */
+    val pagePreferences: Flow<ShieldPreferencesState> = preferences.distinctUntilChanged { a, b -> a.sameExceptCounts(b) }
+
+    /**
      * Blocked channels and word filters as one matcher (Settings → Filters), made again only when
      * they change. The app's lists are filtered with it where they are shown (MainActivity), the
      * Shorts tab's start here; YouTube's pages get the lists in their config (shield.js).

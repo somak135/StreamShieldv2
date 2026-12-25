@@ -121,4 +121,22 @@ class FilterPreferencesTest {
         assertEquals(0, empty.getJSONArray("channels").length())
         assertEquals(0, empty.getJSONArray("words").length())
     }
+
+    @Test
+    fun `the block counters alone do not make the pages' config again`() = runBlocking {
+        assertTrue(repo.blockChannel(a))
+        repo.addWordFilter("minecraft")
+        val before = repo.preferencesFlow.first()
+        repo.addBlockedCounts(3, 7)
+        val counted = repo.preferencesFlow.first()
+        assertTrue(counted.requestsBlockedCount > before.requestsBlockedCount)
+        // The lists are the same instances while unchanged (compared by identity first).
+        assertTrue(counted.blockedChannels === before.blockedChannels)
+        assertTrue(counted.wordFilters === before.wordFilters)
+        assertTrue(counted.sameExceptCounts(before))
+        repo.addWordFilter("spoiler")
+        assertFalse(repo.preferencesFlow.first().sameExceptCounts(counted))
+        assertFalse(before.sameExceptCounts(before.copy(skipAiShorts = true)))
+        assertFalse(before.sameExceptCounts(before.copy(hideShorts = !before.hideShorts)))
+    }
 }

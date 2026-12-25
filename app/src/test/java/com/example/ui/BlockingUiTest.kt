@@ -24,14 +24,23 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import com.example.data.BlockedChannel
+import com.example.data.ContentFilter
 import com.example.data.ShieldPreferencesState
+import com.example.data.WatchedVideo
+import com.example.recommend.ForYouSource
+import com.example.recommend.ForYouVideo
+import com.example.recommend.HomeChip
+import com.example.recommend.HomeChipKind
 import com.example.ui.components.ItemMenuSheet
 import com.example.ui.components.LocalVideoMenuActions
 import com.example.ui.components.MenuAction
 import com.example.ui.components.VideoActionsSheet
 import com.example.ui.components.VideoMenuActions
+import com.example.ui.screens.BLOCKED_CHANNELS_INFO
 import com.example.ui.screens.BLOCKED_SHOWN
+import com.example.ui.screens.WORD_FILTERS_INFO
 import com.example.ui.screens.FiltersCard
+import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.PipStats
 import com.example.ui.screens.SettingsScreen
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -144,6 +153,67 @@ class BlockingUiTest {
         compose.onNodeWithText("Channel blocked (undo)").assertExists()
     }
 
+    /** Home as the activity gives it: the whole history, the Watched chip's cards filtered. */
+    private fun showHome(chip: HomeChip, filter: ContentFilter, history: List<WatchedVideo>, forYou: List<ForYouVideo>) {
+        compose.setContent {
+            MaterialTheme {
+                HomeScreen(
+                    forYou = filter.forYou(forYou), forYouRefreshing = false, forYouNote = "", forYouGeneration = 1,
+                    forYouExtending = false, forYouEnd = true, feed = emptyList(), feedRefreshing = false,
+                    hasSubscriptions = false, subscribedChannels = emptySet(), history = history,
+                    watched = filter.watched(history),
+                    recentSearches = emptyList(), chips = listOf(HomeChip(HomeChipKind.ALL, "All"), chip),
+                    selectedChip = chip.key, chipFeed = ChipFeedState(), onSelectChip = {}, onExplore = {}, onHomeShown = {},
+                    onSearch = {}, onDeleteSearch = {}, onOpenVideo = { _, _ -> }, onOpenChannel = {},
+                    onOpenSubscriptions = {}, onDownload = {}, onNotInterested = {},
+                    onForYouOpened = { _, _ -> }, onForYouSeen = {}, onLoadMore = {}
+                )
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private val day = 24L * 60 * 60 * 1000
+    private val watchedLong = System.currentTimeMillis() - 3 * day
+
+    private fun pick(id: String, channelId: String, channel: String) = ForYouVideo(
+        id, "Pick $id", channelId, channel, 600, 1000, System.currentTimeMillis() - day, "", false, ForYouSource.RELATED
+    )
+
+    private fun watchedVideo(id: String, title: String, channelId: String, channel: String) =
+        WatchedVideo(id, title, channelId, channel, 600, 600, 1f, watchedLong, 2, false)
+
+    @Test
+    fun `a word filter hides a watched video from Watched but its channel is still not new`() {
+        val filter = ContentFilter(emptyList(), listOf("minecraft"))
+        val history = listOf(
+            watchedVideo("watched0001", "Minecraft marathon", "UCwatchedchannel00000001", "Watched channel"),
+            watchedVideo("watched0002", "A calm walk", "UCcalmchannel00000000001", "Calm channel")
+        )
+        val forYou = listOf(
+            pick("pickKnown01", "UCwatchedchannel00000001", "Watched channel"),
+            pick("pickFresh01", "UCfreshchannel0000000001", "Fresh channel")
+        )
+        showHome(HomeChip(HomeChipKind.NEW, "New to you"), filter, history, forYou)
+        // The channel was watched (only under a filtered title): For you's pick from it is not "new".
+        compose.onAllNodesWithText("Pick pickKnown01").assertCountEquals(0)
+        compose.onNodeWithText("Pick pickFresh01").assertExists()
+    }
+
+    @Test
+    fun `the Watched chip leaves out filtered titles and blocked channels`() {
+        val filter = ContentFilter(listOf(BlockedChannel("UCblockedchannel00000001", "Blocked")), listOf("minecraft"))
+        val history = listOf(
+            watchedVideo("watched0001", "Minecraft marathon", "UCwatchedchannel00000001", "Watched channel"),
+            watchedVideo("watched0002", "A calm walk", "UCcalmchannel00000000001", "Calm channel"),
+            watchedVideo("watched0003", "Blocked upload", "UCblockedchannel00000001", "Blocked")
+        )
+        showHome(HomeChip(HomeChipKind.WATCHED, "Watched"), filter, history, emptyList())
+        compose.onNodeWithText("A calm walk").assertExists()
+        compose.onAllNodesWithText("Minecraft marathon").assertCountEquals(0)
+        compose.onAllNodesWithText("Blocked upload").assertCountEquals(0)
+    }
+
     @Test
     fun `Filters lists blocked channels with Unblock, newest first, five until Show all`() {
         val channels = (1..7).map { BlockedChannel("UCchannel${it.toString().padStart(15, '0')}", "Channel $it", at = it.toLong()) }
@@ -208,6 +278,26 @@ class BlockingUiTest {
 
         compose.onNodeWithTag("setting_skip_ai_shorts_switch").assertIsOff().performClick()
         assertEquals(listOf(true), ai)
+    }
+
+    @Test
+    fun `a tap on a heading row explains what it hides`() {
+        compose.setContent {
+            MaterialTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    FiltersCard(
+                        channels = emptyList(), words = emptyList(), skipAiShorts = false,
+                        onUnblock = {}, onAddWord = {}, onRemoveWord = {}, onToggleSkipAiShorts = {}
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("setting_blocked_channels_row").performClick()
+        compose.onNodeWithText(BLOCKED_CHANNELS_INFO).assertExists()
+        compose.onNodeWithText("OK").performClick()
+        compose.onAllNodesWithText(BLOCKED_CHANNELS_INFO).assertCountEquals(0)
+        compose.onNodeWithTag("setting_word_filters_row").performClick()
+        compose.onNodeWithText(WORD_FILTERS_INFO).assertExists()
     }
 
     @Test

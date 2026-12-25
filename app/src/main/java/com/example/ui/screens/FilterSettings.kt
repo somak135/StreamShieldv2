@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -52,7 +53,8 @@ internal const val BLOCKED_SHOWN = 5
  * (blocked from a video's ⋮ menu), word filters edited in place (a field and the words as chips;
  * no dialog: an OutlinedTextField in an AlertDialog never settles in Robolectric), and "Skip
  * Shorts made with AI" (off by default; YouTube marks it only on the video's own page, see
- * [AI_SHORTS_INFO]).
+ * [AI_SHORTS_INFO]). The two heading rows open what they do and do not hide when tapped (the
+ * owner found rows that do nothing when tapped broken, December 2026).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -67,13 +69,17 @@ internal fun FiltersCard(
 ) {
     var showAll by rememberSaveable { mutableStateOf(false) }
     var info by rememberSaveable { mutableStateOf(false) }
+    var channelsInfo by rememberSaveable { mutableStateOf(false) }
+    var wordsInfo by rememberSaveable { mutableStateOf(false) }
     SettingsSectionCard(title = "Filters") {
         SettingRow(
             icon = Icons.Default.PersonOff,
             title = "Blocked channels",
             subtitle = if (channels.isEmpty()) "None yet. Block one from a video's ⋮ menu"
             else "Hidden in lists, search and Shorts. A video opened by link still plays",
-            modifier = Modifier.testTag("setting_blocked_channels_row")
+            modifier = Modifier
+                .clickable(onClickLabel = "How blocking works") { channelsInfo = true }
+                .testTag("setting_blocked_channels_row")
         )
         if (channels.isNotEmpty()) {
             val newestFirst = channels.asReversed()
@@ -104,7 +110,10 @@ internal fun FiltersCard(
         SettingRow(
             icon = Icons.Default.FilterAlt,
             title = "Word filters",
-            subtitle = "Hides videos whose title has one of these words or phrases"
+            subtitle = "Hides videos whose title has one of these words or phrases",
+            modifier = Modifier
+                .clickable(onClickLabel = "How word filters work") { wordsInfo = true }
+                .testTag("setting_word_filters_row")
         )
         SettingBlock {
             var text by rememberSaveable { mutableStateOf("") }
@@ -156,6 +165,8 @@ internal fun FiltersCard(
         )
     }
     if (info) InfoDialog(title = "Shorts made with AI", text = AI_SHORTS_INFO, onDismiss = { info = false })
+    if (channelsInfo) InfoDialog(title = "Blocked channels", text = BLOCKED_CHANNELS_INFO, onDismiss = { channelsInfo = false })
+    if (wordsInfo) InfoDialog(title = "Word filters", text = WORD_FILTERS_INFO, onDismiss = { wordsInfo = false })
 }
 
 /** A word filter: the word and a button that removes it. */
@@ -181,6 +192,24 @@ private fun WordChip(word: String, onRemove: () -> Unit) {
     }
 }
 
+/** What a tap on "Blocked channels" explains. */
+internal const val BLOCKED_CHANNELS_INFO =
+    "Choose Block channel in a video's ⋮ menu, or under a playing video. The channel's videos are then " +
+        "hidden in Home and all its chips, Subscriptions, the Music tab's picks, search results, the lists " +
+        "under videos and the Shorts tab.\n\n" +
+        "Still shown: a video you open by link, your own history, playlists and Watch later, and the " +
+        "channel's own page. Blocking keeps a subscription; unsubscribe yourself if you want to.\n\n" +
+        "\"Don't recommend channel\" is lighter: it only keeps a channel out of your recommendations."
+
+/** What a tap on "Word filters" explains. */
+internal const val WORD_FILTERS_INFO =
+    "A video is hidden when its title has one of these words or phrases, in the same places as blocked " +
+        "channels. Capital letters don't matter, and a word only matches as a whole word: \"art\" does not " +
+        "hide \"party\". In Chinese, Japanese, Korean or Thai a word also matches inside longer text.\n\n" +
+        "When the app shows a title's original instead of YouTube's translation, both are checked.\n\n" +
+        "Only videos and Shorts are filtered, not playlists or channels in search results. A video you open by " +
+        "link still plays."
+
 /** Behind "Learn more" on "Skip Shorts made with AI" (checked on the live site, 24 Dec 2026). */
 internal const val AI_SHORTS_INFO =
     "YouTube labels a video \"Made with AI\" when its creator says it was made or meaningfully changed " +
@@ -188,4 +217,7 @@ internal const val AI_SHORTS_INFO =
         "The label is only on the video's own page, not in search results or other lists, so the app " +
         "can't leave such videos out of lists without opening each one.\n\n" +
         "In the Shorts tab each Short's page arrives before it is shown: with this on, Shorts with the " +
-        "label are skipped as you swipe. The Shorts tab is there while Hide Shorts is off."
+        "label are skipped as you swipe. The Shorts tab is there while Hide Shorts is off.\n\n" +
+        "The app knows the label by its link to YouTube's article on such labels. YouTube's rarer " +
+        "\"Captured with a camera\" note has not been seen yet: if it links to the same article, such " +
+        "Shorts would be skipped too."

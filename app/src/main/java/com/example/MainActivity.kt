@@ -1291,8 +1291,10 @@ fun StreamShieldApp(
                                             feedRefreshing = feedRefresh.running,
                                             hasSubscriptions = subscriptions.isNotEmpty(),
                                             subscribedChannels = remember(subscriptions) { subscriptions.map { it.channelId }.toSet() },
-                                            // Home's Watched chip (the You tab's history is not filtered).
-                                            history = remember(history, contentFilter) { contentFilter.watched(history) },
+                                            // New to you needs every channel watched; only the Watched chip's
+                                            // cards are filtered (the You tab's history is not).
+                                            history = history,
+                                            watched = remember(history, contentFilter) { contentFilter.watched(history) },
                                             recentSearches = recentSearches,
                                             chips = homeChips,
                                             selectedChip = homeChip,
