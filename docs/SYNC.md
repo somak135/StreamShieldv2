@@ -53,6 +53,13 @@ under Settings → Sync → Post box. You only need it for a computer (see below
    minutes.
 3. Scan that code with the new phone. It joins, and its own history is added to the library.
 
+If the new phone can't use its camera: on the phone that syncs, tap **Copy code** under the code,
+and on the new phone tap **Paste a code** under **I already sync on another device**, then
+**Join** after checking the post box it names. This works only where a clipboard reaches both
+phones (a clipboard the phones share). The code is your library's key and never stops working:
+never put it in a message, a note or an email. StreamShield takes it off the clipboard when the
+code hides, but a keyboard's or phone's clipboard history may keep a copy.
+
 The new phone needs no Cloudflare account, key or address: the code carries everything.
 
 ## Add your computer
@@ -73,6 +80,10 @@ The new phone needs no Cloudflare account, key or address: the code carries ever
    it without `https://`). Click **Save**.
 4. Click **Join from another device**. A code appears.
 5. On your phone: Settings → Sync → **Add a device** → **Add a computer**, and scan the code.
+   If the phone can't use its camera, click **Copy** next to the code on the computer, get the
+   text to your phone (this code holds no key), copy it there and tap **Paste a code** next to
+   Add a computer; confirm **Send your library's key?** only if the post box it names is yours
+   (tap **Cancel** if a warning shows).
 6. Both show six digits. If they are the same, click **Yes, join** on the computer. If not, click
    **No**: someone else answered the code, and you get a new one.
 
@@ -103,7 +114,8 @@ address. They cannot read your library.
 ## Things to avoid
 
 - **Don't show your "Add a device" code to anyone.** It holds your library's key: whoever scans
-  it can read and change your library. It hides itself after 2 minutes.
+  it can read and change your library. It hides itself after 2 minutes. If you copy it with
+  **Copy code**, paste it only into StreamShield on your own phone.
 - **Don't share the Cloudflare key**, and don't paste it anywhere but StreamShield. Delete it on
   Cloudflare once the post box is set up.
 - **Don't press "This is my first device" on a second device** that should share your library.
@@ -137,6 +149,11 @@ address. They cannot read your library.
 - **"No connection to the post box"**: your phone or computer is offline, or the post box was
   deleted in Cloudflare. Your devices keep working and catch up when they reach it again.
 - **"This code was already used"**: make a new code on the computer and scan that.
+- **"Nothing to paste yet. Copy the code on your other device…"**: copy the code first (Copy
+  code on a phone, Copy next to the code on a computer), then tap **Paste a code** again.
+- **"This is not a StreamShield sync code"** after Paste a code: the clipboard held something
+  else; copy the code again. Android's own "StreamShield pasted from your clipboard" note is
+  normal.
 - **"StreamShield needs the camera to scan the code"**: tap again and choose **Allow**. If
   Android doesn't ask any more, open Android settings → Apps → StreamShield → Permissions →
   Camera, allow it, and scan again.

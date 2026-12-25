@@ -13,6 +13,7 @@ the app: when it syncs, Settings → Sync, the QR codes, the scanner and the hou
 | `SyncController.kt` | The app's side (stage 2): when to sync, `SyncUiState` for Settings, the Settings actions, scanned codes routed by kind. |
 | `SyncScheduleRule.kt` | When the app syncs on its own (pure; timings in `Timing`). |
 | `SyncWorker.kt` | The hourly WorkManager job (with a network), on while sync is on. |
+| `SyncClipboard.kt` | "Paste a code" and "Copy code": `SyncPaste` holds the decisions (empty / not a code / a code; clear after a paste only if the clipboard still holds it; whether a copied code is still there) and the sensitive clip; `SyncClipboard` reads only on a tap, clears a pasted code, and takes a copied invitation off again when `SyncController.codeHidden` reports it hidden, never clearing something copied since. |
 | `SyncScanner.kt`, `SyncScanActivity.kt` | The code scanner: ZXing's open-source camera screen (zxing-android-embedded), upright. `MainActivity` asks for the camera only when a scan starts, then opens it; `SyncScanner` holds the decisions (start, refusal message, outcome) and the scan options (QR only, no beep). |
 | `SyncRecorder.kt` | What the library reports after each change; `SyncRecorder.None` without sync. |
 | `SyncLibrary.kt` | Records read back from the library tables, merged records applied to them, join marks, snapshots. |

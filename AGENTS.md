@@ -950,6 +950,24 @@ installs on a phone over USB.
     under the "Add a device" sheet if that is open: close it first.
   - **Check code** (SPEC 6): after answering a computer's code, the phone shows six digits the
     computer must show too; the computer joins only when its user confirms they match.
+  - **Paste a code / Copy code** (`sync/SyncClipboard.kt`, December 2026, the owner's decision for
+    a refused or broken camera; an invitation then passes through the clipboard, accepted). "Paste
+    a code" sits under "I already sync on another device" and beside "Add a computer": the
+    clipboard is read on that tap only, and a code `SyncCodec.parseQr` accepts goes to
+    `SyncController.onPasted` → `onScanned` (the scanner's handler: same messages, the check code
+    for computers), cleared off the clipboard if it is still there. A pasted code that would send
+    the key (a computer's code while syncing) or join a library (an invitation while off) is first
+    asked about, naming the code's post box, with a warning when a computer's code names another
+    post box (the clipboard is easy to fill remotely: phishing texts, other apps). Scans and
+    TEST_SCAN are unchanged. "Copy code" under the invitation QR: plain text marked
+    `IS_SENSITIVE` plus a random marker in the description, released when the code hides (sheet
+    closed, 2 minutes, app left, sync stopped) but never clearing something copied since. Android
+    10+ show the clipboard and its changes only to the app in front, so the activity and the Add a
+    device sheet's own window (Material 3's sheet is a dialog window) report focus; the release is
+    anchored at `onPause`, and the same text put back within 2 s (the emulator's clipboard
+    sharing does this) still counts as the copy. An invitation never expires (SPEC 6): the note
+    says to paste it only into StreamShield on one's own phone. Emulator clipboard sharing copies
+    such text to the PC's clipboard too: clear it after testing.
   - **Setting up a post box from the app** (`sync/CloudflareSetup.kt`, December 2026, owner's
     plan): "This is my first device" without a post box opens Cloudflare's token page with the
     permissions filled in (`TOKEN_PAGE`, Cloudflare's template link; in the phone's browser,

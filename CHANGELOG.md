@@ -31,6 +31,10 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **Sync without the camera.** Settings → Sync has **Paste a code** next to every scan, and
+  **Copy code** under the Add a device code. A pasted code asks first, naming the post box,
+  before it joins a library or sends your library's key; a copied code is hidden from Android's
+  clipboard preview and taken off the clipboard when the code hides.
 - **Numbered releases, and Test builds for every change.** The app updates to numbered releases;
   **Settings → App → Test builds** gets every change as soon as it is made (it may be less
   stable). An update never installs an older version: turning Test builds off keeps your build
