@@ -6,10 +6,13 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.PlayEventEntity
 import com.example.data.StreamShieldDatabase
 import com.example.data.VideoEntity
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -27,6 +30,9 @@ import org.robolectric.annotation.Config
 import java.io.File
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
 
 /**
@@ -51,6 +57,7 @@ class RecapDataTest {
     @Before
     fun setUp() {
         db = Room.inMemoryDatabaseBuilder(context, StreamShieldDatabase::class.java).allowMainThreadQueries().build()
+        RecapTestSeed.pretendCardDate(null)
     }
 
     @After
@@ -59,14 +66,20 @@ class RecapDataTest {
         db.close()
     }
 
-    private fun controller() = RecapController(
+    /** On [scope]; [main] runs [RecapController.playsChanged]'s work (here at once, on the caller's thread). */
+    private fun controller(
+        scope: CoroutineScope = this.scope,
+        main: CoroutineDispatcher = Dispatchers.Unconfined,
+        dismissed: suspend () -> String = { stored }
+    ) = RecapController(
         context = context,
         offline = db.offlineDao(),
         library = db.libraryDao(),
         scope = scope,
-        dismissed = { stored },
+        dismissed = dismissed,
         saveDismissed = { stored = it },
         showBanner = { banners += it },
+        main = main,
         clock = { now },
         zone = { zone }
     )
@@ -240,5 +253,154 @@ class RecapDataTest {
         assertTrue(db.offlineDao().musicPlaysBetween(0, Long.MAX_VALUE).isEmpty())
         // The library's songs stay.
         assertNotNull(db.libraryDao().getVideo("lib1"))
+    }
+
+    /** The controller's main thread, run step by step: the tests choose what runs first. */
+    private class StepDispatcher : CoroutineDispatcher() {
+        private val tasks = LinkedBlockingQueue<Runnable>()
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            tasks.add(block)
+        }
+
+        /** The next task (waits for one coming back from the IO threads). */
+        fun next(): Runnable = tasks.poll(5, TimeUnit.SECONDS) ?: error("nothing to run")
+
+        /** Runs everything, including what comes back from the IO threads meanwhile. */
+        fun drain() {
+            while (true) (tasks.poll(300, TimeUnit.MILLISECONDS) ?: return).run()
+        }
+    }
+
+    @Test
+    fun `clear during check`() = runBlocking {
+        // The history is cleared (on an IO thread) while the card's reading is under way: the
+        // card never shows the old numbers, whichever of the two the main thread runs first.
+        for (clearFirst in listOf(false, true)) {
+            db.offlineDao().clearPlays()
+            seedNovember()
+            val main = StepDispatcher()
+            val mainScope = CoroutineScope(SupervisorJob() + main)
+            val c = controller(scope = mainScope, main = main)
+            c.checkCard()
+            main.next().run()
+            // The reading is done; its answer waits for the main thread.
+            val answer = main.next()
+            db.offlineDao().clearPlays()
+            c.playsChanged()
+            if (clearFirst) {
+                main.next().run()
+                answer.run()
+            } else {
+                answer.run()
+            }
+            main.drain()
+            assertNull("clear first: $clearFirst", c.card.value)
+            mainScope.cancel()
+        }
+    }
+
+    @Test
+    fun `clear rereads`() = runBlocking {
+        seedNovember()
+        val c = controller()
+        c.open(RecapPeriod.month(2026, 11))
+        assertEquals(12, withTimeout(5000) { c.screen.first { it?.recap != null } }!!.recap!!.plays)
+        db.offlineDao().clearPlays()
+        c.playsChanged()
+        val s = withTimeout(5000) { c.screen.first { it?.recap?.plays == 0 } }!!
+        assertFalse(s.recap!!.enough)
+        assertEquals(RecapPeriod.month(2026, 11), s.period)
+    }
+
+    @Test
+    fun `january cards`() = runBlocking {
+        db.libraryDao().upsertVideos(listOf(video("a")))
+        repeat(12) { db.offlineDao().insertPlay(play("a", at("2026-12-1${it % 9}T20:00") + it, 200)) }
+        now = at("2027-01-03T12:00")
+        val c = controller()
+        c.checkCard()
+        var card = withTimeout(5000) { c.card.first { it != null } }!!
+        assertEquals(RecapPeriod.year(2026), card.period)
+        assertEquals("Your 2026 Recap is here", card.title)
+        // The icon opens the year while its card shows, which counts as opening the card.
+        c.open()
+        assertEquals(RecapPeriod.year(2026), c.screen.value!!.period)
+        assertNull(c.card.value)
+        withTimeout(5000) { while (stored != "2026") delay(10) }
+        c.close()
+        // The next look offers December's own card.
+        c.checkCard()
+        card = withTimeout(5000) { c.card.first { it != null } }!!
+        assertEquals(RecapPeriod.month(2026, 12), card.period)
+        assertEquals("Your December Recap is here", card.title)
+        c.dismissCard()
+        withTimeout(5000) { while (stored != "2026-12") delay(10) }
+        // Then none, also after a restart.
+        val again = controller()
+        again.checkCard()
+        delay(300)
+        assertNull(again.card.value)
+    }
+
+    @Test
+    fun `icon opens`() = runBlocking {
+        // A new listener on 3 December: no card; the icon opens December so far, not November.
+        db.libraryDao().upsertVideos(listOf(video("a")))
+        db.offlineDao().insertPlay(play("a", at("2026-12-02T10:00"), 200))
+        val c = controller()
+        c.checkCard()
+        delay(300)
+        assertNull(c.card.value)
+        c.open()
+        var s = withTimeout(5000) { c.screen.first { it?.recap != null } }!!
+        assertEquals(RecapPeriod.month(2026, 12), s.period)
+        assertEquals(RecapPeriod.month(2026, 12), s.first)
+        assertFalse(s.canGoBack)
+        c.close()
+        // November's card dismissed earlier: also this month.
+        seedNovember()
+        stored = "2026-11"
+        val d = controller()
+        d.checkCard()
+        delay(300)
+        assertNull(d.card.value)
+        d.open()
+        s = withTimeout(5000) { d.screen.first { it?.recap != null } }!!
+        assertEquals(RecapPeriod.month(2026, 12), s.period)
+        assertTrue(s.canGoBack)
+    }
+
+    @Test
+    fun `slow settings`() = runBlocking {
+        // A card dismissed before the app started again: the look waits for the stored value.
+        seedNovember()
+        val loaded = CompletableDeferred<Unit>()
+        stored = "2026-11"
+        val c = controller(dismissed = { loaded.await(); stored })
+        c.checkCard()
+        delay(300)
+        assertNull(c.card.value)
+        loaded.complete(Unit)
+        delay(500)
+        assertNull(c.card.value)
+        // Not dismissed: it shows once the settings are read.
+        stored = ""
+        val d = controller(dismissed = { loaded.await(); stored })
+        d.checkCard()
+        withTimeout(5000) { d.card.first { it != null } }
+        Unit
+    }
+
+    @Test
+    fun `card goes on day 8`() = runBlocking {
+        seedNovember()
+        val c = controller()
+        c.checkCard()
+        withTimeout(5000) { c.card.first { it != null } }
+        // The app comes back on the 8th: the card goes.
+        now = at("2026-12-08T09:00")
+        c.checkCard()
+        assertNull(c.card.value)
     }
 }

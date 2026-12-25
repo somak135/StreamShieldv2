@@ -40,9 +40,12 @@ import kotlin.random.Random
  * the app restarts).
  *
  * The plays are ordinary rows of the listening log: until cleared they also count for smart
- * downloads and the recommendations on that test phone (and a phone that syncs sends their
- * totals as this device's listening). The receiver requires DUMP, which adb's shell holds and
- * apps cannot get.
+ * downloads and the recommendations on that test phone. **Not for a phone that syncs with a real
+ * post box** (a test post box is fine): it would send the plays' totals as this device's
+ * listening, and the made-up songs are written straight to `videos` and removed from it, past
+ * [com.example.data.LibraryRepository] and sync's recorder (no synced record names them unless
+ * they are liked, watched or saved meanwhile). The receiver requires DUMP, which adb's shell holds
+ * and apps cannot get.
  */
 object RecapTestSeed {
     const val ACTION = "com.example.recap.TEST_SEED_PLAYS"
@@ -60,6 +63,12 @@ object RecapTestSeed {
 
     /** Noon of the pretended day in [zone], or null. */
     fun cardNow(zone: ZoneId): Long? = cardDate?.atTime(LocalTime.NOON)?.atZone(zone)?.toInstant()?.toEpochMilli()
+
+    /** `card_date`: the card behaves as on [date] (null: today); the Recap looks again. */
+    internal fun pretendCardDate(date: LocalDate?) {
+        cardDate = date
+        _changes.update { it + 1 }
+    }
 
     /** The made-up songs: 24 songs by 8 artists ("Test Artist 3" also as its "- Topic" channel). */
     internal fun madeUpSongs(now: Long): List<VideoEntity> = (1..24).map { n ->
@@ -100,8 +109,9 @@ object RecapTestSeed {
         // Song i is picked about 1 / (i + 1) as often as the first: a clear top 5.
         val weights = songs.indices.map { 1.0 / (it + 1) }
         val total = weights.sum()
-        val ids = ArrayList<Long>(count)
-        repeat(count.coerceIn(0, 5000)) {
+        val plays = count.coerceIn(0, 5000)
+        val ids = ArrayList<Long>(plays)
+        repeat(plays) {
             var r = random.nextDouble() * total
             var i = 0
             while (i < songs.size - 1 && r >= weights[i]) {
@@ -158,9 +168,10 @@ object RecapTestSeed {
                         val db = StreamShieldDatabase.getInstance(app)
                         val store = File(app.noBackupFilesDir, STORE)
                         if (intent?.hasExtra("card_date") == true) {
-                            cardDate = intent.getStringExtra("card_date")?.takeIf { it.isNotBlank() }
-                                ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-                            _changes.update { it + 1 }
+                            pretendCardDate(
+                                intent.getStringExtra("card_date")?.takeIf { it.isNotBlank() }
+                                    ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                            )
                             Log.i("StreamShield", "Recap: test card date ${cardDate ?: "today"}")
                         }
                         val done = when {

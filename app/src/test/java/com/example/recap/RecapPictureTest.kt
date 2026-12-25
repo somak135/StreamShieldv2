@@ -125,8 +125,13 @@ class RecapPictureTest {
         assertEquals(1080, options.outWidth)
         assertEquals(1920, options.outHeight)
         assertEquals("image/png", options.outMimeType)
-        // A second share replaces the first file.
+        // Another period's share keeps the first file while an app may still be reading it...
         val year = RecapShare.writeCacheFile(context, picture, RecapPeriod.year(2026))
+        assertTrue(file.exists())
+        assertTrue(year.exists())
+        // ...and removes it once it is old; the same period's file is replaced.
+        assertTrue(file.setLastModified(System.currentTimeMillis() - RecapShare.KEEP_MS - 60_000))
+        assertEquals(year, RecapShare.writeCacheFile(context, picture, RecapPeriod.year(2026)))
         assertFalse(file.exists())
         assertTrue(year.exists())
 

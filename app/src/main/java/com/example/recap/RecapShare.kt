@@ -18,15 +18,16 @@ import java.io.IOException
  * Sharing the Recap's picture: a PNG in the app's cache (`cache/recap/`, the only folder the
  * app's FileProvider offers, authority `<package>.share`), sent with Android's share sheet
  * (ACTION_SEND, read permission for that one file), or saved to Pictures/StreamShield through
- * MediaStore (Android 10+, no permission, as downloads are saved). The cache file is replaced at
- * the next share and removed at a later start ([cleanUp]).
+ * MediaStore (Android 10+, no permission, as downloads are saved). A period's cache file is
+ * replaced when it is shared again; files older than [KEEP_MS] are removed at the next share or a
+ * later start ([cleanUp]).
  */
 object RecapShare {
     const val DIR = "recap"
     const val FOLDER = "StreamShield"
     const val CHOOSER_TITLE = "Share your Recap"
 
-    /** Files older than this are removed at start (a share target may still be reading a newer one). */
+    /** Files older than this are removed at start and at the next share (a share target may still be reading a newer one). */
     const val KEEP_MS = 60 * 60_000L
 
     fun authority(context: Context): String = context.packageName + ".share"
@@ -36,10 +37,14 @@ object RecapShare {
 
     private fun dir(context: Context): File = File(context.cacheDir, DIR)
 
-    /** Writes [bitmap] as the period's PNG in the cache, replacing earlier ones; returns the file. */
-    fun writeCacheFile(context: Context, bitmap: Bitmap, period: RecapPeriod): File {
+    /**
+     * Writes [bitmap] as the period's PNG in the cache (replacing that period's earlier one) and
+     * returns the file. Other periods' pictures are removed once older than [KEEP_MS]: an app
+     * shared with a moment ago may still read its file (a mail app attaches it when sending).
+     */
+    fun writeCacheFile(context: Context, bitmap: Bitmap, period: RecapPeriod, now: Long = System.currentTimeMillis()): File {
         val dir = dir(context).apply { mkdirs() }
-        dir.listFiles()?.forEach { it.delete() }
+        cleanUp(context, now)
         val file = File(dir, fileName(period))
         file.outputStream().use { out ->
             if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) throw IOException("PNG not written")

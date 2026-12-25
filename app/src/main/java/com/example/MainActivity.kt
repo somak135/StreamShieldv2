@@ -382,9 +382,10 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { viewModel.queueOpenRequests.collect { url -> browser.open(url, autoStart = true) } }
         // Ask: the page loads a video's captions; a time in an answer jumps the video.
         lifecycleScope.launch { viewModel.askTranscriptRequests.collect { id -> browser.askTranscript(id) } }
-        // Music Recap's picture: Android's share sheet.
+        // Music Recap's picture: Android's share sheet (a screen of the app's own: no PiP on Android 8-11's leave hint).
         lifecycleScope.launch {
             viewModel.recap.shareRequests.collect { intent ->
+                openingOwnScreen()
                 runCatching { startActivity(intent) }.onFailure { viewModel.showBanner("No app to share the picture with") }
             }
         }

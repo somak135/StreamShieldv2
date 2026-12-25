@@ -505,7 +505,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         offline = offlineDao,
         library = database.libraryDao(),
         scope = viewModelScope,
-        dismissed = { preferences.value.recapDismissed },
+        // The stored value, not [preferences]: at a cold start that still holds the defaults.
+        dismissed = { prefsRepo.preferencesFlow.first().recapDismissed },
         saveDismissed = { key -> prefsRepo.setRecapDismissed(key) },
         showBanner = { message -> showBanner(message) }
     ).also {
@@ -768,6 +769,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         if (visible && _currentTab.value == AppTab.MUSIC && !_musicPageShown.value) {
             refreshMusicForYou(force = false)
             loadYtmHome(force = false)
+            // Back on the Music home on a month's first day (or its 8th): the Recap's card comes
+            // (or goes) without a tab switch. Read at most once per period.
+            recap.checkCard()
         }
         if (!visible) {
             // A stall going on in a play's first 30 s is noted now. (The screen going off is not

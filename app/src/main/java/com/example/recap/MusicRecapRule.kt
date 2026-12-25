@@ -169,13 +169,17 @@ data class MusicRecap(
  *   long mixes count for what was heard, not as one play); ties by plays, then the latest play.
  *   "Artist" and "Artist - Topic" are one artist ([artistKeyOf]). Only artists and songs with a
  *   play that counts are listed; a song the library has no row for (no title) counts in minutes,
- *   plays, songs and days but is not listed and has no artist.
+ *   plays, songs and days but is not listed and has no artist. An artist known only by its channel
+ *   id (the library has no channel name for its songs) counts in the number of artists but is not
+ *   listed: an id is no name to show.
  * - **Days** are days with a play that counts; the **biggest day** is the day with the most
  *   seconds heard (ties: the earlier day).
  * - **Enough** for a Recap: at least [MIN_PLAYS] plays or [MIN_MINUTES] minutes.
- * - **The card** on the Music tab ([cardPeriod]): in the first [CARD_DAYS] days of a month, the
- *   month before; in January's first days, the year before instead (its December is in the
- *   picker). Shown only when that Recap has enough, until dismissed or opened.
+ * - **The card** on the Music tab ([cardPeriods], [cardPeriod]): in the first [CARD_DAYS] days of a
+ *   month, the month before; in January's first days, the year before and then its December (the
+ *   December card comes once the year's was dismissed or opened, the next time the Music tab is
+ *   shown). Each only when its Recap has enough, until dismissed or opened. The Recap opened from
+ *   the Music tab's icon shows the card's period while a card is showing, else this month so far.
  */
 object MusicRecapRule {
     const val PLAY_MIN_SEC = 30
@@ -257,7 +261,9 @@ object MusicRecapRule {
                 ).first()
                 RecapArtist(
                     key = key,
-                    name = byHeard.first().artist.ifBlank { key },
+                    // Blank only when no song of the artist has a channel name (the key is then the
+                    // channel id): counted, not listed (see the rule above).
+                    name = byHeard.firstOrNull { it.artist.isNotBlank() }?.artist.orEmpty(),
                     channelId = byHeard.first().channelId,
                     channelIds = byHeard.map { it.channelId }.filter { it.isNotBlank() }.distinct(),
                     topVideoId = top.videoId,
@@ -267,7 +273,7 @@ object MusicRecapRule {
                 )
             }
             .filter { it.plays > 0 }
-        val topArtists = artists.sortedWith(
+        val topArtists = artists.filter { it.name.isNotBlank() }.sortedWith(
             compareByDescending<RecapArtist> { it.seconds }
                 .thenByDescending { it.plays }
                 .thenByDescending { it.lastPlayedAt }
@@ -290,15 +296,29 @@ object MusicRecapRule {
         )
     }
 
-    /** The period the Music tab's card offers on [now]'s day, or null (see the rule above). */
-    fun cardPeriod(now: Long, zone: ZoneId): RecapPeriod? {
+    /**
+     * The periods the Music tab's cards offer on [now]'s day, in the order they are offered: the
+     * month before in a month's first [CARD_DAYS] days; in January's, the year before, then its
+     * December. Empty on other days.
+     */
+    fun cardPeriods(now: Long, zone: ZoneId): List<RecapPeriod> {
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-        if (today.dayOfMonth > CARD_DAYS) return null
-        return if (today.monthValue == 1) RecapPeriod(today.year - 1) else today.minusMonths(1).let { RecapPeriod(it.year, it.monthValue) }
+        if (today.dayOfMonth > CARD_DAYS) return emptyList()
+        val lastMonth = today.minusMonths(1).let { RecapPeriod(it.year, it.monthValue) }
+        return if (today.monthValue == 1) listOf(RecapPeriod(today.year - 1), lastMonth) else listOf(lastMonth)
     }
 
-    /** What the Recap opens on from the Music tab: the card's period while it is due, else this month so far. */
-    fun defaultPeriod(now: Long, zone: ZoneId): RecapPeriod = cardPeriod(now, zone) ?: RecapPeriod.containing(now, zone)
+    /**
+     * The card to offer on [now]'s day, or null: the first of [cardPeriods] after [done], the key
+     * of the card dismissed or opened last (one stored key is enough, as they come in order).
+     */
+    fun cardPeriod(now: Long, zone: ZoneId, done: String = ""): RecapPeriod? {
+        val periods = cardPeriods(now, zone)
+        return periods.getOrNull(periods.indexOfFirst { it.key == done } + 1)
+    }
+
+    /** What the Recap opens on from the Music tab's icon: the [card]'s period while one shows, else this month so far. */
+    fun defaultPeriod(card: RecapPeriod?, now: Long, zone: ZoneId): RecapPeriod = card ?: RecapPeriod.containing(now, zone)
 
     /** "Artist - Topic" (YouTube's music channels) shown as "Artist". */
     fun displayArtist(channelName: String): String = channelName.trim().removeSuffix(" - Topic").trim()

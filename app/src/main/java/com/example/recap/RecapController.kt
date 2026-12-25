@@ -48,17 +48,26 @@ data class RecapScreenState(
  * when asked for: one indexed read of the period's music plays and the library rows of the songs
  * in it (on [io]); nothing runs in the background and nothing is kept on disk but the picture's
  * cache file and the card's dismissal ([dismissed] / [saveDismissed], a preference).
+ *
+ * Its state (the jobs, the card's bookkeeping) belongs to the main thread: call it from there,
+ * except [playsChanged], which may come from any thread and moves itself to [main].
  */
 class RecapController(
     private val context: Context,
     private val offline: OfflineDao,
     private val library: LibraryDao,
+    /** Runs on the main thread (the ViewModel's scope). */
     private val scope: CoroutineScope,
-    /** The card dismissed or opened last (the stored preference, read live). */
-    private val dismissed: () -> String,
+    /**
+     * The card dismissed or opened last, as stored: it waits for the stored settings (at a cold
+     * start on the Music tab the settings' StateFlow still holds the default "", and a card already
+     * dismissed would come back).
+     */
+    private val dismissed: suspend () -> String,
     private val saveDismissed: suspend (String) -> Unit,
     private val showBanner: (String) -> Unit,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val main: CoroutineDispatcher = Dispatchers.Main.immediate,
     private val clock: () -> Long = System::currentTimeMillis,
     private val zone: () -> ZoneId = ZoneId::systemDefault,
     /** The shared file's address for other apps (the app's FileProvider). */
@@ -76,39 +85,54 @@ class RecapController(
     val shareRequests: SharedFlow<Intent> = _shareRequests.asSharedFlow()
 
     /** The card dismissed or opened in this run (the stored preference may not have it yet). */
-    @Volatile private var dismissedNow: String? = null
+    private var dismissedNow: String? = null
     /** The card period last looked at, with [generation]; the card is looked for once per period. */
-    @Volatile private var cardChecked = ""
+    private var cardChecked = ""
     /** Changes when the plays change in a way the app knows of (history cleared, test plays). */
-    @Volatile private var generation = 0
+    private var generation = 0
     private var loadJob: Job? = null
     private var cardJob: Job? = null
 
     /** "Now" for the card; a test build can pretend another day ([RecapTestSeed]). */
     private fun cardNow(): Long = RecapTestSeed.cardNow(zone()) ?: clock()
 
+    /** The key of the card dismissed or opened last. */
+    private suspend fun done(): String = dismissedNow ?: dismissed()
+
     /**
-     * The Music tab is shown: in a month's first days, look once whether last month's (or last
-     * year's) Recap has enough for the card.
+     * The Music tab is shown (or the app comes to the front on it): in a month's first days, look
+     * once per period whether last month's (in January last year's, then December's) Recap has
+     * enough for the card; on other days the card goes.
      */
     fun checkCard() {
-        val zone = zone()
-        val period = MusicRecapRule.cardPeriod(cardNow(), zone)
-        if (period == null) {
+        if (MusicRecapRule.cardPeriods(cardNow(), zone()).isEmpty()) {
             _card.value = null
             return
         }
-        val key = "${period.key}#$generation"
-        if (cardChecked == key) return
-        cardChecked = key
-        if ((dismissedNow ?: dismissed()) == period.key) {
-            _card.value = null
-            return
-        }
-        cardJob?.cancel()
+        if (cardJob?.isActive == true) return
+        val gen = generation
         cardJob = scope.launch {
-            val recap = runCatching { withContext(io) { read(period, zone) } }.getOrNull()
-            _card.value = if (recap != null && recap.enough && (dismissedNow ?: dismissed()) != period.key) {
+            val zone = zone()
+            val period = MusicRecapRule.cardPeriod(cardNow(), zone, done())
+            if (period == null) {
+                _card.value = null
+                return@launch
+            }
+            val key = "${period.key}#$gen"
+            if (gen != generation || cardChecked == key) return@launch
+            cardChecked = key
+            _card.value = null
+            val recap = try {
+                withContext(io) { read(period, zone) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("StreamShield", "Recap: reading the card's plays failed: ${e.javaClass.simpleName}")
+                null
+            }
+            // Plays cleared, or the card dismissed or opened, meanwhile: no card from this reading.
+            if (gen != generation || MusicRecapRule.cardPeriod(cardNow(), zone, done()) != period) return@launch
+            _card.value = if (recap != null && recap.enough) {
                 RecapCardState(period, MusicRecapRule.cardTitle(period), MusicRecapRule.cardDetail(recap))
             } else null
         }
@@ -128,14 +152,14 @@ class RecapController(
 
     /**
      * Opens the Recap on [period] (the card's), else on [MusicRecapRule.defaultPeriod]: the card's
-     * period while it is due, otherwise this month so far.
+     * period while a card shows, otherwise this month so far.
      */
     fun open(period: RecapPeriod? = null) {
         val card = _card.value
         if (card != null && (period == null || period == card.period)) markCardDone(card.period)
         val now = clock()
         val zone = zone()
-        val shown = period ?: MusicRecapRule.defaultPeriod(cardNow(), zone)
+        val shown = period ?: MusicRecapRule.defaultPeriod(card?.period, now, zone)
         val latest = RecapPeriod.containing(now, zone)
         _screen.value = RecapScreenState(shown, first = latest, latest = latest)
         load(shown)
@@ -271,22 +295,30 @@ class RecapController(
 
     /**
      * The plays changed (the history was cleared, here or on another device, or test plays came
-     * or went): the card is looked for again and an open Recap is read again.
+     * or went): a card from the old plays goes (looked for again if one was showing) and an open
+     * Recap is read again. May be called from any thread (the clears run on IO); the work is done
+     * on the main thread, where a card being looked for is stopped before it can show old numbers.
      */
     fun playsChanged() {
+        scope.launch(main) { forgetPlays(lookAgain = false) }
+    }
+
+    /** [playsChanged]'s work (main thread); [lookAgain]: look for the card even if none showed. */
+    private fun forgetPlays(lookAgain: Boolean) {
         generation++
         cardChecked = ""
+        cardJob?.cancel()
+        cardJob = null
+        val hadCard = _card.value != null
         _card.value = null
         if (_screen.value != null) reload()
+        if (hadCard || lookAgain) checkCard()
     }
 
     /** Test builds: the test hook's plays and card day ([RecapTestSeed]) show at once. */
     fun watchTestChanges() {
         scope.launch {
-            RecapTestSeed.changes.drop(1).collect {
-                playsChanged()
-                checkCard()
-            }
+            RecapTestSeed.changes.drop(1).collect { forgetPlays(lookAgain = true) }
         }
     }
 

@@ -219,17 +219,48 @@ class MusicRecapRuleTest {
     }
 
     @Test
-    fun `the card offers last month in a month's first week, last year in January's`() {
-        fun card(time: String) = MusicRecapRule.cardPeriod(at(la, time), la)
+    fun `the card offers last month in a month's first week, last year then December in January's`() {
+        fun card(time: String, done: String = "") = MusicRecapRule.cardPeriod(at(la, time), la, done)
         assertEquals(RecapPeriod.month(2026, 11), card("2026-12-01T00:00"))
         assertEquals(RecapPeriod.month(2026, 11), card("2026-12-07T23:59"))
         assertNull(card("2026-12-08T00:00"))
         assertNull(card("2026-12-25T12:00"))
-        assertEquals(RecapPeriod.year(2026), card("2027-01-03T09:00"))
         assertEquals(RecapPeriod.month(2027, 1), card("2027-02-01T09:00"))
-        // The screen opens on the card's period while it is due, else on this month.
-        assertEquals(RecapPeriod.month(2026, 12), MusicRecapRule.defaultPeriod(at(la, "2026-12-25T12:00"), la))
-        assertEquals(RecapPeriod.year(2026), MusicRecapRule.defaultPeriod(at(la, "2027-01-02T12:00"), la))
+        // Dismissed or opened: no card; an older month's key does not hide this one.
+        assertNull(card("2026-12-03T09:00", done = "2026-11"))
+        assertEquals(RecapPeriod.month(2026, 11), card("2026-12-03T09:00", done = "2026-10"))
+        // January: the year first, then its December, then nothing.
+        assertEquals(RecapPeriod.year(2026), card("2027-01-03T09:00"))
+        assertEquals(RecapPeriod.year(2026), card("2027-01-03T09:00", done = "2026-11"))
+        assertEquals(RecapPeriod.month(2026, 12), card("2027-01-03T09:00", done = "2026"))
+        assertNull(card("2027-01-03T09:00", done = "2026-12"))
+        assertNull(card("2027-01-08T00:00"))
+        assertEquals(listOf(RecapPeriod.year(2026), RecapPeriod.month(2026, 12)), MusicRecapRule.cardPeriods(at(la, "2027-01-07T23:59"), la))
+        // In Auckland it is already 1 January when Los Angeles still has 31 December.
+        val newYear = at(la, "2026-12-31T12:00")
+        assertNull(MusicRecapRule.cardPeriod(newYear, la))
+        assertEquals(RecapPeriod.year(2026), MusicRecapRule.cardPeriod(newYear, auckland))
+        // The icon opens on the card's period while a card shows, else on this month so far.
+        assertEquals(RecapPeriod.month(2026, 12), MusicRecapRule.defaultPeriod(null, at(la, "2026-12-03T12:00"), la))
+        assertEquals(RecapPeriod.year(2026), MusicRecapRule.defaultPeriod(RecapPeriod.year(2026), at(la, "2027-01-02T12:00"), la))
+    }
+
+    @Test
+    fun `an artist with no name is counted, not listed`() {
+        val t = at(la, "2026-11-10T12:00")
+        val songs = mapOf(
+            song("a", "A", "Named"),
+            // The library has the channel's id but not its name.
+            song("b", "B", "", channelId = "UCnoNameXXXXXXXXXXXXXXXX"),
+            song("c", "C", "", channelId = "UCnoNameXXXXXXXXXXXXXXXX")
+        )
+        val plays = List(3) { RecapPlay("a", t + it, 100) } + List(5) { RecapPlay(if (it % 2 == 0) "b" else "c", t + 10 + it, 300) }
+        val recap = build(plays, songs)
+        assertEquals(2, recap.artists)
+        assertEquals(listOf("Named"), recap.topArtists.map { it.name })
+        assertTrue(recap.topArtists.none { it.name.startsWith("UC") })
+        // Its songs are listed, without an artist.
+        assertEquals("3 plays", MusicRecapRule.songDetail(recap.topSongs.first { it.videoId == "b" }))
     }
 
     @Test

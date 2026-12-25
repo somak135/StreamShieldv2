@@ -192,7 +192,8 @@ fun MusicScreen(
             canLoadMore && (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= info.totalItemsCount - 3
         }.distinctUntilChanged().collect { load -> if (load) moreYtm() }
     }
-    // The Recap's card is looked for when this home is shown (once per month, see RecapController).
+    // The Recap's card is looked for when this home is shown (once per period, see RecapController),
+    // and again when the app comes back to it (StreamShieldViewModel.setAppVisible).
     LaunchedEffect(recapActions != null) { recapActions?.checkCard?.invoke() }
 
     Box(modifier = modifier.fillMaxSize()) {
