@@ -75,11 +75,12 @@ data class ContinueRow(
     val lastWatchedAt: Long,
     val isMusic: Boolean,
     val device: String?,
-    val tombstone: Boolean?
+    val tombstone: Boolean?,
+    val isShort: Boolean = false
 ) {
     fun toCandidate(selfId: String) = ContinueCandidate(
         videoId, title, channelName, positionSec, durationSec, watchedFraction, lastWatchedAt, isMusic,
-        device ?: selfId, tombstone ?: false
+        device ?: selfId, tombstone ?: false, isShort
     )
 }
 
@@ -155,7 +156,8 @@ interface SyncDao {
                w.lastWatchedAt AS lastWatchedAt,
                w.isMusic AS isMusic,
                s.d AS device,
-               s.x AS tombstone
+               s.x AS tombstone,
+               COALESCE(v.isShort, 0) AS isShort
         FROM watch_entries w
         LEFT JOIN videos v ON v.videoId = w.videoId
         LEFT JOIN sync_records s ON s.`type` = 'watch' AND s.`key` = w.videoId

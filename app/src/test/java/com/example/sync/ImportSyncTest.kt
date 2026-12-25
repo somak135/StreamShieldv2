@@ -43,11 +43,16 @@ class ImportSyncTest {
     @After
     fun tearDown() = db.close()
 
+    /**
+     * A Takeout history of [n] videos, all watched within the last 90 days (the history that
+     * syncs; older imported history stays on the phone, LocalHistoryTest), [i] hours apart.
+     */
     private fun takeout(n: Int): String = "[" + (0 until n).joinToString(",") { i ->
         val id = "imp" + i.toString().padStart(8, '0')
+        val time = java.time.Instant.ofEpochMilli(clock - (i % (80 * 24) + 1) * 3_600_000L).toString()
         """{"header":"YouTube","title":"Watched Video number $i about ${WORDS[i % WORDS.size]} and ${WORDS[(i * 7) % WORDS.size]}",""" +
             """"titleUrl":"https://www.youtube.com/watch?v=$id","subtitles":[{"name":"Channel ${i % 97}","url":"https://www.youtube.com/channel/UC${(i % 97).toString().padStart(22, 'c')}"}],""" +
-            """"time":"2026-${(i % 12 + 1).toString().padStart(2, '0')}-${(i % 28 + 1).toString().padStart(2, '0')}T${(i % 24).toString().padStart(2, '0')}:00:00Z"}"""
+            """"time":"$time"}"""
     } + "]"
 
     @Test

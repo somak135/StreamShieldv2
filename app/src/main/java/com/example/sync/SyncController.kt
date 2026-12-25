@@ -1,6 +1,7 @@
 package com.example.sync
 
 import com.example.data.formatAgo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +39,8 @@ data class SyncUiState(
     /** The space's devices from the post box; null until loaded, empty when they could not be. */
     val devices: List<SyncDevice>? = null,
     val devicesLoading: Boolean = false,
+    /** Watched videos that stay on this phone, out of sync (local history, SPEC 4), counted when Devices opens. */
+    val localHistory: Int = 0,
     /** The invitation QR code's text while it is shown (it holds the secret), and when it hides. */
     val invite: String? = null,
     val inviteUntil: Long = 0L,
@@ -153,6 +156,7 @@ class SyncController(
         val message: String? = null,
         val devices: List<SyncDevice>? = null,
         val devicesLoading: Boolean = false,
+        val localHistory: Int = 0,
         val invite: String? = null,
         val inviteUntil: Long = 0L,
         val checkCode: String? = null,
@@ -176,6 +180,7 @@ class SyncController(
             otherDevices = status.otherDevices.values.distinct().sorted(),
             devices = l.devices,
             devicesLoading = l.devicesLoading,
+            localHistory = l.localHistory,
             invite = if (status.on) l.invite else null,
             inviteUntil = l.inviteUntil,
             pending = status.pending,
@@ -600,6 +605,15 @@ class SyncController(
         if (!engine.isOn) return
         local.update { it.copy(devicesLoading = true) }
         scope.launch {
+            // One count, only when the list is opened.
+            val localHistory = try {
+                engine.localHistoryCount()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                0
+            }
+            local.update { it.copy(localHistory = localHistory) }
             val list = try {
                 engine.devices()
             } finally {

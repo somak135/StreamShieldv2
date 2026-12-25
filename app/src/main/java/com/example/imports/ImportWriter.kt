@@ -13,7 +13,9 @@ import com.example.sync.SyncBudget
  * keeps much in memory; each batch is complete on its own, so an import that is stopped keeps
  * what it wrote and running it again adds the rest. Every write goes through [LibraryRepository]
  * (built with the sync engine's recorder): each changed row is recorded for library sync, and
- * rows the import does not change are not touched.
+ * rows the import does not change are not touched. Watched videos last watched more than 90 days
+ * before the import (and undated ones) are local history instead: they stay on this phone and
+ * are never recorded ([HistoryPlan.local], [LibraryRepository.importWatches]).
  *
  * Watched videos without a viewing time (LibreTube, the old Takeout history, Takeout HTML in a
  * language whose dates are not read) go below everything in History (the owner's choice): one
@@ -35,29 +37,52 @@ class ImportWriter(
      * newest first, those without a time after them), what stays out so that library sync keeps
      * working ([leftOut] watched videos and [searchesLeftOut] searches; [SyncBudget]), and how
      * many sync records the library holds afterwards ([recordsAfter]).
+     *
+     * [local] of the kept videos are local history afterwards (last watched before [localBefore],
+     * 90 days before the plan, or undated: [com.example.data.WatchEntryEntity.localOnly]). They
+     * stay on this phone, out of sync and of the budget, whether sync is on ([syncOn]) or not, so
+     * sync can still be turned on later.
      */
     class HistoryPlan(
         val kept: List<ImportCollector.HistoryAgg>,
         val leftOut: Int,
         val searches: List<String>,
         val searchesLeftOut: Int,
-        val recordsAfter: Int
+        val recordsAfter: Int,
+        val local: Int = 0,
+        val localBefore: Long = Long.MIN_VALUE,
+        val syncOn: Boolean = false
     )
 
     /**
-     * The plan for [c]. With library sync on, the new records an import adds are held to what a
-     * snapshot can carry ([budget] for the whole library): new subscriptions, playlists and
-     * playlist videos come first, then new searches while the library holds fewer than
-     * [SYNCED_SEARCHES] (the app shows a few dozen), then watched videos, newest first. Rows the
-     * library has already cost nothing, and an import run again adds nothing more.
+     * The plan for [c]. Watched videos last watched more than 90 days ago (and undated ones)
+     * become local history ([HistoryPlan.local]) and cost nothing. With library sync on, the new
+     * records an import adds are held to what a snapshot can carry ([budget] for the whole
+     * library): new subscriptions, playlists and playlist videos come first, then new searches
+     * while the library holds fewer than [SYNCED_SEARCHES] (the app shows a few dozen), then the
+     * watched videos that sync, newest first. Rows the library has already cost nothing, and an
+     * import run again adds nothing more.
      */
     suspend fun planHistory(c: ImportCollector, syncOn: Boolean, budget: Int = SyncBudget.RECORDS): HistoryPlan {
         val ordered = c.history.values.sortedWith(
             compareBy<ImportCollector.HistoryAgg>({ !it.dated }, { -it.last }, { it.undatedOrder })
         )
+        val localBefore = now() - LOCAL_AFTER_MS
         val existing = HashSet<String>()
-        for (chunk in ordered.map { it.videoId }.chunked(BATCH)) existing += dao.watchedIdsAmong(chunk)
-        val newHistory = ordered.count { it.videoId !in existing }
+        val existingLocal = HashSet<String>()
+        val versioned = HashSet<String>()
+        for (chunk in ordered.map { it.videoId }.chunked(BATCH)) {
+            existing += dao.watchedIdsAmong(chunk)
+            existingLocal += dao.localWatchIdsAmong(chunk)
+            versioned += dao.versionedWatchIdsAmong(chunk)
+        }
+        // As LibraryRepository.importWatches decides it (a local row's own time is older still).
+        fun isLocal(h: ImportCollector.HistoryAgg): Boolean =
+            (h.videoId !in existing || h.videoId in existingLocal) && h.videoId !in versioned && (!h.dated || h.last < localBefore)
+        // A new row that syncs, or local history the import brings into the last 90 days.
+        fun costs(h: ImportCollector.HistoryAgg): Boolean = (h.videoId !in existing || h.videoId in existingLocal) && !isLocal(h)
+        val local = ordered.count { isLocal(it) }
+        val newHistory = ordered.count { costs(it) }
 
         // Searches newest first; those without a time keep the file's order after them (a stable sort).
         val searchOrder = c.searches.entries.sortedByDescending { it.value }.map { it.key }
@@ -68,7 +93,7 @@ class ImportWriter(
 
         val fixed = newSubscriptions(c) + newPlaylistRecords(c)
         val librarySize = dao.syncedRowCount()
-        if (!syncOn) return HistoryPlan(ordered, 0, searches, 0, librarySize + fixed + newSearches + newHistory)
+        if (!syncOn) return HistoryPlan(ordered, 0, searches, 0, librarySize + fixed + newSearches + newHistory, local, localBefore, false)
         var allowance = SyncBudget.historyAllowance(true, librarySize, fixed, budget) ?: Int.MAX_VALUE
         val searchRoom = minOf((SYNCED_SEARCHES - dao.searchCount()).coerceAtLeast(0), allowance)
         if (newSearches > searchRoom) {
@@ -81,12 +106,15 @@ class ImportWriter(
         var leftOut = 0
         for (h in ordered) {
             when {
-                h.videoId in existing -> kept += h
+                !costs(h) -> kept += h
                 allowance > 0 -> { kept += h; allowance-- }
                 else -> leftOut++
             }
         }
-        return HistoryPlan(kept, leftOut, searches, searchOrder.size - searches.size, librarySize + fixed + newSearches + newHistory - leftOut)
+        return HistoryPlan(
+            kept, leftOut, searches, searchOrder.size - searches.size, librarySize + fixed + newSearches + newHistory - leftOut,
+            local, localBefore, true
+        )
     }
 
     /** Subscriptions the library does not have yet. */
@@ -167,12 +195,17 @@ class ImportWriter(
                     dated = h.dated
                 )
             }
-            val (added, updated) = db.withTransaction {
+            val written = db.withTransaction {
                 library.importVideos(videos)
-                library.importWatches(watches)
+                library.importWatches(watches, plan.localBefore)
             }
             done += chunk.size
-            result = result.copy(historyAdded = result.historyAdded + added, historyUpdated = result.historyUpdated + updated)
+            result = result.copy(
+                historyAdded = result.historyAdded + written.added,
+                historyUpdated = result.historyUpdated + written.updated,
+                // Said only with sync on (ImportTexts.done): without sync nothing goes anywhere.
+                historyLocal = result.historyLocal + if (plan.syncOn) written.local else 0
+            )
             onProgress(done, total)
         }
 
@@ -229,5 +262,10 @@ class ImportWriter(
         private const val DAY_MS = 24L * 60 * 60 * 1000
         /** Undated imports sit at least this far back: out of the recommendations' 90 days. */
         const val UNDATED_AGE_MS = 400L * DAY_MS
+        /**
+         * Imported history last watched longer ago than this before the import stays on this
+         * phone, out of library sync (local history, SPEC 4; the owner's decision, 25 December 2026).
+         */
+        const val LOCAL_AFTER_MS = 90L * DAY_MS
     }
 }

@@ -1786,7 +1786,7 @@ fun StreamShieldApp(
             title = { Text(ImportTexts.title(preview.summary)) },
             text = {
                 Text(
-                    ImportTexts.body(preview.summary, preview.leftOutForSync, preview.searchesLeftOut, preview.recordsWithoutSync),
+                    ImportTexts.body(preview.summary, preview.leftOutForSync, preview.searchesLeftOut, preview.recordsWithoutSync, preview.localHistory),
                     modifier = Modifier.verticalScroll(rememberScrollState()).testTag("import_summary_text")
                 )
             },

@@ -69,7 +69,10 @@ object ImportMerge {
             firstWatchedAt = first,
             lastWatchedAt = if (newer) new.lastWatchedAt else old.lastWatchedAt,
             playCount = maxOf(old.playCount, new.playCount),
-            isMusic = old.isMusic || new.isMusic
+            isMusic = old.isMusic || new.isMusic,
+            // Whether it is local history is decided by the caller (LibraryRepository.importWatches).
+            localOnly = old.localOnly,
+            localSince = old.localSince
         )
         return if (merged == old) old else merged
     }

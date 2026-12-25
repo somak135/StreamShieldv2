@@ -333,3 +333,16 @@ Choices made where the spec was silent, ambiguous or in conflict, and known limi
     pages, no timers: Home's 30 s status tick moves "N min ago" on and drops the offer after the
     hour. Home keeps its uploads heading (`data-anchor`) in place when a redraw adds or removes
     something above it while scrolled.
+    Judged by where the video was left (`continueAt`: `resumeAt(p, n, p / n, m)`), not by its
+    furthest point `f`, so a video once watched to the end and now stopped at 4:00 of 20:00 on
+    another device is offered; a record marked `short: true` (a YouTube Short) is never offered.
+    `test/continue.test.mjs` has the phone's `ContinueRuleTest` cases.
+26. **Local history on phones** (SPEC 3 and 4, December 2026): the phone keeps history it
+    imported from other apps or Google Takeout and last watched more than 90 days before the
+    import out of sync, so an import of any size works with sync on. The extension has no
+    import, holds no local history and needs no change: those videos never arrive here. Joins,
+    snapshots, clears and merges work as before (a `watch` clear from this browser also removes
+    them on the phone, as it would if they synced: a clear made before the phone imported them
+    does not; when the phone watches one again, or receives a record
+    of it, it becomes an ordinary record and arrives as any watch). The phone's 25,000-record
+    budget counts only what syncs, so a browser joining that phone's library sees at most that.

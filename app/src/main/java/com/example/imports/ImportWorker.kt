@@ -160,7 +160,7 @@ class ImportWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 
         fun ImportResult.toData(): Data = workDataOf(
             "subs" to subscriptionsAdded, "added" to historyAdded, "updated" to historyUpdated, "leftOut" to historyLeftOut,
-            "playlists" to playlistsCreated, "items" to playlistVideosAdded, "searches" to searchesAdded
+            "playlists" to playlistsCreated, "items" to playlistVideosAdded, "searches" to searchesAdded, "local" to historyLocal
         )
 
         fun resultOf(data: Data): ImportResult = ImportResult(
@@ -170,7 +170,8 @@ class ImportWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             historyLeftOut = data.getInt("leftOut", 0),
             playlistsCreated = data.getInt("playlists", 0),
             playlistVideosAdded = data.getInt("items", 0),
-            searchesAdded = data.getInt("searches", 0)
+            searchesAdded = data.getInt("searches", 0),
+            historyLocal = data.getInt("local", 0)
         )
     }
 }
