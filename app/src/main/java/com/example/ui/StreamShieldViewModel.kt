@@ -1193,10 +1193,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         _browserState.value = BrowserUiState(url = url, isLoading = loading)
         // Another page starts loading in the player page: the bot check's message was about the old one.
         _botCheck.value?.let { if (loading && BotCheck.shownOn(it, url) == null) _botCheck.value = null }
-        lastOpen?.let { open ->
-            if (loading && open.pageStartedAt == 0L && extractYouTubeVideoId(url) == open.videoId) {
-                lastOpen = open.copy(pageStartedAt = android.os.SystemClock.elapsedRealtime())
-            }
+        if (loading) extractYouTubeVideoId(url)?.let { id ->
+            lastOpen = OpenTiming.started(lastOpen, id, android.os.SystemClock.elapsedRealtime())
         }
         if (url != previousUrl) {
             _webPageUrl.value = url
@@ -1215,17 +1213,16 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
      * (BrowserController.open). [navigated]: the page is moving to it, which counts as the new
      * page having started (the placeholder then waits for its first frame); otherwise the page
      * had that video already and nothing new is coming, so the placeholder goes now.
+     * [stillComing]: the page is still bringing it from an earlier open (a second tap while it
+     * loads); Diagnostics keep timing that open from its own tap.
      */
-    fun onOpenedInPage(videoId: String, navigated: Boolean) {
-        if (!navigated) {
+    fun onOpenedInPage(videoId: String, navigated: Boolean, stillComing: Boolean = false) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        lastOpen = when {
             // Nothing started: Diagnostics keep the times of the open that did start it.
-            lastOpen = OpenTiming.afterSameVideo(lastOpen, openBefore, videoId)
-        } else {
-            lastOpen?.let { open ->
-                if (open.videoId == videoId && open.pageStartedAt == 0L) {
-                    lastOpen = open.copy(pageStartedAt = android.os.SystemClock.elapsedRealtime())
-                }
-            }
+            !navigated -> OpenTiming.afterSameVideo(lastOpen, openBefore, videoId)
+            stillComing -> OpenTiming.afterStillComing(lastOpen, openBefore, videoId, now)
+            else -> OpenTiming.started(lastOpen, videoId, now)
         }
         if (!navigated && _pendingVideo.value?.videoId == videoId) clearPendingVideo()
     }
@@ -1332,10 +1329,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
         // Settings > Diagnostics: the last video's start, kept up to date as later times arrive
         // (YouTube's page can finish drawing after the video plays). The app's own times of a
-        // video it opened: when the page first said it plays and drew its first frame.
+        // video it opened: when the page first said it plays ('playing') and drew its first frame.
         val openWas = lastOpen
-        lastOpen = OpenTiming.afterReport(openWas, state.videoId, state.isPlaying, state.frameShown, android.os.SystemClock.elapsedRealtime())
-        val openTimed = lastOpen != null && lastOpen != openWas
+        val openNow = OpenTiming.afterReport(openWas, state, android.os.SystemClock.elapsedRealtime())
+        lastOpen = openNow
+        val openTimed = openNow != null && (openNow.playingAt != openWas?.playingAt || openNow.frameAt != openWas?.frameAt)
         val hasTimes = state.loadMs >= 0 || state.startMs >= 0 || state.controlsMs >= 0 || state.pageMs >= 0 || openTimed
         if (state.videoId.isNotBlank() && hasTimes) _lastStart.value = startDiagnostics(state)
         if (state.startMs >= 0 && (state.videoId != previous.videoId || previous.startMs < 0)) {
@@ -2036,10 +2034,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     /**
      * The player page loads [videoId] after all: it was opened inside the loaded page, but its
      * page did not arrive (BrowserController, InPageOpenFallback). As in [startOpening], the
-     * start is timed anew and the placeholder covers the page until the first frame.
+     * placeholder covers the page until the first frame; the start is still timed from the
+     * user's tap ([OpenTiming.reopening]).
      */
     fun onReopening(videoId: String) {
-        lastOpen = OpenRequest(videoId, android.os.SystemClock.elapsedRealtime())
+        lastOpen = OpenTiming.reopening(lastOpen, videoId, android.os.SystemClock.elapsedRealtime())
         val known = knownVideo(videoId)
         pendingVideoJob?.cancel()
         pendingClearAt = Long.MAX_VALUE
