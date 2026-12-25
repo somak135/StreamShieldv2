@@ -519,9 +519,9 @@ the choices where the SPEC leaves room: [app/src/main/java/com/example/sync/READ
 ## Key flows
 
 **Downloads.** A Download button (player controls, Save sheet, every ⋮ menu, the strip above the
-tabs while a YouTube Music song plays) calls `StreamShieldViewModel.requestDownload`: a
-remembered quality enqueues at once, otherwise `DownloadQualitySheet` lists what
-`DownloadCatalog` found. `DownloadWorker` (WorkManager, foreground notification) runs
+tabs while a YouTube Music song plays) calls `StreamShieldViewModel.requestDownload`, which
+always opens `DownloadQualitySheet` with what `DownloadCatalog` found (no quality is remembered:
+the owner's choice, 24 Dec 2026). `DownloadWorker` (WorkManager, foreground notification) runs
 `OfflineDownloader`: `NewPipeSupport` → `StreamChoice` (H.264+AAC → MP4, VP9+Opus → WebM, or a
 stream with sound built in) → `RangeFetcher` → `MediaRemuxer` → `OfflineStorage`. Rows live in
 `offline_items` (added in database version 3).

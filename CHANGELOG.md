@@ -31,6 +31,9 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **Every download asks for its quality.** The "Remember my choice" box and Settings' "Video
+  quality", "Song quality" and "Download folders" rows are gone; a quality remembered before is
+  forgotten. Downloads are found in the Downloads screen (You tab).
 - **Shorts count half in For you.** Liking or disliking a Short (in the Shorts tab or on a Shorts
   page) moves Home's For you half as much as a normal video's like or dislike. The library
   remembers which videos are Shorts; backups and library sync carry it. The library database

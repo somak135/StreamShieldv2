@@ -3724,17 +3724,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     // ---------------------------------------------------------------------------------------
 
     /**
-     * Download button anywhere: uses the remembered quality for this kind (music / video) if
-     * there is one, otherwise opens the quality sheet (songs pre-select audio only).
+     * Download button anywhere: opens the quality sheet (songs pre-select audio only). Every
+     * download asks; no quality is remembered (the owner's choice, 24 Dec 2026).
      */
     fun requestDownload(target: DownloadTarget) {
         if (target.videoId.isBlank()) return
-        val prefs = preferences.value
-        val remembered = if (target.isMusic) prefs.downloadMusicQuality else prefs.downloadVideoQuality
-        if (remembered >= 0) {
-            enqueueDownload(target, remembered)
-            return
-        }
         _downloadSheet.value = DownloadSheetState(target)
         viewModelScope.launch(Dispatchers.IO) {
             val next = try {
@@ -3763,10 +3757,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         requestDownload(DownloadTarget(v.videoId, v.title, v.channel, v.channelId, v.bestDurationSec, v.isMusic))
     }
 
-    fun confirmDownload(option: QualityOption, remember: Boolean) {
+    fun confirmDownload(option: QualityOption) {
         val sheet = _downloadSheet.value ?: return
         _downloadSheet.value = null
-        if (remember) viewModelScope.launch { prefsRepo.setDownloadQuality(sheet.target.isMusic, option.height) }
         enqueueDownload(sheet.target, option.height)
     }
 
@@ -3906,10 +3899,6 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     fun refreshSmartNow() {
         SmartDownloads.refreshNow(getApplication())
         showBanner("Refreshing smart downloads (on Wi-Fi)")
-    }
-
-    fun resetDownloadQuality(music: Boolean) {
-        viewModelScope.launch { prefsRepo.setDownloadQuality(music, -1) }
     }
 
     // ---------------------------------------------------------------------------------------

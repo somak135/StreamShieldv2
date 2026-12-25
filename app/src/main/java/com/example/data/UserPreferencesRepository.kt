@@ -81,8 +81,6 @@ data class ShieldPreferencesState(
      */
     val stillWatchingMinutes: Int = SleepRule.STILL_WATCHING_DEFAULT_MIN,
     /** Remembered download quality: video height, 0 = audio only, -1 = ask each time. */
-    val downloadVideoQuality: Int = -1,
-    val downloadMusicQuality: Int = -1,
     val lastSmartRefreshAt: Long = 0L,
     val smartSummary: String = "",
     /** Starred subscriptions (channel ids): an extra boost in the Home tab's "For you". */
@@ -124,8 +122,9 @@ class UserPreferencesRepository(private val context: Context) {
         val SMART_SIZE_MB = intPreferencesKey("smart_size_mb")
         val UP_NEXT_CACHE = booleanPreferencesKey("up_next_cache")
         val STILL_WATCHING_MIN = intPreferencesKey("still_watching_min")
-        val DOWNLOAD_VIDEO_QUALITY = intPreferencesKey("download_video_quality")
-        val DOWNLOAD_MUSIC_QUALITY = intPreferencesKey("download_music_quality")
+        /** The remembered download qualities, removed 24 Dec 2026: every download asks (the owner's choice). */
+        val REMOVED_DOWNLOAD_VIDEO_QUALITY = intPreferencesKey("download_video_quality")
+        val REMOVED_DOWNLOAD_MUSIC_QUALITY = intPreferencesKey("download_music_quality")
         val LAST_SMART_REFRESH = longPreferencesKey("last_smart_refresh")
         val SMART_SUMMARY = stringPreferencesKey("smart_summary")
         val STARRED_CHANNELS = stringSetPreferencesKey("starred_channels")
@@ -162,8 +161,6 @@ class UserPreferencesRepository(private val context: Context) {
             stillWatchingMinutes = SleepRule.clampStillWatching(
                 prefs[Keys.STILL_WATCHING_MIN] ?: SleepRule.STILL_WATCHING_DEFAULT_MIN
             ),
-            downloadVideoQuality = prefs[Keys.DOWNLOAD_VIDEO_QUALITY] ?: -1,
-            downloadMusicQuality = prefs[Keys.DOWNLOAD_MUSIC_QUALITY] ?: -1,
             lastSmartRefreshAt = prefs[Keys.LAST_SMART_REFRESH] ?: 0L,
             smartSummary = prefs[Keys.SMART_SUMMARY] ?: "",
             starredChannels = prefs[Keys.STARRED_CHANNELS] ?: emptySet(),
@@ -237,8 +234,6 @@ class UserPreferencesRepository(private val context: Context) {
         .put("smartSizeMb", p.smartSizeMb)
         .put("upNextCacheEnabled", p.upNextCacheEnabled)
         .put("stillWatchingMinutes", p.stillWatchingMinutes)
-        .put("downloadVideoQuality", p.downloadVideoQuality)
-        .put("downloadMusicQuality", p.downloadMusicQuality)
         .put("starredChannels", JSONArray(p.starredChannels.sorted()))
 
     /** Applies settings from a backup; keys missing from the file are left unchanged. */
@@ -276,8 +271,7 @@ class UserPreferencesRepository(private val context: Context) {
             if (json.has("stillWatchingMinutes")) {
                 prefs[Keys.STILL_WATCHING_MIN] = SleepRule.clampStillWatching(json.optInt("stillWatchingMinutes"))
             }
-            int("downloadVideoQuality", Keys.DOWNLOAD_VIDEO_QUALITY)
-            int("downloadMusicQuality", Keys.DOWNLOAD_MUSIC_QUALITY)
+            // Older backups may carry downloadVideoQuality / downloadMusicQuality: ignored (every download asks).
             json.optJSONArray("starredChannels")?.let { array ->
                 prefs[Keys.STARRED_CHANNELS] = (0 until array.length()).map { array.optString(it) }.filter { it.isNotBlank() }.toSet()
             }
@@ -326,11 +320,6 @@ class UserPreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.SMART_SIZE_MB] = mb.coerceAtLeast(0) }
     }
 
-    /** [height]: video height, 0 = audio only, -1 = ask each time. */
-    suspend fun setDownloadQuality(music: Boolean, height: Int) {
-        context.dataStore.edit { it[if (music) Keys.DOWNLOAD_MUSIC_QUALITY else Keys.DOWNLOAD_VIDEO_QUALITY] = height }
-    }
-
     suspend fun setSmartResult(at: Long, summary: String) {
         context.dataStore.edit { prefs ->
             prefs[Keys.LAST_SMART_REFRESH] = at
@@ -351,10 +340,15 @@ class UserPreferencesRepository(private val context: Context) {
 
     /**
      * Deletes the values of settings that no longer exist: "Allow inspection over USB" (a
-     * temporary Diagnostics switch, December 2026, used to find why captions failed on a phone).
+     * temporary Diagnostics switch, December 2026, used to find why captions failed on a phone)
+     * and the remembered download qualities (removed 24 Dec 2026: every download asks).
      */
     suspend fun dropRemovedSettings() {
-        context.dataStore.edit { it.remove(Keys.REMOVED_USB_INSPECTION) }
+        context.dataStore.edit {
+            it.remove(Keys.REMOVED_USB_INSPECTION)
+            it.remove(Keys.REMOVED_DOWNLOAD_VIDEO_QUALITY)
+            it.remove(Keys.REMOVED_DOWNLOAD_MUSIC_QUALITY)
+        }
     }
 
     suspend fun setAskEnabled(enabled: Boolean) {

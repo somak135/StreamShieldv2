@@ -17,7 +17,6 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -46,17 +45,16 @@ import com.example.ui.DownloadSheetState
 import com.example.ui.theme.BrandAccent
 
 /**
- * "Download" sheet: audio only or a video quality, with an estimated size, and "Remember my
- * choice" (for songs and for videos separately; Settings can reset it). Songs pre-select audio.
+ * "Download" sheet: audio only or a video quality, with an estimated size. Songs pre-select
+ * audio. It shows for every download: no choice is remembered (the owner's choice, 24 Dec 2026).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DownloadQualitySheet(
     state: DownloadSheetState,
-    onConfirm: (QualityOption, Boolean) -> Unit,
+    onConfirm: (QualityOption) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var rememberChoice by remember { mutableStateOf(false) }
     val defaultHeight = if (state.target.isMusic) 0 else 720
     var selectedHeight by remember(state.options) {
         val heights = state.options.map { it.height }
@@ -115,19 +113,6 @@ fun DownloadQualitySheet(
                             }
                         }
                     }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { rememberChoice = !rememberChoice }
-                            .padding(top = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(checked = rememberChoice, onCheckedChange = { rememberChoice = it })
-                        Text(
-                            if (state.target.isMusic) "Remember my choice for songs" else "Remember my choice for videos",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))
@@ -136,7 +121,7 @@ fun DownloadQualitySheet(
                 Spacer(modifier = Modifier.width(8.dp))
                 val option = state.options.firstOrNull { it.height == selectedHeight }
                 Button(
-                    onClick = { if (option != null) onConfirm(option, rememberChoice) },
+                    onClick = { if (option != null) onConfirm(option) },
                     enabled = option != null && !state.loading,
                     modifier = Modifier.testTag("download_confirm")
                 ) {

@@ -100,7 +100,7 @@ class SyncSettingsTest {
                     onClose = {}, onToggleAdBlock = {}, onToggleSponsorSkip = {}, onToggleBackgroundPlay = {},
                     onToggleAutoPip = {}, onOpenSpeedSheet = {}, onSetThemeMode = {}, onResetCounts = {},
                     onToggleAutoplay = {}, onToggleShowStartTime = {}, onSetSmartSize = {}, onRefreshSmart = {},
-                    onResetDownloadQuality = {}, onExportBackup = {}, onImportBackup = {}, onToggleAutoBackup = {},
+                    onExportBackup = {}, onImportBackup = {}, onToggleAutoBackup = {},
                     onChooseBackupFolder = {}, onBackupNow = {}, onImportTakeoutHistory = {},
                     sync = state,
                     syncActions = actions

@@ -40,13 +40,10 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FastForward
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Hd
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.HideSource
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.ImportExport
-import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Shield
@@ -82,7 +79,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -176,7 +172,6 @@ fun SettingsScreen(
     askTrace: List<String> = emptyList(),
     onSetSmartSize: (Int) -> Unit,
     onRefreshSmart: () -> Unit,
-    onResetDownloadQuality: (Boolean) -> Unit,
     onToggleUpNextCache: (Boolean) -> Unit = {},
     /** Sleep protection: the sleep timer ("23 min" / "end" while it runs) and "Still watching?". */
     sleepLabel: String = "",
@@ -400,7 +395,6 @@ fun SettingsScreen(
                         preferences = preferences,
                         onSetSmartSize = onSetSmartSize,
                         onRefreshSmart = onRefreshSmart,
-                        onResetDownloadQuality = onResetDownloadQuality,
                         onToggleUpNextCache = onToggleUpNextCache
                     )
                 }
@@ -611,7 +605,6 @@ private fun DownloadsCard(
     preferences: ShieldPreferencesState,
     onSetSmartSize: (Int) -> Unit,
     onRefreshSmart: () -> Unit,
-    onResetDownloadQuality: (Boolean) -> Unit,
     onToggleUpNextCache: (Boolean) -> Unit
 ) {
     var upNextInfo by rememberSaveable { mutableStateOf(false) }
@@ -667,16 +660,6 @@ private fun DownloadsCard(
             testTag = "setting_up_next_cache_switch",
             learnMore = { upNextInfo = true }
         )
-        SettingDivider()
-        QualityRow(Icons.Default.Hd, "Video quality", preferences.downloadVideoQuality) { onResetDownloadQuality(false) }
-        SettingDivider()
-        QualityRow(Icons.Default.MusicNote, "Song quality", preferences.downloadMusicQuality) { onResetDownloadQuality(true) }
-        SettingDivider()
-        SettingRow(
-            icon = Icons.Default.Folder,
-            title = "Download folders",
-            subtitle = "Movies/StreamShield and Music/StreamShield"
-        )
     }
     if (upNextInfo) {
         InfoDialog(title = "Keep next songs ready", text = upNextInfoText(), onDismiss = { upNextInfo = false })
@@ -689,23 +672,6 @@ internal fun upNextInfoText(): String =
         "keep playing if the connection drops. They are kept in the app's cache, at most " +
         "${UpNextCache.CAP_BYTES / (1024 * 1024)} MB, and cleared when you swipe the app away. " +
         "Your downloaded songs play without a connection either way."
-
-/** A remembered download quality ("Ask each time" until one is chosen), with "Ask again". */
-@Composable
-private fun QualityRow(icon: ImageVector, title: String, remembered: Int, onReset: () -> Unit) {
-    SettingRow(
-        icon = icon,
-        title = title,
-        subtitle = when {
-            remembered < 0 -> "Ask each time"
-            remembered == 0 -> "Audio only"
-            else -> "${remembered}p"
-        },
-        trailing = if (remembered >= 0) {
-            { SettingTextAction(text = "Ask again", onClick = onReset) }
-        } else null
-    )
-}
 
 private fun sizeLabel(mb: Int): String = when {
     mb <= 0 -> "Off"

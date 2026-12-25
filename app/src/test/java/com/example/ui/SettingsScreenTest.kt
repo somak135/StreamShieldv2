@@ -99,7 +99,6 @@ class SettingsScreenTest {
                     askTrace = listOf("12:00 Summarize · captions · 3.4 s"),
                     onSetSmartSize = {},
                     onRefreshSmart = {},
-                    onResetDownloadQuality = {},
                     onToggleUpNextCache = { calls += "upNext" to it },
                     onExportBackup = {},
                     onImportBackup = {},
@@ -197,6 +196,23 @@ class SettingsScreenTest {
         compose.onNodeWithText(text).assertIsDisplayed()
         compose.onNodeWithText("OK").performClick()
         compose.onNodeWithText(text).assertDoesNotExist()
+    }
+
+    @Test
+    fun `downloads always ask, with no quality or folder rows, and remembered qualities in an older backup are ignored`() = runBlocking {
+        show()
+        scrollTo("setting_up_next_cache_switch")
+        compose.onNodeWithText("Video quality").assertDoesNotExist()
+        compose.onNodeWithText("Song quality").assertDoesNotExist()
+        compose.onNodeWithText("Download folders").assertDoesNotExist()
+        // A backup made before 24 Dec 2026 can carry remembered qualities: restoring it neither
+        // fails nor brings them back (every download asks).
+        val repo = UserPreferencesRepository(ApplicationProvider.getApplicationContext())
+        repo.restoreFromBackup(org.json.JSONObject().put("downloadVideoQuality", 720).put("downloadMusicQuality", 0))
+        repo.dropRemovedSettings()
+        val exported = repo.toBackupJson(repo.preferencesFlow.first())
+        assertFalse(exported.has("downloadVideoQuality"))
+        assertFalse(exported.has("downloadMusicQuality"))
     }
 
     @Test
@@ -358,7 +374,7 @@ class SettingsScreenTest {
                     onClose = {}, onToggleAdBlock = {}, onToggleSponsorSkip = {}, onToggleBackgroundPlay = {},
                     onToggleAutoPip = {}, onOpenSpeedSheet = {}, onSetThemeMode = {}, onResetCounts = {},
                     onToggleAutoplay = {}, onToggleShowStartTime = {}, onSetSmartSize = {}, onRefreshSmart = {},
-                    onResetDownloadQuality = {}, onExportBackup = {}, onImportBackup = {}, onToggleAutoBackup = {},
+                    onExportBackup = {}, onImportBackup = {}, onToggleAutoBackup = {},
                     onChooseBackupFolder = {}, onBackupNow = {}, onImportTakeoutHistory = {},
                     updateState = state,
                     onCheckForUpdates = { checks++ },
@@ -408,7 +424,7 @@ class SettingsScreenTest {
                     onClose = {}, onToggleAdBlock = {}, onToggleSponsorSkip = {}, onToggleBackgroundPlay = {},
                     onToggleAutoPip = {}, onOpenSpeedSheet = {}, onSetThemeMode = {}, onResetCounts = {},
                     onToggleAutoplay = {}, onToggleShowStartTime = {}, onSetSmartSize = {}, onRefreshSmart = {},
-                    onResetDownloadQuality = {}, onExportBackup = {}, onImportBackup = {}, onToggleAutoBackup = {},
+                    onExportBackup = {}, onImportBackup = {}, onToggleAutoBackup = {},
                     onChooseBackupFolder = {}, onBackupNow = {}, onImportTakeoutHistory = {},
                     updateState = state,
                     onDismissNotice = { id -> dismissed += id; state = state.copy(notice = null) }

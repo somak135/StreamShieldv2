@@ -1444,7 +1444,6 @@ fun StreamShieldApp(
                     onDismissNotice = viewModel::dismissReleaseNotice,
                     crashState = crashState,
                     onRefreshSmart = viewModel::refreshSmartNow,
-                    onResetDownloadQuality = viewModel::resetDownloadQuality,
                     onExportBackup = { exportBackupLauncher.launch(BackupManager.defaultFileName()) },
                     onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                     onToggleAutoBackup = viewModel::toggleAutoBackup,
