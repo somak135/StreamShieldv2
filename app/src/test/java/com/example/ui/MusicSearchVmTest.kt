@@ -24,7 +24,8 @@ import org.robolectric.annotation.Config
 /**
  * The Music tab's search history in the ViewModel: music searches (from the app's search screen
  * or typed into YouTube Music's own page) go to the Music tab's list, YouTube's to Home's, links
- * to neither, and "Clear search history" empties both.
+ * to neither, and "Clear search history" empties both. An artist tap that searches for the name,
+ * and Back to a search page, record nothing.
  * (Short names: the test opens the database, and Robolectric names its temp folder after the test.)
  */
 @RunWith(RobolectricTestRunner::class)
@@ -104,6 +105,48 @@ class MusicSearchVmTest {
 
         // Saved on the phone: a new start reads them.
         assertEquals(listOf("abba gold", "Dua Lipa", "Levitating"), MusicSearchHistory(app).apply { load() }.recent.value)
+    }
+
+    @Test
+    fun `artist tap`() {
+        val vm = newViewModel()
+        settle({ vm.preferencesLoaded.value })
+        vm.searchMusic("abba")
+        settle({ vm.recentMusicSearches.value == listOf("abba") })
+
+        // An artist without a known channel opens a search for the name: not a search the user made.
+        vm.openMusicArtist("", "Queen - Topic")
+        vm.onPageChanged("https://music.youtube.com/search?q=Queen", loading = true)
+        vm.onPageChanged("https://music.youtube.com/search?q=queen", loading = false)
+        settle(maxMs = 300)
+        assertEquals(listOf("abba"), vm.recentMusicSearches.value)
+
+        // Typed into YouTube Music's own box afterwards: recorded, the artist's name too.
+        vm.onPageChanged("https://music.youtube.com/search?q=beatles", loading = false)
+        settle({ vm.recentMusicSearches.value.size == 2 })
+        vm.onPageChanged("https://music.youtube.com/search?q=Queen", loading = false)
+        settle({ vm.recentMusicSearches.value.size == 3 })
+        assertEquals(listOf("Queen", "beatles", "abba"), vm.recentMusicSearches.value)
+    }
+
+    @Test
+    fun `back to a search`() {
+        val vm = newViewModel()
+        settle({ vm.preferencesLoaded.value })
+        // Two searches typed into YouTube Music's own box, then Back to the first.
+        vm.onPageChanged("https://music.youtube.com/search?q=queen", loading = false)
+        settle({ vm.recentMusicSearches.value == listOf("queen") })
+        vm.onPageChanged("https://music.youtube.com/search?q=abba", loading = false)
+        settle({ vm.recentMusicSearches.value == listOf("abba", "queen") })
+        vm.onPageChanged("https://music.youtube.com/search?q=queen", loading = false, revisit = true)
+        settle(maxMs = 300)
+        assertEquals(listOf("abba", "queen"), vm.recentMusicSearches.value)
+
+        // The same words searched again (a new page): to the top.
+        vm.onPageChanged("https://music.youtube.com/watch?v=abcdefghijk", loading = false)
+        vm.onPageChanged("https://music.youtube.com/search?q=queen", loading = false)
+        settle({ vm.recentMusicSearches.value.firstOrNull() == "queen" })
+        assertEquals(listOf("queen", "abba"), vm.recentMusicSearches.value)
     }
 
     @Test

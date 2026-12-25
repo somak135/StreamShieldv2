@@ -5,7 +5,8 @@ import java.net.URLDecoder
 /** What a YouTube address in an imported file points at. */
 sealed class YouTubeRef {
     data class Video(val id: String, val music: Boolean, val short: Boolean) : YouTubeRef()
-    data class Search(val query: String) : YouTubeRef()
+    /** A search; [music]: made in YouTube Music (music.youtube.com/search). */
+    data class Search(val query: String, val music: Boolean = false) : YouTubeRef()
     data class Channel(val id: String) : YouTubeRef()
     object Other : YouTubeRef()
 }
@@ -48,7 +49,7 @@ object YouTubeRefs {
             p.startsWith("/live/") -> p.removePrefix("/live/").substringBefore('/').takeIf { VIDEO_ID.matches(it) }
                 ?.let { return YouTubeRef.Video(it, false, false) }
             p == "/results" || p == "/search" -> (param(query, "search_query") ?: param(query, "q"))?.takeIf { it.isNotBlank() }
-                ?.let { return YouTubeRef.Search(it.trim()) }
+                ?.let { return YouTubeRef.Search(it.trim(), music) }
         }
         channelId(p)?.let { return YouTubeRef.Channel(it) }
         return YouTubeRef.Other
