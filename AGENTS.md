@@ -837,6 +837,23 @@ installs on a phone over USB.
     YouTube pages the ✦ never appears (the count then keeps no room for it).
   - `internals.dislikes()` shows the counts held, what is shown and the no-room memo. Diagnostics
     Copy and crash reports say `dislike counts on/off` after SponsorBlock (`AppReport.settingsLine`).
+  - **Like counts** (owner's decision, 25 Dec 2026). With the setting on, video pages also show
+    YouTube's own like count inside its Like button after the icon, shortened like the dislike
+    count (`56M`). No request: the player response's
+    `microformat.playerMicroformatRenderer.likeCount` (`details.likeCount`, kept by video id),
+    else the number in Like's aria-label (`likeCountFromLabel`: ASCII and other scripts' digits,
+    `,` `.` NBSP, narrow NBSP and U+2019 grouping, Indian grouping, `1.2K`, "218 thousand"; a size
+    letter counts only before an end, space or punctuation). No number in the label (a creator
+    hiding likes) or 0: no count. The dislike count comes first: the like count waits for the
+    app's `setDislikes` answer (a failed lookup is handed over as `failed`, so the like count
+    still shows), goes only into the room left after the dislike count and an Ask star still to
+    come (`likeNoRoom` memo per video and width), and when YouTube hides an item later it steps
+    aside first, the dislike count two frames later if Share is still hidden (compactify's
+    ResizeObserver runs after the frame's animation callbacks). Measured live: both counts at
+    400/412 px, only the dislike count at 360 px; with Ask only the dislike count at 400/412 px.
+    Shorts need nothing (YouTube shows the like count there). The helpers are
+    `putVoteCount` / `removeVoteCount` / `videoVoteButton`; `internals.dislikes()` also has
+    `likeShown` and `likeNoRoom`.
 - **Merging test sections.** When two branches append test sections at the same place in
   `tools/shield-js-test/shield.test.mjs`, a merge may share each section's closing lines and leave
   the file broken without a conflict marker (seen merging lyrics and dislike counts, 25 Dec

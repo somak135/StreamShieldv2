@@ -38,7 +38,9 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
   lyrics are looked up only when you open the sheet and once when a song finishes downloading.
 - **Dislike counts (optional, off by default).** Return YouTube Dislike's estimate shows next to
   Dislike on a video's page and under it in the Shorts tab; only the video's ID is sent, never
-  your votes (Settings → Ad shield → Show dislike count).
+  your votes (Settings → Ad shield → Show dislike count). Video pages then also show YouTube's
+  own like count next to Like when there is room (the dislike count comes first; nothing more is
+  sent anywhere).
 - **Subscriptions keep refreshing while YouTube's feeds are down.** YouTube's feed server answered
   "unavailable" for every channel for about a week (it answered again on 25 Dec 2026). The
   Subscriptions tab then reads each channel's upload list from YouTube itself (up to 40 channels

@@ -171,8 +171,8 @@ Step by step, what to avoid and what to do if something goes wrong:
   (Settings → Ad shield → SponsorBlock).
 - **Dislike counts (optional, off by default):** an estimate from
   [Return YouTube Dislike](https://returnyoutubedislike.com) next to Dislike on a video's page and
-  under it in the Shorts tab (Settings → Ad shield → Show dislike count). Your own votes are never
-  sent.
+  under it in the Shorts tab (Settings → Ad shield → Show dislike count), with YouTube's own like
+  count next to Like when there is room. Your own votes are never sent.
 - **Block channels and filter words:** a blocked channel's videos disappear from Home,
   Subscriptions, search, channel pages, the videos under a video and the Shorts tab; word filters
   hide videos whose title has a word or phrase (Settings → Filters).
