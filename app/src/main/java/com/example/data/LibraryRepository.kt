@@ -170,10 +170,12 @@ class LibraryRepository(
 
     suspend fun subscription(channelId: String): SubscriptionEntity? = dao.getSubscription(channelId)
 
-    suspend fun saveChannelFeed(channelId: String, channelName: String, items: List<FeedItemEntity>) {
+    /** [keepMisses]: read from the channel's page, which leaves GoneRule's feed misses as they were. */
+    suspend fun saveChannelFeed(channelId: String, channelName: String, items: List<FeedItemEntity>, keepMisses: Boolean = false) {
         val oldName = dao.getSubscription(channelId)?.name
         dao.replaceFeedForChannel(channelId, items)
-        dao.markRefreshed(channelId, channelName, now(), stale = false)
+        if (keepMisses) dao.markReadKeepingMisses(channelId, channelName, now(), stale = false)
+        else dao.markRefreshed(channelId, channelName, now(), stale = false)
         // A renamed channel is a change of the subscription (its name is synced).
         if (oldName != null && oldName != channelName) sync.subscriptionChanged(channelId)
         // Shorts the library already has (liked, saved or watched before the feed listed them)
@@ -185,6 +187,10 @@ class LibraryRepository(
 
     /** One channel's stored feed items. */
     suspend fun channelFeed(channelId: String): List<FeedItemEntity> = dao.feedForChannel(channelId)
+
+    /** Seconds played per channel in this device's plays since [since] (the feed fallback's priority). */
+    suspend fun channelPlaySecondsSince(since: Long): Map<String, Long> =
+        dao.channelPlaySecondsSince(since).associate { it.channelId to it.seconds }
 
     /**
      * Stores a channel's feed misses and gone state ([GoneRule]). These columns are this phone's
@@ -212,8 +218,15 @@ class LibraryRepository(
     /** Alerts turned off or on: they start silently (also over baselines a backup brought back). */
     suspend fun forgetAlertBaselines() = dao.clearBaselines()
 
-    /** The subscriptions' uploads were on screen: what is stored now is not announced later. */
-    suspend fun advanceAlertBaselines() = dao.advanceBaselinesToFeed()
+    /**
+     * The subscriptions' uploads were on screen: what is stored now is not announced later. The
+     * baselines move up to the stored uploads, and those that could still be announced (the last
+     * [UploadAlertRule.MAX_AGE_MS]) are recorded as decided, whatever time the feed gives them later.
+     */
+    suspend fun advanceAlertBaselines() {
+        val at = now()
+        dao.advanceBaselinesAndDecide(at - UploadAlertRule.MAX_AGE_MS, at)
+    }
 
     suspend fun notifiedAmong(videoIds: Collection<String>): Set<String> =
         videoIds.distinct().chunked(400).flatMapTo(HashSet()) { dao.notifiedAmong(it) }

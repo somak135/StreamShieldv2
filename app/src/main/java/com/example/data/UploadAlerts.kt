@@ -85,6 +85,16 @@ object UploadAlertRule {
     /** One notification per upload, or a summary when there are more than [SUMMARY_OVER]. */
     fun summarize(alerts: List<FeedItemEntity>): Boolean = alerts.size > SUMMARY_OVER
 
+    /**
+     * One upload's notification, in YouTube's words: "Kurzgesagt uploaded: The Last Star" (the
+     * owner's choice, 25 Dec 2026), one line that is the notification's title.
+     */
+    fun alertLine(alert: FeedItemEntity): String {
+        val who = alert.channelName.trim().ifBlank { "A channel" }
+        val what = alert.title.trim()
+        return if (what.isEmpty()) "$who uploaded a video" else "$who uploaded: $what"
+    }
+
     /** The summary's title: "5 new videos from 3 channels". */
     fun summaryTitle(alerts: List<FeedItemEntity>): String {
         val channels = alerts.map { it.channelId }.distinct().size
@@ -115,7 +125,9 @@ data class UploadAlertStatus(
     val sent: Int = 0,
     val failed: Int = 0,
     /** Why the last check did nothing: "off", "blocked", "no starred channels"; "" when it ran. */
-    val skipped: String = ""
+    val skipped: String = "",
+    /** Channels read from their Videos playlist page because their feed did not answer ([FeedFallbackRule]). */
+    val fromPages: Int = 0
 ) {
     companion object {
         private const val PREFS = "upload_alerts"
@@ -123,14 +135,15 @@ data class UploadAlertStatus(
         fun read(context: Context): UploadAlertStatus {
             val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             return UploadAlertStatus(
-                p.getLong("at", 0L), p.getInt("channels", 0), p.getInt("sent", 0), p.getInt("failed", 0), p.getString("skipped", "").orEmpty()
+                p.getLong("at", 0L), p.getInt("channels", 0), p.getInt("sent", 0), p.getInt("failed", 0), p.getString("skipped", "").orEmpty(),
+                p.getInt("pages", 0)
             )
         }
 
         fun write(context: Context, s: UploadAlertStatus) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putLong("at", s.lastCheckAt).putInt("channels", s.channels).putInt("sent", s.sent)
-                .putInt("failed", s.failed).putString("skipped", s.skipped).apply()
+                .putInt("failed", s.failed).putString("skipped", s.skipped).putInt("pages", s.fromPages).apply()
         }
     }
 }
@@ -140,6 +153,14 @@ data class UploadAlertStatus(
  * request; Shorts are known by their /shorts/ link), at most [CONCURRENCY] at a time, asked once
  * with an 8 s limit. Does nothing (and fetches nothing) while alerts are off, notifications are
  * blocked or no channel is starred. Runs one at a time ([lock]).
+ *
+ * While YouTube's feeds are down ([pages]): the starred channels whose feed did not answer (not a
+ * 404) are read from their Videos playlist page instead, at most every [FeedFallbackRule.AUTO_GAP_MS]
+ * and [FeedFallbackRule.MAX_CHANNELS] channels ([fallbackStore] keeps when). A page gives each
+ * upload's time only in words ("2 hours ago"), so an upload counts from the earliest time the
+ * words allow ([RelativeTime.earliest]): one the baseline already covers is never taken for new
+ * (an upload just after it may be missed instead). Every upload a page lists is decided once:
+ * announced or not, it is recorded with the alerts sent, and a later reading never announces it.
  */
 class UploadAlertCheck(
     private val context: Context,
@@ -148,7 +169,9 @@ class UploadAlertCheck(
     private val feeds: FeedSource,
     private val notificationsAllowed: () -> Boolean = { UploadNotifications.allowed(context) },
     private val notify: (List<FeedItemEntity>) -> Unit = { UploadNotifications.post(context, it) },
-    private val now: () -> Long = System::currentTimeMillis
+    private val now: () -> Long = System::currentTimeMillis,
+    private val pages: UploadsPageSource? = null,
+    private val fallbackStore: FeedFallbackStore = FeedFallbackStore.Memory()
 ) {
     suspend fun run(): UploadAlertStatus = lock.withLock {
         val prefs = preferences()
@@ -161,7 +184,7 @@ class UploadAlertCheck(
         Log.i(
             "StreamShield",
             if (status.skipped.isNotEmpty()) "Upload alerts: nothing checked (${status.skipped})"
-            else "Upload alerts: ${status.channels} channels, ${status.sent} sent, ${status.failed} failed"
+            else "Upload alerts: ${status.channels} channels, ${status.sent} sent, ${status.failed} failed, ${status.fromPages} read from pages"
         )
         status
     }
@@ -171,17 +194,19 @@ class UploadAlertCheck(
         if (channels.isEmpty()) return@coroutineScope UploadAlertStatus(now(), skipped = "no starred channels")
         val permits = Semaphore(CONCURRENCY)
         val results = channels.map { sub ->
-            async { sub to (permits.withPermit { feeds.channel(sub.channelId) } as? FeedResult.Ok)?.feed }
+            async { sub to permits.withPermit { feeds.channel(sub.channelId) } }
         }.awaitAll()
         val time = now()
         val baselines = library.alertBaselines()
-        val read = results.mapNotNull { (sub, feed) -> feed?.let { sub to it } }
-        val ids = read.flatMap { (_, feed) -> feed.items.map { it.videoId } }
+        val read = results.mapNotNull { (sub, result) -> (result as? FeedResult.Ok)?.feed?.let { sub to it } }
+        val fromPages = readPages(results.filter { it.second.failedForNow }.map { it.first }, time, permits)
+        val pageIds = fromPages.flatMapTo(HashSet()) { (_, feed) -> feed.items.map { it.videoId } }
+        val ids = (read + fromPages).flatMap { (_, feed) -> feed.items.map { it.videoId } }
         val watched = library.watchedAmong(ids)
         val notified = library.notifiedAmong(ids)
         val alerts = ArrayList<FeedItemEntity>()
         val newBaselines = HashMap<String, Long>()
-        for ((sub, feed) in read) {
+        for ((sub, feed) in read + fromPages) {
             val items = feed.items.map { it.copy(channelName = feed.channelName.ifBlank { sub.name }) }
             val decision = UploadAlertRule.select(items, baselines[sub.channelId], time, watched, notified)
             alerts += decision.alerts
@@ -192,10 +217,38 @@ class UploadAlertCheck(
         if (!preferences().uploadAlertsEnabled) return@coroutineScope UploadAlertStatus(time, skipped = "off")
         if (alerts.isNotEmpty()) notify(alerts)
         library.recordNotified(alerts.map { it.videoId })
+        // Read from pages: decided once (see the class comment).
+        library.recordNotified(pageIds - notified - alerts.mapTo(HashSet()) { it.videoId })
         library.saveAlertBaselines(newBaselines)
         library.pruneNotified(time - UploadAlertRule.NOTIFIED_KEEP_MS)
-        UploadAlertStatus(time, channels = channels.size, sent = alerts.size, failed = results.count { it.second == null })
+        UploadAlertStatus(
+            time, channels = channels.size, sent = alerts.size,
+            failed = results.count { it.second !is FeedResult.Ok } - fromPages.size, fromPages = fromPages.size
+        )
     }
+
+    /** The fallback for channels whose feed did not answer: their Videos playlist page, as feed items. */
+    private suspend fun readPages(transient: List<SubscriptionEntity>, time: Long, permits: Semaphore): List<Pair<SubscriptionEntity, ChannelFeed>> =
+        coroutineScope {
+            val source = pages ?: return@coroutineScope emptyList()
+            if (transient.isEmpty() || !FeedFallbackRule.autoAllowed(time, fallbackStore.read().alertAt)) return@coroutineScope emptyList()
+            val played = library.channelPlaySecondsSince(time - FeedFallbackRule.PLAYED_DAYS * 24L * 60 * 60_000L)
+            val picked = FeedFallbackRule.pick(transient, emptySet(), played, emptyMap(), time)
+            val answers = picked.map { sub -> async { sub to permits.withPermit { source.videos(sub.channelId) } } }.awaitAll()
+            val out = answers.mapNotNull { (sub, answer) ->
+                val entries = answer.entries?.takeIf(FeedFallbackRule::understood) ?: return@mapNotNull null
+                val name = answer.channelName.ifBlank { sub.name }
+                // The Videos playlist has no Shorts; an upcoming stream has no time yet.
+                val items = entries.filter { !it.upcoming }.mapNotNull { e ->
+                    val at = RelativeTime.earliest(e.age, time) ?: return@mapNotNull null
+                    FeedItemEntity(e.videoId, sub.channelId, name, e.title, at, e.views)
+                }
+                sub to ChannelFeed(sub.channelId, name, items)
+            }
+            // No page got any answer (no connection): not a try, the next check may read them.
+            if (answers.any { it.second.answered }) fallbackStore.saveAlert(time, picked.size, out.size, answers.sumOf { it.second.bytes })
+            out
+        }
 
     companion object {
         const val CONCURRENCY = 3
@@ -212,15 +265,18 @@ class UploadAlertCheck(
                 // Writes only its own tables (baselines, alerts sent): nothing for sync.
                 LibraryRepository(db.libraryDao()),
                 { prefs.preferencesFlow.first() },
-                SubscriptionFeedClient(client, tries = 1)
+                SubscriptionFeedClient(client, tries = 1),
+                pages = UploadsPageClient(),
+                fallbackStore = FeedFallbackStore.Prefs(app)
             )
         }
     }
 }
 
 /**
- * The hourly check in the background (WorkManager: with a network, 15 minutes of leeway so
- * Android can batch it with other work; no exact alarms, wake locks or foreground service).
+ * The hourly check in the background (WorkManager: on an unmetered network such as Wi-Fi, the
+ * owner's decision of 25 Dec 2026, with 15 minutes of leeway so Android can batch it with other
+ * work; no exact alarms, wake locks or foreground service).
  * Android decides when it runs: a rarely used app is checked less often, and checks wait while
  * the phone dozes. A failure waits for the next hour. WorkManager's own R8 rules keep this class.
  */
@@ -253,7 +309,14 @@ class UploadAlertWorker internal constructor(
          */
         const val TEST_ACTION = "com.example.subscriptions.TEST_UPLOAD_ALERTS"
 
-        /** About hourly while alerts can work ([enabled]); otherwise no job. Keeps an existing job's timing. */
+        /** Checks and the first pass wait for Wi-Fi (or another unmetered network). */
+        private val ON_WIFI = Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build()
+
+        /**
+         * About hourly on Wi-Fi while alerts can work ([enabled]); otherwise no job. An existing
+         * job keeps its timing and takes this request's constraints (UPDATE: a job an older
+         * version made for any network becomes Wi-Fi only).
+         */
         fun schedule(context: Context, enabled: Boolean) {
             val work = WorkManager.getInstance(context)
             if (!enabled) {
@@ -261,22 +324,22 @@ class UploadAlertWorker internal constructor(
                 return
             }
             val request = PeriodicWorkRequestBuilder<UploadAlertWorker>(1, TimeUnit.HOURS, 15, TimeUnit.MINUTES)
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .setConstraints(ON_WIFI)
                 .build()
-            work.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request)
+            work.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
         }
 
-        /** One check as soon as there is a network (alerts just turned on: the silent first pass). */
+        /** One check as soon as there is Wi-Fi (alerts just turned on: the silent first pass). */
         fun runSoon(context: Context, needNetwork: Boolean = true) {
             val request = OneTimeWorkRequestBuilder<UploadAlertWorker>()
-                .apply { if (needNetwork) setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()) }
+                .apply { if (needNetwork) setConstraints(ON_WIFI) }
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork(NOW_WORK_NAME, ExistingWorkPolicy.REPLACE, request)
         }
 
         /**
-         * The test trigger ([TEST_ACTION]): registered only in test builds. Only senders holding
-         * DUMP (adb's shell; apps cannot get it) reach it.
+         * The test triggers ([TEST_ACTION], [FeedTestSwitch.ACTION]): registered only in test
+         * builds. Only senders holding DUMP (adb's shell; apps cannot get it) reach them.
          */
         fun registerTestTrigger(context: Context) {
             val app = context.applicationContext
@@ -302,6 +365,17 @@ class UploadAlertWorker internal constructor(
             }
             ContextCompat.registerReceiver(
                 app, receiver, IntentFilter(TEST_ACTION), Manifest.permission.DUMP, null, ContextCompat.RECEIVER_EXPORTED
+            )
+            // YouTube's feed server "down" on request ([FeedTestSwitch]), to try the Subscriptions
+            // fallback and this check's while the real feeds answer.
+            val feedsDown = object : BroadcastReceiver() {
+                override fun onReceive(c: Context?, intent: Intent?) {
+                    FeedTestSwitch.feedsDown = intent?.getBooleanExtra("down", true) ?: true
+                    Log.i("StreamShield", "Subscriptions: test switch, feeds down ${FeedTestSwitch.feedsDown}")
+                }
+            }
+            ContextCompat.registerReceiver(
+                app, feedsDown, IntentFilter(FeedTestSwitch.ACTION), Manifest.permission.DUMP, null, ContextCompat.RECEIVER_EXPORTED
             )
         }
 
@@ -400,12 +474,15 @@ object UploadNotifications {
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                     )
+                    // One line, the title: "<Channel> uploaded: <Title>", cut to one line when
+                    // collapsed. Expanded, BigTextStyle shows the whole line instead (its title
+                    // is set empty, so the line is not shown twice); there is no text line.
+                    val line = UploadAlertRule.alertLine(alert)
                     manager.notify(
                         alert.videoId.hashCode(),
                         base(context)
-                            .setContentTitle(alert.channelName.ifBlank { "New video" })
-                            .setContentText(alert.title)
-                            .setStyle(NotificationCompat.BigTextStyle().bigText(alert.title))
+                            .setContentTitle(line)
+                            .setStyle(NotificationCompat.BigTextStyle().setBigContentTitle("").bigText(line))
                             .setWhen(alert.publishedAt.takeIf { it > 0 } ?: System.currentTimeMillis())
                             .setShowWhen(true)
                             .setContentIntent(open)

@@ -31,7 +31,7 @@ object ImportTexts {
         localHistory: Int = 0
     ): String = buildString {
         val found = listOfNotNull(
-            plural(summary.subscriptions, "subscription", "subscriptions"),
+            plural(summary.subscriptions + summary.channelsToLookUp, "subscription", "subscriptions"),
             plural(summary.watched, "watched video", "watched videos"),
             plural(summary.playlists, "playlist", "playlists")?.let { p ->
                 if (summary.playlistVideos > 0) "$p (${plural(summary.playlistVideos, "video", "videos")})" else p
@@ -39,6 +39,16 @@ object ImportTexts {
             plural(summary.searches, "search", "searches")
         )
         append("Found: ").append(found.joinToString(", ")).append('.')
+        if (summary.channelsToLookUp > 0) {
+            val n = summary.channelsToLookUp
+            append("\n\n")
+            append(
+                if (n == 1) "1 subscription is saved by the channel's name: StreamShield looks it up on YouTube while importing, " +
+                    "and leaves it out if YouTube cannot find it."
+                else "${formatCount(n)} subscriptions are saved by the channel's name: StreamShield looks them up on YouTube " +
+                    "while importing, and leaves out any YouTube cannot find."
+            )
+        }
         if (summary.undated > 0) {
             append("\n\n")
             append(
@@ -83,14 +93,27 @@ object ImportTexts {
             plural(r.playlistVideosAdded, "video in playlists", "videos in playlists"),
             plural(r.searchesAdded, "search", "searches")
         )
+        val channelsLeftOut = r.channelsNotFound + r.channelsNotLookedUp + r.channelsOverLimit
         val main = if (parts.isEmpty()) {
-            if (r.historyUpdated > 0) "Import finished: ${plural(r.historyUpdated, "watched video", "watched videos")} brought up to date"
-            else "Import finished: everything was already here"
+            when {
+                r.historyUpdated > 0 -> "Import finished: ${plural(r.historyUpdated, "watched video", "watched videos")} brought up to date"
+                // Not "everything was already here": channels of the file were left out.
+                channelsLeftOut > 0 -> "Import finished: nothing new added"
+                else -> "Import finished: everything was already here"
+            }
         } else {
             "Imported " + parts.joinToString(", ")
         }
-        val withLeftOut = if (r.historyLeftOut > 0) "$main (${formatCount(r.historyLeftOut)} videos from the last 90 days left out for sync)" else main
-        return if (r.historyLocal > 0) "$withLeftOut. ${localHistoryText(r.historyLocal)}" else withLeftOut
+        val notes = listOfNotNull(
+            if (r.historyLeftOut > 0) "${formatCount(r.historyLeftOut)} videos from the last 90 days left out for sync" else null,
+            plural(r.channelsNotFound, "channel not found on YouTube", "channels not found on YouTube"),
+            // Another import of the same file asks for these again (it changes nothing else).
+            plural(r.channelsNotLookedUp, "channel could not be looked up", "channels could not be looked up")
+                ?.let { "$it: import the file again on a connection" },
+            plural(r.channelsOverLimit, "channel", "channels")?.let { "$it past the ${ChannelLookup.MAX} looked up per import" }
+        )
+        val withNotes = if (notes.isEmpty()) main else "$main (${notes.joinToString("; ")})"
+        return if (r.historyLocal > 0) "$withNotes. ${localHistoryText(r.historyLocal)}" else withNotes
     }
 
     /**

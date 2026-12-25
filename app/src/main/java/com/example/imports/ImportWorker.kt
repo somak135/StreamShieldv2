@@ -79,6 +79,9 @@ class ImportWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                     over = true
                     return@withContext Result.failure(workDataOf(KEY_ERROR to COULD_NOT_READ_AGAIN))
                 }
+                // Channels saved by name (NewPipe's /user/ and /@ addresses): YouTube's own lookup,
+                // before the plan, so the sync budget counts the ones that resolve.
+                val leftOut = ChannelLookup.resolveInto(collector, InnerTubeChannelResolver()) { isStopped }
                 collector.finish { ids ->
                     ids.chunked(ImportWriter.BATCH).flatMap { db.libraryDao().videosFor(it) }.associate { it.videoId to it.title }
                 }
@@ -103,7 +106,11 @@ class ImportWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                     if (blank.isNotEmpty()) TitleBackfill().fill(db, library, blank) { isStopped }
                 }
                 over = !isStopped
-                Result.success(result.toData())
+                Result.success(
+                    result.copy(
+                        channelsNotFound = leftOut.notFound, channelsNotLookedUp = leftOut.notLookedUp, channelsOverLimit = leftOut.overLimit
+                    ).toData()
+                )
             }
         } catch (e: CancellationException) {
             throw e
@@ -160,7 +167,8 @@ class ImportWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 
         fun ImportResult.toData(): Data = workDataOf(
             "subs" to subscriptionsAdded, "added" to historyAdded, "updated" to historyUpdated, "leftOut" to historyLeftOut,
-            "playlists" to playlistsCreated, "items" to playlistVideosAdded, "searches" to searchesAdded, "local" to historyLocal
+            "playlists" to playlistsCreated, "items" to playlistVideosAdded, "searches" to searchesAdded, "local" to historyLocal,
+            "notFound" to channelsNotFound, "notLookedUp" to channelsNotLookedUp, "overLimit" to channelsOverLimit
         )
 
         fun resultOf(data: Data): ImportResult = ImportResult(
@@ -171,7 +179,10 @@ class ImportWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             playlistsCreated = data.getInt("playlists", 0),
             playlistVideosAdded = data.getInt("items", 0),
             searchesAdded = data.getInt("searches", 0),
-            historyLocal = data.getInt("local", 0)
+            historyLocal = data.getInt("local", 0),
+            channelsNotFound = data.getInt("notFound", 0),
+            channelsNotLookedUp = data.getInt("notLookedUp", 0),
+            channelsOverLimit = data.getInt("overLimit", 0)
         )
     }
 }

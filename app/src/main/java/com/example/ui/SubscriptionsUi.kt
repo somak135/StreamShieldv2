@@ -1,7 +1,9 @@
 package com.example.ui
 
+import com.example.data.FeedFallbackStatus
 import com.example.data.FeedItemEntity
 import com.example.data.FeedKind
+import com.example.data.FeedRefreshText
 import com.example.data.UploadAlertStatus
 import com.example.data.WatchEntryEntity
 import com.example.data.formatAgo
@@ -111,7 +113,9 @@ data class UploadAlertsUi(
     val status: UploadAlertStatus = UploadAlertStatus(),
     val channels: Int = 0,
     val stale: Int = 0,
-    val gone: Int = 0
+    val gone: Int = 0,
+    /** When subscriptions were last read from channel pages while feeds failed ([com.example.data.FeedFallbackRule]). */
+    val fallback: FeedFallbackStatus = FeedFallbackStatus()
 ) {
     /** The switch is on only while alerts can work: turned on, and notifications allowed. */
     fun checked(enabled: Boolean): Boolean = enabled && notificationsAllowed
@@ -137,19 +141,32 @@ data class UploadAlertsUi(
             )
             add("Channels" to parts.joinToString(" · "))
         }
+        fallbackLine(now)?.let { add("Read from channel pages" to it) }
         val alerts = when {
             !enabled -> "off"
             !notificationsAllowed -> "on, blocked in Android settings"
             !hasStarred -> "on, no starred channels"
             status.lastCheckAt <= 0L -> "on, not checked yet"
             status.skipped.isNotEmpty() -> "last check ${formatAgo(status.lastCheckAt, now)}: nothing checked (${status.skipped})"
-            else -> "last check ${formatAgo(status.lastCheckAt, now)}: ${status.channels} channels, ${status.sent} sent, ${status.failed} failed"
+            else -> "last check ${formatAgo(status.lastCheckAt, now)}: ${status.channels} channels, ${status.sent} sent, ${status.failed} failed" +
+                (if (status.fromPages > 0) ", ${status.fromPages} read from pages" else "")
         }
         add("Upload alerts" to alerts)
     }
 
+    /**
+     * The feed fallback's last use: "2 hours ago (pull-down): 38 of 40 channels, 452 KB"; null when
+     * never used. The alert check's own use is in the "Upload alerts" line.
+     */
+    fun fallbackLine(now: Long = System.currentTimeMillis()): String? {
+        if (fallback.lastRunAt <= 0L) return null
+        val how = if (fallback.lastManual) "pull-down" else "automatic"
+        return "${formatAgo(fallback.lastRunAt, now)} ($how): ${fallback.read} of ${fallback.channels} " +
+            "${if (fallback.channels == 1) "channel" else "channels"}, ${FeedRefreshText.kb(fallback.bytes)}"
+    }
+
     companion object {
-        const val NORMAL = "Starred channels, checked about every hour"
+        const val NORMAL = "Starred channels, checked about every hour on Wi-Fi"
         /** Off (with channels starred): what turning it on does, not that checks run. */
         const val OFF = "A notification when a starred channel uploads"
         const val NO_STARS = "Star channels in Subscriptions first"

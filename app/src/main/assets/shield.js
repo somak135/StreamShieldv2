@@ -5264,13 +5264,18 @@
     }
 
     // The channel's name in a card or row: the text of one of its channel links, else a heading
-    // (the avatar link has no text).
+    // (the avatar link has no text). A link that holds the card's whole text block (m.youtube's
+    // search results, December 2026: the name's <h4>, then "@handle" and "15.2M subscribers",
+    // which together read "NASA@NASA15.2M subscribers") gives only its heading.
+    var CHANNEL_NAME_HEAD = 'h1, h2, h3, h4, [role="heading"], [class*="headline" i], [class*="title" i]';
     function channelNameIn(item, btn) {
         var clean = function (t) { return (t || '').replace(/\s+/g, ' ').trim(); };
         var links = item.querySelectorAll(CHANNEL_LINK);
         for (var i = 0; i < links.length; i++) {
-            var t = clean(links[i].textContent) || clean(links[i].getAttribute('aria-label'));
-            if (t && !btn.contains(links[i]) && t.charAt(0) !== '@') return t.slice(0, 80);
+            if (btn.contains(links[i])) continue;
+            var head = links[i].querySelector(CHANNEL_NAME_HEAD);
+            var t = clean(head && head.textContent) || clean(links[i].textContent) || clean(links[i].getAttribute('aria-label'));
+            if (t && t.charAt(0) !== '@') return t.slice(0, 80);
         }
         var heads = item.querySelectorAll('h1, h2, h3, h4, [role="heading"], [class*="headline"], [class*="title"]');
         for (var j = 0; j < heads.length; j++) {

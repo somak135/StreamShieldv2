@@ -149,6 +149,10 @@ class UploadAlertsSettingsTest {
         compose.onNodeWithText(UPLOAD_ALERTS_INFO_TEXT).assertExists()
         assertTrue(toggles.isEmpty())
         assertTrue(UPLOAD_ALERTS_INFO_TEXT.contains("about 6 KB per starred channel"))
+        // Checks run on Wi-Fi only (owner, 25 Dec 2026), and so do their data numbers.
+        assertTrue(UPLOAD_ALERTS_INFO_TEXT.contains("Checks use Wi-Fi only, never mobile data"))
+        assertTrue(UPLOAD_ALERTS_INFO_TEXT.contains("5 MB of Wi-Fi a month"))
+        assertEquals("Starred channels, checked about every hour on Wi-Fi", UploadAlertsUi.NORMAL)
     }
 
     @Test

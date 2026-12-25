@@ -102,6 +102,13 @@ abstract class LibraryDao {
     )
     abstract suspend fun markRefreshed(channelId: String, name: String, at: Long, stale: Boolean)
 
+    /**
+     * Read from the channel's page while its feed fails (FeedFallbackRule): a page does not prove
+     * the channel exists, so a run of feed misses stays ([GoneRule]).
+     */
+    @Query("UPDATE subscriptions SET name = :name, lastRefreshedAt = :at, stale = :stale WHERE channelId = :channelId")
+    abstract suspend fun markReadKeepingMisses(channelId: String, name: String, at: Long, stale: Boolean)
+
     @Query("UPDATE subscriptions SET stale = 1 WHERE channelId = :channelId")
     abstract suspend fun markStale(channelId: String)
 
@@ -166,6 +173,16 @@ abstract class LibraryDao {
     )
     abstract fun observeFeed(limit: Int, hideShorts: Boolean): Flow<List<FeedItemEntity>>
 
+    /**
+     * Seconds played per channel, over this device's plays started at or after [since] (through
+     * the play log's time index; the videos table names the channel). The feed fallback's priority.
+     */
+    @Query(
+        "SELECT v.channelId AS channelId, SUM(p.listenedSec) AS seconds FROM play_events p " +
+            "JOIN videos v ON v.videoId = p.videoId WHERE p.startedAt >= :since AND v.channelId != '' GROUP BY v.channelId"
+    )
+    abstract suspend fun channelPlaySecondsSince(since: Long): List<ChannelPlayTime>
+
     /** One channel's stored feed items (a refresh keeps older videos when its Videos feed fails). */
     @Query("SELECT * FROM feed_items WHERE channelId = :channelId")
     abstract suspend fun feedForChannel(channelId: String): List<FeedItemEntity>
@@ -203,6 +220,28 @@ abstract class LibraryDao {
         """
     )
     abstract suspend fun advanceBaselinesToFeed()
+
+    /**
+     * The feed items since [since] of channels with a baseline count as decided (as if announced
+     * at [now]): a time read from a channel's page is only near the upload's, so an exact time the
+     * feed gives later can be after the baseline that item set, and the alert check must not take
+     * it for new.
+     */
+    @Query(
+        """
+        INSERT OR IGNORE INTO notified_uploads (videoId, notifiedAt)
+        SELECT f.videoId, :now FROM feed_items f INNER JOIN upload_baselines b ON b.channelId = f.channelId
+        WHERE f.publishedAt > :since
+        """
+    )
+    abstract suspend fun decideFeedSince(since: Long, now: Long)
+
+    /** After a refresh the user could see: baselines up to the feed, its recent uploads decided. */
+    @Transaction
+    open suspend fun advanceBaselinesAndDecide(since: Long, now: Long) {
+        advanceBaselinesToFeed()
+        decideFeedSince(since, now)
+    }
 
     @Query("SELECT videoId FROM notified_uploads WHERE videoId IN (:videoIds)")
     abstract suspend fun notifiedAmong(videoIds: List<String>): List<String>

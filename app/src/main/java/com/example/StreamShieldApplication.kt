@@ -23,7 +23,8 @@ class StreamShieldApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         // Test builds only (debug, or -PwebviewDebug=true): one upload alert check on request
-        // over adb, for as long as the process lives (UploadAlertWorker.TEST_ACTION).
+        // over adb, and YouTube's feeds "down" on request, for as long as the process lives
+        // (UploadAlertWorker.TEST_ACTION, FeedTestSwitch).
         if (BuildConfig.DEBUG || BuildConfig.WEBVIEW_DEBUG) UploadAlertWorker.registerTestTrigger(this)
     }
 }
