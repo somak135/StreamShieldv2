@@ -154,6 +154,7 @@ import com.example.ui.components.MiniPlayer
 import com.example.ui.components.SleepTimerSheet
 import com.example.ui.components.PlayQueueSheet
 import com.example.data.SleepRule
+import com.example.data.VideoQuality
 import com.example.ui.components.TabsScaffold
 import com.example.ui.components.VideoActionsSheet
 import com.example.ui.components.PlaybackSpeedBottomSheet
@@ -1452,6 +1453,8 @@ fun StreamShieldApp(
                 val hiddenChannels by viewModel.hiddenChannelCount.collectAsStateWithLifecycle()
                 val recStats by viewModel.recStats.collectAsStateWithLifecycle()
                 val syncState by viewModel.syncState.collectAsStateWithLifecycle()
+                // Which "Video quality" choice applies now (Diagnostics' quality line).
+                val networkKind by viewModel.networkKind.collectAsStateWithLifecycle()
                 val context = LocalContext.current
                 // Join and Add a computer both scan; the code itself says which it is. The activity
                 // asks for the camera and opens the scanner (MainActivity.startSyncScan).
@@ -1509,6 +1512,19 @@ fun StreamShieldApp(
                     blockCounts = blockCounts,
                     lastStart = lastStart,
                     pipStats = PipStats(videoState.pipBlockedPauses, videoState.pipSystemPauses, videoState.pipStalls),
+                    qualityLine = VideoQuality.diagnosticsLine(
+                        asked = videoState.qualityAsked,
+                        low = videoState.qualityLow,
+                        youtube = videoState.qualityNow,
+                        width = videoState.videoWidth,
+                        height = videoState.videoHeight,
+                        kind = networkKind,
+                        lowStalls = videoState.qualityLowStalls,
+                        released = videoState.qualityReleased,
+                        lastLow = videoState.lastLowQuality,
+                        lastLowMs = videoState.lastLowMs
+                    ),
+                    onSetVideoQuality = viewModel::setVideoQuality,
                     tapFixes = tapFixes.count to tapFixes.lastTop,
                     botChecks = botCheckStats,
                     autoplayDiagnostics = autoplayDiagnostics,
