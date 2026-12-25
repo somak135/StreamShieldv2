@@ -1648,6 +1648,7 @@ fun StreamShieldApp(
                     onToggleSponsorSkip = viewModel::toggleSponsorSkip,
                     onSetSponsorMode = viewModel::setSponsorMode,
                     sponsorDiagnostics = sponsorDiagnostics,
+                    onToggleReturnDislike = viewModel::toggleReturnDislike,
                     onToggleBackgroundPlay = viewModel::toggleBackgroundPlay,
                     onToggleAutoPip = viewModel::toggleAutoPip,
                     onOpenSpeedSheet = viewModel::openSpeedSheet,

@@ -46,6 +46,12 @@ data class ShieldPreferencesState(
      * follow their defaults. Read through [sponsorModes].
      */
     val sponsorChoices: Map<String, SponsorMode> = emptyMap(),
+    /**
+     * "Show dislike count": Return YouTube Dislike's estimate by the Dislike button on video pages
+     * and in the Shorts tab (engine/ReturnDislikeClient.kt). Off by default (the owner's decision,
+     * 2026-12-25: each opened video's id goes to that service); in backups, not synced.
+     */
+    val returnDislikeEnabled: Boolean = false,
     val backgroundPlayEnabled: Boolean = true,
     val autoPipOnLeave: Boolean = true,
     val playbackSpeed: Float = 1.0f,
@@ -196,6 +202,7 @@ class UserPreferencesRepository(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val ADBLOCK_ENABLED = booleanPreferencesKey("adblock_enabled")
         val SPONSOR_SKIP = booleanPreferencesKey("sponsor_skip")
+        val RETURN_DISLIKE = booleanPreferencesKey("return_dislike")
         /** The SponsorBlock categories' chosen modes ("sponsor=skip,intro=off"; only those chosen). */
         val SPONSOR_CATEGORIES = stringPreferencesKey("sponsor_categories")
         val BACKGROUND_PLAY = booleanPreferencesKey("background_play")
@@ -269,6 +276,7 @@ class UserPreferencesRepository(private val context: Context) {
             adBlockEnabled = prefs[Keys.ADBLOCK_ENABLED] ?: true,
             sponsorSkipEnabled = prefs[Keys.SPONSOR_SKIP] ?: true,
             sponsorChoices = SponsorCategories.parse(prefs[Keys.SPONSOR_CATEGORIES]),
+            returnDislikeEnabled = prefs[Keys.RETURN_DISLIKE] ?: false,
             backgroundPlayEnabled = prefs[Keys.BACKGROUND_PLAY] ?: true,
             autoPipOnLeave = prefs[Keys.AUTO_PIP] ?: true,
             playbackSpeed = (prefs[Keys.PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.25f, 3.0f),
@@ -320,6 +328,10 @@ class UserPreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.SPONSOR_SKIP] = enabled }
     }
 
+    suspend fun setReturnDislikeEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.RETURN_DISLIKE] = enabled }
+    }
+
     /** What SponsorBlock's [category] does (one of its [com.example.engine.SponsorCategory.choices]). */
     suspend fun setSponsorMode(category: String, mode: SponsorMode) {
         context.dataStore.edit { prefs ->
@@ -367,6 +379,7 @@ class UserPreferencesRepository(private val context: Context) {
         .put("sponsorSkipEnabled", p.sponsorSkipEnabled)
         // Only the categories chosen by hand: the others keep following their defaults.
         .put("sponsorCategories", JSONObject().apply { p.sponsorChoices.forEach { (key, mode) -> put(key, mode.key) } })
+        .put("returnDislikeEnabled", p.returnDislikeEnabled)
         .put("backgroundPlayEnabled", p.backgroundPlayEnabled)
         .put("autoPipOnLeave", p.autoPipOnLeave)
         .put("playbackSpeed", p.playbackSpeed.toDouble())
@@ -411,6 +424,7 @@ class UserPreferencesRepository(private val context: Context) {
                 categories.keys().forEach { key -> SponsorMode.of(categories.optString(key))?.let { choices[key] = it } }
                 prefs[Keys.SPONSOR_CATEGORIES] = SponsorCategories.encode(choices)
             }
+            bool("returnDislikeEnabled", Keys.RETURN_DISLIKE)
             bool("backgroundPlayEnabled", Keys.BACKGROUND_PLAY)
             bool("autoPipOnLeave", Keys.AUTO_PIP)
             bool("rememberSpeedAcrossVideos", Keys.REMEMBER_SPEED)

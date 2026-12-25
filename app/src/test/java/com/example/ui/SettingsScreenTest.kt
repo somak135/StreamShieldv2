@@ -239,7 +239,8 @@ class SettingsScreenTest {
         show()
         scrollTo("setting_up_next_cache_switch")
         compose.onNodeWithText("Saves the next ${UpNextCache.WINDOW} songs", substring = true).assertExists()
-        compose.onNodeWithText("Learn more").performClick()
+        // By its tag: other rows' "Learn more" can be on screen too.
+        compose.onNodeWithTag("setting_up_next_cache_switch_learn_more").performClick()
         assertTrue(calls.none { it.first == "upNext" })
         val text = upNextInfoText()
         assertTrue(text.contains("next ${UpNextCache.WINDOW} songs"))

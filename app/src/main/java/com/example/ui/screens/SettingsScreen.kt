@@ -56,6 +56,7 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.Update
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -177,6 +178,8 @@ fun SettingsScreen(
     onSetSponsorMode: (String, SponsorMode) -> Unit = { _, _ -> },
     /** Diagnostics: SponsorBlock on the last video. */
     sponsorDiagnostics: SponsorDiagnostics? = null,
+    /** "Show dislike count" (Return YouTube Dislike), `preferences.returnDislikeEnabled`. */
+    onToggleReturnDislike: (Boolean) -> Unit = {},
     onToggleBackgroundPlay: (Boolean) -> Unit,
     onToggleAutoPip: (Boolean) -> Unit,
     onOpenSpeedSheet: () -> Unit,
@@ -252,6 +255,7 @@ fun SettingsScreen(
     var showAskLanguage by rememberSaveable { mutableStateOf(false) }
     var showVideoQuality by rememberSaveable { mutableStateOf(false) }
     var showSponsorBlock by rememberSaveable { mutableStateOf(false) }
+    var showDislikeInfo by rememberSaveable { mutableStateOf(false) }
 
     Surface(color = MaterialTheme.colorScheme.background, modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -311,6 +315,17 @@ fun SettingsScreen(
                             active = preferences.sponsorSkipEnabled,
                             onClick = { showSponsorBlock = true },
                             testTag = "setting_sponsor_row"
+                        )
+                        SettingDivider()
+                        // Another outside service asked per video, like SponsorBlock (off by default).
+                        SettingSwitchRow(
+                            icon = Icons.Default.ThumbDown,
+                            title = "Show dislike count",
+                            subtitle = "Estimated by Return YouTube Dislike",
+                            checked = preferences.returnDislikeEnabled,
+                            onCheckedChange = onToggleReturnDislike,
+                            testTag = "setting_ryd_switch",
+                            learnMore = { showDislikeInfo = true }
                         )
                     }
                 }
@@ -646,6 +661,9 @@ fun SettingsScreen(
             onDismiss = { showSponsorBlock = false }
         )
     }
+    if (showDislikeInfo) {
+        InfoDialog(title = "Show dislike count", text = RETURN_DISLIKE_INFO_TEXT, onDismiss = { showDislikeInfo = false })
+    }
     // Outside the list, as the still-watching sheet: an item scrolled away would take it along.
     if (showAskLanguage) {
         AskLanguageSheet(
@@ -663,6 +681,15 @@ fun SettingsScreen(
         )
     }
 }
+
+/** "Learn more" for "Show dislike count": who is asked, what it learns, how good the numbers are. */
+internal const val RETURN_DISLIKE_INFO_TEXT =
+    "YouTube hides dislike counts. When this is on, StreamShield asks Return YouTube Dislike " +
+        "(returnyoutubedislikeapi.com) for an estimate each time you open a video or Short. The estimate " +
+        "is made from votes by people with their extension, so it can be off, mostly for new or small videos.\n\n" +
+        "The service learns the video's id and your phone's internet address; no account, nothing else is " +
+        "sent, and your own likes and dislikes are never sent. Counts are kept on the phone for an hour. " +
+        "Off by default."
 
 /** A choice among a few (theme, smart download size, SponsorBlock's modes); the chosen one in the logo's colours. */
 @Composable

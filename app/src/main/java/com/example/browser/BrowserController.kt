@@ -697,6 +697,10 @@ class BrowserController(
             viewModel.sponsorSegments.collect { pushSponsorSegments() }
         }
         activity.lifecycleScope.launch {
+            // "Show dislike count": the video's estimate, shown by its Dislike button (shield.js).
+            viewModel.playerDislikes.collect { pushDislikes() }
+        }
+        activity.lifecycleScope.launch {
             // The banner's Undo (the page could not show its own chip).
             viewModel.sponsorUndo.collect { id -> runPageCommand("sponsorUndo(${JSONObject.quote(id)})") }
         }
@@ -749,6 +753,11 @@ class BrowserController(
             "window.__streamShield && window.__streamShield.setSponsorSegments($videoId, ${segments.json});",
             null
         )
+    }
+
+    /** The page keeps the last few counts by video id, so one sent again (a reload) is harmless. */
+    private fun pushDislikes() {
+        viewModel.playerDislikes.value?.let { runPageCommand(it.pageCall()) }
     }
 
     private fun runPageCommand(call: String) {
@@ -1059,6 +1068,7 @@ class BrowserController(
             injectFallback(view)
             pushConfig()
             pushSponsorSegments()
+            pushDislikes()
             reportPage(view, url, loading = false)
             resumeAfterReload?.let { (id, pos) ->
                 resumeAfterReload = null
