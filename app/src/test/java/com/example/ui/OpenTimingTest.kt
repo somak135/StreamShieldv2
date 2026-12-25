@@ -84,6 +84,20 @@ class OpenTimingTest {
     }
 
     @Test
+    fun `a first frame drawn before the page's start time also counts as playing`() {
+        // The page's start time missed the first 'playing' of an in-page open; its first frame
+        // (watched from that 'playing') came: playing is never later than the first frame.
+        val open = OpenRequest(a, at = 1000L, pageStartedAt = 1030L)
+        val timed = reports(
+            open,
+            Report(a, started = false, frame = true, at = 1900L, playing = true),
+            Report(a, started = true, frame = true, at = 2000L)
+        )!!
+        assertEquals(900, timed.tapToFrameMs)
+        assertEquals(900, timed.tapToPlayingMs)
+    }
+
+    @Test
     fun `nothing is timed before the new page started`() {
         // Reopening the video that was loaded: the old page still reports it playing.
         val open = OpenRequest(a, at = 1000L)

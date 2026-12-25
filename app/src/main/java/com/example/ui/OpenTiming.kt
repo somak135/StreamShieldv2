@@ -51,7 +51,9 @@ internal object OpenTiming {
      * "Playing" is the page's 'playing' event for this video (its start time, `startMs`, is
      * known), not `isPlaying`: that one is "not paused", true as soon as YouTube calls play()
      * while the video still waits for data (a stripped pre-roll waits ~5 s there), and in an
-     * in-page open the address names the new video while the old one still plays.
+     * in-page open the address names the new video while the old one still plays. A first frame
+     * drawn (watched from a 'playing' event) also says it plays: the page's start time can miss
+     * the first 'playing' of an in-page open, and "playing" must not come after the first frame.
      *
      * Reports before the new page started are the old page's (reopening the video that was
      * loaded reloads the page) and do not count. The open is over (null) when the page shows
@@ -65,7 +67,7 @@ internal object OpenTiming {
         if (videoId != open.videoId) return if (open.playingAt > 0L || open.frameAt > 0L || open.shown) null else open
         if (open.pageStartedAt == 0L) return open
         val timing = now - open.at <= TIMED_FOR_MS
-        val playingAt = if (open.playingAt == 0L && timing && state.startMs >= 0) now else open.playingAt
+        val playingAt = if (open.playingAt == 0L && timing && (state.startMs >= 0 || state.frameShown)) now else open.playingAt
         val frameAt = if (open.frameAt == 0L && timing && state.frameShown) now else open.frameAt
         return if (playingAt == open.playingAt && frameAt == open.frameAt && open.shown) {
             open
