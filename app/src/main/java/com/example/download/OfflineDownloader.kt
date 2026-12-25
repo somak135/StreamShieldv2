@@ -46,13 +46,14 @@ class OfflineDownloader(
     ): DownloadOutcome {
         val item = dao.getItem(itemId) ?: return DownloadOutcome.FAILED
         if (item.isDone && OfflineStorage.exists(context, item.location)) return DownloadOutcome.DONE
-        dao.updateStatus(itemId, OfflineStatus.DOWNLOADING.name, "")
+        // Its own writes go only to a row still of the kind it is fetched as (OfflineDao.updateProgress).
+        dao.updateStatusOf(itemId, item.origin, OfflineStatus.DOWNLOADING.name, "")
         val tempBase = tempBaseFor(context, item)
         try {
             var info = NewPipeSupport.streamInfo(item.videoId)
             val duration = info.duration
             if (songLengthRange != null && duration > 0 && duration.toInt() !in songLengthRange) {
-                dao.deleteItem(itemId)
+                dao.deleteItemOf(itemId, item.origin)
                 return DownloadOutcome.SKIPPED
             }
             var plan = choosePlan(info, item) ?: throw IOException("No downloadable stream for this video")
@@ -70,7 +71,7 @@ class OfflineDownloader(
                 if (!force && now - lastReport < PROGRESS_REPORT_MS) return
                 lastReport = now
                 val total = if (progress.total > 0) progress.total else estimated
-                dao.updateProgress(itemId, OfflineStatus.DOWNLOADING.name, progress.done, total)
+                dao.updateProgress(itemId, item.origin, OfflineStatus.DOWNLOADING.name, progress.done, total)
                 onProgress(title, if (total > 0) (progress.done.toFloat() / total).coerceIn(0f, 1f) else 0f)
             }
 
@@ -160,15 +161,15 @@ class OfflineDownloader(
         } catch (e: CancellationException) {
             // Stopped (user deleted it, or the conditions for the work are gone): resume later.
             withContext(NonCancellable) {
-                if (dao.getItem(itemId) != null) dao.updateStatus(itemId, OfflineStatus.QUEUED.name, "")
+                dao.updateStatusOf(itemId, item.origin, OfflineStatus.QUEUED.name, "")
             }
             throw e
         } catch (e: IOException) {
-            dao.updateStatus(itemId, OfflineStatus.FAILED.name, DownloadErrors.describe(e))
+            dao.updateStatusOf(itemId, item.origin, OfflineStatus.FAILED.name, DownloadErrors.describe(e))
             return DownloadOutcome.RETRY
         } catch (e: Exception) {
             // Extraction errors (age-restricted, unavailable, YouTube changes): not worth retrying.
-            dao.updateStatus(itemId, OfflineStatus.FAILED.name, DownloadErrors.describe(e))
+            dao.updateStatusOf(itemId, item.origin, OfflineStatus.FAILED.name, DownloadErrors.describe(e))
             cleanTemp(tempBase)
             return DownloadOutcome.FAILED
         }

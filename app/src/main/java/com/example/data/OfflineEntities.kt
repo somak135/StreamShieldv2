@@ -139,11 +139,23 @@ interface OfflineDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertItem(item: OfflineItemEntity)
 
-    @Query("UPDATE offline_items SET status = :status, downloadedBytes = :downloaded, totalBytes = :total WHERE id = :id")
-    suspend fun updateProgress(id: String, status: String, downloaded: Long, total: Long)
+    /**
+     * A download's progress, written by its fetch only while the row is still of [origin], the
+     * kind it is fetched as (see [markDone]): a smart download asked for by hand meanwhile is a
+     * regular download, perhaps finished already, whose status this must not change.
+     */
+    @Query(
+        "UPDATE offline_items SET status = :status, downloadedBytes = :downloaded, totalBytes = :total " +
+            "WHERE id = :id AND origin = :origin"
+    )
+    suspend fun updateProgress(id: String, origin: String, status: String, downloaded: Long, total: Long)
 
     @Query("UPDATE offline_items SET status = :status, error = :error WHERE id = :id")
     suspend fun updateStatus(id: String, status: String, error: String)
+
+    /** [updateStatus] from a download's fetch: only while the row is still of [origin] ([updateProgress]). */
+    @Query("UPDATE offline_items SET status = :status, error = :error WHERE id = :id AND origin = :origin")
+    suspend fun updateStatusOf(id: String, origin: String, status: String, error: String)
 
     /**
      * A finished download, saved under [title] and [channelName]. [smartSong]: for a smart
@@ -201,6 +213,10 @@ interface OfflineDao {
 
     @Query("DELETE FROM offline_items WHERE id = :id")
     suspend fun deleteItem(id: String)
+
+    /** [deleteItem] from a download's fetch: only while the row is still of [origin] ([updateProgress]). */
+    @Query("DELETE FROM offline_items WHERE id = :id AND origin = :origin")
+    suspend fun deleteItemOf(id: String, origin: String): Int
 
     // ---- listening log ----
 

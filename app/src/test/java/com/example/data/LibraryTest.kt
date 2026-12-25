@@ -578,7 +578,8 @@ class LibraryTest {
 
     /**
      * OfflineDownloader.markSaved: a finished download is saved under the names of its row as it
-     * is when saved, and only while the row is of the kind it was fetched as.
+     * is when saved, and only while the row is of the kind it was fetched as; the fetch's other
+     * writes (progress, status, a skip) too.
      */
     @Test
     fun `saved downloads`() = runBlocking {
@@ -613,7 +614,20 @@ class LibraryTest {
         assertEquals(manual, offline.getItem(manual.id))
         // Its own fetch then keeps YouTube Music's names, and the mark.
         assertEquals("Song" to "Singer", save(manual, "Singer - Song (Official Video)", "SingerVEVO"))
-        assertTrue(offline.getItem(manual.id)!!.let { it.isDone && it.fromMusicTab && it.title == "Song" && it.channelName == "Singer" })
+        val finished = offline.getItem(manual.id)!!
+        assertTrue(finished.isDone && finished.fromMusicTab && finished.title == "Song" && finished.channelName == "Singer")
+        // The smart fetch still running writes nothing to it: progress, a failure, a stop, a skip.
+        offline.updateProgress(manual.id, OfflineOrigin.SMART.name, OfflineStatus.DOWNLOADING.name, 1, 2)
+        offline.updateStatusOf(manual.id, OfflineOrigin.SMART.name, OfflineStatus.FAILED.name, "No connection")
+        offline.updateStatusOf(manual.id, OfflineOrigin.SMART.name, OfflineStatus.QUEUED.name, "")
+        assertEquals(0, offline.deleteItemOf(manual.id, OfflineOrigin.SMART.name))
+        assertEquals(finished, offline.getItem(manual.id))
+        // Its own fetch's writes still arrive.
+        offline.updateStatusOf(musicVideo.id, OfflineOrigin.SMART.name, OfflineStatus.FAILED.name, "No connection")
+        assertEquals("No connection", offline.getItem(musicVideo.id)!!.error)
+        offline.updateProgress(musicVideo.id, OfflineOrigin.SMART.name, OfflineStatus.DOWNLOADING.name, 1, 2)
+        assertEquals(OfflineStatus.DOWNLOADING.name, offline.getItem(musicVideo.id)!!.status)
+        assertEquals(1, offline.deleteItemOf(musicVideo.id, OfflineOrigin.SMART.name))
 
         // Downloaded in the normal player, then asked for again in the Music tab while fetched:
         // saved under YouTube Music's names, as the row has them now.
