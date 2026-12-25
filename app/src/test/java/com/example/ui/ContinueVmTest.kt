@@ -146,7 +146,8 @@ class ContinueVmTest {
         }
 
         // The card's time was asked for: a player page already showing the video jumps there.
-        vm.openContinueOffer(vm.continueOffer.value!!)
+        val offer = vm.continueOffer.value!!
+        vm.openContinueOffer(offer)
         val card = next(1)
         assertEquals(PlayerOpen("https://m.youtube.com/watch?v=videoLAPTOP&t=600s", seekIfShown = true), card)
         assertEquals(600, ResumeRule.seekWhenShown(card.url, card.seekIfShown))
@@ -160,29 +161,33 @@ class ContinueVmTest {
         vm.openVideo("videoLAPTOP", 600)
         assertEquals(PlayerOpen("https://m.youtube.com/watch?v=videoLAPTOP&t=600s", seekIfShown = false), next(3))
         assertNull(ResumeRule.seekWhenShown(opened[2].url, opened[2].seekIfShown))
+        // A card whose time is too early to name (watchUrl names none up to 5 s) gets the app's
+        // own resume point added: that one does not move a video showing.
+        vm.openContinueOffer(offer.copy(positionSec = 4))
+        assertEquals(PlayerOpen("https://m.youtube.com/watch?v=videoLAPTOP&t=600s", seekIfShown = false), next(4))
 
         // A shared link that names a time was asked for too (youtu.be keeps its time).
         vm.openLink("https://m.youtube.com/watch?v=videoLAPTOP&t=1m5s")
-        assertEquals(65, next(4).let { ResumeRule.seekWhenShown(it.url, it.seekIfShown) })
+        assertEquals(65, next(5).let { ResumeRule.seekWhenShown(it.url, it.seekIfShown) })
         vm.search("https://youtu.be/videoLAPTOP?t=90")
-        assertEquals(PlayerOpen("https://m.youtube.com/watch?v=videoLAPTOP&t=90", seekIfShown = true), next(5))
+        assertEquals(PlayerOpen("https://m.youtube.com/watch?v=videoLAPTOP&t=90", seekIfShown = true), next(6))
         // A link without a time resumes like a list (the app's own point).
         vm.openLink("https://m.youtube.com/watch?v=videoLAPTOP")
-        assertEquals(PlayerOpen("https://m.youtube.com/watch?v=videoLAPTOP&t=600s", seekIfShown = false), next(6))
+        assertEquals(PlayerOpen("https://m.youtube.com/watch?v=videoLAPTOP&t=600s", seekIfShown = false), next(7))
 
         // A video tapped in a YouTube page: a link with a time (a timestamp) was asked for.
         vm.openVideoUrl("https://m.youtube.com/watch?v=videoLAPTOP&t=42s")
-        assertEquals(PlayerOpen("https://m.youtube.com/watch?v=videoLAPTOP&t=42s", seekIfShown = true), next(7))
+        assertEquals(PlayerOpen("https://m.youtube.com/watch?v=videoLAPTOP&t=42s", seekIfShown = true), next(8))
         vm.openVideoUrl("https://m.youtube.com/watch?v=videoOTHER1")
-        assertEquals(PlayerOpen("https://m.youtube.com/watch?v=videoOTHER1", seekIfShown = false), next(8))
+        assertEquals(PlayerOpen("https://m.youtube.com/watch?v=videoOTHER1", seekIfShown = false), next(9))
 
         // YouTube Music: a song link that names a time, one that does not, and its home.
         vm.openLink("https://music.youtube.com/watch?v=songAAAAAA1&t=75")
-        assertEquals(PlayerOpen("https://music.youtube.com/watch?v=songAAAAAA1&t=75", seekIfShown = true), next(9))
+        assertEquals(PlayerOpen("https://music.youtube.com/watch?v=songAAAAAA1&t=75", seekIfShown = true), next(10))
         vm.playSong("songAAAAAA1")
-        assertEquals(PlayerOpen("https://music.youtube.com/watch?v=songAAAAAA1", seekIfShown = false), next(10))
+        assertEquals(PlayerOpen("https://music.youtube.com/watch?v=songAAAAAA1", seekIfShown = false), next(11))
         vm.openYouTubeMusic()
-        assertEquals(PlayerOpen("https://music.youtube.com", seekIfShown = false), next(11))
+        assertEquals(PlayerOpen("https://music.youtube.com", seekIfShown = false), next(12))
     }
 
     @Test

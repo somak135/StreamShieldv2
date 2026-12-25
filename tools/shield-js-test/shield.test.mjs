@@ -1946,6 +1946,11 @@ console.log('Opening a song inside the loaded YouTube Music page');
     check('another song: YouTube Music navigates in the page, list and start time kept', ok === 'ok' &&
         last.videoId === 'other123456' && last.playlistId === 'PLabc' && last.startTimeSeconds === 42, { ok, navs });
     check('the page was not reloaded', await page.evaluate(() => location.href.includes('other123456') && !!window.__navigations));
+    await open('https://music.youtube.com/watch?v=third123456&t=1m5s');
+    await open('https://music.youtube.com/watch?v=fourth12345&start=90');
+    await open('https://music.youtube.com/watch?v=fifth123456&t=soon');
+    const times = (await page.evaluate(() => window.__navigations.slice(-3))).map((n) => n.startTimeSeconds);
+    check("start times read as the app reads them (1m5s is 65 s, start=, nothing unreadable)", times[0] === 65 && times[1] === 90 && times[2] === undefined, times);
     check('a YouTube video from the YouTube Music page is loaded instead', (await open('https://m.youtube.com/watch?v=other123456')) === 'no');
     await context.close();
 }
@@ -3750,6 +3755,68 @@ console.log('Resume after reload (YouTube Music)');
     await sleep(200);
     const t = await page.evaluate(() => document.querySelector('video').currentTime);
     check('seekWhenReady seeks once the video is there', Math.abs(t - 12) < 0.6, t);
+    // That video has played: sought at once and done (a "Continue" on a video still loaded), so
+    // a move after it is not undone when it plays.
+    const moved = await page.evaluate(async () => {
+        const v = document.querySelector('video');
+        v.currentTime = 5;
+        await v.play();
+        await new Promise((r) => setTimeout(r, 300));
+        v.pause();
+        return v.currentTime;
+    });
+    check('a seek on a video that played is made once', moved > 4.5 && moved < 7, moved);
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log('A seek made before the video first played is made again if its start moves it');
+{
+    const { context, page } = await openWatchPage();
+    // The page holds a video that has not played yet (YouTube still holding its data back, or a
+    // page just loaded at another &t=): the app's seekWhenReady seeks it, then YouTube's own start
+    // puts it where its address says.
+    const r = await page.evaluate(async () => {
+        const v = document.querySelector('video');
+        const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+        const playedBefore = v.played.length;
+        window.__streamShield.seekWhenReady('abc123def45', 12);
+        await wait(100);
+        const sought = v.currentTime;
+        v.currentTime = 4;                  // YouTube's own start
+        await wait(1800);                   // a heartbeat passes
+        const beforePlay = v.currentTime;
+        await v.play();
+        await wait(400);
+        const started = v.currentTime;
+        v.pause();
+        // Made again once only: a later move stays.
+        v.currentTime = 2;
+        await v.play();
+        await wait(300);
+        v.pause();
+        return { playedBefore, sought, beforePlay, started, later: v.currentTime };
+    });
+    check('sought before it played', r.playedBefore === 0 && Math.abs(r.sought - 12) < 0.6, r);
+    check('not sought again while it waits to play (no seek per heartbeat)', Math.abs(r.beforePlay - 4) < 0.3, r);
+    check('sought again when it starts more than 3 s away', r.started > 11.5 && r.started < 14, r);
+    check('then done: a later move is not undone', r.later > 1.5 && r.later < 4, r);
+    // Starting close to the point asked for (within 3 s) is left alone.
+    const near = await page.evaluate(async () => {
+        const v = document.querySelector('video');
+        const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+        v.src = v.currentSrc;               // another load: nothing played again
+        await new Promise((res) => v.addEventListener('loadedmetadata', res, { once: true }));
+        const playedBefore = v.played.length;
+        window.__streamShield.seekWhenReady('abc123def45', 20);
+        await wait(100);
+        v.currentTime = 18.5;
+        await v.play();
+        await wait(300);
+        v.pause();
+        return { playedBefore, t: v.currentTime };
+    });
+    check('a start within 3 s of the point asked for is left alone', near.playedBefore === 0 && near.t > 18.4 && near.t < 19.5, near);
     await context.close();
 }
 

@@ -4605,6 +4605,8 @@
         video.addEventListener('playing', function () {
             userPaused = false;
             stallSince = 0;
+            // A seek made before this video first played is checked once more (applyPendingSeek).
+            applyPendingSeek(true);
             cancelAutoAdvance();
             if (lastAdvanceAt && !adActive) clearAdvanceFlag();
             var id = currentVideoId();
@@ -4921,12 +4923,20 @@
         lastPendingTryAt = 0;
     }
 
+    // A link's start time (t= / start=) in seconds, read as the app's ResumeRule.startSec reads it:
+    // 83, 83s, 1m23s, 1h2m; 0 for none, 0 or one that cannot be read.
+    function linkStartSeconds(raw) {
+        var m = /^(?:(\d{1,6})h)?(?:(\d{1,6})m)?(?:(\d{1,7})s?)?$/.exec(String(raw || '').toLowerCase());
+        if (!m) return 0;
+        return (Number(m[1]) || 0) * 3600 + (Number(m[2]) || 0) * 60 + (Number(m[3]) || 0);
+    }
+
     // YouTube Music: a song opened inside the loaded page through YouTube Music's own navigation
     // (the yt-navigate event its links send), instead of the app reloading the whole site. Measured
     // 2026-12-22 on the emulator: sound after 1.3 s instead of ~3 s, the address changes within
     // ~50 ms, the page's queue and player bar follow. A playlist (&list=, e.g. a radio) and a start
-    // time (&t=) go along. 'same': this song is already the page's (and no other list was asked);
-    // 'watching': it is, but still coming from an earlier open (section 16).
+    // time (&t=, linkStartSeconds) go along. 'same': this song is already the page's (and no other
+    // list was asked); 'watching': it is, but still coming from an earlier open (section 16).
     function openMusicInPage(target) {
         var app = document.querySelector('ytmusic-app');
         if (!app || target.pathname !== '/watch') return 'no';
@@ -4943,7 +4953,7 @@
         }
         var endpoint = { videoId: id };
         if (list) endpoint.playlistId = list;
-        var start = parseInt(target.searchParams.get('t') || '', 10);
+        var start = linkStartSeconds(target.searchParams.get('t') || target.searchParams.get('start'));
         if (start > 0) endpoint.startTimeSeconds = start;
         userPaused = false;
         // Watched from before the event: YouTube Music sends its requests inside it (section 16).
@@ -6791,18 +6801,29 @@
     // ---- Seeking once a video is there: YouTube Music after the app reloaded the page, and a
     // video tapped in the player page continuing where it was left (below) ---------------------
     var pendingSeek = null;
+    // How far from the asked point a video may start before its seek is made again (below).
+    var SEEK_RECHECK_S = 3;
 
-    function applyPendingSeek() {
+    // [playingNow]: called from the video's 'playing' event. A seek made before the video ever
+    // played (its data still held back, e.g. by the backoff after a stripped pre-roll, or a page
+    // loaded at another &t= a moment ago) can still be undone by YouTube's own start at the point
+    // its address names, so it is kept until the video plays and made again once then if the
+    // video starts more than SEEK_RECHECK_S away (nothing in between: no seek per heartbeat).
+    function applyPendingSeek(playingNow) {
         if (!pendingSeek) return;
         if (Date.now() > pendingSeek.until) { pendingSeek = null; return; }
+        if (pendingSeek.applied && playingNow !== true) return;
         var v = findVideo();
         var id = currentVideoId() || (details && details.videoId) || '';
         if (!v || id !== pendingSeek.id || v.readyState < 1 || adActive) return;
         // After an in-page tap the URL changes before the player has the new video: seek only
         // once it loaded since then (or its length is the new video's), not the old one.
         if (pendingSeek.afterLoad && !(lastLoadAt > pendingSeek.since || holdsVideo(v, pendingSeek.id))) return;
-        try { v.currentTime = pendingSeek.pos; } catch (e) {}
-        pendingSeek = null;
+        if (!pendingSeek.applied || Math.abs((v.currentTime || 0) - pendingSeek.pos) > SEEK_RECHECK_S) {
+            try { v.currentTime = pendingSeek.pos; } catch (e) {}
+        }
+        if (playingNow === true || (v.played && v.played.length > 0)) { pendingSeek = null; return; }
+        pendingSeek.applied = true;
     }
 
     function holdsVideo(v, id) {
@@ -7387,7 +7408,8 @@
             lastPendingTryAt = 0;
             startIfPending();
         },
-        // Seek to [pos] once the video [videoId] has loaded (within 20 s).
+        // Seek to [pos] once the video [videoId] has loaded (within 20 s); a video that had not
+        // played yet is checked again when it starts (applyPendingSeek).
         seekWhenReady: function (videoId, pos) {
             pendingSeek = { id: String(videoId || ''), pos: Number(pos) || 0, until: Date.now() + 20000 };
             applyPendingSeek();

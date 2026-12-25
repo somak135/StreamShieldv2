@@ -2785,7 +2785,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         // in the player page closed (it would show again, and be kept running in the
         // background, after the Shorts tab).
         _miniPlayerDismissedFor.value = ""
-        _openUrlRequests.tryEmit(PlayerOpen(startOpening(url), seekIfShown))
+        // Only a time in [url] as given was asked for: startOpening may add the app's own resume
+        // point (a card whose time was too early to name), which must not move a video showing.
+        val asked = seekIfShown && ResumeRule.hasStartTime(url)
+        _openUrlRequests.tryEmit(PlayerOpen(startOpening(url), asked))
     }
 
     /**
