@@ -80,9 +80,14 @@ object ImportTexts {
             plural(r.playlistVideosAdded, "video in playlists", "videos in playlists"),
             plural(r.searchesAdded, "search", "searches")
         )
+        val channelsLeftOut = r.channelsNotFound + r.channelsNotLookedUp + r.channelsOverLimit
         val main = if (parts.isEmpty()) {
-            if (r.historyUpdated > 0) "Import finished: ${plural(r.historyUpdated, "watched video", "watched videos")} brought up to date"
-            else "Import finished: everything was already here"
+            when {
+                r.historyUpdated > 0 -> "Import finished: ${plural(r.historyUpdated, "watched video", "watched videos")} brought up to date"
+                // Not "everything was already here": channels of the file were left out.
+                channelsLeftOut > 0 -> "Import finished: nothing new added"
+                else -> "Import finished: everything was already here"
+            }
         } else {
             "Imported " + parts.joinToString(", ")
         }

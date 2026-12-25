@@ -199,6 +199,12 @@ class ChannelLookupTest {
             "Imported 4 subscriptions (1 channel could not be looked up: import the file again on a connection)",
             ImportTexts.done(ImportResult(subscriptionsAdded = 4, channelsNotLookedUp = 1))
         )
+        // Nothing else in the file, and its channels left out: not "everything was already here".
+        assertEquals(
+            "Import finished: nothing new added (2 channels could not be looked up: import the file again on a connection)",
+            ImportTexts.done(ImportResult(channelsNotLookedUp = 2))
+        )
+        assertEquals("Import finished: everything was already here", ImportTexts.done(ImportResult()))
         val all = ImportResult(subscriptionsAdded = 4, channelsNotFound = 2, channelsNotLookedUp = 3, channelsOverLimit = 1)
         assertEquals(all, ImportWorker.resultOf(with(ImportWorker) { all.toData() }))
     }
