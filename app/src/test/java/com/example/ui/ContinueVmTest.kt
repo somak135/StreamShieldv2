@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
+import com.example.data.ResumeRule
 import com.example.data.StreamShieldDatabase
 import com.example.data.UserPreferencesRepository
 import com.example.data.VideoEntity
@@ -17,7 +18,10 @@ import com.example.sync.SyncEngine
 import com.example.sync.SyncRecordEntity
 import com.example.sync.SyncState
 import com.example.sync.SyncTypes
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -33,6 +37,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
 import java.io.IOException
 import java.security.SecureRandom
+import java.util.Collections
 
 /**
  * "Continue on another device" in the ViewModel: a card dismissed before the app was started
@@ -46,6 +51,7 @@ class ContinueVmTest {
 
     private val app: Application get() = ApplicationProvider.getApplicationContext()
     private val stores = ArrayList<ViewModelStore>()
+    private val scope = CoroutineScope(Dispatchers.Unconfined)
     private val prefs get() = UserPreferencesRepository(app)
     private val db get() = StreamShieldDatabase.getInstance(app)
 
@@ -85,6 +91,7 @@ class ContinueVmTest {
 
     @After
     fun tearDown() {
+        scope.cancel()
         stores.forEach { it.clear() }
         engineField.set(null, savedEngine)
         ChannelAvatars::class.java.getDeclaredField("file").apply { isAccessible = true }.set(ChannelAvatars, null)
@@ -124,6 +131,58 @@ class ContinueVmTest {
         assertEquals("videoLAPTOP", offer?.videoId)
         assertEquals("Laptop", offer?.deviceName)
         assertEquals(600, offer?.positionSec)
+    }
+
+    @Test
+    fun `continue jumps`() {
+        watchedOnLaptop()
+        val vm = newViewModel()
+        settle({ vm.continueOffer.value != null })
+        val opened = Collections.synchronizedList(mutableListOf<PlayerOpen>())
+        scope.launch { vm.openUrlRequests.collect { opened += it } }
+        fun next(n: Int): PlayerOpen {
+            settle({ opened.size >= n })
+            return opened[n - 1]
+        }
+
+        // The card's time was asked for: a player page already showing the video jumps there.
+        vm.openContinueOffer(vm.continueOffer.value!!)
+        val card = next(1)
+        assertEquals(PlayerOpen("https://m.youtube.com/watch?v=videoLAPTOP&t=600s", seekIfShown = true), card)
+        assertEquals(600, ResumeRule.seekWhenShown(card.url, card.seekIfShown))
+        assertNull(vm.continueOffer.value)
+
+        // Opened from a list it resumes there too, but a page showing it plays on where it is:
+        // the resume point the app adds, and the one History and Continue watching pass.
+        settle({ vm.resumeAtFor("videoLAPTOP") == 600 })
+        vm.openVideo("videoLAPTOP")
+        assertEquals(PlayerOpen("https://m.youtube.com/watch?v=videoLAPTOP&t=600s", seekIfShown = false), next(2))
+        vm.openVideo("videoLAPTOP", 600)
+        assertEquals(PlayerOpen("https://m.youtube.com/watch?v=videoLAPTOP&t=600s", seekIfShown = false), next(3))
+        assertNull(ResumeRule.seekWhenShown(opened[2].url, opened[2].seekIfShown))
+
+        // A shared link that names a time was asked for too (youtu.be keeps its time).
+        vm.openLink("https://m.youtube.com/watch?v=videoLAPTOP&t=1m5s")
+        assertEquals(65, next(4).let { ResumeRule.seekWhenShown(it.url, it.seekIfShown) })
+        vm.search("https://youtu.be/videoLAPTOP?t=90")
+        assertEquals(PlayerOpen("https://m.youtube.com/watch?v=videoLAPTOP&t=90", seekIfShown = true), next(5))
+        // A link without a time resumes like a list (the app's own point).
+        vm.openLink("https://m.youtube.com/watch?v=videoLAPTOP")
+        assertEquals(PlayerOpen("https://m.youtube.com/watch?v=videoLAPTOP&t=600s", seekIfShown = false), next(6))
+
+        // A video tapped in a YouTube page: a link with a time (a timestamp) was asked for.
+        vm.openVideoUrl("https://m.youtube.com/watch?v=videoLAPTOP&t=42s")
+        assertEquals(PlayerOpen("https://m.youtube.com/watch?v=videoLAPTOP&t=42s", seekIfShown = true), next(7))
+        vm.openVideoUrl("https://m.youtube.com/watch?v=videoOTHER1")
+        assertEquals(PlayerOpen("https://m.youtube.com/watch?v=videoOTHER1", seekIfShown = false), next(8))
+
+        // YouTube Music: a song link that names a time, one that does not, and its home.
+        vm.openLink("https://music.youtube.com/watch?v=songAAAAAA1&t=75")
+        assertEquals(PlayerOpen("https://music.youtube.com/watch?v=songAAAAAA1&t=75", seekIfShown = true), next(9))
+        vm.playSong("songAAAAAA1")
+        assertEquals(PlayerOpen("https://music.youtube.com/watch?v=songAAAAAA1", seekIfShown = false), next(10))
+        vm.openYouTubeMusic()
+        assertEquals(PlayerOpen("https://music.youtube.com", seekIfShown = false), next(11))
     }
 
     @Test

@@ -380,7 +380,7 @@ class MainActivity : ComponentActivity() {
         requestNotificationPermissionOnce()
         // Native screens ask for pages through the view model; the WebView lives here.
         // Videos open inside the loaded YouTube page when possible (no reload), else load.
-        lifecycleScope.launch { viewModel.openUrlRequests.collect { url -> browser.open(url) } }
+        lifecycleScope.launch { viewModel.openUrlRequests.collect { open -> browser.open(open.url, seekIfShown = open.seekIfShown) } }
         // Queued videos (the play queue) open the same way, also with the app hidden.
         lifecycleScope.launch { viewModel.queueOpenRequests.collect { url -> browser.open(url, autoStart = true) } }
         // Ask: the page loads a video's captions; a time in an answer jumps the video.

@@ -33,6 +33,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.example.BuildConfig
+import com.example.data.ResumeRule
 import com.example.data.ShareLinkRule
 import com.example.data.WebVideoState
 import com.example.data.extractYouTubeVideoId
@@ -230,9 +231,15 @@ class BrowserController(
      * arrive (the page reports it, [InPageOpenFallback]). A song the app opens is started once it
      * can play if YouTube Music leaves it unstarted (shield.js `startWhenReady`). [autoStart]: a
      * queued video the app opens by itself (the play queue); if its page is loaded while the app
-     * is hidden, it is started although nobody tapped it (shield.js `autoStart`).
+     * is hidden, it is started although nobody tapped it (shield.js `autoStart`). [seekIfShown]:
+     * [url]'s `&t=` was asked for (a "Continue" card, a link that names a time): if the page
+     * already shows that video, it jumps there (once the video can seek, should it still be
+     * loading) instead of playing on from where it is; if the page is still bringing the video
+     * from an earlier open at another time, the page is loaded at the time asked for
+     * ([ResumeRule.seekWhenShown], [ResumeRule.reloadWhileComing]). The app's own resume point
+     * ([seekIfShown] false) never moves a video that is showing.
      */
-    fun open(url: String, autoStart: Boolean = false) {
+    fun open(url: String, autoStart: Boolean = false, seekIfShown: Boolean = false) {
         if (destroyed) return
         openFallback.cancel()
         autoStartVideo = if (autoStart) extractYouTubeVideoId(url) else null
@@ -264,6 +271,7 @@ class BrowserController(
                 "ok" -> {
                     // Back from the web page stops here, as after a load.
                     sessionStartIndex = indexBefore + 1
+                    comingOpen = targetId to ResumeRule.startSec(url)
                     viewModel.onOpenedInPage(targetId, navigated = true)
                     if (musicSong) runPageCommand("startWhenReady(${JSONObject.quote(targetId)})")
                     mainHandler.postDelayed({
@@ -279,12 +287,27 @@ class BrowserController(
                     }, IN_PAGE_FALLBACK_MS)
                 }
                 "same" -> {
-                    // The page has this video already: show it and let it play.
+                    // The page has this video already: show it and let it play, from the time
+                    // asked for if there is one (nothing navigates, so the &t= alone does nothing;
+                    // seekWhenReady seeks at once, or once a video still loading can).
                     openFallback.cancel()
                     viewModel.onOpenedInPage(targetId, navigated = false)
+                    ResumeRule.seekWhenShown(url, seekIfShown)?.let { sec ->
+                        runPageCommand("seekWhenReady(${JSONObject.quote(targetId)}, $sec)")
+                    }
                     runPageCommand("play()")
                 }
                 "watching" -> {
+                    val from = comingOpen?.takeIf { it.first == targetId }?.second
+                    if (ResumeRule.reloadWhileComing(url, seekIfShown, from)) {
+                        // Still coming from an earlier open at another time, and this time was
+                        // asked for: the page is loaded at it (YouTube starts a loaded page at
+                        // its &t=). YouTube Music is also sought there once the song is in.
+                        startSongAfterLoad = if (musicSong) targetId else null
+                        seekAfterLoad = if (musicSong) ResumeRule.startSec(url)?.let { targetId to it } else null
+                        load(url)
+                        return@evaluateJavascript
+                    }
                     // Tapped again while the page still brings it from the last open: that open
                     // goes on and stays looked after (openFallback keeps it); the placeholder
                     // stays until its first frame.
@@ -301,6 +324,12 @@ class BrowserController(
 
     /** A YouTube Music song the app loaded: started once it can play (shield.js `startWhenReady`). */
     private var startSongAfterLoad: String? = null
+
+    /**
+     * The video of the last in-page open the page took ('ok') and the time it starts at (null:
+     * none named), for a second open of it while it is still coming ('watching').
+     */
+    private var comingOpen: Pair<String, Int?>? = null
 
     /** A queued video the app opened ([open] with autoStart): started if its page loads while the app is hidden. */
     private var autoStartVideo: String? = null

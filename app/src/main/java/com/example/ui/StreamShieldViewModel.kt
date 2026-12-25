@@ -255,6 +255,15 @@ enum class PlaybackSource { WEB, OFFLINE }
 data class BrowsePageState(val url: String = "", val loading: Boolean = false)
 
 /**
+ * An address for the player page ([url], with the resume point). [seekIfShown]: the address
+ * names a time that was asked for (a "Continue" card from another device, a link that names a
+ * time), which the page jumps to if it already shows that video (BrowserController.open); a
+ * resume point the app added itself, or took from its lists (History, Continue watching), never
+ * moves a video that is showing.
+ */
+data class PlayerOpen(val url: String, val seekIfShown: Boolean = false)
+
+/**
  * A YouTube Music page opened in the Music tab: Explore, or a page under it (New releases, a
  * mood, a shelf's "More"). [page] is null while it loads (or if it failed: [error]).
  */
@@ -649,8 +658,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     }
 
     // Requests for the activity to load a URL in the WebView (the controller lives there).
-    private val _openUrlRequests = MutableSharedFlow<String>(extraBufferCapacity = 4)
-    val openUrlRequests: SharedFlow<String> = _openUrlRequests
+    private val _openUrlRequests = MutableSharedFlow<PlayerOpen>(extraBufferCapacity = 4)
+    val openUrlRequests: SharedFlow<PlayerOpen> = _openUrlRequests
 
     private val _pendingImport = MutableStateFlow<PendingImport?>(null)
     val pendingImport: StateFlow<PendingImport?> = _pendingImport.asStateFlow()
@@ -2747,23 +2756,26 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     /**
      * Opens a YouTube page: videos (and YouTube Music) in the player page, everything else
-     * (results, channels, playlists) in the browse page.
+     * (results, channels, playlists) in the browse page. [seekIfShown]: [url]'s time (`&t=`) was
+     * asked for (a "Continue" card, a link that names a time), so a player page already showing
+     * the video jumps there ([PlayerOpen]); a time from the app's own lists (where you stopped)
+     * never moves a video that is showing.
      */
-    fun openInPlayer(url: String) {
+    fun openInPlayer(url: String, seekIfShown: Boolean = false) {
         if (ShortsTab.shortId(url) != null && !_preferencesLoaded.value) {
             // A Shorts link opened at a cold start arrives before the settings are read (the
             // defaults have "Hide Shorts" on): where it plays waits for the stored setting.
             viewModelScope.launch {
                 val hideShorts = prefsRepo.preferencesFlow.first().hideShorts
-                if (!openShort(url, hideShorts)) openInPlayerNow(url)
+                if (!openShort(url, hideShorts)) openInPlayerNow(url, seekIfShown)
             }
             return
         }
         if (openShort(url)) return
-        openInPlayerNow(url)
+        openInPlayerNow(url, seekIfShown)
     }
 
-    private fun openInPlayerNow(url: String) {
+    private fun openInPlayerNow(url: String, seekIfShown: Boolean) {
         if (!isYouTubeVideoPage(url) && !url.startsWith(MUSIC_HOME_URL)) {
             openBrowse(url)
             return
@@ -2773,7 +2785,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         // in the player page closed (it would show again, and be kept running in the
         // background, after the Shorts tab).
         _miniPlayerDismissedFor.value = ""
-        _openUrlRequests.tryEmit(startOpening(url))
+        _openUrlRequests.tryEmit(PlayerOpen(startOpening(url), seekIfShown))
     }
 
     /**
@@ -2873,6 +2885,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         _pendingVideo.value = null
     }
 
+    /**
+     * A video tapped in the app's lists. [startSec] is the app's own resume point (History,
+     * Continue watching): it starts the video there when it is opened, but a player page already
+     * showing the video plays on from where it is.
+     */
     fun openVideo(videoId: String, startSec: Int = 0) {
         // A Short from the app's lists (the subscriptions' feed, or one played in the Shorts tab
         // and then liked or saved) plays in the Shorts tab, as in the YouTube app, while that
@@ -2881,10 +2898,13 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         openInPlayer(watchUrl(videoId, startSec))
     }
 
-    /** A video tapped in the browse page (or a link): play it in the player page. */
+    /**
+     * A video tapped in the browse page (or a link): play it in the player page. A link that
+     * names a time was asked for: a video already showing jumps there.
+     */
     fun openVideoUrl(url: String) {
         val link = youTubeLinkOrNull(url) ?: url
-        openInPlayer(link)
+        openInPlayer(link, seekIfShown = ResumeRule.hasStartTime(link))
     }
 
     /** Shows [url] in the browse page inside the current tab (Music tab: Home). */
@@ -2965,17 +2985,19 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     /**
      * Opens a YouTube / YouTube Music link (shared to the app, pasted into a search box): music
-     * links go to the Music tab, videos to the player page, other pages to the browse page.
+     * links go to the Music tab, videos to the player page, other pages to the browse page. A
+     * time the link names (`&t=`) was asked for: a video or song already showing jumps there.
      */
     fun openLink(url: String) {
         _showSettings.value = false
+        val asked = ResumeRule.hasStartTime(url)
         when {
             url.startsWith(MUSIC_HOME_URL) -> {
                 _miniPlayerDismissedFor.value = ""
                 showMusicLink(url)
-                _openUrlRequests.tryEmit(url)
+                _openUrlRequests.tryEmit(PlayerOpen(url, seekIfShown = asked))
             }
-            isYouTubeVideoPage(url) -> openInPlayer(url)
+            isYouTubeVideoPage(url) -> openInPlayer(url, seekIfShown = asked)
             else -> openBrowse(url)
         }
     }
@@ -3057,7 +3079,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         val songLoaded = _browserState.value.url.startsWith(MUSIC_HOME_URL) && video.isMusicPage && video.videoId.isNotBlank()
         if (!songLoaded) {
             _botCheck.value = null
-            _openUrlRequests.tryEmit(MUSIC_HOME_URL)
+            _openUrlRequests.tryEmit(PlayerOpen(MUSIC_HOME_URL))
         }
     }
 
@@ -4483,10 +4505,14 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    /** The card's "Continue": the video from where it was left there. The card goes. */
+    /**
+     * The card's "Continue": the video from where it was left there, also when this phone still
+     * has it loaded (paused, minimized or its mini-player closed): the page jumps to that time
+     * instead of playing on from its own. The card goes. (Never a Short: ContinueRule.)
+     */
     fun openContinueOffer(offer: ContinueOffer) {
         forgetContinueOffer(offer)
-        openVideo(offer.videoId, offer.positionSec)
+        openInPlayer(watchUrl(offer.videoId, offer.positionSec), seekIfShown = true)
     }
 
     /** The card's ✕: it goes, and so do older watchings; a newer one is offered again. */
