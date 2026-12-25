@@ -428,7 +428,7 @@ class SettingsScreenTest {
                     onClose = {}, onToggleAdBlock = {}, onToggleSponsorSkip = {}, onToggleBackgroundPlay = {},
                     onToggleAutoPip = {}, onOpenSpeedSheet = {}, onSetThemeMode = {}, onResetCounts = {},
                     onToggleAutoplay = {}, onToggleShowStartTime = {}, onSetSmartSize = {}, onRefreshSmart = {},
-                    onResetDownloadQuality = {}, onExportBackup = {}, onImportBackup = {}, onToggleAutoBackup = {},
+                    onExportBackup = {}, onImportBackup = {}, onToggleAutoBackup = {},
                     onChooseBackupFolder = {}, onBackupNow = {}, onImportTakeoutHistory = {},
                     updateState = state,
                     onToggleNightlyUpdates = { on -> toggles += on; preferences = preferences.copy(nightlyUpdates = on) }
