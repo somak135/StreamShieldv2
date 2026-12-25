@@ -3269,7 +3269,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         .stateIn(viewModelScope, SharingStarted.Eagerly, BuildConfig.SYNC_URL)
 
     /** "Paste a code" and "Copy code" (Settings → Sync): the clipboard, read only on a tap. */
-    private val syncClipboard by lazy { SyncClipboard(getApplication()) }
+    private val syncClipboard by lazy { SyncClipboard(getApplication<Application>()) }
 
     private val sync = SyncController(
         engine = syncEngine,
@@ -3356,9 +3356,13 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     fun onSyncScanFailed(message: String) = sync.onScanFailed(message)
     /**
      * "Paste a code" (next to Join's and Add a computer's scan, for a refused or broken camera):
-     * the clipboard is read on this tap only; a code is taken off it and handled as a scanned one.
+     * the clipboard is read on this tap only; a code is taken off it and, once the person said yes
+     * where it would send the library's key or join a library, handled as a scanned one.
      */
     fun pasteSyncCode() = sync.onPasted(syncClipboard.paste())
+    /** The pasted code's question: yes (it is used) or no (forgotten). */
+    fun confirmSyncPaste() = sync.confirmPaste()
+    fun cancelSyncPaste() = sync.cancelPaste()
     /**
      * "Copy code" under the invitation: on the clipboard marked sensitive, only while the code is
      * shown; it comes off again when the code is hidden (codeHidden above). False if not copied.
@@ -3367,6 +3371,12 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         val code = syncState.value.invite ?: return false
         return syncClipboard.copy(code)
     }
+    /**
+     * A window of the app (the activity's, the Add a device sheet's) gained or lost focus: Android
+     * 10+ lets only the app in front see the clipboard, which a copied code's release needs to
+     * know (SyncClipboard). Main thread.
+     */
+    fun onSyncWindowFocus(window: SyncClipboard.Window, hasFocus: Boolean) = syncClipboard.onWindowFocus(window, hasFocus)
     fun showSyncInvite() = sync.showInvite()
     fun hideSyncInvite() = sync.hideInvite()
     fun loadSyncDevices() = sync.loadDevices()

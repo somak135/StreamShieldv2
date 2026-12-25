@@ -56,7 +56,27 @@ data class SyncUiState(
     /** Setting up a post box stopped for something fixable on Cloudflare's side: "Try again" reuses the key. */
     val setupCanRetry: Boolean = false,
     /** ... and Cloudflare wants its Workers page opened once first (a new account's subdomain). */
-    val setupOpenWorkersPage: Boolean = false
+    val setupOpenWorkersPage: Boolean = false,
+    /** A pasted code waiting for the person's yes ([SyncController.confirmPaste]); never the code itself. */
+    val pasteCheck: SyncPasteCheck? = null
+)
+
+/**
+ * A pasted code asked about before it is used ("Paste a code"): someone else can fill a clipboard
+ * far more easily than the camera's view (a message saying "copy this and tap Paste a code", or any
+ * app writing it in the background), and a code is acted on at once. What it would do, and the
+ * post box it names.
+ */
+data class SyncPasteCheck(
+    /** True: a computer's join code (this library's key would be sent); false: an invitation (this phone would join). */
+    val forComputer: Boolean,
+    /** The post box the code names. */
+    val postBox: String,
+    /**
+     * A computer's code naming another post box than this library's: this library's, for a
+     * warning (a computer the person set up asks for the address this phone shows); else null.
+     */
+    val ownPostBox: String? = null
 )
 
 /**
@@ -131,7 +151,8 @@ class SyncController(
         val inviteUntil: Long = 0L,
         val checkCode: String? = null,
         val setupCanRetry: Boolean = false,
-        val setupOpenWorkersPage: Boolean = false
+        val setupOpenWorkersPage: Boolean = false,
+        val pasteCheck: SyncPasteCheck? = null
     )
 
     private val local = MutableStateFlow(Local())
@@ -157,7 +178,8 @@ class SyncController(
             snapshotTooLargeAt = status.snapshotTooLargeAt,
             checkCode = l.checkCode,
             setupCanRetry = l.setupCanRetry && !status.on,
-            setupOpenWorkersPage = l.setupOpenWorkersPage && !status.on
+            setupOpenWorkersPage = l.setupOpenWorkersPage && !status.on,
+            pasteCheck = l.pasteCheck
         )
     }.stateIn(scope, SharingStarted.Eagerly, SyncUiState(on = engine.isOn))
 
@@ -184,6 +206,8 @@ class SyncController(
      */
     @Volatile private var retryKey: String? = null
     @Volatile private var retryKeyUntil = 0L
+    /** A pasted code waiting for the person's yes ([SyncUiState.pasteCheck]): here only, never in [state] or a log. */
+    @Volatile private var pastedCode: String? = null
 
     private val localChange: () -> Unit = { onLocalChange() }
     private val clearedElsewhere: (Long) -> Unit = { before -> historyCleared(before) }
@@ -215,8 +239,10 @@ class SyncController(
             (visible && !shownBefore).also { if (visible) shownBefore = true }
         }
         if (!visible) {
-            // The invitation is hidden when the screen is left (SPEC 6).
+            // The invitation is hidden when the screen is left (SPEC 6), and a pasted code
+            // waiting for a yes is forgotten with its question.
             hideInvite()
+            cancelPaste()
             synchronized(lock) {
                 pushJob?.cancel()
                 startJob?.cancel()
@@ -366,13 +392,60 @@ class SyncController(
     }
 
     /**
-     * "Paste a code" (next to every scan): what the clipboard held ([SyncPaste.decide]). A code is
-     * handled exactly as a scanned one ([onScanned]).
+     * "Paste a code" (next to every scan): what the clipboard held ([SyncPaste.decide]). A code
+     * that would send this library's key or join another library is asked about first
+     * ([SyncUiState.pasteCheck], then [confirmPaste]); then, and for every other code, it is
+     * handled exactly as a scanned one ([onScanned]: the same messages, the check code for a
+     * computer).
      */
-    fun onPasted(paste: SyncPaste.Decision) = when (paste) {
-        SyncPaste.Decision.Empty -> say(SyncPaste.NOTHING_TO_PASTE)
-        SyncPaste.Decision.NotACode -> say(NOT_A_CODE)
-        is SyncPaste.Decision.Code -> onScanned(paste.code)
+    fun onPasted(paste: SyncPaste.Decision) {
+        when (paste) {
+            SyncPaste.Decision.Empty -> say(SyncPaste.NOTHING_TO_PASTE)
+            SyncPaste.Decision.NotACode -> say(NOT_A_CODE)
+            is SyncPaste.Decision.Code -> {
+                val check = pasteCheck(paste.code)
+                if (check == null) {
+                    onScanned(paste.code)
+                } else {
+                    pastedCode = paste.code
+                    local.update { it.copy(pasteCheck = check) }
+                }
+            }
+        }
+    }
+
+    /**
+     * What to ask before a pasted code is used, or null when it is used at once because nothing
+     * leaves this phone: a computer's code while sync is off (refused), an invitation while on (it
+     * only syncs the same library, or is refused).
+     */
+    private fun pasteCheck(code: String): SyncPasteCheck? = when (val qr = SyncCodec.parseQr(code)) {
+        is SyncCodec.Qr.Invite -> if (engine.isOn) null else SyncPasteCheck(forComputer = false, postBox = qr.serverUrl)
+        is SyncCodec.Qr.Join -> if (!engine.isOn) {
+            null
+        } else {
+            val own = engine.status.value.serverUrl.orEmpty()
+            SyncPasteCheck(
+                forComputer = true,
+                postBox = qr.serverUrl,
+                ownPostBox = own.takeIf { it.isNotBlank() && !SyncPaste.samePostBox(it, qr.serverUrl) }
+            )
+        }
+        null -> null
+    }
+
+    /** The pasted code's question was answered yes: it is used as a scanned one. */
+    fun confirmPaste() {
+        val code = pastedCode ?: return
+        pastedCode = null
+        local.update { it.copy(pasteCheck = null) }
+        onScanned(code)
+    }
+
+    /** The pasted code's question was answered no (or the app was left): the code is forgotten. */
+    fun cancelPaste() {
+        pastedCode = null
+        if (local.value.pasteCheck != null) local.update { it.copy(pasteCheck = null) }
     }
 
     /**
@@ -423,6 +496,7 @@ class SyncController(
     /** "Stop syncing on this phone" (after its confirmation): the library stays. */
     fun stop() {
         hideInvite()
+        cancelPaste()
         synchronized(lock) {
             pushJob?.cancel()
             changed = false

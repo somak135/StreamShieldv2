@@ -24,6 +24,7 @@ import com.example.sync.SyncCodec
 import com.example.sync.SyncDevice
 import com.example.sync.SyncGuide
 import com.example.sync.SyncPaste
+import com.example.sync.SyncPasteCheck
 import com.example.sync.SyncUiState
 import com.example.ui.screens.POST_BOX_INFO_TEXT
 import com.example.ui.screens.POST_BOX_SETUP_INTRO
@@ -40,6 +41,8 @@ import com.example.ui.screens.SyncSettingsActions
 import com.example.ui.screens.devicesSummary
 import com.example.ui.screens.diagnosticItems
 import com.example.ui.screens.DiagnosticItem
+import com.example.ui.screens.pasteCheckText
+import com.example.ui.screens.pasteCheckWarning
 import com.example.ui.screens.postBoxLabel
 import com.example.ui.screens.postBoxValid
 import org.junit.Assert.assertEquals
@@ -65,6 +68,8 @@ class SyncSettingsTest {
     val compose = createComposeRule()
 
     private val calls = mutableListOf<String>()
+    /** The Add a device sheet's window focus, as reported (a copied code's release needs it). */
+    private val sheetFocus = mutableListOf<Boolean>()
     private var state by mutableStateOf(SyncUiState())
     private var prefs by mutableStateOf(ShieldPreferencesState())
 
@@ -80,10 +85,13 @@ class SyncSettingsTest {
         onHideInvite = { calls += "hideInvite" },
         onAddComputer = { calls += "addComputer" },
         onPasteCode = { calls += "pasteCode" },
+        onConfirmPaste = { calls += "confirmPaste" },
+        onCancelPaste = { calls += "cancelPaste" },
         onCopyInvite = {
             calls += "copyInvite"
             true
         },
+        onSheetFocus = { sheetFocus += it },
         onLoadDevices = { calls += "loadDevices" },
         onSyncNow = { calls += "syncNow" },
         onStop = { calls += "stop" },
@@ -369,6 +377,69 @@ class SyncSettingsTest {
         assertTrue(calls.toString(), calls.containsAll(listOf("pasteCode", "hideInvite")))
         assertFalse(calls.contains("addComputer"))
         compose.onAllNodesWithTag("sync_add_computer_paste").assertCountEquals(0)
+    }
+
+    @Test
+    fun `the copied note does not promise the code stops working, and names the risk`() {
+        assertFalse(SyncPaste.COPIED.contains("within"))
+        assertTrue(SyncPaste.COPIED.contains("key to your library"))
+        assertTrue(SyncPaste.COPIED.contains("never into a message"))
+        assertTrue(SyncPaste.COPIED.contains("leaves the clipboard"))
+    }
+
+    @Test
+    fun `the Add a device sheet reports its own window's focus, and none once closed`() {
+        show(on.copy(invite = invite))
+        scrollTo("sync_add_device")
+        compose.onNodeWithTag("sync_add_device").performClick()
+        compose.onNodeWithTag("sync_invite_copy").assertExists()
+        assertTrue("reported while open", sheetFocus.isNotEmpty())
+        state = on.copy(on = false)
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("sync_invite_copy").assertCountEquals(0)
+        assertEquals("gone: no focus", false, sheetFocus.last())
+    }
+
+    @Test
+    fun `a pasted invitation is asked about, naming its post box`() {
+        val check = SyncPasteCheck(forComputer = false, postBox = "https://ss-ab12cd34.example.workers.dev")
+        show(SyncUiState(serverUrl = "", pasteCheck = check))
+        compose.onNodeWithText("Join this library?").assertIsDisplayed()
+        compose.onNodeWithText(pasteCheckText(check)).assertIsDisplayed()
+        assertTrue(pasteCheckText(check).contains("ss-ab12cd34.example.workers.dev"))
+        assertTrue(pasteCheckText(check).contains("Continue only if you copied the code on your own phone."))
+        compose.onAllNodesWithTag("sync_paste_warning").assertCountEquals(0)
+        compose.onNodeWithTag("sync_paste_confirm").assertIsDisplayed()
+        compose.onNodeWithText("Join").assertIsDisplayed()
+        compose.onNodeWithTag("sync_paste_confirm").performClick()
+        assertEquals(listOf("confirmPaste"), calls)
+    }
+
+    @Test
+    fun `a pasted computer's code is asked about, with a warning when it names another post box`() {
+        val check = SyncPasteCheck(forComputer = true, postBox = "https://elsewhere.example", ownPostBox = "https://sync.example.dev")
+        show(on.copy(pasteCheck = check))
+        compose.onNodeWithText("Send your library's key?").assertIsDisplayed()
+        assertTrue(pasteCheckText(check).contains("elsewhere.example"))
+        assertTrue(pasteCheckText(check).contains("Continue only if you copied the code on your own computer."))
+        compose.onNodeWithTag("sync_paste_warning").assertIsDisplayed()
+        compose.onNodeWithText(pasteCheckWarning(check)!!).assertIsDisplayed()
+        assertTrue(pasteCheckWarning(check)!!.contains("sync.example.dev"))
+        compose.onNodeWithText("Send").assertIsDisplayed()
+        compose.onNodeWithTag("sync_paste_cancel").performClick()
+        assertEquals(listOf("cancelPaste"), calls)
+
+        // The same post box: no warning.
+        val same = check.copy(postBox = "https://sync.example.dev", ownPostBox = null)
+        assertEquals(null, pasteCheckWarning(same))
+        state = on.copy(pasteCheck = same)
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("sync_paste_warning").assertCountEquals(0)
+
+        // Answered: the question goes.
+        state = on
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("sync_paste_confirm").assertCountEquals(0)
     }
 
     @Test

@@ -250,7 +250,7 @@ class SyncControllerTest {
     }
 
     @Test
-    fun `a pasted code is handled as a scanned one`() = runBlocking {
+    fun `a pasted code is handled as a scanned one, once the person said yes`() = runBlocking {
         val a = started()
         val b = Phone("Phone B")
         b.sync.onPasted(SyncPaste.Decision.Empty)
@@ -259,25 +259,109 @@ class SyncControllerTest {
         b.sync.onPasted(SyncPaste.Decision.NotACode)
         await("not a code") { b.sync.state.value.message == SyncController.NOT_A_CODE }
 
-        // A computer's join code on a phone that does not sync yet: as when scanned.
+        // A computer's join code on a phone that does not sync yet: as when scanned (nothing leaves
+        // the phone, so nothing to ask).
         val laptop = Phone("Laptop")
         val code = laptop.engine.makeJoinCode(url)
         b.sync.onPasted(SyncPaste.decide(code.qr))
         await("join code while off") { b.sync.state.value.message == SyncController.JOIN_CODE_WHILE_OFF }
+        assertNull(b.sync.state.value.pasteCheck)
 
-        // An invitation joins its library.
+        // An invitation: asked first, naming the post box; then it joins its library.
         b.sync.onPasted(SyncPaste.decide(a.engine.inviteQr()!!))
+        await("asked") { b.sync.state.value.pasteCheck != null }
+        assertEquals(SyncPasteCheck(forComputer = false, postBox = url), b.sync.state.value.pasteCheck)
+        delay(100)
+        assertFalse("not joined before the yes", b.sync.state.value.on)
+        assertFalse(b.sync.state.value.busy)
+        b.sync.confirmPaste()
         await("B joined") { b.sync.state.value.on && !b.sync.state.value.busy }
         await("note") { b.notes.lastOrNull() == "Joined. Your library is syncing." }
+        assertNull(b.sync.state.value.pasteCheck)
 
-        // A computer's join code on a phone that syncs: the check code still comes first (SPEC 6).
+        // A computer's join code on a phone that syncs: asked first, then the check code still
+        // comes first on the computer (SPEC 6).
         val waiting = async(Dispatchers.Default) { laptop.engine.awaitRendezvous(code) }
         a.sync.onPasted(SyncPaste.decide(code.qr))
+        await("asked") { a.sync.state.value.pasteCheck != null }
+        assertEquals(SyncPasteCheck(forComputer = true, postBox = url, ownPostBox = null), a.sync.state.value.pasteCheck)
+        delay(100)
+        assertFalse("nothing sent before the yes", box.answered(code.rid))
+        a.sync.confirmPaste()
         val received = waiting.await()
         assertTrue(received.message, received.ok)
         await("A shows the check code") { a.sync.state.value.checkCode != null }
         assertEquals(received.checkCode, a.sync.state.value.checkCode)
+        assertNull(a.sync.state.value.pasteCheck)
         assertFalse("joins only once confirmed there", laptop.engine.isOn)
+    }
+
+    @Test
+    fun `a pasted join code with another post box warns, and Cancel sends nothing`() = runBlocking {
+        val a = started()
+        val stranger = Phone("Stranger", serverUrl = "https://elsewhere.example")
+        val code = stranger.engine.makeJoinCode("https://elsewhere.example")
+        a.sync.onPasted(SyncPaste.decide(code.qr))
+        await("asked") { a.sync.state.value.pasteCheck != null }
+        val check = a.sync.state.value.pasteCheck!!
+        assertTrue(check.forComputer)
+        assertEquals("https://elsewhere.example", check.postBox)
+        assertEquals("this library's own, for the warning", url, check.ownPostBox)
+        // The question never holds the code (it holds no key, only addresses).
+        assertFalse(a.sync.state.value.toString().contains(code.qr))
+
+        a.sync.cancelPaste()
+        await("question gone") { a.sync.state.value.pasteCheck == null }
+        delay(150)
+        // The fake post box answers for every address, so a send to the other one would show here.
+        assertFalse("nothing sent", box.answered(code.rid))
+        assertNull(a.sync.state.value.checkCode)
+        assertTrue("no banner for a no", a.notes.none { it.startsWith("Check that") })
+        // A yes after the no does nothing: the code was forgotten.
+        a.sync.confirmPaste()
+        delay(150)
+        assertFalse(box.answered(code.rid))
+
+        // The same post box written another way is not "another post box".
+        val laptop = Phone("Laptop")
+        val sameBox = laptop.engine.makeJoinCode("https://SYNC.test/")
+        a.sync.onPasted(SyncPaste.decide(sameBox.qr))
+        await("asked again") { a.sync.state.value.pasteCheck != null }
+        assertNull(a.sync.state.value.pasteCheck!!.ownPostBox)
+        a.sync.cancelPaste()
+    }
+
+    @Test
+    fun `a pasted code waiting for a yes is forgotten when the app is left or sync stops`() = runBlocking {
+        val a = started()
+        val laptop = Phone("Laptop")
+        val code = laptop.engine.makeJoinCode(url)
+        a.sync.onPasted(SyncPaste.decide(code.qr))
+        await("asked") { a.sync.state.value.pasteCheck != null }
+        a.sync.onAppVisible(false)
+        await("forgotten when left") { a.sync.state.value.pasteCheck == null }
+        a.sync.confirmPaste()
+        delay(150)
+        assertFalse(box.answered(code.rid))
+
+        a.sync.onAppVisible(true)
+        a.sync.onPasted(SyncPaste.decide(code.qr))
+        await("asked again") { a.sync.state.value.pasteCheck != null }
+        a.sync.stop()
+        await("forgotten when sync stops") { a.sync.state.value.pasteCheck == null }
+        await("off") { !a.sync.state.value.on && !a.sync.state.value.busy }
+        a.sync.confirmPaste()
+        delay(150)
+        assertFalse(box.answered(code.rid))
+    }
+
+    @Test
+    fun `a pasted invitation while syncing is used at once, as nothing leaves the phone`() = runBlocking {
+        val a = started()
+        val other = started("Phone C")
+        other.sync.onPasted(SyncPaste.decide(a.engine.inviteQr()!!))
+        await("refused") { other.sync.state.value.message == "This device already syncs with another library. Stop syncing first." }
+        assertNull(other.sync.state.value.pasteCheck)
     }
 
     @Test

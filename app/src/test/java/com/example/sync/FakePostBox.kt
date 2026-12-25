@@ -93,6 +93,9 @@ class FakePostBox(private val clock: () -> Long) {
         handle(chain.request())
     }).build()
 
+    /** Whether a device answered the join code waiting at [rid] (and the new device has not read it yet). */
+    fun answered(rid: String): Boolean = synchronized(this) { rendezvous.containsKey(rid) }
+
     fun deltas(spaceId: String): List<Batch> = synchronized(this) { spaces[spaceId]?.batches?.filter { it.kind == "delta" }.orEmpty() }
 
     /** Damages a stored blob (one character in the middle). */

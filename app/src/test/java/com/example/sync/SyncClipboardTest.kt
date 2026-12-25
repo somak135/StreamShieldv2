@@ -18,8 +18,9 @@ import java.security.SecureRandom
 /**
  * "Paste a code" and "Copy code" (Settings → Sync, for a refused or broken camera): what a paste
  * decides, that a code read or copied does not stay on the clipboard, and that a copy is marked
- * sensitive. Robolectric's clipboard lets the app look at any time; Android 10+ does not once the
- * app is left, which [SyncPaste.stillHolds] covers.
+ * sensitive. Robolectric's clipboard lets the app look at any time and always tells it of changes;
+ * Android 10+ does neither while none of the app's windows has focus, which [Android10Board]
+ * stands in for (split screen, the notification shade, leaving the app).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -55,13 +56,230 @@ class SyncClipboardTest {
     }
 
     @Test
-    fun `a copied code is still there by its mark, or when the app cannot look, if no change was seen`() {
-        assertTrue(SyncPaste.stillHolds("m1", readable = true, copiedMarker = "m1", changedSinceCopy = false))
-        assertFalse(SyncPaste.stillHolds("m2", readable = true, copiedMarker = "m1", changedSinceCopy = false))
-        assertFalse(SyncPaste.stillHolds(null, readable = true, copiedMarker = "m1", changedSinceCopy = false))
-        // Android 10+ once the app is left: it cannot look, so what it saw while in front decides.
-        assertTrue(SyncPaste.stillHolds(null, readable = false, copiedMarker = "m1", changedSinceCopy = false))
-        assertFalse(SyncPaste.stillHolds(null, readable = false, copiedMarker = "m1", changedSinceCopy = true))
+    fun `a hidden copy is cleared by its mark, or when the app cannot look, only if it lost focus just now`() {
+        val clear = SyncPaste.Release.CLEAR
+        val keep = SyncPaste.Release.KEEP
+        val later = SyncPaste.Release.CHECK_LATER
+        fun decide(marker: String?, readable: Boolean, changed: Boolean = false, unseenMs: Long = 0L) =
+            SyncPaste.releaseDecision(marker, readable, copiedMarker = "m1", changedSinceCopy = changed, unseenMs = unseenMs)
+        // The app may look: the mark decides, whatever it saw or for how long it was away.
+        assertEquals(clear, decide("m1", readable = true))
+        assertEquals(clear, decide("m1", readable = true, unseenMs = 60_000))
+        assertEquals(keep, decide("m2", readable = true))
+        assertEquals(keep, decide(null, readable = true))
+        // Android 10+ without focus: it cannot look. In front until just now (the onStop after Home)
+        // it saw every change, so it clears unless it saw one.
+        assertEquals(clear, decide(null, readable = false, unseenMs = 0))
+        assertEquals(clear, decide(null, readable = false, unseenMs = 400))
+        assertEquals(clear, decide(null, readable = false, unseenMs = SyncPaste.LEFT_JUST_NOW_MS))
+        assertEquals(keep, decide(null, readable = false, changed = true, unseenMs = 400))
+        // Out of focus for longer (split screen, the notification shade, the 2 minutes ending
+        // meanwhile): something may have been copied unseen, so it looks again once in front.
+        assertEquals(later, decide(null, readable = false, unseenMs = SyncPaste.LEFT_JUST_NOW_MS + 1))
+        assertEquals(later, decide(null, readable = false, unseenMs = 5_000))
+        assertEquals(keep, decide(null, readable = false, changed = true, unseenMs = 5_000))
+    }
+
+    @Test
+    fun `a pasted code is never printed`() {
+        val decision = SyncPaste.decide(invite)
+        assertTrue(decision is SyncPaste.Decision.Code)
+        assertEquals(invite, (decision as SyncPaste.Decision.Code).code)
+        assertFalse(decision.toString().contains(invite))
+        assertFalse(decision.toString().contains(invite.substringAfterLast(':')))
+        assertFalse("$decision".contains("ss-sync"))
+    }
+
+    @Test
+    fun `the same post box is known in any spelling, another one is not`() {
+        assertTrue(SyncPaste.samePostBox("https://sync.example.dev", "https://sync.example.dev"))
+        assertTrue(SyncPaste.samePostBox("https://Sync.Example.dev/", " https://sync.example.dev "))
+        assertTrue(SyncPaste.samePostBox("HTTPS://sync.example.dev:443", "https://sync.example.dev"))
+        assertTrue(SyncPaste.samePostBox("http://10.0.2.2:8787", "http://10.0.2.2:8787/"))
+        assertFalse(SyncPaste.samePostBox("https://sync.example.dev", "https://sync.example.dev.evil.example"))
+        assertFalse(SyncPaste.samePostBox("https://sync.example.dev", "http://sync.example.dev"))
+        assertFalse(SyncPaste.samePostBox("https://sync.example.dev", "https://sync.example.dev:8443"))
+        assertFalse(SyncPaste.samePostBox("https://sync.example.dev/a", "https://sync.example.dev/b"))
+        assertFalse(SyncPaste.samePostBox("", ""))
+        assertFalse(SyncPaste.samePostBox("not an address", "not an address"))
+    }
+
+    /**
+     * Android 10+'s clipboard rules, which Robolectric's does not follow: an app none of whose
+     * windows has focus sees nothing (empty description and text) and hears of no change, but may
+     * still write or clear it.
+     */
+    private class Android10Board : SyncClipboard.Board {
+        var inFront = true
+        var refuseWrites = false
+        var clip: ClipData? = null
+            private set
+        private var onChange: (() -> Unit)? = null
+
+        val text: String? get() = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+
+        /** Another app (or the person, elsewhere) copies [text]. */
+        fun copiedElsewhere(text: String) = set(ClipData.newPlainText("other", text))
+
+        private fun set(c: ClipData?) {
+            clip = c
+            if (inFront) onChange?.invoke()
+        }
+
+        override fun description(): ClipDescription? = if (inFront) clip?.description else null
+        override fun text(): CharSequence? = if (inFront) text else null
+        override fun write(clip: ClipData) {
+            if (refuseWrites) throw SecurityException("refused")
+            set(clip)
+        }
+        override fun clear() = set(null)
+        override fun listen(onChange: (() -> Unit)?) {
+            this.onChange = onChange
+        }
+    }
+
+    /** A clipboard on Android 10+ with a clock, and the app's focus reported as its windows would. */
+    private inner class Phone {
+        var now = 1_000_000L
+        val board = Android10Board()
+        val clip = SyncClipboard(board) { now }
+
+        init {
+            clip.onWindowFocus(SyncClipboard.Window.ACTIVITY, true)
+        }
+
+        /** The Add a device sheet opens (its own window takes the focus) and its code is copied. */
+        fun openSheetAndCopy() {
+            clip.onWindowFocus(SyncClipboard.Window.ACTIVITY, false)
+            clip.onWindowFocus(SyncClipboard.Window.SHEET, true)
+            assertTrue(clip.copy(invite))
+            assertEquals(invite, board.text)
+        }
+
+        /** None of the app's windows has the focus any more (another app's window or the shade has it). */
+        fun loseFocus() {
+            board.inFront = false
+            clip.onWindowFocus(SyncClipboard.Window.SHEET, false)
+            clip.onWindowFocus(SyncClipboard.Window.ACTIVITY, false)
+        }
+
+        fun regainFocus(window: SyncClipboard.Window = SyncClipboard.Window.SHEET) {
+            board.inFront = true
+            clip.onWindowFocus(window, true)
+        }
+    }
+
+    @Test
+    fun `split screen - something copied in the other app while away is not cleared when the code expires`() {
+        val p = Phone()
+        p.openSheetAndCopy()
+        // The person pastes in the other half, then copies something there: the app hears nothing.
+        p.loseFocus()
+        p.now += 30_000
+        p.board.copiedElsewhere("copied in the other app")
+        p.now += 90_000
+        p.clip.release(invite) // its 2 minutes ended, still in split screen
+        assertEquals("copied in the other app", p.board.text)
+        // Back in front: the app looks, and it is not its copy.
+        p.regainFocus()
+        assertEquals("copied in the other app", p.board.text)
+    }
+
+    @Test
+    fun `a code copied from the notification shade survives leaving the app from there`() {
+        val p = Phone()
+        p.openSheetAndCopy()
+        // The shade comes down (focus lost), a notification's Copy puts a one-time code there,
+        // then a notification opens another app: onStop hides the invitation.
+        p.loseFocus()
+        p.now += 2_500
+        p.board.copiedElsewhere("123456")
+        p.now += 1_500
+        p.clip.release(invite)
+        assertEquals("123456", p.board.text)
+    }
+
+    @Test
+    fun `leaving the app with Home takes the copied code off at onStop`() {
+        val p = Phone()
+        p.openSheetAndCopy()
+        p.now += 20_000
+        p.loseFocus()
+        p.now += 400 // onStop, which hides the invitation
+        p.clip.release(invite)
+        assertNull("cleared although the app could not look", p.board.clip)
+    }
+
+    @Test
+    fun `a change seen while in front is someone else's copy, also once the app cannot look`() {
+        val p = Phone()
+        p.openSheetAndCopy()
+        p.board.copiedElsewhere("copied since")
+        p.loseFocus()
+        p.now += 300
+        p.clip.release(invite)
+        assertEquals("copied since", p.board.text)
+    }
+
+    @Test
+    fun `the code expiring while away is cleared once the app is back in front, if it is still there`() {
+        val p = Phone()
+        p.openSheetAndCopy()
+        p.loseFocus()
+        p.now += 120_000
+        p.clip.release(invite)
+        assertEquals("not looked at yet: left alone", invite, p.board.text)
+        // Focus comes back to the activity (the sheet was closed meanwhile): it looks and clears.
+        p.regainFocus(SyncClipboard.Window.ACTIVITY)
+        assertNull(p.board.clip)
+        // Only once: the same text put there by hand later is not the app's to clear.
+        p.board.copiedElsewhere(invite)
+        p.loseFocus()
+        p.regainFocus()
+        assertEquals(invite, p.board.text)
+    }
+
+    @Test
+    fun `a change made while away is seen on coming back, so a later release leaves it`() {
+        val p = Phone()
+        p.openSheetAndCopy()
+        p.loseFocus()
+        p.now += 5_000
+        p.board.copiedElsewhere("copied while away")
+        p.regainFocus()
+        // Now the app may look anyway; and if it cannot at the release (left at once), what it saw
+        // on coming back counts.
+        p.loseFocus()
+        p.now += 200
+        p.clip.release(invite)
+        assertEquals("copied while away", p.board.text)
+    }
+
+    @Test
+    fun `moving the focus between the app's own windows changes nothing`() {
+        val p = Phone()
+        p.openSheetAndCopy()
+        // The sheet closes: the activity's window takes the focus back, with a moment between.
+        p.clip.onWindowFocus(SyncClipboard.Window.SHEET, false)
+        p.clip.onWindowFocus(SyncClipboard.Window.ACTIVITY, true)
+        assertEquals(invite, p.board.text)
+        p.clip.release(invite)
+        assertNull(p.board.clip)
+    }
+
+    @Test
+    fun `a copy Android refused leaves the clipboard and the earlier state alone`() {
+        val p = Phone()
+        p.clip.onWindowFocus(SyncClipboard.Window.ACTIVITY, false)
+        p.clip.onWindowFocus(SyncClipboard.Window.SHEET, true)
+        p.board.copiedElsewhere("the person's own text")
+        p.board.refuseWrites = true
+        assertFalse(p.clip.copy(invite))
+        // Hidden at onStop right after (the app cannot look): nothing of the app's to clear.
+        p.loseFocus()
+        p.now += 300
+        p.clip.release(invite)
+        assertEquals("the person's own text", p.board.text)
     }
 
     @Test
