@@ -800,6 +800,47 @@ installs on a phone over USB.
   key, secret or post box address (AppReportTest).
 - **Like / Dislike buttons** follow the Subscribe pattern (capture-phase stop, sync state call).
   Comments have Like buttons too ("Like this comment …"); they must stay YouTube's.
+- **Dislike counts (Return YouTube Dislike)** (`engine/ReturnDislikeClient.kt`, shield.js section 9
+  "Dislike counts", Settings → Ad shield → Show dislike count; the owner's decisions of 25 Dec
+  2026: off by default, only on the video page and in the Shorts tab, never send votes, in
+  backups, not synced). `GET https://returnyoutubedislikeapi.com/votes?videoId=<id>` (~0.2 KB,
+  0.2-0.4 s, no key). The id goes in the clear (no hashed lookup exists), so only videos opened
+  while the app is in front and not in PiP are asked about, once each; a video autoplay opened in
+  the background is asked about when the app shows. Show `dislikes`, never `rawDislikes`;
+  `rawDislikes: null` with `dislikes: 0`, or `deleted: true`, is no data (nothing shown). 100
+  answers are kept an hour; errors are not kept; a 429 stops every lookup for its `Retry-After`
+  (1 s to 10 min) or 2 min. The fetch is native (OkHttp), not from the page (CSP, Trusted Types,
+  section 16's fetch wrapper). One logcat line per request, never the id. The ViewModel has
+  separate slots (`playerDislikes`, `shortsDislikes`); the page (`setDislikes(videoId, count)`,
+  a native → page call only, no bridge methods) keeps the last 8 by id and shows a count only by
+  its own video. Counts are shortened as YouTube shortens them: cut, not rounded (19,599,733 is
+  `19M`, 9,999 is `9.9K`).
+  - **The row (video page).** m.youtube's row under the video is compactify with icon-only 48 px
+    buttons. The count goes inside YouTube's Dislike button after its icon (a fifth element left
+    compactify transparent for good), and the button grows. Compactify then hides its last
+    buttons into ⋮ when they no longer fit (Share and the ✦ at 360 px). So the count goes in only
+    when the room left of Like (less 8 px, less a ✦ still to come) is at least its growth,
+    measured right after insertion, before YouTube's ResizeObserver can see it, and it steps
+    aside for that video when YouTube hides a button later. On a 360 dp phone with Ask on there
+    is no count. The room is the row's width less its items' extent (right-to-left pages pack the
+    items to the left); the gap is `margin-inline-start`.
+  - **Window changes.** A count is kept only at the width it was measured for, and never in full
+    screen (the WebView draws the row at 0 width there). A passive `resize` listener (acts only
+    when the width changes) and `fullscreenchange` re-measure in the event, which runs before
+    compactify's ResizeObserver in the same frame; without that, a count put in at a wide window
+    hid Share for ~30 frames at 360 px on every exit from full screen or rotation.
+  - **Shorts tab.** The address is replaced 0.1-0.3 s before YouTube builds the next Short's
+    buttons, so the label of the app's own Dislike copy is set when the copy is made and again at
+    each address change; it never shows the previous Short's count. A Short opened in the player
+    page is not looked up.
+  - Known limit: the Ask ✦ finds Share only by `/share/i` on its aria-label, so on non-English
+    YouTube pages the ✦ never appears (the count then keeps no room for it).
+  - `internals.dislikes()` shows the counts held, what is shown and the no-room memo. Diagnostics
+    Copy and crash reports say `dislike counts on/off` after SponsorBlock (`AppReport.settingsLine`).
+- **Merging test sections.** When two branches append test sections at the same place in
+  `tools/shield-js-test/shield.test.mjs`, a merge may share each section's closing lines and leave
+  the file broken without a conflict marker (seen merging lyrics and dislike counts, 25 Dec
+  2026). After resolving, run `node --check tools/shield-js-test/shield.test.mjs` and the tests.
 - **Fast start warm-up.** `BrowserController.warmUp` must only load while the player page is
   empty (`webView.url` null / about:blank): it runs 4 s after start, and a video opened meanwhile
   (a shared link, a quick tap) must win. Its pages have no video (sign-in prompts), so nothing
@@ -1132,6 +1173,52 @@ installs on a phone over USB.
   localStorage) gives back any value the app stored. Diagnostics: "Playback quality: asked … ·
   YouTube … · picture … · last sound only: 144p for N min"; long Diagnostics values are drawn
   under their label.
+- **Synced lyrics** (`lyrics/`, `ui/components/LyricsSheet.kt`, shield.js section 20; 25 Dec 2026,
+  the owner's decisions). A Lyrics button (the Download strip above the tabs while a YouTube Music
+  song plays; the downloads player's header) opens the app's own sheet, for streamed YouTube Music
+  songs and downloaded songs. Settings → Playback → Synced lyrics (`syncedLyrics`, on by default,
+  in backups; off: no button, no request). Lookups happen only while the sheet is open and the app
+  is seen, plus one when a music download finishes (`OfflineDownloader.keepLyrics`, manual and
+  smart downloads; never fails the download). No timing nudge yet (the owner's choice).
+  - **Order** (`LyricsFinder`): LRCLIB `/api/get` (cleaned title, first artist, length within 4 s;
+    no album, because a wrong album is a 404), `/api/search` only after get found nothing
+    fitting, YouTube Music's timed lyrics (private ANDROID_MUSIC 7.21.50 client, browse of the
+    song's `MPLYt_` Lyrics tab, ~120-146 KB; the page names the tab in `onLyricsInfo`, else one
+    WEB_REMIX `next`), then plain lyrics (LRCLIB's before YouTube's), else none.
+  - **LRCLIB etiquette.** User-Agent `StreamShield/<versionName> (https://github.com/somak135/
+    StreamShieldv2)`, at least 300 ms between requests, a 429 blocks it until `Retry-After` (60 s
+    if absent, 1 h at most, in memory). It accepts `duration=1..3600` only and answers 400
+    otherwise: a longer video is not sent, and a 400 counts as "LRCLIB has none". The album is
+    never sent.
+  - **Results.** A YouTube request that was needed and got no answer (-1 or 5xx) makes a lookup
+    that found nothing a failure ("Try again", not saved); an answer the app cannot read (its
+    private client changed) is "No lyrics" (kept a week). When nothing needed asking (LRCLIB
+    skipped and the page says there are no lyrics), the result is "No lyrics", never "no
+    connection": that needs a request that was made and got no answer. A lookup cancelled (song
+    changed, sheet closed) cancels its OkHttp call (`LyricsHttp.cancelAll`) and asks nothing more.
+  - **Matching** (`LyricsMatch`). "First artist" splits at commas, feat./ft., lower-case ` x `,
+    vs and with, but keeps `&` (`Simon & Garfunkel`) and `/` (AC/DC). A `/search` record matches a
+    collaboration when its credit names every one of our names in any form; one of the pair alone
+    does not. "Artist - X" drops the artist unless X is only version or packaging words (`Live
+    Forever` is a song, `Live` is not). Version words must match the record. The cleaning table
+    in `LyricsParseTest` is the specification.
+  - **Cache.** One JSON per song in `noBackupFilesDir/lyrics`, 600 at most (least recently read
+    out first), misses re-checked after 7 days, failures never cached, not cleared with the watch
+    history. Lyrics of downloads are kept in `lyrics/kept` (never evicted, read first, deleted
+    with the download); they are checked against `offline_items` just before keeping, orphans
+    are dropped once at start, and opening the sheet on a download also keeps what it shows.
+  - **Line sync.** The page gets the line times once (`setLyricTimes`, `clearLyricTimes` in
+    `window.__streamShield`); its existing `timeupdate` listener reports `onLyricLine` only when
+    the line changes (200 ms lead), never while hidden, in PiP or in an ad, and at once when seen
+    again. `onLyricsInfo` (once per song) and `onLyricLine` are on all three bridges
+    (`BrowserController.PageBridge` for real, the other two no-ops) and in the test mock.
+    Downloads read ExoPlayer's position every 200 ms only while the sheet is composed and the
+    activity resumed. A tap on a line seeks (`BrowserController.seekToMs`, `player.seekTo`). The
+    sheet is always black, like YouTube Music; `MainActivity.LyricsSheetHost` collects its state
+    so line changes recompose only the sheet.
+  - Settings → Diagnostics: "Lyrics (last lookup)"; logcat `Lyrics <videoId>: ...` (never
+    titles or words). Test fixtures are live answers with the words replaced by "Line N":
+    lyrics are copyrighted, never commit real ones.
 - **Ask about this video** (optional, off by default; `ai/`, `ui/components/AskSheet.kt`, December
   2026). The owner's own Gemini key (Google AI Studio, free tier) answers questions about a video
   as YouTube's Premium "Ask" does; the design copies YouTube's panel as seen on the emulator

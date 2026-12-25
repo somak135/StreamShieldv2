@@ -32,7 +32,9 @@ lists with the same light InnerTube request m.youtube.com makes (`recommend/Rela
 YouTube Music's radios (`YouTubeMusicHome.radio`), and the player page hands over the lists of
 what it plays; NewPipe Extractor (JitPack) is the fallback there and does searches, downloads and
 smart downloads. The only other services are SponsorBlock (it gets only a 4-character SHA-256
-prefix of the video ID, shared by many videos) and, if the user turns on "Ask about this video", Google's Gemini API with the user's own key and
+prefix of the video ID, shared by many videos), LRCLIB (`lyrics/`, title, artist and length of a
+song when its lyrics are opened) and, if the user turns on "Show dislike count", Return YouTube
+Dislike (the video ID); and, if the user turns on "Ask about this video", Google's Gemini API with the user's own key and
 Google's public Gemini price page (`ai/`), and, if the user turns on library sync, the post box
 (`sync/`) that passes the library, encrypted on the phone, between the person's devices.
 
@@ -316,6 +318,29 @@ apply). Bridge methods run on a background thread; the controllers post to the m
   Show / Off) and defaults, `SponsorEvent` and `SponsorDiagnostics`. `data/ContentFilter.kt`: blocked
   channels and word filters as one matcher (the app's lists are filtered with it in MainActivity;
   `ui/screens/FilterSettings.kt` is Settings → Filters).
+- `ReturnDislikeClient.kt`: "Show dislike count" (off by default): `GET
+  returnyoutubedislikeapi.com/votes?videoId=` for the video on the player page and the Short on
+  screen in the Shorts tab (the ViewModel asks only while the app is in front and not in PiP,
+  once per video); reads `dislikes` (no data: `rawDislikes` null with 0, or deleted); keeps 100
+  answers for an hour; backs off after a 429. `DislikeCount.pageCall()` is shield.js
+  `setDislikes`.
+
+### `lyrics/` (synced lyrics)
+Settings → Playback → Synced lyrics (on by default). Looked up only when the Lyrics sheet opens,
+plus once when a music download finishes.
+- `LyricsFinder.kt`: the rule order (LRCLIB `/api/get`, then `/api/search`, then YouTube Music's
+  timed lyrics, then plain lyrics) over a `LyricsHttp` interface (`OkLyricsHttp`: LRCLIB's
+  User-Agent, 300 ms spacing, 429 back-off, cancellable calls).
+- `LyricsMatch.kt`: title and artist cleaning, matching of LRCLIB records, the URLs.
+  `Lyrics.kt`: the model, `LrcParser` and `LyricsLines.indexAt` (200 ms lead).
+  `YouTubeLyrics.kt`: the Lyrics tab from a watch-next answer, the ANDROID_MUSIC timed parser, the
+  WEB_REMIX plain parser, request bodies.
+- `LyricsCache.kt`: one JSON per song in `noBackupFilesDir/lyrics` (600 at most), and `kept/` for
+  downloaded songs. `LyricsService.kt`: process singleton (cache first, one lookup at a time,
+  downloads). `LyricsController.kt`: the sheet's state in the ViewModel; it follows the playing
+  song and holds the page's line times.
+- The sheet is `ui/components/LyricsSheet.kt`; shield.js section 20 reports the sung line
+  (`onLyricsInfo`, `onLyricLine`) and takes `setLyricTimes`.
 
 ### `ai/` (optional "Ask about this video")
 Off by default (Settings → Ask). While it is off, the page shows no ✦ (`config.ask`) and nothing

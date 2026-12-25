@@ -169,6 +169,10 @@ Step by step, what to avoid and what to do if something goes wrong:
   and the non-music part of music videos (also in YouTube Music), with Undo; a Skip button for
   intros, end cards and previews; marks on the seek bar. Each kind can be Skip, Button or Off
   (Settings → Ad shield → SponsorBlock).
+- **Dislike counts (optional, off by default):** an estimate from
+  [Return YouTube Dislike](https://returnyoutubedislike.com) next to Dislike on a video's page and
+  under it in the Shorts tab (Settings → Ad shield → Show dislike count). Your own votes are never
+  sent.
 - **Block channels and filter words:** a blocked channel's videos disappear from Home,
   Subscriptions, search, channel pages, the videos under a video and the Shorts tab; word filters
   hide videos whose title has a word or phrase (Settings → Filters).
@@ -188,6 +192,10 @@ Step by step, what to avoid and what to do if something goes wrong:
   flashcards or answers your questions, with times you can tap to jump there. It uses Google's
   Gemini with your own free key (**Settings** → **Ask**; off until you turn it on). Answers are in
   English unless you pick another language there, or ask for one in the chat.
+- **Synced lyrics:** a Lyrics button on songs in the Music tab and on downloaded songs opens a
+  sheet where the line being sung lights up and follows the song; tap a line to play from there.
+  Lyrics come from [LRCLIB](https://lrclib.net), else YouTube Music's own, and downloaded songs
+  keep theirs for offline (Settings → Playback → Synced lyrics, on by default).
 - **Background play** with notification and lock-screen controls, **picture-in-picture**,
   fullscreen, playback speed from 0.25× to 3×, a **sleep timer**, a **"Still watching?"** check
   after a time you choose (30 min to 2 hr, or never), and autoplay that keeps going with the
@@ -254,6 +262,17 @@ Step by step, what to avoid and what to do if something goes wrong:
   - the SponsorBlock API (`sponsor.ajay.app`), which receives only the first 4 characters of a
     SHA-256 hash of each video's ID (a code many videos share, so it cannot tell which one you
     watch), while SponsorBlock is on;
+  - only while **Synced lyrics** is on (Settings → Playback, on by default): LRCLIB (`lrclib.net`,
+    a free community lyrics service), when you open Lyrics on a song and once when a song finishes
+    downloading. It receives the song's title, artist and length and the app's name and version
+    (no account, cookie or ID; it sees your IP address). If LRCLIB has no timed lyrics, YouTube
+    Music is asked for that song's lyrics, signed out (about 150 KB). Lyrics are kept on the phone
+    (up to 600 songs, plus those of downloaded songs), out of backups and sync;
+  - only if you turn on **Show dislike count** (off by default): Return YouTube Dislike's API
+    (`returnyoutubedislikeapi.com`), which receives the ID of each video or Short you open while
+    the app is on screen (in the clear: unlike SponsorBlock it has no hashed lookup) and your
+    phone's internet address; nothing else, and never your likes or dislikes. Answers are kept on
+    the phone for an hour;
   - this project's GitHub page, once a day while **Check for updates** is on (Settings → App)
     and when you tap **Check now** there: `github.com` and GitHub's file servers under
     `githubusercontent.com`, which its downloads come from, to see whether a newer version
@@ -358,6 +377,8 @@ those change.
   builds on.
 - [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor) for stream extraction.
 - [SponsorBlock](https://sponsor.ajay.app) for crowd-sourced skip segments.
+- [LRCLIB](https://lrclib.net) for synced lyrics.
+- [Return YouTube Dislike](https://returnyoutubedislike.com) for estimated dislike counts.
 - The screenshots show the Blender Foundation's open movies (*Big Buck Bunny*, *Tears of Steel*,
   *Spring*, *Singularity* and others), © Blender Foundation, released under Creative Commons
   licences: *Big Buck Bunny* and *Tears of Steel* under

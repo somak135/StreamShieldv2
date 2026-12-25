@@ -31,6 +31,14 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **Synced lyrics.** A Lyrics button on songs playing in YouTube Music and on downloaded songs
+  opens the app's own lyrics sheet. The line being sung is bright and the list follows the song;
+  tap a line to play from there. Lyrics come from LRCLIB, else from YouTube Music; downloaded
+  songs keep theirs for playing offline. Settings → Playback → Synced lyrics (on by default);
+  lyrics are looked up only when you open the sheet and once when a song finishes downloading.
+- **Dislike counts (optional, off by default).** Return YouTube Dislike's estimate shows next to
+  Dislike on a video's page and under it in the Shorts tab; only the video's ID is sent, never
+  your votes (Settings → Ad shield → Show dislike count).
 - **Subscriptions keep refreshing while YouTube's feeds are down.** YouTube's feed server answered
   "unavailable" for every channel for about a week (it answered again on 25 Dec 2026). The
   Subscriptions tab then reads each channel's upload list from YouTube itself (up to 40 channels
