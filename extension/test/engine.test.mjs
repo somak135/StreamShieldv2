@@ -25,8 +25,9 @@ function world() {
 }
 
 /**
- * A browser; `version` / `limits` / `timeouts` as for [SyncEngine] (a newer build, small
- * snapshot parts, short timeouts); `skew`: how far its clock is ahead (ms; negative: behind).
+ * A browser; `version` / `limits` / `timeouts` / `codeTimeouts` as for [SyncEngine] (a newer
+ * build, small snapshot parts, short timeouts); `skew`: how far its clock is ahead (ms;
+ * negative: behind).
  */
 function device(w, name, options = {}) {
     const store = new MemoryStore();
@@ -41,8 +42,8 @@ function device(w, name, options = {}) {
 }
 
 /** Another engine on the same browser's store and settings: the extension after an update. */
-function engineFor(w, d, { version, limits, timeouts } = {}) {
-    return new SyncEngine({ store: d.store, settings: d.settings, device: d.dev, fetch: w.box.fetch, now: d.now || w.now, defaultUrl: URL_, version, limits, timeouts });
+function engineFor(w, d, { version, limits, timeouts, codeTimeouts } = {}) {
+    return new SyncEngine({ store: d.store, settings: d.settings, device: d.dev, fetch: w.box.fetch, now: d.now || w.now, defaultUrl: URL_, version, limits, timeouts, codeTimeouts });
 }
 
 /** The pathnames a device asks for, from now on. */
@@ -777,6 +778,69 @@ test('joining with a wrong code saves nothing', async () => {
     const b = device(w, 'B');
     await assert.rejects(b.engine.join(crypto.getRandomValues(new Uint8Array(32)), URL_), (e) => e.code === 'no_space');
     assert.equal(await b.engine.getSync(), null);
+});
+
+test('joining through a post box this computer cannot reach: a plain error naming it within the limit, nothing joined; Yes again joins once it answers', async () => {
+    const w = world();
+    const a = device(w, 'A');
+    await a.engine.start(URL_);
+    const secret = fromBase64Url((await a.engine.getSync()).s);
+    // The phone named a post box only its emulator reaches; here it never answers (and does not
+    // even listen to the abort signal), as one on another network.
+    const phoneBox = 'http://10.0.2.2:8799';
+    const b = device(w, 'B', { codeTimeouts: { answerMs: 150, idleMs: 150 } });
+    await b.lib.setSubscribed({ id: ch('b'), name: 'b' }, true);
+    await b.lib.recordProgress({ videoId: 'vidBBBBBBB01', title: 'B', channelId: ch('b'), channelName: 'b', duration: 600, position: 30, heard: 30 });
+    const before = await b.store.listAll();
+    let silent = true;
+    const asked = [];
+    b.engine.fetch = (u, init = {}) => {
+        asked.push(new URL(u).origin);
+        if (silent && u.startsWith(phoneBox)) return new Promise(() => {});
+        return w.box.fetch(u.replace(phoneBox, URL_), init);
+    };
+    const started = Date.now();
+    await assert.rejects(b.engine.join(secret, phoneBox, 'Phone'), (e) => {
+        assert.equal(e.code, 'unreachable');
+        assert.equal(e.message, 'Could not reach the post box at http://10.0.2.2:8799. Check that this computer can open it, then try again');
+        return true;
+    });
+    assert.ok(Date.now() - started < 3000, 'ended by the limit');
+    assert.deepEqual([...new Set(asked)], [phoneBox], 'only the address the phone named was asked');
+    // Nothing half-joined: not syncing, nothing marked to be sent, the library as it was.
+    assert.equal(await b.engine.getSync(), null);
+    assert.equal((await b.engine.state()).pending, 0);
+    assert.deepEqual(await b.store.listAll(), before);
+    assert.equal((await b.engine.getStatus()).lastError, undefined, 'the status line is not touched');
+
+    // The address works from this computer now: the same answer joins.
+    silent = false;
+    const r = await b.engine.join(secret, phoneBox, 'Phone');
+    assert.deepEqual(r, { ok: true, firstSync: true });
+    assert.equal((await b.engine.getSync()).url, phoneBox);
+    await settle(a, b);
+    assert.deepEqual(await view(a), await view(b));
+});
+
+test('answering a join code at a post box this computer cannot reach: a plain error naming it, the code can be answered again', async () => {
+    const w = world();
+    const a = device(w, 'A', { codeTimeouts: { answerMs: 150, idleMs: 150 } });
+    await a.engine.start(URL_);
+    const keys = await newJoinKeys();
+    const rid = randomId();
+    const otherBox = 'http://localhost:8799';
+    const code = parseCode(joinCode(otherBox, rid, keys.publicRaw));
+    let silent = true;
+    a.engine.fetch = (u, init = {}) => {
+        if (u.startsWith(otherBox)) return silent ? new Promise(() => {}) : w.box.fetch(u.replace(otherBox, URL_), init);
+        return w.box.fetch(u, init);
+    };
+    await assert.rejects(a.engine.answerJoinCode(code), (e) => e.code === 'unreachable' &&
+        e.message === 'Could not reach the post box at http://localhost:8799. Check that this computer can open it, then try again');
+    silent = false;
+    const answered = await a.engine.answerJoinCode(code);
+    assert.match(answered.check, /^\d{3} \d{3}$/);
+    assert.ok(await openJoinAnswer(keys.privateKey, rid, await (await w.box.fetch(URL_ + '/v1/rendezvous/' + rid)).json()));
 });
 
 test('clearing history on one device clears older watches everywhere, newer ones stay', async () => {
