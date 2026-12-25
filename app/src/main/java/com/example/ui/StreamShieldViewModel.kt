@@ -465,7 +465,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     private val syncEngine = SyncEngine.getInstance(application)
     private val library = LibraryRepository(database.libraryDao(), syncEngine.recorder)
     /** Subscriptions: their feeds, and their pages while YouTube's feeds are down (FeedFallbackRule). */
-    private val refresher = SubscriptionRefresher(library, uploadsPages = UploadsPageClient(), store = FeedFallbackStore.Prefs(application))
+    private val refresher = SubscriptionRefresher(
+        library, uploadsPages = UploadsPageClient(), store = FeedFallbackStore.Prefs(application),
+        // Read at each refresh (the monitor is made further down, before any refresh can run).
+        online = { network.online.value }
+    )
     private val backup = BackupManager(database, prefsRepo, syncEngine.recorder)
     private val offlineDao = database.offlineDao()
 
@@ -2740,7 +2744,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         homeRefreshJob = viewModelScope.launch(Dispatchers.IO) {
             _homeRefreshing.value = true
             try {
-                if (library.allSubscriptions().isNotEmpty()) refreshFeedsNow(manual = true)
+                // Home's pull-down is about For you: while YouTube's feeds are down, channel pages
+                // are read only within the 3-hour limit of the app's own refreshes (FeedFallbackRule).
+                if (library.allSubscriptions().isNotEmpty()) refreshFeedsNow(manual = false)
                 forYou.refresh(prefsRepo.preferencesFlow.first().starredChannels, force = true)
             } finally {
                 _homeRefreshing.value = false

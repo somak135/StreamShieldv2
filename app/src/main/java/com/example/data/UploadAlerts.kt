@@ -199,7 +199,7 @@ class UploadAlertCheck(
         val time = now()
         val baselines = library.alertBaselines()
         val read = results.mapNotNull { (sub, result) -> (result as? FeedResult.Ok)?.feed?.let { sub to it } }
-        val fromPages = readPages(results.filter { it.second == FeedResult.Transient }.map { it.first }, time, permits)
+        val fromPages = readPages(results.filter { it.second.failedForNow }.map { it.first }, time, permits)
         val pageIds = fromPages.flatMapTo(HashSet()) { (_, feed) -> feed.items.map { it.videoId } }
         val ids = (read + fromPages).flatMap { (_, feed) -> feed.items.map { it.videoId } }
         val watched = library.watchedAmong(ids)
@@ -245,7 +245,8 @@ class UploadAlertCheck(
                 }
                 sub to ChannelFeed(sub.channelId, name, items)
             }
-            fallbackStore.saveAlert(time, picked.size, out.size, answers.sumOf { it.second.bytes })
+            // No page got any answer (no connection): not a try, the next check may read them.
+            if (answers.any { it.second.answered }) fallbackStore.saveAlert(time, picked.size, out.size, answers.sumOf { it.second.bytes })
             out
         }
 
@@ -337,8 +338,8 @@ class UploadAlertWorker internal constructor(
         }
 
         /**
-         * The test trigger ([TEST_ACTION]): registered only in test builds. Only senders holding
-         * DUMP (adb's shell; apps cannot get it) reach it.
+         * The test triggers ([TEST_ACTION], [FeedTestSwitch.ACTION]): registered only in test
+         * builds. Only senders holding DUMP (adb's shell; apps cannot get it) reach them.
          */
         fun registerTestTrigger(context: Context) {
             val app = context.applicationContext
@@ -364,6 +365,17 @@ class UploadAlertWorker internal constructor(
             }
             ContextCompat.registerReceiver(
                 app, receiver, IntentFilter(TEST_ACTION), Manifest.permission.DUMP, null, ContextCompat.RECEIVER_EXPORTED
+            )
+            // YouTube's feed server "down" on request ([FeedTestSwitch]), to try the Subscriptions
+            // fallback and this check's while the real feeds answer.
+            val feedsDown = object : BroadcastReceiver() {
+                override fun onReceive(c: Context?, intent: Intent?) {
+                    FeedTestSwitch.feedsDown = intent?.getBooleanExtra("down", true) ?: true
+                    Log.i("StreamShield", "Subscriptions: test switch, feeds down ${FeedTestSwitch.feedsDown}")
+                }
+            }
+            ContextCompat.registerReceiver(
+                app, feedsDown, IntentFilter(FeedTestSwitch.ACTION), Manifest.permission.DUMP, null, ContextCompat.RECEIVER_EXPORTED
             )
         }
 

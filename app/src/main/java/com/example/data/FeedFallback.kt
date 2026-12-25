@@ -61,9 +61,29 @@ data class PageEntry(
 /**
  * A playlist page's answer. [entries] null: no answer (an error, a timeout, a page that could not
  * be read); empty: the playlist does not exist (a channel without long videos or streams) or is
- * empty. [channelName]: the playlist's owner. [bytes]: as received (gzip).
+ * empty. [channelName]: the playlist's owner. [bytes]: as received (gzip). [answered]: false when
+ * no HTTP answer came at all (no connection, a failed name lookup or connection, a timeout).
  */
-data class PageAnswer(val entries: List<PageEntry>?, val channelName: String = "", val bytes: Long = 0L)
+data class PageAnswer(
+    val entries: List<PageEntry>?,
+    val channelName: String = "",
+    val bytes: Long = 0L,
+    val answered: Boolean = true
+)
+
+/**
+ * Test builds only (debug, or made with -PwebviewDebug=true): YouTube's feed server "down" on
+ * request, so the fallback can be tried while the real feeds answer. Every feed request then gives
+ * [FeedResult.Transient] at once, as a 503 does, without asking YouTube. Set by
+ * `adb shell am broadcast -a com.example.subscriptions.TEST_FEEDS_DOWN --ez down true|false`
+ * ([UploadAlertWorker.registerTestTrigger]), for as long as the process lives; never in published builds.
+ */
+object FeedTestSwitch {
+    const val ACTION = "com.example.subscriptions.TEST_FEEDS_DOWN"
+
+    @Volatile
+    var feedsDown = false
+}
 
 /** A channel's automatic playlists as YouTube's mobile site shows them (tests use a fake). */
 interface UploadsPageSource {
@@ -124,11 +144,13 @@ class UploadsPageClient(
 
     private suspend fun playlist(prefix: String, channelId: String): PageAnswer = withContext(Dispatchers.IO) {
         if (!LibraryRepository.CHANNEL_ID.matches(channelId)) return@withContext PageAnswer(emptyList())
+        var answered = false
         try {
             val request = MwebBrowse.request("VL$prefix${channelId.removePrefix("UC")}", null, clientVersion())
                 .header("Accept-Encoding", "gzip")
                 .build()
             timed.newCall(request).execute().use { response ->
+                answered = true
                 val body = response.body ?: return@use PageAnswer(null)
                 val counted = CountingStream(body.byteStream())
                 val gzip = response.header("Content-Encoding").equals("gzip", ignoreCase = true)
@@ -141,7 +163,8 @@ class UploadsPageClient(
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            PageAnswer(null)
+            // Thrown before an answer (no connection, a timeout) or while reading one.
+            PageAnswer(null, answered = answered)
         }
     }
 
@@ -347,13 +370,16 @@ object RelativeTime {
 /**
  * The fallback's rules (the owner's decisions of 25 Dec 2026).
  * - **When**: only for channels whose own feed answered 503, another 5xx or not at all in this
- *   refresh (never after a 404). A pull-down (or the refresh button, Home's pull-down,
- *   subscribing) may read pages for up to [MAX_CHANNELS] channels each time; a refresh the app
- *   starts by itself (at start, after an import) only when the last pages were read at least
+ *   refresh (never after a 404), and only while Android reports a working network. A pull-down
+ *   in the Subscriptions tab (or its refresh button, or subscribing) may read pages for up to
+ *   [MAX_CHANNELS] channels each time; a refresh the app starts by itself (at start, after an
+ *   import, Home's pull-down, which is about For you) only when the last pages were read at least
  *   [AUTO_GAP_MS] ago, also up to [MAX_CHANNELS]. The upload alert check may read its starred
- *   channels' Videos playlists at most every [AUTO_GAP_MS] ([MAX_CHANNELS] at most). Once the
- *   first [DOWN_AFTER] channel feeds of a refresh all gave no answer, the other feeds are not
- *   asked (they count as no answer).
+ *   channels' Videos playlists at most every [AUTO_GAP_MS] ([MAX_CHANNELS] at most). A run in
+ *   which no page got any answer (the connection) does not count for these limits. Once
+ *   [DOWN_AFTER] channel feeds in a row answered with an error (no answer at all does not count),
+ *   the other feeds are not asked, after one of them is asked again and also fails (they count
+ *   as failing feeds).
  * - **Which** ([pick]): channels read (by feed or page) in the last [FRESH_MS] are not read again
  *   (their videos are that fresh) and are not counted as failed; a channel whose page failed in
  *   the last [FRESH_MS] waits too. Of the rest: up to [MAX_CHANNELS] - [ROTATION_SLOTS] by
@@ -378,8 +404,9 @@ object FeedFallbackRule {
     const val CONCURRENCY = 4
     const val PLAYED_DAYS = 90
     /**
-     * A refresh with a page source stops asking channel feeds once this many have answered and
-     * none of them with anything (the feed server is down: each feed costs two tries and 1.5 s).
+     * A refresh with a page source stops asking channel feeds once this many in a row answered
+     * with an error (the feed server is down: each feed costs two tries and 1.5 s) and one more
+     * asked after them fails too.
      */
     const val DOWN_AFTER = 8
     /** A page failure older than this is forgotten ([FeedFallbackStatus.failedAt]). */
@@ -583,16 +610,19 @@ interface FeedFallbackStore {
 object FeedRefreshText {
     fun message(r: SubscriptionRefresher.Result): String? {
         if (r.failed == 0 && r.fromPages == 0) return null
-        // Most of the channel feeds asked did not answer: YouTube's feed server is down.
-        val down = r.feedsFailed > 0 && r.feedsFailed * 2 >= r.asked
+        // "YouTube's feeds are down" only when most feeds answered with an error ([Result.feedsDown]),
+        // never for a phone without a connection.
+        val down = r.feedsDown
         return when {
+            r.offline -> "No connection: showing saved videos"
             r.fromPages > 0 -> {
                 val lead = if (down) "YouTube's feeds are down; " else "Some feeds did not answer; "
                 val read = if (r.fromPages == 1) "1 channel read from its page" else "${r.fromPages} channels read from their pages"
                 lead + read + (if (r.failed > 0) ", ${r.failed} not refreshed yet" else "")
             }
             down && r.held -> "YouTube's feeds are down; pull down to read channels from their pages"
-            down -> "YouTube's feeds are down and the channels' pages did not answer; showing saved videos (will retry)"
+            down && r.pageFailures > 0 -> "YouTube's feeds are down and the channels' pages did not answer; showing saved videos (will retry)"
+            down -> "YouTube's feeds are down; showing saved videos (will retry)"
             r.failed == 1 -> "1 channel could not be refreshed (will retry)"
             else -> "${r.failed} channels could not be refreshed (will retry)"
         }

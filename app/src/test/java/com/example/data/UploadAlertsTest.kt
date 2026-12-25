@@ -199,6 +199,60 @@ class UploadAlertsTest {
     }
 
     @Test
+    fun `an upload seen in the tab from a page is not announced at its exact time later`() = runBlocking {
+        library.subscribe(chan, "Chan")
+        library.saveAlertBaselines(mapOf(chan to clock - 10 * hour))
+        // Feeds down: the tab reads the channel's page; "3 hours ago" is stored 3.5 hours ago.
+        val page = object : UploadsPageSource {
+            override suspend fun videos(channelId: String) = PageAnswer(listOf(onPage("seen", "3 hours ago")), "Chan", 11_000)
+            override suspend fun live(channelId: String) = PageAnswer(null)
+            override suspend fun all(channelId: String) = PageAnswer(null)
+            override suspend fun shorts(channelId: String) = PageAnswer(null)
+        }
+        SubscriptionRefresher(library, Feeds(mutableMapOf()), uploadsPages = page) { clock }.refreshAll(manual = true)
+        assertEquals(clock - 3 * hour - 30 * 60_000L, library.channelFeed(chan).single().publishedAt)
+        // The list was on screen with alerts on.
+        library.advanceAlertBaselines()
+        assertEquals(clock - 3 * hour - 30 * 60_000L, library.alertBaselines()[chan])
+        // The feeds are back: the exact time is 3 hours 10 minutes ago, after that baseline.
+        clock += 30 * 60_000L
+        val sent = ArrayList<List<FeedItemEntity>>()
+        val exact = upload("seen", clock - 3 * hour - 40 * 60_000L).copy(title = "Title seen")
+        check(Feeds(mutableMapOf(chan to ok(chan, "Chan", exact))), sent).run()
+        assertTrue(sent.isEmpty())
+        // An upload after the tab was seen is still announced.
+        clock += hour
+        check(Feeds(mutableMapOf(chan to ok(chan, "Chan", upload("later", clock - 20 * 60_000L), exact))), sent).run()
+        assertEquals(listOf("later".padEnd(11, '0')), sent.single().map { it.videoId })
+    }
+
+    @Test
+    fun `pages read without any answer are not counted as the alert check's try`() = runBlocking {
+        library.subscribe(chan, "Chan")
+        library.saveAlertBaselines(mapOf(chan to clock - 10 * hour))
+        val none = object : UploadsPageSource {
+            var asked = 0
+            override suspend fun videos(channelId: String) = PageAnswer(null, answered = false).also { asked++ }
+            override suspend fun live(channelId: String) = PageAnswer(null)
+            override suspend fun all(channelId: String) = PageAnswer(null)
+            override suspend fun shorts(channelId: String) = PageAnswer(null)
+        }
+        val store = FeedFallbackStore.Memory()
+        // No connection: the feed had no answer at all; its page is tried, and nothing answers.
+        val status = check(Feeds(mutableMapOf(chan to FeedResult.Unreachable)), pages = none, store = store).run()
+        assertEquals(1, none.asked)
+        assertEquals(1, status.failed)
+        assertEquals(0L, store.read().alertAt)
+        // The next check (with a connection) may read the page at once.
+        val pages = VideoPages(listOf(onPage("fresh", "1 hour ago")))
+        clock += hour
+        val sent = ArrayList<List<FeedItemEntity>>()
+        check(Feeds(mutableMapOf(chan to FeedResult.Unreachable)), sent, pages, store).run()
+        assertEquals(1, pages.asked)
+        assertEquals(1, sent.single().size)
+    }
+
+    @Test
     fun `a 404 or a feed that answers is never read from pages`() = runBlocking {
         library.subscribe(chan, "Chan")
         library.subscribe(other, "Other")

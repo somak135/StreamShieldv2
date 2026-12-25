@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -268,16 +269,19 @@ class FeedFallbackTest {
     }
 
     @Test
-    fun `once the first feeds all fail the rest are not asked`() = runBlocking {
+    fun `once feeds fail in a row and a second look fails too the rest are not asked`() = runBlocking {
         repeat(30) { subscribe(it + 1) }
         val feeds = Feeds()
         val r = SubscriptionRefresher(library, feeds, Nowhere(), Pages()) { clock }.refreshAll(manual = true)
-        assertTrue("asked ${feeds.asked}", feeds.asked in FeedFallbackRule.DOWN_AFTER until FeedFallbackRule.DOWN_AFTER + 4)
+        // The first 8 (and those already in flight), then one more as the second look.
+        assertTrue("asked ${feeds.asked}", feeds.asked in FeedFallbackRule.DOWN_AFTER + 1..FeedFallbackRule.DOWN_AFTER + 4)
         assertEquals(30, r.feedsFailed)
         assertEquals(30 - feeds.asked, r.notAsked)
+        assertTrue(r.feedsDown)
         assertEquals(30, r.fromPages)
-        // One feed that answers among the first: every feed is asked.
-        val up = Feeds(byChannel = mapOf("UC%022d".format(2) to FeedResult.Ok(ChannelFeed("UC%022d".format(2), "Two", emptyList()))))
+        // A feed that answers now and then starts the count again: every feed is asked.
+        val ok = (1..30).filter { it % 5 == 0 }.map { "UC%022d".format(it) }
+        val up = Feeds(byChannel = ok.associateWith { FeedResult.Ok(ChannelFeed(it, "Some", emptyList())) })
         clock += 4 * hour
         SubscriptionRefresher(library, up, Nowhere(), Pages()) { clock }.refreshAll(manual = true)
         assertEquals(30, up.asked)
@@ -285,6 +289,121 @@ class FeedFallbackTest {
         val plain = Feeds()
         SubscriptionRefresher(library, plain, Nowhere()) { clock }.refreshAll(manual = true)
         assertEquals(30, plain.asked)
+    }
+
+    @Test
+    fun `a burst of errors at the start - the second look finds the feeds back and asks them all`() = runBlocking {
+        val ids = (1..30).map { subscribe(it) }
+        // 503 for every request until the second look: the first request made after at least 8
+        // errors with nothing in flight (the first ones' requests are all over by then).
+        var calls = 0
+        var errors = 0
+        var inFlight = 0
+        var back = false
+        val bursty = object : FeedSource {
+            override suspend fun channel(channelId: String): FeedResult {
+                calls++
+                if (errors >= FeedFallbackRule.DOWN_AFTER && inFlight == 0) back = true
+                inFlight++
+                delay(1)
+                inFlight--
+                if (back) return FeedResult.Ok(ChannelFeed(channelId, "Back", emptyList()))
+                errors++
+                return FeedResult.Transient
+            }
+            override suspend fun uploads(channelId: String): FeedResult = FeedResult.NotFound
+            override suspend fun live(channelId: String): FeedResult = FeedResult.NotFound
+        }
+        val pages = Pages()
+        val r = SubscriptionRefresher(library, bursty, Nowhere(), pages) { clock }.refreshAll(manual = true)
+        assertTrue("errors $errors", back && errors in FeedFallbackRule.DOWN_AFTER until FeedFallbackRule.DOWN_AFTER + 4)
+        assertEquals(0, r.notAsked)
+        assertEquals(30, calls)
+        assertEquals(30 - errors, r.refreshed)
+        // Only the channels whose own feed failed were read from their pages.
+        assertEquals(errors, r.fromPages)
+        assertEquals(errors, pages.asked.size)
+        assertFalse(r.feedsDown)
+        assertEquals("Some feeds did not answer; $errors channels read from their pages", FeedRefreshText.message(r))
+        assertTrue(ids.none { library.subscription(it)!!.stale })
+    }
+
+    @Test
+    fun `feeds without any answer do not stop the others from being asked`() = runBlocking {
+        repeat(20) { subscribe(it + 1) }
+        val feeds = Feeds(FeedResult.Unreachable)
+        val r = SubscriptionRefresher(library, feeds, Nowhere(), Pages()) { clock }.refreshAll(manual = true)
+        assertEquals(20, feeds.asked)
+        assertEquals(0, r.notAsked)
+        assertFalse(r.feedsDown)
+    }
+
+    /** Pages on a phone without a connection: nothing answers at all. */
+    private class NoConnection : UploadsPageSource {
+        var asked = 0
+        private fun none(): PageAnswer {
+            asked++
+            return PageAnswer(null, answered = false)
+        }
+        override suspend fun videos(channelId: String) = none()
+        override suspend fun live(channelId: String) = none()
+        override suspend fun all(channelId: String) = none()
+        override suspend fun shorts(channelId: String) = none()
+    }
+
+    @Test
+    fun `without a connection nothing counts as a try and YouTube is not blamed`() = runBlocking {
+        val a = subscribe(1)
+        val b = subscribe(2)
+        clock += 2 * hour
+        val before = FeedFallbackStatus(lastRunAt = clock - 4 * hour, channels = 2, read = 2, bytes = 22_000L)
+        val store = FeedFallbackStore.Memory(before)
+        val pages = NoConnection()
+        // Android still reports a network (it has not noticed yet): the pages are tried, none answers.
+        val r = SubscriptionRefresher(library, Feeds(FeedResult.Unreachable), Nowhere(), pages, store) { clock }.refreshAll(manual = false)
+        assertEquals(2, pages.asked)
+        assertTrue(r.offline)
+        assertFalse(r.feedsDown)
+        assertEquals("No connection: showing saved videos", FeedRefreshText.message(r))
+        // The 3-hour limit and the channels' half-hour wait are untouched: the next refresh tries them first.
+        assertEquals(before, store.read())
+        assertTrue(library.subscription(a)!!.stale && library.subscription(b)!!.stale)
+
+        // Android reports no network: the pages are not even tried.
+        val idle = NoConnection()
+        val off = SubscriptionRefresher(library, Feeds(FeedResult.Unreachable), Nowhere(), idle, store, online = { false }) { clock }
+            .refreshAll(manual = true)
+        assertEquals(0, idle.asked)
+        assertTrue(off.offline)
+        assertEquals("No connection: showing saved videos", FeedRefreshText.message(off))
+        assertEquals(before, store.read())
+        // Subscribing without a connection does not try the page either.
+        assertFalse(SubscriptionRefresher(library, Feeds(FeedResult.Unreachable), Nowhere(), idle, store, online = { false }) { clock }.refreshOne(a, "One"))
+        assertEquals(0, idle.asked)
+    }
+
+    @Test
+    fun `a page reading leaves GoneRule's feed misses as they were`() = runBlocking {
+        val a = subscribe(1)
+        library.setChannelHealth(a, GoneRule.Health(missStreak = 1, firstMissAt = clock - day))
+        clock += hour
+        // A removed channel's Videos playlist answers "The playlist does not exist." (an empty list).
+        val gone = object : UploadsPageSource {
+            override suspend fun videos(channelId: String) = PageAnswer(emptyList(), "", 1_500)
+            override suspend fun live(channelId: String) = PageAnswer(null)
+            override suspend fun all(channelId: String) = PageAnswer(null)
+            override suspend fun shorts(channelId: String) = PageAnswer(null)
+        }
+        val r = SubscriptionRefresher(library, Feeds(), Nowhere(), gone) { clock }.refreshAll(manual = true)
+        assertEquals(1, r.fromPages)
+        val sub = library.subscription(a)!!
+        assertEquals(1, sub.missStreak)
+        assertEquals(clock - hour - day, sub.firstMissAt)
+        assertEquals(clock, sub.lastRefreshedAt)
+        // A feed that answers still ends the run of misses.
+        clock += hour
+        SubscriptionRefresher(library, Feeds(FeedResult.Ok(ChannelFeed(a, "One", emptyList()))), Nowhere(), gone) { clock }.refreshAll(manual = true)
+        assertEquals(0, library.subscription(a)!!.missStreak)
     }
 
     @Test
@@ -404,9 +523,43 @@ class FeedFallbackTest {
     fun `some feeds failing is not called YouTube's feeds being down`() {
         val r = SubscriptionRefresher.Result(refreshed = 8, failed = 0, asked = 10, feedsFailed = 2, fromPages = 2)
         assertEquals("Some feeds did not answer; 2 channels read from their pages", FeedRefreshText.message(r))
-        assertEquals("YouTube's feeds are down; 1 channel read from its page", FeedRefreshText.message(r.copy(refreshed = 0, asked = 1, feedsFailed = 1, fromPages = 1)))
+        assertEquals(
+            "YouTube's feeds are down; 1 channel read from its page",
+            FeedRefreshText.message(r.copy(refreshed = 0, asked = 1, feedsFailed = 1, fromPages = 1, feedsDown = true))
+        )
         assertNull(FeedRefreshText.message(SubscriptionRefresher.Result(refreshed = 3, failed = 0, asked = 3)))
         assertEquals("2 channels could not be refreshed (will retry)", FeedRefreshText.message(SubscriptionRefresher.Result(8, 2, asked = 10, feedsFailed = 2)))
+        // Down, and no page was tried (none due): nothing about the pages.
+        assertEquals(
+            "YouTube's feeds are down; showing saved videos (will retry)",
+            FeedRefreshText.message(SubscriptionRefresher.Result(0, 3, asked = 3, feedsFailed = 3, feedsDown = true))
+        )
+    }
+
+    @Test
+    fun `the clients tell an error answer from no answer at all`() = runBlocking {
+        fun answering(code: Int?): okhttp3.OkHttpClient = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            if (code == null) throw java.net.UnknownHostException("no connection")
+            okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(code).message("x")
+                .body("".toResponseBody(null)).build()
+        }.build()
+        assertEquals(FeedResult.Transient, SubscriptionFeedClient(answering(503), tries = 1).channel(nasa))
+        assertEquals(FeedResult.NotFound, SubscriptionFeedClient(answering(404), tries = 1).channel(nasa))
+        assertEquals(FeedResult.Unreachable, SubscriptionFeedClient(answering(null), tries = 1).channel(nasa))
+        assertTrue(FeedResult.Unreachable.failedForNow && FeedResult.Transient.failedForNow && !FeedResult.NotFound.failedForNow)
+        val none = UploadsPageClient(answering(null)) { "2.20251222" }.videos(nasa)
+        assertFalse(none.answered)
+        assertNull(none.entries)
+        val busy = UploadsPageClient(answering(503)) { "2.20251222" }.videos(nasa)
+        assertTrue(busy.answered)
+        assertNull(busy.entries)
+        // Test builds' switch: every feed "down" without asking YouTube.
+        try {
+            FeedTestSwitch.feedsDown = true
+            assertEquals(FeedResult.Transient, SubscriptionFeedClient(answering(null), tries = 1).channel(nasa))
+        } finally {
+            FeedTestSwitch.feedsDown = false
+        }
     }
 
     @Test
