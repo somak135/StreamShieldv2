@@ -40,7 +40,8 @@ private val SKIP_CHOICES = listOf(SponsorMode.SKIP, SponsorMode.BUTTON, SponsorM
  * the owner's selection): sponsor, self-promotion, subscribe reminders and the non-music part of
  * music videos are skipped automatically; intros, end cards and previews get a button; filler is
  * off; the highlight is a mark on the seek bar only (never skipped to). The chip names must match
- * `SPONSOR_NAMES` in shield.js (the page writes the chips; SponsorSettingsTest checks it).
+ * `SPONSOR_NAMES` in shield.js (the page writes the chips), and so must the colours and defaults
+ * (`SPONSOR_COLORS`, `SPONSOR_DEFAULT_MODES`; SponsorBlockTest compares them).
  */
 object SponsorCategories {
 

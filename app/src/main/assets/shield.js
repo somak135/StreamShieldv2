@@ -2817,6 +2817,13 @@
         return isFinite(d) && d > 0 ? Math.min(seg.e, d) : seg.e;
     }
 
+    // The <video> holds the video the parts are for, as far as its length tells (unknown: yes).
+    function sponsorVideoLoaded(video) {
+        var d = detailsFor(sponsor.videoId);
+        if (!d || !d.lengthSeconds || !isFinite(video.duration) || video.duration <= 0) return true;
+        return Math.abs(video.duration - d.lengthSeconds) <= 2;
+    }
+
     function chipsAllowed() {
         return pageSeen() && config.pageFull !== false && !config.pip && !adActive && isPlayerRole();
     }
@@ -2824,6 +2831,9 @@
     function checkSponsorSegments(video) {
         if (!video || adActive) return;
         var segs = sponsorSegmentsNow();
+        // m.youtube changes the address before the player holds the new video: the old one's
+        // time must not be taken for the new one's.
+        if (segs && !sponsorVideoLoaded(video)) segs = null;
         // Nothing to do on every timeupdate of a video without parts.
         if (!segs && !sponsorMute && !sponsorChip.kind) return;
         var t = video.currentTime;

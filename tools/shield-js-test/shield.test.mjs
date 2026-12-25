@@ -1516,6 +1516,15 @@ console.log('SponsorBlock: categories, Skip / Button / Off, Undo, seek-bar marks
     await sleep(600);
     const t = await page.evaluate(() => document.querySelector('video').currentTime);
     check('Another video\'s parts are ignored', t < 20, t);
+    // The address already names the video but the player still holds another one (its length
+    // differs from the video's): nothing is skipped on the old one's clock.
+    await page.evaluate(() => JSON.parse(JSON.stringify({ responseContext: {}, playabilityStatus: { status: 'OK' },
+        videoDetails: { videoId: 'abc123def45', title: 'Test video', lengthSeconds: '300' } })));
+    await page.evaluate(() => window.__streamShield.setSponsorSegments('abc123def45', [{ s: 12, e: 22, c: 'sponsor', a: 'skip', id: 'c' }]));
+    await page.evaluate(() => { document.querySelector('video').currentTime = 12.5; });
+    await sleep(600);
+    const t2 = await page.evaluate(() => document.querySelector('video').currentTime);
+    check('Not skipped while the player holds a video of another length', t2 < 22, t2);
     await context.close();
 }
 {
