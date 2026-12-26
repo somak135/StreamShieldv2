@@ -31,6 +31,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddToQueue
+import androidx.compose.material.icons.filled.QueuePlayNext
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Download
@@ -96,6 +100,7 @@ import com.example.recommend.YtmShelf
 import com.example.ui.DownloadTarget
 import com.example.ui.downloadTargetOf
 import com.example.ui.MusicBrowsePage
+import com.example.ui.MusicPlaylistCard
 import com.example.ui.components.AppTopBar
 import com.example.ui.components.ChipRow
 import com.example.ui.components.EmptyState
@@ -113,8 +118,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
  * YouTube Music, mood chips, then shelves. First the app's own, from the songs played here:
  * Speed dial (3 x 3 tiles, swipe for more), Quick picks (the music "For you", see
  * MusicForYouRule), Liked songs (newest like first, when there is one), Mixed for you (radios),
- * Forgotten favorites, New releases from your artists.
- * Then YouTube Music's own home shelves (signed out; YouTubeMusicHome), more as it is scrolled.
+ * Forgotten favorites, New releases from your artists, Your playlists (the app's YouTube Music
+ * playlists; YouTube's own are in the You tab). Then YouTube Music's own home shelves (signed out; YouTubeMusicHome), more as it is scrolled.
  * A mood chip shows YouTube Music's home for that mood. Songs play in YouTube Music, whose page
  * then fills the tab (Back, or the tab, returns here). The compass opens Explore, YouTube Music's
  * own Explore page and the pages under it, drawn over this home ([browse]). The chart icon opens
@@ -170,8 +175,20 @@ fun MusicScreen(
     recapScreen: RecapScreenState? = null,
     /** What the Recap can do; null: no Recap (no button in the top bar). */
     recapActions: RecapActions? = null,
+    /** The app's YouTube Music playlists, newest first ("Your playlists"). */
+    musicPlaylists: List<MusicPlaylistCard> = emptyList(),
+    onOpenPlaylist: (Long) -> Unit = {},
+    /** "+" on Your playlists: a new (empty) YouTube Music playlist of this name. */
+    onCreatePlaylist: (String) -> Unit = {},
+    /** The Liked songs shelf's arrow: the Liked songs screen. */
+    onOpenLikedSongs: () -> Unit = {},
+    /** Play next / Add to queue / Save to playlist in the songs' menus; null: not offered. */
+    songActions: SongMenuActions? = null,
+    /** A music playlist or Liked songs, drawn over this home (null: none). */
+    listOverlay: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    var creatingPlaylist by rememberSaveable { mutableStateOf(false) }
     var searching by rememberSaveable { mutableStateOf(false) }
     val now = remember(history, forYouGeneration) { System.currentTimeMillis() }
     val songs = remember(history) {
@@ -277,8 +294,9 @@ fun MusicScreen(
                                         zoom = SONG_ZOOM,
                                         title = s.title,
                                         subtitle = artistName(s.artist),
-                                        menu = listOfNotNull(
+                                        menu = songQueueActions(target, songActions) + listOfNotNull(
                                             likeSongAction(target, s.videoId in likedIds, onToggleLike),
+                                            songActions?.let { a -> MenuAction("Save to playlist", Icons.AutoMirrored.Filled.PlaylistAdd) { a.saveTo(target) } },
                                             MenuAction("Download", Icons.Default.Download) { onDownload(target) },
                                             MenuAction("Not interested", Icons.Default.ThumbDown) { onNotInterested(s) },
                                             blockChannelAction(target, block)
@@ -312,7 +330,7 @@ fun MusicScreen(
                 if (likedSongs.isNotEmpty()) {
                     item(key = "liked_songs") {
                         Column {
-                            ShelfHeader("Liked songs")
+                            ShelfHeader("Liked songs", onMore = onOpenLikedSongs)
                             SongColumns(
                                 rows = likedSongs.map { s ->
                                     // The library's names (YouTube Music's when liked on its page).
@@ -323,8 +341,9 @@ fun MusicScreen(
                                         zoom = SONG_ZOOM,
                                         title = s.title,
                                         subtitle = artistName(s.channelName),
-                                        menu = listOf(
+                                        menu = songQueueActions(target, songActions) + listOfNotNull(
                                             likeSongAction(target, true, onToggleLike),
+                                            songActions?.let { a -> MenuAction("Save to playlist", Icons.AutoMirrored.Filled.PlaylistAdd) { a.saveTo(target) } },
                                             MenuAction("Download", Icons.Default.Download) { onDownload(target) }
                                         ),
                                         onClick = { onPlaySong(s.videoId, RecLog.SURFACE_LIKED_SONGS) }
@@ -332,6 +351,16 @@ fun MusicScreen(
                                 }
                             )
                         }
+                    }
+                }
+                item(key = "your_playlists") {
+                    Column {
+                        ShelfHeader("Your playlists", action = {
+                            IconButton(onClick = { creatingPlaylist = true }, modifier = Modifier.size(32.dp).testTag("music_new_playlist")) {
+                                Icon(Icons.Default.Add, contentDescription = "New playlist")
+                            }
+                        })
+                        PlaylistShelf(musicPlaylists, onOpenPlaylist, onNew = { creatingPlaylist = true })
                     }
                 }
                 if (radios.isNotEmpty()) {
@@ -402,6 +431,8 @@ fun MusicScreen(
             )
         }
 
+        listOverlay?.invoke()
+
         if (recapScreen != null && recapActions != null) {
             RecapScreen(
                 state = recapScreen,
@@ -431,6 +462,71 @@ fun MusicScreen(
             )
         }
     }
+    if (creatingPlaylist) {
+        NameDialog("New playlist", "", "Create", onConfirm = { name ->
+            onCreatePlaylist(name)
+            creatingPlaylist = false
+        }, onDismiss = { creatingPlaylist = false })
+    }
+}
+
+/** What a song's ⋮ in the Music tab can do besides liking and downloading (YouTube Music's queue, the app's playlists). */
+class SongMenuActions(
+    val playNext: (DownloadTarget) -> Unit,
+    val addToQueue: (DownloadTarget) -> Unit,
+    val saveTo: (DownloadTarget) -> Unit
+)
+
+/** "Play next" and "Add to queue" for a song (YouTube Music's own queue), first in its menu as there. */
+private fun songQueueActions(song: DownloadTarget, actions: SongMenuActions?): List<MenuAction> =
+    if (actions == null) emptyList() else listOf(
+        MenuAction("Play next", Icons.Default.QueuePlayNext) { actions.playNext(song) },
+        MenuAction("Add to queue", Icons.Default.AddToQueue) { actions.addToQueue(song) }
+    )
+
+/**
+ * "Your playlists": the app's YouTube Music playlists as YouTube Music's cards (the first songs'
+ * covers, the name, the number of songs); without any, one tile that makes the first.
+ */
+@Composable
+private fun PlaylistShelf(cards: List<MusicPlaylistCard>, onOpen: (Long) -> Unit, onNew: () -> Unit) {
+    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (cards.isEmpty()) {
+            item(key = "new_playlist_tile") {
+                Column(modifier = Modifier.width(150.dp).clickable(onClick = onNew).testTag("music_new_playlist_tile")) {
+                    Box(
+                        modifier = Modifier
+                            .size(150.dp)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(6.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(48.dp))
+                    }
+                    Text("New playlist", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 6.dp))
+                }
+            }
+        }
+        items(cards.size, key = { cards[it].id }) { i ->
+            val card = cards[i]
+            Column(modifier = Modifier.width(150.dp).clickable { onOpen(card.id) }.testTag("music_playlist_${card.id}")) {
+                PlaylistCover(card.coverIds, 150.dp)
+                Text(
+                    card.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+                Text(
+                    if (card.songCount == 1) "Playlist \u2022 1 song" else "Playlist \u2022 ${card.songCount} songs",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+        }
+    }
 }
 
 /** Song pictures are YouTube's 4:3 video thumbnails; zoomed so the square shows the cover. */
@@ -448,7 +544,13 @@ private fun likeSongAction(song: DownloadTarget, liked: Boolean, onToggle: (Down
 private fun artistName(name: String): String = name.trim().removeSuffix(" - Topic")
 
 @Composable
-internal fun ShelfHeader(title: String, strapline: String = "", trailing: String = "", onMore: (() -> Unit)? = null) {
+internal fun ShelfHeader(
+    title: String,
+    strapline: String = "",
+    trailing: String = "",
+    onMore: (() -> Unit)? = null,
+    action: (@Composable () -> Unit)? = null
+) {
     Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 10.dp)) {
         if (strapline.isNotBlank()) {
             Text(strapline.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -463,6 +565,7 @@ internal fun ShelfHeader(title: String, strapline: String = "", trailing: String
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "More")
                 }
             }
+            action?.invoke()
         }
     }
 }

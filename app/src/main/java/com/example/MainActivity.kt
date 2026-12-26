@@ -174,6 +174,12 @@ import com.example.ui.screens.BrowserScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.MusicScreen
+import com.example.ui.screens.MusicListActions
+import com.example.ui.screens.MusicPlaylistScreen
+import com.example.ui.screens.SongMenuActions
+import com.example.ui.MusicListRoute
+import com.example.data.PlaylistKind
+import com.example.data.PlaylistKindRule
 import com.example.ui.screens.RecapActions
 import com.example.ui.screens.PipStats
 import com.example.ui.screens.SubscriptionsScreen
@@ -380,7 +386,12 @@ class MainActivity : ComponentActivity() {
         requestNotificationPermissionOnce()
         // Native screens ask for pages through the view model; the WebView lives here.
         // Videos open inside the loaded YouTube page when possible (no reload), else load.
-        lifecycleScope.launch { viewModel.openUrlRequests.collect { open -> browser.open(open.url, seekIfShown = open.seekIfShown) } }
+        lifecycleScope.launch { viewModel.openUrlRequests.collect { open -> browser.open(open.url, seekIfShown = open.seekIfShown, then = open.then) } }
+        // Songs into YouTube Music's own queue (Play next / Add to queue of the app's music lists);
+        // with no YouTube Music page to take them, they play.
+        lifecycleScope.launch {
+            viewModel.musicQueueRequests.collect { request -> browser.musicQueueAdd(request) { viewModel.onMusicQueueRefused(request) } }
+        }
         // Queued videos (the play queue) open the same way, also with the app hidden.
         lifecycleScope.launch { viewModel.queueOpenRequests.collect { url -> browser.open(url, autoStart = true) } }
         // Ask: the page loads a video's captions; a time in an answer jumps the video.
@@ -1451,7 +1462,7 @@ fun StreamShieldApp(
                                         val recapScreen by viewModel.recap.screen.collectAsStateWithLifecycle()
                                         PullToRefreshContainer(
                                             // On Explore, pulling down reloads the page shown; on the Recap, reads it again.
-                                            refreshing = if (recapScreen != null) {
+                                            refreshing = if (recapScreen != null || viewModel.musicList.value != null) {
                                                 false
                                             } else {
                                                 musicBrowse.lastOrNull()?.let { it.loading && it.page != null } ?: musicRefreshing
@@ -1459,6 +1470,7 @@ fun StreamShieldApp(
                                             onRefresh = {
                                                 val top = musicBrowse.lastOrNull()
                                                 when {
+                                                    viewModel.musicList.value != null -> Unit
                                                     recapScreen != null -> viewModel.recap.reload()
                                                     top != null -> viewModel.loadMusicBrowse(top.key, force = true)
                                                     else -> viewModel.refreshMusicHome()
@@ -1471,6 +1483,16 @@ fun StreamShieldApp(
                                             // Liked songs and the menus' Add / Remove from liked songs.
                                             val likedSongs by viewModel.likedSongs.collectAsStateWithLifecycle()
                                             val likedIds by viewModel.likedIds.collectAsStateWithLifecycle()
+                                            // The app's YouTube Music playlists, and one of them (or Liked songs) open.
+                                            val musicPlaylists by viewModel.musicPlaylists.collectAsStateWithLifecycle()
+                                            val musicList by viewModel.musicList.collectAsStateWithLifecycle()
+                                            val songActions = remember {
+                                                SongMenuActions(
+                                                    playNext = { song -> viewModel.musicPlayNext(listOf(song.videoId)) },
+                                                    addToQueue = { song -> viewModel.musicAddToQueue(listOf(song.videoId)) },
+                                                    saveTo = viewModel::saveSongToPlaylist
+                                                )
+                                            }
                                             MusicScreen(
                                                 // Speed dial, radios and forgotten favorites, as Home's Watched chip.
                                                 history = remember(history, contentFilter) { contentFilter.watched(history) },
@@ -1507,6 +1529,12 @@ fun StreamShieldApp(
                                                 recapCard = recapCard,
                                                 recapScreen = recapScreen,
                                                 recapActions = recapActions,
+                                                musicPlaylists = musicPlaylists,
+                                                onOpenPlaylist = viewModel::openMusicPlaylist,
+                                                onCreatePlaylist = viewModel::createMusicPlaylist,
+                                                onOpenLikedSongs = viewModel::openLikedSongs,
+                                                songActions = songActions,
+                                                listOverlay = musicList?.let { route -> { MusicListOverlay(viewModel, route, playlists, likedIds) } },
                                                 modifier = Modifier.fillMaxSize()
                                             )
                                         }
@@ -1952,7 +1980,10 @@ fun StreamShieldApp(
     if (showActionsSheet && !isInPipMode) {
         VideoActionsSheet(
             actions = currentActions,
-            playlists = playlists,
+            // YouTube's playlists for a video page, YouTube Music's for a song (PlaylistKindRule).
+            playlists = remember(playlists, videoState.isMusicPage) {
+                PlaylistKindRule.shownIn(playlists, viewModel.currentSaveKind, withWatchLater = false)
+            },
             onDismiss = viewModel::dismissActionsSheet,
             onToggleSubscribe = viewModel::toggleSubscribeCurrent,
             onToggleLike = viewModel::toggleLikeCurrent,
@@ -2008,6 +2039,22 @@ fun StreamShieldApp(
                 video = target,
                 canDownload = false,
                 startWithPlaylists = true
+            )
+        }
+    }
+
+    // "Save to playlist" of a song (YouTube Music's own ⋮ menus, the Music tab's song menus): the
+    // app's sheet of YouTube Music playlists only, never YouTube's (PlaylistKindRule).
+    val musicSaveTarget by viewModel.musicSaveTarget.collectAsStateWithLifecycle()
+    musicSaveTarget?.let { target ->
+        if (!isInPipMode) {
+            ItemMenuSheet(
+                actions = emptyList(),
+                onDismiss = viewModel::closeMusicSave,
+                video = target,
+                canDownload = false,
+                startWithPlaylists = true,
+                kind = PlaylistKind.MUSIC
             )
         }
     }
@@ -2151,5 +2198,51 @@ private fun LyricsSheetHost(
         onSeek = onSeek,
         onTogglePlay = { PlaybackCommands.send(PlaybackCommand.TOGGLE) },
         onRetry = viewModel::retryLyrics
+    )
+}
+
+/**
+ * One of the app's YouTube Music playlists, or Liked songs, over the Music tab's home
+ * ([MusicPlaylistScreen]); its songs play in YouTube Music's queue (StreamShieldViewModel's
+ * music playlists functions).
+ */
+@Composable
+private fun MusicListOverlay(
+    viewModel: StreamShieldViewModel,
+    route: MusicListRoute,
+    playlists: List<com.example.data.PlaylistSummary>,
+    likedIds: Set<String>
+) {
+    val liked = route == MusicListRoute.LikedSongs
+    val playlistId = (route as? MusicListRoute.Playlist)?.id
+    val songs by remember(route) {
+        if (playlistId != null) viewModel.playlistItemsFlow(playlistId) else viewModel.allLikedSongs
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val title = if (liked) "Liked songs" else playlists.firstOrNull { it.id == playlistId }?.name ?: "Playlist"
+    val actions = remember(route, title) {
+        MusicListActions(
+            play = { list, start -> viewModel.playMusicList(list, title, start) },
+            shuffle = { list -> viewModel.shuffleMusicList(list, title) },
+            playNext = { ids -> viewModel.musicPlayNext(ids, title) },
+            addToQueue = { ids -> viewModel.musicAddToQueue(ids, title) },
+            radio = { list -> viewModel.musicListRadio(list, title) },
+            songRadio = viewModel::playRadio,
+            downloadAll = viewModel::downloadSongs,
+            download = { target -> viewModel.requestDownload(target) },
+            remove = { song -> if (liked) viewModel.unlikeSong(song) else viewModel.removeFromPlaylist(song.playlistId, song.videoId) },
+            move = viewModel::moveMusicPlaylistItem,
+            toggleLike = viewModel::toggleLikedSong,
+            saveTo = viewModel::saveSongToPlaylist,
+            rename = playlistId?.let { id -> { name: String -> viewModel.renamePlaylist(id, name) } },
+            delete = playlistId?.let { id -> { viewModel.deletePlaylist(id) } }
+        )
+    }
+    MusicPlaylistScreen(
+        title = title,
+        songs = songs,
+        likedIds = likedIds,
+        onBack = viewModel::closeMusicList,
+        actions = actions,
+        likedSongs = liked
     )
 }

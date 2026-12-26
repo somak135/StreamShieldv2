@@ -128,8 +128,8 @@ class SyncStorageTest {
         assertFalse(dao.get("pl", syncId)!!.x)
         repo.renamePlaylist(id, "Mix 2")
         repo.rememberVideo("vid00000003", "Song", "UCbbbbbbbbbbbbbbbbbbbbbb", "Band", 200, 0, true)
-        repo.addToPlaylist(id, "vid00000003")
-        repo.addToPlaylist(id, "vid00000004")
+        repo.addToPlaylist(id, "vid00000003", PlaylistKind.MUSIC)
+        repo.addToPlaylist(id, "vid00000004", PlaylistKind.MUSIC)
         assertFalse(dao.get("pli", "$syncId|vid00000003")!!.x)
         repo.toggleBuiltIn(BuiltInPlaylist.WATCH_LATER, "vid00000003", currentlyIn = false)
         assertFalse(dao.get("pli", "WATCH_LATER|vid00000003")!!.x)
@@ -179,7 +179,7 @@ class SyncStorageTest {
         clock += 1_000
         repo.recordProgress("vid00000001", 10, 100, false, newSession = true)
         repo.recordProgress("vid00000002", 20, 100, false, newSession = true)
-        val id = repo.createPlaylist("Mix")
+        val id = repo.createPlaylist("Mix", PlaylistKind.VIDEO)
         val syncId = dao.syncIdFor(id)!!
         clock += 60_000
         repo.renamePlaylist(id, "Mix 2") // a version newer than the playlist's own time

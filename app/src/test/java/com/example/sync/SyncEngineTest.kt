@@ -201,7 +201,7 @@ class SyncEngineTest {
         val onA = a.repo.createPlaylist("Road trip", PlaylistKind.MUSIC)
         for (v in listOf("vid00000001", "vid00000002", "vid00000003")) {
             a.repo.rememberVideo(v, "Song $v", chan1, "Band", 200, 0, true)
-            a.repo.addToPlaylist(onA, v)
+            a.repo.addToPlaylist(onA, v, PlaylistKind.MUSIC)
         }
         syncAll(a, b)
         val onB = b.playlistId("Road trip")!!
@@ -217,7 +217,7 @@ class SyncEngineTest {
         assertEquals(listOf("vid00000001", "vid00000003", "vid00000002"), a.items(onA))
 
         tick()
-        a.repo.addToPlaylist(onA, "vid00000004")
+        a.repo.addToPlaylist(onA, "vid00000004", PlaylistKind.MUSIC)
         b.repo.removeFromPlaylist(onB, "vid00000001")
         syncAll(a, b)
         assertEquals(listOf("vid00000003", "vid00000002", "vid00000004"), a.items(onA))
@@ -303,14 +303,14 @@ class SyncEngineTest {
         val b = Phone("Laptop B")
         a.watch("vid00000001", 100)
         a.repo.subscribe(chan1, "Channel one")
-        a.repo.createPlaylist("Mine")
+        a.repo.createPlaylist("Mine", PlaylistKind.VIDEO)
         a.repo.recordSearch("lofi")
         tick()
         b.watch("vid00000001", 200)
         b.watch("vid00000002", 50)
         b.repo.subscribe(chan2, "Channel two")
-        val theirs = b.repo.createPlaylist("Theirs")
-        b.repo.addToPlaylist(theirs, "vid00000002")
+        val theirs = b.repo.createPlaylist("Theirs", PlaylistKind.VIDEO)
+        b.repo.addToPlaylist(theirs, "vid00000002", PlaylistKind.VIDEO)
         b.repo.toggleBuiltIn(BuiltInPlaylist.LIKED, "vid00000002", currentlyIn = false)
 
         assertTrue(a.engine.startNew(url).ok)
@@ -663,7 +663,7 @@ class SyncEngineTest {
     @Test
     fun `duplicate and out of order batches end the same`() = runBlocking {
         val (a, b) = space("Phone A", "Laptop B")
-        val onA = a.repo.createPlaylist("List")
+        val onA = a.repo.createPlaylist("List", PlaylistKind.VIDEO)
         syncAll(a, b)
         val onB = b.playlistId("List")!!
         // B renames while it cannot send; A renames later and sends first.
@@ -1152,8 +1152,8 @@ class SyncEngineTest {
         a.repo.subscribe(chan2, "Channel two")
         a.sync()
         tick()
-        val mix = b.repo.createPlaylist("Mix")
-        b.repo.addToPlaylist(mix, "vid00000001")
+        val mix = b.repo.createPlaylist("Mix", PlaylistKind.VIDEO)
+        b.repo.addToPlaylist(mix, "vid00000001", PlaylistKind.VIDEO)
         b.sync()
         tick()
         b.watch("vid00000002", 50)
@@ -1531,10 +1531,10 @@ class SyncEngineTest {
         val (a, b) = space("Phone A", "Laptop B")
         a.repo.subscribe(chan1, "Channel one")
         a.watch("vid00000003", 30)
-        val mine = a.repo.createPlaylist("Mine")
-        a.repo.addToPlaylist(mine, "vid00000001")
+        val mine = a.repo.createPlaylist("Mine", PlaylistKind.VIDEO)
+        a.repo.addToPlaylist(mine, "vid00000001", PlaylistKind.VIDEO)
         tick()
-        a.repo.addToPlaylist(mine, "vid00000002")
+        a.repo.addToPlaylist(mine, "vid00000002", PlaylistKind.VIDEO)
         tick(60_000)
         a.repo.renamePlaylist(mine, "Mine 2") // a version newer than the playlist's own time
         syncAll(a, b)
@@ -1596,8 +1596,8 @@ class SyncEngineTest {
         a.repo.subscribe(chan1, "Channel one")
         a.watch("vid00000001", 10)
         a.watch("vid00000003", 30)
-        val old = a.repo.createPlaylist("Old list")
-        a.repo.addToPlaylist(old, "vid00000002")
+        val old = a.repo.createPlaylist("Old list", PlaylistKind.VIDEO)
+        a.repo.addToPlaylist(old, "vid00000002", PlaylistKind.VIDEO)
         a.repo.toggleBuiltIn(BuiltInPlaylist.LIKED, "vid00000002", currentlyIn = false)
         a.repo.recordSearch("lofi")
         a.repo.setFeedback(chan2, FeedbackType.HIDE_CHANNEL, true)

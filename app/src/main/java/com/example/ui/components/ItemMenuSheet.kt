@@ -45,6 +45,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.BuiltInPlaylist
+import com.example.data.PlaylistKind
+import com.example.data.PlaylistKindRule
 import com.example.data.PlaylistSummary
 import com.example.ui.DownloadTarget
 import com.example.ui.PlayQueueRule
@@ -63,8 +65,10 @@ class VideoMenuActions(
     val playlists: StateFlow<List<PlaylistSummary>>,
     val playlistsContaining: (videoId: String) -> Flow<List<Long>>,
     val toggleWatchLater: (DownloadTarget, currentlyIn: Boolean) -> Unit,
-    val togglePlaylist: (DownloadTarget, playlistId: Long, currentlyIn: Boolean) -> Unit,
-    val createPlaylist: (DownloadTarget, name: String) -> Unit,
+    /** A Save sheet checkbox; the last argument is the sheet's kind (PlaylistKindRule). */
+    val togglePlaylist: (DownloadTarget, playlistId: Long, currentlyIn: Boolean, PlaylistKind) -> Unit,
+    /** A Save sheet's "New playlist": one of the sheet's kind with the video in it. */
+    val createPlaylist: (DownloadTarget, name: String, PlaylistKind) -> Unit,
     val download: (DownloadTarget) -> Unit,
     val share: (DownloadTarget) -> Unit,
     val playNext: ((DownloadTarget) -> Unit)? = null,
@@ -108,7 +112,9 @@ private const val ADD_TO_QUEUE = "Add to queue"
  * The ⋮ menu as a sheet from the bottom, like the YouTube app's: for a [video], its standard
  * actions ([LocalVideoMenuActions]; no download when [canDownload] is false, e.g. live) above
  * the item's own [actions] ("Not interested", "Remove"...). [startWithPlaylists]: opens on the
- * playlist list ("Save video to…"; a Short's "Save to playlist" in the Shorts tab).
+ * playlist list ("Save video to…"; a Short's "Save to playlist" in the Shorts tab). [kind]: the
+ * surface it was opened from, whose playlists it lists and makes (PlaylistKindRule): YouTube's
+ * (with Watch later) or YouTube Music's ("Save song to…", a song's Save to playlist).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -117,7 +123,8 @@ fun ItemMenuSheet(
     onDismiss: () -> Unit,
     video: DownloadTarget? = null,
     canDownload: Boolean = true,
-    startWithPlaylists: Boolean = false
+    startWithPlaylists: Boolean = false,
+    kind: PlaylistKind = PlaylistKind.VIDEO
 ) {
     val videoActions = if (video != null) LocalVideoMenuActions.current else null
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -148,19 +155,19 @@ fun ItemMenuSheet(
                 val laterId = playlists.firstOrNull { it.builtIn == BuiltInPlaylist.WATCH_LATER.name }?.id
                 if (choosingPlaylist) {
                     Text(
-                        "Save video to…",
+                        if (kind == PlaylistKind.MUSIC) "Save song to…" else "Save video to…",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 8.dp)
                     )
-                    playlists.filter { it.builtIn == null || it.id == laterId }.forEach { playlist ->
+                    PlaylistKindRule.shownIn(playlists, kind, withWatchLater = true).forEach { playlist ->
                         val inList = playlist.id in inLists
                         SheetRow(
                             icon = if (inList) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
                             label = if (playlist.id == laterId) "Watch later" else playlist.name,
                             highlighted = inList,
                             testTag = "menu_playlist_${playlist.id}"
-                        ) { videoActions.togglePlaylist(video, playlist.id, inList) }
+                        ) { videoActions.togglePlaylist(video, playlist.id, inList, kind) }
                     }
                     SheetRow(Icons.Default.Add, "New playlist", testTag = "menu_new_playlist") { creating = true }
                 } else {
@@ -202,7 +209,7 @@ fun ItemMenuSheet(
     }
     if (creating && video != null && videoActions != null) {
         NameDialog("New playlist", "", "Create", onConfirm = {
-            videoActions.createPlaylist(video, it)
+            videoActions.createPlaylist(video, it, kind)
             creating = false
             close()
         }, onDismiss = { creating = false })

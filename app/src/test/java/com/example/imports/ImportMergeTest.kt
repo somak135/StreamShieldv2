@@ -154,8 +154,8 @@ class ImportMergeTest {
     @Test
     fun `built-in lists, Favorites as its own playlist, playlists found again by name`() = runBlocking {
         val dao = db.libraryDao()
-        val chill = library.createPlaylist("Chill")
-        library.addToPlaylist(chill, GANGNAM)
+        val chill = library.createPlaylist("Chill", PlaylistKind.VIDEO)
+        library.addToPlaylist(chill, GANGNAM, PlaylistKind.VIDEO)
         val result = import(
             ImportFixtures.watchLaterCsv.toByteArray() to "Watch later-videos.csv",
             ImportFixtures.freeTubePlaylists.toByteArray() to "playlists.db",
@@ -290,7 +290,7 @@ class ImportMergeTest {
         val seeds = com.example.recommend.ForYouRule.seedPool(user.watches, clock).map { it.first.videoId }
         assertFalse(LOFI_LIVE in seeds)
         // The app's own saves still count as now.
-        library.addToPlaylist(favourites.id, GANGNAM)
+        library.addToPlaylist(favourites.id, GANGNAM, PlaylistKind.VIDEO)
         assertEquals(clock, dao.allPlaylistItems().single { it.videoId == GANGNAM }.addedAt)
     }
 

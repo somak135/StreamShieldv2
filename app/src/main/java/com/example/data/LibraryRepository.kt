@@ -39,6 +39,10 @@ class LibraryRepository(
     fun playlistsContaining(videoId: String): Flow<List<Long>> = dao.observePlaylistsContaining(videoId)
     /** The Liked list's songs, newest like first (the Music tab's Liked songs). */
     fun likedSongs(limit: Int = LIKED_SONGS_LIMIT): Flow<List<PlaylistVideo>> = dao.observeLikedSongs(limit)
+    /** The Liked list without its songs, in its order (the You tab's Liked videos). */
+    fun likedVideos(): Flow<List<PlaylistVideo>> = dao.observeLikedVideos()
+    /** The YouTube Music playlists' songs in order, for the Music tab's playlist cards. */
+    val musicPlaylistEntries: Flow<List<MusicPlaylistEntry>> = dao.observeMusicPlaylistEntries()
     fun recentSearches(limit: Int = 8): Flow<List<SearchHistoryEntity>> = dao.observeRecentSearches(limit)
     fun feedbackTargets(type: FeedbackType): Flow<List<String>> = dao.observeFeedbackTargets(type.name)
 
@@ -263,20 +267,28 @@ class LibraryRepository(
         return dao.getBuiltInPlaylist(builtIn.name)?.id ?: -1L
     }
 
-    /** Adds or removes [videoId] from a built-in list; returns true if it is now in the list. */
-    suspend fun toggleBuiltIn(builtIn: BuiltInPlaylist, videoId: String, currentlyIn: Boolean): Boolean {
+    /**
+     * Adds or removes [videoId] from a built-in list; returns true if it is now in the list.
+     * [from]: the surface's kind (Watch later takes YouTube's only, [PlaylistKindRule]).
+     */
+    suspend fun toggleBuiltIn(
+        builtIn: BuiltInPlaylist,
+        videoId: String,
+        currentlyIn: Boolean,
+        from: PlaylistKind = PlaylistKind.VIDEO
+    ): Boolean {
         val id = builtInPlaylistId(builtIn)
         if (id < 0) return false
         return if (currentlyIn) {
             removeFromPlaylist(id, videoId)
             false
         } else {
-            addToPlaylist(id, videoId)
-            true
+            addToPlaylist(id, videoId, from)
         }
     }
 
-    suspend fun createPlaylist(name: String, kind: PlaylistKind = PlaylistKind.VIDEO): Long {
+    /** A playlist of the user's own; [kind] is fixed for good (YouTube's or YouTube Music's, [PlaylistKindRule]). */
+    suspend fun createPlaylist(name: String, kind: PlaylistKind): Long {
         val id = dao.insertPlaylist(PlaylistEntity(name = name.trim().take(80), kind = kind.name, builtIn = null, createdAt = now()))
         sync.playlistChanged(id)
         return id
@@ -292,11 +304,26 @@ class LibraryRepository(
         dao.deletePlaylist(id)
     }
 
-    suspend fun addToPlaylist(playlistId: Long, videoId: String) {
+    /**
+     * Appends [videoId] to a playlist, saved from a surface of [from]'s kind. Returns false, and
+     * changes nothing, for a playlist of the other kind (a YouTube video never goes into a YouTube
+     * Music playlist, nor a song from YouTube Music into a YouTube one: [PlaylistKindRule]) or one
+     * that is gone.
+     */
+    suspend fun addToPlaylist(playlistId: Long, videoId: String, from: PlaylistKind): Boolean {
+        val playlist = dao.getPlaylist(playlistId) ?: return false
+        if (!PlaylistKindRule.accepts(playlist, from)) return false
         sync.playlistItemsChanging(playlistId)
         dao.appendToPlaylist(playlistId, videoId, now())
         sync.playlistItemChanged(playlistId, videoId)
+        return true
     }
+
+    /** The name of playlist [playlistId] (null: no such playlist). */
+    suspend fun playlistName(playlistId: Long): String? = dao.getPlaylist(playlistId)?.name
+
+    /** The kind of playlist [playlistId] (null: no such playlist). */
+    suspend fun playlistKind(playlistId: Long): PlaylistKind? = dao.getPlaylist(playlistId)?.let { PlaylistKind.of(it.kind) }
 
     suspend fun removeFromPlaylist(playlistId: Long, videoId: String) {
         dao.removeFromPlaylist(playlistId, videoId)
@@ -330,6 +357,23 @@ class LibraryRepository(
         dao.setItemPosition(b.playlistId, b.videoId, posA)
         sync.playlistItemChanged(a.playlistId, a.videoId)
         sync.playlistItemChanged(b.playlistId, b.videoId)
+    }
+
+    /**
+     * Moves the entry at [from] to [to] (an Edit screen's drag): the list is numbered again in its
+     * new order, and only entries whose place changed are written (and recorded for sync).
+     */
+    suspend fun moveInPlaylistTo(items: List<PlaylistVideo>, from: Int, to: Int) {
+        if (from !in items.indices || to !in items.indices || from == to) return
+        val order = items.toMutableList()
+        order.add(to, order.removeAt(from))
+        sync.playlistItemsChanging(items[from].playlistId)
+        order.forEachIndexed { i, item ->
+            if (item.position != i) {
+                dao.setItemPosition(item.playlistId, item.videoId, i)
+                sync.playlistItemChanged(item.playlistId, item.videoId)
+            }
+        }
     }
 
     // ---- feedback & search -------------------------------------------------------------------

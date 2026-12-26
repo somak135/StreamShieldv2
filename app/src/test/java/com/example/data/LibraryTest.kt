@@ -688,9 +688,9 @@ class LibraryTest {
 
         repo.ensureBuiltInPlaylists()
         val liked = repo.builtInPlaylistId(BuiltInPlaylist.LIKED)
-        repo.addToPlaylist(liked, "short000001")
-        repo.addToPlaylist(liked, "video000001")
-        repo.addToPlaylist(liked, "unknown0001")
+        repo.addToPlaylist(liked, "short000001", PlaylistKind.VIDEO)
+        repo.addToPlaylist(liked, "video000001", PlaylistKind.VIDEO)
+        repo.addToPlaylist(liked, "unknown0001", PlaylistKind.VIDEO)
         assertEquals(
             mapOf("short000001" to true, "video000001" to false, "unknown0001" to false),
             repo.playlistVideos(liked).first().associate { it.videoId to it.isShort }
@@ -764,9 +764,9 @@ class LibraryTest {
         val laterId = repo.builtInPlaylistId(BuiltInPlaylist.WATCH_LATER)
         assertTrue(repo.toggleBuiltIn(BuiltInPlaylist.WATCH_LATER, "vid00000001", currentlyIn = false))
         assertNotNull(db.libraryDao().getPlaylist(laterId))
-        val custom = repo.createPlaylist("Mix")
-        repo.addToPlaylist(custom, "vid00000001")
-        repo.addToPlaylist(custom, "vid00000002")
+        val custom = repo.createPlaylist("Mix", PlaylistKind.VIDEO)
+        repo.addToPlaylist(custom, "vid00000001", PlaylistKind.VIDEO)
+        repo.addToPlaylist(custom, "vid00000002", PlaylistKind.VIDEO)
         repo.deletePlaylist(laterId) // built-in: ignored
         assertNotNull(db.libraryDao().getPlaylist(laterId))
         db.close()
