@@ -1745,6 +1745,16 @@ installs on a phone over USB.
     is its own flow, collected while the tab shows (a join on `videos` re-ran on every progress write).
   - Testing: each emulator its own `adb forward` port (a forward silently moves to the last device
     that asked).
+  - **Older versions' playlists** (`data/LegacyPlaylistKinds.kt`): builds up to 51 stored kind MUSIC
+    for a playlist made from a music video on regular YouTube (from `video.isMusic`), though no
+    YouTube Music surface made playlists then. On the first start of a version with the pass
+    (ViewModel start, IO, before `ensureBuiltInPlaylists`) every user playlist stored as MUSIC becomes
+    VIDEO through `LibraryRepository.makeMusicPlaylistsYouTubes`, each recorded for sync like a rename
+    (no SPEC change). Once only: flag `legacy_music_made_video` in SharedPreferences `playlist_kinds`,
+    kept in Android's Auto Backup on purpose (it must travel with the database it describes). The
+    app's backup files now carry `"playlistKindsBySurface": true`; a file without it restores its
+    MUSIC user playlists as VIDEO. Known limit: two app devices updated at different times can turn a
+    real music playlist made in between into a YouTube one (the extension never runs the pass).
 - **Swipe down on the song screen** (26 Dec 2026, the owner's request; `browser/MusicSwipe.kt`,
   `browser/PullDownRule.kt`, `PlayerDragLayout` music mode, `shield.js` `musicSwipeStart` /
   `onMusicSwipeCandidate` / `quickMusicBack`, `MainActivity` `musicSlide` / `musicFade` /
