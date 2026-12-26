@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Looper
 import android.text.TextPaint
+import androidx.core.content.FileProvider
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.PlayEventEntity
@@ -27,12 +28,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowLog
 import java.io.File
 import java.time.ZoneId
 
@@ -47,6 +50,21 @@ class RecapPictureTest {
     private val unixPaths = File.separatorChar == '/'
 
     private fun contentUri(file: File): Uri = Uri.parse("content://${context.packageName}.share/recap/${file.name}")
+
+    /**
+     * FileProvider keeps each authority's roots in a static map, and Robolectric gives every test a
+     * new cache folder while it keeps the classes: the second test to make an address got the first
+     * test's folder and was refused ("Failed to find configured root"; seen on GitHub's Linux
+     * runner, where these tests use the real FileProvider). An app has one cache folder, so only
+     * the tests need this.
+     */
+    @Before
+    fun forgetFileProviderRoots() {
+        val cache = FileProvider::class.java.getDeclaredField("sCache").apply { isAccessible = true }.get(null) as MutableMap<*, *>
+        synchronized(cache) { cache.clear() }
+        // A failure inside the controller is only a log line and a banner: keep the log in the report.
+        ShadowLog.stream = System.out
+    }
 
     private fun recap(titles: List<String> = listOf("Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta")): MusicRecap {
         val period = RecapPeriod.month(2026, 11)
@@ -183,6 +201,8 @@ class RecapPictureTest {
             // The image loader's cache look-up runs on the main thread, which is this test's.
             withTimeout(15_000) {
                 while (!shared.isCompleted) {
+                    // A failed picture shows a banner and never asks for the share sheet: say why at once.
+                    assertTrue(banners.toString(), banners.isEmpty())
                     shadowOf(Looper.getMainLooper()).idle()
                     delay(10)
                 }

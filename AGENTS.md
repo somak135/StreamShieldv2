@@ -853,7 +853,10 @@ installs on a phone over USB.
     but is not listed (no "UC..." name on screen).
   - Tests: Coil's `execute` hops to the main thread, so a Robolectric test that waits in
     `runBlocking` must idle the main looper; androidx `FileProvider` compares paths with "/", so
-    `getUriForFile` fails in Robolectric on Windows (the test makes the address by hand). Test
+    `getUriForFile` fails in Robolectric on Windows (the test makes the address by hand). It also
+    keeps each authority's roots in a static map (`sCache`) while Robolectric gives every test a
+    new cache folder, so on Linux the second test to make an address was refused (GitHub build 50
+    failed on it); `RecapPictureTest` clears the map before each test. Test
     builds (and `DUMP`): `adb shell am broadcast -a com.example.recap.TEST_SEED_PLAYS --ei count 300
     --ei days 40` adds test plays, `--ez clear true` removes them, `--es card_date 2027-01-03` shows
     the card as on that day (reset with `--es card_date ''`, quoted inside `adb shell "..."`, or
