@@ -5409,6 +5409,90 @@
     }
     var SAME_SONG_RESTART_MS = 400;
 
+    // YouTube Music: a search, artist, album or playlist page the app opens (the Music tab's
+    // search, an artist tap) goes inside the loaded page through YouTube Music's own navigation,
+    // as its links and search box do, so the song playing goes on with YouTube Music's player bar
+    // at the bottom. Loading the address instead ended the website and its song (the app started
+    // it again after the load, without the player bar; found on a phone, 2026-12-26). The
+    // endpoints have the shapes of YouTube Music's own (read on the live site, 2026-12-26):
+    // a suggestion's searchEndpoint {query}, and a result's browseEndpoint {browseId} with
+    // browseEndpointContextSupportedConfigs.browseEndpointContextMusicConfig.pageType
+    // (MUSIC_PAGE_TYPE_ARTIST for UC..., _ALBUM for MPREb_..., _PLAYLIST for VL...; a user channel
+    // opened as an artist page shows as YouTube Music shows it). null: not such a page.
+    function musicPageEndpoint(target) {
+        var path = target.pathname.replace(/\/+$/, '');
+        if (path === '/search') {
+            var q = (target.searchParams.get('q') || '').trim();
+            return q ? { searchEndpoint: { query: q } } : null;
+        }
+        var id = '';
+        var m = /^\/channel\/(UC[A-Za-z0-9_-]{10,})$/.exec(path);
+        if (m) id = m[1];
+        if (!id && path === '/playlist') {
+            var list = target.searchParams.get('list') || '';
+            if (/^[A-Za-z0-9_-]{2,}$/.test(list)) id = 'VL' + list;
+        }
+        if (!id) {
+            m = /^\/browse\/([A-Za-z0-9_-]{2,})$/.exec(path);
+            if (m) id = m[1];
+        }
+        if (!id) return null;
+        var type = /^UC/.test(id) ? 'MUSIC_PAGE_TYPE_ARTIST' : /^MPREb_/.test(id) ? 'MUSIC_PAGE_TYPE_ALBUM' :
+            /^VL/.test(id) ? 'MUSIC_PAGE_TYPE_PLAYLIST' : '';
+        var browse = { browseId: id };
+        if (type) browse.browseEndpointContextSupportedConfigs = { browseEndpointContextMusicConfig: { pageType: type } };
+        return { browseEndpoint: browse };
+    }
+
+    // [target] is the page shown already (YouTube Music writes a search as q=a+b, the app as a%20b).
+    function musicPageShown(target) {
+        var here;
+        try { here = new URL(location.href); } catch (e) { return false; }
+        if (here.pathname.replace(/\/+$/, '') !== target.pathname.replace(/\/+$/, '')) return false;
+        if (here.pathname === '/search') return (here.searchParams.get('q') || '').trim() === (target.searchParams.get('q') || '').trim();
+        if (here.pathname === '/playlist') return (here.searchParams.get('list') || '') === (target.searchParams.get('list') || '');
+        return true;
+    }
+
+    // The last page navigation the app asked for (musicPageGoing): the address it started from and
+    // whether YouTube Music sent its request for the page (it does within ~10 ms, then changes the
+    // address only once the answer is there: ~1 s on Wi-Fi, longer on a slow network).
+    var musicPageNav = null;
+    var MUSIC_PAGE_REQUEST = /\/youtubei\/v1\/(?:search|browse)(?:[?#]|$)/;
+    var MUSIC_PAGE_WATCH_MS = 10000;
+
+    function noteMusicPageRequest(url) {
+        var nav = musicPageNav;
+        if (!nav || nav.requested) return;
+        if (Date.now() - nav.at > MUSIC_PAGE_WATCH_MS) { musicPageNav = null; return; }
+        if (MUSIC_PAGE_REQUEST.test(url)) nav.requested = true;
+    }
+
+    function openMusicPageInPage(url) {
+        try {
+            if (isBrowsePage() || !isPlayerRole() || !document.body || !isMusicSite()) return 'no';
+            var target = new URL(String(url), location.href);
+            if (target.hostname !== 'music.youtube.com') return 'no';
+            var app = document.querySelector('ytmusic-app');
+            var endpoint = musicPageEndpoint(target);
+            if (!app || !endpoint) return 'no';
+            if (musicPageShown(target)) return 'same';
+            musicPageNav = { from: location.href, requested: false, at: Date.now() };
+            app.dispatchEvent(new CustomEvent('yt-navigate', { bubbles: true, composed: true, detail: { endpoint: endpoint } }));
+            return 'ok';
+        } catch (e) {
+            return 'no';
+        }
+    }
+
+    // 'yes': YouTube Music took the last page navigation (its request went, or the address moved);
+    // 'no': it did not (the app loads the address).
+    function musicPageGoing() {
+        var nav = musicPageNav;
+        if (!nav) return 'no';
+        return nav.requested || location.href !== nav.from ? 'yes' : 'no';
+    }
+
     function resumeAfterAdvance(video) {
         if (!lastAdvanceAt) return;
         if (Date.now() - lastAdvanceAt > ADVANCE_RESUME_MS || userPaused) { clearAdvanceFlag(); return; }
@@ -7909,6 +7993,9 @@
         if (typeof nativeFetch === 'function') {
             var wrapped = function (input, init) {
                 var result = nativeFetch.apply(this, arguments);
+                if (musicPageNav && !musicPageNav.requested) {
+                    try { noteMusicPageRequest(typeof input === 'string' ? input : String((input && input.url) || input)); } catch (e) {}
+                }
                 if (openWatch) {
                     try {
                         var url = typeof input === 'string' ? input : String((input && input.url) || input);
@@ -8259,6 +8346,17 @@
         seekWhenReady: function (videoId, pos) {
             pendingSeek = { id: String(videoId || ''), pos: Number(pos) || 0, until: Date.now() + 20000 };
             applyPendingSeek();
+        },
+        // A YouTube Music search, artist, album or playlist page the app opens, inside the loaded
+        // YouTube Music page (openMusicPageInPage): 'ok' (navigating; musicPageGoing() then says
+        // whether YouTube Music took it), 'same' (shown already) or 'no' (not YouTube Music, no
+        // YouTube Music app yet, or not such a page: the app loads the address). Unlike openInPage
+        // it leaves config.hold alone: a page is not a song, downloaded songs standing in go on.
+        openMusicPage: function (url) {
+            return openMusicPageInPage(url);
+        },
+        musicPageGoing: function () {
+            return musicPageGoing();
         },
         // Opens a video inside this already-loaded m.youtube.com page, the way a tapped related
         // video opens (YouTube's own router handles a click on a /watch link), instead of the app

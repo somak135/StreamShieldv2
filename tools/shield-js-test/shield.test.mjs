@@ -2383,6 +2383,92 @@ console.log('Opening a song inside the loaded YouTube Music page');
 }
 
 // ---------------------------------------------------------------------------------------------
+console.log('Opening a YouTube Music page inside the loaded page (openMusicPage)');
+{
+    // The endpoints have the shapes of YouTube Music's own links and suggestions (live site,
+    // 2026-12-26): searchEndpoint {query}; browseEndpoint {browseId} with the page type.
+    const typed = (type) => ({ browseEndpointContextMusicConfig: { pageType: type } });
+    const { context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45');
+    const openPage = (url) => page.evaluate((u) => window.__streamShield.openMusicPage(u), url);
+    const going = () => page.evaluate(() => window.__streamShield.musicPageGoing());
+    const lastNav = () => page.evaluate(() => window.__navigations[window.__navigations.length - 1] || null);
+    const navCount = () => page.evaluate(() => window.__navigations.length);
+    check('no YouTube Music app yet (not ready): the app loads the page', (await openPage('https://music.youtube.com/search?q=rick')) === 'no');
+    check('nothing asked yet: not going', (await going()) === 'no');
+    await page.evaluate(() => {
+        const app = document.createElement('ytmusic-app');
+        document.body.appendChild(app);
+        window.__navigations = [];
+        // Recorded only: YouTube Music sends its request (a test calls window.__ytmRequest) and
+        // changes the address once the answer is there.
+        app.addEventListener('yt-navigate', (e) => window.__navigations.push(e.detail.endpoint));
+        window.__ytmRequest = (path) => fetch(path, { method: 'POST', body: '{}' }).catch(() => null);
+    });
+    const before = await page.evaluate(() => location.href);
+    let r = await openPage('https://music.youtube.com/search?q=rick%20ross');
+    let nav = await lastNav();
+    check('a search: YouTube Music navigates with a searchEndpoint, the words decoded', r === 'ok' &&
+        JSON.stringify(nav) === JSON.stringify({ searchEndpoint: { query: 'rick ross' } }), { r, nav });
+    check('the page was not reloaded and the address waits for YouTube Music', await page.evaluate((b) => location.href === b && !!window.__navigations, before));
+    check('before YouTube Music sent its request: not going', (await going()) === 'no');
+    await page.evaluate(() => window.__ytmRequest('/youtubei/v1/next?prettyPrint=false'));
+    check('another request does not count', (await going()) === 'no');
+    await page.evaluate(() => window.__ytmRequest('/youtubei/v1/search?prettyPrint=false'));
+    check("YouTube Music's search request: going", (await going()) === 'yes');
+
+    r = await openPage('https://music.youtube.com/channel/UCayETQO60tEaJ0ihqZYstRQ');
+    nav = await lastNav();
+    check('an artist: a browseEndpoint with the artist page type', r === 'ok' && JSON.stringify(nav) ===
+        JSON.stringify({ browseEndpoint: { browseId: 'UCayETQO60tEaJ0ihqZYstRQ', browseEndpointContextSupportedConfigs: typed('MUSIC_PAGE_TYPE_ARTIST') } }), nav);
+    check('a new navigation is not going until its own request', (await going()) === 'no');
+    await page.evaluate(() => window.__ytmRequest('/youtubei/v1/browse?prettyPrint=false'));
+    check("YouTube Music's browse request: going", (await going()) === 'yes');
+    await openPage('https://music.youtube.com/browse/MPREb_dcYZhAh5urI');
+    nav = await lastNav();
+    check('an album: the album page type', nav.browseEndpoint.browseId === 'MPREb_dcYZhAh5urI' &&
+        JSON.stringify(nav.browseEndpoint.browseEndpointContextSupportedConfigs) === JSON.stringify(typed('MUSIC_PAGE_TYPE_ALBUM')), nav);
+    await openPage('https://music.youtube.com/playlist?list=RDCLAK5uy_n20FRYQXNt1p1wS55Nj2r14IouO5weaYU');
+    nav = await lastNav();
+    check('a playlist: VL + the list, the playlist page type', nav.browseEndpoint.browseId === 'VLRDCLAK5uy_n20FRYQXNt1p1wS55Nj2r14IouO5weaYU' &&
+        JSON.stringify(nav.browseEndpoint.browseEndpointContextSupportedConfigs) === JSON.stringify(typed('MUSIC_PAGE_TYPE_PLAYLIST')), nav);
+    await openPage('https://music.youtube.com/browse/FEmusic_moods_and_genres');
+    nav = await lastNav();
+    check('another browse page: the browse id alone', JSON.stringify(nav) === JSON.stringify({ browseEndpoint: { browseId: 'FEmusic_moods_and_genres' } }), nav);
+    // The address moving counts too (a page YouTube Music had ready, no request).
+    await openPage('https://music.youtube.com/search?q=abba');
+    check('not going before the address moves', (await going()) === 'no');
+    await page.evaluate(() => history.pushState({}, '', '/search?q=abba'));
+    check('the address moved: going', (await going()) === 'yes');
+    // Shown already (YouTube Music writes the words as a+b, the app as a%20b).
+    await page.evaluate(() => history.pushState({}, '', '/search?q=rick+ross'));
+    let count = await navCount();
+    check('the search shown already: same, no navigation', (await openPage('https://music.youtube.com/search?q=rick%20ross')) === 'same' && (await navCount()) === count);
+    check('other words: navigates', (await openPage('https://music.youtube.com/search?q=rick')) === 'ok' && (await navCount()) === count + 1);
+    count = await navCount();
+    const refused = [];
+    for (const u of ['https://music.youtube.com/watch?v=other123456', 'https://music.youtube.com/', 'https://music.youtube.com/search?q=%20',
+        'https://music.youtube.com/channel/notachannel', 'https://m.youtube.com/channel/UCayETQO60tEaJ0ihqZYstRQ']) refused.push(await openPage(u));
+    check('a song, the home, no words, a bad channel, another site: no (songs have their own open; the rest is loaded)',
+        refused.every((x) => x === 'no') && (await navCount()) === count, refused);
+    await context.close();
+}
+{
+    // m.youtube.com in the player page (a YouTube video playing): never navigated, the app loads.
+    const { context, page } = await openWatchPage();
+    await page.evaluate(() => {
+        document.body.appendChild(document.createElement('ytm-app'));
+        window.__clicks = 0;
+        document.addEventListener('click', () => window.__clicks++, true);
+        document.addEventListener('yt-navigate', () => window.__clicks++, true);
+    });
+    const before = await page.evaluate(() => location.href);
+    const r = await page.evaluate(() => window.__streamShield.openMusicPage('https://music.youtube.com/search?q=rick'));
+    const after = await page.evaluate(() => ({ url: location.href, clicks: window.__clicks, going: window.__streamShield.musicPageGoing() }));
+    check('m.youtube.com: openMusicPage answers no and leaves the page alone', r === 'no' && after.url === before && after.clicks === 0 && after.going === 'no', { r, after });
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
 console.log('An in-page open whose page does not arrive is reported (section 16)');
 {
     const OTHER = 'other123456';

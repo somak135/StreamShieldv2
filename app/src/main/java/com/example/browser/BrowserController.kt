@@ -232,8 +232,15 @@ class BrowserController(
      */
     private var sessionStartIndex = 0
 
+    /**
+     * Counts page opens and loads: [openMusicPage]'s answer and check act only while its open is
+     * still the newest (a newer open, song or load has moved the page on itself).
+     */
+    private var musicPageOpenNumber = 0
+
     /** Loads [url] as a new visit from the app (a search, a video, a channel, a shared link). */
     fun load(url: String) {
+        musicPageOpenNumber++
         sessionStartIndex = webView.copyBackForwardList().currentIndex + 1
         pageThemeStale = false
         openFallback.cancel()
@@ -276,6 +283,13 @@ class BrowserController(
         openFallback.cancel()
         queueAfterLoad = null
         autoStartVideo = if (autoStart) extractYouTubeVideoId(url) else null
+        musicPageOpenNumber++
+        // A YouTube Music search, artist, album or playlist page (an artist tapped in the app, a
+        // link): inside the loaded YouTube Music page, so a song playing goes on.
+        if (MusicPageOpen.isPage(url)) {
+            openMusicPage(url)
+            return
+        }
         val current = webView.url.orEmpty()
         val targetId = extractYouTubeVideoId(url)
         val currentHost = RequestFilter.hostOf(current)
@@ -481,15 +495,70 @@ class BrowserController(
             null
         }
         openFallback.cancel()
+        musicPageOpenNumber++
         webView.reload()
     }
 
     /**
-     * Opens a YouTube Music page from the app (a search). YouTube Music stops playing when its
-     * page is replaced, so a song that was playing is started again from the same point, as
-     * after a pull-to-refresh.
+     * Opens a YouTube Music page from the app (a search): inside the loaded YouTube Music page
+     * when it can ([openMusicPage]), else loaded ([loadKeepingMusicNow]).
      */
     fun loadKeepingMusic(url: String) {
+        if (destroyed) return
+        if (MusicPageOpen.isPage(url)) openMusicPage(url) else loadKeepingMusicNow(url)
+    }
+
+    /**
+     * A YouTube Music search, artist, album or playlist page ([MusicPageOpen]): with YouTube Music
+     * loaded, it navigates there itself (shield.js `openMusicPage`, the navigation of its own
+     * links and search box), so the song playing goes on and YouTube Music's player bar stays at
+     * the bottom of the page. Loaded instead ([loadKeepingMusicNow]) when that is not possible
+     * (no YouTube Music page here, still loading, the page says 'no') or when YouTube Music has
+     * neither sent its request for the page nor changed the address after
+     * [MusicPageOpen.CHECK_MS] (it changes the address only once the page's data is there, ~1 s
+     * on Wi-Fi, so the address alone cannot tell on a slow connection). Back from the page goes
+     * where it went after a load: the app's music home (the visit starts at the new page).
+     */
+    private fun openMusicPage(url: String) {
+        if (destroyed) return
+        if (!MusicPageOpen.inPage(url, webView.url, webView.progress, loadRetry.pending)) {
+            loadKeepingMusicNow(url)
+            return
+        }
+        val number = ++musicPageOpenNumber
+        val indexBefore = webView.copyBackForwardList().currentIndex
+        webView.evaluateJavascript(
+            "window.__streamShield && window.__streamShield.openMusicPage ? window.__streamShield.openMusicPage(${JSONObject.quote(url)}) : 'no'"
+        ) { result ->
+            if (destroyed || number != musicPageOpenNumber) return@evaluateJavascript
+            when (MusicPageOpen.step(result)) {
+                MusicPageOpen.Step.NOTHING -> Unit
+                MusicPageOpen.Step.LOAD -> loadKeepingMusicNow(url)
+                MusicPageOpen.Step.WATCH -> {
+                    sessionStartIndex = indexBefore + 1
+                    mainHandler.postDelayed({ checkMusicPageOpen(number, url) }, MusicPageOpen.CHECK_MS)
+                }
+            }
+        }
+    }
+
+    /** [openMusicPage]'s check: loads [url] if YouTube Music did not take the navigation. */
+    private fun checkMusicPageOpen(number: Int, url: String) {
+        if (destroyed || number != musicPageOpenNumber) return
+        webView.evaluateJavascript(
+            "window.__streamShield && window.__streamShield.musicPageGoing ? window.__streamShield.musicPageGoing() : 'no'"
+        ) { going ->
+            if (destroyed || number != musicPageOpenNumber || !MusicPageOpen.loadAfterCheck(going)) return@evaluateJavascript
+            android.util.Log.i("StreamShield", "YouTube Music did not open the page itself: loading it")
+            loadKeepingMusicNow(url)
+        }
+    }
+
+    /**
+     * Loads a YouTube Music page. YouTube Music stops playing when its page is replaced, so a
+     * song that was playing is started again from the same point, as after a pull-to-refresh.
+     */
+    private fun loadKeepingMusicNow(url: String) {
         if (destroyed) return
         val video = viewModel.videoState.value
         resumeAfterReload = if (video.isMusicPage && video.isPlaying && video.videoId.isNotBlank()) {
@@ -557,6 +626,7 @@ class BrowserController(
     }
 
     fun goBack() {
+        musicPageOpenNumber++
         if (webView.canGoBack()) webView.goBack()
     }
 

@@ -10,6 +10,7 @@ import com.example.data.MusicSearchHistory
 import com.example.data.StreamShieldDatabase
 import com.example.data.UserPreferencesRepository
 import com.example.recommend.ChannelAvatars
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -127,6 +128,54 @@ class MusicSearchVmTest {
         vm.onPageChanged("https://music.youtube.com/search?q=Queen", loading = false)
         settle({ vm.recentMusicSearches.value.size == 3 })
         assertEquals(listOf("Queen", "beatles", "abba"), vm.recentMusicSearches.value)
+    }
+
+    /**
+     * Searches and artist pages opened inside the loaded YouTube Music page (a song playing goes
+     * on): the app asks the player page for the page, and the address arrives only from YouTube
+     * Music's own pushState about a second later (no page start, `q=a+b`). Recorded once when
+     * made, an artist tap's search never.
+     */
+    @Test
+    fun `in-page pages`() {
+        val vm = newViewModel()
+        settle({ vm.preferencesLoaded.value })
+        val pages = ArrayList<String>()
+        val players = ArrayList<String>()
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate)
+        val jobs = listOf(
+            scope.launch { vm.musicPageRequests.collect { pages.add(it) } },
+            scope.launch { vm.openUrlRequests.collect { players.add(it.url) } }
+        )
+        try {
+            vm.searchMusic("rick ross")
+            settle({ vm.recentMusicSearches.value == listOf("rick ross") })
+            assertEquals(listOf("https://music.youtube.com/search?q=rick%20ross"), pages)
+            vm.onPageChanged("https://music.youtube.com/search?q=rick+ross", loading = false)
+            settle(maxMs = 300)
+            assertEquals(listOf("rick ross"), vm.recentMusicSearches.value)
+            assertEquals(AppTab.MUSIC, vm.currentTab.value)
+            assertTrue(vm.musicPageShown.value)
+
+            // An artist without a channel: a search for the name, not recorded (YouTube Music's form of the words too).
+            vm.openMusicArtist("", "Daft Punk - Topic")
+            assertEquals("https://music.youtube.com/search?q=Daft%20Punk", pages.last())
+            vm.onPageChanged("https://music.youtube.com/search?q=Daft+Punk", loading = false)
+            settle(maxMs = 300)
+            assertEquals(listOf("rick ross"), vm.recentMusicSearches.value)
+
+            // An artist with a channel: its page goes to the player page (opened inside YouTube
+            // Music there), and nothing is recorded.
+            vm.openMusicArtist("UCayETQO60tEaJ0ihqZYstRQ", "Rick Ross")
+            settle({ players.isNotEmpty() })
+            assertEquals(listOf("https://music.youtube.com/channel/UCayETQO60tEaJ0ihqZYstRQ"), players)
+            vm.onPageChanged("https://music.youtube.com/@rickrossmmgempire", loading = false)
+            settle(maxMs = 300)
+            assertEquals(listOf("rick ross"), vm.recentMusicSearches.value)
+            assertTrue(vm.musicPageShown.value)
+        } finally {
+            jobs.forEach { it.cancel() }
+        }
     }
 
     @Test
