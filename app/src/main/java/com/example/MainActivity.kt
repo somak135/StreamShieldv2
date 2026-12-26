@@ -984,9 +984,13 @@ fun StreamShieldApp(
     // have been loaded since, e.g. YouTube Music from the Music tab).
     val botCheck = remember(botCheckReported, browserState.url) { com.example.browser.BotCheck.shownOn(botCheckReported, browserState.url) }
     // A player page load that failed on the network and waits to be tried again (PageLoadRetry):
-    // the app's notice covers WebView's unreadable error page.
+    // the app's notice covers WebView's unreadable error page. Also an open inside the loaded page
+    // that failed while offline (InPageOpenFallback: m.youtube shows an empty page), while the
+    // page's address still names that video. (The connection itself is read inside the notice,
+    // so its changes recompose only the notice.)
     val loadFailure by browser.loadFailure.collectAsStateWithLifecycle()
-    val networkOnline by viewModel.networkOnline.collectAsStateWithLifecycle()
+    val openNoticeReported by browser.openNotice.collectAsStateWithLifecycle()
+    val openNotice = openNoticeReported?.takeIf { com.example.data.extractYouTubeVideoId(browserState.url) == it.open.videoId }
     // A YouTube video (not a song, download, Short or a closed one) minimizes into the live
     // floating card; everything else to the mini-player bar.
     val canFloat = playbackSource == PlaybackSource.WEB && FloatingPlayer.isWatchPage(webPageUrl) &&
@@ -1385,10 +1389,24 @@ fun StreamShieldApp(
                     }
                 } ?: loadFailure?.let { failed ->
                     {
+                        val online by viewModel.networkOnline.collectAsStateWithLifecycle()
                         com.example.ui.components.NoConnectionMessage(
-                            failedUrl = failed,
-                            online = networkOnline,
+                            failedUrl = failed.url,
+                            online = online,
+                            timedTries = failed.timedTries,
+                            loadsWhenOnline = failed.loadsWhenOnline,
                             onRetry = browser::retryFailedLoad
+                        )
+                    }
+                } ?: openNotice?.let { waiting ->
+                    {
+                        val online by viewModel.networkOnline.collectAsStateWithLifecycle()
+                        com.example.ui.components.NoConnectionMessage(
+                            failedUrl = waiting.open.url,
+                            online = online,
+                            timedTries = false,
+                            loadsWhenOnline = waiting.loadsWhenOnline,
+                            onRetry = browser::retryOpenNotice
                         )
                     }
                 },

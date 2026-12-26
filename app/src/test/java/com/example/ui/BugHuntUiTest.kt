@@ -153,6 +153,16 @@ class BugHuntUiTest {
         )
         assertEquals("It will load when you're back online.", NoConnectionText.line("https://m.youtube.com/results?search_query=x", online = false))
         assertEquals("The video didn't load. Trying again…", NoConnectionText.line("https://m.youtube.com/watch?v=abc", online = true))
+        // Nothing tries again by itself any more: the line says Retry is needed.
+        assertEquals(
+            "The video didn't load. Tap Retry to try again.",
+            NoConnectionText.line("https://m.youtube.com/watch?v=abc", online = true, timedTries = false)
+        )
+        assertEquals(
+            "This song isn't downloaded. Tap Retry when you're back online.",
+            NoConnectionText.line("https://music.youtube.com/watch?v=abc", online = false, loadsWhenOnline = false)
+        )
+        assertEquals("The page didn't load. Trying again…", NoConnectionText.line("https://music.youtube.com/", online = true))
 
         var retries = 0
         compose.setContent {

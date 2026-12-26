@@ -102,6 +102,11 @@ class SubscriptionsChipsTest {
         // A length not known: 40 s played counts as started.
         assertFalse(SubscriptionChips.isUnwatched(WatchEntryEntity("x", 40, 0, 0f, now, now, 1, false)))
         assertFalse(SubscriptionChips.isInProgress(WatchEntryEntity("x", 40, 0, 0f, now, now, 1, false)))
+        // Left within its first seconds: still unwatched. Played without a length (a stream watched
+        // live, stored with position 0; imported history): watched.
+        assertTrue(SubscriptionChips.isUnwatched(watched("x", 0.01f, now)))
+        assertFalse(SubscriptionChips.isUnwatched(WatchEntryEntity("x", 0, 0, 0f, now, now, 1, false)))
+        assertTrue(SubscriptionChips.isUnwatched(WatchEntryEntity("x", 0, 0, 0f, now, now, 0, false)))
         assertFalse(SubscriptionChips.isInProgress(watched("x", 0.9f, now)))
         assertEquals(0f, SubscriptionChips.progress(watched("x", 0.01f, now)))
         assertEquals(0.4f, SubscriptionChips.progress(watched("x", 0.4f, now)), 0.001f)

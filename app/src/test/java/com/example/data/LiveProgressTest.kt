@@ -43,6 +43,8 @@ class LiveProgressTest {
         assertEquals("live0000001", listed.videoId)
         assertEquals(0, listed.durationSec)
         assertFalse(SubscriptionChips.isInProgress(entry))
+        // Watched, though: the Subscriptions tab's Unwatched chip leaves it out.
+        assertFalse(SubscriptionChips.isUnwatched(entry))
         assertEquals(0, ResumeRule.resumeAt(entry.positionSec, entry.durationSec, entry.watchedFraction, false))
         db.close()
     }

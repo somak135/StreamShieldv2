@@ -41,8 +41,12 @@ object NoConnectionText {
     /** "No connection", or, with a connection that still failed the page, "Couldn't load this". */
     fun title(online: Boolean): String = if (online) "Couldn't load this" else "No connection"
 
-    /** The line under the title: what is not downloaded and that it loads by itself. */
-    fun line(failedUrl: String, online: Boolean): String {
+    /**
+     * The line under the title: what is not downloaded, and whether it loads by itself: online,
+     * while timed tries are made ([timedTries]); offline, while a returning connection still loads
+     * it ([loadsWhenOnline]). Otherwise it says Retry is needed.
+     */
+    fun line(failedUrl: String, online: Boolean, timedTries: Boolean = true, loadsWhenOnline: Boolean = true): String {
         val host = try {
             android.net.Uri.parse(failedUrl).host.orEmpty()
         } catch (_: Exception) {
@@ -58,11 +62,16 @@ object NoConnectionText {
             path == "/watch" || path.startsWith("/live/") || path.startsWith("/shorts/") -> "video"
             else -> null
         }
+        val next = when {
+            online && timedTries -> "Trying again…"
+            online -> "Tap Retry to try again."
+            loadsWhenOnline -> "It will load when you're back online."
+            else -> "Tap Retry when you're back online."
+        }
         return when {
-            online && what != null -> "The $what didn't load. Trying again…"
-            online -> "The page didn't load. Trying again…"
-            what != null -> "This $what isn't downloaded. It will load when you're back online."
-            else -> "It will load when you're back online."
+            online -> "The ${what ?: "page"} didn't load. $next"
+            what != null -> "This $what isn't downloaded. $next"
+            else -> next
         }
     }
 }
@@ -79,6 +88,8 @@ fun NoConnectionMessage(
     failedUrl: String,
     online: Boolean,
     onRetry: () -> Unit,
+    timedTries: Boolean = true,
+    loadsWhenOnline: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     // A short spinner after a tap shows Retry did something (offline the load fails at once; the
@@ -119,7 +130,7 @@ fun NoConnectionMessage(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                NoConnectionText.line(failedUrl, online),
+                NoConnectionText.line(failedUrl, online, timedTries, loadsWhenOnline),
                 color = Color.White.copy(alpha = 0.8f),
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,
