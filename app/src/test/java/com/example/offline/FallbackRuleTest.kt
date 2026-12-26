@@ -124,4 +124,35 @@ class FallbackRuleTest {
         assertEquals(false, FallbackRule.coversSongScreen(playerExpanded = false, musicTab = true, musicPageShown = false, songPage = true))
         assertEquals(false, FallbackRule.coversSongScreen(playerExpanded = false, musicTab = false, musicPageShown = true, songPage = true))
     }
+
+    @Test
+    fun `a tap goes back at once only when the connection came back`() {
+        val start = 5_000_000L
+        // Switched without a connection, now online: at once, without the 20 s waits.
+        assertEquals(true, FallbackRule.userMayReturn(start + 1_000, true, start + 500, start, offlineAtSwitch = true))
+        // The connection dropped after the switch and came back.
+        assertEquals(true, FallbackRule.userMayReturn(start + 30_000, true, start + 29_000, start, offlineAtSwitch = false))
+        // Still offline: the downloads player keeps the tap.
+        assertEquals(false, FallbackRule.userMayReturn(start + 30_000, false, start + 10_000, start, offlineAtSwitch = true))
+        // A weak signal: Android reported a connection all along (YouTube Music was failing on it),
+        // so Next and Play stay with the downloads ...
+        assertEquals(false, FallbackRule.userMayReturn(start + 60_000, true, start - 3_600_000, start, offlineAtSwitch = false))
+        // ... until 5 minutes after the switch, as for going back by itself.
+        assertEquals(true, FallbackRule.userMayReturn(start + 300_000, true, start - 3_600_000, start, offlineAtSwitch = false))
+    }
+
+    @Test
+    fun `the song gone back to at a tap is watched for not starting wherever it starts`() {
+        // Gone back at 83 s and not playing there: the switch watches it (it happens again if
+        // YouTube Music cannot start it), also when it is the song played before the switch.
+        assertEquals(true, FallbackRule.expectsPlayback("q2", "cur", 83, false, false, returningTo = "q2"))
+        assertEquals(true, FallbackRule.expectsPlayback("cur", "cur", 83, false, false, returningTo = "cur"))
+        // Otherwise as before: another song only at its start, a song ended only with autoplay,
+        // a song paused in the middle never.
+        assertEquals(false, FallbackRule.expectsPlayback("q2", "cur", 83, false, true, returningTo = ""))
+        assertEquals(true, FallbackRule.expectsPlayback("q2", "cur", 1, false, false, returningTo = ""))
+        assertEquals(true, FallbackRule.expectsPlayback("cur", "cur", 200, true, true, returningTo = ""))
+        assertEquals(false, FallbackRule.expectsPlayback("cur", "cur", 200, true, false, returningTo = ""))
+        assertEquals(false, FallbackRule.expectsPlayback("cur", "cur", 83, false, true, returningTo = "q2"))
+    }
 }

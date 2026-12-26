@@ -62,8 +62,8 @@ data class WebSnapshot(
  *
  * Meanwhile YouTube Music's page stays on its song (shield.js holds it: paused, its queue does
  * not move on), and its song screen is never shown over the downloaded song ([coversSongScreen]).
- * A tap on Play or Next once Android reports a working connection again goes back at once
- * ([userReturn]), without the waits above; they are for going back by itself.
+ * A tap on Play or Next once the connection is back ([userMayReturn]) goes back at once
+ * ([userReturn]), without the 20 s waits above; they are for going back by itself.
  */
 object FallbackRule {
     const val END_OFFLINE_MS = 1_500L
@@ -133,6 +133,39 @@ object FallbackRule {
     fun mayReturn(now: Long, online: Boolean, onlineChangedAt: Long, startedAt: Long): Boolean {
         if (!online || now - onlineChangedAt < RETURN_STABLE_MS || now - startedAt < RETURN_STABLE_MS) return false
         return onlineChangedAt > startedAt || now - startedAt >= RETURN_WEAK_MS
+    }
+
+    /**
+     * Whether a tap on Play or Next goes back to YouTube Music at once ([userReturn]): only when
+     * the connection is back, that is Android reports one and it was gone at the switch
+     * ([offlineAtSwitch]) or dropped and came back since. A switch on a weak signal (Android
+     * reporting a connection all along) leaves the taps to the downloads player, as YouTube Music
+     * was just failing there, until [RETURN_WEAK_MS] have passed (as [mayReturn]). Same clock for
+     * [now], [onlineChangedAt] and [startedAt]; none of [mayReturn]'s 20 s waits.
+     */
+    fun userMayReturn(now: Long, online: Boolean, onlineChangedAt: Long, startedAt: Long, offlineAtSwitch: Boolean): Boolean =
+        online && (offlineAtSwitch || onlineChangedAt > startedAt || now - startedAt >= RETURN_WEAK_MS)
+
+    /**
+     * YouTube Music not playing [videoId] while the switch to downloaded songs should watch it
+     * (the timer behind [trigger]'s "not starting"): a song it moved on to that has not started
+     * ([positionSec] <= 1), a song that ended while autoplay goes on ([autoplayGoesOn]), or the
+     * song the user just went back to at a tap ([returningTo]), wherever it starts. A song paused
+     * in the middle (a call, another app's sound) is left alone. [lastPlayedId]: the last song
+     * YouTube Music played.
+     */
+    fun expectsPlayback(
+        videoId: String,
+        lastPlayedId: String,
+        positionSec: Int,
+        reachedEnd: Boolean,
+        autoplayGoesOn: Boolean,
+        returningTo: String
+    ): Boolean = when {
+        returningTo.isNotBlank() && videoId == returningTo -> true
+        videoId != lastPlayedId -> positionSec <= 1
+        reachedEnd -> autoplayGoesOn
+        else -> false
     }
 
     /**

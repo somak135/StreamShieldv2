@@ -3497,31 +3497,44 @@
         }
     }
 
-    // A real tap on something that plays (the play button, Next, a song in a list, the video)
-    // while held: the user picked YouTube Music, so the hold goes before the page's own handler
-    // runs (YouTube Music's buttons act on the touch's end, before the click). Not for scrolls,
-    // other taps, or a click made by script (untrusted).
+    // A real tap on a control that starts playback (the play button, Next / Previous, a song in
+    // the queue or a list, a song's play button or link) while held: the user picked YouTube
+    // Music, so the hold goes before the page's own handler runs (YouTube Music's buttons act on
+    // the touch's end, before the click). Not for the player bar or the video themselves (they
+    // expand or show the controls), album or playlist tiles (they only open a page), scrolls,
+    // other taps, or a click made by script (untrusted). The app's next config while downloads
+    // still play holds the page again (setConfig), e.g. once the page is covered or hidden.
     var HOLD_TAP_TARGETS = '#play-pause-button, .play-pause-button, .next-button, .previous-button, ' +
-        'ytmusic-play-button-renderer, ytmusic-player-queue-item, ytmusic-responsive-list-item-renderer, ' +
-        'ytmusic-two-row-item-renderer, ytmusic-player, ytmusic-player-bar, #movie_player, .html5-video-player, ' +
-        'video, a[href*="watch?v="]';
+        'ytmusic-play-button-renderer, ytmusic-player-queue-item, a[href*="watch?v="]';
+    // A list row or tile plays only when it is a song's (it links to a song's page).
+    var HOLD_TAP_ROWS = 'ytmusic-responsive-list-item-renderer, ytmusic-two-row-item-renderer';
     var HOLD_TAP_SLOP_PX = 16;
     var holdTapStart = null;
 
+    // 'play': the play/pause control; true: another control that plays; false: none.
     function holdTapTarget(e) {
         var t = e.target;
         if (!t || t.nodeType !== 1 || typeof t.closest !== 'function') return false;
-        if (t.closest(HOLD_TAP_TARGETS)) return true;
         for (var n = t; n && n.nodeType === 1 && n !== document.body; n = n.parentElement) {
-            if (isPlayPauseControl(n)) return true;
+            if (isPlayPauseControl(n)) return 'play';
         }
-        return false;
+        if (t.closest(HOLD_TAP_TARGETS)) return true;
+        var row = t.closest(HOLD_TAP_ROWS);
+        return !!(row && row.querySelector('a[href*="watch?v="]'));
     }
 
     function clearHoldOnTap(e) {
-        if (!config.hold || !e.isTrusted || !holdTapTarget(e)) return;
+        if (!config.hold || !e.isTrusted) return;
+        var target = holdTapTarget(e);
+        if (!target) return;
         config.hold = false;
         holdStats.tapCleared++;
+        // YouTube Music's own play does nothing on a song that failed while held: loaded again.
+        if (target === 'play') {
+            setTimeout(function () {
+                if (heldSongStuck(true)) reloadStuckSong(currentVideoId(), 0);
+            }, PLAY_TAP_CHECK_MS);
+        }
     }
 
     (function installHoldTap() {
@@ -3550,6 +3563,23 @@
         try { state = player.getPlayerState(); } catch (e) {}
         var v = findVideo();
         return (state === -1 || state === 5) && (!v || v.readyState === 0);
+    }
+
+    // A song stuck that way because of the hold: held now ([wasHold]) or the song held at the
+    // switch (holdStats.song), so a song merely still loading is not loaded again.
+    function heldSongStuck(wasHold) {
+        var id = currentVideoId();
+        return !!id && (wasHold || id === holdStats.song) && musicSongStuck();
+    }
+
+    // Play for the app's commands: a song stuck after the hold is loaded again where it was.
+    function resumeOrReload(v, wasHold) {
+        if (heldSongStuck(wasHold)) {
+            var at = 0;
+            try { at = Math.floor((v && v.currentTime) || 0); } catch (e) {}
+            if (reloadStuckSong(currentVideoId(), at)) return;
+        }
+        resumeVideo(v);
     }
 
     function reloadStuckSong(id, startSec) {
@@ -5899,6 +5929,9 @@
         trackNavigation();
         hookPlayer();
         if (isPlayerRole()) {
+            // Held: YouTube Music's queue stays put also on a page loaded while held, or whose
+            // queue store came after the switch (returns at once once guarded).
+            if (config.hold) try { guardMusicQueue(); } catch (e) {}
             applyPendingSeek();
             if (lastAdvanceAt) resumeAfterAdvance(hookedVideo);
             startIfPending();
@@ -8405,11 +8438,12 @@
         },
         play: function () {
             // The app sends this only when the page is its player again.
+            var wasHold = !!config.hold;
             config.hold = false;
             userPaused = false;
             // The Shorts tab: applied once the page is shown and YouTube has the video (section 17).
             if (isShortsRole()) return playShortWhenShown();
-            resumeVideo(findVideo());
+            resumeOrReload(findVideo(), wasHold);
         },
         pause: function () {
             userPaused = true;
@@ -8423,9 +8457,10 @@
             var v = findVideo();
             if (!v) return;
             if (v.paused) {
+                var wasHold = !!config.hold;
                 config.hold = false;
                 userPaused = false;
-                resumeVideo(v);
+                resumeOrReload(v, wasHold);
             } else {
                 userPaused = true;
                 cancelAutoAdvance();

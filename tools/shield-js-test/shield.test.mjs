@@ -4967,6 +4967,107 @@ console.log('Held: YouTube Music stays on its song, a real tap ends the hold');
     check('a song that failed: loaded again through the player at the time asked for ("same")',
         stuck === 'same' && loads.length === 1 && loads[0].videoId === 'abc123def45' && loads[0].startSeconds === 83, { stuck, loads });
     await context.close();
+
+    // Only controls that start playback end the hold: YouTube Music's player bar itself (it
+    // expands), the video, or an album tile (it opens a page) keep it; a song's tile ends it.
+    ({ context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45'));
+    await addYtm(page);
+    await page.evaluate(() => {
+        const place = (el, left) => {
+            el.style.cssText = 'display:block;position:fixed;top:100px;left:' + left + 'px;width:60px;height:60px;z-index:9999';
+            document.body.appendChild(el);
+            return el;
+        };
+        const tile = (id, href, left) => {
+            const t = place(document.createElement('ytmusic-two-row-item-renderer'), left);
+            t.id = id;
+            const a = document.createElement('a');
+            a.href = href;
+            t.appendChild(a);
+            return t;
+        };
+        // The bar's own area outside its buttons.
+        place(document.querySelector('ytmusic-player-bar'), 0).id = 'barArea';
+        document.getElementById('play-pause-button').style.top = '300px';
+        tile('albumTile', '/browse/MPREb_album0001', 100);
+        tile('songTile', '/watch?v=songTile0001', 200);
+        const v = document.querySelector('video');
+        v.style.cssText = 'position:fixed;top:200px;left:0;width:100px;height:60px;z-index:9999';
+    });
+    await page.evaluate(() => window.__streamShield.setConfig({ hold: true }));
+    await page.mouse.click(30, 130);
+    await page.mouse.click(130, 130);
+    await page.mouse.click(30, 230);
+    const keptOn = await page.evaluate(() => window.__streamShield.internals.hold());
+    check('held: a tap on the player bar, an album tile or the video keeps the hold', keptOn.hold === true && keptOn.tapCleared === 0, keptOn);
+    await page.mouse.click(230, 130);
+    const songTap = await page.evaluate(() => window.__streamShield.internals.hold());
+    check("held: a tap on a song's tile ends it", songTap.hold === false && songTap.tapCleared === 1, songTap);
+    // Downloads still play: the app's next config (hidden, covered ...) holds the page again.
+    await page.evaluate(() => document.querySelector('video').play());
+    await page.evaluate(() => window.__streamShield.setConfig({ hold: true, appVisible: false }));
+    const again = await page.evaluate(() => ({ h: window.__streamShield.internals.hold(), paused: document.querySelector('video').paused }));
+    check("... and the app's next config while downloads play holds it again (paused, queue guarded)",
+        again.h.hold === true && again.paused && (await queueMoves(page)).join() === 'SET_IS_PLAYING', again);
+    await context.close();
+
+    // A song that failed while held is loaded again by the app's play / play-pause commands and by
+    // a real tap on YouTube Music's play button (their own play does nothing on it).
+    const stuckPage = async () => {
+        const opened = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45');
+        await addYtm(opened.page);
+        await opened.page.evaluate(() => {
+            window.__loads = [];
+            const p = document.getElementById('movie_player');
+            p.getPlayerState = () => (document.querySelector('video').readyState === 0 ? -1 : 1);
+            p.loadVideoById = (a) => { window.__loads.push(a); };
+            window.__streamShield.setConfig({ hold: true });
+            const v = document.querySelector('video');
+            v.removeAttribute('src');
+            v.load();
+        });
+        return opened;
+    };
+    for (const command of ['play', 'togglePlay']) {
+        ({ context, page } = await stuckPage());
+        await page.evaluate((c) => window.__streamShield[c](), command);
+        const reloaded = await page.evaluate(() => ({ loads: window.__loads, hold: window.__streamShield.internals.hold().hold }));
+        check(`the app's ${command}() on a song that failed while held loads it again`,
+            reloaded.loads.length === 1 && reloaded.loads[0].videoId === 'abc123def45' && reloaded.hold === false, reloaded);
+        await context.close();
+    }
+    ({ context, page } = await stuckPage());
+    await page.click('#play-pause-button');
+    await sleep(700);
+    const tapped = await page.evaluate(() => ({ loads: window.__loads, hold: window.__streamShield.internals.hold().hold }));
+    check('a real tap on the play button on a song that failed while held loads it again',
+        tapped.loads.length === 1 && tapped.loads[0].videoId === 'abc123def45' && tapped.hold === false, tapped);
+    await context.close();
+    // Not held and not the held song: a song still loading is left alone by play().
+    ({ context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45'));
+    await addYtm(page);
+    await page.evaluate(() => {
+        window.__loads = [];
+        const p = document.getElementById('movie_player');
+        p.getPlayerState = () => -1;
+        p.loadVideoById = (a) => { window.__loads.push(a); };
+        const v = document.querySelector('video');
+        v.removeAttribute('src');
+        v.load();
+        window.__streamShield.play();
+    });
+    check('play() on a song still loading (never held) does not load it again', (await page.evaluate(() => window.__loads.length)) === 0);
+    await context.close();
+
+    // A page loaded while already held (a reload while downloads play), whose queue store comes
+    // later: the heartbeat guards it.
+    ({ context, page } = await openWatchPage({ hold: true }, 'https://music.youtube.com/watch?v=abc123def45'));
+    await addYtm(page);
+    await page.waitForFunction(() => window.__streamShield.internals.hold().queueGuard, null, { timeout: 5000 }).catch(() => {});
+    const lateGuard = await page.evaluate(() => window.__streamShield.internals.hold());
+    check('loaded while held: the queue store found later is guarded too',
+        lateGuard.queueGuard && (await queueMoves(page)).join() === 'SET_IS_PLAYING', lateGuard);
+    await context.close();
 }
 
 // ---------------------------------------------------------------------------------------------

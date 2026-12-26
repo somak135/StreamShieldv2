@@ -1617,19 +1617,29 @@ installs on a phone over USB.
   `shield.js` (`holdPage`, `guardMusicQueue`) pauses through the player API, drops those two
   actions, calls off its own autoplay (`scheduleAutoAdvance`, `scheduleAutoplay`,
   `waitForAppQueue`, `startIfPending`) and remembers the song (`internals.hold()`: `song`,
-  `queueRefused`, `queueGuard`, `tapCleared`). A real tap (trusted, moved less than 16 px) on
-  something that plays (play button, Next, a queue or list song, the video) clears the hold at
-  `pointerup` capture, before YouTube Music's own handler. A song that failed this way stays
+  `queueRefused`, `queueGuard`, `tapCleared`); the heartbeat guards a queue store found later
+  (a page loaded while held). A real tap (trusted, moved less than 16 px) on a control that
+  starts playback (play/pause, Next / Previous, a queue song, a song's play button, link, row
+  or tile) clears the hold at `pointerup` capture, before YouTube Music's own handler; the
+  player bar itself, the video and album tiles do not, and the app's next config while
+  downloads play (hidden, covered) holds the page again. A song that failed this way stays
   stuck (state -1, no media): neither its play nor `yt-navigate` to it loads it again, so
-  `openInPage` of that song loads it through `player.loadVideoById` and answers 'same'.
+  `openInPage` of that song, the app's `play` / `togglePlay` and a real tap on the play button
+  load it through `player.loadVideoById` (only a song held now or held at the switch, never
+  one still loading).
   While downloads stand in, the song screen is never shown: at the switch the downloads player
   covers it (`FallbackRule.coversSongScreen`), and `showMusicPage` / `expandPlayer` open the
   downloads player. A tap on Play or Next (bar, downloads player's own controls through a
-  `ForwardingPlayer`, notification, widget) with `NetworkMonitor` online goes back at once
-  (`FallbackRule.userReturn`, `returnToMusicOnTap`): Play resumes the downloaded song on YouTube
+  `ForwardingPlayer`, notification, widget) goes back at once once the connection is back
+  (`FallbackRule.userMayReturn`: online, and offline at the switch or dropped since; after a
+  weak-signal switch, where Android reported a connection all along, the taps stay with the
+  downloads until 5 minutes have passed) (`FallbackRule.userReturn`, `returnToMusicOnTap`): Play resumes the downloaded song on YouTube
   Music at its place (an in-page open with `t=`, `seekIfShown`), unless within 5 s of its end;
   Next, and Play at the end, continue YouTube Music's queue. For 15 s (`FALLBACK_RETURN_HOLD_MS`)
-  the notification stays "playing" and the page's reports of another song are left out.
+  the notification stays "playing" and the page's paused reports of another song are left out
+  (a song playing, a new open or the user's pause ends that); the song gone back to counts as
+  expected to play (`FallbackRule.expectsPlayback`), so if it does not start the switch happens
+  again.
   The automatic return is unchanged. The upcoming songs (`onMusicUpcoming`, where downloads
   stand in and YouTube Music continues) ignore the automix YouTube Music fetches for an album or
   playlist (`RDAMPL` + the address's list): it also starts with the song playing, and once
