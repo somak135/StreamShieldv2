@@ -2393,6 +2393,8 @@ console.log('Opening a YouTube Music page inside the loaded page (openMusicPage)
     const going = () => page.evaluate(() => window.__streamShield.musicPageGoing());
     const lastNav = () => page.evaluate(() => window.__navigations[window.__navigations.length - 1] || null);
     const navCount = () => page.evaluate(() => window.__navigations.length);
+    // YouTube Music's search answers (the harness answers 404 to what it does not know).
+    await page.route('**/youtubei/v1/search**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
     check('no YouTube Music app yet (not ready): the app loads the page', (await openPage('https://music.youtube.com/search?q=rick')) === 'no');
     check('nothing asked yet: not going', (await going()) === 'no');
     await page.evaluate(() => {
@@ -2414,7 +2416,7 @@ console.log('Opening a YouTube Music page inside the loaded page (openMusicPage)
     await page.evaluate(() => window.__ytmRequest('/youtubei/v1/next?prettyPrint=false'));
     check('another request does not count', (await going()) === 'no');
     await page.evaluate(() => window.__ytmRequest('/youtubei/v1/search?prettyPrint=false'));
-    check("YouTube Music's search request: going", (await going()) === 'yes');
+    check("YouTube Music's search request, answered: going", (await going()) === 'yes');
 
     r = await openPage('https://music.youtube.com/channel/UCayETQO60tEaJ0ihqZYstRQ');
     nav = await lastNav();
@@ -2450,6 +2452,60 @@ console.log('Opening a YouTube Music page inside the loaded page (openMusicPage)
         'https://music.youtube.com/channel/notachannel', 'https://m.youtube.com/channel/UCayETQO60tEaJ0ihqZYstRQ']) refused.push(await openPage(u));
     check('a song, the home, no words, a bad channel, another site: no (songs have their own open; the rest is loaded)',
         refused.every((x) => x === 'no') && (await navCount()) === count, refused);
+    await context.close();
+}
+{
+    // YouTube Music's request for the page fails or stalls: the address stays where it was for
+    // good, so the page says so and the app looks again (or loads the address).
+    const { context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45');
+    let mode = 'hold';
+    const held = [];
+    await page.route('**/youtubei/v1/search**', (route) => {
+        if (mode === 'hold') held.push(route);
+        else if (mode === 'fail') route.fulfill({ status: 500, body: '' });
+        else if (mode === 'network') route.abort('internetdisconnected');
+        else route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+    });
+    await page.evaluate(() => {
+        document.body.appendChild(document.createElement('ytmusic-app'));
+        // Sent and not waited for, as YouTube Music sends it; the page's own result is kept.
+        window.__ytmSend = (path) => {
+            window.__ytmResult = 'pending';
+            fetch(path, { method: 'POST', body: '{}' }).then((r) => { window.__ytmResult = 'status ' + r.status; }, () => { window.__ytmResult = 'rejected'; });
+        };
+    });
+    const openPage = (url) => page.evaluate((u) => window.__streamShield.openMusicPage(u), url);
+    const going = () => page.evaluate(() => window.__streamShield.musicPageGoing());
+    const send = async () => { await page.evaluate(() => window.__ytmSend('/youtubei/v1/search?prettyPrint=false')); await page.waitForTimeout(200); };
+
+    await openPage('https://music.youtube.com/search?q=slow');
+    await send();
+    check("YouTube Music's request still on the way: waiting", held.length === 1 && (await going()) === 'waiting', held.length);
+    mode = 'ok';
+    held.splice(0).forEach((route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+    await page.waitForTimeout(200);
+    check('answered: going (what YouTube Music shows now is its own)', (await going()) === 'yes');
+
+    mode = 'fail';
+    await openPage('https://music.youtube.com/search?q=broken');
+    await send();
+    check('an error answer and the address where it was: failed', (await going()) === 'failed');
+    check("the page's own request still gets its answer", (await page.evaluate(() => window.__ytmResult)) === 'status 500');
+    mode = 'network';
+    await send();
+    check("YouTube Music's retry finds no connection: network", (await going()) === 'network');
+    check("the page's own request still fails for the page", (await page.evaluate(() => window.__ytmResult)) === 'rejected');
+    mode = 'ok';
+    await send();
+    check('a later retry that is answered: going', (await going()) === 'yes');
+
+    mode = 'network';
+    await openPage('https://music.youtube.com/search?q=offline');
+    await send();
+    await page.evaluate(() => history.replaceState({}, '', '/watch?v=next1234567'));
+    check('the song moving on (/watch to /watch, autoplay) is not the page arriving', (await going()) === 'network');
+    await page.evaluate(() => history.pushState({}, '', '/search?q=offline'));
+    check('the address moved to the page: going', (await going()) === 'yes');
     await context.close();
 }
 {

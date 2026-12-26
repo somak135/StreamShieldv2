@@ -133,8 +133,11 @@ class MusicSearchVmTest {
     /**
      * Searches and artist pages opened inside the loaded YouTube Music page (a song playing goes
      * on): the app asks the player page for the page, and the address arrives only from YouTube
-     * Music's own pushState about a second later (no page start, `q=a+b`). Recorded once when
-     * made, an artist tap's search never.
+     * Music's own pushState about a second later (no page start, `q=a+b`). A search is recorded
+     * when made; its address arriving later leaves the list as it is (recording the same words
+     * again changes nothing, as with a load, whose page start was recorded too). An artist tap's
+     * search is never recorded, nor a search page reached by Back on this path (YouTube Music's
+     * own history in the page: the WebView then holds pages after it, `revisit`).
      */
     @Test
     fun `in-page pages`() {
@@ -173,9 +176,43 @@ class MusicSearchVmTest {
             settle(maxMs = 300)
             assertEquals(listOf("rick ross"), vm.recentMusicSearches.value)
             assertTrue(vm.musicPageShown.value)
+
+            // Another search, then Back (inside YouTube Music) to the first one: not moved up.
+            vm.searchMusic("abba")
+            settle({ vm.recentMusicSearches.value == listOf("abba", "rick ross") })
+            vm.onPageChanged("https://music.youtube.com/search?q=abba", loading = false)
+            vm.onPageChanged("https://music.youtube.com/search?q=rick+ross", loading = false, revisit = true)
+            settle(maxMs = 300)
+            assertEquals(listOf("abba", "rick ross"), vm.recentMusicSearches.value)
         } finally {
             jobs.forEach { it.cancel() }
         }
+    }
+
+    /**
+     * A closed mini-player stays closed when an artist, album or playlist page opens inside the
+     * loaded YouTube Music page (the closed song is still there); a song, or such a page loaded
+     * after all (onPlayerPageReplaced), clears the mark, as loads always did.
+     */
+    @Test
+    fun `closed stays closed`() {
+        val vm = newViewModel()
+        settle({ vm.preferencesLoaded.value })
+        vm.onVideoState(
+            com.example.data.WebVideoState(videoId = "songAAAAAA1", url = "https://music.youtube.com/watch?v=songAAAAAA1",
+                title = "Song", channel = "Artist", durationSec = 200, isPlaying = false)
+        )
+        settle({ vm.videoState.value.videoId == "songAAAAAA1" })
+        vm.dismissMiniPlayer()
+        assertEquals("songAAAAAA1", vm.miniPlayerDismissedFor.value)
+        vm.openMusicArtist("UCayETQO60tEaJ0ihqZYstRQ", "Rick Ross")
+        vm.openLink("https://music.youtube.com/playlist?list=RDCLAK5uy_n20FRYQXNt1p1wS55Nj2r14IouO5weaYU")
+        assertEquals("songAAAAAA1", vm.miniPlayerDismissedFor.value)
+        vm.onPlayerPageReplaced()
+        assertEquals("", vm.miniPlayerDismissedFor.value)
+        vm.dismissMiniPlayer()
+        vm.openLink("https://music.youtube.com/watch?v=songBBBBBB2")
+        assertEquals("", vm.miniPlayerDismissedFor.value)
     }
 
     @Test

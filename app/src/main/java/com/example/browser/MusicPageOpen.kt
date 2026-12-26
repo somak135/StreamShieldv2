@@ -70,8 +70,55 @@ object MusicPageOpen {
         else -> Step.LOAD
     }
 
-    /** The answer of `musicPageGoing()` after [CHECK_MS]: load unless YouTube Music took it. */
-    fun loadAfterCheck(answer: String?): Boolean = answer?.trim('"') != "yes"
+    /** What the app does after a look at how the navigation goes ([afterCheck]). */
+    enum class Check {
+        /** YouTube Music has the page (or its own answer for it): nothing more to do. */
+        DONE,
+
+        /** Its request is still on the way: look again after [RECHECK_MS]. */
+        AGAIN,
+
+        /** It failed (or never went, or stalled): the address is loaded. */
+        LOAD,
+
+        /** It found no connection and there is none: look again when the network is back. */
+        WAIT_FOR_NETWORK
+    }
+
+    /** Between two looks while YouTube Music's request is on the way. */
+    const val RECHECK_MS = 3000L
+
+    /**
+     * A request still on the way this long (looks answering 'waiting' in a row) is taken as
+     * stalled: loaded.
+     * Long, because a slow connection that still moves is better served by YouTube Music's one
+     * request than by loading the whole website again.
+     */
+    const val STALL_MS = 60_000L
+
+    /** A page that found no connection is loaded when the network comes back within this long. */
+    const val OFFLINE_WAIT_MS = 5 * 60_000L
+
+    /**
+     * The answer of `musicPageGoing()` ([first]: the look [CHECK_MS] after the open; [sinceOpenMs]
+     * since the open; [waitingMs] since the first of the looks in a row that answered 'waiting',
+     * this one included, else 0; [online] as `NetworkMonitor` says now). A request that ended with an error
+     * answer, or with no answer while the phone is online, is loaded at once (as a failed load would
+     * be retried, [PageLoadRetry]); with no answer offline, when the network comes back (the song
+     * plays on from what it has meanwhile). 'no' after the first look: the page was replaced since
+     * (its own load), nothing of this open is left to finish.
+     */
+    fun afterCheck(answer: String?, first: Boolean, sinceOpenMs: Long, waitingMs: Long, online: Boolean): Check = when (answer?.trim('"')) {
+        "yes" -> Check.DONE
+        "waiting" -> if (waitingMs >= STALL_MS) Check.LOAD else Check.AGAIN
+        "failed" -> Check.LOAD
+        "network" -> when {
+            online -> Check.LOAD
+            sinceOpenMs >= OFFLINE_WAIT_MS -> Check.DONE
+            else -> Check.WAIT_FOR_NETWORK
+        }
+        else -> if (first) Check.LOAD else Check.DONE
+    }
 
     private val CHANNEL = Regex("^/channel/UC[A-Za-z0-9_-]{10,}$")
     private val BROWSE = Regex("^/browse/[A-Za-z0-9_-]{2,}$")
