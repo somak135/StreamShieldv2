@@ -3732,7 +3732,11 @@ async function addMusicSongScreen(page) {
     const taps = () => page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'likeTap').map((e) => e[1]));
     await page.click('#ss-music-like');
     await sleep(100);
-    check('YouTube Music: the thumb likes the song in the app', JSON.stringify(await taps()) === JSON.stringify([{ videoId: 'abc123def45', kind: 'like' }]), await taps());
+    check('YouTube Music: the thumb likes the song in the app', (await taps()).length === 1 && (await taps())[0].videoId === 'abc123def45' &&
+        (await taps())[0].kind === 'like', await taps());
+    // With the song's details from its player response: a row liked before the app's state report is not blank.
+    check("... with the song's title, artist, channel and length", JSON.stringify(await taps()) === JSON.stringify([{ videoId: 'abc123def45', kind: 'like',
+        title: 'Test video', channel: 'Test Channel', channelId: 'UCtestchannel000000000AA', lengthSec: PLAYER_RESPONSE_WITH_ADS.videoDetails.lengthSeconds | 0 }]), await taps());
     check("... and YouTube Music's own handlers never see the tap", (await page.evaluate(() => window.__ytmTaps)) === 0);
 
     await page.evaluate(() => { window.__likeStates = { abc123def45: 'like' }; window.__streamShield.refreshLikeButtons(); });
@@ -3763,6 +3767,12 @@ async function addMusicSongScreen(page) {
     await page.click('#ss-music-like');
     await sleep(100);
     check('... and a tap with no song in the address likes the song playing', (await taps())[2] && (await taps())[2].videoId === 'abc123def45', await taps());
+    // A song whose player response the page has not seen: only its id (the app fills the row from its state report).
+    await page.evaluate(() => history.replaceState(null, '', '/watch?v=nextSong001'));
+    await sleep(650);
+    await page.click('#ss-music-like');
+    await sleep(100);
+    check('... a song without details sends only its id', JSON.stringify((await taps())[3]) === JSON.stringify({ videoId: 'nextSong001', kind: 'like' }), await taps());
 
     // "Add to liked songs" leaves YouTube Music's menus (by its icons: the words are the account's language).
     const menus = await page.evaluate(async () => {
@@ -3785,6 +3795,39 @@ async function addMusicSongScreen(page) {
         JSON.stringify(menus.first) === JSON.stringify(expected) && JSON.stringify(menus.wrapped) === JSON.stringify(expected), menus);
     check('... also a toggled one ("Remove from liked songs"), and in answers read as text', JSON.stringify(menus.overlay) === JSON.stringify(expected) &&
         JSON.stringify(menus.parsed) === JSON.stringify(expected) && menus.dropped === 6, menus);
+    await context.close();
+}
+{
+    // A layout without the song screen's row (a wide window, a tablet) that draws YouTube Music's
+    // own thumbs, and m.youtube's like / dislike components, which YouTube Music's answers carry.
+    const { context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45');
+    await page.evaluate(() => {
+        window.__ytmTaps = 0;
+        const bar = document.createElement('ytmusic-player-bar');
+        bar.innerHTML = '<div class="middle-controls-buttons"><ytmusic-like-button-renderer like-status="INDIFFERENT">' +
+            '<yt-button-shape id="button-shape-like"><button id="ytmLike" aria-pressed="false" aria-label="Like">L</button></yt-button-shape>' +
+            '<yt-button-shape id="button-shape-dislike"><button id="ytmDislike" aria-pressed="false" aria-label="Dislike">D</button></yt-button-shape>' +
+            '</ytmusic-like-button-renderer></div>';
+        const pp = document.createElement('ytmusic-player-page');
+        pp.innerHTML = '<segmented-like-dislike-button-view-model><like-button-view-model><button id="vmLike" aria-pressed="false">56M</button>' +
+            '</like-button-view-model><dislike-button-view-model><button id="vmDislike">D</button></dislike-button-view-model></segmented-like-dislike-button-view-model>';
+        document.body.append(pp, bar);
+        document.addEventListener('click', (e) => { if (e.target.closest('ytmusic-player-page, ytmusic-player-bar')) window.__ytmTaps++; });
+    });
+    await page.evaluate(() => { window.__likeStates = { abc123def45: 'like' }; window.__streamShield.refreshLikeButtons(); });
+    const shown = await page.evaluate(() => ({
+        thumb: !!document.getElementById('ss-music-like'),
+        dislikes: [document.getElementById('ytmDislike').getClientRects().length, document.getElementById('vmDislike').getClientRects().length],
+        own: [document.getElementById('ytmLike').getAttribute('aria-pressed'), document.getElementById('vmLike').getAttribute('aria-pressed')]
+    }));
+    check('YouTube Music without the song screen: its Dislikes are still hidden', JSON.stringify(shown.dislikes) === '[0,0]', shown);
+    check("... its Likes show the app's like (no thumb of the app's without the row)", !shown.thumb && JSON.stringify(shown.own) === '["true","true"]', shown);
+    await page.click('#vmLike');
+    await sleep(100);
+    const tapped = await page.evaluate(() => ({ taps: window.__bridgeLog.filter((e) => e[0] === 'likeTap').map((e) => e[1].videoId + ':' + e[1].kind),
+        ytm: window.__ytmTaps }));
+    check("... and m.youtube's Like component goes to the app, never to a sign-in prompt", JSON.stringify(tapped.taps) === '["abc123def45:like"]' &&
+        tapped.ytm === 0, tapped);
     await context.close();
 }
 {

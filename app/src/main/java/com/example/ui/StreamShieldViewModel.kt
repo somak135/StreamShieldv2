@@ -1004,6 +1004,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     /** Likes or dislikes changed: the page's Like buttons show the new state. */
     val likesChanged: SharedFlow<Unit> = _likesChanged
     private var lastLikeTap = 0L
+    /** A song liked before the app had its details (main thread): its first state report with them fills its row. */
+    private var blankLikedSong: String? = null
 
     private val _subscriptionsChanged = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
     /** The pages re-check their Subscribe buttons when this fires. */
@@ -1755,6 +1757,12 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     private fun applyVideoState(state: WebVideoState) {
         val previous = _videoState.value
         _videoState.value = state
+        // A song liked before its details were known: its row gets them now. The channel id comes
+        // only from the song's own player response, so the title is that song's, not the last one's.
+        if (state.videoId == blankLikedSong && state.title.isNotBlank() && state.channelId.isNotBlank()) {
+            blankLikedSong = null
+            viewModelScope.launch(Dispatchers.IO) { rememberCurrent(state) }
+        }
 
         _pendingVideo.value?.let { pending ->
             // Reopening the video that was loaded: the old page can still report it until the
@@ -4677,12 +4685,16 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         else -> ""
     }
 
+    /** What YouTube Music's page knew of a song whose thumb was tapped (its player response; blank when it had none). */
+    data class TappedSong(val title: String = "", val channel: String = "", val channelId: String = "", val lengthSec: Int = 0)
+
     /**
      * A tap on YouTube's Like or Dislike button ([kind] "like" / "dislike") for [videoId]:
      * toggles it. Like = Library > Liked videos; dislike = left out of Home and a lower weight
-     * for its channel there. One excludes the other.
+     * for its channel there. One excludes the other. [song]: the page's details of a YouTube
+     * Music song, used when its state report has not come yet.
      */
-    fun onPageLikeTap(videoId: String, kind: String) {
+    fun onPageLikeTap(videoId: String, kind: String, song: TappedSong = TappedSong()) {
         if (videoId.isBlank() || (kind != "like" && kind != "dislike")) return
         val now = System.currentTimeMillis()
         if (now - lastLikeTap < 500) return
@@ -4697,16 +4709,18 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         // Kept on its row too (the Shorts tab forgets): For you counts a Short's like or dislike half.
         val isShort = fromShortsTab || (player?.let(::isPlayerShort) ?: isKnownShort(videoId))
         // A song on YouTube Music's page whose state report has not come yet (autoplay moved on a
-        // moment ago): kept as a song, so it shows in the Music tab's Liked songs (its title
-        // follows with the first progress write).
+        // moment ago): kept as a song, so it shows in the Music tab's Liked songs, with the
+        // details the page sent. Without them, its first state report fills the row
+        // (applyVideoState), also while history is paused (no progress write then).
         val songNotReported = video == null && !isShort && _videoState.value.isMusicPage
+        if (songNotReported && song.title.isBlank()) blankLikedSong = videoId
         viewModelScope.launch(Dispatchers.IO) {
             if (video != null) {
                 rememberCurrent(video, isShort)
             } else if (isShort) {
                 library.markShort(videoId)
             } else if (songNotReported) {
-                library.rememberVideo(videoId, "", "", "", 0, 0L, isMusic = true)
+                library.rememberVideo(videoId, song.title, song.channelId, song.channel, song.lengthSec, 0L, isMusic = true)
             }
             val liked = videoId in likedSnapshot
             val disliked = videoId in dislikedSnapshot
@@ -4958,7 +4972,15 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    fun toggleLikeCurrent() = toggleBuiltIn(BuiltInPlaylist.LIKED, currentVideoActions.value.liked, "Liked", "Removed from liked")
+    /**
+     * Like / unlike what plays. Decided by the Liked list itself, read now: [currentVideoActions]
+     * keeps the last video's like for a moment after the player moves on (its playlist query
+     * answers later), and a tap then went the wrong way.
+     */
+    fun toggleLikeCurrent() {
+        val id = _videoState.value.videoId
+        toggleBuiltIn(BuiltInPlaylist.LIKED, id.isNotBlank() && id in likedSnapshot, "Liked", "Removed from liked")
+    }
 
     fun toggleWatchLaterCurrent() =
         toggleBuiltIn(BuiltInPlaylist.WATCH_LATER, currentVideoActions.value.inWatchLater, "Saved to Watch later", "Removed from Watch later")

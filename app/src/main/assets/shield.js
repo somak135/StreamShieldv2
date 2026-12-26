@@ -5675,10 +5675,14 @@
     // Liked songs), and the thumb is filled while the song is liked, as YouTube Music fills its
     // own. No thumbs-down: songs are not disliked (the owner's choice, 25 Dec 2026). Should a
     // layout show YouTube Music's own Like, its taps go to the app too (a tint shows the state),
-    // and its Dislike is hidden.
+    // and its Dislike is hidden: in every layout, with or without the song screen's row (a wide
+    // window or a tablet may draw the player bar's thumbs and no song screen). Its answers also
+    // carry m.youtube's like / dislike components (playerOverlays' videoActionBar,
+    // segmentedLikeDislikeButtonViewModel; not drawn on a phone, 2026-12-25): treated the same.
     var MUSIC_LIKE_ID = 'ss-music-like';
     var MUSIC_LIKE_ROW = 'ytmusic-player-page ytmusic-player-controls .content-info-wrapper';
-    var MUSIC_OWN_LIKE = 'ytmusic-player-bar ytmusic-like-button-renderer #button-shape-like button';
+    var MUSIC_OWN_LIKE = 'ytmusic-player-bar ytmusic-like-button-renderer #button-shape-like button, ' +
+        'ytmusic-player-page like-button-view-model button, ytmusic-player-bar like-button-view-model button';
     var MUSIC_LIKE_CSS = [
         // Room for the thumb at the end of the row: the title and artist stop before it.
         '.ss-music-like-row { position: relative !important; padding-inline-end: 40px !important; box-sizing: border-box !important; }',
@@ -5689,7 +5693,7 @@
         '-webkit-tap-highlight-color: transparent; }',
         '#' + MUSIC_LIKE_ID + ':active { background: rgba(255, 255, 255, 0.12); }',
         '#' + MUSIC_LIKE_ID + ' svg { display: block; width: 24px; height: 24px; pointer-events: none; }',
-        'ytmusic-like-button-renderer #button-shape-dislike { display: none !important; }'
+        'ytmusic-like-button-renderer #button-shape-dislike, dislike-button-view-model { display: none !important; }'
     ].join('\n');
 
     function musicLikeButtonFor(target) {
@@ -5714,14 +5718,24 @@
         return btn;
     }
 
-    /** The song screen's thumb (put in, or brought up to date with the app's like). */
+    /** The song screen's thumb (put in, or brought up to date with the app's like), and YouTube Music's own Like. */
     function markMusicLike() {
         if (!isMusicSite() || !isPlayerRole() || !document.body) return;
-        var row = document.querySelector(MUSIC_LIKE_ROW);
-        var id = playingVideoId();
-        var state = row && id ? likeState(id) : null;
-        if (state === null) return;
+        // YouTube Music's Dislike stays hidden in every layout, also where there is no song screen.
         ensureStyle('streamshield-music-like', MUSIC_LIKE_CSS, true);
+        var row = document.querySelector(MUSIC_LIKE_ROW);
+        var own = document.querySelectorAll(MUSIC_OWN_LIKE);
+        if (!row && !own.length) return;
+        var id = playingVideoId();
+        var state = id ? likeState(id) : null;
+        if (state === null) return;
+        var on = state === 'like';
+        if (own.length) ensureStyle('streamshield-like', LIKED_CSS, true);
+        for (var i = 0; i < own.length && i < 4; i++) {
+            if (own[i].getAttribute('data-ss-like') !== (on ? '1' : '0')) own[i].setAttribute('data-ss-like', on ? '1' : '0');
+            if (own[i].getAttribute('aria-pressed') !== String(on)) own[i].setAttribute('aria-pressed', String(on));
+        }
+        if (!row) return;
         var btn = document.getElementById(MUSIC_LIKE_ID);
         if (!btn || btn.parentNode !== row) {
             if (btn) btn.remove();
@@ -5729,16 +5743,9 @@
             row.appendChild(btn);
         }
         if (!row.classList.contains('ss-music-like-row')) row.classList.add('ss-music-like-row');
-        var on = state === 'like';
         if (btn.getAttribute('aria-pressed') !== String(on)) btn.setAttribute('aria-pressed', String(on));
         if (btn.getAttribute('data-ss-for') !== id) btn.setAttribute('data-ss-for', id);
         setIconPath(btn, on ? THUMB_UP_ON : THUMB_UP);
-        var own = document.querySelectorAll(MUSIC_OWN_LIKE);
-        if (own.length) ensureStyle('streamshield-like', LIKED_CSS, true);
-        for (var i = 0; i < own.length && i < 4; i++) {
-            if (own[i].getAttribute('data-ss-like') !== (on ? '1' : '0')) own[i].setAttribute('data-ss-like', on ? '1' : '0');
-            if (own[i].getAttribute('aria-pressed') !== String(on)) own[i].setAttribute('aria-pressed', String(on));
-        }
     }
     internals.musicLike = function () {
         var b = document.getElementById(MUSIC_LIKE_ID);
@@ -6234,7 +6241,17 @@
         var id = playingVideoId();
         if (!id) return;
         likeCache = { id: '', value: null, at: 0 };
-        report('onLikeTap', JSON.stringify({ videoId: id, kind: found.kind }));
+        var tap = { videoId: id, kind: found.kind };
+        // A song tapped before the app has its state report (autoplay moved on a moment ago): its
+        // details from the player response, so its library row is not left blank.
+        var d = isMusicSite() ? detailsFor(id) : null;
+        if (d) {
+            tap.title = d.title;
+            tap.channel = d.author;
+            tap.channelId = d.channelId;
+            tap.lengthSec = d.lengthSeconds;
+        }
+        report('onLikeTap', JSON.stringify(tap));
     }
 
     ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'click'].forEach(function (type) {

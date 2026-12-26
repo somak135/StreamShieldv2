@@ -1591,6 +1591,9 @@ fun StreamShieldApp(
 
             // Downloads play in their own player, over everything (also in picture-in-picture).
             if (offlineActive && (offlineExpanded || isInPipMode)) {
+                // From the Liked list itself: currentActions keeps the last download's like for a
+                // moment after the player moves on to the next one.
+                val likedIds by viewModel.likedIds.collectAsStateWithLifecycle()
                 OfflinePlayerScreen(
                     controller = offline,
                     video = videoState,
@@ -1600,7 +1603,7 @@ fun StreamShieldApp(
                     modifier = Modifier.zIndex(3f),
                     sleepLabel = sleepLabel,
                     onOpenSleepTimer = viewModel::openSleepSheet,
-                    liked = currentActions.liked && currentActions.videoId == videoState.videoId,
+                    liked = videoState.videoId in likedIds,
                     onToggleLike = viewModel::toggleLikeCurrent,
                     onLyrics = if (lyricsCanOpen) toggleLyrics else null,
                     lyricsOpen = lyricsOnOffline,

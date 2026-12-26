@@ -4,12 +4,14 @@ import android.app.Application
 import android.os.Looper
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.example.data.StreamShieldDatabase
 import com.example.data.WebVideoState
 import com.example.recommend.ChannelAvatars
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -118,5 +120,55 @@ class SongLikeVmTest {
         settle({ "menuSong001" !in vm.likedIds.value })
         assertEquals(emptyList<String>(), likedSongIds("menu"))
         assertEquals("", vm.pageLikeState("menuSong001"))
+    }
+
+    @Test
+    fun `a song liked before its report keeps its details`() {
+        val vm = newViewModel()
+        vm.onVideoState(WebVideoState(videoId = "detSongA001", url = "https://music.youtube.com/watch?v=detSongA001",
+            title = "Song A", channel = "Artist", channelId = chan, isPlaying = true))
+        // Autoplay moved on a moment ago: the page sent what the next song's player response said.
+        vm.onPageLikeTap("detSongB001", "like", StreamShieldViewModel.TappedSong("Song B", "Artist B", chan, 201))
+        settle({ "detSongB001" in vm.likedIds.value })
+        val b = video("detSongB001")!!
+        assertEquals("Song B", b.title)
+        assertEquals("Artist B", b.channelName)
+        assertEquals(chan, b.channelId)
+        assertEquals(201, b.durationSec)
+        assertTrue(b.isMusic)
+
+        // Nothing from the page: the song's first state report fills the row, also one that
+        // writes no progress (history paused, or the song never played).
+        Thread.sleep(600)   // taps closer than 0.5 s are taken as one
+        vm.onPageLikeTap("detSongC001", "like")
+        settle({ "detSongC001" in vm.likedIds.value })
+        assertEquals("", video("detSongC001")!!.title)
+        vm.onVideoState(WebVideoState(videoId = "detSongC001", url = "https://music.youtube.com/watch?v=detSongC001",
+            title = "Song C", channel = "Artist C", channelId = chan, isPlaying = false))
+        settle({ video("detSongC001")?.title == "Song C" })
+        assertEquals("Song C", video("detSongC001")!!.title)
+        assertEquals("Artist C", video("detSongC001")!!.channelName)
+        assertTrue(video("detSongC001")!!.isMusic)
+    }
+
+    @Test
+    fun `a like right after the player moved on is the new one`() {
+        val vm = newViewModel()
+        // The video bar and the downloads player show currentVideoActions: someone collects it.
+        val job = vm.viewModelScope.launch { vm.currentVideoActions.collect {} }
+        vm.onVideoState(WebVideoState(videoId = "curVideoA01", url = "https://m.youtube.com/watch?v=curVideoA01",
+            title = "A", channel = "Channel", channelId = chan, isPlaying = true))
+        vm.toggleLikeCurrent()
+        settle({ vm.currentVideoActions.value.let { it.videoId == "curVideoA01" && it.liked } && "curVideoA01" in vm.likedIds.value })
+        assertTrue(vm.currentVideoActions.value.liked)
+
+        // The next video, liked before its actions caught up (they still say "liked"): liked, not "removed".
+        vm.onVideoState(WebVideoState(videoId = "curVideoB01", url = "https://m.youtube.com/watch?v=curVideoB01",
+            title = "B", channel = "Channel", channelId = chan, isPlaying = true))
+        vm.toggleLikeCurrent()
+        settle({ "curVideoB01" in vm.likedIds.value })
+        assertTrue("curVideoB01" in vm.likedIds.value)
+        assertTrue("curVideoA01" in vm.likedIds.value)
+        job.cancel()
     }
 }
