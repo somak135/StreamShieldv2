@@ -261,6 +261,12 @@ abstract class LibraryDao {
 
     // ---- playlists ---------------------------------------------------------------------------
 
+    /**
+     * Every playlist with its size and first entry (the Liked list's songs included; the You tab
+     * counts its videos only, [LibraryRepository.youTabPlaylists]). Reads only the playlist tables:
+     * it is collected for the ViewModel's whole life, and a join with `videos` or `watch_entries`
+     * would run it again at every progress write during playback.
+     */
     @Query(
         """
         SELECT p.id AS id, p.name AS name, p.kind AS kind, p.builtIn AS builtIn,
@@ -272,6 +278,22 @@ abstract class LibraryDao {
         """
     )
     abstract fun observePlaylistSummaries(): Flow<List<PlaylistSummary>>
+
+    /**
+     * The YouTube Music playlists' songs in order (with their lengths), for the Music tab's
+     * "Your playlists" cards (cover, number of songs, total length).
+     */
+    @Query(
+        """
+        SELECT i.playlistId AS playlistId, i.videoId AS videoId, COALESCE(v.durationSec, 0) AS durationSec
+        FROM playlist_items i
+        JOIN playlists p ON p.id = i.playlistId
+        LEFT JOIN videos v ON v.videoId = i.videoId
+        WHERE p.builtIn IS NULL AND p.kind = 'MUSIC'
+        ORDER BY i.playlistId ASC, i.position ASC, i.addedAt ASC
+        """
+    )
+    abstract fun observeMusicPlaylistEntries(): Flow<List<MusicPlaylistEntry>>
 
     @Query("SELECT * FROM playlists WHERE builtIn = :builtIn LIMIT 1")
     abstract suspend fun getBuiltInPlaylist(builtIn: String): PlaylistEntity?
@@ -344,13 +366,34 @@ abstract class LibraryDao {
         FROM playlist_items i
         JOIN playlists p ON p.id = i.playlistId
         JOIN videos v ON v.videoId = i.videoId
-        WHERE p.builtIn = 'LIKED' AND v.isShort = 0
-          AND (v.isMusic = 1 OR EXISTS (SELECT 1 FROM watch_entries w WHERE w.videoId = i.videoId AND w.isMusic = 1))
+        WHERE p.builtIn = 'LIKED' AND """ + LIKED_SONG + """
         ORDER BY i.addedAt DESC, i.position DESC
         LIMIT :limit
         """
     )
     abstract fun observeLikedSongs(limit: Int): Flow<List<PlaylistVideo>>
+
+    /**
+     * The You tab's Liked videos: the Liked list without its songs (those are the Music tab's
+     * Liked songs, [observeLikedSongs]: exactly the entries this leaves out), in the list's order.
+     * A like with no video row stays here.
+     */
+    @Query(
+        """
+        SELECT i.playlistId AS playlistId, i.videoId AS videoId, i.position AS position,
+               COALESCE(v.title, '') AS title,
+               COALESCE(v.channelId, '') AS channelId,
+               COALESCE(v.channelName, '') AS channelName,
+               COALESCE(v.durationSec, 0) AS durationSec,
+               COALESCE(v.isShort, 0) AS isShort
+        FROM playlist_items i
+        JOIN playlists p ON p.id = i.playlistId
+        LEFT JOIN videos v ON v.videoId = i.videoId
+        WHERE p.builtIn = 'LIKED' AND NOT """ + LIKED_SONG + """
+        ORDER BY i.position ASC, i.addedAt ASC
+        """
+    )
+    abstract fun observeLikedVideos(): Flow<List<PlaylistVideo>>
 
     @Query("SELECT playlistId FROM playlist_items WHERE videoId = :videoId")
     abstract fun observePlaylistsContaining(videoId: String): Flow<List<Long>>
@@ -541,5 +584,16 @@ abstract class LibraryDao {
         clearPlaylists()
         clearFeedback()
         clearSearches()
+    }
+
+    companion object {
+        /**
+         * A Liked list entry `i` (with its video row `v`) that is a song: a video row marked music
+         * or a music watch row, not a Short. The Music tab's Liked songs are these, the You tab's
+         * Liked videos all the others (a like with no video row among them).
+         */
+        const val LIKED_SONG =
+            "(v.videoId IS NOT NULL AND v.isShort = 0 AND (v.isMusic = 1 OR EXISTS " +
+                "(SELECT 1 FROM watch_entries w WHERE w.videoId = i.videoId AND w.isMusic = 1)))"
     }
 }

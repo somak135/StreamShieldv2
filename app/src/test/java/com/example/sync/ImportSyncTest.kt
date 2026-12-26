@@ -1,5 +1,6 @@
 package com.example.sync
 
+import com.example.data.PlaylistKind
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -211,7 +212,7 @@ class ImportSyncTest {
         val library = LibraryRepository(db.libraryDao(), engine.recorder) { clock }
         // Liked before the app knew anything about the video: the item shows no title.
         val liked = library.builtInPlaylistId(com.example.data.BuiltInPlaylist.LIKED)
-        library.addToPlaylist(liked, "imp00000001")
+        library.addToPlaylist(liked, "imp00000001", PlaylistKind.VIDEO)
         assertTrue(engine.syncNow().ok)
         val lib = SyncLibrary(db, { engine.deviceId }, { clock }, SecureRandom())
         val before = lib.snapshotRecords(0).single { it.t == "pli" }

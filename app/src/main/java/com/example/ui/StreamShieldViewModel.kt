@@ -7,6 +7,7 @@ import android.os.PowerManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.browser.BotCheck
+import com.example.browser.TemporaryListClient
 import com.example.browser.BotCheckNotice
 import com.example.browser.BotCheckStats
 import com.example.browser.PullDownRule
@@ -26,6 +27,7 @@ import com.example.data.FeedbackType
 import com.example.data.LibraryRepository
 import com.example.data.MusicSearchHistory
 import com.example.data.PlaylistKind
+import com.example.data.PlaylistKindRule
 import com.example.data.PlaylistSummary
 import com.example.data.PlaylistVideo
 import com.example.data.SearchHistoryEntity
@@ -195,6 +197,8 @@ private const val EXPECTED_PLAYING_MS = 30_000L
 private const val FALLBACK_START_HOLD_MS = 10_000L
 /** YouTube Music songs remembered as played before the current one. */
 private const val RECENT_MUSIC_MAX = 5
+/** Liked songs the Liked songs screen shows at most (the shelf shows the newest 100). */
+private const val ALL_LIKED_SONGS = 5000
 private val SONG_ID = Regex("^[A-Za-z0-9_-]{11}$")
 
 data class BrowserUiState(
@@ -263,7 +267,7 @@ data class BrowsePageState(val url: String = "", val loading: Boolean = false)
  * resume point the app added itself, or took from its lists (History, Continue watching), never
  * moves a video that is showing.
  */
-data class PlayerOpen(val url: String, val seekIfShown: Boolean = false)
+data class PlayerOpen(val url: String, val seekIfShown: Boolean = false, val then: MusicQueueAdd? = null)
 
 /**
  * A YouTube Music page opened in the Music tab: Explore, or a page under it (New releases, a
@@ -426,6 +430,24 @@ sealed interface LibraryRoute {
     data object Downloads : LibraryRoute
     data class Playlist(val id: Long) : LibraryRoute
 }
+
+/** A list of songs shown over the Music tab's home: one of the app's YouTube Music playlists, or Liked songs. */
+sealed interface MusicListRoute {
+    data class Playlist(val id: Long) : MusicListRoute
+    data object LikedSongs : MusicListRoute
+}
+
+/**
+ * One of the app's YouTube Music playlists as a card on the Music tab ("Your playlists"): the
+ * first songs' covers (a 2x2 collage from 4 songs on), its size and length.
+ */
+data class MusicPlaylistCard(
+    val id: Long,
+    val name: String,
+    val songCount: Int,
+    val totalSec: Int,
+    val coverIds: List<String>
+)
 
 /** Which web page a pull-down gesture happened in. */
 enum class PullSource { PLAYER, BROWSE }
@@ -630,6 +652,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     val playlists: StateFlow<List<PlaylistSummary>> = library.playlists
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    /** The You tab's Playlists row (Liked counting its videos only); collected only while the You tab shows. */
+    val youTabPlaylists: StateFlow<List<PlaylistSummary>> = library.youTabPlaylists
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     /** The Music tab's Liked songs: the Liked list's songs, newest like first (collected while the tab shows). */
     val likedSongs: StateFlow<List<PlaylistVideo>> = library.likedSongs()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -746,7 +772,16 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     private val _videoState = MutableStateFlow(WebVideoState())
     val videoState: StateFlow<WebVideoState> = _videoState.asStateFlow()
 
-    val playlistItemsFlow: (Long) -> kotlinx.coroutines.flow.Flow<List<PlaylistVideo>> = { id -> library.playlistVideos(id) }
+    /**
+     * A playlist's entries in order; the Liked list without its songs (the You tab's Liked videos:
+     * liked songs are the Music tab's Liked songs).
+     */
+    val playlistItemsFlow: (Long) -> kotlinx.coroutines.flow.Flow<List<PlaylistVideo>> = { id ->
+        library.playlists
+            .map { lists -> lists.firstOrNull { it.id == id }?.builtIn == BuiltInPlaylist.LIKED.name }
+            .distinctUntilChanged()
+            .flatMapLatest { liked -> if (liked) library.likedVideos() else library.playlistVideos(id) }
+    }
 
     private val currentVideoId = _videoState.map { it.videoId }.distinctUntilChanged()
 
@@ -778,6 +813,39 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     private val _showSpeedSheet = MutableStateFlow(false)
     val showSpeedSheet: StateFlow<Boolean> = _showSpeedSheet.asStateFlow()
+
+    // ---- the app's YouTube Music playlists (the Music tab; functions under "Music playlists") ----
+    /** The YouTube Music playlists as the Music tab's cards, newest first. */
+    val musicPlaylists: StateFlow<List<MusicPlaylistCard>> = combine(library.playlists, library.musicPlaylistEntries) { lists, entries ->
+        val byList = entries.groupBy { it.playlistId }
+        lists.filter { it.builtIn == null && PlaylistKind.of(it.kind) == PlaylistKind.MUSIC }
+            .map { p ->
+                val songs = byList[p.id].orEmpty()
+                MusicPlaylistCard(p.id, p.name, songs.size, songs.sumOf { it.durationSec }, songs.take(4).map { it.videoId })
+            }
+            // Newest first (ids grow as playlists are made here or arrive by sync).
+            .sortedByDescending { it.id }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    private val _musicList = MutableStateFlow<MusicListRoute?>(null)
+    /** A music playlist or Liked songs shown over the Music tab's home (null: the home). */
+    val musicList: StateFlow<MusicListRoute?> = _musicList.asStateFlow()
+    /** Every liked song, newest like first (the Liked songs screen; the shelf shows the newest). */
+    val allLikedSongs: StateFlow<List<PlaylistVideo>> = library.likedSongs(ALL_LIKED_SONGS)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    private val _musicSaveTarget = MutableStateFlow<DownloadTarget?>(null)
+    /** A song's "Save to playlist" (YouTube Music's ⋮, the Music tab's menus): the app's sheet of YouTube Music playlists (null: closed). */
+    val musicSaveTarget: StateFlow<DownloadTarget?> = _musicSaveTarget.asStateFlow()
+    private val _musicQueueRequests = MutableSharedFlow<MusicQueueAdd>(extraBufferCapacity = 4)
+    /** Songs for YouTube Music's own queue in the player page (BrowserController.musicQueueAdd). */
+    val musicQueueRequests: SharedFlow<MusicQueueAdd> = _musicQueueRequests
+    private val musicListPlayer = MusicListPlayer(
+        scope = viewModelScope,
+        lists = TemporaryListClient(),
+        open = { url, then -> openMusicList(url, then) },
+        queueAdd = { request -> _musicQueueRequests.tryEmit(request) },
+        ytmPlaying = { ytmSongInPlayer() },
+        banner = { message -> showBanner(message) }
+    )
 
     // ---- play queue (PlayQueueRule; the functions are under "Play queue" below) ----
     private val queueStore = PlayQueueStore(java.io.File(application.noBackupFilesDir, "play_queue.json"))
@@ -2922,13 +2990,14 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         // Already on the tab's own screen (no page or sub-screen over it to go back from).
         val reselect = sameTab && !_playerExpanded.value && _browseTab.value != tab &&
             (tab != AppTab.LIBRARY || _libraryRoute.value == LibraryRoute.Root) &&
-            (tab != AppTab.MUSIC || (!_musicPageShown.value && _musicBrowse.value.isEmpty() && !recap.isOpen))
+            (tab != AppTab.MUSIC || (!_musicPageShown.value && _musicBrowse.value.isEmpty() && !recap.isOpen && _musicList.value == null))
         if (reselect) _tabReselects.tryEmit(tab)
         if (sameTab && tab == AppTab.LIBRARY) _libraryRoute.value = LibraryRoute.Root
         // The Music tab tapped again on Explore or the Recap (not over YouTube Music's page): the music home.
         if (sameTab && tab == AppTab.MUSIC && !_musicPageShown.value && !_playerExpanded.value) {
             _musicBrowse.value = emptyList()
             recap.close()
+            _musicList.value = null
         }
         // Tapping the tab that shows the browse page again: back to the tab's own screen.
         if (sameTab && _browseTab.value == tab && !_playerExpanded.value) _browseTab.value = null
@@ -4831,29 +4900,41 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    /**
+     * The playlists the player's Save sheet saves to: YouTube's for a YouTube video page,
+     * YouTube Music's for a song on YouTube Music's page (PlaylistKindRule: the surface decides).
+     */
+    val currentSaveKind: PlaylistKind get() = if (_videoState.value.isMusicPage) PlaylistKind.MUSIC else PlaylistKind.VIDEO
+
     fun toggleCurrentInPlaylist(playlistId: Long) {
         val video = _videoState.value
         if (video.videoId.isBlank()) return
         val inList = playlistId in currentVideoActions.value.playlistIds
+        val kind = currentSaveKind
         viewModelScope.launch(Dispatchers.IO) {
             rememberCurrent(video)
-            if (inList) library.removeFromPlaylist(playlistId, video.videoId) else library.addToPlaylist(playlistId, video.videoId)
+            if (inList) library.removeFromPlaylist(playlistId, video.videoId)
+            else if (!library.addToPlaylist(playlistId, video.videoId, kind)) showBanner(otherKindMessage(kind))
         }
     }
 
     fun createPlaylistWithCurrent(name: String) {
         val video = _videoState.value
         if (name.isBlank()) return
+        val kind = currentSaveKind
         viewModelScope.launch(Dispatchers.IO) {
-            val kind = if (video.isMusic) PlaylistKind.MUSIC else PlaylistKind.VIDEO
             val id = library.createPlaylist(name, kind)
             if (video.videoId.isNotBlank()) {
                 rememberCurrent(video)
-                library.addToPlaylist(id, video.videoId)
+                library.addToPlaylist(id, video.videoId, kind)
             }
             showBanner("Saved to $name")
         }
     }
+
+    private fun otherKindMessage(kind: PlaylistKind): String =
+        if (kind == PlaylistKind.MUSIC) "That is a YouTube playlist: songs from YouTube Music go into YouTube Music playlists"
+        else "That is a YouTube Music playlist: videos go into YouTube playlists"
 
     fun toggleNotInterestedCurrent() {
         val a = currentVideoActions.value
@@ -4893,19 +4974,27 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    fun toggleInPlaylist(video: DownloadTarget, playlistId: Long, currentlyIn: Boolean) {
+    /**
+     * A Save sheet's checkbox: [video] into or out of a playlist. [kind]: the sheet's (the surface
+     * it was opened from); a playlist of the other kind takes nothing (PlaylistKindRule).
+     */
+    fun toggleInPlaylist(video: DownloadTarget, playlistId: Long, currentlyIn: Boolean, kind: PlaylistKind = PlaylistKind.VIDEO) {
         viewModelScope.launch(Dispatchers.IO) {
             rememberTarget(video)
-            if (currentlyIn) library.removeFromPlaylist(playlistId, video.videoId) else library.addToPlaylist(playlistId, video.videoId)
+            if (currentlyIn) library.removeFromPlaylist(playlistId, video.videoId)
+            else if (library.addToPlaylist(playlistId, video.videoId, kind)) {
+                if (kind == PlaylistKind.MUSIC) showBanner("Saved to " + (library.playlistName(playlistId) ?: "playlist"))
+            } else showBanner(otherKindMessage(kind))
         }
     }
 
-    fun createPlaylistWith(video: DownloadTarget, name: String) {
+    /** "New playlist" in a Save sheet: a playlist of the sheet's [kind], with [video] in it. */
+    fun createPlaylistWith(video: DownloadTarget, name: String, kind: PlaylistKind = PlaylistKind.VIDEO) {
         if (name.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) {
-            val id = library.createPlaylist(name, if (video.isMusic) PlaylistKind.MUSIC else PlaylistKind.VIDEO)
+            val id = library.createPlaylist(name, kind)
             rememberTarget(video)
-            library.addToPlaylist(id, video.videoId)
+            library.addToPlaylist(id, video.videoId, kind)
             showBanner("Saved to $name")
         }
     }
@@ -4929,9 +5018,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     // Playlists (Library tab)
     // ---------------------------------------------------------------------------------------
 
+    /** The You tab's "New playlist": a YouTube playlist. */
     fun createPlaylist(name: String) {
         if (name.isBlank()) return
-        viewModelScope.launch(Dispatchers.IO) { library.createPlaylist(name) }
+        viewModelScope.launch(Dispatchers.IO) { library.createPlaylist(name, PlaylistKind.VIDEO) }
     }
 
     fun renamePlaylist(id: Long, name: String) {
@@ -4942,6 +5032,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     fun deletePlaylist(id: Long) {
         viewModelScope.launch(Dispatchers.IO) { library.deletePlaylist(id) }
         _libraryRoute.value = LibraryRoute.Root
+        if (_musicList.value == MusicListRoute.Playlist(id)) _musicList.value = null
     }
 
     fun removeFromPlaylist(playlistId: Long, videoId: String) {
@@ -4950,6 +5041,106 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     fun movePlaylistItem(items: List<PlaylistVideo>, index: Int, delta: Int) {
         viewModelScope.launch(Dispatchers.IO) { library.moveInPlaylist(items, index, delta) }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Music playlists (the Music tab): YouTube Music playlists of the app's own, played in
+    // YouTube Music's queue (MusicListPlayer). Never YouTube's: PlaylistKindRule.
+    // ---------------------------------------------------------------------------------------
+
+    /** The Music tab's "+" on Your playlists: a YouTube Music playlist (empty). */
+    fun createMusicPlaylist(name: String) {
+        if (name.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            library.createPlaylist(name, PlaylistKind.MUSIC)
+            showBanner("Playlist made: ${name.trim()}")
+        }
+    }
+
+    fun openMusicPlaylist(id: Long) {
+        _musicList.value = MusicListRoute.Playlist(id)
+    }
+
+    fun openLikedSongs() {
+        _musicList.value = MusicListRoute.LikedSongs
+    }
+
+    fun closeMusicList() {
+        _musicList.value = null
+    }
+
+    /** A song's "Save to playlist" in YouTube Music's own ⋮ (the page, BrowserController): the app's sheet. */
+    fun onMusicSave(song: DownloadTarget) {
+        if (song.videoId.isBlank()) return
+        _musicSaveTarget.value = song.copy(isMusic = true)
+    }
+
+    /** "Save to playlist" in a song's ⋮ in the Music tab (Quick picks, Liked songs, a playlist). */
+    fun saveSongToPlaylist(song: DownloadTarget) = onMusicSave(song)
+
+    fun closeMusicSave() {
+        _musicSaveTarget.value = null
+    }
+
+    /** Play (from the first song) or a song tapped ([start]) in a music playlist or Liked songs. */
+    fun playMusicList(songs: List<PlaylistVideo>, title: String, start: Int = 0) =
+        musicListPlayer.play(songs.map { it.videoId }, title, start)
+
+    fun shuffleMusicList(songs: List<PlaylistVideo>, title: String) = musicListPlayer.shuffle(songs.map { it.videoId }, title)
+
+    /** "Play next" of songs (a song's ⋮, a playlist's ⋮): after the song playing in YouTube Music, else they play. */
+    fun musicPlayNext(ids: List<String>, title: String = "") = musicListPlayer.playNext(ids, title)
+
+    /** "Add to queue" of songs: at the end of YouTube Music's queue, else they play. */
+    fun musicAddToQueue(ids: List<String>, title: String = "") = musicListPlayer.addToQueue(ids, title)
+
+    /** "Start radio" in a playlist's ⋮: YouTube Music's radio of the list. */
+    fun musicListRadio(songs: List<PlaylistVideo>, title: String) = musicListPlayer.radio(songs.map { it.videoId }, title)
+
+    /** The page had no YouTube Music to take songs into its queue: they play instead. */
+    fun onMusicQueueRefused(request: MusicQueueAdd) = musicListPlayer.onRefused(request)
+
+    /** The page took songs into YouTube Music's queue (the banner says so only now). */
+    fun onMusicQueueAccepted(request: MusicQueueAdd) = musicListPlayer.onAccepted(request)
+
+    /** YouTube Music did not take songs the page put into its queue (main thread; [rest]: the rest of a long playlist). */
+    fun onMusicQueueFailed(rest: Boolean) = musicListPlayer.onFailed(rest)
+
+    /** A playlist's Download: every song, audio only, as the Music tab's Download (no quality to choose for songs). */
+    fun downloadSongs(songs: List<PlaylistVideo>) {
+        if (songs.isEmpty()) return
+        songs.forEach { s ->
+            enqueueDownload(DownloadTarget(s.videoId, s.title, s.channelName, s.channelId, s.durationSec, isMusic = true), height = 0, quiet = true)
+        }
+        showBanner(if (songs.size == 1) "Downloading audio… (You → Downloads)" else "Downloading ${songs.size} songs… (You → Downloads)")
+    }
+
+    /** An Edit screen's drag: the song at [from] moves to [to]. */
+    fun moveMusicPlaylistItem(items: List<PlaylistVideo>, from: Int, to: Int) {
+        viewModelScope.launch(Dispatchers.IO) { library.moveInPlaylistTo(items, from, to) }
+    }
+
+    /** "Remove from liked songs" in the Liked songs screen (removing there is unliking). */
+    fun unlikeSong(song: PlaylistVideo) {
+        viewModelScope.launch(Dispatchers.IO) {
+            library.toggleBuiltIn(BuiltInPlaylist.LIKED, song.videoId, currentlyIn = true)
+            showBanner("Removed from liked songs")
+        }
+    }
+
+    /** A YouTube Music song is in the player now (not closed, not ended): Play next / Add to queue go into its queue. */
+    private fun ytmSongInPlayer(): Boolean {
+        val v = _videoState.value
+        return _playbackSource.value == PlaybackSource.WEB && v.isMusicPage && v.videoId.isNotBlank() && !v.ended &&
+            v.videoId != _miniPlayerDismissedFor.value
+    }
+
+    /** Opens a YouTube Music address for the app's music lists; [then]: songs for its queue once it plays. */
+    private fun openMusicList(url: String, then: MusicQueueAdd?) {
+        _showSettings.value = false
+        _miniPlayerDismissedFor.value = ""
+        showMusicLink(url)
+        _openUrlRequests.tryEmit(PlayerOpen(url, then = then))
     }
 
     // ---------------------------------------------------------------------------------------
@@ -5046,7 +5237,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
      * Music tab download that did not finish asked for again in the normal player keeps the names
      * it had ([com.example.download.OfflineDownloader.keptNames]).
      */
-    private fun enqueueDownload(target: DownloadTarget, height: Int) {
+    private fun enqueueDownload(target: DownloadTarget, height: Int) = enqueueDownload(target, height, quiet = false)
+
+    /** [quiet]: no banner (a playlist's Download shows one for all its songs). */
+    private fun enqueueDownload(target: DownloadTarget, height: Int, quiet: Boolean) {
         val audioOnly = height == 0
         val id = OfflineItemEntity.idFor(target.videoId, audioOnly)
         val app = getApplication<Application>()
@@ -5058,7 +5252,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                         id, target.title.ifBlank { existing.title }, target.channelName.ifBlank { existing.channelName }
                     )
                 }
-                showBanner("Already downloaded")
+                if (!quiet) showBanner("Already downloaded")
                 return@launch
             }
             // A smart download of the same song becomes a regular download (saved to Music).
@@ -5092,7 +5286,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                 )
             )
             DownloadWorker.enqueue(app, id, restart = existing != null && existing.status == OfflineStatus.FAILED.name)
-            showBanner(if (audioOnly) "Downloading audio… (You → Downloads)" else "Downloading ${height}p… (You → Downloads)")
+            if (!quiet) showBanner(if (audioOnly) "Downloading audio… (You → Downloads)" else "Downloading ${height}p… (You → Downloads)")
         }
     }
 
