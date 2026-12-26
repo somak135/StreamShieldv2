@@ -31,6 +31,16 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **Music playlists.** The Music tab has **Your playlists** (make one with "+"), a Liked songs
+  screen and a playlist screen with Play, Shuffle, Download, Play next, Add to queue, Start radio,
+  Rename, Delete and drag to reorder. Playlists play in YouTube Music's own queue (Up next, next and
+  previous, shuffle, then Autoplay). YouTube's and YouTube Music's playlists are kept apart: the You
+  tab shows only YouTube's. YouTube Music's sign-in-only Report item and Up next "Save" chip are gone;
+  Save to playlist opens the app's own sheet. Song menus in Quick picks and Liked songs get Play next,
+  Add to queue and Save to playlist.
+- **The notification shows where the song is.** The media notification and lock screen showed the
+  time since the last update (3:28 showed as 0:50); they now show the real position and speed, and
+  you can drag the bar to seek from the notification.
 - **Like songs.** YouTube Music's phone page has no thumbs, so the song screen now has one at the
   end of the title row (filled when liked). The Music tab has a **Liked songs** shelf after Quick
   picks (up to 100, newest first); Quick picks songs have Add / Remove from liked songs; the

@@ -200,6 +200,9 @@ Step by step, what to avoid and what to do if something goes wrong:
   flashcards or answers your questions, with times you can tap to jump there. It uses Google's
   Gemini with your own free key (**Settings** → **Ask**; off until you turn it on). Answers are in
   English unless you pick another language there, or ask for one in the chat.
+- **Music playlists:** make playlists of songs in the Music tab (Your playlists), play or shuffle
+  them in YouTube Music's own queue, add songs with Play next and Add to queue, and download them.
+  YouTube's and YouTube Music's playlists stay separate.
 - **Song likes:** a thumb on the song screen, a Liked songs shelf in the Music tab, and Add /
   Remove from liked songs in Quick picks; liked songs shape your Quick picks. Swipe down on the
   song screen to minimize it.
@@ -264,6 +267,9 @@ Step by step, what to avoid and what to do if something goes wrong:
     channel); a channel that seems gone is checked once on its YouTube page; while YouTube's feed
     server answers errors, a channel's own upload list from YouTube (about 11 KB per channel, at
     most 40 channels per refresh, by itself at most every 3 hours);
+  - YouTube (`www.youtube.com/watch_videos`, no cookies), when you play one of your music
+    playlists: its name and up to 50 song ids are sent to make a temporary list that YouTube Music
+    plays;
   - YouTube's address lookup, at an import, for NewPipe channels saved by name (`/user/`, `/@`;
     at most 300, about 0.6 KB each);
   - YouTube's oEmbed address, after an import, to look up titles that are missing (Wi-Fi only, at

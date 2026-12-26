@@ -1028,7 +1028,7 @@ installs on a phone over USB.
 - **Play queue** (`ui/PlayQueue.kt`, `ui/components/PlayQueueSheet.kt`, December 2026, the owner's
   decision; `PlayQueueRule`'s KDoc is the specification). "Play next" / "Add to queue" in every
   video ⋮ menu the app draws (ItemMenuSheet; History and playlists through `queueMenuActions`),
-  never for songs or Shorts (`canQueue`; History and playlist rows carry `isShort` from
+  never for Shorts, nor for songs (YouTube Music's own queue, see Music playlists; `canQueue`; History and playlist rows carry `isShort` from
   `videos.isShort`). The end of a video comes from the page's state reports, not a bridge call:
   `QueueEndWatch` counts an end only for a video seen playing for 2 s, or first seen more than
   12 s from its end (positions come in 10 s steps), once per play, because during an in-page open
@@ -1671,8 +1671,9 @@ installs on a phone over USB.
   marking of its own Likes (`MUSIC_OWN_LIKE`) apply without the song screen's row; only the app's
   thumb needs it. "Add to liked songs" (a `toggleMenuServiceItemRenderer`, icon FAVORITE /
   UNFAVORITE, sign-in modal) is dropped from every menu in YouTube Music's answers by
-  `dropLikedSongsItems` (in `noteDetails`), found by icon, not text. Save to playlist and Report still
-  ask to sign in. **Liked songs** (Music tab, right after Quick picks) = the LIKED list with a video
+  `dropLikedSongsItems` (in `noteDetails`), found by icon, not text. Save to playlist opens the app's sheet
+  of YouTube Music playlists (`onSaveVideo`); Report and Up next's Save chip, which only asked to sign
+  in, are dropped (26 Dec 2026, see Music playlists). **Liked songs** (Music tab, right after Quick picks) = the LIKED list with a video
   row that is music (`videos.isMusic`, or a watch row with `isMusic`) and not a Short,
   newest first, `LIKED_SONGS_LIMIT` 100 (`LibraryDao.observeLikedSongs`); taps log surface `ls`
   (`RecLog.SURFACE_LIKED_SONGS`; like `sd`/`ff`/`nr` the learner ignores it). Its Download uses
@@ -1683,6 +1684,67 @@ installs on a phone over USB.
   (`TappedSong`); otherwise `blankLikedSong` fills the row at the first state report.
   `toggleLikeCurrent` decides by `likedSnapshot`, not `currentVideoActions.liked`, which lags after
   the player moves on.
+- **Media notification position** (26 Dec 2026, the owner's phone, build 51: a song at 3:28 showed
+  0:50). The service used to send `PLAYBACK_POSITION_UNKNOWN` at speed 1, and Android then counts
+  from -1 at the last update, so the notification showed the time since the last render. Now
+  `service/SessionPosition.kt` (pure, tested; `forSession`) turns the page's anchor into
+  MediaSession position, speed and update time (`nowElapsed - (nowWall - anchorAt)`). `shield.js`
+  `takeAnchor` keeps `anchorMs`/`anchorAt`/`anchorRate`/`live` in the state: `currentTime` at a
+  `Date.now()` moment and the rate it moves at, 0 while paused, ended, seeking, waiting or in an ad.
+  It changes only on discontinuities (`loadedmetadata`, `playing`, `pause`, `ended`, `seeked`,
+  `ratechange`, `waiting`, an ad starting or ending, whatever the ad-blocking setting), so steady
+  playback sends nothing; `pos` keeps its 10 s steps; not in the Shorts tab. Each anchor names its
+  video (`posAnchor.id`, `mediaVideoId`): the address and player response name the next video before
+  the media element holds it (YouTube Music moving on, in-page opens, the app's queue, with no
+  `pause` on the swap), so a report naming another video sends -1, never the old position under
+  the new title. "Unknown" always goes at speed 0, also between two songs and while a page loads;
+  live streams and unknown lengths stay unknown with no seeking (service length 0). The ViewModel's
+  service signature comes from the position the service gets (`positionMs|speed|anchorAt`, `-` when
+  unknown), so a live stream's re-anchors send nothing. The downloads player takes the same anchor
+  from ExoPlayer events. **Seeking from the notification**: `ACTION_SEEK_TO` / `onSeekTo` ->
+  `PlaybackCommands.seeks` (a SharedFlow beside the command enum, each consumer in its own
+  `launch`) -> `BrowserController.seekToMs` or `player.seekTo`; the player's `seeked` re-anchors.
+  Check with `adb shell dumpsys media_session` (position, updated, speed) against `video.currentTime`
+  over CDP; `internals.anchor()` shows the page's (id, media, ms). The "state is only reported on
+  change" shield.js test counts a steady 2.5 s window, since every seek and speed change reports.
+- **Music playlists** (26 Dec 2026, the owner's decisions; `ui/MusicLists.kt`,
+  `ui/screens/MusicPlaylistScreen.kt`, `browser/TemporaryList.kt`). YouTube's and YouTube Music's
+  playlists are never mixed: what a playlist takes follows the surface it is saved from
+  (`PlaylistKindRule`; `LibraryRepository.addToPlaylist` refuses the other kind, `createPlaylist`
+  takes the kind). The You tab shows YouTube playlists and Liked videos without the liked songs (the
+  complement of the Music tab's Liked songs); the Music tab has "Your playlists" (newest first, "+"
+  makes one), a Liked songs screen and the music playlist screen (Play, Shuffle, Download as audio,
+  Play next, Add to queue, Start radio, Rename, Delete, Edit to drag, per-song options). Downloads
+  from there and from Liked songs use `fromMusicTab = false`. Keep `enqueueDownload(DownloadTarget,
+  Int)`: tests reach it by reflection. Playback is in YouTube Music's own queue: `TemporaryListClient`
+  asks `www.youtube.com/watch_videos?video_ids=...&title=...` (no cookies; ids and name go to YouTube)
+  for a temporary `TLGG` list and opens it at the tapped song; it is a real list there (Up next,
+  next/previous, shuffle, Autoplay radio after the end). Things that cost time:
+  - A list holds at most 50 songs (`TemporaryList.MAX`; more ids are ignored). The songs after the
+    window go in with YouTube Music's own `queueAddEndpoint` (`shield.js` `musicQueueAdd`), as do
+    Play next and Add to queue. Adds are a FIFO done one at a time; a waiting rest of a list must
+    not swallow a Play next, and a new Play replaces an old rest. A queue that does not grow in 10 s
+    is reported (`onMusicQueueFailed`, on all three bridges).
+  - One id YouTube does not know makes `watch_videos` name no list and `get_queue` add nothing, so
+    ids are checked first (`knownAmong`, 50 at a time; `TemporaryListClient` finds unknown ones by
+    halving, known and unknown ids remembered). Unchecked only when YouTube answers no check (consent
+    page, offline); then the fallback without a list is used.
+  - A `queueAdd` sent right after `yt-navigate` is wiped by the navigation: it waits for the queue
+    to hold the new song (`musicQueueStep`). Play next while the page loads waits for it, never
+    plays over the song playing.
+  - The same order and title give the same list id, so Shuffle landing on the order already playing
+    answers `same` and only resumes (known, minor). A navigation to the song already loaded must
+    leave out the index, or YouTube Music ignores it.
+  - Never store a `TLGG` id (the lifetime is unknown; one list per Play); `reportMusicQueue`
+    skips them so they never reach Music For you.
+  - YouTube Music's sign-in items go from its answers by endpoint, not words (`noteDetails` walk):
+    "Add to liked songs", "Report" and the queue header's "Save" chip (a `chipCloudChipRenderer`
+    whose endpoint leads to a sign-in; `internals.musicSave()` counts the drops). Still asking to
+    sign in, left alone: Subscribe on artist pages, "Save to library" in album/playlist menus.
+  - The always-collected playlist summaries read only the playlist tables; the You tab's Liked count
+    is its own flow, collected while the tab shows (a join on `videos` re-ran on every progress write).
+  - Testing: each emulator its own `adb forward` port (a forward silently moves to the last device
+    that asked).
 - **Swipe down on the song screen** (26 Dec 2026, the owner's request; `browser/MusicSwipe.kt`,
   `browser/PullDownRule.kt`, `PlayerDragLayout` music mode, `shield.js` `musicSwipeStart` /
   `onMusicSwipeCandidate` / `quickMusicBack`, `MainActivity` `musicSlide` / `musicFade` /
