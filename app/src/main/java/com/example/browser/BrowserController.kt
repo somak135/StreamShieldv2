@@ -518,12 +518,14 @@ class BrowserController(
     /**
      * One page open of [openMusicPage] being looked after: [number] its [musicPageOpenNumber],
      * [openedAt] / [waitingSince] elapsed realtime (the open; the first of the looks in a row that
-     * found YouTube Music's request still on the way, 0 when the last look did not).
+     * found YouTube Music's request still on the way, 0 when the last look did not); [again]: the
+     * open made once more after a failed request.
      */
     private class MusicPageCheck(
         val number: Int,
         val url: String,
         val replacesClosed: Boolean,
+        val again: Boolean,
         val openedAt: Long,
         var waitingSince: Long = 0L
     )
@@ -538,12 +540,14 @@ class BrowserController(
      * [MusicPageOpen.CHECK_MS] (it changes the address only once the page's data is there, ~1 s
      * on Wi-Fi, so the address alone cannot tell on a slow connection), or when its request then
      * fails or stalls ([MusicPageOpen.afterCheck]: at once, when the network is back, or after a
-     * minute on the way). Back from the page goes where it went after a load: the app's music
+     * minute on the way; a failed request is first asked for once more inside the page, [again],
+     * because YouTube Music does not ask again by itself and leaves the old page under the new
+     * address). Back from the page goes where it went after a load: the app's music
      * home (the visit starts at the new page). [replacesClosed]: an artist, album or playlist the
      * app opened as a link ([open]); when it is loaded after all, a closed mini-player's video is
      * gone from the page and the closed mark is cleared, as a load from a link always did.
      */
-    private fun openMusicPage(url: String, replacesClosed: Boolean) {
+    private fun openMusicPage(url: String, replacesClosed: Boolean, again: Boolean = false) {
         if (destroyed) return
         // An earlier song open still looked after must not load its song page over this page
         // later (its 1.5 s check, or the network coming back), as load() and open() make sure.
@@ -556,7 +560,7 @@ class BrowserController(
         val number = ++musicPageOpenNumber
         val indexBefore = webView.copyBackForwardList().currentIndex
         webView.evaluateJavascript(
-            "window.__streamShield && window.__streamShield.openMusicPage ? window.__streamShield.openMusicPage(${JSONObject.quote(url)}) : 'no'"
+            "window.__streamShield && window.__streamShield.openMusicPage ? window.__streamShield.openMusicPage(${JSONObject.quote(url)}${if (again) ", true" else ""}) : 'no'"
         ) { result ->
             if (destroyed || number != musicPageOpenNumber) return@evaluateJavascript
             when (MusicPageOpen.step(result)) {
@@ -564,7 +568,7 @@ class BrowserController(
                 MusicPageOpen.Step.LOAD -> loadMusicPageNow(url, replacesClosed)
                 MusicPageOpen.Step.WATCH -> {
                     sessionStartIndex = indexBefore + 1
-                    val check = MusicPageCheck(number, url, replacesClosed, SystemClock.elapsedRealtime())
+                    val check = MusicPageCheck(number, url, replacesClosed, again, SystemClock.elapsedRealtime())
                     mainHandler.postDelayed({ checkMusicPageOpen(check, first = true) }, MusicPageOpen.CHECK_MS)
                 }
             }
@@ -595,7 +599,10 @@ class BrowserController(
                 MusicPageOpen.Check.AGAIN ->
                     mainHandler.postDelayed({ checkMusicPageOpen(check, first = false) }, MusicPageOpen.RECHECK_MS)
                 MusicPageOpen.Check.WAIT_FOR_NETWORK -> musicPageWaitingNetwork = check
-                MusicPageOpen.Check.LOAD -> {
+                MusicPageOpen.Check.LOAD -> if (MusicPageOpen.askAgainFirst(answer, check.again)) {
+                    android.util.Log.i("StreamShield", "YouTube Music's request for the page failed ($answer): asking once more")
+                    openMusicPage(check.url, check.replacesClosed, again = true)
+                } else {
                     android.util.Log.i("StreamShield", "YouTube Music did not open the page itself ($answer): loading it")
                     loadMusicPageNow(check.url, check.replacesClosed)
                 }

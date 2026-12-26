@@ -109,6 +109,7 @@ object MusicPageOpen {
      * (its own load), nothing of this open is left to finish.
      */
     fun afterCheck(answer: String?, first: Boolean, sinceOpenMs: Long, waitingMs: Long, online: Boolean): Check = when (answer?.trim('"')) {
+        // (The first LOAD of a failed request asks inside the page once more: askAgainFirst.)
         "yes" -> Check.DONE
         "waiting" -> if (waitingMs >= STALL_MS) Check.LOAD else Check.AGAIN
         "failed" -> Check.LOAD
@@ -119,6 +120,16 @@ object MusicPageOpen {
         }
         else -> if (first) Check.LOAD else Check.DONE
     }
+
+    /**
+     * A [Check.LOAD] for a request that failed ('failed', 'network') first asks inside the page once
+     * more ([again]: this open was that second ask, so it loads now). YouTube Music never asks again
+     * by itself: it changes the address and leaves the old page under it (seen on the emulator,
+     * 2026-12-26), and asking again keeps the song playing where a load restarts it. A request
+     * that never came ('no') or stalled is loaded at once.
+     */
+    fun askAgainFirst(answer: String?, again: Boolean): Boolean =
+        !again && answer?.trim('"').let { it == "failed" || it == "network" }
 
     private val CHANNEL = Regex("^/channel/UC[A-Za-z0-9_-]{10,}$")
     private val BROWSE = Regex("^/browse/[A-Za-z0-9_-]{2,}$")

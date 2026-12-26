@@ -2499,13 +2499,27 @@ console.log('Opening a YouTube Music page inside the loaded page (openMusicPage)
     await send();
     check('a later retry that is answered: going', (await going()) === 'yes');
 
-    mode = 'network';
+    // In flight, the song moves on (autoplay): not the page arriving.
+    mode = 'hold';
     await openPage('https://music.youtube.com/search?q=offline');
     await send();
     await page.evaluate(() => history.replaceState({}, '', '/watch?v=next1234567'));
-    check('the song moving on (/watch to /watch, autoplay) is not the page arriving', (await going()) === 'network');
+    check('the song moving on (/watch to /watch, autoplay) is not the page arriving', (await going()) === 'waiting');
+    // YouTube Music, its request failed, changes the address to the page and leaves the old page
+    // under it (emulator, 2026-12-26): still a failure.
+    held.splice(0).forEach((route) => route.abort('internetdisconnected'));
+    await page.waitForTimeout(200);
     await page.evaluate(() => history.pushState({}, '', '/search?q=offline'));
-    check('the address moved to the page: going', (await going()) === 'yes');
+    check("failed, then YouTube Music shows the page's address: still network", (await going()) === 'network');
+    check("asked again: the address shown is no reason for 'same'", (await page.evaluate(() =>
+        window.__streamShield.openMusicPage('https://music.youtube.com/search?q=offline', true))) === 'ok');
+    check('without again it is the same page', (await openPage('https://music.youtube.com/search?q=offline')) === 'same');
+    mode = 'network';
+    await openPage('https://music.youtube.com/search?q=elsewhere');
+    await send();
+    check('a failure where it started: network', (await going()) === 'network');
+    await page.evaluate(() => history.pushState({}, '', '/library'));
+    check('the user went to another page since: going (nothing for the app to do)', (await going()) === 'yes');
     await context.close();
 }
 {

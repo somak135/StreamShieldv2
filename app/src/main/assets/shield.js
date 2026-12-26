@@ -5499,7 +5499,9 @@
         return true;
     }
 
-    function openMusicPageInPage(url) {
+    // [again]: the app opens the page once more after YouTube Music's request for it failed (YouTube
+    // Music then shows the page's address over the old page), so the address is no reason for 'same'.
+    function openMusicPageInPage(url, again) {
         try {
             if (isBrowsePage() || !isPlayerRole() || !document.body || !isMusicSite()) return 'no';
             var target = new URL(String(url), location.href);
@@ -5507,8 +5509,8 @@
             var app = document.querySelector('ytmusic-app');
             var endpoint = musicPageEndpoint(target);
             if (!app || !endpoint) return 'no';
-            if (musicPageShown(target)) return 'same';
-            musicPageNav = { from: location.href, requested: false, ended: false, failed: '', tries: 0, at: Date.now() };
+            if (!again && musicPageShown(target)) return 'same';
+            musicPageNav = { from: location.href, target: target, requested: false, ended: false, failed: '', tries: 0, at: Date.now() };
             app.dispatchEvent(new CustomEvent('yt-navigate', { bubbles: true, composed: true, detail: { endpoint: endpoint } }));
             return 'ok';
         } catch (e) {
@@ -5516,14 +5518,18 @@
         }
     }
 
-    // How the last page navigation goes: 'yes' (the address moved, or YouTube Music has its answer:
-    // whatever it shows now is its own), 'waiting' (its request is still on the way), 'failed' (the
-    // request got an error answer) or 'network' (no answer: no connection) and the address has not
-    // moved, 'no' (YouTube Music never asked for the page). The app loads the address for 'no' and
-    // 'failed' at once, for 'network' once it has a connection, and after a long 'waiting'.
+    // How the last page navigation goes: 'failed' (its request got an error answer) or 'network' (no
+    // answer: no connection) while the page shows where it started or the page's address (YouTube
+    // Music changes the address when its request fails, about 4-10 s offline, and leaves the old
+    // page under it; seen on the emulator, 2026-12-26); 'yes' (the address moved, or YouTube Music
+    // has its answer: whatever it shows now is its own), 'waiting' (its request is still on the
+    // way), 'no' (YouTube Music never asked for the page). The app opens the page once more, or
+    // loads it, for 'failed' at once and for 'network' once it has a connection; it loads for 'no'
+    // and after a long 'waiting'.
     function musicPageGoing() {
         var nav = musicPageNav;
         if (!nav) return 'no';
+        if (nav.requested && nav.ended && nav.failed && (location.href === nav.from || musicPageShown(nav.target))) return nav.failed;
         if (musicPageMoved(nav)) return 'yes';
         if (!nav.requested) return 'no';
         if (!nav.ended) return 'waiting';
@@ -8389,8 +8395,9 @@
         // how it goes: 'yes', 'waiting', 'failed', 'network' or 'no'), 'same' (shown already) or 'no' (not YouTube Music, no
         // YouTube Music app yet, or not such a page: the app loads the address). Unlike openInPage
         // it leaves config.hold alone: a page is not a song, downloaded songs standing in go on.
-        openMusicPage: function (url) {
-            return openMusicPageInPage(url);
+        // [again] true: once more after its request failed (the address shown is then no reason for 'same').
+        openMusicPage: function (url, again) {
+            return openMusicPageInPage(url, again === true);
         },
         musicPageGoing: function () {
             return musicPageGoing();

@@ -89,6 +89,13 @@ class MusicPageRouteTest {
         shadowOf(Looper.getMainLooper()).idle()
     }
 
+    /** What NetworkMonitor says (its private setter, as its network callback calls it). */
+    private fun setOnline(vm: StreamShieldViewModel, online: Boolean) {
+        val monitor = StreamShieldViewModel::class.java.getDeclaredField("network").apply { isAccessible = true }.get(vm)
+        monitor.javaClass.getDeclaredMethod("set", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(monitor, online)
+        settle(maxMs = 50)
+    }
+
     private fun loaded(controller: BrowserController): String? = shadowOf(controller.webView).lastLoadedUrl
 
     private fun asked(what: String): Int = AnsweringWebView.scripts.count { "$what(" in it && "? window.__streamShield.$what(" in it }
@@ -140,7 +147,10 @@ class MusicPageRouteTest {
         assertEquals("YouTube Music never asked for it", search, loaded(controller))
     }
 
-    /** YouTube Music's request on the way, then failed: looked at again, then loaded (review fix). */
+    /**
+     * YouTube Music's request on the way, then failed: looked at again, asked once more inside the
+     * page (the song plays on), and loaded when that fails too (review fix).
+     */
     @Test
     fun `failed request is loaded`() {
         val (_, controller) = newController()
@@ -157,7 +167,38 @@ class MusicPageRouteTest {
         assertEquals("still on the way: the song plays on", songPage, loaded(controller))
         later(MusicPageOpen.RECHECK_MS + 100)
         assertEquals(3, asked("musicPageGoing"))
-        assertEquals("the request failed: loaded", search, loaded(controller))
+        val again = "openMusicPage(${org.json.JSONObject.quote(search)}, true)"
+        assertEquals("the request failed: asked once more in the page", 1, AnsweringWebView.scripts.count { again in it })
+        assertEquals(songPage, loaded(controller))
+        later(MusicPageOpen.CHECK_MS + 100)
+        assertEquals(4, asked("musicPageGoing"))
+        assertEquals("failed again: loaded", search, loaded(controller))
+        assertEquals(1, AnsweringWebView.scripts.count { again in it })
+    }
+
+    /** No connection: nothing until the network is back; then asked once more in the page, which works. */
+    @Test
+    fun `offline then back`() {
+        val (vm, controller) = newController()
+        controller.load(songPage)
+        AnsweringWebView.answers["openMusicPage("] = { "\"ok\"" }
+        AnsweringWebView.answers["musicPageGoing()"] = { "\"network\"" }
+        setOnline(vm, false)
+        controller.loadKeepingMusic(search)
+        settle(maxMs = 100)
+        later(MusicPageOpen.CHECK_MS + 100)
+        later(60_000)
+        assertEquals("one look, then waiting for the network", 1, asked("musicPageGoing"))
+        assertEquals(songPage, loaded(controller))
+        val going = ArrayDeque(listOf("\"network\""))
+        AnsweringWebView.answers["musicPageGoing()"] = { going.removeFirstOrNull() ?: "\"yes\"" }
+        setOnline(vm, true)
+        settle(maxMs = 200)
+        assertEquals(2, asked("musicPageGoing"))
+        assertEquals("the look after the network came back still saw the failure", 1,
+            AnsweringWebView.scripts.count { "openMusicPage(${org.json.JSONObject.quote(search)}, true)" in it })
+        later(MusicPageOpen.CHECK_MS + 100)
+        assertEquals("the second ask worked: never loaded", songPage, loaded(controller))
     }
 
     /** A request that never ends is taken as stalled after a minute of looks. */
