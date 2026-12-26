@@ -27,8 +27,11 @@ class LegacyPlaylistKindsTest {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
     private lateinit var db: StreamShieldDatabase
     private val recorded = ArrayList<Long>()
+    /** Makes recording throw, as a failing pass would. */
+    private var failRecording = false
     private val recorder = object : SyncRecorder {
         override suspend fun playlistChanged(localId: Long) {
+            check(!failRecording) { "recording failed" }
             recorded += localId
         }
     }
@@ -41,12 +44,19 @@ class LegacyPlaylistKindsTest {
     @After
     fun tearDown() = db.close()
 
-    /** A new process: a new repository on the same database. */
-    private fun repo() = LibraryRepository(db.libraryDao(), recorder) { 5_000L }
+    private companion object {
+        /** When the view model that runs the pass was made (its `madeAt`). */
+        const val START = 3_000L
+    }
+
+    /** A new process: a new repository on the same database; its clock reads [at]. */
+    private fun repo(at: Long = 5_000L) = LibraryRepository(db.libraryDao(), recorder) { at }
 
     /** A playlist as an older version stored it (kind from the video's isMusic). */
-    private suspend fun oldPlaylist(name: String, kind: PlaylistKind, builtIn: String? = null): Long =
-        db.libraryDao().insertPlaylist(PlaylistEntity(name = name, kind = kind.name, builtIn = builtIn, createdAt = 1_000L))
+    private suspend fun oldPlaylist(name: String, kind: PlaylistKind, builtIn: String? = null, createdAt: Long = 1_000L): Long =
+        db.libraryDao().insertPlaylist(PlaylistEntity(name = name, kind = kind.name, builtIn = builtIn, createdAt = createdAt))
+
+    private val kindPrefs get() = context.getSharedPreferences(LegacyPlaylistKinds.PREFS, Context.MODE_PRIVATE)
 
     private suspend fun kindOf(id: Long) = db.libraryDao().getPlaylist(id)!!.kind
 
@@ -57,7 +67,7 @@ class LegacyPlaylistKindsTest {
         val more = oldPlaylist("More songs", PlaylistKind.MUSIC)
         assertFalse(LegacyPlaylistKinds.done(context))
 
-        assertEquals(2, LegacyPlaylistKinds.runOnce(context, repo()))
+        assertEquals(2, LegacyPlaylistKinds.runOnce(context, repo(), START))
 
         assertEquals("VIDEO", kindOf(songs))
         assertEquals("VIDEO", kindOf(more))
@@ -73,7 +83,7 @@ class LegacyPlaylistKindsTest {
         val liked = oldPlaylist("Liked videos", PlaylistKind.MUSIC, BuiltInPlaylist.LIKED.name)
         val later = oldPlaylist("Watch later", PlaylistKind.VIDEO, BuiltInPlaylist.WATCH_LATER.name)
 
-        assertEquals(0, LegacyPlaylistKinds.runOnce(context, repo()))
+        assertEquals(0, LegacyPlaylistKinds.runOnce(context, repo(), START))
 
         assertEquals("MUSIC", kindOf(liked))
         assertEquals("VIDEO", kindOf(later))
@@ -83,12 +93,12 @@ class LegacyPlaylistKindsTest {
     @Test
     fun `a second start changes nothing`() = runBlocking {
         val songs = oldPlaylist("Songs", PlaylistKind.MUSIC)
-        assertEquals(1, LegacyPlaylistKinds.runOnce(context, repo()))
+        assertEquals(1, LegacyPlaylistKinds.runOnce(context, repo(), START))
         recorded.clear()
         // A MUSIC row that appears later (a synced or restored one) is not the pass's business.
         val synced = oldPlaylist("From elsewhere", PlaylistKind.MUSIC)
 
-        assertEquals(0, LegacyPlaylistKinds.runOnce(context, repo()))
+        assertEquals(0, LegacyPlaylistKinds.runOnce(context, repo(), START))
 
         assertEquals("VIDEO", kindOf(songs))
         assertEquals("MUSIC", kindOf(synced))
@@ -97,15 +107,109 @@ class LegacyPlaylistKindsTest {
 
     @Test
     fun `a music playlist made after the pass stays music`() = runBlocking {
-        LegacyPlaylistKinds.runOnce(context, repo())
+        LegacyPlaylistKinds.runOnce(context, repo(), START)
         // The Music tab's "+" after the update.
         val mix = repo().createPlaylist("Mix", PlaylistKind.MUSIC)
         recorded.clear()
 
-        LegacyPlaylistKinds.runOnce(context, repo())
+        LegacyPlaylistKinds.runOnce(context, repo(), START)
 
         assertEquals("MUSIC", kindOf(mix))
         assertTrue(recorded.isEmpty())
+    }
+
+    @Test
+    fun `a music playlist made before the pass reads is kept`() = runBlocking {
+        // The view model started at START; its pass (off the main thread) has not read the table
+        // yet when a YouTube Music playlist is made, in the same millisecond and later, and one
+        // made on another device after START arrives by sync (it keeps its own createdAt).
+        val old = oldPlaylist("Songs", PlaylistKind.MUSIC)
+        val sameMs = repo(at = START).createPlaylist("Same moment", PlaylistKind.MUSIC)
+        val later = repo(at = START + 2_000L).createPlaylist("Mix", PlaylistKind.MUSIC)
+        val synced = oldPlaylist("From the laptop", PlaylistKind.MUSIC, createdAt = START + 1L)
+        recorded.clear()
+
+        assertEquals(1, LegacyPlaylistKinds.runOnce(context, repo(), START))
+
+        assertEquals("VIDEO", kindOf(old))
+        assertEquals("MUSIC", kindOf(sameMs))
+        assertEquals("MUSIC", kindOf(later))
+        assertEquals("MUSIC", kindOf(synced))
+        assertEquals(listOf(old), recorded)
+    }
+
+    @Test
+    fun `a failed pass keeps its first start for the next try`() = runBlocking {
+        val old = oldPlaylist("Songs", PlaylistKind.MUSIC)
+        failRecording = true
+        assertEquals(0, LegacyPlaylistKinds.runOnce(context, repo(), START))
+        assertFalse(LegacyPlaylistKinds.done(context))
+        assertEquals(START, kindPrefs.getLong(LegacyPlaylistKinds.BEFORE_KEY, 0L))
+        failRecording = false
+        // Made with this version in the session whose pass failed.
+        val mix = repo(at = START + 60_000L).createPlaylist("Mix", PlaylistKind.MUSIC)
+
+        // The next start (a later view model) tries again with the first start's time.
+        LegacyPlaylistKinds.runOnce(context, repo(), START + 120_000L)
+
+        assertTrue(LegacyPlaylistKinds.done(context))
+        assertEquals("VIDEO", kindOf(old))
+        assertEquals("MUSIC", kindOf(mix))
+    }
+
+    @Test
+    fun `the earliest start is used`() = runBlocking {
+        // A second view model's pass ran first and failed, storing its later start; the first
+        // view model's pass then runs with its own, earlier one.
+        kindPrefs.edit().putLong(LegacyPlaylistKinds.BEFORE_KEY, START + 3_000L).commit()
+        val old = oldPlaylist("Songs", PlaylistKind.MUSIC)
+        val mix = oldPlaylist("Mix", PlaylistKind.MUSIC, createdAt = START + 1_000L)
+
+        assertEquals(1, LegacyPlaylistKinds.runOnce(context, repo(), START))
+
+        assertEquals("VIDEO", kindOf(old))
+        assertEquals("MUSIC", kindOf(mix))
+        assertEquals(START, kindPrefs.getLong(LegacyPlaylistKinds.BEFORE_KEY, 0L))
+    }
+
+    @Test
+    fun `the earliest start of the process is used`() = runBlocking {
+        // Two view models in one process: the first was made at START, the second later, and the
+        // second's pass takes the lock first (nothing stored yet).
+        LegacyPlaylistKinds.noteStart(START)
+        LegacyPlaylistKinds.noteStart(START + 5_000L)
+        val old = oldPlaylist("Songs", PlaylistKind.MUSIC)
+        // Made in the first view model's session.
+        val mix = repo(at = START + 1_000L).createPlaylist("Mix", PlaylistKind.MUSIC)
+        recorded.clear()
+
+        assertEquals(1, LegacyPlaylistKinds.runOnce(context, repo(), START + 5_000L))
+
+        assertEquals("VIDEO", kindOf(old))
+        assertEquals("MUSIC", kindOf(mix))
+        assertEquals(listOf(old), recorded)
+        assertEquals(START, kindPrefs.getLong(LegacyPlaylistKinds.BEFORE_KEY, 0L))
+    }
+
+    @Test
+    fun `a playlist from a wrong clock is turned too`() = runBlocking {
+        // An older version's playlist dated more than a day after this start: the clock is behind
+        // now (or was ahead then). It was not made since, and would otherwise refuse YouTube videos.
+        val future = oldPlaylist("Songs", PlaylistKind.MUSIC, createdAt = START + LegacyPlaylistKinds.CLOCK_FAULT_MS + 1L)
+        // Up to a day after the start counts as made since (strict, as the start itself).
+        val edge = oldPlaylist("Edge", PlaylistKind.MUSIC, createdAt = START + LegacyPlaylistKinds.CLOCK_FAULT_MS)
+        val mix = repo(at = START + 1_000L).createPlaylist("Mix", PlaylistKind.MUSIC)
+        recorded.clear()
+
+        assertEquals(1, LegacyPlaylistKinds.runOnce(context, repo(), START))
+
+        assertEquals("VIDEO", kindOf(future))
+        assertEquals("MUSIC", kindOf(edge))
+        assertEquals("MUSIC", kindOf(mix))
+        assertEquals(listOf(future), recorded)
+        assertTrue(LegacyPlaylistKinds.done(context))
+        // A YouTube video now goes into it.
+        assertTrue(repo().addToPlaylist(future, "vid00000001", PlaylistKind.VIDEO))
     }
 
     @Test

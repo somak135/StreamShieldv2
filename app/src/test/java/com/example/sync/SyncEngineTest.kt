@@ -207,7 +207,7 @@ class SyncEngineTest {
         assertEquals("MUSIC", b.db.libraryDao().getPlaylist(onB)!!.kind)
 
         tick()
-        assertEquals(1, LegacyPlaylistKinds.runOnce(context, a.repo))
+        assertEquals(1, LegacyPlaylistKinds.runOnce(context, a.repo, madeBefore = clock))
         assertEquals(1, a.db.syncDao().dirtyCount())
         syncAll(a, b)
         assertEquals("VIDEO", b.db.libraryDao().getPlaylist(onB)!!.kind)
