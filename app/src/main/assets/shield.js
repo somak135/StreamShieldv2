@@ -3523,6 +3523,60 @@
     var lastStateJson = '';
     var lastPos = 0;
 
+    // ---- exact position for the app's media notification ----------------------------------
+    // reportState's `pos` moves in 10 s steps while playing, so the state is not re-sent every
+    // tick. Android's notification needs the exact position at a known moment and the speed, and
+    // moves its seek bar by itself from there; without them it counted from the last update and
+    // showed a song at 3:28 as 0:50 (owner's phone, December 2026). This anchor is taken only when
+    // playback jumps: playing, pause, seeked, ratechange, waiting, a new video or song
+    // (loadedmetadata), ended, an ad starting or ending. Steady playback leaves it alone (no new
+    // report). During an ad it stays where the video was, not moving. Media events still come
+    // with the screen off, so it stays right in the background.
+    var posAnchor = { ms: -1, at: 0, rate: 0 };
+    var ANCHOR_SLACK_MS = 50;
+
+    function anchorPositionAt(now) {
+        if (posAnchor.ms < 0) return -1;
+        return Math.round(posAnchor.ms + Math.max(0, now - posAnchor.at) * posAnchor.rate);
+    }
+
+    // Returns true when the anchor changed. Not in the Shorts tab (no notification for Shorts; a
+    // looping Short would be reported at every loop).
+    function takeAnchor(video) {
+        video = video || hookedVideo;
+        if (!video || isShortsRole()) return false;
+        var now = Date.now();
+        if (adActive || isAdShowing(hookedPlayer)) {
+            // Frozen where the video was when the ad began (the media element holds the ad now).
+            if (!posAnchor.rate) return false;
+            posAnchor = { ms: anchorPositionAt(now), at: now, rate: 0 };
+            return true;
+        }
+        // Moving only while it really plays: not paused, ended, seeking or waiting for data.
+        var moving = !video.paused && !video.ended && !video.seeking && video.readyState >= 3;
+        var rate = moving ? (Number(video.playbackRate) || 1) : 0;
+        var ms = Math.max(0, Math.round((video.currentTime || 0) * 1000));
+        // Where the anchor already says it is (an event that changed nothing): kept, so the
+        // state stays the same and nothing is sent.
+        if (posAnchor.ms >= 0 && rate === posAnchor.rate && Math.abs(anchorPositionAt(now) - ms) <= ANCHOR_SLACK_MS) return false;
+        posAnchor = { ms: ms, at: now, rate: rate };
+        return true;
+    }
+
+    function hookAnchor(video) {
+        // Registered before hookVideo's own listeners, so their reports already carry it. Those
+        // that report nothing themselves report here.
+        ['loadedmetadata', 'playing', 'pause', 'ended'].forEach(function (type) {
+            video.addEventListener(type, function () { if (video === hookedVideo) takeAnchor(video); });
+        });
+        ['seeked', 'ratechange', 'waiting'].forEach(function (type) {
+            video.addEventListener(type, function () {
+                if (video === hookedVideo && takeAnchor(video)) reportState();
+            });
+        });
+    }
+    internals.anchor = function () { return posAnchor; };
+
     function currentVideoId() {
         try {
             var url = new URL(location.href);
@@ -3612,6 +3666,8 @@
             var video = findVideo();
             savedMuted = video ? video.muted : false;
             report('onAdBlocked', 'skip');
+            // The notification's position stops where the video was (takeAnchor).
+            if (takeAnchor()) reportState();
             fastForwardAd();
             // Media events can stall while an ad loads; keep nudging, but only while it lasts.
             if (!adTimer) adTimer = setInterval(fastForwardAd, 100);
@@ -3628,6 +3684,8 @@
                 // Muted before the ad by YouTube's muted autoplay (not by the user): sound on.
                 if (!v.paused) ensureSound(v);
             }
+            // The notification's position follows the video again.
+            if (takeAnchor()) reportState();
         }
     }
 
@@ -4661,6 +4719,13 @@
             views: d ? d.viewCount : 0,
             category: d ? d.category : '',
             pos: lastPos,
+            // The exact position for the app's notification (takeAnchor): ms at anchorAt (ms
+            // since 1970), moving at anchorRate (0: not moving); -1: not known yet. A live
+            // stream has no position there.
+            anchorMs: posAnchor.ms,
+            anchorAt: posAnchor.at,
+            anchorRate: posAnchor.rate,
+            live: !!(d && d.isLive),
             ended: !!(video && video.ended),
             duration: video && isFinite(video.duration) ? Math.round(video.duration) : 0,
             playing: playing,
@@ -4748,6 +4813,7 @@
     function hookVideo(video) {
         if (!video || video === hookedVideo) return;
         hookedVideo = video;
+        hookAnchor(video);
         video.addEventListener('loadedmetadata', function () {
             lastLoadAt = Date.now();
             applyPendingSeek();
@@ -4844,6 +4910,7 @@
         // Hooked while it already plays (a script injected late): its 'playing' went unseen, but
         // the app's placeholder still gets the first frame.
         if (!video.paused && !video.ended) watchFirstFrame(video);
+        takeAnchor(video);
         reportState();
     }
 

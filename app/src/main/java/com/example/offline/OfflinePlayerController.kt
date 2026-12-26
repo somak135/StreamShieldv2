@@ -23,6 +23,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 /**
  * Plays downloaded files (no network). Reports its state to the view model in the same shape as
@@ -53,9 +54,33 @@ class OfflinePlayerController(
     /** Paused at the end of a song because the app asked so (back to YouTube Music next). */
     private var pausedAtEnd = false
 
+    /**
+     * The notification's exact position (WebVideoState.anchorMs and the rest): taken only when
+     * playback jumps (a seek or the next item, play/pause, waiting for data, the speed), so the
+     * reports every second change nothing for the notification.
+     */
+    private var anchorMs = -1L
+    private var anchorAt = 0L
+    private var anchorRate = 0f
+
+    private fun takeAnchor() {
+        val ms = player.currentPosition.coerceAtLeast(0L)
+        val at = System.currentTimeMillis()
+        val rate = if (player.isPlaying) player.playbackParameters.speed else 0f
+        // Where the anchor already says it is (an event that moved nothing): kept, so nothing new
+        // goes to the notification.
+        if (anchorMs >= 0 && rate == anchorRate && abs(anchorMs + ((at - anchorAt) * anchorRate).toLong() - ms) <= ANCHOR_SLACK_MS) return
+        anchorMs = ms
+        anchorAt = at
+        anchorRate = rate
+    }
+
     init {
         player.addListener(object : Player.Listener {
-            override fun onEvents(player: Player, events: Player.Events) = publish()
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (events.containsAny(*ANCHOR_EVENTS)) takeAnchor()
+                publish()
+            }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 pausedAtEnd = !playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
@@ -114,6 +139,12 @@ class OfflinePlayerController(
                     PlaybackCommand.NEXT -> if (player.hasNextMediaItem()) player.seekToNextMediaItem()
                     PlaybackCommand.PREVIOUS -> previous()
                 }
+            }
+        }
+        activity.lifecycleScope.launch {
+            // The notification's seek bar (the seek's position discontinuity re-anchors it).
+            PlaybackCommands.seeks.collect { ms ->
+                if (viewModel.playbackSource.value == PlaybackSource.OFFLINE) player.seekTo(ms)
             }
         }
         activity.lifecycleScope.launch {
@@ -181,7 +212,10 @@ class OfflinePlayerController(
                 isPlaying = player.isPlaying,
                 ended = player.playbackState == Player.STATE_ENDED || pausedAtEnd,
                 videoWidth = size.width,
-                videoHeight = size.height
+                videoHeight = size.height,
+                anchorMs = anchorMs,
+                anchorAt = anchorAt,
+                anchorRate = anchorRate
             )
         )
     }
@@ -197,3 +231,15 @@ class OfflinePlayerController(
 
 /** A playing download reports its position this often while the app is hidden (every second on screen). */
 private const val HIDDEN_POSITION_MS = 10_000L
+
+private const val ANCHOR_SLACK_MS = 50L
+
+/** The player's events after which the notification's position is taken again. */
+private val ANCHOR_EVENTS = intArrayOf(
+    Player.EVENT_POSITION_DISCONTINUITY,
+    Player.EVENT_MEDIA_ITEM_TRANSITION,
+    Player.EVENT_IS_PLAYING_CHANGED,
+    Player.EVENT_PLAYBACK_STATE_CHANGED,
+    Player.EVENT_PLAYBACK_PARAMETERS_CHANGED,
+    Player.EVENT_TIMELINE_CHANGED
+)
