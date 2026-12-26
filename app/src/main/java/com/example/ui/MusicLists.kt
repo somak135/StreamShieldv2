@@ -4,6 +4,8 @@ import com.example.browser.TemporaryList
 import com.example.browser.TemporaryListClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -78,13 +80,19 @@ object MusicListPlan {
  * no temporary list for, goes into the queue ([MusicQueueAdd], sent with the open). Play next / Add
  * to queue go into the queue of what plays ([queueAdd]), or simply play when YouTube Music plays
  * nothing ([ytmPlaying] false).
+ *
+ * One id YouTube does not know (a song removed since it was saved) makes YouTube Music's get_queue
+ * add nothing at all, so the songs for the queue are checked first ([TemporaryListClient.knownAmong])
+ * and only those YouTube accepted are sent. Only when YouTube answers no check at all (no
+ * connection, a consent page) do they go unchecked (less those found unknown before); the page
+ * then reports a failed add ([onFailed]).
  */
 class MusicListPlayer(
     private val scope: CoroutineScope,
     private val lists: TemporaryListClient,
     /** Opens a YouTube Music address in the player page; [then]: songs to queue once it plays. */
     private val open: (url: String, then: MusicQueueAdd?) -> Unit,
-    /** Songs into the queue of the song playing; the page answers 'no' to [onRefused]. */
+    /** Songs into the queue of the song playing; the page answers to [onAccepted] / [onRefused]. */
     private val queueAdd: (MusicQueueAdd) -> Unit,
     /** A YouTube Music song is in the player now (playing or paused, not closed or ended). */
     private val ytmPlaying: () -> Boolean,
@@ -99,22 +107,32 @@ class MusicListPlayer(
         val k = start.coerceIn(0, songs.size - 1)
         val w = MusicListPlan.window(songs.size, k)
         val window = songs.subList(w.from, w.to)
+        val after = songs.subList(w.to, songs.size).take(MusicListPlan.QUEUE_MAX - window.size)
         playJob?.cancel()
         playJob = scope.launch {
-            val made = lists.make(window, title)
+            // The window's list and the check of the songs after it, at once.
+            val (made, afterKnown) = coroutineScope {
+                val m = async { lists.make(window, title) }
+                val r = async { if (after.isEmpty()) emptyList() else lists.knownAmong(after) }
+                m.await() to r.await()
+            }
             if (made != null) {
                 // The song asked for, or (if YouTube did not know it) the next one it knows.
                 val startId = songs.subList(k, w.to).firstOrNull { it in made.ids } ?: made.ids.first()
-                val rest = songs.subList(w.to, songs.size).filter { it !in made.dropped }
-                    .take(MusicListPlan.QUEUE_MAX - made.ids.size)
+                val inList = made.ids.toSet()
+                val rest = (afterKnown ?: lists.withoutUnknown(after)).filter { it !in inList }
                 open(
                     MusicListPlan.openUrl(startId, made.listId, made.ids.indexOf(startId)),
                     if (rest.isEmpty()) null else MusicQueueAdd(rest, atEnd = true, after = startId)
                 )
             } else {
-                // No temporary list (no answer, a consent page): the song alone, the rest right after it.
-                val startId = songs[k]
-                val rest = songs.subList(k + 1, songs.size).take(MusicListPlan.QUEUE_MAX - 1)
+                // No temporary list (no answer, a consent page, nothing YouTube knows from the song
+                // asked for to the end of the window): the first song not known to be unknown
+                // alone, then the others, checked if YouTube answers.
+                val fromK = songs.subList(k, w.to).filter { !lists.isUnknown(it) } + after
+                val startId = fromK.firstOrNull { !lists.isUnknown(it) } ?: return@launch
+                val others = fromK.filter { it != startId }.distinct().take(MusicListPlan.QUEUE_MAX - 1)
+                val rest = if (others.isEmpty()) emptyList() else lists.knownAmong(others) ?: lists.withoutUnknown(others)
                 open(MusicListPlan.songUrl(startId), if (rest.isEmpty()) null else MusicQueueAdd(rest, atEnd = false, after = startId))
             }
         }
@@ -136,15 +154,41 @@ class MusicListPlayer(
             play(songs, title, 0)
             return
         }
-        queueAdd(MusicQueueAdd(songs, atEnd, openIfEmpty = true))
+        if (songs.size == 1) {
+            // One song needs no check: if YouTube does not know it, the page reports the failed add.
+            queueAdd(MusicQueueAdd(songs, atEnd, openIfEmpty = true))
+            return
+        }
+        scope.launch {
+            val known = lists.knownAmong(songs) ?: lists.withoutUnknown(songs)
+            if (known.isEmpty()) {
+                banner("These songs are not available")
+                return@launch
+            }
+            queueAdd(MusicQueueAdd(known, atEnd, openIfEmpty = true))
+        }
+    }
+
+    /**
+     * The page took [request]: the banner for the app's Play next / Add to queue (not for the
+     * rest of a list, which goes in quietly).
+     */
+    fun onAccepted(request: MusicQueueAdd) {
+        if (!request.openIfEmpty) return
+        val n = request.ids.size
         banner(
             when {
-                songs.size == 1 && atEnd -> "Song added to queue"
-                songs.size == 1 -> "Song will play next"
-                atEnd -> "${songs.size} songs added to queue"
-                else -> "${songs.size} songs will play next"
+                n == 1 && request.atEnd -> "Song added to queue"
+                n == 1 -> "Song will play next"
+                request.atEnd -> "$n songs added to queue"
+                else -> "$n songs will play next"
             }
         )
+    }
+
+    /** YouTube Music did not take songs the page put into its queue ([rest]: the rest of a long list). */
+    fun onFailed(rest: Boolean) {
+        banner(if (rest) "Could not add the rest of the playlist to the queue" else "Could not add to queue")
     }
 
     /** The page could not take [request] (no YouTube Music there): its songs play instead. */

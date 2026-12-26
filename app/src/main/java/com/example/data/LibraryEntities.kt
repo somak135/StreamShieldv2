@@ -229,9 +229,15 @@ object PlaylistKindRule {
             else withWatchLater && kind == PlaylistKind.VIDEO && p.builtIn == BuiltInPlaylist.WATCH_LATER.name
         }
 
-    /** The You tab's Playlists row: the built-in lists and YouTube's own (never YouTube Music's). */
-    fun youTab(lists: List<PlaylistSummary>): List<PlaylistSummary> =
-        lists.filter { it.builtIn != null || PlaylistKind.of(it.kind) == PlaylistKind.VIDEO }
+    /**
+     * The You tab's Playlists row: the built-in lists and YouTube's own (never YouTube Music's).
+     * With [likedVideos] (the Liked list without its songs), Liked shows their number and the first.
+     */
+    fun youTab(lists: List<PlaylistSummary>, likedVideos: List<PlaylistVideo>? = null): List<PlaylistSummary> =
+        lists.filter { it.builtIn != null || PlaylistKind.of(it.kind) == PlaylistKind.VIDEO }.map { p ->
+            if (likedVideos == null || p.builtIn != BuiltInPlaylist.LIKED.name) p
+            else p.copy(itemCount = likedVideos.size, firstVideoId = likedVideos.firstOrNull()?.videoId)
+        }
 }
 
 /** DISLIKED: YouTube's Dislike button on a video (left out of Home, lowers its channel). */

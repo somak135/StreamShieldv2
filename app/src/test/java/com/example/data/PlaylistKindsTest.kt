@@ -102,10 +102,12 @@ class PlaylistKindsTest {
         assertEquals(listOf("video000001", "short000001", "norow000001"), videos)
         // Every like is in exactly one of the two.
         assertTrue(songs.intersect(videos.toSet()).isEmpty())
-        // The You tab's card counts the videos only, and shows the first video.
-        val liked = repo.playlists.first().first { it.builtIn == BuiltInPlaylist.LIKED.name }
+        // The You tab's card counts the videos only, and shows the first video; the list itself
+        // (read for the ViewModel's whole life, from the playlist tables only) counts every like.
+        val liked = repo.youTabPlaylists.first().first { it.builtIn == BuiltInPlaylist.LIKED.name }
         assertEquals(3, liked.itemCount)
         assertEquals("video000001", liked.firstVideoId)
+        assertEquals(5, repo.playlists.first().first { it.builtIn == BuiltInPlaylist.LIKED.name }.itemCount)
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.example.ui
 
+import com.example.browser.BrowserController
 import com.example.browser.TemporaryListClient
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
@@ -52,12 +53,18 @@ class MusicListsTest {
     }
 
     /** Runs [block] with a player whose work finishes before this returns (runBlocking waits for its children). */
-    private fun withPlayer(playing: Boolean = true, noList: Boolean = false, unknown: Set<String> = emptySet(), block: (MusicListPlayer) -> Unit): Calls {
+    private fun withPlayer(
+        playing: Boolean = true,
+        noList: Boolean = false,
+        unknown: Set<String> = emptySet(),
+        client: TemporaryListClient = lists(noList, unknown),
+        block: (MusicListPlayer) -> Unit
+    ): Calls {
         val calls = Calls()
         runBlocking {
             val player = MusicListPlayer(
                 scope = this,
-                lists = lists(noList, unknown),
+                lists = client,
                 open = { url, then -> calls.opened.add(url to then) },
                 queueAdd = { calls.queued.add(it) },
                 ytmPlaying = { playing },
@@ -131,7 +138,9 @@ class MusicListsTest {
 
     @Test
     fun `play next goes into the queue of what plays`() {
+        lateinit var player: MusicListPlayer
         val calls = withPlayer(playing = true) {
+            player = it
             it.playNext(listOf("song0000001"))
             it.addToQueue(ids(3))
         }
@@ -140,7 +149,64 @@ class MusicListsTest {
         assertTrue(!calls.queued[0].atEnd && calls.queued[0].openIfEmpty)
         assertEquals(ids(3), calls.queued[1].ids)
         assertTrue(calls.queued[1].atEnd)
+        // The banner waits for the page's 'ok'.
+        assertTrue(calls.banners.isEmpty())
+        calls.queued.forEach { player.onAccepted(it) }
         assertEquals(listOf("Song will play next", "3 songs added to queue"), calls.banners)
+        // The rest of a list goes in quietly; a failed add is said.
+        player.onAccepted(MusicQueueAdd(ids(2), atEnd = true, after = "song0000009"))
+        player.onFailed(rest = false)
+        player.onFailed(rest = true)
+        assertEquals(
+            listOf("Could not add to queue", "Could not add the rest of the playlist to the queue"),
+            calls.banners.drop(2)
+        )
+    }
+
+    @Test
+    fun `two removed songs in a full window still play the rest`() {
+        // Before, 2 unknown ids in 50 ran out of requests in most placements: the song played alone
+        // and the others went unchecked to get_queue, which added none.
+        val all = ids(50)
+        val gone = setOf(all[9], all[40])
+        val calls = withPlayer(unknown = gone) { it.play(all, "Big", start = 0) }
+        val (url, then) = calls.opened.single()
+        assertEquals(MusicListPlan.openUrl("song0000001", list, 0), url)
+        assertNull(then)
+    }
+
+    @Test
+    fun `a removed song after the window is not queued`() {
+        val all = ids(120)
+        val gone = all[110]
+        val calls = withPlayer(unknown = setOf(gone)) { it.play(all, "Long", start = 60) }
+        val then = calls.opened.single().second!!
+        assertEquals(all.subList(100, 120) - gone, then.ids)
+        assertEquals("song0000061", then.after)
+    }
+
+    @Test
+    fun `play next of a whole list leaves removed songs out`() {
+        val calls = withPlayer(playing = true, unknown = setOf("song0000003")) { it.addToQueue(ids(5)) }
+        assertEquals(ids(5) - "song0000003", calls.queued.single().ids)
+    }
+
+    @Test
+    fun `without any answer the songs go unchecked`() {
+        // A consent page: nothing can be checked, so the songs are sent as they are (the page
+        // reports a failed add if one is unknown).
+        val calls = withPlayer(playing = true, noList = true) { it.addToQueue(ids(3)) }
+        assertEquals(ids(3), calls.queued.single().ids)
+    }
+
+    @Test
+    fun `songs wait for a loading YouTube Music page`() {
+        val m = "https://music.youtube.com/watch?v=song0000001"
+        assertEquals(BrowserController.MusicQueueStep.SEND, BrowserController.musicQueueStep(m, 100, retrying = false))
+        assertEquals(BrowserController.MusicQueueStep.HOLD, BrowserController.musicQueueStep(m, 40, retrying = false))
+        assertEquals(BrowserController.MusicQueueStep.HOLD, BrowserController.musicQueueStep(m, 100, retrying = true))
+        assertEquals(BrowserController.MusicQueueStep.REFUSE, BrowserController.musicQueueStep("https://m.youtube.com/watch?v=abc", 100, retrying = false))
+        assertEquals(BrowserController.MusicQueueStep.REFUSE, BrowserController.musicQueueStep(null, 100, retrying = false))
     }
 
     @Test

@@ -449,6 +449,9 @@ class ShortsPageController(
         fun onMusicQueue(json: String?) = Unit
 
         @JavascriptInterface
+        fun onMusicQueueFailed(json: String?) = Unit
+
+        @JavascriptInterface
         fun onMusicUpcoming(json: String?) = Unit
 
         @JavascriptInterface

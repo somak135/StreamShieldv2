@@ -6092,16 +6092,22 @@
     // The app's songs into YouTube Music's own queue (musicQueueAdd in the API below): a hidden
     // ytmusic-menu-service-item-renderer given a queueAddEndpoint and clicked runs YouTube Music's
     // own Play next / Add to queue (its handleQueueAddEndpoint asks /music/get_queue and inserts
-    // the songs in order; research 2026-12-25). [after]: only once that song plays here and its
-    // queue holds it, then QUEUE_SETTLE_MS later (an add sent right after an open is wiped when the
-    // open's queue arrives). The queue should grow within QUEUE_CHECK_MS; if it does not and
-    // [openIfEmpty], the first song opens instead (YouTube Music's own one-song fallback).
+    // the songs in order; research 2026-12-25). Requests are kept in order and done one at a time
+    // (each waits until the queue grew, or QUEUE_CHECK_MS, before the next is clicked). [after]:
+    // only once that song plays here and its queue holds it, then QUEUE_SETTLE_MS later (an add
+    // sent right after an open is wiped when the open's queue arrives); it does not hold back the
+    // requests behind it, and a newer one with [after] (a new Play's rest) replaces it. One song
+    // YouTube does not know makes get_queue answer 404 and add nothing: if the queue does not grow,
+    // the app is told (onMusicQueueFailed), except on an empty queue with [openIfEmpty], where the
+    // first song opens instead (YouTube Music opens it itself when the add works there).
     var QUEUE_ADD_WAIT_MS = 30000;
     var QUEUE_SETTLE_MS = 1200;
-    var QUEUE_CHECK_MS = 3000;
-    var queueAddPending = null;
+    var QUEUE_CHECK_MS = 10000;
+    var QUEUE_POLL_MS = 250;
+    var queueAdds = [];
+    var queueAddBusy = null;
     var queueAddTimer = 0;
-    var queueAddStats = { asked: 0, added: 0, failed: 0, expired: 0, opened: 0, last: '' };
+    var queueAddStats = { asked: 0, added: 0, failed: 0, expired: 0, opened: 0, replaced: 0, last: '' };
 
     function ytmQueue() {
         try {
@@ -6136,7 +6142,7 @@
         document.body.appendChild(el);
         el.data = { text: { runs: [{ text: '' }] }, serviceEndpoint: endpoint };
         el.click();
-        setTimeout(function () { el.remove(); }, QUEUE_CHECK_MS);
+        return el;
     }
 
     function openMusicSong(id) {
@@ -6148,46 +6154,71 @@
         }));
     }
 
+    function scheduleQueueAdd(ms) {
+        if (queueAddTimer) clearTimeout(queueAddTimer);
+        queueAddTimer = setTimeout(tryQueueAdd, ms);
+    }
+
+    // The request [p] was clicked with [before] songs in the queue: done once the queue grew,
+    // failed if it has not after QUEUE_CHECK_MS (get_queue refused, or no answer).
+    function watchQueueAdd(p, before, startedAt, el) {
+        var after = ytmQueue();
+        if (after && after.items.length > before) {
+            queueAddStats.added++;
+            queueAddStats.last = 'added ' + (after.items.length - before);
+        } else if (Date.now() - startedAt < QUEUE_CHECK_MS) {
+            setTimeout(function () { watchQueueAdd(p, before, startedAt, el); }, QUEUE_POLL_MS);
+            return;
+        } else {
+            queueAddStats.failed++;
+            queueAddStats.last = 'not added';
+            if (before === 0 && p.openIfEmpty && p.ids.length) {
+                queueAddStats.opened++;
+                openMusicSong(p.ids[0]);
+            } else {
+                report('onMusicQueueFailed', JSON.stringify({ n: p.ids.length, at: p.at, rest: !!p.after }));
+            }
+        }
+        // The hidden item goes once its add is settled (YouTube Music's handler is done with it).
+        try { if (el) el.remove(); } catch (e) {}
+        if (queueAddBusy === p) queueAddBusy = null;
+        scheduleQueueAdd(0);
+    }
+
     function tryQueueAdd() {
         queueAddTimer = 0;
-        var p = queueAddPending;
-        if (!p) return;
+        if (queueAddBusy || !queueAdds.length) return;
         var now = Date.now();
-        if (now > p.until) {
-            queueAddPending = null;
+        queueAdds = queueAdds.filter(function (p) {
+            if (now <= p.until) return true;
             queueAddStats.expired++;
             queueAddStats.last = 'expired';
-            return;
-        }
+            return false;
+        });
+        if (!queueAdds.length) return;
         // YouTube Music defines its menu item once its app has started (a page just loaded).
         if (typeof customElements !== 'undefined' && !customElements.get('ytmusic-menu-service-item-renderer')) {
-            queueAddTimer = setTimeout(tryQueueAdd, 300);
+            scheduleQueueAdd(300);
             return;
         }
         var q = ytmQueue();
-        if (p.after) {
-            var ready = currentVideoId() === p.after && ytmQueueIds(q).indexOf(p.after) !== -1;
-            if (!ready) { p.readyAt = 0; queueAddTimer = setTimeout(tryQueueAdd, 300); return; }
-            if (!p.readyAt) p.readyAt = now;
-            if (now - p.readyAt < QUEUE_SETTLE_MS) { queueAddTimer = setTimeout(tryQueueAdd, 300); return; }
+        var ids = null;
+        var pick = -1;
+        for (var i = 0; i < queueAdds.length && pick < 0; i++) {
+            var w = queueAdds[i];
+            if (!w.after) { pick = i; break; }
+            if (!ids) ids = ytmQueueIds(q);
+            if (currentVideoId() !== w.after || ids.indexOf(w.after) === -1) { w.readyAt = 0; continue; }
+            if (!w.readyAt) w.readyAt = now;
+            if (now - w.readyAt >= QUEUE_SETTLE_MS) pick = i;
         }
-        queueAddPending = null;
+        if (pick < 0) { scheduleQueueAdd(300); return; }
+        var p = queueAdds.splice(pick, 1)[0];
+        queueAddBusy = p;
         var before = q ? q.items.length : 0;
-        try { clickQueueAdd(p.ids, p.at); } catch (e) {}
-        setTimeout(function () {
-            var after = ytmQueue();
-            if (after && after.items.length > before) {
-                queueAddStats.added++;
-                queueAddStats.last = 'added ' + (after.items.length - before);
-                return;
-            }
-            queueAddStats.failed++;
-            queueAddStats.last = 'not added';
-            if (p.openIfEmpty && p.ids.length) {
-                queueAddStats.opened++;
-                openMusicSong(p.ids[0]);
-            }
-        }, QUEUE_CHECK_MS);
+        var el = null;
+        try { el = clickQueueAdd(p.ids, p.at); } catch (e) {}
+        setTimeout(function () { watchQueueAdd(p, before, now, el); }, QUEUE_POLL_MS);
     }
 
     function musicQueueAdd(json) {
@@ -6198,12 +6229,20 @@
         // Songs for after an open may come before YouTube Music's app is there (a page loading).
         if (!ids.length || (!req.after && !document.querySelector('ytmusic-app'))) return 'no';
         queueAddStats.asked++;
-        queueAddPending = {
+        var p = {
             ids: ids.slice(0, 500), at: req.at === 'end' ? 'end' : 'next', after: /^[A-Za-z0-9_-]{11}$/.test(String(req.after || '')) ? String(req.after) : '',
             openIfEmpty: req.openIfEmpty === true, until: Date.now() + QUEUE_ADD_WAIT_MS, readyAt: 0
         };
-        if (queueAddTimer) clearTimeout(queueAddTimer);
-        tryQueueAdd();
+        if (p.after) {
+            // A new Play's rest: an older list's rest that still waits is not added any more.
+            queueAdds = queueAdds.filter(function (o) {
+                if (!o.after) return true;
+                queueAddStats.replaced++;
+                return false;
+            });
+        }
+        queueAdds.push(p);
+        if (!queueAddBusy) tryQueueAdd();
         return 'ok';
     }
 
@@ -6212,11 +6251,14 @@
     };
     internals.musicQueue = function () {
         var q = ytmQueue();
-        return { stats: queueAddStats, pending: queueAddPending ? queueAddPending.ids.length : 0, queue: ytmQueueIds(q) };
+        var waiting = 0;
+        queueAdds.forEach(function (p) { waiting += p.ids.length; });
+        return { stats: queueAddStats, pending: waiting, requests: queueAdds.length, busy: !!queueAddBusy, queue: ytmQueueIds(q) };
     };
-    internals.setQueueTimes = function (settle, check) {
+    internals.setQueueTimes = function (settle, check, poll) {
         QUEUE_SETTLE_MS = settle;
         QUEUE_CHECK_MS = check;
+        if (poll) QUEUE_POLL_MS = poll;
     };
 
     // ---- Ask about this video (the app's optional AI feature: config.ask) --------------------
@@ -8068,8 +8110,9 @@
             })();
         },
         // Songs into YouTube Music's own queue (the app's Play next / Add to queue, the rest of a
-        // long playlist): JSON {ids, at: 'next' | 'end', after, openIfEmpty}. 'ok': added now or
-        // once [after] plays with its queue; 'no': no YouTube Music page here (the app plays them).
+        // long playlist): JSON {ids, at: 'next' | 'end', after, openIfEmpty}. 'ok': taken (added in
+        // order, [after] once that song plays with its queue; a queue that does not grow is reported
+        // with onMusicQueueFailed); 'no': no YouTube Music page here (the app plays them).
         musicQueueAdd: function (json) {
             try { return musicQueueAdd(json); } catch (e) { return 'no'; }
         },

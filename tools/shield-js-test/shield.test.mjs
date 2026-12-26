@@ -152,6 +152,7 @@ function bridgeInit(config) {
       onResumeResult: function (s) { window.__bridgeLog.push(['resume', s]); },
       onLikeTap: function (j) { window.__bridgeLog.push(['likeTap', JSON.parse(j)]); },
       onMusicQueue: function (j) { window.__bridgeLog.push(['musicQueue', JSON.parse(j)]); },
+      onMusicQueueFailed: function (j) { window.__bridgeLog.push(['musicQueueFailed', JSON.parse(j)]); },
       onRelatedList: function (j) { window.__bridgeLog.push(['related', JSON.parse(j)]); },
       onUprightFullscreen: function () { window.__bridgeLog.push(['upright']); },
       onUprightCandidate: function () { window.__bridgeLog.push(['uprightCandidate']); },
@@ -4254,12 +4255,16 @@ async function addMusicPopup(page, kind = 'music-menu') {
                     window.__adds.push(JSON.parse(JSON.stringify(qa)));
                     if (window.__refuse) return;
                     const songs = (qa.queueTargets || [qa.queueTarget]).map((t) => ({ playlistPanelVideoRenderer: { videoId: t.videoId } }));
-                    if (qa.queueInsertPosition === 'INSERT_AT_END') window.__queue.push(...songs);
-                    else window.__queue.splice(1, 0, ...songs);
+                    const put = () => {
+                        if (qa.queueInsertPosition === 'INSERT_AT_END') window.__queue.push(...songs);
+                        else window.__queue.splice(1, 0, ...songs);
+                    };
+                    // get_queue taking a while (window.__delay ms).
+                    if (window.__delay) setTimeout(put, window.__delay); else put();
                 });
             }
         });
-        window.__streamShield.internals.setQueueTimes(150, 300);
+        window.__streamShield.internals.setQueueTimes(150, 300, 30);
     });
     const adds = () => page.evaluate(() => window.__adds.slice());
     let r = await add({ ids: ['song0000001', 'song0000002'], at: 'next' });
@@ -4269,7 +4274,7 @@ async function addMusicPopup(page, kind = 'music-menu') {
         JSON.stringify(a[0].queueTargets) === JSON.stringify([{ videoId: 'song0000001' }, { videoId: 'song0000002' }]) &&
         a[0].queueInsertPosition === 'INSERT_AFTER_CURRENT_VIDEO', a);
     r = await add({ ids: ['song0000003'], at: 'end' });
-    await sleep(50);
+    await sleep(150);
     a = await adds();
     check("Add to queue of one song: YouTube Music's own one-song shape (queueTarget with onEmptyQueue), at the end", r === 'ok' &&
         a[1].queueTarget.videoId === 'song0000003' && a[1].queueTarget.onEmptyQueue.watchEndpoint.videoId === 'song0000003' &&
@@ -4293,14 +4298,49 @@ async function addMusicPopup(page, kind = 'music-menu') {
     a = await adds();
     check('songs for after an open wait until that song plays with its queue, then a moment', r === 'ok' && waiting === 2 && noQueueYet === 2 &&
         settling === 2 && a.length === 3 && a[2].queueTarget.videoId === 'song0000004', { waiting, noQueueYet, settling, a });
-    // Not taken (the queue did not grow): Play next of the app's lists opens the song instead.
-    await page.evaluate(() => { window.__refuse = true; });
-    await add({ ids: ['song0000005'], at: 'next', openIfEmpty: true });
+    // Requests are done one at a time, in order: the second is clicked only once the first is in.
+    await page.evaluate(() => { window.__delay = 200; });
+    const before = (await adds()).length;
+    await add({ ids: ['song0000006'], at: 'end' });
+    await add({ ids: ['song0000007'], at: 'end' });
+    await sleep(100);
+    const firstOnly = (await adds()).length - before;
+    await sleep(500);
+    a = await adds();
+    q = await page.evaluate(() => window.__streamShield.internals.musicQueue());
+    check('two adds in a row: one at a time, in order (the second waits until the first is in)', firstOnly === 1 && a.length - before === 2 &&
+        q.queue.slice(-2).join() === 'song0000006,song0000007', { firstOnly, a, q });
+    await page.evaluate(() => { window.__delay = 0; });
+    // The rest of a long list that waits for its song does not hold back a Play next, and a new
+    // Play's rest replaces an older one that still waits.
+    const n0 = (await adds()).length;
+    await add({ ids: ['song0000008'], at: 'end', after: 'notYet00001' });
+    await add({ ids: ['song0000009'], at: 'next' });
+    await sleep(150);
+    const notHeld = (await adds()).slice(n0);
+    await add({ ids: ['song0000010'], at: 'end', after: 'notYet00002' });
+    q = await page.evaluate(() => window.__streamShield.internals.musicQueue());
+    check('a waiting rest does not hold back Play next; a newer rest replaces it', notHeld.length === 1 && notHeld[0].queueTarget.videoId === 'song0000009' &&
+        q.requests === 1 && q.pending === 1 && q.stats.replaced === 1, { notHeld, q });
+    // Not taken (the queue did not grow; get_queue answers 404 when one song is unknown): the app
+    // is told, and the song playing goes on (nothing opens over it).
+    await page.evaluate(() => { window.__refuse = true; window.__bridgeLog.length = 0; });
+    await add({ ids: ['song0000005', 'song0000011'], at: 'next', openIfEmpty: true });
     await add({ ids: [], at: 'next' }).then((x) => check('no songs: no', x === 'no', x));
     await sleep(500);
-    const navs = await page.evaluate(() => window.__navs.slice());
+    let navs = await page.evaluate(() => window.__navs.slice());
+    let failed = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'musicQueueFailed').map((e) => e[1]));
     q = await page.evaluate(() => window.__streamShield.internals.musicQueue());
-    check('... not added: the song opens instead', navs.length === 1 && navs[0].watchEndpoint.videoId === 'song0000005' && q.stats.failed === 1, { navs, q });
+    check('... not added to a queue that plays: reported, nothing opens over the song playing', navs.length === 0 && failed.length === 1 &&
+        failed[0].n === 2 && failed[0].rest === false && q.stats.failed === 1, { navs, failed, q });
+    // On an empty queue (YouTube Music opens the song itself when the add works there), a failed
+    // add opens the first song instead.
+    await page.evaluate(() => { window.__queue.length = 0; window.__bridgeLog.length = 0; });
+    await add({ ids: ['song0000005'], at: 'next', openIfEmpty: true });
+    await sleep(500);
+    navs = await page.evaluate(() => window.__navs.slice());
+    failed = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'musicQueueFailed'));
+    check('... not added to an empty queue: the song opens instead', navs.length === 1 && navs[0].watchEndpoint.videoId === 'song0000005' && failed.length === 0, { navs, failed });
     await context.close();
 }
 {

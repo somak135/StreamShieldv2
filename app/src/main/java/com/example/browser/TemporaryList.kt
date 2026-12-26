@@ -2,6 +2,11 @@ package com.example.browser
 
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -9,6 +14,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * YouTube's temporary lists ("TLGG…"), so a YouTube Music playlist of the app's plays in YouTube
@@ -72,70 +78,125 @@ object TemporaryList {
 
 /**
  * Makes [TemporaryList]s natively (the page cannot read this cross-origin redirect): OkHttp without
- * cookies and without following the redirect. At most [maxRequests] requests per list (one when
- * every id is known; a few more to find unknown ones).
+ * cookies and without following the redirect. One request when every id is known; ids YouTube does
+ * not know are found by halving, both halves asked at once (at most [concurrency] requests in
+ * flight, at most [maxRequests] per batch of 50). One unknown id costs about 2 x log2(50) = 12
+ * requests in 6 rounds; the ids found known or unknown are remembered for this client's life (the
+ * ViewModel's), so a list played again is not searched again.
+ *
+ * The same check guards YouTube Music's queue ([knownAmong]): get_queue answers 404 and adds
+ * nothing when one of its ids is unknown (research 2026-12-25), so only ids YouTube accepted go
+ * there.
  */
 class TemporaryListClient(
     private val http: OkHttpClient = DEFAULT_HTTP,
-    private val maxRequests: Int = 12
+    private val maxRequests: Int = 40,
+    concurrency: Int = 6
 ) {
-    /** A list YouTube made: its id, the songs in it in order, and those YouTube did not know (left out). */
+    /** A list YouTube made: its id, the songs in it in order, and those left out (unknown to YouTube, or not confirmed). */
     data class Made(val listId: String, val ids: List<String>, val dropped: List<String>)
 
+    private val gate = Semaphore(concurrency)
+    private val known = Remembered(4000)
+    private val unknown = Remembered(1000)
+
+    /** True if YouTube said this session that it does not know [id]. */
+    fun isUnknown(id: String): Boolean = unknown.has(id)
+
     /**
-     * A temporary list of [ids] (the first [TemporaryList.MAX] distinct ones) called [title]; ids
-     * YouTube does not know are found and left out. Null when YouTube made none (no answer, a
-     * consent page, no id it knows, or too many requests): the caller then opens the first song
-     * itself and puts the rest in YouTube Music's queue.
+     * A temporary list of [ids] (the first [TemporaryList.MAX] distinct ones not known to be
+     * unknown) called [title]; ids YouTube does not know are found and left out, and so are ids the
+     * search could not settle (its request budget ran out, a request failed midway). Null when
+     * YouTube made none (no answer, a consent page, no id it knows).
      */
     suspend fun make(ids: List<String>, title: String): Made? = withContext(Dispatchers.IO) {
-        val batch = ids.filter { TemporaryList.isVideoId(it) }.distinct().take(TemporaryList.MAX)
+        val valid = ids.filter { TemporaryList.isVideoId(it) }.distinct()
+        val batch = valid.filter { !unknown.has(it) }.take(TemporaryList.MAX)
         if (batch.isEmpty()) return@withContext null
-        var budget = maxRequests
-        fun ask(part: List<String>, named: Boolean): TemporaryList.Answer {
-            if (budget-- <= 0) return TemporaryList.Answer.Unavailable
-            return request(part, if (named) title else "")
-        }
-        when (val first = ask(batch, named = true)) {
-            is TemporaryList.Answer.Made -> return@withContext Made(first.listId, batch, emptyList())
+        val skipped = valid.filter { unknown.has(it) }
+        when (val first = request(batch, title)) {
+            is TemporaryList.Answer.Made -> {
+                known.addAll(batch)
+                return@withContext Made(first.listId, batch, skipped)
+            }
             TemporaryList.Answer.Unavailable -> return@withContext null
             TemporaryList.Answer.NoList -> Unit
         }
-        // One or more ids YouTube does not know: halve until each is found. [part] holds at least
-        // one; when its first half is fine, the second holds it and need not be asked.
-        val unknown = ArrayList<String>()
-        fun find(part: List<String>): Boolean {
-            if (part.size == 1) {
-                unknown.add(part[0])
-                return true
-            }
-            val left = part.subList(0, part.size / 2)
-            val right = part.subList(part.size / 2, part.size)
-            return when (ask(left, named = false)) {
-                is TemporaryList.Answer.Made -> find(right)
-                TemporaryList.Answer.Unavailable -> false
-                TemporaryList.Answer.NoList -> find(left) && when (ask(right, named = false)) {
-                    is TemporaryList.Answer.Made -> true
-                    TemporaryList.Answer.NoList -> find(right)
-                    TemporaryList.Answer.Unavailable -> false
-                }
-            }
-        }
-        if (!find(batch)) return@withContext null
-        val known = batch.filter { it !in unknown }
-        if (known.isEmpty()) return@withContext null
-        val made = ask(known, named = true) as? TemporaryList.Answer.Made ?: return@withContext null
-        Log.i(TAG, "Temporary list: ${known.size} songs, ${unknown.size} unknown to YouTube left out")
-        Made(made.listId, known, unknown)
+        sortOut(batch, AtomicInteger(maxRequests))
+        val good = batch.filter { known.has(it) }
+        if (good.isEmpty()) return@withContext null
+        val made = request(good, title) as? TemporaryList.Answer.Made ?: return@withContext null
+        val left = batch.filter { it !in good.toSet() }
+        Log.i(TAG, "Temporary list: ${good.size} songs, ${left.size} left out (${left.count { unknown.has(it) }} unknown to YouTube)")
+        Made(made.listId, good, skipped + left)
     }
 
-    private fun request(ids: List<String>, title: String): TemporaryList.Answer {
+    /**
+     * The ids among [ids] YouTube knows, in order, unknown ones left out (each distinct id once),
+     * checked 50 at a time (the batches at once) unless found before. A batch YouTube gave no
+     * answer for keeps only ids found known before. Null when YouTube answered for no batch (no
+     * connection, a consent page): the caller decides whether to use the ids unchecked.
+     */
+    suspend fun knownAmong(ids: List<String>): List<String>? = withContext(Dispatchers.IO) {
+        val candidates = ids.filter { TemporaryList.isVideoId(it) }.distinct().filter { !unknown.has(it) }
+        val toCheck = candidates.filter { !known.has(it) }
+        if (toCheck.isEmpty()) return@withContext candidates
+        val answered = coroutineScope {
+            toCheck.chunked(TemporaryList.MAX).map { chunk ->
+                async {
+                    when (request(chunk, "")) {
+                        is TemporaryList.Answer.Made -> { known.addAll(chunk); true }
+                        TemporaryList.Answer.NoList -> { sortOut(chunk, AtomicInteger(maxRequests)); true }
+                        TemporaryList.Answer.Unavailable -> false
+                    }
+                }
+            }.awaitAll()
+        }
+        if (answered.none { it }) return@withContext null
+        candidates.filter { known.has(it) }
+    }
+
+    /** [ids] without those YouTube said it does not know (for ids that could not be checked). */
+    fun withoutUnknown(ids: List<String>): List<String> =
+        ids.filter { TemporaryList.isVideoId(it) }.distinct().filter { !unknown.has(it) }
+
+    /**
+     * [part] holds at least one id YouTube does not know: asks both halves at once and goes on in
+     * those that hold one, until each is found ([unknown]); halves YouTube made a list of are
+     * [known]. Stops where the [budget] runs out or a request gets no answer (those ids stay
+     * unsettled).
+     */
+    private suspend fun sortOut(part: List<String>, budget: AtomicInteger) {
+        if (part.size == 1) {
+            unknown.add(part[0])
+            return
+        }
+        val halves = listOf(part.subList(0, part.size / 2), part.subList(part.size / 2, part.size))
+        coroutineScope {
+            halves.map { half ->
+                async {
+                    val answer = when {
+                        half.all { known.has(it) } -> TemporaryList.Answer.Made("")
+                        budget.getAndDecrement() <= 0 -> TemporaryList.Answer.Unavailable
+                        else -> request(half, "")
+                    }
+                    when (answer) {
+                        is TemporaryList.Answer.Made -> known.addAll(half)
+                        TemporaryList.Answer.NoList -> sortOut(half, budget)
+                        TemporaryList.Answer.Unavailable -> Unit
+                    }
+                }
+            }.awaitAll()
+        }
+    }
+
+    private suspend fun request(ids: List<String>, title: String): TemporaryList.Answer = gate.withPermit {
         val request = Request.Builder()
             .url(TemporaryList.requestUrl(ids, title))
             .header("User-Agent", USER_AGENT)
             .header("Accept-Language", "en")
             .build()
-        return try {
+        try {
             http.newCall(request).execute().use { response ->
                 TemporaryList.read(response.code, response.header("Location"))
             }
@@ -143,6 +204,21 @@ class TemporaryListClient(
             Log.i(TAG, "Temporary list: no answer (${e.javaClass.simpleName})")
             TemporaryList.Answer.Unavailable
         }
+    }
+
+    /** Ids remembered (thread-safe), the oldest forgotten past [max]. */
+    private class Remembered(private val max: Int) {
+        private val set = LinkedHashSet<String>()
+
+        @Synchronized fun has(id: String): Boolean = id in set
+
+        @Synchronized fun add(id: String) {
+            set.remove(id)
+            set.add(id)
+            while (set.size > max) set.remove(set.first())
+        }
+
+        fun addAll(ids: Collection<String>) = ids.forEach { add(it) }
     }
 
     companion object {

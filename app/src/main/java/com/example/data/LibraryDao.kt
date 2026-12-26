@@ -262,16 +262,16 @@ abstract class LibraryDao {
     // ---- playlists ---------------------------------------------------------------------------
 
     /**
-     * Every playlist with its size and first entry. The Liked list counts its videos only (the
-     * You tab's "Liked videos"; its songs are the Music tab's Liked songs, [observeLikedSongs]).
+     * Every playlist with its size and first entry (the Liked list's songs included; the You tab
+     * counts its videos only, [LibraryRepository.youTabPlaylists]). Reads only the playlist tables:
+     * it is collected for the ViewModel's whole life, and a join with `videos` or `watch_entries`
+     * would run it again at every progress write during playback.
      */
     @Query(
         """
         SELECT p.id AS id, p.name AS name, p.kind AS kind, p.builtIn AS builtIn,
-               (SELECT COUNT(*) FROM playlist_items i LEFT JOIN videos v ON v.videoId = i.videoId
-                WHERE i.playlistId = p.id AND NOT (p.builtIn IS 'LIKED' AND """ + LIKED_SONG + """)) AS itemCount,
-               (SELECT i.videoId FROM playlist_items i LEFT JOIN videos v ON v.videoId = i.videoId
-                WHERE i.playlistId = p.id AND NOT (p.builtIn IS 'LIKED' AND """ + LIKED_SONG + """)
+               (SELECT COUNT(*) FROM playlist_items i WHERE i.playlistId = p.id) AS itemCount,
+               (SELECT i.videoId FROM playlist_items i WHERE i.playlistId = p.id
                 ORDER BY i.position ASC, i.addedAt ASC LIMIT 1) AS firstVideoId
         FROM playlists p
         ORDER BY (p.builtIn IS NULL) ASC, p.createdAt ASC

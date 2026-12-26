@@ -402,7 +402,13 @@ class MainActivity : ComponentActivity() {
         // Songs into YouTube Music's own queue (Play next / Add to queue of the app's music lists);
         // with no YouTube Music page to take them, they play.
         lifecycleScope.launch {
-            viewModel.musicQueueRequests.collect { request -> browser.musicQueueAdd(request) { viewModel.onMusicQueueRefused(request) } }
+            viewModel.musicQueueRequests.collect { request ->
+                browser.musicQueueAdd(
+                    request,
+                    onAccepted = { viewModel.onMusicQueueAccepted(request) },
+                    onRefused = { viewModel.onMusicQueueRefused(request) }
+                )
+            }
         }
         // Queued videos (the play queue) open the same way, also with the app hidden.
         lifecycleScope.launch { viewModel.queueOpenRequests.collect { url -> browser.open(url, autoStart = true) } }
@@ -1721,10 +1727,12 @@ fun StreamShieldApp(
                                         backEnabled = inFront && showTabs && !playerExpanded
                                     )
                                     AppTab.LIBRARY -> LocalRefresh(modifier = Modifier.fillMaxSize()) {
+                                        // Collected here only: Liked's count reads tables playback writes.
+                                        val youPlaylists by viewModel.youTabPlaylists.collectAsStateWithLifecycle()
                                         LibraryScreen(
                                             route = shown.route ?: LibraryRoute.Root,
                                             history = history,
-                                            playlists = playlists,
+                                            playlists = youPlaylists,
                                             continueWatching = continueWatching,
                                             historyPaused = preferences.historyPaused,
                                             playlistItems = viewModel.playlistItemsFlow,

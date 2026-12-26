@@ -2,6 +2,7 @@ package com.example.data
 
 import com.example.sync.SyncRecorder
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 
 /**
@@ -27,6 +28,14 @@ class LibraryRepository(
     val subscriptions: Flow<List<SubscriptionEntity>> = dao.observeSubscriptions()
     val subscribedIds: Flow<Set<String>> = subscriptions.map { list -> list.mapTo(HashSet()) { it.channelId } }
     val playlists: Flow<List<PlaylistSummary>> = dao.observePlaylistSummaries()
+    /**
+     * The You tab's Playlists row: YouTube's playlists and the built-in lists, Liked counting its
+     * videos only (its songs are the Music tab's Liked songs). Collect it only while the You tab
+     * shows: [likedVideos] reads `videos` and `watch_entries`, which playback writes.
+     */
+    val youTabPlaylists: Flow<List<PlaylistSummary>> = combine(playlists, dao.observeLikedVideos()) { lists, liked ->
+        PlaylistKindRule.youTab(lists, liked)
+    }
 
     fun history(limit: Int = 300): Flow<List<WatchedVideo>> = dao.observeHistory(limit)
     /** The subscriptions' newest uploads; [hideShorts] leaves Shorts out before the limit ("Hide Shorts"). */

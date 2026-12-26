@@ -651,6 +651,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     val playlists: StateFlow<List<PlaylistSummary>> = library.playlists
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    /** The You tab's Playlists row (Liked counting its videos only); collected only while the You tab shows. */
+    val youTabPlaylists: StateFlow<List<PlaylistSummary>> = library.youTabPlaylists
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     /** The Music tab's Liked songs: the Liked list's songs, newest like first (collected while the tab shows). */
     val likedSongs: StateFlow<List<PlaylistVideo>> = library.likedSongs()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -5074,6 +5078,12 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     /** The page had no YouTube Music to take songs into its queue: they play instead. */
     fun onMusicQueueRefused(request: MusicQueueAdd) = musicListPlayer.onRefused(request)
+
+    /** The page took songs into YouTube Music's queue (the banner says so only now). */
+    fun onMusicQueueAccepted(request: MusicQueueAdd) = musicListPlayer.onAccepted(request)
+
+    /** YouTube Music did not take songs the page put into its queue (main thread; [rest]: the rest of a long playlist). */
+    fun onMusicQueueFailed(rest: Boolean) = musicListPlayer.onFailed(rest)
 
     /** A playlist's Download: every song, audio only, as the Music tab's Download (no quality to choose for songs). */
     fun downloadSongs(songs: List<PlaylistVideo>) {
