@@ -4850,6 +4850,109 @@ console.log('Downloaded songs playing instead: the page is held silent');
 }
 
 // ---------------------------------------------------------------------------------------------
+console.log('Held: YouTube Music stays on its song, a real tap ends the hold');
+{
+    // YouTube Music's queue store (its queue service's `store`, a Redux store) and player API,
+    // as the live site has them (2026-12-26).
+    const addYtm = (page) => page.evaluate(() => {
+        window.__queueLog = [];
+        const store = { dispatch(a) { window.__queueLog.push(a.type); return a; }, getState() { return {}; } };
+        const app = document.createElement('ytmusic-app');
+        app.inst = { queue: { store } };
+        document.body.appendChild(app);
+        window.__ytmStore = store;
+        window.__apiPauses = 0;
+        document.getElementById('movie_player').pauseVideo = function () { window.__apiPauses++; document.querySelector('video').pause(); };
+        const bar = document.createElement('ytmusic-player-bar');
+        const button = (id, left, label) => {
+            const b = document.createElement('button');
+            b.id = id;
+            if (label) b.setAttribute('aria-label', label);
+            b.style.cssText = 'position:fixed;top:0;left:' + left + 'px;width:60px;height:60px;z-index:9999';
+            b.textContent = id;
+            return b;
+        };
+        bar.appendChild(button('play-pause-button', 0, 'Play'));
+        document.body.appendChild(bar);
+        document.body.appendChild(button('notPlay', 100));
+    });
+    const queueMoves = (page) => page.evaluate(() => {
+        window.__queueLog = [];
+        window.__ytmStore.dispatch({ type: 'SHIFT_AUTOPLAY_ITEMS', payload: [] });
+        window.__ytmStore.dispatch({ type: 'SET_INDEX', payload: 3 });
+        window.__ytmStore.dispatch({ type: 'SET_IS_PLAYING', payload: false });
+        return window.__queueLog.slice();
+    });
+
+    let { context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45');
+    await addYtm(page);
+    check('not held: YouTube Music\'s queue moves on as usual', (await queueMoves(page)).join() === 'SHIFT_AUTOPLAY_ITEMS,SET_INDEX,SET_IS_PLAYING');
+    await page.evaluate(() => document.querySelector('video').play());
+    await page.evaluate(() => window.__streamShield.setConfig({ hold: true }));
+    const moved = await queueMoves(page);
+    const held = await page.evaluate(() => ({ h: window.__streamShield.internals.hold(), paused: document.querySelector('video').paused, api: window.__apiPauses }));
+    check('held: YouTube Music\'s queue does not move on (its next song and index changes are dropped)',
+        moved.join() === 'SET_IS_PLAYING' && held.h.queueRefused === 2 && held.h.queueGuard, { moved, held });
+    check('held: paused through the player API, and the song it was on is remembered',
+        held.paused && held.api === 1 && held.h.song === 'abc123def45', held);
+
+    // Taps that are not on something that plays, or clicks made by script, leave the hold.
+    await page.click('#notPlay');
+    await page.evaluate(() => document.getElementById('play-pause-button').click());
+    check('held: another tap, or a click made by script, keeps the hold', (await page.evaluate(() => window.__streamShield.internals.hold())).hold === true);
+    // A real tap on the play button: the hold goes before YouTube Music's handler runs.
+    const atTap = page.evaluate(() => new Promise((resolve) => {
+        document.getElementById('play-pause-button').addEventListener('pointerup',
+            () => resolve(window.__streamShield.getConfig().hold), { once: true });
+    }));
+    await page.click('#play-pause-button');
+    const holdAtHandler = await atTap;
+    const after = await page.evaluate(() => window.__streamShield.internals.hold());
+    check('held: a real tap on the play button ends the hold (already in the page\'s own handler)',
+        holdAtHandler === false && after.hold === false && after.tapCleared === 1, { holdAtHandler, after });
+    check('... and YouTube Music\'s queue moves again (its own Next, a tapped song)', (await queueMoves(page)).join() === 'SHIFT_AUTOPLAY_ITEMS,SET_INDEX,SET_IS_PLAYING');
+    await context.close();
+
+    // Screen off: the page's own move to the next song at a song's end waits while held.
+    const endHidden = async (hold) => {
+        const opened = await openWatchPage({ appVisible: false, hold }, 'https://music.youtube.com/watch?v=abc123def45');
+        await opened.page.evaluate(async () => {
+            window.__streamShield.internals.setAdvanceDelays(300, 800);
+            const v = document.querySelector('video');
+            v.currentTime = v.duration - 0.3;
+            await v.play();
+        });
+        await opened.page.waitForFunction(() => document.querySelector('video').ended, null, { timeout: 5000 });
+        await sleep(1500);
+        const calls = await opened.page.evaluate(() => window.__nextCalls);
+        await opened.context.close();
+        return calls;
+    };
+    const freeCalls = await endHidden(false);
+    const heldCalls = await endHidden(true);
+    check('screen off, held: the page does not move on to the next song by itself', freeCalls === 1 && heldCalls === 0, { freeCalls, heldCalls });
+
+    // A song that failed while held (unstarted, no media): the app's open of that song loads it
+    // again through the player, from the time asked for.
+    ({ context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45'));
+    await addYtm(page);
+    await page.evaluate(() => {
+        window.__loads = [];
+        const p = document.getElementById('movie_player');
+        p.getPlayerState = () => (document.querySelector('video').readyState === 0 ? -1 : 1);
+        p.loadVideoById = (a) => { window.__loads.push(a); };
+    });
+    const fine = await page.evaluate(() => window.__streamShield.openInPage('https://music.youtube.com/watch?v=abc123def45'));
+    check('a song with its media: "same", not loaded again', fine === 'same' && (await page.evaluate(() => window.__loads.length)) === 0, fine);
+    await page.evaluate(() => { const v = document.querySelector('video'); v.removeAttribute('src'); v.load(); });
+    const stuck = await page.evaluate(() => window.__streamShield.openInPage('https://music.youtube.com/watch?v=abc123def45&list=RDAMVMabc123def45&t=83'));
+    const loads = await page.evaluate(() => window.__loads);
+    check('a song that failed: loaded again through the player at the time asked for ("same")',
+        stuck === 'same' && loads.length === 1 && loads[0].videoId === 'abc123def45' && loads[0].startSeconds === 83, { stuck, loads });
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
 console.log('A video tapped in the player page continues where it was left');
 {
     const { context, page } = await openWatchPage();

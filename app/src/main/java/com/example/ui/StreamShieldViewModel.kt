@@ -12,6 +12,7 @@ import com.example.browser.BotCheckNotice
 import com.example.browser.BotCheckStats
 import com.example.browser.PullDownRule
 import com.example.browser.MusicPageOpen
+import com.example.browser.MusicMinimize
 import com.example.data.AutoBackupWorker
 import com.example.data.BackupFolder
 import com.example.data.BackupManager
@@ -113,6 +114,7 @@ import com.example.offline.FallbackTrigger
 import com.example.offline.LocalSong
 import com.example.offline.NetworkMonitor
 import com.example.offline.QueueSong
+import com.example.offline.ReturnTarget
 import com.example.offline.UpNextCache
 import com.example.offline.WebSnapshot
 import com.example.offline.artistKeyOf
@@ -197,6 +199,11 @@ private const val UP_NEXT_PLAYING_MS = 60_000L
 private const val EXPECTED_PLAYING_MS = 30_000L
 /** While downloaded songs start, the notification keeps showing "playing" for at most this. */
 private const val FALLBACK_START_HOLD_MS = 10_000L
+/**
+ * Back to YouTube Music at the user's tap: how long the notification keeps "playing" and reports
+ * of another song (the one the page was held at) are not shown, until the song asked for plays.
+ */
+private const val FALLBACK_RETURN_HOLD_MS = 15_000L
 /** YouTube Music songs remembered as played before the current one. */
 private const val RECENT_MUSIC_MAX = 5
 /** Liked songs the Liked songs screen shows at most (the shelf shows the newest 100). */
@@ -1408,6 +1415,13 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     private var fallbackListId = ""
     private val fallbackPlayed = LinkedHashSet<String>()
     private var fallbackTicks = 0
+    /**
+     * Back to YouTube Music at the user's tap ([returnToMusicOnTap]): the song asked for, and until
+     * when (elapsed realtime) the notification keeps "playing" and the page's reports of another
+     * song are left out (one song on the bar, notification and widget throughout).
+     */
+    private var returningTo = ""
+    private var returningUntil = 0L
     private val _offlinePauseAtEnd = MutableStateFlow(false)
     /** The offline player stops at the end of the song (YouTube Music continues then). */
     val offlinePauseAtEnd: StateFlow<Boolean> = _offlinePauseAtEnd.asStateFlow()
@@ -1767,6 +1781,16 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun onVideoState(state: WebVideoState) {
+        if (returningUntil != 0L && _playbackSource.value == PlaybackSource.WEB) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            when {
+                now >= returningUntil -> endReturning()
+                // The page still on the song it was held at (it moves within a second or two).
+                state.videoId != returningTo -> return
+                // The song asked for plays: the notification follows the page again.
+                state.isPlaying -> endReturning()
+            }
+        }
         if (_playbackSource.value != PlaybackSource.WEB) {
             // While a download plays, the (paused) web player's reports are not the current video,
             // unless the web page starts playing (e.g. a song tapped in YouTube Music): then it
@@ -2208,8 +2232,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         // the screen is off.
         val holding = holdThroughAutoplayGap(state)
         // Switching to downloaded songs: no "paused" in between (see the gap below).
-        val switching = _playbackSource.value == PlaybackSource.OFFLINE &&
-            android.os.SystemClock.elapsedRealtime() < fallbackStartingUntil
+        val switching = (_playbackSource.value == PlaybackSource.OFFLINE &&
+            android.os.SystemClock.elapsedRealtime() < fallbackStartingUntil) ||
+            android.os.SystemClock.elapsedRealtime() < returningUntil
         val playing = state.isPlaying || holding || switching
         // Nothing to show until something actually plays; after that keep the controls updated.
         if (!playing && !bgSessionActive) return
@@ -3053,6 +3078,12 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     /** Back to YouTube Music's page as it is (the song's player): the music mini-player's tap. */
     fun showMusicPage() {
+        // Downloaded songs stand in: YouTube Music's page is held at another song, so the song
+        // that plays is shown in the downloads player.
+        if (fallbackActive && _playbackSource.value == PlaybackSource.OFFLINE) {
+            expandOffline()
+            return
+        }
         if (!_browserState.value.url.startsWith(MUSIC_HOME_URL)) {
             openYouTubeMusic()
             return
@@ -3175,6 +3206,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun expandPlayer() {
+        // Downloaded songs stand in: the player page holds another song (see showMusicPage).
+        if (fallbackActive && _playbackSource.value == PlaybackSource.OFFLINE) {
+            expandOffline()
+            return
+        }
         _playerExpanded.value = true
     }
 
@@ -3912,11 +3948,19 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             upNext.frozen = true
             upNext.stopFetching()
             _offlinePauseAtEnd.value = false
+            // YouTube Music's song screen on view: the page stays on the song it was held at, so
+            // the downloads player covers it with the song that plays (FallbackRule).
+            val cover = FallbackRule.coversSongScreen(
+                _playerExpanded.value, _currentTab.value == AppTab.MUSIC, _musicPageShown.value,
+                MusicMinimize.isSongPage(_browserState.value.url)
+            )
+            if (cover && _currentTab.value == AppTab.MUSIC) _musicPageShown.value = false
             _playerExpanded.value = false
             _showActionsSheet.value = false
             _miniPlayerDismissedFor.value = ""
+            endReturning()
             _playbackSource.value = PlaybackSource.OFFLINE
-            _offlineExpanded.value = false
+            _offlineExpanded.value = cover
             _videoState.value = WebVideoState()
             _offlinePlayRequests.tryEmit(OfflinePlayRequest(items, 0, if (first != null) startMs else 0L))
             // Android may still report a working connection (a weak signal, or a page the phone
@@ -3964,6 +4008,78 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         _webStartRequests.tryEmit(url)
         showBanner("Back online: YouTube Music continues")
         _fallbackDiagnostics.update { it.copy(back = "back online after $played songs, continued with ${next.title.ifBlank { next.videoId }}") }
+    }
+
+    /**
+     * The user tapped Play ([next] false) or Next on the downloaded song standing in (the bar, the
+     * downloads player, the notification, the lock screen, the widget). With a working connection
+     * YouTube Music takes over at once (FallbackRule.userReturn), without the automatic return's
+     * waits: true, and the offline player leaves the tap alone. [currentId], [positionMs],
+     * [durationMs] (0 if not known) and [ended]: the offline player's song. Main thread.
+     */
+    fun returnToMusicOnTap(next: Boolean, currentId: String, positionMs: Long, durationMs: Long, ended: Boolean): Boolean {
+        if (!fallbackActive || _playbackSource.value != PlaybackSource.OFFLINE || !network.online.value) return false
+        val queueIds = fallbackQueue.map { it.videoId }
+        val target = FallbackRule.userReturn(next, currentId, positionMs, durationMs, ended, queueIds, fallbackPlayed) ?: return false
+        returnNow(target)
+        return true
+    }
+
+    private fun returnNow(target: ReturnTarget) {
+        val listId = fallbackListId
+        val song = fallbackQueue.firstOrNull { it.videoId == target.videoId }
+        val standIn = _videoState.value
+        val played = fallbackPlayed.size
+        val wasExpanded = _offlineExpanded.value
+        var url = "$MUSIC_HOME_URL/watch?v=${target.videoId}"
+        if (target.inQueue && listId.isNotBlank()) url += "&list=" + Uri.encode(listId)
+        if (target.startSec > 0) url += "&t=${target.startSec}"
+        endFallback()
+        switchToWebPlayback()
+        // Until the page plays it: the song asked for on the bar, notification and widget (the
+        // stand-in's details for the same song, the queue's for the next one), still "playing".
+        val shown = if (standIn.videoId == target.videoId) {
+            standIn.copy(url = url, isPlaying = false, positionSec = target.startSec, anchorMs = -1L, ended = false)
+        } else {
+            WebVideoState(
+                videoId = target.videoId, url = url, title = song?.title.orEmpty(), channel = song?.artist.orEmpty(),
+                channelId = song?.channelId.orEmpty(), durationSec = song?.durationSec ?: 0
+            )
+        }
+        returningTo = target.videoId
+        returningUntil = android.os.SystemClock.elapsedRealtime() + FALLBACK_RETURN_HOLD_MS
+        _videoState.value = shown
+        syncBackgroundService(shown)
+        syncWidget(shown)
+        // The downloads player was open full size: YouTube Music's song screen takes its place.
+        if (wasExpanded) {
+            _currentTab.value = AppTab.MUSIC
+            _playerExpanded.value = false
+            _musicPageShown.value = true
+        }
+        // Playback is expected now: if YouTube Music cannot start the song, the switch happens again.
+        lastWebPlayingAt = System.currentTimeMillis()
+        notPlayingSince = 0L
+        // Inside the loaded page (a song it failed while held is loaded again there, shield.js),
+        // at the stand-in's place: a time asked for.
+        _openUrlRequests.tryEmit(PlayerOpen(url, seekIfShown = true))
+        showBanner("Back online: YouTube Music continues")
+        val how = if (target.startSec > 0) "at ${target.startSec / 60}:${"%02d".format(target.startSec % 60)}" else "from the start"
+        _fallbackDiagnostics.update {
+            it.copy(back = "back online after $played songs, at a tap: ${(song?.title ?: standIn.title).ifBlank { target.videoId }} $how")
+        }
+        viewModelScope.launch {
+            delay(FALLBACK_RETURN_HOLD_MS)
+            if (returningUntil != 0L && android.os.SystemClock.elapsedRealtime() >= returningUntil) {
+                endReturning()
+                syncBackgroundService(_videoState.value)
+            }
+        }
+    }
+
+    private fun endReturning() {
+        returningTo = ""
+        returningUntil = 0L
     }
 
     private fun endFallback() {

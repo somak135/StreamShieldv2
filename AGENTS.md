@@ -1609,6 +1609,28 @@ installs on a phone over USB.
   another player took the sound. The trigger in that report was a stall with Wi-Fi working;
   the emulator kept background playback smooth for 8 minutes behind Chrome, so the slowdown
   was the phone's.
+- **The held page stays on its song** (found 2026-12-26, also in build 51). Offline, YouTube
+  Music fails every song ("An error occurred") and moves on to the next one about 10 s later,
+  through its whole queue: the song screen ended on another song at 0:00 while the app played a
+  download. A song's end and each failure move on through its queue store (`ytmusic-app`'s
+  `inst.queue.store`, Redux): `SHIFT_AUTOPLAY_ITEMS`, then `SET_INDEX`. While `config.hold`,
+  `shield.js` (`holdPage`, `guardMusicQueue`) pauses through the player API, drops those two
+  actions, calls off its own autoplay (`scheduleAutoAdvance`, `scheduleAutoplay`,
+  `waitForAppQueue`, `startIfPending`) and remembers the song (`internals.hold()`: `song`,
+  `queueRefused`, `queueGuard`, `tapCleared`). A real tap (trusted, moved less than 16 px) on
+  something that plays (play button, Next, a queue or list song, the video) clears the hold at
+  `pointerup` capture, before YouTube Music's own handler. A song that failed this way stays
+  stuck (state -1, no media): neither its play nor `yt-navigate` to it loads it again, so
+  `openInPage` of that song loads it through `player.loadVideoById` and answers 'same'.
+  While downloads stand in, the song screen is never shown: at the switch the downloads player
+  covers it (`FallbackRule.coversSongScreen`), and `showMusicPage` / `expandPlayer` open the
+  downloads player. A tap on Play or Next (bar, downloads player's own controls through a
+  `ForwardingPlayer`, notification, widget) with `NetworkMonitor` online goes back at once
+  (`FallbackRule.userReturn`, `returnToMusicOnTap`): Play resumes the downloaded song on YouTube
+  Music at its place (an in-page open with `t=`, `seekIfShown`), unless within 5 s of its end;
+  Next, and Play at the end, continue YouTube Music's queue. For 15 s (`FALLBACK_RETURN_HOLD_MS`)
+  the notification stays "playing" and the page's reports of another song are left out.
+  The automatic return is unchanged.
 - **Downloaded songs when the connection is gone.** Two clocks: `FallbackRule.trigger` uses ms
   since 1970 (the page's `stallAt`), `mayReturn` elapsed realtime (`NetworkMonitor.changedAt`).
   Android's "validated" network does not see a weak signal, hence the timeouts and the 5-minute

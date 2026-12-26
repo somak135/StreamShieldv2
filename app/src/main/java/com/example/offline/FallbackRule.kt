@@ -22,6 +22,13 @@ fun artistKeyOf(artist: String, channelId: String): String =
 /** Why the app switched to downloaded songs. */
 enum class FallbackTrigger { NONE, NO_CONNECTION, NOT_STARTING, STALLED }
 
+/**
+ * Where YouTube Music starts again when the user taps Play or Next while downloaded songs stand
+ * in and the connection is back ([FallbackRule.userReturn]): [startSec] into [videoId];
+ * [inQueue]: the song is in YouTube Music's queue from the switch (its list goes along).
+ */
+data class ReturnTarget(val videoId: String, val startSec: Int, val inQueue: Boolean)
+
 /** What the online player (YouTube Music) is doing, as the switch needs it. */
 data class WebSnapshot(
     val isMusicPage: Boolean,
@@ -52,6 +59,11 @@ data class WebSnapshot(
  * continues its queue after the last of its songs that played. If the switch happened while
  * Android still reported a connection (a weak signal), the connection must have dropped and come
  * back since, or [RETURN_WEAK_MS] have passed, so the app does not go back and forth.
+ *
+ * Meanwhile YouTube Music's page stays on its song (shield.js holds it: paused, its queue does
+ * not move on), and its song screen is never shown over the downloaded song ([coversSongScreen]).
+ * A tap on Play or Next once Android reports a working connection again goes back at once
+ * ([userReturn]), without the waits above; they are for going back by itself.
  */
 object FallbackRule {
     const val END_OFFLINE_MS = 1_500L
@@ -121,6 +133,43 @@ object FallbackRule {
     fun mayReturn(now: Long, online: Boolean, onlineChangedAt: Long, startedAt: Long): Boolean {
         if (!online || now - onlineChangedAt < RETURN_STABLE_MS || now - startedAt < RETURN_STABLE_MS) return false
         return onlineChangedAt > startedAt || now - startedAt >= RETURN_WEAK_MS
+    }
+
+    /**
+     * At the switch: YouTube Music's song screen was what the user saw (the player open full
+     * size, or YouTube Music's page in the Music tab on a song's page). It would go on showing
+     * the song the page was held at, so the downloads player covers it, showing the song that
+     * plays.
+     */
+    fun coversSongScreen(playerExpanded: Boolean, musicTab: Boolean, musicPageShown: Boolean, songPage: Boolean): Boolean =
+        playerExpanded || (musicTab && musicPageShown && songPage)
+
+    /** A song this close to its end (ms) is not resumed on YouTube Music: the next one plays. */
+    const val RESUME_END_MARGIN_MS = 5_000L
+
+    /**
+     * The user tapped Play ([next] false) or Next while downloaded songs stand in, and the
+     * connection works again: where YouTube Music starts, at once. Play: the downloaded song that
+     * was playing ([currentId]), at [positionMs] (whole seconds), unless it ended or is within
+     * [RESUME_END_MARGIN_MS] of its end ([durationMs], 0 if not known); then, and for Next, the
+     * first song of YouTube Music's [queue] after the last one that played ([played], with the
+     * current one). null: nothing to go back to (the offline player handles the tap as before).
+     */
+    fun userReturn(
+        next: Boolean,
+        currentId: String,
+        positionMs: Long,
+        durationMs: Long,
+        ended: Boolean,
+        queue: List<String>,
+        played: Collection<String>
+    ): ReturnTarget? {
+        val nearEnd = durationMs > 0 && positionMs >= durationMs - RESUME_END_MARGIN_MS
+        if (!next && currentId.isNotBlank() && !ended && !nearEnd) {
+            return ReturnTarget(currentId, (positionMs.coerceAtLeast(0L) / 1000L).toInt(), currentId in queue)
+        }
+        val id = queue.getOrNull(resumeIndex(queue, played + currentId)) ?: return null
+        return ReturnTarget(id, 0, true)
     }
 
     /** Where YouTube Music continues: the first queue song after the last one that played. */

@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -42,10 +43,34 @@ class OfflinePlayerController(
         .setHandleAudioBecomingNoisy(true)
         .build()
 
+    /**
+     * What the downloads player's own controls drive: the player, except that Play and Next on a
+     * downloaded song standing in for YouTube Music go back to YouTube Music once the connection
+     * is back ([returnsToMusic]), as the bar's and the notification's do.
+     */
+    private val controlsPlayer = object : ForwardingPlayer(player) {
+        override fun play() {
+            if (!returnsToMusic(next = false)) super.play()
+        }
+
+        override fun setPlayWhenReady(playWhenReady: Boolean) {
+            if (playWhenReady && !player.playWhenReady && returnsToMusic(next = false)) return
+            super.setPlayWhenReady(playWhenReady)
+        }
+
+        override fun seekToNext() {
+            if (!returnsToMusic(next = true)) super.seekToNext()
+        }
+
+        override fun seekToNextMediaItem() {
+            if (!returnsToMusic(next = true)) super.seekToNextMediaItem()
+        }
+    }
+
     /** Created once and moved between hosts (like the WebViews). */
     // Screen-on is handled by the activity (only while a video plays), not by this view.
     val playerView: PlayerView = PlayerView(activity).apply {
-        player = this@OfflinePlayerController.player
+        player = controlsPlayer
     }
 
     private var queue: List<OfflineItemEntity> = emptyList()
@@ -133,10 +158,10 @@ class OfflinePlayerController(
             PlaybackCommands.flow.collect { command ->
                 if (viewModel.playbackSource.value != PlaybackSource.OFFLINE) return@collect
                 when (command) {
-                    PlaybackCommand.PLAY -> player.play()
+                    PlaybackCommand.PLAY -> if (!returnsToMusic(next = false)) player.play()
                     PlaybackCommand.PAUSE, PlaybackCommand.STOP -> player.pause()
-                    PlaybackCommand.TOGGLE -> if (player.isPlaying) player.pause() else play()
-                    PlaybackCommand.NEXT -> if (player.hasNextMediaItem()) player.seekToNextMediaItem()
+                    PlaybackCommand.TOGGLE -> if (player.isPlaying) player.pause() else if (!returnsToMusic(next = false)) play()
+                    PlaybackCommand.NEXT -> if (!returnsToMusic(next = true) && player.hasNextMediaItem()) player.seekToNextMediaItem()
                     PlaybackCommand.PREVIOUS -> previous()
                 }
             }
@@ -153,6 +178,21 @@ class OfflinePlayerController(
                 player.repeatMode = Player.REPEAT_MODE_OFF
             }
         }
+    }
+
+    /**
+     * A tap on Play or Next: with downloaded songs standing in for YouTube Music and the
+     * connection back, YouTube Music takes over at once (the view model decides; true then, and
+     * this player leaves the tap alone).
+     */
+    private fun returnsToMusic(next: Boolean): Boolean {
+        if (released || viewModel.playbackSource.value != PlaybackSource.OFFLINE) return false
+        val item = queue.getOrNull(player.currentMediaItemIndex) ?: return false
+        val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
+        return viewModel.returnToMusicOnTap(
+            next, item.videoId, player.currentPosition, duration,
+            ended = player.playbackState == Player.STATE_ENDED || pausedAtEnd
+        )
     }
 
     private fun play() {

@@ -3420,7 +3420,7 @@
     // Android's audio focus, and the app's player stops for good: found 2026-12-22 on a phone, a
     // song stalled in the background, the app switched, the page started again and both ended up
     // silent. The app's own play command (it clears the hold) and a real tap on the page still play.
-    var holdStats = { refused: 0 };
+    var holdStats = { refused: 0, queueRefused: 0, song: '', tapCleared: 0 };
     (function installHoldGuard() {
         if (isBrowsePage()) return;
         var proto = window.HTMLMediaElement && HTMLMediaElement.prototype;
@@ -3434,7 +3434,126 @@
             return nativePlay.apply(this, arguments);
         };
     })();
-    internals.hold = function () { return { hold: !!config.hold, refused: holdStats.refused }; };
+    internals.hold = function () {
+        return { hold: !!config.hold, refused: holdStats.refused, queueRefused: holdStats.queueRefused,
+            song: holdStats.song, tapCleared: holdStats.tapCleared, queueGuard: !!guardedMusicStore };
+    };
+
+    // Held, YouTube Music must also stay on its song. Without a connection every song fails ("An
+    // error occurred") and YouTube Music moves on to the next one ~10 s later, through its whole
+    // queue (found 2026-12-26: the song screen ended on another song, paused at 0:00, while the
+    // app's downloaded song played). A song's end and each failure move on through its queue's
+    // store: SHIFT_AUTOPLAY_ITEMS (a radio's next song into the queue), then SET_INDEX (read on
+    // the live site, 2026-12-26). While held those two actions are dropped, so the page stays on
+    // its song; held taps on the page itself clear the hold first (below), so YouTube Music's own
+    // Next and a tapped queue song still work.
+    var HELD_QUEUE_ACTIONS = { SET_INDEX: 1, SHIFT_AUTOPLAY_ITEMS: 1 };
+    var guardedMusicStore = null;
+
+    // YouTube Music's queue store (Redux): its queue service's, the app element's own property
+    // (`queue.store`, names kept by YouTube's compiler). null when not there.
+    function musicQueueStore() {
+        var app = document.querySelector('ytmusic-app');
+        if (!app) return null;
+        var queue = null;
+        try { queue = (app.inst && app.inst.queue) || app.queue || null; } catch (e) {}
+        var store = queue && queue.store;
+        return store && typeof store.dispatch === 'function' && typeof store.getState === 'function' ? store : null;
+    }
+
+    function guardMusicQueue() {
+        if (!isMusicSite()) return;
+        var store = musicQueueStore();
+        if (!store || store === guardedMusicStore) return;
+        var dispatch = store.dispatch;
+        store.dispatch = function (action) {
+            if (config.hold && action && HELD_QUEUE_ACTIONS[action.type] === 1) {
+                holdStats.queueRefused++;
+                return action;
+            }
+            return dispatch.apply(this, arguments);
+        };
+        guardedMusicStore = store;
+    }
+
+    // Downloaded songs took over: whatever still plays here stops, through the player's own API
+    // too (so YouTube Music knows it is paused), the page's own autoplay is called off, and the
+    // song it was on is remembered (internals.hold().song).
+    function holdPage() {
+        cancelAutoAdvance();
+        clearAdvanceFlag();
+        pendingStart = null;
+        holdStats.song = playingVideoId();
+        try { guardMusicQueue(); } catch (e) {}
+        var player = hookedPlayer || findPlayer();
+        var held = findVideo();
+        if (held && !held.paused) {
+            if (player && typeof player.pauseVideo === 'function') try { player.pauseVideo(); } catch (e) {}
+            if (!held.paused) pauseVideo(held);
+        }
+    }
+
+    // A real tap on something that plays (the play button, Next, a song in a list, the video)
+    // while held: the user picked YouTube Music, so the hold goes before the page's own handler
+    // runs (YouTube Music's buttons act on the touch's end, before the click). Not for scrolls,
+    // other taps, or a click made by script (untrusted).
+    var HOLD_TAP_TARGETS = '#play-pause-button, .play-pause-button, .next-button, .previous-button, ' +
+        'ytmusic-play-button-renderer, ytmusic-player-queue-item, ytmusic-responsive-list-item-renderer, ' +
+        'ytmusic-two-row-item-renderer, ytmusic-player, ytmusic-player-bar, #movie_player, .html5-video-player, ' +
+        'video, a[href*="watch?v="]';
+    var HOLD_TAP_SLOP_PX = 16;
+    var holdTapStart = null;
+
+    function holdTapTarget(e) {
+        var t = e.target;
+        if (!t || t.nodeType !== 1 || typeof t.closest !== 'function') return false;
+        if (t.closest(HOLD_TAP_TARGETS)) return true;
+        for (var n = t; n && n.nodeType === 1 && n !== document.body; n = n.parentElement) {
+            if (isPlayPauseControl(n)) return true;
+        }
+        return false;
+    }
+
+    function clearHoldOnTap(e) {
+        if (!config.hold || !e.isTrusted || !holdTapTarget(e)) return;
+        config.hold = false;
+        holdStats.tapCleared++;
+    }
+
+    (function installHoldTap() {
+        if (isBrowsePage()) return;
+        window.addEventListener('pointerdown', function (e) {
+            holdTapStart = config.hold && e.isTrusted ? { x: e.clientX, y: e.clientY, at: Date.now() } : null;
+        }, { capture: true, passive: true });
+        window.addEventListener('pointerup', function (e) {
+            var start = holdTapStart;
+            holdTapStart = null;
+            if (!start || Date.now() - start.at > 1000) return;
+            if (Math.abs(e.clientX - start.x) > HOLD_TAP_SLOP_PX || Math.abs(e.clientY - start.y) > HOLD_TAP_SLOP_PX) return;
+            clearHoldOnTap(e);
+        }, { capture: true, passive: true });
+        window.addEventListener('click', clearHoldOnTap, { capture: true, passive: true });
+    })();
+
+    // YouTube Music's song that failed (no connection) is stuck: unstarted with no media, and
+    // neither its own play nor a navigation to it loads it again (tried on the live site,
+    // 2026-12-26). Loading it through the player API does.
+    function musicSongStuck() {
+        if (!isMusicSite()) return false;
+        var player = hookedPlayer || findPlayer();
+        if (!player || typeof player.getPlayerState !== 'function' || typeof player.loadVideoById !== 'function') return false;
+        var state = -2;
+        try { state = player.getPlayerState(); } catch (e) {}
+        var v = findVideo();
+        return (state === -1 || state === 5) && (!v || v.readyState === 0);
+    }
+
+    function reloadStuckSong(id, startSec) {
+        var player = hookedPlayer || findPlayer();
+        var args = { videoId: id };
+        if (startSec > 0) args.startSeconds = startSec;
+        try { player.loadVideoById(args); return true; } catch (e) { return false; }
+    }
 
     // m.youtube.com outside a watch page (no video id in the address): YouTube plays feed items
     // there as muted previews. Those are never unmuted (see ensureSound). The player page no
@@ -5194,12 +5313,13 @@
     var autoplayTimer = null;
     function scheduleAutoplay() {
         if (autoplayTimer) clearTimeout(autoplayTimer);
-        if (!config.autoplay || adActive) return;
+        // Held (downloaded songs play instead): the page stays on its song.
+        if (!config.autoplay || adActive || config.hold) return;
         var endedId = currentVideoId();
         autoplayTimer = setTimeout(function () {
             autoplayTimer = null;
             var v = findVideo();
-            if (config.autoplay && !adActive && !userPaused && currentVideoId() === endedId && v && v.ended) next();
+            if (config.autoplay && !adActive && !userPaused && !config.hold && currentVideoId() === endedId && v && v.ended) next();
         }, AUTOPLAY_DELAY_MS);
     }
     var AUTOPLAY_DELAY_MS = 4000;
@@ -5274,7 +5394,7 @@
 
     function scheduleAutoAdvance(video) {
         cancelAutoAdvance();
-        if (adActive || userPaused) return;
+        if (adActive || userPaused || config.hold) return;
         var id = playingVideoId();
         var music = isMusicSite();
         var info = nextByVideo[id];
@@ -5282,7 +5402,7 @@
         // video only with the app's Autoplay setting on.
         if (!config.autoplay && !music && !(info && info.inPlaylist)) return;
         function stillStuck() {
-            return playingVideoId() === id && video.ended && !userPaused && !adActive;
+            return playingVideoId() === id && video.ended && !userPaused && !adActive && !config.hold;
         }
         advanceTimers.push(setTimeout(function () {
             if (!stillStuck()) return;
@@ -5322,7 +5442,7 @@
     var QUEUE_WAIT_MS = 5000;
     function waitForAppQueue(video) {
         cancelAutoAdvance();
-        if (adActive || userPaused) return;
+        if (adActive || userPaused || config.hold) return;
         var id = playingVideoId();
         if (hiddenForAutoplay()) noteAdvance('app queue');
         advanceTimers.push(setTimeout(function () {
@@ -5352,7 +5472,7 @@
         var other = id && id !== pendingStart.id && id !== pendingStart.from;
         if (now > pendingStart.until || userPaused || other) { pendingStart = null; return; }
         var v = hookedVideo || findVideo();
-        if (!v || v.ended || adActive || id !== pendingStart.id) return;
+        if (!v || v.ended || adActive || config.hold || id !== pendingStart.id) return;
         if (!v.paused) {
             if (v.currentTime > 0.5) pendingStart = null;
             return;
@@ -5399,6 +5519,13 @@
         var list = target.searchParams.get('list') || '';
         var currentList = '';
         try { currentList = new URL(location.href).searchParams.get('list') || ''; } catch (e) {}
+        var start = linkStartSeconds(target.searchParams.get('t') || target.searchParams.get('start'));
+        // This song failed while the connection was gone (downloaded songs stood in): loaded again
+        // through the player, from the time asked for; the app then plays it as a song shown here.
+        if (id === currentVideoId() && !(openWatch && openWatch.id === id) && musicSongStuck() && reloadStuckSong(id, start)) {
+            userPaused = false;
+            return 'same';
+        }
         if (id === currentVideoId() && (!list || list === currentList)) {
             // Still coming from an earlier open (a second tap while it loads): the app keeps
             // looking after that open. It never came (section 16): the app loads it.
@@ -5415,7 +5542,6 @@
         var same = id === currentVideoId();
         var index = parseInt(target.searchParams.get('index') || '', 10);
         if (list && index > 0 && !same) endpoint.index = index - 1;
-        var start = linkStartSeconds(target.searchParams.get('t') || target.searchParams.get('start'));
         if (start > 0) endpoint.startTimeSeconds = start;
         userPaused = false;
         // Watched from before the event: YouTube Music sends its requests inside it (section 16).
@@ -8217,11 +8343,9 @@
                 // Shown again (no longer covered, out of PiP): the picture back if still due.
                 bringPictureBack(hookedVideo || findVideo());
             } catch (e) {}
-            // Downloaded songs took over: whatever still plays here stops (the app pauses too).
-            if (config.hold && !wasHold) {
-                var held = findVideo();
-                if (held && !held.paused) pauseVideo(held);
-            }
+            // Downloaded songs took over: whatever still plays here stops (the app pauses too), and
+            // YouTube Music stays on its song (holdPage).
+            if (config.hold && !wasHold) holdPage();
             applyStyles();
             // The Ask setting turned on or off: the button comes or goes at once.
             if (document.body) try { markAskButton(); } catch (e) {}
