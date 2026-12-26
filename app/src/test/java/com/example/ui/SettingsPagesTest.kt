@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -295,6 +296,9 @@ class SettingsPagesTest {
         assertEquals(Color(0xFFC63E2F), light.primary)
         assertEquals(Color.White, light.onPrimary)
         listOf(dark, light).forEach { s ->
+            // Text on the coral (the speed sheet's selected preset, filled buttons) uses onPrimary,
+            // which reads at 4.5:1 or more on it in both themes; white on the dark coral did not.
+            assertTrue(contrast(s.onPrimary, s.primary) >= 4.5)
             // One accent: tertiary is the coral again, secondary a grey.
             assertEquals(s.primary, s.tertiary)
             assertTrue(abs(s.secondary.red - s.secondary.green) < 0.01f && abs(s.secondary.green - s.secondary.blue) < 0.01f)
@@ -306,6 +310,14 @@ class SettingsPagesTest {
         // Pure black and the cream stay.
         assertEquals(Color.Black, dark.background)
         assertEquals(Color(0xFFFCFAF4), light.background)
+        assertTrue(contrast(Color.White, dark.primary) < 4.5)
+    }
+
+    /** WCAG contrast ratio of two opaque colours. */
+    private fun contrast(a: Color, b: Color): Double {
+        val la = a.luminance() + 0.05
+        val lb = b.luminance() + 0.05
+        return maxOf(la, lb) / minOf(la, lb)
     }
 
     @Test

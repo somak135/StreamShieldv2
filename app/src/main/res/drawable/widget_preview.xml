@@ -38,7 +38,7 @@
             android:pathData="M6,6h2v12L6,18zM9.5,12l8.5,6L18,6z" />
     </group>
     <path
-        android:fillColor="#C8473A"
+        android:fillColor="@color/widget_accent_start"
         android:pathData="M196,14A18,18 0 1 1 195.99,14Z" />
     <group
         android:translateX="184"
