@@ -20,7 +20,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -29,6 +33,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.browser.PageLoadRetry
+
+private const val RETRY_SPIN_MS = 1200L
 
 /** What the no-connection notice says, by the page that failed and the connection. */
 object NoConnectionText {
@@ -72,10 +78,18 @@ object NoConnectionText {
 fun NoConnectionMessage(
     failedUrl: String,
     online: Boolean,
-    loading: Boolean,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // A short spinner after a tap shows Retry did something (offline the load fails at once; the
+    // page's own loading state is no guide: the timed retries keep it busy).
+    var trying by remember { mutableStateOf(false) }
+    LaunchedEffect(trying) {
+        if (trying) {
+            kotlinx.coroutines.delay(RETRY_SPIN_MS)
+            trying = false
+        }
+    }
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -113,11 +127,13 @@ fun NoConnectionMessage(
             )
             Spacer(Modifier.height(12.dp))
             OutlinedButton(
-                onClick = onRetry,
-                enabled = !loading,
+                onClick = {
+                    trying = true
+                    onRetry()
+                },
                 modifier = Modifier.testTag("no_connection_retry")
             ) {
-                if (loading) {
+                if (trying) {
                     CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
                 } else {
                     Text("Retry", color = Color.White)

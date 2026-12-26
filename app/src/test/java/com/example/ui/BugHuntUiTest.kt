@@ -157,7 +157,7 @@ class BugHuntUiTest {
         var retries = 0
         compose.setContent {
             MaterialTheme {
-                NoConnectionMessage(failedUrl = "https://m.youtube.com/watch?v=abc", online = false, loading = false, onRetry = { retries++ })
+                NoConnectionMessage(failedUrl = "https://m.youtube.com/watch?v=abc", online = false, onRetry = { retries++ })
             }
         }
         compose.onNodeWithText("No connection").assertExists()

@@ -1388,7 +1388,6 @@ fun StreamShieldApp(
                         com.example.ui.components.NoConnectionMessage(
                             failedUrl = failed,
                             online = networkOnline,
-                            loading = browserState.isLoading,
                             onRetry = browser::retryFailedLoad
                         )
                     }
