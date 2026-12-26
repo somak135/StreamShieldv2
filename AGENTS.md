@@ -1630,7 +1630,12 @@ installs on a phone over USB.
   Music at its place (an in-page open with `t=`, `seekIfShown`), unless within 5 s of its end;
   Next, and Play at the end, continue YouTube Music's queue. For 15 s (`FALLBACK_RETURN_HOLD_MS`)
   the notification stays "playing" and the page's reports of another song are left out.
-  The automatic return is unchanged.
+  The automatic return is unchanged. The upcoming songs (`onMusicUpcoming`, where downloads
+  stand in and YouTube Music continues) ignore the automix YouTube Music fetches for an album or
+  playlist (`RDAMPL` + the address's list): it also starts with the song playing, and once
+  reported it sent a return from an album's track to the automix instead of the next track.
+  Checked on the emulator (Test_Phone_C, 26 Dec 2026) with a radio and an album: the page stays
+  on its song offline, the first tap goes back in about a second, at the downloaded song's place.
 - **Downloaded songs when the connection is gone.** Two clocks: `FallbackRule.trigger` uses ms
   since 1970 (the page's `stallAt`), `mayReturn` elapsed realtime (`NetworkMonitor.changedAt`).
   Android's "validated" network does not see a weak signal, hence the timeouts and the 5-minute

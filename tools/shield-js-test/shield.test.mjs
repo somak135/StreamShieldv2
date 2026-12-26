@@ -321,6 +321,12 @@ function nextResponse(kind) {
                     buttons: [chip('Speichern', signIn), chip('Other', { addToPlaylistEndpoint: { playlistId: 'TLGGzGbEh0dHiuMyNjEyMjAyNg' } })] } },
                 content: { playlistPanelRenderer: { playlistId: 'TLGGzGbEh0dHiuMyNjEyMjAyNg', contents: [] } } } } } }] } } } } };
     }
+    if (kind === 'music-album' || kind === 'music-album-mix') {
+        // An album (OLAK...), or YouTube Music's automix after it (RDAMPL + the album's list),
+        // whose queue also starts with the song playing.
+        const list = kind === 'music-album' ? 'OLAKalbum0000000001' : 'RDAMPLOLAKalbum0000000001';
+        return JSON.parse(JSON.stringify(nextResponse('music-radio')).split('RDAMVMseedSong001').join(list));
+    }
     if (kind === 'music-tlgg' || kind === 'music-tlgg-radio') {
         // One of the app's playlists played as a temporary list (TLGG...), or YouTube Music's radio of it.
         const list = kind === 'music-tlgg' ? 'TLGGzGbEh0dHiuMyNjEyMjAyNg' : 'RDAMPLTLGGzGbEh0dHiuMyNjEyMjAyNg';
@@ -3838,6 +3844,17 @@ console.log('YouTube Music queues (Music tab For you)');
     check("a temporary list (the app's playlist) and its radio are not reported to For you", (await queues(page)).length === 0, await queues(page));
     check('... but its upcoming songs are (downloads can stand in for them)', tlggUpcoming.length === 2 &&
         tlggUpcoming[0].list === 'TLGGzGbEh0dHiuMyNjEyMjAyNg' && tlggUpcoming[0].items[0].id === 'radioSong02', tlggUpcoming);
+    await context.close();
+
+    // An album or playlist playing: YouTube Music also fetches its automix (RDAMPL + the list),
+    // which starts with the song playing too. That is not what plays next: the album's own queue
+    // stays the upcoming songs (where downloads stand in and YouTube Music continues).
+    ({ context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=radioSong02&list=OLAKalbum0000000001'));
+    await fetchNext(page, 'music-album');
+    await fetchNext(page, 'music-album-mix');
+    const albumUpcoming = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'musicUpcoming').map((e) => e[1]));
+    check("an album's automix does not replace the album's upcoming songs",
+        albumUpcoming.length === 1 && albumUpcoming[0].list === 'OLAKalbum0000000001', albumUpcoming);
     await context.close();
 }
 

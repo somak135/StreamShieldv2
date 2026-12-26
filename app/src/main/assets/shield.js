@@ -1294,7 +1294,11 @@
                 dur: durationSeconds(runsText(item.lengthText))
             });
         }
-        reportUpcoming(all, currentId, listId);
+        // YouTube Music's automix after the list the address names (RDAMPL + that list) also
+        // starts with the song playing, but it plays only after the list: not the upcoming songs.
+        var pageList = '';
+        try { pageList = new URL(location.href).searchParams.get('list') || ''; } catch (e) {}
+        if (!(pageList && listId === 'RDAMPL' + pageList)) reportUpcoming(all, currentId, listId);
         // A temporary list (TLGG..., the app's own YouTube Music playlists played in YouTube
         // Music's queue) or YouTube Music's radio of one (RDAMPLTLGG...): the person's own choice,
         // not what YouTube Music plays after the song, so Music For you does not learn it.
