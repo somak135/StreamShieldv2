@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -173,7 +174,7 @@ internal const val DISABLED_ALPHA = 0.38f
 
 /**
  * A row that opens a choice (a sheet) and shows the current one on the right ("45 min", "Off",
- * "1.0x"), bold and in the accent (the coral) when [active].
+ * "1.0x") in the secondary grey, as the YouTube app's settings show them.
  */
 @Composable
 internal fun SettingValueRow(
@@ -181,7 +182,6 @@ internal fun SettingValueRow(
     subtitle: String?,
     icon: ImageVector?,
     value: String,
-    active: Boolean,
     onClick: () -> Unit,
     testTag: String
 ) {
@@ -192,26 +192,28 @@ internal fun SettingValueRow(
         modifier = Modifier
             .clickable(role = Role.Button, onClick = onClick)
             .testTag(testTag),
-        trailing = { SettingValue(text = value, active = active) }
+        trailing = { SettingValue(text = value, testTag = "${testTag}_value") }
     )
 }
 
 /**
- * A row's current value at its end. At least a switch wide, so the text beside it wraps where a
- * switch row's does.
+ * A row's current value at its end: the secondary grey (#AAAAAA on black, #606060 on the cream),
+ * regular weight, whether it is "Off" or a choice (monochrome, the owner's choice of 26 Dec 2026;
+ * it was bold and in the coral when set). At least a switch wide, so the text beside it wraps
+ * where a switch row's does.
  */
 @Composable
-private fun SettingValue(text: String, active: Boolean) {
+private fun SettingValue(text: String, testTag: String) {
     Box(contentAlignment = Alignment.CenterEnd, modifier = Modifier.widthIn(min = 52.dp)) {
         Text(
             text,
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.Normal,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             // Never so wide that the row's title and description lose their room.
-            modifier = Modifier.widthIn(max = 140.dp).then(if (active) Modifier.flareTint() else Modifier)
+            modifier = Modifier.widthIn(max = 140.dp).testTag(testTag)
         )
     }
 }
@@ -267,7 +269,9 @@ internal fun LearnMoreLink(onClick: () -> Unit, modifier: Modifier = Modifier) {
 
 /**
  * A text button under a row's text, like "Learn more" ("Paste a code" under a row that scans): its
- * own button, so a tap on it does not do what the row does. Grey while not [enabled].
+ * own button, so a tap on it does not do what the row does. With no accent colour (monochrome) a
+ * link is the plain text colour, medium weight and underlined, so it still reads as tappable. Grey
+ * while not [enabled].
  */
 @Composable
 internal fun RowLink(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
@@ -275,11 +279,12 @@ internal fun RowLink(text: String, onClick: () -> Unit, modifier: Modifier = Mod
         text,
         style = MaterialTheme.typography.labelLarge,
         color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+        fontWeight = FontWeight.Medium,
+        textDecoration = TextDecoration.Underline,
         modifier = modifier
             .padding(top = 2.dp)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(vertical = 4.dp)
-            .then(if (enabled) Modifier.flareTint() else Modifier)
     )
 }
 

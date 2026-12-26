@@ -431,7 +431,6 @@ fun SettingsScreen(
                                         title = "Playback speed",
                                         subtitle = if (preferences.rememberSpeedAcrossVideos) "Same for every video" else "Back to 1.0x for each new video",
                                         value = formatSpeedBadge(preferences.playbackSpeed),
-                                        active = true,
                                         onClick = onOpenSpeedSheet,
                                         testTag = "setting_open_speed_row"
                                     )
@@ -471,7 +470,6 @@ fun SettingsScreen(
                                             sleepLabel == "end" -> "End"
                                             else -> sleepLabel
                                         },
-                                        active = sleepLabel.isNotBlank(),
                                         onClick = onOpenSleepTimer,
                                         testTag = "setting_sleep_timer_row"
                                     )
@@ -482,7 +480,6 @@ fun SettingsScreen(
                                         title = "Ask if I'm still watching",
                                         subtitle = "Pauses if nobody answers within a minute",
                                         value = durationLabel(preferences.stillWatchingMinutes),
-                                        active = preferences.stillWatchingMinutes > 0,
                                         onClick = { showStillWatching = true },
                                         testTag = "setting_still_watching_row"
                                     )
@@ -870,7 +867,6 @@ private fun AdShieldCard(
             title = "SponsorBlock",
             subtitle = "Skips sponsors, intros and other parts viewers marked",
             value = if (preferences.sponsorSkipEnabled) "On" else "Off",
-            active = preferences.sponsorSkipEnabled,
             onClick = onOpenSponsorBlock,
             testTag = "setting_sponsor_row"
         )
@@ -1629,7 +1625,6 @@ private fun AskSettingsCard(
                 icon = Icons.Default.Translate,
                 // A long name ("Chinese (Traditional)") by its own shorter one, so the row's text keeps its room.
                 value = AskPrompts.LANGUAGES.firstOrNull { it.name == language && it.name.length > 12 }?.native ?: language,
-                active = true,
                 onClick = onOpenLanguage,
                 testTag = "setting_ask_language_row"
             )
