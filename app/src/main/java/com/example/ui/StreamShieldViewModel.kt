@@ -5542,7 +5542,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                 val summary = collector.summary()
                 when {
                     summary.ownBackup && summary.isEmpty -> {
-                        if (uris.size == 1) prepareImport(uris[0]) else showBanner("Choose the StreamShield backup on its own")
+                        if (uris.size == 1) prepareImport(uris[0]) else showBanner(ImportTexts.BACKUP_ON_ITS_OWN)
                     }
                     summary.isEmpty -> showBanner(
                         if ((summary.skipped[SkipReason.UNREADABLE] ?: 0) > 0) "Could not read that file" else "Nothing to import in that file"

@@ -5,6 +5,9 @@ import com.example.sync.SyncBudget
 /** What Settings says about an import (the summary before it, the banner after it). */
 object ImportTexts {
 
+    /** The banner when the app's own backup was picked together with other files. */
+    const val BACKUP_ON_ITS_OWN = "Choose the FTATube backup on its own"
+
     /** "Import from Google Takeout?" */
     fun title(summary: ImportSummary): String {
         val names = summary.sources.map { it.label }.distinct()

@@ -173,7 +173,7 @@ address. They cannot read your library.
 - **"This code was already used"**: make a new code on the computer and scan that.
 - **"Nothing to paste yet. Copy the code on your other device…"**: copy the code first (Copy
   code on a phone, Copy next to the code on a computer), then tap **Paste a code** again.
-- **"This is not a FTATube sync code"** after Paste a code: the clipboard held something
+- **"This is not an FTATube sync code"** after Paste a code: the clipboard held something
   else; copy the code again. Android's own "FTATube pasted from your clipboard" note is
   normal.
 - **"FTATube needs the camera to scan the code"**: tap again and choose **Allow**. If

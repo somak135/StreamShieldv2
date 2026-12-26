@@ -33,4 +33,9 @@ class BackupTextsTest {
         assertEquals("Backup merged: 1 watched video, 2 playlists, 1 subscription", ImportTexts.backupImported(summary(1, 2, 0, 1, 0), merged = true))
         assertEquals("Backup restored: 1 watched video, 2 playlists, 1 subscription", ImportTexts.backupImported(summary(1, 2, 0, 1, 0), merged = false))
     }
+
+    @Test
+    fun `the backup-on-its-own banner names the app FTATube`() {
+        assertEquals("Choose the FTATube backup on its own", ImportTexts.BACKUP_ON_ITS_OWN)
+    }
 }
