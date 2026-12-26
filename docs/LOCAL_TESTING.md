@@ -253,7 +253,7 @@ flicks often report no speed; test flicks on a phone.
 5. **App visible:** YouTube's own countdown runs and the app does not interfere.
 
 ### G. App behaviour
-1. Rotate, change the theme (Settings → Appearance → Theme) and open/close Settings (the gear at
+1. Rotate, change the theme (Settings → General → Theme) and open/close Settings (the gear at
    the top right of the You tab) while a video plays in the mini-player: the video never reloads
    or stops (a video already open keeps its colours until the next one).
 2. Back on the root page while playing (background play on): the app goes to the background and

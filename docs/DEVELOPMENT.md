@@ -128,10 +128,10 @@ always build.
 - **Push to `main`** (or **Run workflow** on `main`): replaces the pre-release **"FTATube
   (latest build)"** (tag `latest`) with the new `StreamShield.apk`. The README's download link,
   `https://github.com/somak135/StreamShieldv2/releases/download/latest/StreamShield.apk`,
-  always serves it, and phones with Settings → App → **Test builds** on update to it (its
+  always serves it, and phones with Settings → About & updates → **Test builds** on update to it (its
   `version.json` address is the one every build before update channels reads: keep it). Its notes end with the signing certificate's SHA-256 for the README's
   "Verify your download". The build job reads it from the APK (`apksigner`) and compares it with
-  `SIGNING_CERT_SHA256` in the workflow, which the README repeats: change both together. In
+  `SIGNING_CERT_SHA256` in the workflow, which the README and docs/INSTALL.md repeat: change all three together. In
   this repository a different key stops the run (the `DEBUG_KEYSTORE_BASE64` secret is missing
   or wrong; see Signing) before anything is published; elsewhere (a fork that signs with its own
   key, pull requests) it is a warning, and the notes give the key the APK carries.
@@ -204,10 +204,10 @@ When a change on YouTube's side breaks something (downloads, ad blocking, Subscr
 the fix takes a while, the owner can tell everyone who uses the app or the extension, without a
 build: `notice.json` at the top of the repository lists short notices, read from
 `https://raw.githubusercontent.com/somak135/StreamShieldv2/main/notice.json` (no GitHub account
-needed; it is in the README's privacy list). The app reads it together with its daily update
-check, so only while **Check for updates** is on (Settings → App; also on **Check now**), and
+needed; it is in docs/PRIVACY.md). The app reads it together with its daily update
+check, so only while **Check for updates** is on (Settings → About & updates; also on **Check now**), and
 only in GitHub builds; the extension reads it at most once a day, without cookies. A notice
-shows on the You tab and in Settings → App, and at the top of the extension's library page,
+shows on the You tab and in Settings → About & updates, and at the top of the extension's library page,
 until the person dismisses it, and stays dismissed (remembered by its `id`). Editing the file
 starts no app build.
 
@@ -311,7 +311,7 @@ The application id is `com.aistudio.streamshield.vytkzp` (this fork's Google AI 
 so phones with the fork update in place; the Kotlin namespace is `com.example`. The original
 StreamShield ([streamshield-app/StreamShield](https://github.com/streamshield-app/StreamShield))
 uses `com.aistudio.streamshield.vqxkpl`, so the two install side by side, and a backup moves a
-library from one to the other (README, "Had StreamShield before?"). Keep the `applicationId` line
+library from one to the other (docs/INSTALL.md, "Had StreamShield before?"). Keep the `applicationId` line
 in `app/build.gradle.kts` when merging between the two repositories.
 
 ## The original StreamShield

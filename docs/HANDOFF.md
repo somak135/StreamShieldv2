@@ -65,7 +65,7 @@ tag yet.
 
 **The owner's phone** (Pixel 9 Pro, WebView 159) runs a GitHub build from 45 on: on 2026-12-24
 it set up the owner's post box with **This is my first device**, which came with build 45, and
-syncs with the owner's laptop. The exact number was not checked (Settings → App shows it).
+syncs with the owner's laptop. The exact number was not checked (Settings → About & updates shows it).
 
 ## 2. What changed in the PC phase (2026-12-20 to 12-22)
 
