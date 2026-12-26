@@ -3,12 +3,8 @@ package com.example.ui.screens
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,8 +20,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -40,11 +34,9 @@ import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Contrast
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.HideSource
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.ImportExport
@@ -67,31 +59,23 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -140,17 +124,75 @@ import com.example.ui.components.SettingTextAction
 import com.example.ui.components.SettingValueRow
 import com.example.ui.components.StillWatchingSheet
 import com.example.ui.components.VideoQualitySheet
-import com.example.ui.components.flareBackground
 import com.example.ui.components.flareTint
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.FilterAlt
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.ui.graphics.luminance
+import com.example.ui.components.Motion
+import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.SettingsCardDark
+import com.example.ui.theme.SettingsChipDark
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Settings: cards of rows that all share one set of columns (`ui/components/SettingRows.kt`),
+ * Settings' pages (proposal 1 "YouTube-style", the owner's choice of 26 Dec 2026): a top list of
+ * these, in three groups, each opening its own page. The name is the page's title and the top
+ * list's row; [tag] names the row's test tag (`settings_page_<tag>`). Diagnostics stays last.
+ */
+enum class SettingsPage(val title: String, val tag: String) {
+    AD_SHIELD("Ad shield", "ad_shield"),
+    PLAYBACK("Playback", "playback"),
+    SHORTS_FILTERS("Shorts & filters", "shorts_filters"),
+    MUSIC_DOWNLOADS("Music & downloads", "music_downloads"),
+    SYNC("Sync", "sync"),
+    BACKUP("Backup & restore", "backup"),
+    ASK("Ask", "ask"),
+    GENERAL("General", "general"),
+    ABOUT("About & updates", "about"),
+    DIAGNOSTICS("Diagnostics", "diagnostics");
+
+    /** The top list's row for this page. Diagnostics keeps the tag its folded row had. */
+    val rowTag: String get() = if (this == DIAGNOSTICS) "settings_diagnostics_row" else "settings_page_$tag"
+}
+
+/** The top list's three groups, in order. */
+internal val SETTINGS_GROUPS: List<List<SettingsPage>> = listOf(
+    listOf(SettingsPage.AD_SHIELD, SettingsPage.PLAYBACK, SettingsPage.SHORTS_FILTERS, SettingsPage.MUSIC_DOWNLOADS),
+    listOf(SettingsPage.SYNC, SettingsPage.BACKUP, SettingsPage.ASK, SettingsPage.GENERAL),
+    listOf(SettingsPage.ABOUT, SettingsPage.DIAGNOSTICS)
+)
+
+/** Space between Settings cards. */
+internal val SETTINGS_CARD_GAP = 16.dp
+
+/**
+ * Settings as the YouTube app has them (December 2026): a top list of categories that fits on one
+ * screen, each row an icon, a name and a one-line live status ([settingsStatus]), and a page per
+ * category with cards of rows that all share one set of columns (`ui/components/SettingRows.kt`),
  * with short wording (a title, at most two lines under it; longer explanations behind "Learn
- * more"). Diagnostics is last, folded into one row.
+ * more"). A slim "Version N is available · Update" line heads the list while an update is offered.
+ *
+ * [startPage] opens a page directly (the Ask sheet's key link → Ask, the Downloads gear → Music &
+ * downloads; null: the top list). The page shown is saved state, so it survives the activity being
+ * recreated (the code scanner, the notification permission question); Settings itself leaves the
+ * composition when it closes, so it opens at [startPage] again next time. Back goes sheet → page
+ * → list → close (the sheets are dialog windows that take Back first).
  */
 @Composable
 fun SettingsScreen(
@@ -177,7 +219,7 @@ fun SettingsScreen(
     fallbackDiagnostics: FallbackDiagnostics = FallbackDiagnostics(),
     onToggleAdBlock: (Boolean) -> Unit,
     onToggleSponsorSkip: (Boolean) -> Unit,
-    /** SponsorBlock: what one category does (Settings → SponsorBlock's sheet). */
+    /** SponsorBlock: what one category does (Settings → Ad shield → SponsorBlock's sheet). */
     onSetSponsorMode: (String, SponsorMode) -> Unit = { _, _ -> },
     /** Diagnostics: SponsorBlock on the last video. */
     sponsorDiagnostics: SponsorDiagnostics? = null,
@@ -205,11 +247,13 @@ fun SettingsScreen(
     /** "Still watching?" after this many minutes without a touch; 0 = off. */
     onSetStillWatching: (Int) -> Unit = {},
     onExportBackup: () -> Unit,
-    onImportBackup: () -> Unit,
     onToggleAutoBackup: (Boolean) -> Unit,
     onChooseBackupFolder: () -> Unit,
     onBackupNow: () -> Unit,
-    /** Import from Google Takeout, NewPipe, Tubular, PipePipe, LibreTube or FreeTube (com.example.imports). */
+    /**
+     * Import: a StreamShield backup (handed on to Merge / Replace) or a file from Google Takeout,
+     * NewPipe, Tubular, PipePipe, LibreTube or FreeTube (com.example.imports).
+     */
     onImport: () -> Unit = {},
     /** While an import runs: its progress ("Importing… 12,000 of 40,000"), else null. */
     importStatus: String? = null,
@@ -240,22 +284,28 @@ fun SettingsScreen(
     onToggleNightlyUpdates: (Boolean) -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
     onStartUpdate: () -> Unit = {},
-    /** "Dismiss" on the release notice shown in the App card ([updateState]'s notice). */
+    /** "Dismiss" on the release notice shown in About & updates ([updateState]'s notice). */
     onDismissNotice: (String) -> Unit = {},
     /** Crash reports kept on this phone and Android's records of crashes (Diagnostics). */
     crashState: CrashState = CrashState(),
-    /** Library sync (sync/SyncController.kt): the Sync card and its Diagnostics lines. */
+    /** Library sync (sync/SyncController.kt): the Sync page and its Diagnostics lines. */
     sync: SyncUiState = SyncUiState(),
     syncActions: SyncSettingsActions = SyncSettingsActions(),
-    /** Subscriptions → New upload alerts: notifications allowed, starred channels, the last check. */
+    /** General → New upload alerts: notifications allowed, starred channels, the last check. */
     uploadAlerts: UploadAlertsUi = UploadAlertsUi(),
     /** On: the activity asks Android for notifications first; off: at once. */
     onToggleUploadAlerts: (Boolean) -> Unit = {},
     onOpenNotificationSettings: () -> Unit = {},
     onDismissUploadAlertsDialog: () -> Unit = {},
+    /** The page to open on (null: the top list). */
+    startPage: SettingsPage? = null,
     modifier: Modifier = Modifier
 ) {
-    BackHandler(onBack = onClose)
+    // Saved by name: the page survives the activity being recreated.
+    var pageName by rememberSaveable { mutableStateOf(startPage?.name) }
+    val page = SettingsPage.entries.firstOrNull { it.name == pageName }
+    val back = { if (pageName != null) pageName = null else onClose() }
+    BackHandler(onBack = back)
     var showStillWatching by rememberSaveable { mutableStateOf(false) }
     var showAskLanguage by rememberSaveable { mutableStateOf(false) }
     var showVideoQuality by rememberSaveable { mutableStateOf(false) }
@@ -265,371 +315,306 @@ fun SettingsScreen(
 
     Surface(color = MaterialTheme.colorScheme.background, modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = onClose, modifier = Modifier.testTag("settings_back_button")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                    Text("Settings", style = MaterialTheme.typography.titleLarge)
+            // Plain, as the screen below it (a tonal band showed as a seam on black).
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = back, modifier = Modifier.testTag("settings_back_button")) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                 }
+                Text(
+                    page?.title ?: "Settings",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.testTag("settings_title")
+                )
             }
 
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().testTag("settings_list"),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                item {
-                    SettingsSectionCard(title = "Ad shield") {
-                        // Not a row: the counters are centred under the title.
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = SettingRowSpec.Edge),
-                            horizontalArrangement = Arrangement.SpaceEvenly
-                        ) {
-                            StatBlock(value = formatCount(blockCounts.ads), label = "ads blocked")
-                            StatBlock(value = formatCount(blockCounts.requests), label = "requests blocked")
+            AnimatedContent(
+                targetState = page,
+                // As the app's other pages are pushed and popped (Motion.PAGE_*): a short fade
+                // with a slight zoom.
+                transitionSpec = {
+                    (fadeIn(tween(Motion.PAGE_MS)) + scaleIn(tween(Motion.PAGE_MS), initialScale = 1f - Motion.PAGE_ZOOM))
+                        .togetherWith(fadeOut(tween(Motion.PAGE_MS)))
+                },
+                label = "settingsPage",
+                modifier = Modifier.fillMaxSize()
+            ) { shown ->
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().testTag("settings_list"),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = if (shown == null) 8.dp else 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (shown == null) 12.dp else SETTINGS_CARD_GAP)
+                ) {
+                    when (shown) {
+                        null -> {
+                            if (updateState.available || updateState.busy) {
+                                item(key = "update_line") { UpdateLine(updateState, onStartUpdate) }
+                            }
+                            SETTINGS_GROUPS.forEachIndexed { i, group ->
+                                item(key = "group_$i") {
+                                    SettingsSectionCard(title = null) {
+                                        group.forEachIndexed { j, entry ->
+                                            if (j > 0) SettingDivider()
+                                            SettingsPageRow(
+                                                page = entry,
+                                                status = settingsStatus(
+                                                    entry, preferences, blockCounts, sleepLabel, sync, importStatus,
+                                                    geminiHasKey, uploadAlerts, updateState
+                                                ),
+                                                onClick = { pageName = entry.name }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
-                        // The label ends where the switches below end.
-                        TextButton(
-                            onClick = onResetCounts,
-                            modifier = Modifier
-                                .align(Alignment.End)
-                                .padding(end = SettingRowSpec.Edge - SettingRowSpec.ButtonInset)
-                                .testTag("reset_counts_button")
-                        ) { Text("Reset counters", modifier = Modifier.flareTint()) }
-                        SettingFullDivider()
-                        SettingSwitchRow(
-                            icon = Icons.Default.Shield,
-                            title = "Block ads & trackers",
-                            subtitle = "Stops video ads, ad slots and trackers",
-                            checked = preferences.adBlockEnabled,
-                            onCheckedChange = onToggleAdBlock,
-                            testTag = "setting_adblock_switch"
-                        )
-                        SettingDivider()
-                        // On/off and each category's Skip / Button / Off, in a sheet (SponsorBlockSheet).
-                        SettingValueRow(
-                            icon = Icons.Default.FastForward,
-                            title = "SponsorBlock",
-                            subtitle = "Skips sponsors, intros and other parts viewers marked",
-                            value = if (preferences.sponsorSkipEnabled) "On" else "Off",
-                            active = preferences.sponsorSkipEnabled,
-                            onClick = { showSponsorBlock = true },
-                            testTag = "setting_sponsor_row"
-                        )
-                        SettingDivider()
-                        // Another outside service asked per video, like SponsorBlock (off by default).
-                        SettingSwitchRow(
-                            icon = Icons.Default.ThumbDown,
-                            title = "Show dislike count",
-                            subtitle = "Estimated by Return YouTube Dislike",
-                            checked = preferences.returnDislikeEnabled,
-                            onCheckedChange = onToggleReturnDislike,
-                            testTag = "setting_ryd_switch",
-                            learnMore = { showDislikeInfo = true }
-                        )
-                    }
-                }
 
-                item {
-                    SettingsSectionCard(title = "Playback") {
-                        SettingSwitchRow(
-                            icon = Icons.Default.Headphones,
-                            title = "Background play",
-                            subtitle = "Keeps playing with the screen off or in other apps",
-                            checked = preferences.backgroundPlayEnabled,
-                            onCheckedChange = onToggleBackgroundPlay,
-                            testTag = "setting_bg_play_switch"
-                        )
-                        SettingDivider()
-                        SettingSwitchRow(
-                            icon = Icons.Default.PictureInPictureAlt,
-                            title = "Picture-in-picture",
-                            subtitle = "Small video window when you leave the app",
-                            checked = preferences.autoPipOnLeave,
-                            onCheckedChange = onToggleAutoPip,
-                            testTag = "setting_auto_pip_switch"
-                        )
-                        SettingDivider()
-                        SettingSwitchRow(
-                            icon = Icons.Default.SkipNext,
-                            title = "Autoplay next video",
-                            subtitle = "Playlists, mixes and music always continue",
-                            checked = preferences.autoplayEnabled,
-                            onCheckedChange = onToggleAutoplay,
-                            testTag = "setting_autoplay_switch"
-                        )
-                        SettingDivider()
-                        SettingSwitchRow(
-                            icon = Icons.Default.HideSource,
-                            title = "Hide Shorts",
-                            subtitle = "In search, channels, under videos. Off: a Shorts tab",
-                            checked = preferences.hideShorts,
-                            onCheckedChange = onToggleHideShorts,
-                            testTag = "setting_hide_shorts_switch"
-                        )
-                        SettingDivider()
-                        SettingSwitchRow(
-                            icon = Icons.Default.RecordVoiceOver,
-                            title = "Original audio and titles",
-                            subtitle = "No dubbed voices or translated titles",
-                            checked = preferences.originalAudio,
-                            onCheckedChange = onToggleOriginalAudio,
-                            testTag = "setting_original_audio_switch"
-                        )
-                        SettingDivider()
-                        SettingSwitchRow(
-                            icon = Icons.Default.Lyrics,
-                            title = "Synced lyrics",
-                            subtitle = "A Lyrics button on songs; lines follow the music",
-                            checked = preferences.syncedLyrics,
-                            onCheckedChange = onToggleSyncedLyrics,
-                            testTag = "setting_synced_lyrics_switch",
-                            learnMore = { showLyricsInfo = true }
-                        )
-                        SettingDivider()
-                        // Off or a time, chosen in a sheet (StillWatchingSheet, below).
-                        SettingValueRow(
-                            icon = Icons.Default.Timer,
-                            title = "Ask if I'm still watching",
-                            subtitle = "Pauses if nobody answers within a minute",
-                            value = durationLabel(preferences.stillWatchingMinutes),
-                            active = preferences.stillWatchingMinutes > 0,
-                            onClick = { showStillWatching = true },
-                            testTag = "setting_still_watching_row"
-                        )
-                        SettingDivider()
-                        SettingValueRow(
-                            icon = Icons.Default.Bedtime,
-                            title = "Sleep timer",
-                            subtitle = "Pause after a set time or at the end of the video or song",
-                            value = when {
-                                sleepLabel.isBlank() -> "Off"
-                                sleepLabel == "end" -> "End"
-                                else -> sleepLabel
-                            },
-                            active = sleepLabel.isNotBlank(),
-                            onClick = onOpenSleepTimer,
-                            testTag = "setting_sleep_timer_row"
-                        )
-                        SettingDivider()
-                        SettingValueRow(
-                            icon = Icons.Default.Speed,
-                            title = "Playback speed",
-                            subtitle = if (preferences.rememberSpeedAcrossVideos) "Same for every video" else "Back to 1.0x for each new video",
-                            value = formatSpeedBadge(preferences.playbackSpeed),
-                            active = true,
-                            onClick = onOpenSpeedSheet,
-                            testTag = "setting_open_speed_row"
-                        )
-                        SettingDivider()
-                        // Both choices in one sheet, as YouTube's own quality preferences; the
-                        // description is the value (too long for the row's end).
-                        SettingRow(
-                            icon = Icons.Default.HighQuality,
-                            title = "Playback quality",
-                            subtitle = VideoQuality.settingText(preferences.qualityWifi, preferences.qualityMobile),
-                            modifier = Modifier
-                                .clickable(role = Role.Button, onClick = { showVideoQuality = true })
-                                .testTag("setting_video_quality_row")
-                        )
-                    }
-                }
+                        SettingsPage.AD_SHIELD -> item {
+                            AdShieldCard(
+                                preferences = preferences,
+                                blockCounts = blockCounts,
+                                onResetCounts = onResetCounts,
+                                onToggleAdBlock = onToggleAdBlock,
+                                onOpenSponsorBlock = { showSponsorBlock = true }
+                            )
+                        }
 
-                item {
-                    SettingsSectionCard(title = "Appearance") {
-                        // Its own icon: the sleep timer has the moon.
-                        SettingRow(title = "Theme", icon = Icons.Default.Contrast)
-                        SettingBlock {
-                            // "Match device" gets more room (it wrapped on a 360 dp phone); all as high as the highest.
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)
-                            ) {
-                                listOf(
-                                    ThemeMode.SYSTEM to "Match device",
-                                    ThemeMode.LIGHT to "Light",
-                                    ThemeMode.DARK to "Dark"
-                                ).forEach { (mode, label) ->
-                                    val selected = preferences.themeMode == mode
-                                    ChoiceChip(
-                                        label = label,
-                                        selected = selected,
+                        SettingsPage.PLAYBACK -> {
+                            item {
+                                SettingsSectionCard(title = "Playing") {
+                                    SettingSwitchRow(
+                                        icon = Icons.Default.SkipNext,
+                                        title = "Autoplay next video",
+                                        subtitle = "Playlists, mixes and music always continue",
+                                        checked = preferences.autoplayEnabled,
+                                        onCheckedChange = onToggleAutoplay,
+                                        testTag = "setting_autoplay_switch"
+                                    )
+                                    SettingDivider()
+                                    SettingSwitchRow(
+                                        icon = Icons.Default.Headphones,
+                                        title = "Background play",
+                                        subtitle = "Keeps playing with the screen off or in other apps",
+                                        checked = preferences.backgroundPlayEnabled,
+                                        onCheckedChange = onToggleBackgroundPlay,
+                                        testTag = "setting_bg_play_switch"
+                                    )
+                                    SettingDivider()
+                                    SettingSwitchRow(
+                                        icon = Icons.Default.PictureInPictureAlt,
+                                        title = "Picture-in-picture",
+                                        subtitle = "Small video window when you leave the app",
+                                        checked = preferences.autoPipOnLeave,
+                                        onCheckedChange = onToggleAutoPip,
+                                        testTag = "setting_auto_pip_switch"
+                                    )
+                                }
+                            }
+                            item {
+                                SettingsSectionCard(title = "Quality and speed") {
+                                    // Both choices in one sheet, as YouTube's own quality preferences;
+                                    // the description is the value (too long for the row's end).
+                                    SettingRow(
+                                        icon = Icons.Default.HighQuality,
+                                        title = "Playback quality",
+                                        subtitle = VideoQuality.settingText(preferences.qualityWifi, preferences.qualityMobile),
                                         modifier = Modifier
-                                            .weight(if (mode == ThemeMode.SYSTEM) 1.5f else 1f)
-                                            .fillMaxHeight()
-                                            .selectable(selected = selected, role = Role.RadioButton) { onSetThemeMode(mode) }
-                                            .testTag("setting_theme_$mode")
+                                            .clickable(role = Role.Button, onClick = { showVideoQuality = true })
+                                            .testTag("setting_video_quality_row")
+                                    )
+                                    SettingDivider()
+                                    SettingValueRow(
+                                        icon = Icons.Default.Speed,
+                                        title = "Playback speed",
+                                        subtitle = if (preferences.rememberSpeedAcrossVideos) "Same for every video" else "Back to 1.0x for each new video",
+                                        value = formatSpeedBadge(preferences.playbackSpeed),
+                                        active = true,
+                                        onClick = onOpenSpeedSheet,
+                                        testTag = "setting_open_speed_row"
+                                    )
+                                }
+                            }
+                            item {
+                                SettingsSectionCard(title = "On the video page") {
+                                    SettingSwitchRow(
+                                        icon = Icons.Default.RecordVoiceOver,
+                                        title = "Original audio and titles",
+                                        subtitle = "No dubbed voices or translated titles",
+                                        checked = preferences.originalAudio,
+                                        onCheckedChange = onToggleOriginalAudio,
+                                        testTag = "setting_original_audio_switch"
+                                    )
+                                    SettingDivider()
+                                    // An outside service asked per video, like SponsorBlock (off by default).
+                                    SettingSwitchRow(
+                                        icon = Icons.Default.ThumbDown,
+                                        title = "Show dislike count",
+                                        subtitle = "Estimated by Return YouTube Dislike",
+                                        checked = preferences.returnDislikeEnabled,
+                                        onCheckedChange = onToggleReturnDislike,
+                                        testTag = "setting_ryd_switch",
+                                        learnMore = { showDislikeInfo = true }
+                                    )
+                                }
+                            }
+                            item {
+                                SettingsSectionCard(title = "Sleep") {
+                                    SettingValueRow(
+                                        icon = Icons.Default.Bedtime,
+                                        title = "Sleep timer",
+                                        subtitle = "Pause after a set time or at the end of the video or song",
+                                        value = when {
+                                            sleepLabel.isBlank() -> "Off"
+                                            sleepLabel == "end" -> "End"
+                                            else -> sleepLabel
+                                        },
+                                        active = sleepLabel.isNotBlank(),
+                                        onClick = onOpenSleepTimer,
+                                        testTag = "setting_sleep_timer_row"
+                                    )
+                                    SettingDivider()
+                                    // Off or a time, chosen in a sheet (StillWatchingSheet, below).
+                                    SettingValueRow(
+                                        icon = Icons.Default.Timer,
+                                        title = "Ask if I'm still watching",
+                                        subtitle = "Pauses if nobody answers within a minute",
+                                        value = durationLabel(preferences.stillWatchingMinutes),
+                                        active = preferences.stillWatchingMinutes > 0,
+                                        onClick = { showStillWatching = true },
+                                        testTag = "setting_still_watching_row"
                                     )
                                 }
                             }
                         }
-                    }
-                }
 
-                item {
-                    DownloadsCard(
-                        preferences = preferences,
-                        onSetSmartSize = onSetSmartSize,
-                        onRefreshSmart = onRefreshSmart,
-                        onToggleUpNextCache = onToggleUpNextCache
-                    )
-                }
-
-                item {
-                    AskSettingsCard(
-                        enabled = preferences.askEnabled,
-                        hasKey = geminiHasKey,
-                        keyStatus = geminiKeyStatus,
-                        language = preferences.askLanguage,
-                        onToggle = onToggleAsk,
-                        onSaveKey = onSaveGeminiKey,
-                        onCheckKey = onCheckGeminiKey,
-                        onOpenLanguage = { showAskLanguage = true }
-                    )
-                }
-
-                item {
-                    FiltersCard(
-                        channels = preferences.blockedChannels,
-                        words = preferences.wordFilters,
-                        skipAiShorts = preferences.skipAiShorts,
-                        onUnblock = onUnblockChannel,
-                        onAddWord = onAddWordFilter,
-                        onRemoveWord = onRemoveWordFilter,
-                        onToggleSkipAiShorts = onToggleSkipAiShorts,
-                        // The Recommendations card (one note and this row) is gone (the owner, 26 Dec
-                        // 2026: a section with nothing to set); the recommendation numbers are in
-                        // Diagnostics (recStatsLines).
-                        hiddenChannels = hiddenChannels,
-                        onShowHiddenChannels = onShowHiddenChannels
-                    )
-                }
-
-                item {
-                    SubscriptionsSettingsCard(
-                        enabled = preferences.uploadAlertsEnabled,
-                        ui = uploadAlerts,
-                        onToggle = onToggleUploadAlerts,
-                        onOpenNotificationSettings = onOpenNotificationSettings
-                    )
-                }
-
-                item {
-                    SettingsSectionCard(title = "Backup & restore") {
-                        SettingRow(
-                            icon = Icons.Default.ImportExport,
-                            title = "Backup file",
-                            subtitle = "Your library, history and settings in one file, for a new phone"
-                        )
-                        SettingBlock {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                OutlinedButton(onClick = onExportBackup, modifier = Modifier.weight(1f).testTag("backup_export")) {
-                                    Text("Export", modifier = Modifier.flareTint())
-                                }
-                                OutlinedButton(onClick = onImportBackup, modifier = Modifier.weight(1f).testTag("backup_import")) {
-                                    Text("Import", modifier = Modifier.flareTint())
-                                }
-                            }
+                        SettingsPage.SHORTS_FILTERS -> item {
+                            FiltersCard(
+                                channels = preferences.blockedChannels,
+                                words = preferences.wordFilters,
+                                skipAiShorts = preferences.skipAiShorts,
+                                onUnblock = onUnblockChannel,
+                                onAddWord = onAddWordFilter,
+                                onRemoveWord = onRemoveWordFilter,
+                                onToggleSkipAiShorts = onToggleSkipAiShorts,
+                                // The Recommendations card (one note and this row) is gone (the owner, 26 Dec
+                                // 2026: a section with nothing to set); the recommendation numbers are in
+                                // Diagnostics (recStatsLines).
+                                hiddenChannels = hiddenChannels,
+                                onShowHiddenChannels = onShowHiddenChannels,
+                                hideShorts = preferences.hideShorts,
+                                onToggleHideShorts = onToggleHideShorts
+                            )
                         }
-                        SettingDivider()
-                        SettingSwitchRow(
-                            icon = Icons.Default.Backup,
-                            title = "Daily backup",
-                            subtitle = if (preferences.autoBackupFolder.isBlank()) "Choose a folder once"
-                            else "To ${BackupFolder.displayName(preferences.autoBackupFolder).substringAfterLast('/')}" +
-                                (if (preferences.lastAutoBackupAt > 0) " · ${formatAgo(preferences.lastAutoBackupAt)}" else "") +
-                                " · newest ${BackupFolder.KEEP} kept",
-                            checked = preferences.autoBackupEnabled && preferences.autoBackupFolder.isNotBlank(),
-                            onCheckedChange = { on ->
-                                if (on && preferences.autoBackupFolder.isBlank()) onChooseBackupFolder() else onToggleAutoBackup(on)
-                            },
-                            testTag = "backup_auto_switch"
-                        )
-                        if (preferences.autoBackupFolder.isNotBlank()) {
-                            SettingActions {
-                                TextButton(onClick = onChooseBackupFolder) { Text("Change folder", modifier = Modifier.flareTint()) }
-                                TextButton(onClick = onBackupNow) { Text("Back up now", modifier = Modifier.flareTint()) }
-                            }
+
+                        SettingsPage.MUSIC_DOWNLOADS -> item {
+                            DownloadsCard(
+                                preferences = preferences,
+                                onSetSmartSize = onSetSmartSize,
+                                onRefreshSmart = onRefreshSmart,
+                                onToggleUpNextCache = onToggleUpNextCache,
+                                onToggleSyncedLyrics = onToggleSyncedLyrics,
+                                onLyricsInfo = { showLyricsInfo = true }
+                            )
                         }
-                        SettingDivider()
-                        SettingRow(
-                            icon = Icons.Default.FileUpload,
-                            title = "Import",
-                            subtitle = importStatus ?: "From Google Takeout, NewPipe, LibreTube, FreeTube and similar apps",
-                            modifier = Modifier
-                                .clickable(role = Role.Button, enabled = importStatus == null, onClick = onImport)
-                                .testTag("setting_import_row")
-                        )
-                        SettingDivider()
-                        SettingRow(
-                            icon = Icons.Default.SaveAlt,
-                            title = "Export subscriptions for NewPipe",
-                            subtitle = "A file NewPipe, Tubular, PipePipe, LibreTube and FreeTube can import",
-                            modifier = Modifier
-                                .clickable(role = Role.Button, onClick = onExportNewPipe)
-                                .testTag("setting_export_newpipe_row")
-                        )
+
+                        SettingsPage.SYNC -> item {
+                            SyncSettingsCard(
+                                state = sync,
+                                customServerUrl = preferences.syncServerUrl,
+                                buildServerUrl = BuildConfig.SYNC_URL,
+                                actions = syncActions,
+                                continueOffers = preferences.continueOffers,
+                                // The page's title says it.
+                                title = null
+                            )
+                        }
+
+                        SettingsPage.BACKUP -> item {
+                            BackupCard(
+                                preferences = preferences,
+                                onExportBackup = onExportBackup,
+                                onToggleAutoBackup = onToggleAutoBackup,
+                                onChooseBackupFolder = onChooseBackupFolder,
+                                onBackupNow = onBackupNow,
+                                onImport = onImport,
+                                importStatus = importStatus,
+                                onExportNewPipe = onExportNewPipe
+                            )
+                        }
+
+                        SettingsPage.ASK -> item {
+                            AskSettingsCard(
+                                enabled = preferences.askEnabled,
+                                hasKey = geminiHasKey,
+                                keyStatus = geminiKeyStatus,
+                                language = preferences.askLanguage,
+                                onToggle = onToggleAsk,
+                                onSaveKey = onSaveGeminiKey,
+                                onCheckKey = onCheckGeminiKey,
+                                onOpenLanguage = { showAskLanguage = true }
+                            )
+                        }
+
+                        SettingsPage.GENERAL -> item {
+                            GeneralCard(
+                                themeMode = preferences.themeMode,
+                                onSetThemeMode = onSetThemeMode,
+                                uploadAlertsEnabled = preferences.uploadAlertsEnabled,
+                                uploadAlerts = uploadAlerts,
+                                onToggleUploadAlerts = onToggleUploadAlerts,
+                                onOpenNotificationSettings = onOpenNotificationSettings
+                            )
+                        }
+
+                        SettingsPage.ABOUT -> item {
+                            AppUpdateCard(
+                                state = updateState,
+                                checksOn = preferences.updateChecks,
+                                onToggleChecks = onToggleUpdateChecks,
+                                nightlyOn = preferences.nightlyUpdates,
+                                onToggleNightly = onToggleNightlyUpdates,
+                                onCheckNow = onCheckForUpdates,
+                                onUpdate = onStartUpdate,
+                                onDismissNotice = onDismissNotice
+                            )
+                        }
+
+                        SettingsPage.DIAGNOSTICS -> item {
+                            DiagnosticsCard(
+                                lastStart = lastStart,
+                                qualityLine = qualityLine,
+                                lyricsLine = lyricsLine,
+                                pipStats = pipStats,
+                                tapFixes = tapFixes,
+                                autoplay = autoplayDiagnostics,
+                                upNext = upNextStats,
+                                fallback = fallbackDiagnostics,
+                                recStats = recStats,
+                                askTrace = askTrace,
+                                recentBlocked = recentBlocked,
+                                sync = sync,
+                                crashes = crashState,
+                                // The Copy header's settings line (never the post box or keys).
+                                settingsLine = AppReport.settingsLine(preferences, sync.on),
+                                updatesLine = AppReport.updatesLine(preferences),
+                                showStartTime = preferences.showStartTime,
+                                onToggleShowStartTime = onToggleShowStartTime,
+                                botChecks = botChecks,
+                                sponsor = sponsorDiagnostics,
+                                subscriptions = uploadAlerts.diagnostics(preferences.uploadAlertsEnabled)
+                            )
+                        }
                     }
-                }
-
-                item {
-                    AppUpdateCard(
-                        state = updateState,
-                        checksOn = preferences.updateChecks,
-                        onToggleChecks = onToggleUpdateChecks,
-                        nightlyOn = preferences.nightlyUpdates,
-                        onToggleNightly = onToggleNightlyUpdates,
-                        onCheckNow = onCheckForUpdates,
-                        onUpdate = onStartUpdate,
-                        onDismissNotice = onDismissNotice
-                    )
-                }
-
-                item {
-                    SyncSettingsCard(
-                        state = sync,
-                        customServerUrl = preferences.syncServerUrl,
-                        buildServerUrl = BuildConfig.SYNC_URL,
-                        actions = syncActions,
-                        continueOffers = preferences.continueOffers
-                    )
-                }
-
-                item {
-                    DiagnosticsCard(
-                        lastStart = lastStart,
-                        qualityLine = qualityLine,
-                        lyricsLine = lyricsLine,
-                        pipStats = pipStats,
-                        tapFixes = tapFixes,
-                        autoplay = autoplayDiagnostics,
-                        upNext = upNextStats,
-                        fallback = fallbackDiagnostics,
-                        recStats = recStats,
-                        askTrace = askTrace,
-                        recentBlocked = recentBlocked,
-                        sync = sync,
-                        crashes = crashState,
-                        // The Copy header's settings line (never the post box or keys).
-                        settingsLine = AppReport.settingsLine(preferences, sync.on),
-                        updatesLine = AppReport.updatesLine(preferences),
-                        showStartTime = preferences.showStartTime,
-                        onToggleShowStartTime = onToggleShowStartTime,
-                        botChecks = botChecks,
-                        sponsor = sponsorDiagnostics,
-                        subscriptions = uploadAlerts.diagnostics(preferences.uploadAlertsEnabled)
-                    )
                 }
             }
         }
     }
 
+    // Sheets and dialogs stay at screen level, outside the lists: an item scrolled away (or a page
+    // left) would take them along.
     // Upload alerts could not be turned on: only Android's settings can allow notifications now.
     if (uploadAlerts.blockedDialog) {
         AlertDialog(
@@ -665,7 +650,6 @@ fun SettingsScreen(
     if (showDislikeInfo) {
         InfoDialog(title = "Show dislike count", text = RETURN_DISLIKE_INFO_TEXT, onDismiss = { showDislikeInfo = false })
     }
-    // Outside the list, as the still-watching sheet: an item scrolled away would take it along.
     if (showAskLanguage) {
         AskLanguageSheet(
             language = preferences.askLanguage,
@@ -683,6 +667,341 @@ fun SettingsScreen(
     }
 }
 
+/** A top-list row: the page's icon, its name, its one-line status and a chevron; a tap opens it. */
+@Composable
+private fun SettingsPageRow(page: SettingsPage, status: String, onClick: () -> Unit) {
+    SettingRow(
+        icon = page.icon(),
+        title = page.title,
+        subtitle = status,
+        subtitleMaxLines = 1,
+        modifier = Modifier
+            .clickable(role = Role.Button, onClick = onClick)
+            .testTag(page.rowTag),
+        trailing = {
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    )
+}
+
+/** Each page's icon in the top list. */
+private fun SettingsPage.icon(): androidx.compose.ui.graphics.vector.ImageVector = when (this) {
+    SettingsPage.AD_SHIELD -> Icons.Default.Shield
+    SettingsPage.PLAYBACK -> Icons.Default.PlayCircle
+    SettingsPage.SHORTS_FILTERS -> Icons.Default.FilterAlt
+    SettingsPage.MUSIC_DOWNLOADS -> Icons.Default.LibraryMusic
+    SettingsPage.SYNC -> Icons.Default.Sync
+    SettingsPage.BACKUP -> Icons.Default.CloudUpload
+    SettingsPage.ASK -> AskSparkleIcon
+    SettingsPage.GENERAL -> Icons.Default.Tune
+    SettingsPage.ABOUT -> Icons.Default.SystemUpdate
+    SettingsPage.DIAGNOSTICS -> Icons.Default.Analytics
+}
+
+/**
+ * Each top-list row's one-line status, live (the counts, what is on, when it last ran). Pure, so
+ * tests read it without drawing.
+ */
+internal fun settingsStatus(
+    page: SettingsPage,
+    preferences: ShieldPreferencesState,
+    blockCounts: BlockCounts,
+    sleepLabel: String = "",
+    sync: SyncUiState = SyncUiState(),
+    importStatus: String? = null,
+    geminiHasKey: Boolean = false,
+    uploadAlerts: UploadAlertsUi = UploadAlertsUi(),
+    updateState: com.example.update.UpdateUiState = com.example.update.UpdateUiState(),
+    now: Long = System.currentTimeMillis()
+): String {
+    fun plural(n: Int, one: String) = if (n == 1) "1 $one" else "$n ${one}s"
+    return when (page) {
+        SettingsPage.AD_SHIELD ->
+            if (!preferences.adBlockEnabled) "Off"
+            else "${formatCount(blockCounts.ads.toLong())} ads · ${formatCount(blockCounts.requests.toLong())} requests blocked"
+        SettingsPage.PLAYBACK -> buildList {
+            add(formatSpeedBadge(preferences.playbackSpeed))
+            add(
+                if (preferences.qualityWifi == preferences.qualityMobile) "${preferences.qualityWifi.label} quality"
+                else "${preferences.qualityWifi.label} on Wi-Fi, ${preferences.qualityMobile.label} on mobile"
+            )
+            if (sleepLabel == "end") add("sleep at the end") else if (sleepLabel.isNotBlank()) add("sleep in $sleepLabel")
+            if (!preferences.autoplayEnabled) add("autoplay off")
+        }.joinToString(" · ")
+        SettingsPage.SHORTS_FILTERS -> {
+            val shorts = if (preferences.hideShorts) "Shorts hidden" else "Shorts tab on"
+            val channels = preferences.blockedChannels.size
+            val words = preferences.wordFilters.size
+            val filters = when {
+                channels == 0 && words == 0 -> "no filters"
+                words == 0 -> "${plural(channels, "channel")} blocked"
+                channels == 0 -> plural(words, "word")
+                else -> "${plural(channels, "channel")}, ${plural(words, "word")}"
+            }
+            "$shorts · $filters"
+        }
+        SettingsPage.MUSIC_DOWNLOADS ->
+            (if (preferences.smartSizeMb > 0) "Smart downloads ${sizeLabel(preferences.smartSizeMb)}" else "Smart downloads off") +
+                " · lyrics " + (if (preferences.syncedLyrics) "on" else "off")
+        SettingsPage.SYNC -> when {
+            !sync.on -> "Off · your library on all devices"
+            sync.error != null -> "On · couldn't sync"
+            sync.lastSyncedAt > 0 -> "On · synced ${formatAgo(sync.lastSyncedAt, now)}"
+            else -> "On"
+        }
+        SettingsPage.BACKUP -> when {
+            importStatus != null -> importStatus
+            preferences.autoBackupEnabled && preferences.autoBackupFolder.isNotBlank() ->
+                "Daily backup on" + (if (preferences.lastAutoBackupAt > 0) " · ${formatAgo(preferences.lastAutoBackupAt, now)}" else "")
+            else -> "Backup file, daily backup, import"
+        }
+        SettingsPage.ASK -> when {
+            !preferences.askEnabled -> "Off · questions about a video"
+            !geminiHasKey -> "On · add your Gemini key"
+            else -> "On · answers in ${preferences.askLanguage}"
+        }
+        SettingsPage.GENERAL -> {
+            val theme = when (preferences.themeMode) {
+                ThemeMode.LIGHT -> "Light"
+                ThemeMode.DARK -> "Dark"
+                else -> "Match device"
+            }
+            "Theme: $theme · upload alerts " + (if (uploadAlerts.checked(preferences.uploadAlertsEnabled)) "on" else "off")
+        }
+        SettingsPage.ABOUT -> "Version ${updateState.installedCode} · " + aboutStatus(updateState)
+        SettingsPage.DIAGNOSTICS -> "Start times and numbers to copy"
+    }
+}
+
+/** About & updates' status in a few words (the page itself says more, [appUpdateStatus]). */
+private fun aboutStatus(state: com.example.update.UpdateUiState): String {
+    val looks = com.example.update.UpdateRule.looksForUpdates(state.installedCode)
+    return when {
+        !looks -> "built outside GitHub"
+        state.officialKey == false -> "signed with another key"
+        state.progress >= 0f -> "downloading the update"
+        state.installing -> "installing the update"
+        state.available -> "version ${state.latest?.versionCode} is available"
+        state.checkFailed -> "couldn't check just now"
+        state.aheadOfRelease -> "newer than the latest release"
+        state.nothingReleased && state.channel == com.example.update.UpdateChannel.STABLE && state.lastCheckAt > 0L -> "no release yet"
+        state.lastCheckAt > 0L -> "up to date"
+        else -> "not checked yet"
+    }
+}
+
+/**
+ * The slim line above the top list while an update is offered: "Version N is available" and
+ * Update (as the You tab's card); while it downloads or installs, how far it got.
+ */
+@Composable
+private fun UpdateLine(state: com.example.update.UpdateUiState, onUpdate: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .padding(start = SettingRowSpec.Edge, end = SettingRowSpec.Edge)
+            .testTag("settings_update_line")
+    ) {
+        Icon(
+            Icons.Default.SystemUpdate,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            if (state.busy) appUpdateStatus(state) else "Version ${state.latest?.versionCode} is available",
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (!state.busy) {
+            SettingTextAction(text = "Update", onClick = onUpdate, modifier = Modifier.testTag("settings_update_line_action"))
+        }
+    }
+}
+
+/** Ad shield: the counters with Reset counters, Block ads & trackers and SponsorBlock (a sheet). */
+@Composable
+private fun AdShieldCard(
+    preferences: ShieldPreferencesState,
+    blockCounts: BlockCounts,
+    onResetCounts: () -> Unit,
+    onToggleAdBlock: (Boolean) -> Unit,
+    onOpenSponsorBlock: () -> Unit
+) {
+    SettingsSectionCard(title = null) {
+        // Not a row: the counters are centred.
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = SettingRowSpec.Edge, end = SettingRowSpec.Edge, top = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            StatBlock(value = formatCount(blockCounts.ads.toLong()), label = "ads blocked")
+            StatBlock(value = formatCount(blockCounts.requests.toLong()), label = "requests blocked")
+        }
+        // The label ends where the switches below end.
+        TextButton(
+            onClick = onResetCounts,
+            modifier = Modifier
+                .align(Alignment.End)
+                .padding(end = SettingRowSpec.Edge - SettingRowSpec.ButtonInset)
+                .testTag("reset_counts_button")
+        ) { Text("Reset counters", modifier = Modifier.flareTint()) }
+        SettingFullDivider()
+        SettingSwitchRow(
+            icon = Icons.Default.Shield,
+            title = "Block ads & trackers",
+            subtitle = "Stops video ads, ad slots and trackers",
+            checked = preferences.adBlockEnabled,
+            onCheckedChange = onToggleAdBlock,
+            testTag = "setting_adblock_switch"
+        )
+        SettingDivider()
+        // On/off and each category's Skip / Button / Off, in a sheet (SponsorBlockSheet).
+        SettingValueRow(
+            icon = Icons.Default.FastForward,
+            title = "SponsorBlock",
+            subtitle = "Skips sponsors, intros and other parts viewers marked",
+            value = if (preferences.sponsorSkipEnabled) "On" else "Off",
+            active = preferences.sponsorSkipEnabled,
+            onClick = onOpenSponsorBlock,
+            testTag = "setting_sponsor_row"
+        )
+    }
+}
+
+/**
+ * Backup & restore: Export backup, one Import that takes a StreamShield backup (handed on to Merge
+ * / Replace) or another app's file, Daily backup and the NewPipe export. (Until December 2026 the
+ * backup file had an Import button of its own beside this Import row.)
+ */
+@Composable
+private fun BackupCard(
+    preferences: ShieldPreferencesState,
+    onExportBackup: () -> Unit,
+    onToggleAutoBackup: (Boolean) -> Unit,
+    onChooseBackupFolder: () -> Unit,
+    onBackupNow: () -> Unit,
+    onImport: () -> Unit,
+    importStatus: String?,
+    onExportNewPipe: () -> Unit
+) {
+    SettingsSectionCard(title = null) {
+        SettingRow(
+            icon = Icons.Default.ImportExport,
+            title = "Export backup",
+            subtitle = "Your library, history and settings in one file, for a new phone",
+            modifier = Modifier
+                .clickable(role = Role.Button, onClick = onExportBackup)
+                .testTag("backup_export")
+        )
+        SettingDivider()
+        SettingRow(
+            icon = Icons.Default.FileUpload,
+            title = "Import",
+            subtitle = importStatus ?: IMPORT_ROW_TEXT,
+            modifier = Modifier
+                .clickable(role = Role.Button, enabled = importStatus == null, onClick = onImport)
+                .testTag("setting_import_row")
+        )
+        SettingDivider()
+        SettingSwitchRow(
+            icon = Icons.Default.Backup,
+            title = "Daily backup",
+            subtitle = if (preferences.autoBackupFolder.isBlank()) "Choose a folder once"
+            else "To ${BackupFolder.displayName(preferences.autoBackupFolder).substringAfterLast('/')}" +
+                (if (preferences.lastAutoBackupAt > 0) " · ${formatAgo(preferences.lastAutoBackupAt)}" else "") +
+                " · newest ${BackupFolder.KEEP} kept",
+            checked = preferences.autoBackupEnabled && preferences.autoBackupFolder.isNotBlank(),
+            onCheckedChange = { on ->
+                if (on && preferences.autoBackupFolder.isBlank()) onChooseBackupFolder() else onToggleAutoBackup(on)
+            },
+            testTag = "backup_auto_switch"
+        )
+        if (preferences.autoBackupFolder.isNotBlank()) {
+            SettingActions {
+                TextButton(onClick = onChooseBackupFolder) { Text("Change folder", modifier = Modifier.flareTint()) }
+                TextButton(onClick = onBackupNow) { Text("Back up now", modifier = Modifier.flareTint()) }
+            }
+        }
+        SettingDivider()
+        SettingRow(
+            icon = Icons.Default.SaveAlt,
+            title = "Export subscriptions for NewPipe",
+            subtitle = "A file NewPipe, Tubular, PipePipe, LibreTube and FreeTube can import",
+            modifier = Modifier
+                .clickable(role = Role.Button, onClick = onExportNewPipe)
+                .testTag("setting_export_newpipe_row")
+        )
+    }
+}
+
+/** What the Import row takes (it also takes the app's own backups). */
+internal const val IMPORT_ROW_TEXT = "A StreamShield backup, or Google Takeout, NewPipe, LibreTube, FreeTube and others"
+
+/** General: the theme (chips) and New upload alerts. */
+@Composable
+private fun GeneralCard(
+    themeMode: String,
+    onSetThemeMode: (String) -> Unit,
+    uploadAlertsEnabled: Boolean,
+    uploadAlerts: UploadAlertsUi,
+    onToggleUploadAlerts: (Boolean) -> Unit,
+    onOpenNotificationSettings: () -> Unit
+) {
+    var alertsInfo by rememberSaveable { mutableStateOf(false) }
+    SettingsSectionCard(title = null) {
+        // Its own icon: the sleep timer has the moon.
+        SettingRow(title = "Theme", icon = Icons.Default.Contrast)
+        SettingBlock {
+            // "Match device" gets more room (it wrapped on a 360 dp phone); all as high as the highest.
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)
+            ) {
+                listOf(
+                    ThemeMode.SYSTEM to "Match device",
+                    ThemeMode.LIGHT to "Light",
+                    ThemeMode.DARK to "Dark"
+                ).forEach { (mode, label) ->
+                    val selected = themeMode == mode
+                    ChoiceChip(
+                        label = label,
+                        selected = selected,
+                        modifier = Modifier
+                            .weight(if (mode == ThemeMode.SYSTEM) 1.5f else 1f)
+                            .fillMaxHeight()
+                            .selectable(selected = selected, role = Role.RadioButton) { onSetThemeMode(mode) }
+                            .testTag("setting_theme_$mode")
+                    )
+                }
+            }
+        }
+        SettingDivider()
+        // "New upload alerts" for starred channels (off by default). The switch is on only while
+        // alerts can work; with notifications turned off in Android it says so and links there.
+        SettingSwitchRow(
+            icon = Icons.Default.NotificationsActive,
+            title = "New upload alerts",
+            subtitle = uploadAlerts.subtitle(uploadAlertsEnabled),
+            checked = uploadAlerts.checked(uploadAlertsEnabled),
+            onCheckedChange = onToggleUploadAlerts,
+            testTag = "setting_upload_alerts",
+            actionLink = if (uploadAlerts.blocked(uploadAlertsEnabled)) "Open settings" else null,
+            onActionLink = onOpenNotificationSettings,
+            learnMore = { alertsInfo = true }
+        )
+    }
+    if (alertsInfo) InfoDialog(title = "New upload alerts", text = UPLOAD_ALERTS_INFO_TEXT, onDismiss = { alertsInfo = false })
+}
+
 /** "Learn more" for "Show dislike count": who is asked, what it learns, how good the numbers are. */
 internal const val RETURN_DISLIKE_INFO_TEXT =
     "YouTube hides dislike counts. When this is on, StreamShield asks Return YouTube Dislike " +
@@ -694,23 +1013,36 @@ internal const val RETURN_DISLIKE_INFO_TEXT =
         "sent, and your own likes and dislikes are never sent. Counts are kept on the phone for an hour. " +
         "Off by default."
 
-/** A choice among a few (theme, smart download size, SponsorBlock's modes); the chosen one in the logo's colours. */
+/**
+ * A choice among a few (theme, smart download size, SponsorBlock's modes). The chosen one is
+ * YouTube's inverted chip, as Home's chips: white with near-black text on dark, near-black with
+ * cream text on light (until December 2026 a wash of the logo's gradient).
+ */
 @Composable
 internal fun ChoiceChip(label: String, selected: Boolean, modifier: Modifier) {
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val container = when {
+        selected -> MaterialTheme.colorScheme.onSurface
+        dark -> SettingsChipDark
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val content = when {
+        !selected -> MaterialTheme.colorScheme.onSurface
+        dark -> ObsidianBg
+        else -> MaterialTheme.colorScheme.surface
+    }
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = if (selected) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        modifier = modifier.then(if (selected) Modifier.flareBackground(RoundedCornerShape(12.dp)) else Modifier)
+        color = container,
+        contentColor = content,
+        modifier = modifier
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp)) {
-            // The gradient spans the label itself.
             Text(
                 label,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                textAlign = TextAlign.Center,
-                modifier = if (selected) Modifier.flareTint() else Modifier
+                textAlign = TextAlign.Center
             )
         }
     }
@@ -749,34 +1081,6 @@ internal fun dislikesLine(d: DislikeCounts?, music: Boolean): String? {
         "${d.leftOut} left out ($rule)."
 }
 
-/**
- * Subscriptions: "New upload alerts" for starred channels (off by default). The switch is on only
- * while alerts can work; with notifications turned off in Android it says so and links there.
- */
-@Composable
-private fun SubscriptionsSettingsCard(
-    enabled: Boolean,
-    ui: UploadAlertsUi,
-    onToggle: (Boolean) -> Unit,
-    onOpenNotificationSettings: () -> Unit
-) {
-    var info by rememberSaveable { mutableStateOf(false) }
-    SettingsSectionCard(title = "Subscriptions") {
-        SettingSwitchRow(
-            icon = Icons.Default.NotificationsActive,
-            title = "New upload alerts",
-            subtitle = ui.subtitle(enabled),
-            checked = ui.checked(enabled),
-            onCheckedChange = onToggle,
-            testTag = "setting_upload_alerts",
-            actionLink = if (ui.blocked(enabled)) "Open settings" else null,
-            onActionLink = onOpenNotificationSettings,
-            learnMore = { info = true }
-        )
-    }
-    if (info) InfoDialog(title = "New upload alerts", text = UPLOAD_ALERTS_INFO_TEXT, onDismiss = { info = false })
-}
-
 /** "Learn more" for upload alerts: what is checked, how often, what it costs, Android's limits. */
 internal const val UPLOAD_ALERTS_INFO_TEXT =
     "About once an hour while your phone is on Wi-Fi, StreamShield reads the public upload feed of each " +
@@ -803,16 +1107,22 @@ internal const val LYRICS_INFO_TEXT =
 internal const val UPLOAD_ALERTS_BLOCKED_TEXT =
     "Turn on notifications for StreamShield in Android settings to get alerts for new uploads."
 
-/** Smart download size and refresh, the up-next cache, and the remembered download qualities. */
+/**
+ * Music & downloads: smart download size and refresh, the up-next cache and synced lyrics (the
+ * three music features, in three places until December 2026). The Downloads screen's gear opens
+ * this page.
+ */
 @Composable
 private fun DownloadsCard(
     preferences: ShieldPreferencesState,
     onSetSmartSize: (Int) -> Unit,
     onRefreshSmart: () -> Unit,
-    onToggleUpNextCache: (Boolean) -> Unit
+    onToggleUpNextCache: (Boolean) -> Unit,
+    onToggleSyncedLyrics: (Boolean) -> Unit,
+    onLyricsInfo: () -> Unit
 ) {
     var upNextInfo by rememberSaveable { mutableStateOf(false) }
-    SettingsSectionCard(title = "Downloads") {
+    SettingsSectionCard(title = null) {
         SettingRow(
             icon = Icons.Default.AutoAwesome,
             title = "Smart downloads",
@@ -863,6 +1173,16 @@ private fun DownloadsCard(
             onCheckedChange = onToggleUpNextCache,
             testTag = "setting_up_next_cache_switch",
             learnMore = { upNextInfo = true }
+        )
+        SettingDivider()
+        SettingSwitchRow(
+            icon = Icons.Default.Lyrics,
+            title = "Synced lyrics",
+            subtitle = "A Lyrics button on songs; lines follow the music",
+            checked = preferences.syncedLyrics,
+            onCheckedChange = onToggleSyncedLyrics,
+            testTag = "setting_synced_lyrics_switch",
+            learnMore = onLyricsInfo
         )
     }
     if (upNextInfo) {
@@ -1066,16 +1386,11 @@ internal fun diagnosticsText(header: String, items: List<DiagnosticItem>): Strin
 }
 
 /**
- * Diagnostics, last in Settings and folded into one row: the "Show start time" switch and the
- * numbers above ([diagnosticItems]), with Copy so they can be shared from the phone.
- *
- * Being the last item, it opens below the bottom of the screen: a list keeps its place, so the
- * card grew out of sight and the tap seemed to do nothing but turn the chevron. Opening it
- * therefore scrolls the card into view (all of it, or its top when it is taller than the
- * screen). The numbers fade in at full height rather than unfolding, so the list can scroll to
- * them at once: a scroll that runs into the end of a still-growing list is cut short.
+ * The Diagnostics page: Copy first (the numbers under a header saying which build, phone, Android
+ * and WebView they come from and which builds the phone takes: [AppReport.diagnosticsHeader] with
+ * [settingsLine] and [updatesLine]), then the "Show start time" switch, then the numbers
+ * ([diagnosticItems]). Until December 2026 this was a folded row at the very end of Settings.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DiagnosticsCard(
     lastStart: StartDiagnostics?,
@@ -1100,94 +1415,21 @@ private fun DiagnosticsCard(
     sponsor: SponsorDiagnostics? = null,
     subscriptions: List<Pair<String, String>> = emptyList()
 ) {
-    var open by rememberSaveable { mutableStateOf(false) }
-    // Counts taps that opened the card. Not saved: a card still open when it is scrolled back
-    // to (composed again) must not pull the list to itself.
-    var opened by remember { mutableIntStateOf(0) }
-    val requester = remember { BringIntoViewRequester() }
-    LaunchedEffect(opened) {
-        if (opened == 0) return@LaunchedEffect
-        // This starts after the composition that added the numbers; a frame later they are
-        // laid out, and the card's size includes them.
-        withFrameNanos {}
-        if (open) requester.bringIntoView()
-    }
-    val turn by animateFloatAsState(if (open) 180f else 0f, label = "diagnosticsChevron")
-    SettingsSectionCard(title = null, modifier = Modifier.bringIntoViewRequester(requester)) {
-        SettingRow(
-            icon = Icons.Default.Analytics,
-            title = "Diagnostics",
-            subtitle = "Start times and other numbers",
-            modifier = Modifier
-                .clickable(role = Role.Button, onClickLabel = if (open) "Collapse" else "Expand") {
-                    open = !open
-                    if (open) opened++
-                }
-                .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }
-                .testTag("settings_diagnostics_row"),
-            trailing = {
-                Icon(
-                    Icons.Default.ExpandMore,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.rotate(turn)
-                )
-            }
-        )
-        AnimatedVisibility(
-            visible = open,
-            // Full height at once (see above); closing still folds it away.
-            enter = fadeIn(),
-            exit = shrinkVertically() + fadeOut()
-        ) {
-            Column {
-                SettingDivider()
-                SettingSwitchRow(
-                    icon = Icons.Default.AvTimer,
-                    title = "Show start time",
-                    subtitle = "A note when a video starts: how long it took, ads removed",
-                    checked = showStartTime,
-                    onCheckedChange = onToggleShowStartTime,
-                    testTag = "setting_show_start_time_switch"
-                )
-                SettingFullDivider()
-                DiagnosticsData(
-                    diagnosticItems(
-                        lastStart, pipStats, tapFixes, autoplay, upNext, fallback, recStats, askTrace, recentBlocked, sync, crashes,
-                        botChecks = botChecks, quality = qualityLine, sponsor = sponsor, subscriptions = subscriptions,
-                        lyrics = lyricsLine
-                    ),
-                    settingsLine = settingsLine,
-                    updatesLine = updatesLine
-                )
-            }
-        }
-    }
-}
-
-/**
- * The numbers, across the card (they need the width): not on the rows' text column. The first
- * heading shares its line with Copy, which copies them under a header saying which build, phone,
- * Android and WebView they come from and which builds the phone takes ([AppReport.header], with
- * [settingsLine] and [updatesLine]).
- */
-@Composable
-private fun DiagnosticsData(items: List<DiagnosticItem>, settingsLine: String, updatesLine: String) {
+    val items = diagnosticItems(
+        lastStart, pipStats, tapFixes, autoplay, upNext, fallback, recStats, askTrace, recentBlocked, sync, crashes,
+        botChecks = botChecks, quality = qualityLine, sponsor = sponsor, subscriptions = subscriptions,
+        lyrics = lyricsLine
+    )
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    Column(modifier = Modifier.fillMaxWidth().padding(start = SettingRowSpec.Edge, end = SettingRowSpec.Edge, bottom = 8.dp)) {
-        val first = items.firstOrNull() as? DiagnosticItem.Heading
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Text(
-                text = first?.text.orEmpty(),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f)
-            )
-            SettingTextAction(
-                text = "Copy",
-                onClick = {
+    SettingsSectionCard(title = null) {
+        SettingRow(
+            icon = Icons.Default.ContentCopy,
+            title = "Copy diagnostics",
+            subtitle = "With the version, phone and Android, to share",
+            modifier = Modifier
+                .clickable(role = Role.Button) {
                     fun copy(info: AppInfo) {
                         clipboard.setText(AnnotatedString(diagnosticsText(AppReport.diagnosticsHeader(info, settingsLine, updatesLine), items)))
                         // Android 13 and later show their own note when something is copied.
@@ -1201,14 +1443,33 @@ private fun DiagnosticsData(items: List<DiagnosticItem>, settingsLine: String, u
                     } else {
                         scope.launch { copy(withContext(Dispatchers.IO) { AppReport.info(context) }) }
                     }
-                },
-                modifier = Modifier.testTag("diagnostics_copy")
-            )
-        }
-        items.drop(if (first != null) 1 else 0).forEach { item ->
+                }
+                .testTag("diagnostics_copy")
+        )
+        SettingDivider()
+        SettingSwitchRow(
+            icon = Icons.Default.AvTimer,
+            title = "Show start time",
+            subtitle = "A note when a video starts: how long it took, ads removed",
+            checked = showStartTime,
+            onCheckedChange = onToggleShowStartTime,
+            testTag = "setting_show_start_time_switch"
+        )
+        SettingFullDivider()
+        DiagnosticsData(items)
+    }
+}
+
+/** The numbers, across the card (they need the width): not on the rows' text column. */
+@Composable
+private fun DiagnosticsData(items: List<DiagnosticItem>) {
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    Column(modifier = Modifier.fillMaxWidth().padding(start = SettingRowSpec.Edge, end = SettingRowSpec.Edge, top = 8.dp, bottom = 8.dp)) {
+        items.forEachIndexed { i, item ->
             when (item) {
                 is DiagnosticItem.Heading -> {
-                    Spacer(modifier = Modifier.height(10.dp))
+                    if (i > 0) Spacer(modifier = Modifier.height(10.dp))
                     Text(
                         text = item.text,
                         style = MaterialTheme.typography.labelMedium,
@@ -1297,9 +1558,10 @@ private fun AskSettingsCard(
 ) {
     val context = LocalContext.current
     var info by rememberSaveable { mutableStateOf(false) }
-    SettingsSectionCard(title = "Ask") {
+    // No title: the page's (Ask) says it.
+    SettingsSectionCard(title = null) {
         SettingSwitchRow(
-            // The ✦ of the button under videos, in the logo's gradient as every row icon.
+            // The ✦ of the button under videos, plain as every row icon.
             icon = AskSparkleIcon,
             title = "Ask about videos",
             subtitle = "Summaries, quizzes and answers by Gemini",
@@ -1405,7 +1667,7 @@ internal fun appUpdateStatus(state: com.example.update.UpdateUiState, now: Long 
 }
 
 /**
- * Settings' "App" card: this version with its commit, "Check for updates" (once a day, from
+ * About & updates: this version with its commit, "Check for updates" (once a day, from
  * GitHub), "Test builds" (every push instead of numbered releases) and Check now / Update, and a
  * note from StreamShield when there is one (also on the You tab). Builds made elsewhere than
  * GitHub (versionCode 1) do not look for updates, and a copy signed with another key is not
@@ -1424,7 +1686,7 @@ private fun AppUpdateCard(
 ) {
     val looks = com.example.update.UpdateRule.looksForUpdates(state.installedCode)
     val otherKey = looks && state.officialKey == false
-    SettingsSectionCard(title = "App") {
+    SettingsSectionCard(title = null) {
         val status = appUpdateStatus(state)
         SettingRow(
             icon = Icons.Default.SystemUpdate,
@@ -1487,14 +1749,16 @@ private fun AppUpdateCard(
 @Composable
 private fun StatBlock(value: String, label: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(text = value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, modifier = Modifier.flareTint())
+        Text(text = value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Text(text = label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 /**
  * A Settings card: its title on the icon column, then rows that carry their own 16 dp edges (so
- * a row's ripple spans the card). Without a [title] the first row heads the card.
+ * a row's ripple spans the card). Without a [title] the first row heads the card. On dark, a fill a
+ * little above black ([SettingsCardDark]) and no shadow (a shadow cannot show on black); on the
+ * light cream, the cream with a soft shadow.
  */
 @Composable
 internal fun SettingsSectionCard(
@@ -1502,12 +1766,15 @@ internal fun SettingsSectionCard(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
+            containerColor = if (dark) SettingsCardDark else MaterialTheme.colorScheme.surface,
+            // Given, not matched: Material picks text colours by exact container colour.
+            contentColor = MaterialTheme.colorScheme.onSurface
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (dark) 0.dp else 3.dp),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
@@ -1516,14 +1783,11 @@ internal fun SettingsSectionCard(
                 .padding(vertical = 8.dp)
         ) {
             if (title != null) {
-                // Padding before the gradient, so it spans the text and not the space around it.
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .padding(start = SettingRowSpec.Edge, end = SettingRowSpec.Edge, top = 8.dp, bottom = 4.dp)
-                        .flareTint()
+                    modifier = Modifier.padding(start = SettingRowSpec.Edge, end = SettingRowSpec.Edge, top = 8.dp, bottom = 4.dp)
                 )
             }
             content()

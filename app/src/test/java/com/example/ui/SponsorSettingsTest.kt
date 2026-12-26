@@ -21,6 +21,7 @@ import com.example.engine.SponsorMode
 import com.example.ui.screens.DiagnosticItem
 import com.example.ui.screens.PipStats
 import com.example.ui.screens.SPONSOR_PRIVACY_NOTE
+import com.example.ui.screens.SettingsPage
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.diagnosticItems
 import org.junit.Assert.assertEquals
@@ -49,6 +50,7 @@ class SponsorSettingsTest {
         compose.setContent {
             MaterialTheme {
                 SettingsScreen(
+                    startPage = SettingsPage.AD_SHIELD,
                     preferences = preferences,
                     blockCounts = BlockCounts(),
                     lastStart = null,
@@ -68,7 +70,6 @@ class SponsorSettingsTest {
                     onSetSmartSize = {},
                     onRefreshSmart = {},
                     onExportBackup = {},
-                    onImportBackup = {},
                     onToggleAutoBackup = {},
                     onChooseBackupFolder = {},
                     onBackupNow = {},

@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performScrollToNode
 import com.example.data.ShieldPreferencesState
 import com.example.ui.screens.PipStats
 import com.example.ui.screens.RETURN_DISLIKE_INFO_TEXT
+import com.example.ui.screens.SettingsPage
 import com.example.ui.screens.SettingsScreen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -40,6 +41,7 @@ class DislikeSettingsTest {
         compose.setContent {
             MaterialTheme {
                 SettingsScreen(
+                    startPage = SettingsPage.PLAYBACK,
                     preferences = preferences,
                     blockCounts = BlockCounts(),
                     lastStart = null,
@@ -59,7 +61,6 @@ class DislikeSettingsTest {
                     onSetSmartSize = {},
                     onRefreshSmart = {},
                     onExportBackup = {},
-                    onImportBackup = {},
                     onToggleAutoBackup = {},
                     onChooseBackupFolder = {},
                     onBackupNow = {}

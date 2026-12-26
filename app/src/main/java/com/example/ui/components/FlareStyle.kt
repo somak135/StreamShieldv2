@@ -19,7 +19,6 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
@@ -28,44 +27,50 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import com.example.ui.theme.Flare
+import androidx.compose.ui.graphics.luminance
+import com.example.ui.theme.SwitchOffOutlineDark
+import com.example.ui.theme.SwitchOffOutlineLight
+import com.example.ui.theme.SwitchOffTrackDark
+import com.example.ui.theme.SwitchOffTrackLight
 
-/**
- * The logo's gradient, gold to orchid, for the theme in use: the logo's own colours on dark,
- * deepened on the light cream so text and small icons stay visible (the owner's choice for
- * Settings, December 2026: every coloured piece in the logo's gradient).
+/*
+ * The app's accent in one place ("One coral", the owner's choice of 26 Dec 2026). Until then
+ * every coloured piece (links, values, buttons, switches) was painted with the logo's gradient;
+ * now they are one solid coral, the theme's primary, and the logo is the only gradient left. The
+ * names stay (flareTint has about 50 uses); icons and titles in Settings are no longer tinted at
+ * all (plain text colour, as in the YouTube app).
  */
+
+/** The accent's colours, kept as a list for the few that drew a gradient: one solid colour now. */
 val flareColors: List<Color>
-    @Composable @ReadOnlyComposable get() = listOf(Flare.gold, Flare.peach, Flare.coral, Flare.pink, Flare.orchid)
+    @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.primary.let { listOf(it, it) }
 
 /**
- * Paints what this element draws (an icon, a text) with the logo's gradient, left to right as
- * the logo runs: the content is drawn in a layer of its own, then the gradient over it only
- * where it drew (SrcAtop). The content's own colour does not matter, as long as it is opaque.
+ * Paints what this element draws (a link, a value, a check mark) in the accent: the content is
+ * drawn in a layer of its own, then the colour over it only where it drew (SrcAtop). The
+ * content's own colour does not matter, as long as it is opaque.
  */
 @Composable
 fun Modifier.flareTint(): Modifier {
-    val colors = flareColors
+    val color = MaterialTheme.colorScheme.primary
     return this
         .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
         .drawWithContent {
             drawContent()
-            drawRect(Brush.horizontalGradient(colors), blendMode = BlendMode.SrcAtop)
+            drawRect(color, blendMode = BlendMode.SrcAtop)
         }
 }
 
-/** A faint wash of the logo's gradient behind a selected option. */
+/** A faint wash of the accent behind a selected option. */
 @Composable
-fun Modifier.flareBackground(shape: Shape, alpha: Float = 0.2f): Modifier {
-    val colors = flareColors.map { it.copy(alpha = alpha) }
-    return this.background(Brush.horizontalGradient(colors), shape)
-}
+fun Modifier.flareBackground(shape: Shape, alpha: Float = 0.2f): Modifier =
+    this.background(MaterialTheme.colorScheme.primary.copy(alpha = alpha), shape)
 
 /**
- * A switch in the logo's colours: on, the track is the logo's gradient and the knob white; off,
- * as Material's (a grey track with an outline and a small knob). Material's size (52 x 32 dp,
- * a 48 dp touch target) and semantics (a toggleable with the Switch role, so tests and
- * TalkBack see a switch).
+ * A switch in the accent: on, a solid coral track and a white knob; off, a dark (or cream) track
+ * with an outline and a small knob that keep 3:1 or more against the card (Material's outline was
+ * 2:1 on black). Material's size (52 x 32 dp, a 48 dp touch target) and semantics (a toggleable
+ * with the Switch role, so tests and TalkBack see a switch).
  */
 @Composable
 fun FlareSwitch(
@@ -74,9 +79,10 @@ fun FlareSwitch(
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
-    val colors = flareColors
-    val offTrack = MaterialTheme.colorScheme.surfaceContainerHighest
-    val outline = MaterialTheme.colorScheme.outline
+    val onTrack = MaterialTheme.colorScheme.primary
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val offTrack = if (dark) SwitchOffTrackDark else SwitchOffTrackLight
+    val outline = if (dark) SwitchOffOutlineDark else SwitchOffOutlineLight
     val progress by animateFloatAsState(if (checked) 1f else 0f, tween(SWITCH_MS), label = "flareSwitch")
     Box(
         contentAlignment = Alignment.Center,
@@ -106,7 +112,7 @@ fun FlareSwitch(
                             alpha = 1f - progress
                         )
                     }
-                    if (progress > 0f) drawRoundRect(Brush.horizontalGradient(colors), cornerRadius = radius, alpha = progress)
+                    if (progress > 0f) drawRoundRect(onTrack, cornerRadius = radius, alpha = progress)
                     val knob = (8.dp + (12.dp - 8.dp) * progress).toPx()
                     val x = 16.dp.toPx() + (size.width - 32.dp.toPx()) * progress
                     drawCircle(lerp(outline, Color.White, progress), knob, Offset(x, size.height / 2f))

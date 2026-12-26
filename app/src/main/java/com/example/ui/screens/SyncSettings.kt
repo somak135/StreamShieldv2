@@ -137,7 +137,7 @@ internal const val CONTINUE_OFFERS_DESCRIPTION = "A card on Home and You for a v
 /** Off: what sync does (the owner's wording). */
 internal const val SYNC_OFF_DESCRIPTION = "History, subscriptions, likes and playlists across your devices, encrypted"
 
-internal const val SYNC_INVITE_HELP = "On the other phone: Settings → Sync → Join, then scan this code"
+internal const val SYNC_INVITE_HELP = "On the other phone: Settings → Sync → I already sync on another device, then scan this code"
 
 /** "Learn more" under Post box: what it is and what it can see (SPEC 7). */
 internal const val POST_BOX_INFO_TEXT =
@@ -170,7 +170,9 @@ internal fun SyncSettingsCard(
     buildServerUrl: String,
     actions: SyncSettingsActions,
     /** "Continue from other devices" (shown while syncing). */
-    continueOffers: Boolean = true
+    continueOffers: Boolean = true,
+    /** The card's title; null on the Sync page, whose own title says it. */
+    title: String? = "Sync"
 ) {
     var inviteSheet by rememberSaveable { mutableStateOf(false) }
     var devicesSheet by rememberSaveable { mutableStateOf(false) }
@@ -180,7 +182,7 @@ internal fun SyncSettingsCard(
     var setUpOpen by rememberSaveable { mutableStateOf(false) }
     val now = System.currentTimeMillis()
 
-    SettingsSectionCard(title = "Sync") {
+    SettingsSectionCard(title = title) {
         if (!state.on) {
             SettingRow(
                 icon = Icons.Default.Sync,

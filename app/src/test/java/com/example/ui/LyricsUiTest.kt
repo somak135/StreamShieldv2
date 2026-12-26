@@ -30,6 +30,7 @@ import com.example.ui.components.LyricsTexts
 import com.example.ui.components.NowPlayingDownloadStrip
 import com.example.ui.screens.LYRICS_INFO_TEXT
 import com.example.ui.screens.PipStats
+import com.example.ui.screens.SettingsPage
 import com.example.ui.screens.SettingsScreen
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -200,6 +201,7 @@ class LyricsUiTest {
         compose.setContent {
             MaterialTheme {
                 SettingsScreen(
+                    startPage = SettingsPage.MUSIC_DOWNLOADS,
                     preferences = ShieldPreferencesState(),
                     blockCounts = BlockCounts(ads = 0, requests = 0),
                     lastStart = null,
@@ -220,7 +222,6 @@ class LyricsUiTest {
                     onRefreshSmart = {},
                     onToggleUpNextCache = {},
                     onExportBackup = {},
-                    onImportBackup = {},
                     onToggleAutoBackup = {},
                     onChooseBackupFolder = {},
                     onBackupNow = {}
@@ -243,6 +244,7 @@ class LyricsUiTest {
         compose.setContent {
             MaterialTheme {
                 SettingsScreen(
+                    startPage = SettingsPage.MUSIC_DOWNLOADS,
                     preferences = ShieldPreferencesState(syncedLyrics = false),
                     blockCounts = BlockCounts(ads = 0, requests = 0),
                     lastStart = null,
@@ -262,7 +264,6 @@ class LyricsUiTest {
                     onRefreshSmart = {},
                     onToggleUpNextCache = {},
                     onExportBackup = {},
-                    onImportBackup = {},
                     onToggleAutoBackup = {},
                     onChooseBackupFolder = {},
                     onBackupNow = {}

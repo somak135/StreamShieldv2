@@ -3132,8 +3132,10 @@ const askLook = (page) => page.evaluate(() => {
         intro: window.__streamShield.internals.askIntro()
     };
 });
-const LIGHT_FLARE = ['rgb(162, 107, 18)', 'rgb(180, 90, 30)', 'rgb(200, 71, 58)', 'rgb(192, 58, 112)', 'rgb(155, 77, 181)'];
-const DARK_FLARE = ['rgb(255, 218, 140)', 'rgb(255, 178, 118)', 'rgb(255, 136, 111)', 'rgb(241, 108, 158)', 'rgb(215, 123, 230)'];
+// The app's one accent ("One coral", 26 Dec 2026): every stop the same coral, the deeper one on
+// the cream (CoralLight) and the bright one on black (CoralDark). It was the logo's gradient.
+const LIGHT_FLARE = Array(5).fill('rgb(198, 62, 47)');
+const DARK_FLARE = Array(5).fill('rgb(255, 116, 88)');
 const sameList = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // Waits for the ✦'s entrance and returns what it looked like as it started.
 const awaitIntro = (page, timeout = 5000) => page.waitForFunction(() => {
@@ -3183,9 +3185,9 @@ console.log('Ask about this video: the ✦ button');
     const look = await askLook(page);
     check('the ✦ waits hidden for its entrance (no first frame yet)', sameList(look.classes, ['ss-ask-pending']) &&
         look.star.opacity === '0' && look.disc.opacity === '0' && look.intro.how === '', look);
-    check('the star is filled with the logo\'s gradient, the text colour as its fallback',
+    check('the star is filled with the accent (#ss-ask-flare), the text colour as its fallback',
         /^url\("?#ss-ask-flare"?\) rgb\(15, 15, 15\)$/.test(look.fill) && look.fillAttr === 'url(#ss-ask-flare) currentColor', look.fill);
-    check('the gradient runs gold to orchid in the deepened colours on the cream (the default)', sameList(look.stops, LIGHT_FLARE) &&
+    check('the star is the deeper coral on the cream (the default)', sameList(look.stops, LIGHT_FLARE) &&
         sameList(look.offsets, ['0', '0.25', '0.5', '0.75', '1']), look.stops);
     check('a disc behind the star: 40 px round on a 40 px button, under the icon', look.disc.width === '40px' &&
         look.disc.height === '40px' && look.disc.radius === '50%' && look.disc.z === '-1' && look.disc.content === '""', look.disc);
@@ -3217,7 +3219,7 @@ console.log('Ask about this video: the ✦ button');
         root.classList.remove('ss-black');
         return { black };
     });
-    check('on a black page (html.ss-black) the logo\'s own colours', sameList(themes.black, DARK_FLARE), themes);
+    check('on a black page (html.ss-black) the bright coral', sameList(themes.black, DARK_FLARE), themes);
     await page.emulateMedia({ colorScheme: 'dark' });
     const unmarked = await page.evaluate(() => {
         const stops = () => Array.from(document.querySelectorAll('#ss-ask-flare stop')).map((s) => getComputedStyle(s).stopColor);
@@ -3228,7 +3230,7 @@ console.log('Ask about this video: the ✦ button');
         return { dark, cream };
     });
     await page.emulateMedia({ colorScheme: 'light' });
-    check('a dark page not marked yet follows prefers-color-scheme; a cream page stays deepened',
+    check('a dark page not marked yet follows prefers-color-scheme; a cream page keeps the deeper coral',
         sameList(unmarked.dark, DARK_FLARE) && sameList(unmarked.cream, LIGHT_FLARE), unmarked);
     await page.evaluate(() => { window.__bridgeLog.length = 0; document.getElementById('ss-ask-button').click(); });
     const log = await page.evaluate(() => ({ asks: window.__bridgeLog.filter((e) => e[0] === 'ask'), rowClicks: window.__rowClicks }));

@@ -39,6 +39,7 @@ import com.example.ui.screens.SYNC_ADD_COMPUTER_HELP
 import com.example.ui.screens.SYNC_CHECK_HELP
 import com.example.ui.screens.SYNC_INVITE_HELP
 import com.example.ui.screens.SYNC_OFF_DESCRIPTION
+import com.example.ui.screens.SettingsPage
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SyncSettingsActions
 import com.example.ui.screens.localHistoryLine
@@ -120,10 +121,11 @@ class SyncSettingsTest {
                     onClose = {}, onToggleAdBlock = {}, onToggleSponsorSkip = {}, onToggleBackgroundPlay = {},
                     onToggleAutoPip = {}, onOpenSpeedSheet = {}, onSetThemeMode = {}, onResetCounts = {},
                     onToggleAutoplay = {}, onToggleShowStartTime = {}, onSetSmartSize = {}, onRefreshSmart = {},
-                    onExportBackup = {}, onImportBackup = {}, onToggleAutoBackup = {},
+                    onExportBackup = {}, onToggleAutoBackup = {},
                     onChooseBackupFolder = {}, onBackupNow = {},
                     sync = state,
-                    syncActions = actions
+                    syncActions = actions,
+                    startPage = SettingsPage.SYNC
                 )
             }
         }
@@ -143,14 +145,15 @@ class SyncSettingsTest {
     )
 
     @Test
-    fun `the Sync card sits after the App card and before Diagnostics`() {
+    fun `Sync has its own page, called Sync, and heads the top list's second group`() {
         show(SyncUiState())
-        scrollTo("setting_app_version")
-        val app = compose.onNodeWithTag("setting_app_version").getUnclippedBoundsInRoot().top
-        assertTrue(compose.onNodeWithTag("setting_sync_row").getUnclippedBoundsInRoot().top > app)
-        scrollTo("settings_diagnostics_row")
-        val diagnostics = compose.onNodeWithTag("settings_diagnostics_row").getUnclippedBoundsInRoot().top
-        assertTrue(diagnostics > compose.onNodeWithTag("setting_sync_row").getUnclippedBoundsInRoot().top)
+        compose.onNodeWithTag("settings_title").assertTextEquals("Sync")
+        // The page's title says it: no card title "Sync" under it.
+        compose.onAllNodesWithText("Sync").assertCountEquals(1)
+        assertEquals(SettingsPage.SYNC, com.example.ui.screens.SETTINGS_GROUPS[1].first())
+        compose.onNodeWithTag("settings_back_button").performClick()
+        compose.onNodeWithTag("settings_page_sync").assertIsDisplayed()
+        compose.onNodeWithText("Off · your library on all devices").assertExists()
     }
 
     @Test

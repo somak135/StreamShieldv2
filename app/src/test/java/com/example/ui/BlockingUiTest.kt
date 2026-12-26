@@ -21,6 +21,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import com.example.data.BlockedChannel
@@ -42,6 +43,7 @@ import com.example.ui.screens.WORD_FILTERS_INFO
 import com.example.ui.screens.FiltersCard
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.PipStats
+import com.example.ui.screens.SettingsPage
 import com.example.ui.screens.SettingsScreen
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -238,7 +240,8 @@ class BlockingUiTest {
         compose.onAllNodesWithText("Channel 1").assertCountEquals(0)
         compose.onNodeWithTag("blocked_channels_show_all").performClick()
         compose.onAllNodesWithText("Unblock").assertCountEquals(7)
-        compose.onNodeWithTag("unblock_${channels[0].key}").performClick()
+        // Below the screen's edge now (the Shorts card comes first): brought into view.
+        compose.onNodeWithTag("unblock_${channels[0].key}").performScrollTo().performClick()
         assertEquals(listOf(channels[0]), unblocked)
     }
 
@@ -305,6 +308,7 @@ class BlockingUiTest {
         compose.setContent {
             MaterialTheme {
                 SettingsScreen(
+                    startPage = SettingsPage.SHORTS_FILTERS,
                     preferences = ShieldPreferencesState(
                         blockedChannels = listOf(BlockedChannel("UCaaaaaaaaaaaaaaaaaaaaaa", "Channel A")),
                         skipAiShorts = true
@@ -326,7 +330,6 @@ class BlockingUiTest {
                     onSetSmartSize = {},
                     onRefreshSmart = {},
                     onExportBackup = {},
-                    onImportBackup = {},
                     onToggleAutoBackup = {},
                     onChooseBackupFolder = {},
                     onBackupNow = {},
