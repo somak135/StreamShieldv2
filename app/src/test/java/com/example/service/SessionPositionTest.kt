@@ -76,7 +76,8 @@ class SessionPositionTest {
         assertFalse(anchor(live = true).known)
         assertFalse(anchor(durationMs = 0L).known)
         assertEquals(SessionPosition.UNKNOWN_MS, anchor(live = true).positionMs)
-        assertEquals(1f, anchor(live = true).speed)
+        // Never moving: at speed 1 Android counts from -1 (the owner's bug).
+        assertEquals(0f, anchor(live = true).speed)
         assertEquals(0f, anchor(live = true, playing = false).speed)
     }
 
@@ -116,10 +117,36 @@ class SessionPositionTest {
 
     @Test
     fun `unknown position stays unknown on controls`() {
-        val p = SessionPosition.unknown(true)
+        val p = SessionPosition.unknown()
         assertFalse(p.frozen(elapsed).known)
         assertEquals(0f, p.frozen(elapsed).speed)
+        assertFalse(p.moving(elapsed, 1.25f).known)
+        assertEquals(0f, p.moving(elapsed, 1.25f).speed)
         assertFalse(p.seekedTo(10_000L, elapsed).known)
         assertEquals(SessionPosition.UNKNOWN_MS, p.at(elapsed))
+    }
+
+    @Test
+    fun `unknown position never moves in the session`() {
+        // A song not loaded yet (the page says -1) whose length is known, playing: the
+        // notification must not count from -1 at speed 1.
+        val p = anchor(ms = -1L).forSession(playing = true, durationSec = 231)
+        assertFalse(p.known)
+        assertEquals(0f, p.speed)
+        assertEquals(SessionPosition.UNKNOWN_MS, p.positionMs)
+        // A live stream (no length).
+        val live = anchor().forSession(playing = true, durationSec = 0)
+        assertFalse(live.known)
+        assertEquals(0f, live.speed)
+    }
+
+    @Test
+    fun `session position moves only while playing`() {
+        val p = anchor(rate = 1.25f)
+        assertEquals(p, p.forSession(playing = true, durationSec = 231))
+        val paused = p.forSession(playing = false, durationSec = 231)
+        assertEquals(0f, paused.speed)
+        assertEquals(p.positionMs, paused.positionMs)
+        assertEquals(p.updateTime, paused.updateTime)
     }
 }

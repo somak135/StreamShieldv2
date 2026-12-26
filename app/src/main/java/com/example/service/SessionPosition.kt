@@ -25,22 +25,37 @@ data class SessionPosition(val positionMs: Long, val speed: Float, val updateTim
 
     /** Stopped where it is at [elapsed] (the notification's Pause, before the player confirms). */
     fun frozen(elapsed: Long): SessionPosition =
-        if (!known) copy(speed = 0f) else SessionPosition(at(elapsed), 0f, elapsed)
+        if (!known) unknown() else SessionPosition(at(elapsed), 0f, elapsed)
 
     /** Moving again at [rate] from where it is at [elapsed] (the notification's Play). */
     fun moving(elapsed: Long, rate: Float): SessionPosition =
-        if (!known) copy(speed = rate) else SessionPosition(at(elapsed), rate, elapsed)
+        if (!known) unknown() else SessionPosition(at(elapsed), rate, elapsed)
 
     /** Moved to [ms] at [elapsed] (the notification's seek bar), at the same speed. */
     fun seekedTo(ms: Long, elapsed: Long): SessionPosition =
         if (!known) this else SessionPosition(ms.coerceAtLeast(0L), speed, elapsed)
 
+    /**
+     * What the MediaSession gets for a video or song of [durationSec] that [playing] or not: this
+     * position, not moving while paused; with no position (or no length) "unknown" at speed 0,
+     * never at speed 1, at which Android counts from -1 at the update and shows the time since
+     * then, the owner's bug again (between two songs, a page still loading its video).
+     */
+    fun forSession(playing: Boolean, durationSec: Int): SessionPosition = when {
+        !known || durationSec <= 0 -> unknown()
+        playing -> this
+        else -> copy(speed = 0f)
+    }
+
     companion object {
         /** MediaSession's "position unknown" (PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN). */
         const val UNKNOWN_MS = -1L
 
-        /** No position: what live streams get (no seek bar, no seeking). */
-        fun unknown(playing: Boolean) = SessionPosition(UNKNOWN_MS, if (playing) 1f else 0f, 0L)
+        /**
+         * No position: what live streams get (no seek bar, no seeking), and a video whose
+         * position is not known yet. Never moving (see [forSession]).
+         */
+        fun unknown() = SessionPosition(UNKNOWN_MS, 0f, 0L)
 
         /**
          * The notification's position from a player's anchor: [anchorMs] at the wall-clock
@@ -62,7 +77,7 @@ data class SessionPosition(val positionMs: Long, val speed: Float, val updateTim
             nowWall: Long,
             nowElapsed: Long
         ): SessionPosition {
-            if (live || durationMs <= 0L || anchorMs < 0L || anchorAt <= 0L) return unknown(playing)
+            if (live || durationMs <= 0L || anchorMs < 0L || anchorAt <= 0L) return unknown()
             // An anchor "from the future" (the phone's time was set back since): taken as now.
             val updateTime = nowElapsed - (nowWall - anchorAt).coerceAtLeast(0L)
             val speed = if (playing && anchorRate > 0f) anchorRate else 0f

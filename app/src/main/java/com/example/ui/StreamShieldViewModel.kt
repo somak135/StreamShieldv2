@@ -2141,9 +2141,23 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         // The player response's length (the media element's during an ad is the ad's); none for
         // a live stream, which gets no position either.
         val durationSec = if (state.isLive) 0 else state.bestDurationSec
-        // The position's anchor changes only when playback jumps, so steady playback sends nothing.
-        val signature = "${state.title}|${state.channel}|$durationSec|$playing|${state.isPlaying}|" +
-            "${state.anchorMs}|${state.anchorAt}|${state.anchorRate}"
+        // Moving only while it really plays (not in the gap between two videos).
+        val position = SessionPosition.fromAnchor(
+            anchorMs = state.anchorMs,
+            anchorAt = state.anchorAt,
+            anchorRate = state.anchorRate,
+            playing = state.isPlaying,
+            durationMs = durationSec * 1000L,
+            live = state.isLive,
+            nowWall = System.currentTimeMillis(),
+            nowElapsed = android.os.SystemClock.elapsedRealtime()
+        )
+        // The position's anchor changes only when playback jumps, so steady playback sends
+        // nothing. Built from what the service gets, not the raw anchor: a live stream's
+        // re-anchors at every stall change nothing there and send nothing. The anchor's own
+        // moment, not the converted one, which moves by a millisecond between two reads.
+        val positionKey = if (position.known) "${position.positionMs}|${position.speed}|${state.anchorAt}" else "-"
+        val signature = "${state.title}|${state.channel}|$durationSec|$playing|$positionKey"
         if (signature == lastBgSignature) return
         BackgroundPlaybackService.update(
             context = getApplication(),
@@ -2151,17 +2165,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             artist = state.channel,
             durationSec = durationSec,
             playing = playing,
-            // Moving only while it really plays (not in the gap between two videos).
-            position = SessionPosition.fromAnchor(
-                anchorMs = state.anchorMs,
-                anchorAt = state.anchorAt,
-                anchorRate = state.anchorRate,
-                playing = state.isPlaying,
-                durationMs = durationSec * 1000L,
-                live = state.isLive,
-                nowWall = System.currentTimeMillis(),
-                nowElapsed = android.os.SystemClock.elapsedRealtime()
-            ),
+            position = position,
             // Android stops a paused song's service about a minute after the app went to the
             // background: starting it again then needs startForegroundService.
             alreadyRunning = bgSessionActive && BackgroundPlaybackService.isRunning

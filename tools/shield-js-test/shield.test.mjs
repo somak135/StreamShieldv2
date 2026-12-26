@@ -6807,6 +6807,89 @@ console.log("The notification's position anchor (exact position, changed only wh
     await sleep(500);
     const afterAd = await lastState();
     check('anchor: after the ad it follows the video again', afterAd.anchorRate === 1.25 && Math.abs(afterAd.anchorMs - 2000) < 700, afterAd);
+
+    // An in-page change (YouTube Music moving on, an in-page open, the app's queue): the address
+    // and the player response name the next video while the element still holds the old one,
+    // and YouTube's swap sends no 'pause'. "Not known" (-1) until the next video loads, never the
+    // old video's position under the new title and length.
+    const nextPlayer = (id, len) => ({ responseContext: {}, playabilityStatus: { status: 'OK' }, streamingData: { formats: [] },
+        videoDetails: { videoId: id, title: 'Video ' + id, author: 'C', channelId: 'UCtestchannel000000000BB', lengthSeconds: String(len) } });
+    await page.evaluate((r) => { JSON.parse(JSON.stringify(r)); history.pushState({}, '', '/watch?v=nextVideo01'); }, nextPlayer('nextVideo01', 300));
+    await sleep(1700);   // a heartbeat report
+    const named = await lastState();
+    check('anchor: the next video, named before the element holds it, has no position yet', named.videoId === 'nextVideo01' &&
+        named.anchorMs === -1 && named.anchorAt === 0 && named.anchorRate === 0, named);
+    await page.evaluate(() => document.querySelector('video').pause());
+    await sleep(300);
+    const oldPaused = await lastState();
+    check('anchor: a pause of the old video is not the next one\'s position', oldPaused.videoId === 'nextVideo01' &&
+        oldPaused.playing === false && oldPaused.anchorMs === -1, oldPaused);
+    await page.evaluate(() => { document.querySelector('video').src = '/clip.webm?next'; });
+    await page.waitForFunction(() => document.querySelector('video').readyState >= 1);
+    await sleep(300);
+    const loaded = await lastState();
+    const loadedAnchor = await page.evaluate(() => window.__streamShield.internals.anchor());
+    check('anchor: once loaded, the next video has its own position', loaded.videoId === 'nextVideo01' && loaded.anchorMs >= 0 &&
+        loaded.anchorMs < 500 && loaded.anchorAt > 0 && loadedAnchor.id === 'nextVideo01', { loaded, loadedAnchor });
+
+    // The address changing after the next video loaded (its length is the video's): anchored anew.
+    await page.evaluate(() => { document.querySelector('video').src = '/clip.webm?third'; });
+    await page.waitForFunction(() => document.querySelector('video').readyState >= 1);
+    await page.evaluate((r) => { JSON.parse(JSON.stringify(r)); history.pushState({}, '', '/watch?v=thirdVideo1'); }, nextPlayer('thirdVideo1', 30));
+    await sleep(1700);
+    const third = await lastState();
+    check('anchor: an address changed after the video loaded keeps a position', third.videoId === 'thirdVideo1' && third.anchorMs >= 0 &&
+        third.anchorAt > 0, third);
+
+    // A pre-roll before another video: no position (not the previous video's, not the ad's).
+    await page.evaluate(() => document.querySelector('video').play());
+    await sleep(400);
+    await page.evaluate((r) => {
+        JSON.parse(JSON.stringify(r));
+        history.pushState({}, '', '/watch?v=fourthVideo');
+        document.getElementById('movie_player').classList.add('ad-showing');
+    }, nextPlayer('fourthVideo', 300));
+    await sleep(300);
+    const preRoll = await lastState();
+    await page.evaluate(() => { document.querySelector('video').src = '/clip.webm?ad'; });
+    await page.waitForFunction(() => document.querySelector('video').readyState >= 1);
+    await sleep(300);
+    const adLoaded = await lastState();
+    check('anchor: a pre-roll before another video gives it no position', preRoll.videoId === 'fourthVideo' && preRoll.anchorMs === -1 &&
+        adLoaded.videoId === 'fourthVideo' && adLoaded.anchorMs === -1, { preRoll, adLoaded });
+    await page.evaluate(() => {
+        document.getElementById('movie_player').classList.remove('ad-showing');
+        const v = document.querySelector('video');
+        v.currentTime = 3;
+        v.play();
+    });
+    await sleep(600);
+    const fourth = await lastState();
+    check('anchor: after the pre-roll the video has its position', fourth.videoId === 'fourthVideo' && fourth.anchorRate === 1.25 &&
+        Math.abs(fourth.anchorMs - 3000) < 700, fourth);
+    await context.close();
+}
+
+console.log("The notification's position anchor with ad blocking off");
+{
+    // The ad plays (nothing skips it); a stall during it froze the position, and the class going
+    // away must move it on again.
+    const { context, page } = await openWatchPage({ speed: 1.0, adBlock: false });
+    const lastState = () => page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'state').pop()[1]);
+    await page.evaluate(() => document.querySelector('video').play());
+    await sleep(500);
+    await page.evaluate(() => document.getElementById('movie_player').classList.add('ad-showing'));
+    await sleep(200);
+    await page.evaluate(() => document.querySelector('video').dispatchEvent(new Event('waiting')));
+    await sleep(200);
+    const during = await lastState();
+    check('anchor (ad blocking off): an ad stops it', during.anchorRate === 0, during);
+    await page.evaluate(() => document.getElementById('movie_player').classList.remove('ad-showing'));
+    await sleep(300);
+    const after = await lastState();
+    const now = await page.evaluate(() => Math.round(document.querySelector('video').currentTime * 1000));
+    check('anchor (ad blocking off): the class going away moves it on', after.anchorRate === 1 &&
+        Math.abs(after.anchorMs + (Date.now() - after.anchorAt) - now) < 500, { after, now });
     await context.close();
 }
 

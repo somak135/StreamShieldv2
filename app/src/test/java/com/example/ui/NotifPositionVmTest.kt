@@ -166,13 +166,37 @@ class NotifPositionVmTest {
     fun `live streams send no position`() {
         val vm = newViewModel()
         updates()
-        vm.onVideoState(WebVideoState(videoId = "posLive0001", url = "https://m.youtube.com/watch?v=posLive0001",
+        val stream = WebVideoState(videoId = "posLive0001", url = "https://m.youtube.com/watch?v=posLive0001",
             title = "Live", channel = "Channel", durationSec = 7200, isPlaying = true, isLive = true,
-            anchorMs = 7_000_000L, anchorAt = System.currentTimeMillis(), anchorRate = 1f))
+            anchorMs = 7_000_000L, anchorAt = System.currentTimeMillis(), anchorRate = 1f)
+        vm.onVideoState(stream)
         settle()
         val live = updates()
         assertEquals(1, live.size)
         assertEquals(-1L, live[0].position())
+        assertEquals(0f, live[0].speed())
         assertEquals(0, live[0].getIntExtra("extra_duration", -1))
+
+        // A stall and its end re-anchor the page, but the stream has no position: nothing to send.
+        vm.onVideoState(stream.copy(anchorMs = 7_004_000L, anchorAt = System.currentTimeMillis(), anchorRate = 0f))
+        vm.onVideoState(stream.copy(anchorMs = 7_004_100L, anchorAt = System.currentTimeMillis() + 1, anchorRate = 1f))
+        settle()
+        assertEquals(0, updates().size)
+    }
+
+    @Test
+    fun `a song not loaded yet does not count`() {
+        val vm = newViewModel()
+        updates()
+        // The page names the next song before its player holds it: no position (-1), playing.
+        vm.onVideoState(WebVideoState(videoId = "posSongC001", url = "https://music.youtube.com/watch?v=posSongC001",
+            title = "C song", channel = "Artist", durationSec = 231, lengthSec = 250, isPlaying = true,
+            anchorMs = -1L, anchorAt = 0L, anchorRate = 0f))
+        settle()
+        val first = updates()
+        assertEquals(1, first.size)
+        assertEquals(250, first[0].getIntExtra("extra_duration", 0))
+        assertEquals(-1L, first[0].position())
+        assertEquals(0f, first[0].speed())
     }
 }

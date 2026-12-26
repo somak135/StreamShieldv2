@@ -37,7 +37,7 @@ class BackgroundPlaybackService : Service() {
     private var playing = false
     private var isForeground = false
     /** The seek bar's position; Android moves it by itself from there (see [SessionPosition]). */
-    private var position = SessionPosition.unknown(false)
+    private var position = SessionPosition.unknown()
     /** The last speed seen moving: the notification's Play moves the bar at it until the player confirms. */
     private var lastRate = 1f
 
@@ -186,9 +186,11 @@ class BackgroundPlaybackService : Service() {
                 .build()
         )
         // The real position, its moment and speed: Android moves the seek bar from there. Sent as
-        // "unknown" (at speed 1), Android counted from -1 at the last update and showed the time
-        // since then. Live streams (no length) have no position and cannot be sought.
-        val seekable = position.known && durationSec > 0
+        // "unknown" at speed 1, Android counted from -1 at the last update and showed the time
+        // since then: "unknown" (live streams, a video not loaded yet) is sent at speed 0 and
+        // cannot be sought.
+        val shown = position.forSession(playing, durationSec)
+        val seekable = shown.known
         val state = if (playing) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
         mediaSession.setPlaybackState(
             PlaybackStateCompat.Builder()
@@ -200,9 +202,9 @@ class BackgroundPlaybackService : Service() {
                 )
                 .apply {
                     if (seekable) {
-                        setState(state, position.positionMs, if (playing) position.speed else 0f, position.updateTime)
+                        setState(state, shown.positionMs, shown.speed, shown.updateTime)
                     } else {
-                        setState(state, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, if (playing) 1f else 0f)
+                        setState(state, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 0f)
                     }
                 }
                 .build()

@@ -3532,12 +3532,37 @@
     // (loadedmetadata), ended, an ad starting or ending. Steady playback leaves it alone (no new
     // report). During an ad it stays where the video was, not moving. Media events still come
     // with the screen off, so it stays right in the background.
-    var posAnchor = { ms: -1, at: 0, rate: 0 };
+    // Each anchor names its video (id). After an in-page change (YouTube Music moving on, an
+    // in-page open, the app's queue) the address and the player response name the new video
+    // before the media element holds it, and the element's change sends no 'pause'; until the new
+    // video's loadedmetadata the report then says "not known" (-1) instead of pairing the new
+    // title and length with the old video's position.
+    var posAnchor = { ms: -1, at: 0, rate: 0, id: '' };
     var ANCHOR_SLACK_MS = 50;
+    // The video the hooked media element was loaded for: the one named at its last
+    // loadedmetadata (or when it was hooked). Not reset on 'emptied': m.youtube's quality reload
+    // empties the same video.
+    var mediaVideoId = '';
 
     function anchorPositionAt(now) {
         if (posAnchor.ms < 0) return -1;
         return Math.round(posAnchor.ms + Math.max(0, now - posAnchor.at) * posAnchor.rate);
+    }
+
+    // The video id reportState names (YouTube Music's address often has none: the song playing).
+    function reportedVideoId(video) {
+        var id = currentVideoId();
+        if (!id && isMusicSite() && details && video && !video.ended) id = details.videoId;
+        return id;
+    }
+
+    // The video whose position the element holds: the one named now if it was loaded for it or
+    // has its length (holdsVideo; the address may change after the new video loaded), else the
+    // one it was loaded for.
+    function anchorVideoId(video) {
+        var id = reportedVideoId(video);
+        if (id && (id === mediaVideoId || holdsVideo(video, id))) return id;
+        return mediaVideoId;
     }
 
     // Returns true when the anchor changed. Not in the Shorts tab (no notification for Shorts; a
@@ -3546,10 +3571,17 @@
         video = video || hookedVideo;
         if (!video || isShortsRole()) return false;
         var now = Date.now();
+        var id = anchorVideoId(video);
         if (adActive || isAdShowing(hookedPlayer)) {
+            // An ad before another video (a pre-roll after an in-page change): that video's
+            // position is not known until it plays itself.
+            if (posAnchor.id !== id) {
+                posAnchor = { ms: -1, at: 0, rate: 0, id: id };
+                return true;
+            }
             // Frozen where the video was when the ad began (the media element holds the ad now).
             if (!posAnchor.rate) return false;
-            posAnchor = { ms: anchorPositionAt(now), at: now, rate: 0 };
+            posAnchor = { ms: anchorPositionAt(now), at: now, rate: 0, id: id };
             return true;
         }
         // Moving only while it really plays: not paused, ended, seeking or waiting for data.
@@ -3558,15 +3590,34 @@
         var ms = Math.max(0, Math.round((video.currentTime || 0) * 1000));
         // Where the anchor already says it is (an event that changed nothing): kept, so the
         // state stays the same and nothing is sent.
-        if (posAnchor.ms >= 0 && rate === posAnchor.rate && Math.abs(anchorPositionAt(now) - ms) <= ANCHOR_SLACK_MS) return false;
-        posAnchor = { ms: ms, at: now, rate: rate };
+        if (posAnchor.ms >= 0 && posAnchor.id === id && rate === posAnchor.rate &&
+            Math.abs(anchorPositionAt(now) - ms) <= ANCHOR_SLACK_MS) return false;
+        posAnchor = { ms: ms, at: now, rate: rate, id: id };
         return true;
+    }
+
+    // The anchor fields of a report naming `videoId`: "not known" (-1) while the anchor belongs
+    // to another video. Once the element holds the named video (its length: the address changed
+    // after it loaded), it is anchored anew.
+    function anchorFor(video, videoId) {
+        if (!posAnchor.id || !videoId || posAnchor.id === videoId) return posAnchor;
+        if (video && holdsVideo(video, videoId)) {
+            mediaVideoId = videoId;
+            takeAnchor(video);
+            if (posAnchor.id === videoId) return posAnchor;
+        }
+        return { ms: -1, at: 0, rate: 0 };
     }
 
     function hookAnchor(video) {
         // Registered before hookVideo's own listeners, so their reports already carry it. Those
         // that report nothing themselves report here.
-        ['loadedmetadata', 'playing', 'pause', 'ended'].forEach(function (type) {
+        video.addEventListener('loadedmetadata', function () {
+            if (video !== hookedVideo) return;
+            mediaVideoId = reportedVideoId(video);
+            takeAnchor(video);
+        });
+        ['playing', 'pause', 'ended'].forEach(function (type) {
             video.addEventListener(type, function () { if (video === hookedVideo) takeAnchor(video); });
         });
         ['seeked', 'ratechange', 'waiting'].forEach(function (type) {
@@ -3575,7 +3626,9 @@
             });
         });
     }
-    internals.anchor = function () { return posAnchor; };
+    internals.anchor = function () {
+        return { ms: posAnchor.ms, at: posAnchor.at, rate: posAnchor.rate, id: posAnchor.id, media: mediaVideoId };
+    };
 
     function currentVideoId() {
         try {
@@ -3657,8 +3710,12 @@
         }
     }
 
+    // The player's own ad class, whatever config.adBlock says (the notification's position).
+    var adShownRaw = false;
+
     function onAdStateChanged() {
-        var showing = config.adBlock && isAdShowing(hookedPlayer);
+        var raw = isAdShowing(hookedPlayer);
+        var showing = config.adBlock && raw;
         if (showing && !adActive) {
             adActive = true;
             diag.adSince = Date.now();
@@ -3685,6 +3742,14 @@
                 if (!v.paused) ensureSound(v);
             }
             // The notification's position follows the video again.
+            if (takeAnchor()) reportState();
+        }
+        // With ad blocking off the ad plays and nothing above runs, and a media event during the
+        // ad (a stall, the video's own 'playing' while the class is still there) froze the
+        // position with nothing after the class went to move it on: the class changing
+        // re-anchors too. With ad blocking on, the branches above already did (no second report).
+        if (raw !== adShownRaw) {
+            adShownRaw = raw;
             if (takeAnchor()) reportState();
         }
     }
@@ -4693,10 +4758,7 @@
         if (isBrowsePage()) return;
         var video = hookedVideo;
         var playing = !!(video && !video.paused && !video.ended && !adActive);
-        var videoId = currentVideoId();
-        if (!videoId && isMusicSite() && details && video && !video.ended) {
-            videoId = details.videoId;
-        }
+        var videoId = reportedVideoId(video);
         var d = detailsFor(videoId);
         // The player response names title and channel; the page is read only as a fallback.
         var title = d && d.title ? '' : textOf('.slim-video-information-title, ytm-slim-video-metadata-section-renderer h2, h1.title') ||
@@ -4709,6 +4771,7 @@
             lastPos = video.paused || video.ended ? Math.floor(t) : Math.floor(t / 10) * 10;
         }
         var mm = mediaMetadata();
+        var anchor = anchorFor(video, videoId);
         var state = {
             videoId: videoId,
             url: location.href,
@@ -4720,11 +4783,11 @@
             category: d ? d.category : '',
             pos: lastPos,
             // The exact position for the app's notification (takeAnchor): ms at anchorAt (ms
-            // since 1970), moving at anchorRate (0: not moving); -1: not known yet. A live
-            // stream has no position there.
-            anchorMs: posAnchor.ms,
-            anchorAt: posAnchor.at,
-            anchorRate: posAnchor.rate,
+            // since 1970), moving at anchorRate (0: not moving); -1: not known yet (also while
+            // the element still holds the previous video). A live stream has no position there.
+            anchorMs: anchor.ms,
+            anchorAt: anchor.at,
+            anchorRate: anchor.rate,
             live: !!(d && d.isLive),
             ended: !!(video && video.ended),
             duration: video && isFinite(video.duration) ? Math.round(video.duration) : 0,
@@ -4910,6 +4973,7 @@
         // Hooked while it already plays (a script injected late): its 'playing' went unseen, but
         // the app's placeholder still gets the first frame.
         if (!video.paused && !video.ended) watchFirstFrame(video);
+        mediaVideoId = reportedVideoId(video);
         takeAnchor(video);
         reportState();
     }
