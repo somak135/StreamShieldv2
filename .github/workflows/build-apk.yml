@@ -171,13 +171,13 @@ jobs:
           echo "sha256=$colons" >> "$GITHUB_OUTPUT"
           if [ "$got" = "$want" ]; then
             echo "official=true" >> "$GITHUB_OUTPUT"
-            echo "Signed with StreamShield's key: $colons"
+            echo "Signed with FTATube's key: $colons"
           elif [ "$GITHUB_REPOSITORY" = "$OFFICIAL_REPOSITORY" ] && [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            echo "::error::The APK is signed with $colons, not StreamShield's key ($SIGNING_CERT_SHA256). Is the DEBUG_KEYSTORE_BASE64 secret set to the shared debug.keystore? Nothing is published."
+            echo "::error::The APK is signed with $colons, not FTATube's key ($SIGNING_CERT_SHA256). Is the DEBUG_KEYSTORE_BASE64 secret set to the shared debug.keystore? Nothing is published."
             exit 1
           else
             echo "official=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::The APK is signed with $colons, not StreamShield's key: it will not install over a copy from $OFFICIAL_REPOSITORY."
+            echo "::warning::The APK is signed with $colons, not FTATube's key: it will not install over a copy from $OFFICIAL_REPOSITORY."
           fi
 
       # For the app's update check: the build number (= versionCode), the commit and its first
@@ -240,7 +240,7 @@ jobs:
           path: dist
 
       # The notes' signing line: the value read from the APK, with the README's "Verify your
-      # download" only when it is StreamShield's key (a fork's README gives the official value).
+      # download" only when it is FTATube's key (a fork's README gives the official value).
       - name: Signing line for the notes
         run: |
           line="Signing certificate SHA-256: $SIGNING_SHA256 (package com.aistudio.streamshield.vytkzp)."
