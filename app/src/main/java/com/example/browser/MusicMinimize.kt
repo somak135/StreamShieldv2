@@ -19,14 +19,19 @@ object MusicMinimize {
      * song: going back shows it. A song there (`/watch`) would play that song again instead (next
      * songs replace the address, so it is rare), so the music home shows then.
      */
-    fun backToPage(previous: String?): Boolean = previous != null && isMusicPageOtherThanSong(previous)
+    fun backToPage(previous: String?): Boolean = previous != null && musicPath(previous).let { it != null && it != SONG_PATH }
 
-    private fun isMusicPageOtherThanSong(url: String): Boolean {
-        if (!url.startsWith(MUSIC_ORIGIN)) return false
+    /** [url] is a YouTube Music song's page (its player open over the site: `/watch`). */
+    fun isSongPage(url: String?): Boolean = url != null && musicPath(url) == SONG_PATH
+
+    /** The path of a YouTube Music address ("/" for the home), or null for any other address. */
+    private fun musicPath(url: String): String? {
+        if (!url.startsWith(MUSIC_ORIGIN)) return null
         val rest = url.substring(MUSIC_ORIGIN.length)
         // Another host that only starts the same (music.youtube.com.example).
-        if (rest.isNotEmpty() && rest[0] != '/' && rest[0] != '?' && rest[0] != '#') return false
-        val path = rest.substringBefore('#').substringBefore('?').ifEmpty { "/" }
-        return path != "/watch"
+        if (rest.isNotEmpty() && rest[0] != '/' && rest[0] != '?' && rest[0] != '#') return null
+        return rest.substringBefore('#').substringBefore('?').ifEmpty { "/" }
     }
+
+    private const val SONG_PATH = "/watch"
 }

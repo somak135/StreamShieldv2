@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.browser.BotCheck
 import com.example.browser.BotCheckNotice
 import com.example.browser.BotCheckStats
+import com.example.browser.PullDownRule
 import com.example.data.AutoBackupWorker
 import com.example.data.BackupFolder
 import com.example.data.BackupManager
@@ -4633,7 +4634,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                 startWebRefresh(source)
             }
             "minimize" -> if (source == PullSource.PLAYER && _playerExpanded.value &&
-                (distance >= 140f || (velocity >= 0.8f && distance >= 48f))
+                PullDownRule.minimizes(distance, velocity)
             ) {
                 collapsePlayer()
             }

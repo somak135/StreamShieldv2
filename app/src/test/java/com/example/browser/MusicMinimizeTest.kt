@@ -34,4 +34,16 @@ class MusicMinimizeTest {
         assertFalse(MusicMinimize.backToPage("https://music.youtube.com.example.org/"))
         assertFalse(MusicMinimize.backToPage("http://music.youtube.com/"))
     }
+
+    @Test
+    fun `a song's page is told from YouTube Music's other pages`() {
+        assertTrue(MusicMinimize.isSongPage("https://music.youtube.com/watch?v=kJQP7kiw5Fk&list=RDAMVMkJQP7kiw5Fk"))
+        assertTrue(MusicMinimize.isSongPage("https://music.youtube.com/watch"))
+        assertFalse(MusicMinimize.isSongPage(null))
+        assertFalse(MusicMinimize.isSongPage("https://music.youtube.com/search?q=watch"))
+        assertFalse(MusicMinimize.isSongPage("https://music.youtube.com/"))
+        assertFalse(MusicMinimize.isSongPage("https://music.youtube.com/watching"))
+        assertFalse(MusicMinimize.isSongPage("https://m.youtube.com/watch?v=kJQP7kiw5Fk"))
+        assertFalse(MusicMinimize.isSongPage("https://music.youtube.com.example.org/watch?v=x"))
+    }
 }
