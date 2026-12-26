@@ -11,6 +11,7 @@ import com.example.MainActivity
 import com.example.service.BackgroundPlaybackService
 import com.example.service.PlaybackCommand
 import com.example.service.PlaybackCommands
+import com.example.service.SongCover
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -140,7 +141,28 @@ object MusicWidget {
             } catch (_: Exception) {
                 // The launcher went away meanwhile: drawn again at the next change.
             }
-            return if (art == null && look.artKey.isNotEmpty()) MusicWidgetArt.load(app, look.artKey, scope) { refreshNow(app) } else null
+            if (art == null && look.artKey.isNotEmpty()) {
+                coverContext = app
+                SongCover.addListener(coverKept)
+                return MusicWidgetArt.load(app, look.artKey)
+            }
+            return null
+        }
+    }
+
+    @Volatile
+    private var coverContext: Context? = null
+
+    /**
+     * A song's cover was kept ([SongCover], loaded for the widget or for the lock screen): drawn
+     * again when it is the widget's song.
+     */
+    private val coverKept: (String) -> Unit = { videoId ->
+        val app = coverContext
+        if (app != null) {
+            scope.launch {
+                if (currentLook(app).artKey == videoId) refreshNow(app)
+            }
         }
     }
 

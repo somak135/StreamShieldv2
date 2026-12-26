@@ -100,6 +100,12 @@ data class WebVideoState(
     val lastLowQuality: String = "",
     val lastLowMs: Long = 0,
     /**
+     * The video's picture from its player response, the one nearest 480 px on its shorter side
+     * (shield.js `artFrom`): a square album cover for YouTube Music's songs, 16:9 for videos. The
+     * lock screen's and notification's cover for songs (service.CoverRule). "" when not known.
+     */
+    val artUrl: String = "",
+    /**
      * A download ([isOffline]) made in the Music tab, or an up-next song, named as YouTube Music
      * names it ([OfflineItemEntity.fromMusicTab]): Download on it keeps those names. Always false
      * on the pages.

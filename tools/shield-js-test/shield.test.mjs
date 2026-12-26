@@ -7505,6 +7505,45 @@ const dislikeRow = (page) => page.evaluate(() => {
 }
 
 // ---------------------------------------------------------------------------------------------
+console.log("The video's picture for the app's lock screen and notification cover");
+{
+    const { context, page } = await openWatchPage();
+    const pick = (thumbs) => page.evaluate((t) => window.__streamShield.internals.artFrom(t), thumbs);
+    const yt3 = (n) => ({ url: 'https://yt3.googleusercontent.com/cover=w' + n + '-h' + n + '-l90-rj', width: n, height: n });
+    // YouTube Music's song (ATV): square covers 60 to 544 px.
+    check('a song: the square cover nearest 480 px from above', await pick([yt3(60), yt3(120), yt3(226), yt3(544)]) === yt3(544).url);
+    // A music video (OMV): 16:9 pictures, the one whose shorter side reaches 480 px.
+    const omv = [
+        { url: 'https://i.ytimg.com/vi/x/sddefault.jpg?sqp=a', width: 400, height: 225 },
+        { url: 'https://i.ytimg.com/vi/x/hq720.jpg?sqp=b', width: 800, height: 450 },
+        { url: 'https://i.ytimg.com/vi/x/hq720.jpg?sqp=c', width: 853, height: 480 },
+        { url: 'https://i.ytimg.com/vi/x/maxres.jpg', width: 1280, height: 720 }
+    ];
+    check('a music video: the smallest picture reaching 480 px, not the largest', await pick(omv) === omv[2].url);
+    check('none reaching 480 px: the largest', await pick([yt3(60), yt3(226), yt3(120)]) === yt3(226).url);
+    check('protocol-relative addresses are made https, other schemes and sizeless entries left out',
+        await pick([{ url: '//yt3.ggpht.com/a=s88', width: 88, height: 88 }, { url: 'http://i.ytimg.com/x.jpg', width: 900, height: 900 },
+            { url: 'https://i.ytimg.com/y.jpg' }]) === 'https://yt3.ggpht.com/a=s88');
+    check('nothing usable: empty', await pick(undefined) === '' && await pick([]) === '' && await pick([{ width: 500, height: 500 }]) === '');
+
+    // The state names the reported video's picture from its own player response.
+    const state = () => page.evaluate(() => { window.__streamShield.reportState(true); return window.__bridgeLog.filter((e) => e[0] === 'state').pop()[1]; });
+    check('no picture before the player response names one', (await state()).art === '');
+    await page.evaluate((thumbs) => JSON.parse(JSON.stringify({ responseContext: {}, playabilityStatus: { status: 'OK' },
+        videoDetails: { videoId: 'abc123def45', title: 'Test video', author: 'Test Channel', channelId: 'UCtestchannel000000000AA',
+            lengthSeconds: '30', thumbnail: { thumbnails: thumbs } } })), [yt3(120), yt3(544)]);
+    const named = await state();
+    check("the state carries the video's picture", named.videoId === 'abc123def45' && named.art === yt3(544).url, named);
+    // Another video's player response (prefetched, or the next song) does not change it.
+    await page.evaluate((thumbs) => JSON.parse(JSON.stringify({ responseContext: {}, playabilityStatus: { status: 'OK' },
+        videoDetails: { videoId: 'other123456', title: 'Other', author: 'Other', channelId: 'UCother', lengthSeconds: '40',
+            thumbnail: { thumbnails: thumbs } } })), [{ url: 'https://i.ytimg.com/vi/other123456/hq720.jpg', width: 853, height: 480 }]);
+    const still = await state();
+    check("another video's player response leaves the picture to its own video", still.videoId === 'abc123def45' && still.art === yt3(544).url, still);
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
 console.log("The notification's position anchor (exact position, changed only when playback jumps)");
 {
     const { context, page } = await openWatchPage({ speed: 1.0 });

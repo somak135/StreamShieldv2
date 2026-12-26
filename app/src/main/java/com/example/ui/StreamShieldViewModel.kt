@@ -2280,7 +2280,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         // re-anchors at every stall change nothing there and send nothing. The anchor's own
         // moment, not the converted one, which moves by a millisecond between two reads.
         val positionKey = if (position.known) "${position.positionMs}|${position.speed}|${state.anchorAt}" else "-"
-        val signature = "${state.title}|${state.channel}|$durationSec|$playing|$positionKey"
+        // The song's cover on the lock screen and in the notification (songs only, the owner's
+        // request; videos keep the plain look): constant per song, so it sends nothing more.
+        val cover = coverSpecOf(state)
+        val signature = "${state.title}|${state.channel}|$durationSec|$playing|$positionKey|${cover.key}"
         if (signature == lastBgSignature) return
         BackgroundPlaybackService.update(
             context = getApplication(),
@@ -2291,11 +2294,25 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             position = position,
             // Android stops a paused song's service about a minute after the app went to the
             // background: starting it again then needs startForegroundService.
-            alreadyRunning = bgSessionActive && BackgroundPlaybackService.isRunning
+            alreadyRunning = bgSessionActive && BackgroundPlaybackService.isRunning,
+            cover = cover
         )
         bgSessionActive = true
         lastBgSignature = signature
         servicePlaying = playing
+    }
+
+    /**
+     * Which cover the playback service shows for [state] ([com.example.service.CoverRule]): a
+     * song's (YouTube Music's page, or a downloaded song with its saved picture), none for a
+     * video. To give videos a picture too, widen the condition here.
+     */
+    private fun coverSpecOf(state: WebVideoState): com.example.service.CoverRule.Spec {
+        if (!state.isSong) return com.example.service.CoverRule.Spec.NONE
+        val saved = if (state.isOffline) {
+            com.example.download.OfflineStorage.thumbnailPath(getApplication(), state.videoId)
+        } else null
+        return com.example.service.CoverRule.Spec(state.videoId, state.artUrl, saved)
     }
 
     private fun stopBackgroundSession() {

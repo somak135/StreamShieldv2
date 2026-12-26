@@ -13,8 +13,9 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.MainActivity
 import com.example.R
 import com.example.service.BackgroundPlaybackService
+import com.example.service.CoverRule
 import com.example.service.PlaybackCommands
-import kotlinx.coroutines.CompletableDeferred
+import com.example.service.SongCover
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -25,7 +26,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -175,29 +175,26 @@ class MusicWidgetTest {
     }
 
     @Test
-    fun `a slow cover of the song before never replaces the current one`() = runBlocking<Unit> {
-        val slow = CompletableDeferred<Bitmap?>()
-        val coverA = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
-        val coverB = Bitmap.createBitmap(5, 5, Bitmap.Config.ARGB_8888)
-        MusicWidgetArt.fetcher = { _, id -> if (id == "songAAAAAAA") slow.await() else coverB }
-        val scope = CoroutineScope(Dispatchers.Default)
-        var redraws = 0
-        try {
-            val loadA = MusicWidgetArt.load(context, "songAAAAAAA", scope) { redraws++ }!!
-            val loadB = MusicWidgetArt.load(context, "songBBBBBBB", scope) { redraws++ }!!
-            loadB.join()
-            assertSame(coverB, MusicWidgetArt.bitmapFor("songBBBBBBB"))
-            // The first song's picture comes after all: dropped.
-            slow.complete(coverA)
-            loadA.join()
-            assertSame(coverB, MusicWidgetArt.bitmapFor("songBBBBBBB"))
-            assertNull(MusicWidgetArt.bitmapFor("songAAAAAAA"))
-            assertEquals(1, redraws)
-            // Each song's picture is asked for once.
-            assertNull(MusicWidgetArt.load(context, "songBBBBBBB", scope) { })
-        } finally {
-            scope.cancel()
-        }
+    fun `the widget shows the cover the lock screen loaded, without loading it again`() = runBlocking<Unit> {
+        val manager = AppWidgetManager.getInstance(context)
+        val id = shadowOf(manager).createWidget(MusicWidgetProvider::class.java, R.layout.widget_music_strip)
+        val art = "https://yt3.googleusercontent.com/abc=w544-h544-l90-rj"
+        val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
+        SongCover.fetcher = { _, source -> asked += source; Bitmap.createBitmap(544, 544, Bitmap.Config.ARGB_8888) }
+        BackgroundPlaybackService.isRunning = true
+        MusicWidgetStore(context).write(song.copy(live = true, playing = true, updatedAt = System.currentTimeMillis(), pid = Process.myPid()))
+        // Drawn before the cover is there: the widget asks for it (YouTube's thumbnail)...
+        MusicWidget.refreshNow(context)
+        // ...and the playback service for the page's artwork, which wins.
+        SongCover.load(context, CoverRule.request("abcdefghijk", art, null))?.join()
+        val until = System.currentTimeMillis() + 5_000
+        while (SongCover.sessionBitmapFor("abcdefghijk")?.width != SongCover.SESSION_PX && System.currentTimeMillis() < until) Thread.sleep(10)
+        assertEquals(SongCover.SESSION_PX, SongCover.sessionBitmapFor("abcdefghijk")!!.width)
+        assertEquals(MusicWidgetArt.SIZE_PX, MusicWidgetArt.bitmapFor("abcdefghijk")!!.width)
+        // Each source once; the widget asking again loads nothing.
+        assertNull(MusicWidgetArt.load(context, "abcdefghijk"))
+        assertTrue(asked.toList().toString(), asked.count { it == art } == 1 && asked.size <= 2)
+        assertNotNull(shadowOf(manager).getViewFor(id))
     }
 
     @Test
@@ -206,14 +203,14 @@ class MusicWidgetTest {
         val id = shadowOf(manager).createWidget(MusicWidgetProvider::class.java, R.layout.widget_music_strip)
         val cover = Bitmap.createBitmap(MusicWidgetArt.SIZE_PX, MusicWidgetArt.SIZE_PX, Bitmap.Config.ARGB_8888)
         val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
-        MusicWidgetArt.fetcher = { _, videoId -> asked += videoId; cover }
+        SongCover.fetcher = { _, source -> asked += source; cover }
         // The last song, written by a process that has ended.
         MusicWidgetStore(context).write(song.copy(updatedAt = 1L, pid = Process.myPid() + 1))
         MusicWidgetProvider().onAppWidgetOptionsChanged(context, manager, id, heights(102, 51))
         val until = System.currentTimeMillis() + 5_000
         while (MusicWidgetArt.bitmapFor("abcdefghijk") == null && System.currentTimeMillis() < until) Thread.sleep(10)
-        assertSame(cover, MusicWidgetArt.bitmapFor("abcdefghijk"))
-        assertEquals(listOf("abcdefghijk"), asked.toList())
+        assertNotNull(MusicWidgetArt.bitmapFor("abcdefghijk"))
+        assertEquals(listOf("https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg"), asked.toList())
     }
 
     @Test

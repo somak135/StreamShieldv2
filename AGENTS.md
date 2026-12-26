@@ -855,10 +855,11 @@ installs on a phone over USB.
     -> `playLastSong`: the download if it is still on the phone, else the song on YouTube Music from
     its start); it is not acted on for a screen recreated from that intent
     (`MusicWidget.actsOnLaunch`).
-  - **Cover** (`MusicWidgetArt`): loaded once per song and process (a download's saved picture,
-    else Coil), the middle square of the 16:9 picture at 200 px, only while a widget is placed. A
-    finished load is stored only if that song is still the one wanted (an older, slower load once
-    overwrote the current cover).
+  - **Cover** (`MusicWidgetArt`): the lock screen's cover (`service/SongCover.kt`, see "Song cover
+    on the lock screen"), at 200 px; the widget asks for it only while a widget is placed, and is
+    drawn again when a cover for its song is kept (`SongCover` listener). A finished load is kept
+    only if that song is still the one wanted (an older, slower load once overwrote the current
+    cover).
   - Robolectric measures text only with `@GraphicsMode(GraphicsMode.Mode.NATIVE)` (works on Windows
     with 4.16.1); legacy graphics gives every TextView one 35 px line (`WidgetLayoutTest`).
 - **Two search histories** (December 2026, the owner's request). Home's searches are YouTube's:
@@ -1860,6 +1861,27 @@ installs on a phone over USB.
   Check with `adb shell dumpsys media_session` (position, updated, speed) against `video.currentTime`
   over CDP; `internals.anchor()` shows the page's (id, media, ms). The "state is only reported on
   change" shield.js test counts a steady 2.5 s window, since every seek and speed change reports.
+- **Song cover on the lock screen and in the notification** (26 Dec 2026, the owner's request;
+  `service/CoverRule.kt` is the rule, `service/SongCover.kt` the loader). Songs only
+  (`WebVideoState.isSong`; `StreamShieldViewModel.coverSpecOf` is the one place to widen it to
+  videos): the session gets `METADATA_KEY_ALBUM_ART` and `METADATA_KEY_ART`, the notification its
+  large icon, so Android 12+'s media player takes picture and colours from it. Sources, first that
+  loads: the page's artwork (shield.js `artFrom`: of the player response's
+  `videoDetails.thumbnail.thumbnails`, the smallest whose shorter side reaches 480 px, else the
+  largest; state field `art`, `WebVideoState.artUrl`; YouTube Music gives songs (ATV) square
+  covers up to 544 px on yt3.googleusercontent.com and music videos 16:9 up to 853x480; only
+  YouTube's picture hosts over https are taken), then a download's saved picture (320x180), then
+  `hqdefault` (Coil, its disk cache offline). Android WebView has no `navigator.mediaSession`, so
+  YouTube Music's own artwork list is not there. The cover is all of a square picture, else the
+  middle square of its 16:9 part, at most 512 px in RGB_565 (512 KB; a bigger bitmap risks
+  TransactionTooLarge), and a 200 px copy for the widget: one cover kept per process, loaded once
+  per song (a better source for the same song once more: `CoverRule.starts` / `keeps`, so a slow
+  load of the song before never replaces the current one). The service names the song in the
+  update (`EXTRA_COVER_*`, part of the ViewModel's service signature, constant per song), asks
+  `SongCover` in `render()` while the cover is missing, and renders once more when it is kept;
+  the session's metadata is sent again only when title, artist, length or cover changed. A cover
+  arriving after `shutdown()` does nothing (`stopped`). Check with `adb shell dumpsys
+  media_session` (`metadata: size=…` with the cover) and the lock screen.
 - **Music playlists** (26 Dec 2026, the owner's decisions; `ui/MusicLists.kt`,
   `ui/screens/MusicPlaylistScreen.kt`, `browser/TemporaryList.kt`). YouTube's and YouTube Music's
   playlists are never mixed: what a playlist takes follows the surface it is saved from

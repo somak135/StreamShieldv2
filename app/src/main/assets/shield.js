@@ -650,6 +650,31 @@
         ps.backgroundability = { backgroundabilityRenderer: { backgroundable: true } };
     }
 
+    // The video's picture for the app's lock screen and notification cover (songs only, the app
+    // decides): of the player response's thumbnails, the smallest whose shorter side is at least
+    // ART_WANT_PX, else the largest. YouTube Music gives songs square album covers (60 to 544 px,
+    // yt3.googleusercontent.com) and music videos 16:9 pictures up to 853x480 (i.ytimg.com);
+    // checked on the emulator, 26 Dec 2026. Android WebView has no navigator.mediaSession, so
+    // YouTube Music's own artwork list is not there. '' when none.
+    var ART_WANT_PX = 480;
+    function artFrom(thumbs) {
+        if (!Array.isArray(thumbs)) return '';
+        var best = null;
+        var bestSide = 0;
+        for (var i = 0; i < thumbs.length; i++) {
+            var t = thumbs[i];
+            var url = t && typeof t.url === 'string' ? t.url : '';
+            if (url.indexOf('//') === 0) url = 'https:' + url;
+            if (url.indexOf('https://') !== 0) continue;
+            var side = Math.min(Number(t.width) || 0, Number(t.height) || 0);
+            if (side <= 0) continue;
+            var better = !best ||
+                (side >= ART_WANT_PX ? bestSide < ART_WANT_PX || side < bestSide : bestSide < ART_WANT_PX && side > bestSide);
+            if (better) { best = url; bestSide = side; }
+        }
+        return best || '';
+    }
+
     function noteDetails(obj) {
         if (!obj || typeof obj !== 'object') return;
         if (Array.isArray(obj)) {
@@ -713,7 +738,9 @@
             description: String(vd.shortDescription || '').slice(0, 3000),
             isLive: !!vd.isLive,
             // YouTube's exact like count (section 9, "Show dislike count"); null when not given.
-            likeCount: mf && /^\d+$/.test(String(mf.likeCount)) ? parseInt(mf.likeCount, 10) : null
+            likeCount: mf && /^\d+$/.test(String(mf.likeCount)) ? parseInt(mf.likeCount, 10) : null,
+            // The lock screen and notification cover (artFrom).
+            art: artFrom(vd.thumbnail && vd.thumbnail.thumbnails)
         };
         if (!detailsById[details.videoId]) {
             detailsOrder.push(details.videoId);
@@ -5139,6 +5166,8 @@
             lengthSec: d ? d.lengthSeconds : 0,
             views: d ? d.viewCount : 0,
             category: d ? d.category : '',
+            // The video's picture (artFrom): the app's lock screen and notification cover for songs.
+            art: d && d.art ? d.art : '',
             pos: lastPos,
             // The exact position for the app's notification (takeAnchor): ms at anchorAt (ms
             // since 1970), moving at anchorRate (0: not moving); -1: not known yet (also while
@@ -7417,6 +7446,7 @@
         return isFinite(n) ? n * unit : null;
     }
     internals.likeCountFromLabel = likeCountFromLabel;
+    internals.artFrom = artFrom;
 
     /**
      * What Like shows for the video [id], by its button [btn]: the shortened count, or '' (the
