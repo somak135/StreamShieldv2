@@ -10,6 +10,7 @@ import com.example.data.MusicSearchHistory
 import com.example.data.StreamShieldDatabase
 import com.example.data.UserPreferencesRepository
 import com.example.recommend.ChannelAvatars
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -127,6 +128,91 @@ class MusicSearchVmTest {
         vm.onPageChanged("https://music.youtube.com/search?q=Queen", loading = false)
         settle({ vm.recentMusicSearches.value.size == 3 })
         assertEquals(listOf("Queen", "beatles", "abba"), vm.recentMusicSearches.value)
+    }
+
+    /**
+     * Searches and artist pages opened inside the loaded YouTube Music page (a song playing goes
+     * on): the app asks the player page for the page, and the address arrives only from YouTube
+     * Music's own pushState about a second later (no page start, `q=a+b`). A search is recorded
+     * when made; its address arriving later leaves the list as it is (recording the same words
+     * again changes nothing, as with a load, whose page start was recorded too). An artist tap's
+     * search is never recorded, nor a search page reached by Back on this path (YouTube Music's
+     * own history in the page: the WebView then holds pages after it, `revisit`).
+     */
+    @Test
+    fun `in-page pages`() {
+        val vm = newViewModel()
+        settle({ vm.preferencesLoaded.value })
+        val pages = ArrayList<String>()
+        val players = ArrayList<String>()
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate)
+        val jobs = listOf(
+            scope.launch { vm.musicPageRequests.collect { pages.add(it) } },
+            scope.launch { vm.openUrlRequests.collect { players.add(it.url) } }
+        )
+        try {
+            vm.searchMusic("rick ross")
+            settle({ vm.recentMusicSearches.value == listOf("rick ross") })
+            assertEquals(listOf("https://music.youtube.com/search?q=rick%20ross"), pages)
+            vm.onPageChanged("https://music.youtube.com/search?q=rick+ross", loading = false)
+            settle(maxMs = 300)
+            assertEquals(listOf("rick ross"), vm.recentMusicSearches.value)
+            assertEquals(AppTab.MUSIC, vm.currentTab.value)
+            assertTrue(vm.musicPageShown.value)
+
+            // An artist without a channel: a search for the name, not recorded (YouTube Music's form of the words too).
+            vm.openMusicArtist("", "Daft Punk - Topic")
+            assertEquals("https://music.youtube.com/search?q=Daft%20Punk", pages.last())
+            vm.onPageChanged("https://music.youtube.com/search?q=Daft+Punk", loading = false)
+            settle(maxMs = 300)
+            assertEquals(listOf("rick ross"), vm.recentMusicSearches.value)
+
+            // An artist with a channel: its page goes to the player page (opened inside YouTube
+            // Music there), and nothing is recorded.
+            vm.openMusicArtist("UCayETQO60tEaJ0ihqZYstRQ", "Rick Ross")
+            settle({ players.isNotEmpty() })
+            assertEquals(listOf("https://music.youtube.com/channel/UCayETQO60tEaJ0ihqZYstRQ"), players)
+            vm.onPageChanged("https://music.youtube.com/@rickrossmmgempire", loading = false)
+            settle(maxMs = 300)
+            assertEquals(listOf("rick ross"), vm.recentMusicSearches.value)
+            assertTrue(vm.musicPageShown.value)
+
+            // Another search, then Back (inside YouTube Music) to the first one: not moved up.
+            vm.searchMusic("abba")
+            settle({ vm.recentMusicSearches.value == listOf("abba", "rick ross") })
+            vm.onPageChanged("https://music.youtube.com/search?q=abba", loading = false)
+            vm.onPageChanged("https://music.youtube.com/search?q=rick+ross", loading = false, revisit = true)
+            settle(maxMs = 300)
+            assertEquals(listOf("abba", "rick ross"), vm.recentMusicSearches.value)
+        } finally {
+            jobs.forEach { it.cancel() }
+        }
+    }
+
+    /**
+     * A closed mini-player stays closed when an artist, album or playlist page opens inside the
+     * loaded YouTube Music page (the closed song is still there); a song, or such a page loaded
+     * after all (onPlayerPageReplaced), clears the mark, as loads always did.
+     */
+    @Test
+    fun `closed stays closed`() {
+        val vm = newViewModel()
+        settle({ vm.preferencesLoaded.value })
+        vm.onVideoState(
+            com.example.data.WebVideoState(videoId = "songAAAAAA1", url = "https://music.youtube.com/watch?v=songAAAAAA1",
+                title = "Song", channel = "Artist", durationSec = 200, isPlaying = false)
+        )
+        settle({ vm.videoState.value.videoId == "songAAAAAA1" })
+        vm.dismissMiniPlayer()
+        assertEquals("songAAAAAA1", vm.miniPlayerDismissedFor.value)
+        vm.openMusicArtist("UCayETQO60tEaJ0ihqZYstRQ", "Rick Ross")
+        vm.openLink("https://music.youtube.com/playlist?list=RDCLAK5uy_n20FRYQXNt1p1wS55Nj2r14IouO5weaYU")
+        assertEquals("songAAAAAA1", vm.miniPlayerDismissedFor.value)
+        vm.onPlayerPageReplaced()
+        assertEquals("", vm.miniPlayerDismissedFor.value)
+        vm.dismissMiniPlayer()
+        vm.openLink("https://music.youtube.com/watch?v=songBBBBBB2")
+        assertEquals("", vm.miniPlayerDismissedFor.value)
     }
 
     @Test

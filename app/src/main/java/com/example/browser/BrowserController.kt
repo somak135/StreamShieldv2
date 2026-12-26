@@ -164,6 +164,13 @@ class BrowserController(
     private val openFallback = InPageOpenFallback()
 
     /**
+     * A YouTube Music page opened inside the loaded page ([openMusicPage]) whose request found no
+     * connection: looked at again when the network is back. Declared before `init`, like
+     * [openFallback]: the network collector reads it.
+     */
+    private var musicPageWaitingNetwork: MusicPageCheck? = null
+
+    /**
      * What the player screen shows: [webView] inside a layout that takes a downward drag on the
      * video natively (pull down to minimize, [PlayerDragLayout]).
      */
@@ -232,8 +239,15 @@ class BrowserController(
      */
     private var sessionStartIndex = 0
 
+    /**
+     * Counts page opens and loads: [openMusicPage]'s answer and check act only while its open is
+     * still the newest (a newer open, song or load has moved the page on itself).
+     */
+    private var musicPageOpenNumber = 0
+
     /** Loads [url] as a new visit from the app (a search, a video, a channel, a shared link). */
     fun load(url: String) {
+        musicPageOpenNumber++
         sessionStartIndex = webView.copyBackForwardList().currentIndex + 1
         pageThemeStale = false
         openFallback.cancel()
@@ -276,6 +290,13 @@ class BrowserController(
         openFallback.cancel()
         queueAfterLoad = null
         autoStartVideo = if (autoStart) extractYouTubeVideoId(url) else null
+        musicPageOpenNumber++
+        // A YouTube Music search, artist, album or playlist page (an artist tapped in the app, a
+        // link): inside the loaded YouTube Music page, so a song playing goes on.
+        if (MusicPageOpen.isPage(url)) {
+            openMusicPage(url, replacesClosed = true)
+            return
+        }
         val current = webView.url.orEmpty()
         val targetId = extractYouTubeVideoId(url)
         val currentHost = RequestFilter.hostOf(current)
@@ -497,15 +518,133 @@ class BrowserController(
             null
         }
         openFallback.cancel()
+        musicPageOpenNumber++
         webView.reload()
     }
 
     /**
-     * Opens a YouTube Music page from the app (a search). YouTube Music stops playing when its
-     * page is replaced, so a song that was playing is started again from the same point, as
-     * after a pull-to-refresh.
+     * Opens a YouTube Music page from the app (a search): inside the loaded YouTube Music page
+     * when it can ([openMusicPage]), else loaded ([loadKeepingMusicNow]).
      */
     fun loadKeepingMusic(url: String) {
+        if (destroyed) return
+        if (MusicPageOpen.isPage(url)) openMusicPage(url, replacesClosed = false) else loadKeepingMusicNow(url)
+    }
+
+    /**
+     * One page open of [openMusicPage] being looked after: [number] its [musicPageOpenNumber],
+     * [openedAt] / [waitingSince] elapsed realtime (the open; the first of the looks in a row that
+     * found YouTube Music's request still on the way, 0 when the last look did not); [again]: the
+     * open made once more after a failed request.
+     */
+    private class MusicPageCheck(
+        val number: Int,
+        val url: String,
+        val replacesClosed: Boolean,
+        val again: Boolean,
+        val openedAt: Long,
+        var waitingSince: Long = 0L
+    )
+
+    /**
+     * A YouTube Music search, artist, album or playlist page ([MusicPageOpen]): with YouTube Music
+     * loaded, it navigates there itself (shield.js `openMusicPage`, the navigation of its own
+     * links and search box), so the song playing goes on and YouTube Music's player bar stays at
+     * the bottom of the page. Loaded instead ([loadKeepingMusicNow]) when that is not possible
+     * (no YouTube Music page here, still loading, the page says 'no') or when YouTube Music has
+     * neither sent its request for the page nor changed the address after
+     * [MusicPageOpen.CHECK_MS] (it changes the address only once the page's data is there, ~1 s
+     * on Wi-Fi, so the address alone cannot tell on a slow connection), or when its request then
+     * fails or stalls ([MusicPageOpen.afterCheck]: at once, when the network is back, or after a
+     * minute on the way; a failed request is first asked for once more inside the page, [again],
+     * because YouTube Music does not ask again by itself and leaves the old page under the new
+     * address). Back from the page goes where it went after a load: the app's music
+     * home (the visit starts at the new page). [replacesClosed]: an artist, album or playlist the
+     * app opened as a link ([open]); when it is loaded after all, a closed mini-player's video is
+     * gone from the page and the closed mark is cleared, as a load from a link always did.
+     */
+    private fun openMusicPage(url: String, replacesClosed: Boolean, again: Boolean = false) {
+        if (destroyed) return
+        // An earlier song open still looked after must not load its song page over this page
+        // later (its 1.5 s check, or the network coming back), as load() and open() make sure.
+        openFallback.cancel()
+        musicPageWaitingNetwork = null
+        if (!MusicPageOpen.inPage(url, webView.url, webView.progress, loadRetry.pending)) {
+            loadMusicPageNow(url, replacesClosed)
+            return
+        }
+        val number = ++musicPageOpenNumber
+        val indexBefore = webView.copyBackForwardList().currentIndex
+        webView.evaluateJavascript(
+            "window.__streamShield && window.__streamShield.openMusicPage ? window.__streamShield.openMusicPage(${JSONObject.quote(url)}${if (again) ", true" else ""}) : 'no'"
+        ) { result ->
+            if (destroyed || number != musicPageOpenNumber) return@evaluateJavascript
+            when (MusicPageOpen.step(result)) {
+                MusicPageOpen.Step.NOTHING -> Unit
+                MusicPageOpen.Step.LOAD -> loadMusicPageNow(url, replacesClosed)
+                MusicPageOpen.Step.WATCH -> {
+                    sessionStartIndex = indexBefore + 1
+                    val check = MusicPageCheck(number, url, replacesClosed, again, SystemClock.elapsedRealtime())
+                    mainHandler.postDelayed({ checkMusicPageOpen(check, first = true) }, MusicPageOpen.CHECK_MS)
+                }
+            }
+        }
+    }
+
+    /**
+     * [openMusicPage]'s look at how the navigation goes: loads the address if YouTube Music did not
+     * take it or its request failed or stalled; looks again while the request is on the way, or
+     * when the network is back ([MusicPageOpen.afterCheck]). Only while the open is the newest.
+     */
+    private fun checkMusicPageOpen(check: MusicPageCheck, first: Boolean) {
+        if (destroyed || check.number != musicPageOpenNumber) return
+        webView.evaluateJavascript(
+            "window.__streamShield && window.__streamShield.musicPageGoing ? window.__streamShield.musicPageGoing() : 'no'"
+        ) { going ->
+            if (destroyed || check.number != musicPageOpenNumber) return@evaluateJavascript
+            val now = SystemClock.elapsedRealtime()
+            val answer = going?.trim('"')
+            if (answer == "waiting") {
+                if (check.waitingSince == 0L) check.waitingSince = now
+            } else {
+                check.waitingSince = 0L
+            }
+            val waitingMs = if (check.waitingSince == 0L) 0L else now - check.waitingSince
+            when (MusicPageOpen.afterCheck(going, first, now - check.openedAt, waitingMs, viewModel.networkOnline.value)) {
+                MusicPageOpen.Check.DONE -> Unit
+                MusicPageOpen.Check.AGAIN ->
+                    mainHandler.postDelayed({ checkMusicPageOpen(check, first = false) }, MusicPageOpen.RECHECK_MS)
+                MusicPageOpen.Check.WAIT_FOR_NETWORK -> musicPageWaitingNetwork = check
+                MusicPageOpen.Check.LOAD -> if (MusicPageOpen.askAgainFirst(answer, check.again)) {
+                    android.util.Log.i("StreamShield", "YouTube Music's request for the page failed ($answer): asking once more")
+                    openMusicPage(check.url, check.replacesClosed, again = true)
+                } else {
+                    android.util.Log.i("StreamShield", "YouTube Music did not open the page itself ($answer): loading it")
+                    loadMusicPageNow(check.url, check.replacesClosed)
+                }
+            }
+        }
+    }
+
+    /** The network is back: a page whose request found no connection is looked at again (and loaded if still not there). */
+    private fun onNetworkBackForMusicPage() {
+        val check = musicPageWaitingNetwork ?: return
+        musicPageWaitingNetwork = null
+        if (!destroyed && check.number == musicPageOpenNumber) checkMusicPageOpen(check, first = false)
+    }
+
+    /** [openMusicPage] loads the address after all ([replacesClosed]: see there). */
+    private fun loadMusicPageNow(url: String, replacesClosed: Boolean) {
+        if (destroyed) return
+        if (replacesClosed) viewModel.onPlayerPageReplaced()
+        loadKeepingMusicNow(url)
+    }
+
+    /**
+     * Loads a YouTube Music page. YouTube Music stops playing when its page is replaced, so a
+     * song that was playing is started again from the same point, as after a pull-to-refresh.
+     */
+    private fun loadKeepingMusicNow(url: String) {
         if (destroyed) return
         val video = viewModel.videoState.value
         resumeAfterReload = if (video.isMusicPage && video.isPlaying && video.videoId.isNotBlank()) {
@@ -573,6 +712,7 @@ class BrowserController(
     }
 
     fun goBack() {
+        musicPageOpenNumber++
         if (webView.canGoBack()) webView.goBack()
     }
 
@@ -860,7 +1000,12 @@ class BrowserController(
             viewModel.subscriptionsChanged.collect { runPageCommand("refreshSubscribeButtons()") }
         }
         activity.lifecycleScope.launch {
-            viewModel.networkOnline.collect { online -> if (online) onNetworkBack() }
+            viewModel.networkOnline.collect { online ->
+                if (online) {
+                    onNetworkBack()
+                    onNetworkBackForMusicPage()
+                }
+            }
         }
         activity.lifecycleScope.launch {
             // The Shorts tab came into view: its Short plays and the player waits, paused. An

@@ -5438,6 +5438,133 @@
     }
     var SAME_SONG_RESTART_MS = 400;
 
+    // YouTube Music: a search, artist, album or playlist page the app opens (the Music tab's
+    // search, an artist tap) goes inside the loaded page through YouTube Music's own navigation,
+    // as its links and search box do, so the song playing goes on with YouTube Music's player bar
+    // at the bottom. Loading the address instead ended the website and its song (the app started
+    // it again after the load, without the player bar; found on a phone, 2026-12-26). The
+    // endpoints have the shapes of YouTube Music's own (read on the live site, 2026-12-26):
+    // a suggestion's searchEndpoint {query}, and a result's browseEndpoint {browseId} with
+    // browseEndpointContextSupportedConfigs.browseEndpointContextMusicConfig.pageType
+    // (MUSIC_PAGE_TYPE_ARTIST for UC..., _ALBUM for MPREb_..., _PLAYLIST for VL...; a user channel
+    // opened as an artist page shows as YouTube Music shows it). null: not such a page.
+    function musicPageEndpoint(target) {
+        var path = target.pathname.replace(/\/+$/, '');
+        if (path === '/search') {
+            var q = (target.searchParams.get('q') || '').trim();
+            return q ? { searchEndpoint: { query: q } } : null;
+        }
+        var id = '';
+        var m = /^\/channel\/(UC[A-Za-z0-9_-]{10,})$/.exec(path);
+        if (m) id = m[1];
+        if (!id && path === '/playlist') {
+            var list = target.searchParams.get('list') || '';
+            if (/^[A-Za-z0-9_-]{2,}$/.test(list)) id = 'VL' + list;
+        }
+        if (!id) {
+            m = /^\/browse\/([A-Za-z0-9_-]{2,})$/.exec(path);
+            if (m) id = m[1];
+        }
+        if (!id) return null;
+        var type = /^UC/.test(id) ? 'MUSIC_PAGE_TYPE_ARTIST' : /^MPREb_/.test(id) ? 'MUSIC_PAGE_TYPE_ALBUM' :
+            /^VL/.test(id) ? 'MUSIC_PAGE_TYPE_PLAYLIST' : '';
+        var browse = { browseId: id };
+        if (type) browse.browseEndpointContextSupportedConfigs = { browseEndpointContextMusicConfig: { pageType: type } };
+        return { browseEndpoint: browse };
+    }
+
+    // [target] is the page shown already (YouTube Music writes a search as q=a+b, the app as a%20b).
+    function musicPageShown(target) {
+        var here;
+        try { here = new URL(location.href); } catch (e) { return false; }
+        if (here.pathname.replace(/\/+$/, '') !== target.pathname.replace(/\/+$/, '')) return false;
+        if (here.pathname === '/search') return (here.searchParams.get('q') || '').trim() === (target.searchParams.get('q') || '').trim();
+        if (here.pathname === '/playlist') return (here.searchParams.get('list') || '') === (target.searchParams.get('list') || '');
+        return true;
+    }
+
+    // The last page navigation the app asked for (musicPageGoing): the address it started from,
+    // whether YouTube Music sent its request for the page (it does within ~10 ms, then changes the
+    // address only once the answer is there: ~1 s on Wi-Fi, longer on a slow network) and how that
+    // request ended: a request that failed or stalls leaves the address where it was for good
+    // (YouTube Music shows nothing new), so the app looks again and loads the address then.
+    var musicPageNav = null;
+    var MUSIC_PAGE_REQUEST = /\/youtubei\/v1\/(?:search|browse)(?:[?#]|$)/;
+    // Waiting for the first request; then for a retry of a failed one (YouTube Music's own, or the
+    // user's next tap), as long as the app may still ask (it gives up after 5 minutes offline).
+    var MUSIC_PAGE_WATCH_MS = 10000;
+    var MUSIC_PAGE_RETRY_WATCH_MS = 6 * 60 * 1000;
+
+    function noteMusicPageRequest(url, result) {
+        var nav = musicPageNav;
+        if (!nav || (nav.requested && !nav.failed)) return;
+        if (Date.now() - nav.at > (nav.requested ? MUSIC_PAGE_RETRY_WATCH_MS : MUSIC_PAGE_WATCH_MS)) { musicPageNav = null; return; }
+        if (!MUSIC_PAGE_REQUEST.test(url)) return;
+        nav.requested = true;
+        nav.failed = '';
+        nav.ended = false;
+        var tries = ++nav.tries;
+        if (!result || typeof result.then !== 'function') return;
+        // A separate chain: the page's own promise and its rejection stay the page's.
+        result.then(function (res) {
+            if (musicPageNav !== nav || nav.tries !== tries) return;
+            nav.ended = true;
+            nav.failed = res && res.ok ? '' : 'failed';
+        }, function (e) {
+            if (musicPageNav !== nav || nav.tries !== tries) return;
+            nav.ended = true;
+            // Aborted: YouTube Music dropped it itself (a newer navigation), not a failure.
+            nav.failed = e && e.name === 'AbortError' ? '' : 'network';
+        });
+    }
+
+    // The address moved away from where the navigation started. A song moving on inside the song
+    // screen (/watch to /watch: autoplay) is not the page arriving.
+    function musicPageMoved(nav) {
+        if (location.href === nav.from) return false;
+        try {
+            if (new URL(nav.from).pathname === '/watch' && location.pathname === '/watch') return false;
+        } catch (e) {}
+        return true;
+    }
+
+    // [again]: the app opens the page once more after YouTube Music's request for it failed (YouTube
+    // Music then shows the page's address over the old page), so the address is no reason for 'same'.
+    function openMusicPageInPage(url, again) {
+        try {
+            if (isBrowsePage() || !isPlayerRole() || !document.body || !isMusicSite()) return 'no';
+            var target = new URL(String(url), location.href);
+            if (target.hostname !== 'music.youtube.com') return 'no';
+            var app = document.querySelector('ytmusic-app');
+            var endpoint = musicPageEndpoint(target);
+            if (!app || !endpoint) return 'no';
+            if (!again && musicPageShown(target)) return 'same';
+            musicPageNav = { from: location.href, target: target, requested: false, ended: false, failed: '', tries: 0, at: Date.now() };
+            app.dispatchEvent(new CustomEvent('yt-navigate', { bubbles: true, composed: true, detail: { endpoint: endpoint } }));
+            return 'ok';
+        } catch (e) {
+            return 'no';
+        }
+    }
+
+    // How the last page navigation goes: 'failed' (its request got an error answer) or 'network' (no
+    // answer: no connection) while the page shows where it started or the page's address (YouTube
+    // Music changes the address when its request fails, about 4-10 s offline, and leaves the old
+    // page under it; seen on the emulator, 2026-12-26); 'yes' (the address moved, or YouTube Music
+    // has its answer: whatever it shows now is its own), 'waiting' (its request is still on the
+    // way), 'no' (YouTube Music never asked for the page). The app opens the page once more, or
+    // loads it, for 'failed' at once and for 'network' once it has a connection; it loads for 'no'
+    // and after a long 'waiting'.
+    function musicPageGoing() {
+        var nav = musicPageNav;
+        if (!nav) return 'no';
+        if (nav.requested && nav.ended && nav.failed && (location.href === nav.from || musicPageShown(nav.target))) return nav.failed;
+        if (musicPageMoved(nav)) return 'yes';
+        if (!nav.requested) return 'no';
+        if (!nav.ended) return 'waiting';
+        return nav.failed || 'yes';
+    }
+
     function resumeAfterAdvance(video) {
         if (!lastAdvanceAt) return;
         if (Date.now() - lastAdvanceAt > ADVANCE_RESUME_MS || userPaused) { clearAdvanceFlag(); return; }
@@ -7938,6 +8065,9 @@
         if (typeof nativeFetch === 'function') {
             var wrapped = function (input, init) {
                 var result = nativeFetch.apply(this, arguments);
+                if (musicPageNav && (!musicPageNav.requested || musicPageNav.failed)) {
+                    try { noteMusicPageRequest(typeof input === 'string' ? input : String((input && input.url) || input), result); } catch (e) {}
+                }
                 if (openWatch) {
                     try {
                         var url = typeof input === 'string' ? input : String((input && input.url) || input);
@@ -8288,6 +8418,18 @@
         seekWhenReady: function (videoId, pos) {
             pendingSeek = { id: String(videoId || ''), pos: Number(pos) || 0, until: Date.now() + 20000 };
             applyPendingSeek();
+        },
+        // A YouTube Music search, artist, album or playlist page the app opens, inside the loaded
+        // YouTube Music page (openMusicPageInPage): 'ok' (navigating; musicPageGoing() then says
+        // how it goes: 'yes', 'waiting', 'failed', 'network' or 'no'), 'same' (shown already) or 'no' (not YouTube Music, no
+        // YouTube Music app yet, or not such a page: the app loads the address). Unlike openInPage
+        // it leaves config.hold alone: a page is not a song, downloaded songs standing in go on.
+        // [again] true: once more after its request failed (the address shown is then no reason for 'same').
+        openMusicPage: function (url, again) {
+            return openMusicPageInPage(url, again === true);
+        },
+        musicPageGoing: function () {
+            return musicPageGoing();
         },
         // Opens a video inside this already-loaded m.youtube.com page, the way a tapped related
         // video opens (YouTube's own router handles a click on a /watch link), instead of the app

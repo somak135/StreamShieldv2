@@ -11,6 +11,7 @@ import com.example.browser.TemporaryListClient
 import com.example.browser.BotCheckNotice
 import com.example.browser.BotCheckStats
 import com.example.browser.PullDownRule
+import com.example.browser.MusicPageOpen
 import com.example.data.AutoBackupWorker
 import com.example.data.BackupFolder
 import com.example.data.BackupManager
@@ -2946,13 +2947,26 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         val asked = ResumeRule.hasStartTime(url)
         when {
             url.startsWith(MUSIC_HOME_URL) -> {
-                _miniPlayerDismissedFor.value = ""
+                // A song replaces what the player page holds. A search, artist, album or playlist
+                // page opens inside a loaded YouTube Music page (MusicPageOpen): a closed song
+                // stays loaded there, so it stays closed unless that page is loaded after all
+                // (onPlayerPageReplaced).
+                if (!MusicPageOpen.isPage(url)) _miniPlayerDismissedFor.value = ""
                 showMusicLink(url)
                 _openUrlRequests.tryEmit(PlayerOpen(url, seekIfShown = asked))
             }
             isYouTubeVideoPage(url) -> openInPlayer(url, seekIfShown = asked)
             else -> openBrowse(url)
         }
+    }
+
+    /**
+     * The player page loads a YouTube Music page it was asked to open inside the loaded page
+     * ([com.example.browser.BrowserController] could not): what it held is gone, so a closed
+     * mini-player's mark goes too, as when a link is loaded ([openLink]).
+     */
+    fun onPlayerPageReplaced() {
+        _miniPlayerDismissedFor.value = ""
     }
 
     /** The app's side of opening a YouTube Music [url] in the player page: the Music tab shows it. */
