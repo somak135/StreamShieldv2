@@ -105,7 +105,7 @@ object ImportTexts {
             "Imported " + parts.joinToString(", ")
         }
         val notes = listOfNotNull(
-            if (r.historyLeftOut > 0) "${formatCount(r.historyLeftOut)} videos from the last 90 days left out for sync" else null,
+            plural(r.historyLeftOut, "video", "videos")?.let { "$it from the last 90 days left out for sync" },
             plural(r.channelsNotFound, "channel not found on YouTube", "channels not found on YouTube"),
             // Another import of the same file asks for these again (it changes nothing else).
             plural(r.channelsNotLookedUp, "channel could not be looked up", "channels could not be looked up")

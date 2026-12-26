@@ -1271,6 +1271,15 @@ class BrowserController(
     /** Loads the page again after a network error (a Wi-Fi to mobile data hop), see [PageLoadRetry]. */
     private val loadRetry by lazy { PageLoadRetry(webView, viewModel.networkOnline, activity.lifecycleScope) }
 
+    /**
+     * The address of a page whose load failed on the network and that waits to be loaded again
+     * (WebView's error page is showing): the app covers it with its own notice (NoConnectionMessage).
+     */
+    val loadFailure: StateFlow<String?> get() = loadRetry.failure
+
+    /** The notice's Retry: loads the failed page again now. */
+    fun retryFailedLoad() = loadRetry.retry()
+
     private inner class ShieldWebViewClient : WebViewClient() {
         override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: android.webkit.WebResourceError?) {
             super.onReceivedError(view, request, error)
@@ -1599,7 +1608,6 @@ class BrowserController(
                     pipStalls = o.optInt("pipStalls"),
                     channelId = o.optString("channelId"),
                     lengthSec = o.optInt("lengthSec"),
-                    isLive = o.optBoolean("live"),
                     viewCount = o.optLong("views"),
                     category = o.optString("category"),
                     positionSec = o.optInt("pos"),

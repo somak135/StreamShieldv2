@@ -1,6 +1,17 @@
 package com.example.browser
 
+import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.os.Looper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertNull
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -35,6 +46,73 @@ class PageLoadRetryTest {
         assertFalse(PageLoadRetry.retryable(WebViewClient.ERROR_BAD_URL))
         assertFalse(PageLoadRetry.retryable(WebViewClient.ERROR_UNSUPPORTED_SCHEME))
     }
+
+    private val url = "https://m.youtube.com/watch?v=abc12345678"
+
+    @Test
+    fun `a failed page is named until it loads, also between tries`() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        val webView = WebView(RuntimeEnvironment.getApplication())
+        val online = MutableStateFlow(false)
+        val retry = PageLoadRetry(webView, online, scope)
+        assertNull(retry.failure.value)
+        retry.onPageStarted(url)
+        retry.onMainFrameError(url, WebViewClient.ERROR_HOST_LOOKUP)
+        retry.onPageFinished(url)
+        assertEquals(url, retry.failure.value)
+        // The timed try loads it again; while it loads (and fails again) the notice stays.
+        idleFor(2_000)
+        assertEquals(url, shadowOf(webView).lastLoadedUrl)
+        retry.onPageStarted(url)
+        assertEquals(url, retry.failure.value)
+        retry.onMainFrameError(url, WebViewClient.ERROR_HOST_LOOKUP)
+        retry.onPageFinished(url)
+        assertEquals(url, retry.failure.value)
+        // The connection is back: loaded at once, and the notice goes when the page has loaded.
+        online.value = true
+        idleFor(0)
+        retry.onPageStarted(url)
+        retry.onPageFinished(url)
+        assertNull(retry.failure.value)
+        scope.cancel()
+    }
+
+    @Test
+    fun `another page ends the notice, a bad address never shows it`() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        val retry = PageLoadRetry(WebView(RuntimeEnvironment.getApplication()), MutableStateFlow(false), scope)
+        retry.onMainFrameError(url, WebViewClient.ERROR_CONNECT)
+        assertEquals(url, retry.failure.value)
+        retry.onPageStarted("https://m.youtube.com/watch?v=other000001")
+        assertNull(retry.failure.value)
+        retry.onMainFrameError(url, WebViewClient.ERROR_BAD_URL)
+        assertNull(retry.failure.value)
+        scope.cancel()
+    }
+
+    @Test
+    fun `after two minutes the timed tries stop but the notice stays, and Retry tries again`() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        val webView = WebView(RuntimeEnvironment.getApplication())
+        val retry = PageLoadRetry(webView, MutableStateFlow(false), scope)
+        retry.onMainFrameError(url, WebViewClient.ERROR_TIMEOUT)
+        // The timed tries come and fail, until two minutes have passed.
+        repeat(12) {
+            idleFor(31_000)
+            retry.onMainFrameError(url, WebViewClient.ERROR_TIMEOUT)
+        }
+        assertEquals(url, retry.failure.value)
+        assertTrue(retry.pending)
+        webView.loadUrl("about:blank")
+        idleFor(120_000)
+        assertEquals("about:blank", shadowOf(webView).lastLoadedUrl)
+        retry.retry()
+        assertEquals(url, shadowOf(webView).lastLoadedUrl)
+        assertEquals(url, retry.failure.value)
+        scope.cancel()
+    }
+
+    private fun idleFor(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
 
     @Test
     fun `only YouTube pages are retried`() {

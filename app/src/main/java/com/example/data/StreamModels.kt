@@ -46,7 +46,11 @@ data class WebVideoState(
     val anchorMs: Long = -1L,
     val anchorAt: Long = 0L,
     val anchorRate: Float = 0f,
-    /** A live stream (no position in the notification). */
+    /**
+     * A stream that is live now (the player response's videoDetails.isLive; a finished stream is
+     * an ordinary video): no position in the notification, and its media duration is the live
+     * window (often an hour), not a length.
+     */
     val isLive: Boolean = false,
     val ended: Boolean = false,
     /** The first frame of this video has been drawn (the opening placeholder can go). */
@@ -100,12 +104,7 @@ data class WebVideoState(
      * names it ([OfflineItemEntity.fromMusicTab]): Download on it keeps those names. Always false
      * on the pages.
      */
-    val fromMusicTab: Boolean = false,
-    /**
-     * A stream that is live now (the player response's videoDetails.isLive; a finished stream is
-     * an ordinary video). Its media duration is the live window (often an hour), not a length.
-     */
-    val isLive: Boolean = false
+    val fromMusicTab: Boolean = false
 ) {
     /**
      * Best known duration: the player response's length, else the media element's. 0 for a

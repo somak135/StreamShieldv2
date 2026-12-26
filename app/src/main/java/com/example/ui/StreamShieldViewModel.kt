@@ -5012,7 +5012,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     private suspend fun rememberCurrent(video: WebVideoState, isShort: Boolean = isPlayerShort(video)) {
         library.rememberVideo(
             video.videoId, video.title, video.channelId, video.channel, video.bestDurationSec, video.viewCount, video.isMusic,
-            isShort = isShort
+            isShort = isShort,
+            live = video.isLive
         )
     }
 

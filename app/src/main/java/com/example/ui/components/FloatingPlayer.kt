@@ -78,9 +78,15 @@ object FloatingPlayer {
         return Rect(left, top, left + width, top + height)
     }
 
+    /**
+     * The card is never taller than this share of the screen area: sideways the screen is low,
+     * and a card as wide as upright (360 dp) covered half of it, up to Home's chips.
+     */
+    const val MAX_HEIGHT_FRACTION = 0.3f
+
     /** Where the card sits, in the coordinates of the screen area the player page fills. */
     fun cardRect(containerWidth: Float, containerHeight: Float, density: Density, tabsShown: Boolean = true): Rect = with(density) {
-        val width = minOf(containerWidth * WIDTH_FRACTION, MAX_WIDTH.toPx())
+        val width = minOf(containerWidth * WIDTH_FRACTION, MAX_WIDTH.toPx(), containerHeight * MAX_HEIGHT_FRACTION * 16f / 9f)
         val height = width * 9f / 16f
         val right = containerWidth - INSET.toPx()
         // Over the bottom tabs; at the bottom while a screen (the search) has hidden them.

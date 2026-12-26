@@ -957,6 +957,9 @@ fun StreamShieldApp(
     var playerOnTop by remember { mutableStateOf(false) }
     var playerHeightPx by remember { mutableIntStateOf(1) }
     var playerWidthPx by remember { mutableIntStateOf(1) }
+    // The player page's WebView height (0: not laid out yet): sideways the video fills it, not
+    // the top 16:9 of the width (FloatingPlayer.videoRect).
+    var playerPageAreaPx by remember { mutableIntStateOf(0) }
     // 0 = the full video page, 1 = shrunk into the floating card (live mini-player).
     val floatProgress = remember { Animatable(0f) }
     // Where a swipe has moved the floating card (px); it fades as it goes.
@@ -980,6 +983,10 @@ fun StreamShieldApp(
     // YouTube's bot check: its message shows only over the video it is about (another page may
     // have been loaded since, e.g. YouTube Music from the Music tab).
     val botCheck = remember(botCheckReported, browserState.url) { com.example.browser.BotCheck.shownOn(botCheckReported, browserState.url) }
+    // A player page load that failed on the network and waits to be tried again (PageLoadRetry):
+    // the app's notice covers WebView's unreadable error page.
+    val loadFailure by browser.loadFailure.collectAsStateWithLifecycle()
+    val networkOnline by viewModel.networkOnline.collectAsStateWithLifecycle()
     // A YouTube video (not a song, download, Short or a closed one) minimizes into the live
     // floating card; everything else to the mini-player bar.
     val canFloat = playbackSource == PlaybackSource.WEB && FloatingPlayer.isWatchPage(webPageUrl) &&
@@ -1374,6 +1381,15 @@ fun StreamShieldApp(
                         com.example.ui.components.BotCheckMessage(
                             onRetry = { viewModel.retryBotCheck()?.let(browser::load) },
                             onClose = viewModel::dismissBotCheck
+                        )
+                    }
+                } ?: loadFailure?.let { failed ->
+                    {
+                        com.example.ui.components.NoConnectionMessage(
+                            failedUrl = failed,
+                            online = networkOnline,
+                            loading = browserState.isLoading,
+                            onRetry = browser::retryFailedLoad
                         )
                     }
                 },

@@ -6,7 +6,9 @@ import android.webkit.WebViewClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
@@ -17,6 +19,11 @@ import kotlinx.coroutines.launch
  * played; the YouTube Music app played it in 1.3 s. As the YouTube apps retry their requests
  * (InnerTube: from 1 s, doubling, at most 30 s apart, for 2 minutes), the page is loaded again
  * at once when a working connection appears, else after [delayMs].
+ *
+ * While a failed page waits, [failure] names it: the app covers WebView's own error page ("Webpage
+ * not available ... net::ERR_INTERNET_DISCONNECTED", dark text on the black player) with its own
+ * notice and a Retry button ([retry]). After [DEADLINE_MS] the timed retries stop, but the notice
+ * stays and a working connection still loads the page again.
  *
  * Main thread only (WebView callbacks and [scope] on the main dispatcher).
  */
@@ -30,6 +37,11 @@ class PageLoadRetry(
     private var firstFailureAt = 0L
     private var failed = false
     private var timer: Job? = null
+
+    private val _failure = MutableStateFlow<String?>(null)
+
+    /** The address of the page whose load failed and that waits to be loaded again; null otherwise. */
+    val failure: StateFlow<String?> = _failure.asStateFlow()
 
     /** A failed page is waiting to be loaded again (its error page is showing). */
     val pending: Boolean get() = url != null
@@ -55,11 +67,12 @@ class PageLoadRetry(
             firstFailureAt = now
         }
         failed = true
+        _failure.value = failedUrl
         timer?.cancel()
-        if (now - firstFailureAt >= DEADLINE_MS) {
-            cancel()
-            return
-        }
+        timer = null
+        // Past the deadline: no more timed tries, but the page still waits for a connection (or
+        // the notice's Retry), so the error page never shows uncovered.
+        if (now - firstFailureAt >= DEADLINE_MS) return
         val wait = delayMs(attempt++, Math.random())
         timer = scope.launch {
             delay(wait)
@@ -78,6 +91,16 @@ class PageLoadRetry(
         url = null
         attempt = 0
         failed = false
+        _failure.value = null
+    }
+
+    /** The notice's Retry: loads the failed page again now (it stays failed if that fails too). */
+    fun retry() {
+        if (url == null) return
+        // A fresh start for the timed tries (they may have stopped at the deadline).
+        attempt = 0
+        firstFailureAt = SystemClock.elapsedRealtime()
+        retryNow()
     }
 
     private fun retryNow() {
