@@ -2635,6 +2635,84 @@
         report('onMusicMinimize', location.href);
     }, true);
 
+    // ---- Swipe down on YouTube Music's song screen ------------------------------------------
+    // A downward swipe that starts above the song's progress bar does what the ⌄ does. The app
+    // takes the swipe natively (PlayerDragLayout, like the pull-down on a video), but only for a
+    // touch this page agrees to at its touchstart: YouTube Music's song player open full size
+    // (song or video mode), Up next / Lyrics / Related not pulled up over it (TABS_VIEW), no menu,
+    // dialog or sheet open, and the touch above the progress bar (its top goes with the answer,
+    // in CSS px). Everything else (seeking, the Up next panel, menus) stays YouTube Music's, and
+    // taps and sideways swipes stay the page's in any case: the app takes only a downward drag.
+    var MUSIC_POPUPS = 'ytmusic-popup-container tp-yt-iron-dropdown, tp-yt-paper-dialog, ytmusic-dialog, ' +
+        '[role="dialog"], [aria-modal="true"]';
+
+    function shownOnScreen(el) {
+        if (!el || !el.getBoundingClientRect) return false;
+        var r = el.getBoundingClientRect();
+        if (r.width < 1 || r.height < 1) return false;
+        var cs = getComputedStyle(el);
+        return cs.display !== 'none' && cs.visibility !== 'hidden' && el.getAttribute('aria-hidden') !== 'true';
+    }
+
+    function musicPopupOpen() {
+        var list = document.querySelectorAll(MUSIC_POPUPS);
+        for (var i = 0; i < list.length; i++) if (shownOnScreen(list[i])) return true;
+        return false;
+    }
+
+    // The top of the song's progress bar (its whole slider, the seek area) on the open player page.
+    function musicProgressTop(playerPage) {
+        var bars = playerPage.querySelectorAll('#progress-bar');
+        for (var i = 0; i < bars.length; i++) {
+            if (shownOnScreen(bars[i])) return bars[i].getBoundingClientRect().top;
+        }
+        return null;
+    }
+
+    // The top of the progress bar when a touch at (target, clientY) may start the swipe, else null.
+    function musicSwipeStart(target, clientY) {
+        if (!isMusicSite() || !isPlayerRole() || !config.nativePull || !config.pageFull || config.pip) return null;
+        if (document.fullscreenElement || document.webkitFullscreenElement) return null;
+        var page = document.querySelector('ytmusic-player-page');
+        if (!page || !page.hasAttribute('player-page-open') || page.hasAttribute('is-tabs-view')) return null;
+        var ui = page.getAttribute('player-page-ui-state');
+        if (ui && ui !== 'FULL_PLAYER_VIEW') return null;
+        if (!target || target.nodeType !== 1 || !page.contains(target) || musicPopupOpen()) return null;
+        var top = musicProgressTop(page);
+        if (top === null || !(clientY < top)) return null;
+        return top;
+    }
+
+    window.addEventListener('touchstart', function (e) {
+        if (!e.touches || e.touches.length !== 1 || !isMusicSite()) return;
+        var top = musicSwipeStart(e.target, e.touches[0].clientY);
+        if (top !== null) report('onMusicSwipeCandidate', JSON.stringify({ barTop: Math.round(top) }));
+    }, { capture: true, passive: true });
+
+    // When such a swipe goes back to the YouTube Music page the song was opened from, the app has
+    // already moved the song screen down out of sight: YouTube Music's own collapse (its player
+    // page sliding down for 300 ms, its bar sliding up) would show the song screen going down a
+    // second time as the page fades back in. For a moment its animations end at once (1 ms, so
+    // their animationend still comes and YouTube Music finishes as usual: hidden ~35 ms after the
+    // address changed), and the page goes back itself: WebView's own goBack reached the page
+    // ~200 ms later than history.back() on the emulator (25 Dec 2026), all of it a black screen.
+    var MUSIC_QUICK_COLLAPSE_CSS = 'ytmusic-player-page, ytmusic-player-page *, ytmusic-player-bar, ' +
+        '#player-bar-background, #nav-bar-background, #mini-guide-background ' +
+        '{ animation-duration: 1ms !important; animation-delay: 0s !important; transition-duration: 0s !important; }';
+    var MUSIC_QUICK_COLLAPSE_MS = 1000;
+    var musicQuickTimer = 0;
+
+    function quickMusicBack() {
+        if (!isMusicSite() || !isPlayerRole()) return false;
+        ensureStyle('streamshield-music-quick-collapse', MUSIC_QUICK_COLLAPSE_CSS, true);
+        clearTimeout(musicQuickTimer);
+        musicQuickTimer = setTimeout(function () {
+            ensureStyle('streamshield-music-quick-collapse', '', false);
+        }, MUSIC_QUICK_COLLAPSE_MS);
+        history.back();
+        return true;
+    }
+
     // ---- player page / browse page routing ----------------------------------------------
     // Browse page: a tap on a video opens it in the player page (this page stays where it is).
     // Player page: a tap on a channel, playlist, hashtag or search link opens it in the browse
@@ -7391,6 +7469,12 @@
         // The sheet closed (or shows another song, or lyrics without times): no more reports.
         clearLyricTimes: function () {
             setLyricTimes('', []);
+        },
+        // A swipe down on YouTube Music's song screen goes back to the page under the song: the
+        // page goes back in its history with its own collapse animation cut short (for a second).
+        // False (nothing done) anywhere else: the app goes back itself.
+        quickMusicBack: function () {
+            return quickMusicBack();
         },
         // A time in an Ask answer was tapped, or a line in the Lyrics sheet (fractional seconds):
         // jump the video there.

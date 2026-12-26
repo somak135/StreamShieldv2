@@ -24,6 +24,10 @@ import kotlin.math.max
  * A downward drag that starts below the video is taken too when the page says it may be
  * ([uprightAllowed]: a video page at its top, no YouTube panel open): it moves the video into
  * upright full screen ([onUprightDrag], [onUprightRelease]; see UprightTransition).
+ *
+ * On YouTube Music's song screen ([musicDragEnabled]) a downward drag anywhere above the
+ * progress bar is taken the same way when the page agreed to the touch ([musicAllowed]): it
+ * minimizes the song as YouTube Music's ⌄ does ([onMusicDrag], [onMusicRelease]; see [MusicSwipe]).
  */
 class PlayerDragLayout(context: Context) : FrameLayout(context) {
     /** Read at the start of each touch: a video page is open and may be minimized by a drag. */
@@ -52,18 +56,40 @@ class PlayerDragLayout(context: Context) : FrameLayout(context) {
 
     var onUprightRelease: (velocityDpPerMs: Float, cancelled: Boolean) -> Unit = { _, _ -> }
 
+    /** Read at the start of each touch: YouTube Music's song screen is shown full size. */
+    var musicDragEnabled: () -> Boolean = { false }
+
+    /**
+     * The page agreed that the touch that went down at [downTime] (uptime ms), [downYPx] from
+     * this view's top, may start the swipe down (it is above the progress bar).
+     */
+    var musicAllowed: (downTime: Long, downYPx: Float) -> Boolean = { _, _ -> false }
+
+    /** The swipe down on the song screen was taken. */
+    var onMusicStart: () -> Unit = {}
+
+    /** The swipe so far (dp below where it was taken, so the screen does not jump). */
+    var onMusicDrag: (distanceDp: Float) -> Unit = {}
+
+    /** As [onRelease], for the song screen's swipe. */
+    var onMusicRelease: (distanceDp: Float, velocityDpPerMs: Float, cancelled: Boolean) -> Unit = { _, _, _ -> }
+
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val density = resources.displayMetrics.density
     private val seekStripPx = SEEK_STRIP_DP * density
 
     private var downX = 0f
     private var downY = 0f
+    /** Where the touch went down in this view (the page's agreement names a place in it). */
+    private var downViewY = 0f
     private var startY = 0f
     private var lastDistanceDp = 0f
     private var candidate = false
     private var dragging = false
     /** The touch went down below the video (an upright full-screen drag, if it becomes one). */
     private var below = false
+    /** The touch went down on YouTube Music's song screen (its swipe down, if it becomes one). */
+    private var music = false
     private var tracker: VelocityTracker? = null
 
     private fun videoBottomPx(): Float = width * 9f / 16f - seekStripPx
@@ -85,9 +111,15 @@ class PlayerDragLayout(context: Context) : FrameLayout(context) {
                 reset()
                 downX = ev.rawX
                 downY = ev.rawY
+                downViewY = ev.y
                 candidate = dragEnabled()
                 below = candidate && ev.y > width * 9f / 16f
                 if (candidate && !below && ev.y >= videoBottomPx()) candidate = false
+                // YouTube Music's song screen (never at the same time as a video page).
+                if (!candidate && musicDragEnabled()) {
+                    candidate = true
+                    music = true
+                }
                 // The speed is tracked from the touch-down: a quick flick may be taken over on
                 // its last move only, and two points would give no speed.
                 if (candidate) {
@@ -104,6 +136,17 @@ class PlayerDragLayout(context: Context) : FrameLayout(context) {
                     abs(dx) > touchSlop && abs(dx) >= abs(dy) -> reset()
                     dy < -touchSlop -> reset()
                     dy > touchSlop && dy > abs(dx) * 1.3f -> when {
+                        music -> when {
+                            musicAllowed(ev.downTime, downViewY) -> {
+                                dragging = true
+                                startY = ev.rawY
+                                lastDistanceDp = 0f
+                                parent?.requestDisallowInterceptTouchEvent(true)
+                                onMusicStart()
+                            }
+                            // The page's answer comes from its own touch handler, as below the video.
+                            ev.eventTime - ev.downTime > UPRIGHT_WAIT_MS -> reset()
+                        }
                         !below -> {
                             dragging = true
                             startY = ev.rawY
@@ -134,11 +177,7 @@ class PlayerDragLayout(context: Context) : FrameLayout(context) {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_MOVE -> onUprightDrag(max(0f, ev.rawY - downY))
                 MotionEvent.ACTION_UP -> {
-                    val velocity = tracker?.let {
-                        it.computeCurrentVelocity(1)
-                        it.yVelocity / density
-                    } ?: 0f
-                    onUprightRelease(velocity, false)
+                    onUprightRelease(velocityDpPerMs(), false)
                     reset()
                 }
                 MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
@@ -148,35 +187,40 @@ class PlayerDragLayout(context: Context) : FrameLayout(context) {
             }
             return true
         }
+        val drag = if (music) onMusicDrag else onDrag
+        val release = if (music) onMusicRelease else onRelease
         when (ev.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
                 lastDistanceDp = max(0f, ev.rawY - startY) / density
-                onDrag(lastDistanceDp)
+                drag(lastDistanceDp)
             }
             MotionEvent.ACTION_UP -> {
                 // The decision counts from where the finger went down (as the YouTube app's fling
                 // check does): a quick flick can be past the slop in its first move already.
                 val totalDp = max(0f, ev.rawY - downY) / density
-                val velocity = tracker?.let {
-                    it.computeCurrentVelocity(1)    // px per ms
-                    it.yVelocity / density
-                } ?: 0f
-                onRelease(totalDp, velocity, false)
+                release(totalDp, velocityDpPerMs(), false)
                 reset()
             }
             // A second finger or the system took the gesture: no minimize.
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
-                onRelease(lastDistanceDp, 0f, true)
+                release(lastDistanceDp, 0f, true)
                 reset()
             }
         }
         return true
     }
 
+    /** The finger's speed now (dp per ms, down > 0). */
+    private fun velocityDpPerMs(): Float = tracker?.let {
+        it.computeCurrentVelocity(1)    // px per ms
+        it.yVelocity / density
+    } ?: 0f
+
     private fun reset() {
         candidate = false
         dragging = false
         below = false
+        music = false
         tracker?.recycle()
         tracker = null
     }

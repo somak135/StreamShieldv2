@@ -139,6 +139,7 @@ function bridgeInit(config) {
       onSponsorSkipped: function (s) { window.__bridgeLog.push(['sponsor', s]); },
       onHomeLogo: function (u) { window.__bridgeLog.push(['home', u]); },
       onMusicMinimize: function (u) { window.__bridgeLog.push(['musicMinimize', u]); },
+      onMusicSwipeCandidate: function (j) { window.__bridgeLog.push(['musicSwipe', JSON.parse(j)]); },
       onOpenVideo: function (u) { window.__bridgeLog.push(['openVideo', u]); },
       onOpenBrowse: function (u) { window.__bridgeLog.push(['openBrowse', u]); },
       onSubscribeTap: function (j) { window.__bridgeLog.push(['subscribeTap', JSON.parse(j)]); },
@@ -1736,6 +1737,197 @@ console.log('SponsorBlock: categories, Skip / Button / Off, Undo, seek-bar marks
     const r = await page.evaluate(() => ({ minimized: window.__ytmMinimized, log: window.__bridgeLog.filter((e) => e[0] === 'musicMinimize').length }));
     check('m.youtube.com: a ⌄ there is not taken', r.minimized === 1 && r.log === 0, r);
     await context.close();
+}
+{
+    // The swipe down on YouTube Music's song screen: the app takes it natively, only for a touch
+    // the page agrees to at its touchstart (above the progress bar, the song player open, nothing
+    // pulled up over it, no menu or dialog open). The answer names the progress bar's top.
+    const musicSongScreen = () => {
+        const box = (tag, id, top, height) => {
+            const el = document.createElement(tag);
+            if (id) el.id = id;
+            el.style.cssText = 'position:absolute;left:0;width:360px;top:' + top + 'px;height:' + height + 'px;display:block';
+            return el;
+        };
+        const pp = document.createElement('ytmusic-player-page');
+        pp.id = 'player-page';
+        pp.setAttribute('player-page-open', '');
+        pp.setAttribute('player-page-ui-state', 'FULL_PLAYER_VIEW');
+        pp.style.cssText = 'position:fixed;left:0;top:0;width:360px;height:740px;display:block;z-index:9000;background:#000';
+        const collapse = box('yt-icon-button', 'collapse-button', 8, 48);
+        collapse.style.width = '48px';
+        pp.appendChild(collapse);
+        pp.appendChild(box('div', 'msCover', 120, 300));
+        pp.appendChild(box('div', 'msTitle', 440, 50));
+        const controls = box('ytmusic-player-controls', '', 500, 200);
+        const bar = box('tp-yt-paper-slider', 'progress-bar', 0, 32);
+        bar.className = 'msBar';
+        controls.appendChild(bar);
+        controls.appendChild(box('button', 'msPlay', 80, 64));
+        pp.appendChild(controls);
+        // YouTube Music's own player bar inside the page: its progress bar is not drawn there.
+        const playerBar = document.createElement('ytmusic-player-bar');
+        const hiddenBar = document.createElement('tp-yt-paper-slider');
+        hiddenBar.id = 'progress-bar';
+        hiddenBar.style.cssText = 'display:block;width:0;height:0';
+        playerBar.appendChild(hiddenBar);
+        pp.insertBefore(playerBar, pp.firstChild);
+        pp.appendChild(box('div', 'side-panel', 700, 40));
+        document.body.appendChild(pp);
+        const popups = document.createElement('ytmusic-popup-container');
+        const dropdown = document.createElement('tp-yt-iron-dropdown');
+        dropdown.id = 'msMenu';
+        dropdown.style.cssText = 'position:fixed;left:150px;top:50px;width:200px;height:300px;display:none;z-index:9500';
+        popups.appendChild(dropdown);
+        document.body.appendChild(popups);
+    };
+    const touchOn = (page, selector) => page.evaluate((selector) => {
+        window.__bridgeLog.length = 0;
+        const el = document.querySelector(selector);
+        const r = el.getBoundingClientRect();
+        const t = new Touch({ identifier: 1, target: el, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 });
+        el.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, cancelable: true, touches: [t], changedTouches: [t], targetTouches: [t] }));
+        el.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [], changedTouches: [t] }));
+        return window.__bridgeLog.filter((e) => e[0] === 'musicSwipe').map((e) => e[1]);
+    }, selector);
+    const { context, page } = await openWatchPage({ nativePull: true, pageFull: true, pull: 'refresh' }, 'https://music.youtube.com/watch?v=abc123def45');
+    await page.evaluate(musicSongScreen);
+    let l = await touchOn(page, '#msCover');
+    check('song screen: a touch on the cover may start the swipe, naming the progress bar\'s top',
+        l.length === 1 && l[0].barTop === 500, l);
+    l = await touchOn(page, '#msTitle');
+    check('song screen: and one on the title', l.length === 1 && l[0].barTop === 500, l);
+    l = await touchOn(page, '#collapse-button');
+    check('song screen: and one on the top bar', l.length === 1, l);
+    l = await touchOn(page, '.msBar');
+    check('song screen: not on the progress bar (seeking stays YouTube Music\'s)', l.length === 0, l);
+    l = await touchOn(page, '#msPlay');
+    check('song screen: not below the progress bar', l.length === 0, l);
+    l = await touchOn(page, '#side-panel');
+    check('song screen: not on the Up next tabs', l.length === 0, l);
+    await page.evaluate(() => { document.getElementById('msMenu').style.display = 'block'; });
+    l = await touchOn(page, '#msCover');
+    check('song screen: not while YouTube Music\'s menu is open', l.length === 0, l);
+    await page.evaluate(() => {
+        const d = document.getElementById('msMenu');
+        d.style.display = 'none';
+        d.setAttribute('aria-hidden', 'true');
+    });
+    l = await touchOn(page, '#msCover');
+    check('song screen: again once the menu has closed', l.length === 1, l);
+    await page.evaluate(() => {
+        const dialog = document.createElement('tp-yt-paper-dialog');
+        dialog.id = 'msDialog';
+        dialog.style.cssText = 'position:fixed;left:20px;top:200px;width:300px;height:200px;display:block;z-index:9600';
+        document.body.appendChild(dialog);
+    });
+    l = await touchOn(page, '#msCover');
+    check('song screen: not while a dialog is open', l.length === 0, l);
+    await page.evaluate(() => document.getElementById('msDialog').remove());
+    await page.evaluate(() => {
+        const pp = document.getElementById('player-page');
+        pp.setAttribute('player-page-ui-state', 'TABS_VIEW');
+        pp.setAttribute('is-tabs-view', '');
+    });
+    l = await touchOn(page, '#msCover');
+    check('song screen: not while Up next / Lyrics / Related is pulled up over the player', l.length === 0, l);
+    await page.evaluate(() => {
+        const pp = document.getElementById('player-page');
+        pp.setAttribute('player-page-ui-state', 'FULL_PLAYER_VIEW');
+        pp.removeAttribute('is-tabs-view');
+    });
+    l = await touchOn(page, '#msCover');
+    check('song screen: again once the panel is down', l.length === 1, l);
+    await page.evaluate(() => window.__streamShield.setConfig({ pageFull: false }));
+    l = await touchOn(page, '#msCover');
+    check('song screen: not while the page is not shown full size (minimized, under the tabs)', l.length === 0, l);
+    await page.evaluate(() => window.__streamShield.setConfig({ pageFull: true }));
+    await page.evaluate(() => document.getElementById('player-page').removeAttribute('player-page-open'));
+    l = await touchOn(page, '#msCover');
+    check('song screen: not when YouTube Music\'s player page is closed (its own pages)', l.length === 0, l);
+    const pulls = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'pull' || e[0] === 'pullEnd').length);
+    check('song screen: the page reports no pull of its own there', pulls === 0, pulls);
+    await context.close();
+}
+{
+    // The swipe went back to the YouTube Music page under the song: the app has moved the song
+    // screen out of sight already, so the page goes back itself and YouTube Music's own collapse
+    // (its player page sliding down for 300 ms) ends at once for a moment; its animationend still
+    // comes.
+    const { context, page } = await openWatchPage({ nativePull: true, pageFull: true }, 'https://music.youtube.com/watch?v=abc123def45');
+    const r = await page.evaluate(async () => {
+        const css = document.createElement('style');
+        css.textContent = '@keyframes ytm-collapse { from { transform: none; } to { transform: translateY(100%); } }' +
+            'ytmusic-player-page.collapsing { animation: ytm-collapse 300ms linear; }';
+        document.head.appendChild(css);
+        const pp = document.createElement('ytmusic-player-page');
+        pp.style.cssText = 'position:fixed;left:0;top:0;width:360px;height:740px;display:block';
+        document.body.appendChild(pp);
+        window.__backs = 0;
+        history.back = () => { window.__backs++; };
+        const answer = window.__streamShield.quickMusicBack();
+        const t0 = performance.now();
+        const ended = new Promise((res) => pp.addEventListener('animationend', () => res(performance.now() - t0), { once: true }));
+        pp.classList.add('collapsing');
+        const ms = await Promise.race([ended, new Promise((res) => setTimeout(() => res(-1), 250))]);
+        return { answer, ms, backs: window.__backs, styled: !!document.getElementById('streamshield-music-quick-collapse') };
+    });
+    check('quick collapse: the page goes back itself', r.answer === true && r.backs === 1, r);
+    check('quick collapse: YouTube Music\'s collapse ends at once and still says so', r.ms >= 0 && r.ms < 120, r);
+    check('quick collapse: for a moment only', r.styled === true, r);
+    await sleep(1100);
+    const after = await page.evaluate(async () => {
+        const pp = document.querySelector('ytmusic-player-page');
+        pp.classList.remove('collapsing');
+        void pp.offsetWidth;
+        pp.classList.add('collapsing');
+        const a = pp.getAnimations()[0];
+        return { styled: !!document.getElementById('streamshield-music-quick-collapse'),
+            duration: a ? a.effect.getComputedTiming().duration : null };
+    });
+    check('quick collapse: a second later YouTube Music\'s animations are its own again', after.styled === false && after.duration === 300, after);
+    await context.close();
+    const mweb = await openWatchPage({ nativePull: true, pageFull: true });
+    const no = await mweb.page.evaluate(() => {
+        window.__backs = 0;
+        history.back = () => { window.__backs++; };
+        return { answer: window.__streamShield.quickMusicBack(), backs: window.__backs,
+            styled: !!document.getElementById('streamshield-music-quick-collapse') };
+    });
+    check('quick collapse: nothing on m.youtube.com (the app goes back itself)', no.answer === false && no.backs === 0 && no.styled === false, no);
+    await mweb.context.close();
+}
+{
+    // m.youtube.com and the browse page: never.
+    for (const [config, url, name] of [
+        [{ nativePull: true, pageFull: true }, 'https://m.youtube.com/watch?v=abc123def45', 'm.youtube.com'],
+        [{ nativePull: true, pageFull: true, role: 'browse' }, 'https://music.youtube.com/watch?v=abc123def45', 'the browse page']]) {
+        const { context, page } = await openWatchPage(config, url);
+        await page.evaluate(() => {
+            const pp = document.createElement('ytmusic-player-page');
+            pp.setAttribute('player-page-open', '');
+            pp.setAttribute('player-page-ui-state', 'FULL_PLAYER_VIEW');
+            pp.style.cssText = 'position:fixed;left:0;top:0;width:360px;height:740px;display:block;z-index:9000';
+            const cover = document.createElement('div');
+            cover.id = 'msCover';
+            cover.style.cssText = 'position:absolute;top:100px;height:200px;width:360px';
+            const bar = document.createElement('tp-yt-paper-slider');
+            bar.id = 'progress-bar';
+            bar.style.cssText = 'position:absolute;display:block;top:500px;height:32px;width:300px';
+            pp.appendChild(cover);
+            pp.appendChild(bar);
+            document.body.appendChild(pp);
+        });
+        const l = await page.evaluate(() => {
+            window.__bridgeLog.length = 0;
+            const el = document.getElementById('msCover');
+            const t = new Touch({ identifier: 1, target: el, clientX: 100, clientY: 150 });
+            el.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, cancelable: true, touches: [t], changedTouches: [t], targetTouches: [t] }));
+            return window.__bridgeLog.filter((e) => e[0] === 'musicSwipe').length;
+        });
+        check(name + ': no song screen swipe', l === 0, l);
+        await context.close();
+    }
 }
 {
     // YouTube Music's player page minimized inside the site (browsing its pages in the Music tab;
