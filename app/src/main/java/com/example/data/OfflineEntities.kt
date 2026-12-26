@@ -52,14 +52,16 @@ data class OfflineItemEntity(
     val smartRank: Int,
     /**
      * Downloaded in the Music tab (database version 10): YouTube Music's page in the player, or
-     * the Music tab's Quick picks; also set on a song of the up-next cache (never stored), which
-     * carries YouTube Music's queue names. Such a download keeps the title and artist YouTube Music
-     * showed ([com.example.download.OfflineDownloader.keptNames]); others get YouTube's ("Artist -
-     * Song (Official Video)" by the uploader for a music video). On a download made by hand, once
-     * set, the mark stays: asking for the same download again in the Music tab sets it, asking
-     * again in the normal player does not clear it (StreamShieldViewModel.enqueueDownload). Smart
-     * downloads are not marked: test build 51 marked those on an "Artist - Topic" channel, for a
-     * feature since removed (data/ListenBrainzCleanup.kt); such marks are left and change nothing.
+     * the Music tab's Quick picks; also set on a song of the up-next cache (never stored) whose
+     * title and artist both came from YouTube Music's queue ([com.example.offline.UpNextCache.named]).
+     * Such a download keeps the title and artist YouTube Music showed
+     * ([com.example.download.OfflineDownloader.keptNames]); others get YouTube's ("Artist - Song
+     * (Official Video)" by the uploader for a music video). On a download made by hand, once set,
+     * the mark stays: asking for the same download again in the Music tab sets it, asking again in
+     * the normal player does not clear it (StreamShieldViewModel.enqueueDownload). Smart downloads
+     * are not marked: test build 51 marked those on an "Artist - Topic" channel, for a feature
+     * since removed (data/ListenBrainzCleanup.kt); such marks are left and never read (keptNames,
+     * enqueueDownload and [WebVideoState.ofDownload] skip smart rows).
      */
     @ColumnInfo(defaultValue = "0") val fromMusicTab: Boolean = false
 ) {

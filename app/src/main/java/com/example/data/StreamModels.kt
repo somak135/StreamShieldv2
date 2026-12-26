@@ -112,7 +112,8 @@ data class WebVideoState(
         /**
          * What the app's player (OfflinePlayerController) reports for the download [item], in the
          * web player's shape: the address `offline:<item id>`, "Music" for a music download and
-         * whether it was made in the Music tab ([fromMusicTab]).
+         * whether it was made in the Music tab ([fromMusicTab]; never for a smart download, whose
+         * mark only test build 51 set).
          */
         fun ofDownload(
             item: OfflineItemEntity,
@@ -136,7 +137,7 @@ data class WebVideoState(
             category = if (item.isMusic) "Music" else "",
             positionSec = positionSec,
             ended = ended,
-            fromMusicTab = item.fromMusicTab
+            fromMusicTab = item.fromMusicTab && !item.isSmart
         )
     }
 }

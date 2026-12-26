@@ -5,6 +5,7 @@ import com.example.ai.AskPrompts
 import com.example.engine.SponsorCategories
 import com.example.engine.SponsorMode
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -669,6 +670,13 @@ class UserPreferencesRepository(private val context: Context) {
             ListenBrainzCleanup.dropSettings(it)
         }
     }
+
+    /**
+     * Tests only: changes the stored preferences by key, as an older build wrote them, and returns
+     * them as stored (keys no setting reads any more included). [change] doing nothing only reads.
+     */
+    internal suspend fun editStoredForTest(change: (MutablePreferences) -> Unit = {}): Preferences =
+        context.dataStore.edit { change(it) }
 
     suspend fun setAskEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.ASK_ENABLED] = enabled }

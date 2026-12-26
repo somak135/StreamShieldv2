@@ -11,14 +11,15 @@ import java.io.File
  * was taken out again on 26 Dec 2026 (the owner: ListenBrainz needs an account token and its
  * listening histories are public). What it kept:
  * - the user's token and account name in the SharedPreferences file [TOKEN_PREFS];
- * - the listens not sent yet in `noBackupFilesDir/`[QUEUE_FILE];
+ * - the listens not sent yet in `noBackupFilesDir/`[QUEUE_FILE] (written as [QUEUE_FILE]`.tmp`
+ *   and renamed: a process that died in between left the `.tmp`);
  * - its sender, unique WorkManager work [WORK_NAME], waiting for a network or backing off;
  * - a one-time fix's flag in the SharedPreferences file [FIXES_PREFS] (smart downloads' marks);
  * - two switches in the app's preferences ([dropSettings], from
  *   [UserPreferencesRepository.dropRemovedSettings]).
  *
  * [run] is called at every start ([com.example.StreamShieldApplication.onCreate], after
- * androidx.startup has started WorkManager) and costs three file checks when nothing is there.
+ * androidx.startup has started WorkManager) and costs four file checks when nothing is there.
  * The sender could only have been enqueued after a token was saved (or with listens waiting), so
  * the work is cancelled only when one of those files is still there. A run of that work started
  * before the cancel finds no worker class: WorkManager (2.10) logs "Could not create Worker" and
@@ -43,8 +44,9 @@ object ListenBrainzCleanup {
             val app = context.applicationContext
             val token = sharedPrefsFile(app, TOKEN_PREFS)
             val queue = File(app.noBackupFilesDir, QUEUE_FILE)
+            val queueTmp = File(app.noBackupFilesDir, "$QUEUE_FILE.tmp")
             val fixes = sharedPrefsFile(app, FIXES_PREFS)
-            val senderMayWait = token.exists() || queue.exists()
+            val senderMayWait = token.exists() || queue.exists() || queueTmp.exists()
             if (!senderMayWait && !fixes.exists()) return false
             if (senderMayWait) {
                 try {
@@ -56,6 +58,7 @@ object ListenBrainzCleanup {
             app.deleteSharedPreferences(TOKEN_PREFS)
             app.deleteSharedPreferences(FIXES_PREFS)
             queue.delete()
+            queueTmp.delete()
             true
         } catch (_: Exception) {
             false

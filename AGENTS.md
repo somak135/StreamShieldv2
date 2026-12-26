@@ -771,9 +771,9 @@ installs on a phone over USB.
   (`app/src/test/resources/search/ytm_suggestions_dua.json`).
 - **ListenBrainz scrobbling was removed** (26 Dec 2026, the owner's decision: it needs an account
   token, and ListenBrainz listening histories are public). It was in test build 51 only.
-  `data/ListenBrainzCleanup.kt` runs at every start (`StreamShieldApplication.onCreate`, three file
+  `data/ListenBrainzCleanup.kt` runs at every start (`StreamShieldApplication.onCreate`, four file
   checks when nothing is there) and removes what it left: the token store `listenbrainz.xml`, the
-  waiting listens `noBackupFilesDir/listenbrainz_queue.jsonl`, a one-time fix's flag
+  waiting listens `noBackupFilesDir/listenbrainz_queue.jsonl` (and its `.tmp`), a one-time fix's flag
   (`offline_fixes.xml`) and the sender's unique work `listenbrainz_send` (a run that starts before
   the cancel finds no worker class: WorkManager marks it failed, no crash); `dropRemovedSettings`
   drops its two switches, and a backup that names them restores without them. `listenbrainz.xml`

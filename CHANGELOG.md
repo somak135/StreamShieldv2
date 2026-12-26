@@ -34,6 +34,10 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 - **ListenBrainz removed.** ListenBrainz scrobbling, briefly in test build 51, was removed again
   (it needs an account token, and ListenBrainz shows listening histories to everyone). On a phone
   that had it, its token, the listens not sent yet and its settings are deleted at the next start.
+- **Music tab download names.** Songs downloaded in the Music tab (YouTube Music's page in the
+  player, Quick picks) keep the title and artist YouTube Music shows, instead of YouTube's
+  "Artist - Song (Official Video)" by the uploader. Tapping Download again in the Music tab on a
+  song downloaded earlier gives it YouTube Music's names in Downloads, without downloading it again.
 - **Joining through a post box that cannot be reached.** Joining with a code that names a post box
   this phone or computer cannot open (an emulator's or another computer's local test post box)
   now ends within 15-20 seconds with "Could not reach the post box at <address>…" instead of

@@ -41,6 +41,8 @@ class ListenBrainzCleanupTest {
     private val tokenFile get() = File(context.dataDir, "shared_prefs/${ListenBrainzCleanup.TOKEN_PREFS}.xml")
     private val fixesFile get() = File(context.dataDir, "shared_prefs/${ListenBrainzCleanup.FIXES_PREFS}.xml")
     private val queueFile get() = File(context.noBackupFilesDir, ListenBrainzCleanup.QUEUE_FILE)
+    /** Build 51 wrote the queue here first and renamed it; a process that died in between left it. */
+    private val queueTmpFile get() = File(context.noBackupFilesDir, ListenBrainzCleanup.QUEUE_FILE + ".tmp")
 
     /** Stands in for the sender's class; every request below names the removed class instead. */
     class StandInWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
@@ -70,13 +72,14 @@ class ListenBrainzCleanupTest {
         context.getSharedPreferences(ListenBrainzCleanup.FIXES_PREFS, Context.MODE_PRIVATE).edit()
             .putBoolean("smart_song_marks_v1", true).commit()
         queueFile.writeText("{\"at\":1766664000,\"artist\":\"Artist\",\"track\":\"Song\",\"sec\":200}\n")
+        queueTmpFile.writeText("{\"at\":1766664000,\"artist\":\"Artist\",\"track\":\"Song\",\"sec\":200}\n")
         WorkManager.getInstance(context)
             .enqueueUniqueWork(ListenBrainzCleanup.WORK_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, oldSender(network = true)).result.get()
-        assertTrue(tokenFile.exists() && fixesFile.exists() && queueFile.exists())
+        assertTrue(tokenFile.exists() && fixesFile.exists() && queueFile.exists() && queueTmpFile.exists())
         assertEquals(listOf(WorkInfo.State.ENQUEUED), senderStates())
 
         assertTrue(ListenBrainzCleanup.run(context))
-        assertFalse(tokenFile.exists() || fixesFile.exists() || queueFile.exists())
+        assertFalse(tokenFile.exists() || fixesFile.exists() || queueFile.exists() || queueTmpFile.exists())
         assertEquals(listOf(WorkInfo.State.CANCELLED), senderStates())
         // Read again in this process: nothing (the cached copy went with the file).
         assertNull(context.getSharedPreferences(ListenBrainzCleanup.TOKEN_PREFS, Context.MODE_PRIVATE).getString("token", null))
@@ -92,6 +95,17 @@ class ListenBrainzCleanupTest {
             .putBoolean("smart_song_marks_v1", true).commit()
         assertTrue(ListenBrainzCleanup.run(context))
         assertFalse(fixesFile.exists())
+        assertFalse(ListenBrainzCleanup.run(context))
+    }
+
+    @Test
+    fun `a half-written queue alone goes too`() {
+        queueTmpFile.writeText("{\"at\":1766664000,\"artist\":\"Artist\",\"track\":\"Song\",\"sec\":200}\n")
+        WorkManager.getInstance(context)
+            .enqueueUniqueWork(ListenBrainzCleanup.WORK_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, oldSender(network = true)).result.get()
+        assertTrue(ListenBrainzCleanup.run(context))
+        assertFalse(queueTmpFile.exists())
+        assertEquals(listOf(WorkInfo.State.CANCELLED), senderStates())
         assertFalse(ListenBrainzCleanup.run(context))
     }
 
@@ -117,9 +131,23 @@ class ListenBrainzCleanupTest {
         ListenBrainzCleanup.dropSettings(prefs)
         assertEquals(setOf("hide_shorts"), prefs.asMap().keys.map { it.name }.toSet())
 
-        // A backup made with build 51: restores without error, and the switches do not come back.
+        // Stored by build 51 in the app's own preferences: the start's dropRemovedSettings removes
+        // them and leaves the other settings.
         val repo = UserPreferencesRepository(context)
+        val switches = listOf(booleanPreferencesKey("listenbrainz"), booleanPreferencesKey("listenbrainz_now_playing"))
+        val stored = repo.editStoredForTest { p ->
+            switches.forEach { p[it] = true }
+            p[booleanPreferencesKey("hide_shorts")] = false
+        }
+        assertTrue(switches.all { stored[it] == true })
+        repo.dropRemovedSettings()
+        val after = repo.editStoredForTest()
+        assertTrue(switches.none { after.contains(it) })
+        assertEquals(false, after[booleanPreferencesKey("hide_shorts")])
+
+        // A backup made with build 51: restores without error, and the switches do not come back.
         repo.restoreFromBackup(JSONObject().put("listenBrainzEnabled", true).put("listenBrainzNowPlaying", true).put("hideShorts", false))
+        assertTrue(switches.none { repo.editStoredForTest().contains(it) })
         repo.dropRemovedSettings()
         val restored = repo.preferencesFlow.first()
         assertFalse(restored.hideShorts)

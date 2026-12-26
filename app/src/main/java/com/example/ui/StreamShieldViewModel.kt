@@ -4985,7 +4985,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             }
             // A smart download of the same song becomes a regular download (saved to Music).
             if (existing != null && existing.isSmart) OfflineDownloader.deleteFiles(app, existing)
-            val stillSong = existing?.takeIf { it.fromMusicTab && !target.fromMusicTab }
+            // Only a download made by hand: a smart row's mark is test build 51's, not the Music tab's.
+            val stillSong = existing?.takeIf { !it.isSmart && it.fromMusicTab && !target.fromMusicTab }
             offlineDao.upsertItem(
                 OfflineItemEntity(
                     id = id,

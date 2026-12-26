@@ -13,10 +13,13 @@ import com.example.data.StreamShieldDatabase
 import com.example.data.UserPreferencesRepository
 import com.example.data.WebVideoState
 import com.example.download.OfflineDownloader
+import com.example.offline.QueueSong
 import com.example.offline.UpNextCache
 import com.example.recommend.ChannelAvatars
 import com.example.recommend.MusicSong
 import com.example.recommend.MusicSource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -106,6 +109,8 @@ class DownloadNamesTest {
         assertTrue(fromPlayer.isMusic && fromPlayer.isSong)
         assertFalse(downloadTargetOf(fromPlayer).fromMusicTab)
         assertFalse(downloadTargetOf(played(download("vid00000001", OfflineOrigin.SMART.name, fromMusicTab = false))).fromMusicTab)
+        // A smart download test build 51 marked (an "Artist - Topic" song): the mark is not read.
+        assertFalse(downloadTargetOf(played(download("vid00000001", OfflineOrigin.SMART.name, fromMusicTab = true))).fromMusicTab)
         // Only a download carries the mark: the pages never set it.
         assertFalse(downloadTargetOf(video.copy(fromMusicTab = true)).fromMusicTab)
         // Download in Quick picks: YouTube Music's title and artist, marked.
@@ -198,5 +203,47 @@ class DownloadNamesTest {
         vm.enqueue(DownloadTarget("dlsmartBBB1", "Singer - Video (Official Video)", "SingerVEVO", isMusic = true))
         settle({ row("dlsmartBBB1")?.origin == OfflineOrigin.MANUAL.name })
         assertFalse(row("dlsmartBBB1")!!.fromMusicTab)
+        // The same for a smart download test build 51 marked: it takes the player's names, unmarked.
+        val marked = download("dlsmartCCC1", OfflineOrigin.SMART.name, fromMusicTab = true)
+            .copy(title = "Song", channelName = "Singer - Topic", location = "")
+        runBlocking { dao.upsertItem(marked) }
+        vm.enqueue(DownloadTarget("dlsmartCCC1", "Singer - Song (Official Video)", "SingerVEVO", isMusic = true))
+        settle({ row("dlsmartCCC1")?.origin == OfflineOrigin.MANUAL.name })
+        row("dlsmartCCC1")!!.let {
+            assertFalse(it.fromMusicTab)
+            assertEquals("Singer - Song (Official Video)" to "SingerVEVO", it.title to it.channelName)
+        }
+    }
+
+    @Test
+    fun `up-next songs are marked only when the queue named them`() {
+        val queued = QueueSong("vid00000004", "Song", "Singer", "UCx", 200)
+        // YouTube Music's queue gave both names: marked, whatever YouTube calls the video.
+        assertEquals(queued to true, UpNextCache.named(queued, "Singer - Song (Official Video)", "SingerVEVO"))
+        // A blank name is filled from YouTube's, and the song is not marked: its download then
+        // takes YouTube's names whole ("Song" by "SingerVEVO" would be half of each).
+        assertEquals(
+            queued.copy(artist = "SingerVEVO") to false,
+            UpNextCache.named(queued.copy(artist = ""), "Singer - Song (Official Video)", "SingerVEVO")
+        )
+        assertEquals(
+            queued.copy(title = "Singer - Song (Official Video)") to false,
+            UpNextCache.named(queued.copy(title = ""), "Singer - Song (Official Video)", "SingerVEVO")
+        )
+        assertEquals(queued.copy(title = "", artist = "") to false, UpNextCache.named(queued.copy(title = "", artist = ""), null, null))
+
+        // The cached song as the offline player takes it carries that mark.
+        val cache = UpNextCache(app, CoroutineScope(Dispatchers.Unconfined))
+        @Suppress("UNCHECKED_CAST")
+        val entries = UpNextCache::class.java.getDeclaredField("entries").apply { isAccessible = true }
+            .get(cache) as MutableMap<String, UpNextCache.Entry>
+        val file = java.io.File(app.cacheDir, "upnext-test.m4a").apply { writeText("x") }
+        entries["vid00000004"] = UpNextCache.Entry(queued, file, 1L, "audio/mp4", 1L, queueNamed = true)
+        entries["vid00000005"] = UpNextCache.Entry(queued.copy(videoId = "vid00000005", artist = "SingerVEVO"), file, 1L, "audio/mp4", 1L, queueNamed = false)
+        assertTrue(cache.item("vid00000004")!!.fromMusicTab)
+        assertTrue(downloadTargetOf(played(cache.item("vid00000004")!!)).fromMusicTab)
+        assertFalse(cache.item("vid00000005")!!.fromMusicTab)
+        assertFalse(downloadTargetOf(played(cache.item("vid00000005")!!)).fromMusicTab)
+        file.delete()
     }
 }

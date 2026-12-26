@@ -24,7 +24,7 @@ class StreamShieldApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        // What ListenBrainz (test build 51, removed again) left: three file checks when nothing is there.
+        // What ListenBrainz (test build 51, removed again) left: four file checks when nothing is there.
         ListenBrainzCleanup.run(this)
         // Test builds only (debug, or -PwebviewDebug=true): one upload alert check on request
         // over adb, and YouTube's feeds "down" on request, for as long as the process lives
