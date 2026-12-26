@@ -1,5 +1,7 @@
 package com.example.ui
 
+import com.example.testing.HangGuard
+import org.junit.Rule
 import android.app.Application
 import android.os.Looper
 import androidx.lifecycle.ViewModelProvider
@@ -32,6 +34,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class BlockChannelBannerTest {
+
+    /** Fails a hung test with a thread dump instead of blocking the run (FreshAppSingletons). */
+    @get:Rule val hangGuard = HangGuard()
 
     private val app: Application get() = ApplicationProvider.getApplicationContext()
     private val stores = ArrayList<ViewModelStore>()

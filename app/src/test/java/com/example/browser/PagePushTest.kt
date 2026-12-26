@@ -1,5 +1,7 @@
 package com.example.browser
 
+import com.example.testing.HangGuard
+import org.junit.Rule
 import android.app.Application
 import android.os.Looper
 import android.webkit.ValueCallback
@@ -48,6 +50,9 @@ import java.util.Collections
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], shadows = [ScriptLogWebView::class])
 class PagePushTest {
+
+    /** Fails a hung test with a thread dump instead of blocking the run (FreshAppSingletons). */
+    @get:Rule val hangGuard = HangGuard()
 
     private val app: Application get() = ApplicationProvider.getApplicationContext()
     private val stores = ArrayList<ViewModelStore>()
