@@ -89,10 +89,19 @@ installs on a phone over USB.
   owner found Settings misaligned and wordy): icon 16 dp from the card edge in a 24 dp slot, all
   row text on the 56 dp keyline, trailing items ending 16 dp before the edge, titles 16 sp and
   descriptions 14 sp in at most two short lines, dividers starting under the text, switch rows
-  toggling from the whole row (test tag on the row). Longer explanations go behind "Learn more".
-  Diagnostics is the last row and opens in place; it has a Copy button for sharing numbers.
-  Settings is reached from the gear at the top right of the You tab (as in YouTube), the Downloads
-  gear and the Ask sheet's key link; the bar under videos has no Settings button.
+  toggling from the whole row (test tag on the row), row icons in the plain text colour.
+  Longer explanations go behind "Learn more". **Pages** (26 Dec 2026, the owner's choice, as
+  YouTube's settings): `SettingsScreen` opens on a top list of `SettingsPage`s in three groups
+  (`SETTINGS_GROUPS`: Ad shield, Playback, Shorts & filters, Music & downloads | Sync, Backup &
+  restore, Ask, General | About & updates, Diagnostics last), which must fit on one screen; each
+  row has a one-line live status (`settingsStatus`), and a slim "Version N is available ·
+  Update" line heads it while an update is offered. A new setting goes on a page, not the list.
+  The page shown is `rememberSaveable` (survives the scanner and permission prompts); Settings
+  leaves the composition when closed, so it opens at its `startPage` again. Back goes sheet →
+  page → list → close. `openSettings(page)`: the You tab's gear opens the list, the Downloads gear
+  Music & downloads, the Ask sheet's key link Ask. Every page's list keeps the `settings_list`
+  tag; tests pass `startPage`. Diagnostics is its own page with Copy at the top. The bar under
+  videos has no Settings button.
 - **Preferences.** New preferences go in `ShieldPreferencesState` + `UserPreferencesRepository`
   (and `toBackupJson` / `restoreFromBackup` if they belong in backups). Toggles are exposed as
   `toggleX(enabled)` on the ViewModel.
@@ -570,15 +579,23 @@ installs on a phone over USB.
   from bit 0x40000000 of `f6` in its `PREF` cookie; its page script corrects that bit only for
   the next load, so `YouTubePageTheme` sets it when the app's theme is known or changes, the
   browse page reloads, and the player page (it may be playing) loads the next video afresh.
-- **Accent colours come from the logo** (`ui/theme/Color.kt`, December 2026): coral, orchid and
-  gold for primary, secondary and tertiary, and gold, peach, coral, pink and orchid for icons
-  (`Flare.gold` ... `Flare.orchid`). They are the logo's own colours in the dark theme and
-  deepened (about 4.5:1) on the light cream, so use `BrandAccent` / `Flare.*` (theme-aware), not
-  a fixed colour. The dark scheme's `onPrimary` is dark: white on the logo's coral was 2.2:1.
-  Settings (the owner's choice) paints every coloured piece with the logo's gradient, gold to
-  orchid left to right: `Modifier.flareTint()` (icons and text: drawn, then the gradient
-  SrcAtop in an offscreen layer), `flareBackground` for a selected option and `FlareSwitch`
-  (Material's size and Switch semantics; also in Library and the speed sheet).
+- **One accent colour, the coral** (`ui/theme/Color.kt`, "One coral", the owner's choice of 26
+  Dec 2026; until then every coloured piece in Settings wore the logo's five-colour gradient,
+  which read as confetti on black). `primary` (and `tertiary`) is `CoralDark` #FF7458 on black
+  with a dark `onPrimary` #2B0E08, and `CoralLight` #C63E2F on the cream with white;
+  `secondary` is a neutral grey. Use `BrandAccent` / `colorScheme.primary` (theme-aware), not a
+  fixed colour, and only for switches, links, active values ("On", "1.5x"), progress and the odd
+  highlight: icons, titles and numbers stay the plain text colour, as in the YouTube app. The logo
+  keeps its gradient and is the only gradient left (the Recap share picture, drawn as a poster,
+  still uses the logo's colours). `ui/components/FlareStyle.kt` holds the accent in one place:
+  `Modifier.flareTint()` (content drawn, then the coral SrcAtop in an offscreen layer),
+  `flareBackground` (a coral wash) and `FlareSwitch` (Material's size and Switch semantics; on: a
+  coral track; off: a #1F1F1F / #EFEEE8 track with a #757575 / #7A7873 outline, 4:1 against the
+  card; also in Library and the speed sheet); the names stay from the gradient days. Selected
+  choice chips are YouTube's inverted neutral, as Home's chips. Dark Settings cards are
+  `SettingsCardDark` #141414 without a shadow (distinct from `surfaceVariant` #1A1A1A), the top
+  bar plain black. The Ask star in the page (`ASK_DARK` / `ASK_LIGHT` in `shield.js`) and the
+  music widget (`colors_widget.xml`) use the same coral.
 - **The light theme's cream** (`#FCFAF4`, the owner's choice) is in three places that must match:
   `DaylightBg` in `ui/theme/Color.kt`, `CREAM` in `shield.js` (light m.youtube pages: the page
   background, found white once YouTube's styles apply, is turned cream with `html.ss-cream`),
@@ -978,7 +995,7 @@ installs on a phone over USB.
   "latest" pre-release and on each version tag's release (run number = versionCode, commit, its
   first line, APK size and SHA-256), and
   skips pushes that only change `*.md` / `docs/`, so a phone is never offered the same app.
-  `UpdateRule` looks once a day (Settings → App → Check for updates) and only in builds from
+  `UpdateRule` looks once a day (Settings → About & updates → Check for updates) and only in builds from
   GitHub (versionCode > 1; PC and AI Studio builds are 1). `AppUpdater` downloads to
   `cacheDir/update`, checks size and SHA-256, and installs through `PackageInstaller` with
   `USER_ACTION_NOT_REQUIRED` (+ `UPDATE_PACKAGES_WITHOUT_USER_ACTION`): Android 12+ installs an
@@ -1010,7 +1027,7 @@ installs on a phone over USB.
   `UpdateChannel`, `UpdateRule`). Releases: `$REPO/releases/latest/download/version.json` and
   `StreamShield.apk` (GitHub's newest release marked latest, the newest version tag's; a 404
   before the first tag, or an empty file, means "No release yet", not a failure). Test builds
-  (Settings → App → **Test builds**, `nightlyUpdates`, off on every phone until switched on, in
+  (Settings → About & updates → **Test builds**, `nightlyUpdates`, off on every phone until switched on, in
   backups): the `latest` pre-release, the address every build before channels reads, so never
   change `VERSION_URL` / `APK_URL` (a 404 there is a failure: the pre-release is re-created on
   every push). versionCode is the run number in both, so no phone is offered a lower code; a test
@@ -1044,7 +1061,7 @@ installs on a phone over USB.
 - **Like / Dislike buttons** follow the Subscribe pattern (capture-phase stop, sync state call).
   Comments have Like buttons too ("Like this comment …"); they must stay YouTube's.
 - **Dislike counts (Return YouTube Dislike)** (`engine/ReturnDislikeClient.kt`, shield.js section 9
-  "Dislike counts", Settings → Ad shield → Show dislike count; the owner's decisions of 25 Dec
+  "Dislike counts", Settings → Playback → Show dislike count; the owner's decisions of 25 Dec
   2026: off by default, only on the video page and in the Shorts tab, never send votes, in
   backups, not synced). `GET https://returnyoutubedislikeapi.com/votes?videoId=<id>` (~0.2 KB,
   0.2-0.4 s, no key). The id goes in the clear (no hashed lookup exists), so only videos opened
@@ -1440,7 +1457,7 @@ installs on a phone over USB.
 - **Synced lyrics** (`lyrics/`, `ui/components/LyricsSheet.kt`, shield.js section 20; 25 Dec 2026,
   the owner's decisions). A Lyrics button (the Download strip above the tabs while a YouTube Music
   song plays; the downloads player's header) opens the app's own sheet, for streamed YouTube Music
-  songs and downloaded songs. Settings → Playback → Synced lyrics (`syncedLyrics`, on by default,
+  songs and downloaded songs. Settings → Music & downloads → Synced lyrics (`syncedLyrics`, on by default,
   in backups; off: no button, no request). Lookups happen only while the sheet is open and the app
   is seen, plus one when a music download finishes (`OfflineDownloader.keepLyrics`, manual and
   smart downloads; never fails the download). No timing nudge yet (the owner's choice).
