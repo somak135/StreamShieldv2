@@ -544,6 +544,11 @@ data class CurrentVideoActions(
 @OptIn(ExperimentalCoroutinesApi::class)
 class StreamShieldViewModel(application: Application) : AndroidViewModel(application) {
 
+    /**
+     * When this view model was made, taken before anything it starts can make a playlist: the
+     * one-time playlist kind pass leaves playlists made since alone (LegacyPlaylistKinds).
+     */
+    private val madeAt = System.currentTimeMillis()
     private val database = StreamShieldDatabase.getInstance(application)
     private val prefsRepo = UserPreferencesRepository(application)
     private val sponsorBlock = SponsorBlockClient()
@@ -1563,8 +1568,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         }
         viewModelScope.launch(Dispatchers.IO) {
             // Once per installation: playlists older versions stored as YouTube Music's (from a
-            // music video's isMusic) go back to the You tab (LegacyPlaylistKinds).
-            LegacyPlaylistKinds.runOnce(getApplication(), library)
+            // music video's isMusic) go back to the You tab (LegacyPlaylistKinds); only those
+            // made before this view model, not a YouTube Music playlist made since.
+            LegacyPlaylistKinds.runOnce(getApplication(), library, madeBefore = madeAt)
             library.ensureBuiltInPlaylists()
             // Refresh subscriptions on start if the last refresh is older than an hour. The newest
             // refresh decides: a channel whose feed keeps failing never gets a new time.

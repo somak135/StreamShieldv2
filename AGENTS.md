@@ -1873,10 +1873,18 @@ installs on a phone over USB.
   - **Older versions' playlists** (`data/LegacyPlaylistKinds.kt`): builds up to 51 stored kind MUSIC
     for a playlist made from a music video on regular YouTube (from `video.isMusic`), though no
     YouTube Music surface made playlists then. On the first start of a version with the pass
-    (ViewModel start, IO, before `ensureBuiltInPlaylists`) every user playlist stored as MUSIC becomes
-    VIDEO through `LibraryRepository.makeMusicPlaylistsYouTubes`, each recorded for sync like a rename
-    (no SPEC change). Once only: flag `legacy_music_made_video` in SharedPreferences `playlist_kinds`,
-    kept in Android's Auto Backup on purpose (it must travel with the database it describes). The
+    (ViewModel start, IO, before `ensureBuiltInPlaylists`) every user playlist stored as MUSIC and
+    made before that start becomes VIDEO through `LibraryRepository.makeMusicPlaylistsYouTubes`,
+    each recorded for sync like a rename (no SPEC change). "Before that start" (26 Dec 2026): the
+    pass runs asynchronously, and a YouTube Music playlist made before it read the table was turned
+    into a YouTube one (a flaky `MusicPlaylistsVmTest` on a busy PC). The ViewModel takes
+    `madeAt` (wall clock) synchronously when it is made and passes it as `madeBefore`; only
+    `createdAt < madeBefore` changes, so every writer (sheets, the Music tab's "+", imports,
+    restores, sync, which keeps a playlist's own `createdAt`) is covered and nothing waits for the
+    pass. The first attempt's time is stored (`legacy_music_made_before`, the earliest wins), so a
+    retry after a failed pass or a second ViewModel keeps the playlists made since. Once only: flag
+    `legacy_music_made_video` in SharedPreferences `playlist_kinds`, kept in Android's Auto Backup
+    on purpose (it must travel with the database it describes). The
     app's backup files now carry `"playlistKindsBySurface": true`; a file without it restores its
     MUSIC user playlists as VIDEO. Known limit: two app devices updated at different times can turn a
     real music playlist made in between into a YouTube one (the extension never runs the pass).
