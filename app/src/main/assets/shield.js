@@ -2910,6 +2910,50 @@
         return true;
     }
 
+    // ---- Up next / Lyrics / Related pulled up over the song screen ---------------------------
+    // YouTube Music's song screen pulls its Up next / Lyrics / Related panel up over the player
+    // (player-page-ui-state TABS_VIEW and is-tabs-view on ytmusic-player-page; the player shrinks
+    // to a bar at the top). The app's Back lets the panel down first (the next Back minimizes as
+    // before), and a song the app opens or shows again comes with the player view, not a panel
+    // left up from earlier (the app asks when the page goes under its tabs, when it shows, and
+    // before it opens a song in this page). The page itself never asks.
+    // Let down as the page's own UI does it: a tap on that bar at the top (the player page's
+    // onTopPlayerBarClick), else the transition its drag handle ends in. Both change the state at
+    // once, so the answer says whether the panel is down now (false: nothing was up, or the page
+    // did not take it, and the app goes on with its own Back).
+    var musicPanelStats = { closed: 0, refused: 0, lastWhy: '', lastHow: '' };
+
+    function musicPanelUp(page) {
+        return !!page && page.hasAttribute('player-page-open') &&
+            (page.hasAttribute('is-tabs-view') || page.getAttribute('player-page-ui-state') === 'TABS_VIEW');
+    }
+
+    function closeMusicPanel(why) {
+        if (!isMusicSite() || !isPlayerRole()) return false;
+        var page = document.querySelector('ytmusic-player-page');
+        if (!musicPanelUp(page)) return false;
+        var c = page.polymerController || page.inst || page;
+        var how = '';
+        try {
+            if (typeof c.onTopPlayerBarClick === 'function') {
+                c.onTopPlayerBarClick();
+                how = 'top bar';
+            } else if (typeof c.transition === 'function') {
+                c.transition('FULL_PLAYER_VIEW');
+                how = 'transition';
+            }
+        } catch (e) {}
+        if (!how || musicPanelUp(page)) {
+            musicPanelStats.refused++;
+            return false;
+        }
+        musicPanelStats.closed++;
+        musicPanelStats.lastWhy = String(why || '');
+        musicPanelStats.lastHow = how;
+        return true;
+    }
+    internals.musicPanel = function () { return musicPanelStats; };
+
     // ---- player page / browse page routing ----------------------------------------------
     // Browse page: a tap on a video opens it in the player page (this page stays where it is).
     // Player page: a tap on a channel, playlist, hashtag or search link opens it in the browse
@@ -8344,6 +8388,12 @@
         // False (nothing done) anywhere else: the app goes back itself.
         quickMusicBack: function () {
             return quickMusicBack();
+        },
+        // YouTube Music's Up next / Lyrics / Related panel pulled up over the song screen goes
+        // down to the player view ([why]: 'back', 'shown', 'hidden', 'open'). True when it was up and is
+        // down now; false anywhere else (the app's Back then does what it does without a panel).
+        closeMusicPanel: function (why) {
+            return closeMusicPanel(why);
         },
         // A time in an Ask answer was tapped, or a line in the Lyrics sheet (fractional seconds):
         // jump the video there.

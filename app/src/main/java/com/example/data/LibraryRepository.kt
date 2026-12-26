@@ -61,6 +61,7 @@ class LibraryRepository(
      * Stores what is known about a video, keeping earlier values where the new ones are empty.
      * [isShort]: the caller knows it is a Short (the Shorts tab, a /shorts/ address); a video a
      * subscription feed links as a Short is marked too. Once marked, a video stays a Short.
+     * [fromDownload]: the details are a download's (played in the app's player); see [keepsNames].
      */
     suspend fun rememberVideo(
         videoId: String,
@@ -72,18 +73,21 @@ class LibraryRepository(
         isMusic: Boolean,
         isShort: Boolean = false,
         /** A stream live now: it has no length (one stored from its live window is cleared). */
-        live: Boolean = false
+        live: Boolean = false,
+        fromDownload: Boolean = false
     ) {
         if (videoId.isBlank()) return
         val old = dao.getVideo(videoId)
         // "YouTube" / "YouTube Music" are page titles shown before the real title is known.
         val cleanTitle = title.takeUnless { it == "YouTube" || it == "YouTube Music" }.orEmpty()
+        // A download only fills the blanks of a song's row (keepsNames).
+        val keep = old != null && keepsNames(old, isMusic, fromDownload)
         val new = VideoEntity(
             videoId = videoId,
-            title = cleanTitle.ifBlank { old?.title.orEmpty() },
-            channelId = channelId.ifBlank { old?.channelId.orEmpty() },
-            channelName = channelName.ifBlank { old?.channelName.orEmpty() },
-            durationSec = if (live) 0 else if (durationSec > 0) durationSec else old?.durationSec ?: 0,
+            title = if (keep && old!!.title.isNotBlank()) old.title else cleanTitle.ifBlank { old?.title.orEmpty() },
+            channelId = if (keep && old!!.channelId.isNotBlank()) old.channelId else channelId.ifBlank { old?.channelId.orEmpty() },
+            channelName = if (keep && old!!.channelName.isNotBlank()) old.channelName else channelName.ifBlank { old?.channelName.orEmpty() },
+            durationSec = if (live) 0 else if (keep && old!!.durationSec > 0) old.durationSec else if (durationSec > 0) durationSec else old?.durationSec ?: 0,
             viewCount = if (viewCount > 0) viewCount else old?.viewCount ?: 0L,
             isMusic = isMusic || old?.isMusic == true,
             updatedAt = now(),
@@ -114,6 +118,17 @@ class LibraryRepository(
         }
     }
 
+    /**
+     * A download playing in the app's player ([fromDownload]) never renames a song the library
+     * has ([old] music, or the download is): the row's title, channel and length are the ones the
+     * Music tab showed (YouTube Music's), and a download can carry YouTube's names ("Artist - Song
+     * (Official Video)" by the uploader, from NewPipe) and the file's length, a second off (found
+     * 26 Dec 2026: a song downloaded from Liked songs renamed it in every list). It only fills
+     * what the row lacks. Videos and the pages' own reports are unchanged.
+     */
+    internal fun keepsNames(old: VideoEntity, isMusic: Boolean, fromDownload: Boolean): Boolean =
+        fromDownload && (old.isMusic || isMusic)
+
     /** True if records reading the video's row see other details in [new] (a missing row reads as empty). */
     private fun detailsDiffer(old: VideoEntity?, new: VideoEntity): Boolean =
         old?.title.orEmpty() != new.title || old?.channelId.orEmpty() != new.channelId ||
@@ -138,12 +153,23 @@ class LibraryRepository(
         durationSec: Int,
         isMusic: Boolean,
         newSession: Boolean,
-        live: Boolean = false
+        live: Boolean = false,
+        /** A download playing: a song keeps the length it has (YouTube Music's), as [keepsNames]. */
+        fromDownload: Boolean = false
     ): WatchEntryEntity? {
         if (videoId.isBlank()) return null
         val time = now()
         val old = dao.getWatchEntry(videoId)
-        val duration = if (live) 0 else if (durationSec > 0) durationSec else old?.durationSec ?: 0
+        // History reads the watch row's length first: a download's file length (often a second
+        // off) must not replace a song's, or You > History and the Music tab's history shelves
+        // show it shorter after a play from Downloads. The video row's length fills a new entry.
+        val keptLength = if (fromDownload) {
+            val video = dao.getVideo(videoId)
+            if (isMusic || old?.isMusic == true || video?.isMusic == true) {
+                old?.durationSec?.takeIf { it > 0 } ?: video?.durationSec?.takeIf { it > 0 }
+            } else null
+        } else null
+        val duration = if (live) 0 else keptLength ?: if (durationSec > 0) durationSec else old?.durationSec ?: 0
         val fraction = if (duration > 0) (positionSec.toFloat() / duration).coerceIn(0f, 1f) else 0f
         val entry = WatchEntryEntity(
             videoId = videoId,

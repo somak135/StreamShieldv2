@@ -1760,8 +1760,8 @@ installs on a phone over USB.
   in, are dropped (26 Dec 2026, see Music playlists). **Liked songs** (Music tab, right after Quick picks) = the LIKED list with a video
   row that is music (`videos.isMusic`, or a watch row with `isMusic`) and not a Short,
   newest first, `LIKED_SONGS_LIMIT` 100 (`LibraryDao.observeLikedSongs`); taps log surface `ls`
-  (`RecLog.SURFACE_LIKED_SONGS`; like `sd`/`ff`/`nr` the learner ignores it). Its Download uses
-  `fromMusicTab = false`. Quick picks and Liked songs rows have Add/Remove from liked songs
+  (`RecLog.SURFACE_LIKED_SONGS`; like `sd`/`ff`/`nr` the learner ignores it). Its Download is a
+  Music tab download (`musicTabDownloadTarget`, `fromMusicTab = true`). Quick picks and Liked songs rows have Add/Remove from liked songs
   (`toggleLikedSong`, `likedIds`); the downloads player header has Like (`offline_like`). No schema,
   sync or rule change: a liked song is already a seed in `MusicForYouRule` (+1, artist at most 3).
   `onLikeTap` carries the song's title, channel and length when the page has its player response
@@ -1799,7 +1799,11 @@ installs on a phone over USB.
   complement of the Music tab's Liked songs); the Music tab has "Your playlists" (newest first, "+"
   makes one), a Liked songs screen and the music playlist screen (Play, Shuffle, Download as audio,
   Play next, Add to queue, Start radio, Rename, Delete, Edit to drag, per-song options). Downloads
-  from there and from Liked songs use `fromMusicTab = false`. Keep `enqueueDownload(DownloadTarget,
+  from there and from Liked songs are Music tab downloads (`musicTabDownloadTarget`, `fromMusicTab =
+  true`; the owner's surface rule, 26 Dec 2026: what is done in the Music tab is YouTube Music's), and
+  a download played never renames a song's library row (`LibraryRepository.keepsNames`: only blanks
+  are filled; with YouTube's names it renamed the song in every list and moved its length a second;
+  `recordProgress(fromDownload)` keeps the watch row's length too, which History reads first). Keep `enqueueDownload(DownloadTarget,
   Int)`: tests reach it by reflection. Playback is in YouTube Music's own queue: `TemporaryListClient`
   asks `www.youtube.com/watch_videos?video_ids=...&title=...` (no cookies; ids and name go to YouTube)
   for a temporary `TLGG` list and opens it at the tapped song; it is a real list there (Up next,
@@ -1859,7 +1863,13 @@ installs on a phone over USB.
   at the start), else it lets go (`finishMusicSwipe`). Known: ~40 ms before the first frame and
   ~0.3 s of black when going back to a page. `PlayerDragLayout` reads density, slop and the seek
   strip live (a stale density shifted the thresholds). Measure with `screenrecord` started 2.5 s
-  before the swipe and `dumpsys gfxinfo <pkg> framestats`.
+  before the swipe and `dumpsys gfxinfo <pkg> framestats`. With Up next / Lyrics / Related pulled up
+  (TABS_VIEW) Back first lets the panel down (`backOnMusicPage`, shield.js `closeMusicPanel`: the player
+  page's own `polymerController.onTopPlayerBarClick()`, the tap on the bar above the panel), and the panel
+  is let down when the page goes under the tabs or shows (`playerPageCovered`) and before `open` opens a
+  song inside the loaded page (a link or the widget while the song screen shows), so a song the app opens
+  or expands shows the player view (YouTube Music keeps TABS_VIEW across in-page opens). Nothing else
+  asks (`MusicPanelTest`): a panel the user pulls up while the song screen shows stays up.
 
 ## Verifying changes
 

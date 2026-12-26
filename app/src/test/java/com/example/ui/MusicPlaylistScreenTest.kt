@@ -48,6 +48,7 @@ class MusicPlaylistScreenTest {
         addToQueue = { ids -> calls += "add:" + ids.joinToString(",") },
         radio = { calls += "radio" },
         downloadAll = { list -> calls += "download:${list.size}" },
+        download = { s -> calls += "dl:${s.videoId}:${s.title}:${s.channelName}:music=${s.isMusic}:tab=${s.fromMusicTab}" },
         remove = { s -> calls += "remove:" + s.videoId },
         rename = if (withEdit) ({ name: String -> calls += "rename:$name" }) else null,
         delete = if (withEdit) ({ calls += "delete" }) else null
@@ -101,6 +102,22 @@ class MusicPlaylistScreenTest {
         compose.waitForIdle()
         assertEquals(listOf("next:song0000002"), calls)
     }
+
+    // The Music tab is YouTube Music's (the owner's surface rule): its download keeps the
+    // library's names, YouTube Music's for a song saved or liked there (OfflineDownloader.keptNames).
+    private fun downloadFirstSong(likedSongs: Boolean) {
+        show(likedSongs = likedSongs)
+        compose.onAllNodesWithContentDescription("More")[1].performClick()
+        compose.onNodeWithText("Download").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("dl:song0000001:First song:Artist A - Topic:music=true:tab=true"), calls)
+    }
+
+    @Test
+    fun `a playlist song's Download is the Music tab's`() = downloadFirstSong(likedSongs = false)
+
+    @Test
+    fun `a liked song's Download is the Music tab's`() = downloadFirstSong(likedSongs = true)
 
     @Test
     fun `the list's menu plays it next, renames and deletes`() {

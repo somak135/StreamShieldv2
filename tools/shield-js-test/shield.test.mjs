@@ -2038,6 +2038,114 @@ console.log('SponsorBlock: categories, Skip / Button / Off, Undo, seek-bar marks
     await mweb.context.close();
 }
 {
+    // YouTube Music's Up next / Lyrics / Related panel pulled up over the song screen (TABS_VIEW):
+    // the app's Back lets it down first, as YouTube Music's own tap on the bar above it does (the
+    // player page's onTopPlayerBarClick, which changes the state at once), and a song the app
+    // opens or shows again ('hidden' / 'shown') comes with the player view.
+    const songPage = (kind) => {
+        const pp = document.createElement('ytmusic-player-page');
+        pp.setAttribute('player-page-open', '');
+        pp.setAttribute('player-page-ui-state', 'TABS_VIEW');
+        pp.setAttribute('is-tabs-view', '');
+        document.body.appendChild(pp);
+        window.__calls = [];
+        const toView = (s) => {
+            pp.setAttribute('player-page-ui-state', s);
+            if (s === 'TABS_VIEW') pp.setAttribute('is-tabs-view', ''); else pp.removeAttribute('is-tabs-view');
+        };
+        window.__toView = toView;
+        const ctrl = {};
+        if (kind === 'top bar') ctrl.onTopPlayerBarClick = () => { window.__calls.push('top bar'); toView('FULL_PLAYER_VIEW'); };
+        if (kind === 'transition' || kind === 'top bar') ctrl.transition = (s) => { window.__calls.push('transition ' + s); toView(s); };
+        if (kind === 'refuses') ctrl.onTopPlayerBarClick = () => { window.__calls.push('top bar'); };
+        pp.polymerController = ctrl;
+    };
+    const { context, page } = await openWatchPage({ nativePull: true, pageFull: true }, 'https://music.youtube.com/watch?v=abc123def45');
+    let r = await page.evaluate((fn) => {
+        eval('(' + fn + ')')('top bar');
+        const first = window.__streamShield.closeMusicPanel('back');
+        const pp = document.querySelector('ytmusic-player-page');
+        const state = pp.getAttribute('player-page-ui-state');
+        const second = window.__streamShield.closeMusicPanel('back');
+        return { first, state, tabs: pp.hasAttribute('is-tabs-view'), second, calls: window.__calls,
+            stats: window.__streamShield.internals.musicPanel() };
+    }, songPage.toString());
+    check('music panel: Back lets the pulled-up panel down with YouTube Music\'s own tap on the bar above it',
+        r.first === true && r.state === 'FULL_PLAYER_VIEW' && !r.tabs && r.calls.join() === 'top bar', r);
+    check('music panel: the next Back finds no panel (the app minimizes as before)', r.second === false && r.calls.length === 1, r);
+    check('music panel: counted with what asked', r.stats.closed === 1 && r.stats.lastWhy === 'back' && r.stats.lastHow === 'top bar', r);
+    r = await page.evaluate(() => {
+        window.__calls = [];
+        window.__toView('TABS_VIEW');
+        const hidden = window.__streamShield.closeMusicPanel('hidden');
+        return { hidden, calls: window.__calls };
+    });
+    check('music panel: a song shown again (the page under the tabs, then shown) comes with the player view',
+        r.hidden === true && r.calls.join() === 'top bar', r);
+    // A panel pulled up after the song showed is the user's: the page itself never pulls it down
+    // (its heartbeat, media events and state reports, a song tapped in the page). Only the app's
+    // calls do (Back, the page covered or shown, an open of the app's; tested in MusicPanelTest).
+    r = await page.evaluate(async () => {
+        window.__calls = [];
+        window.__toView('TABS_VIEW');
+        const v = document.querySelector('video');
+        for (const type of ['pause', 'playing', 'timeupdate', 'seeked', 'ratechange']) v.dispatchEvent(new Event(type));
+        const a = document.createElement('a');
+        a.href = '/watch?v=zyxwvut9876';
+        a.addEventListener('click', (e) => e.preventDefault());
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.__streamShield.setConfig && window.__streamShield.setConfig({ nativePull: true, pageFull: true });
+        await new Promise((res) => setTimeout(res, 3300));   // two heartbeats (1.5 s)
+        return { calls: window.__calls, still: document.querySelector('ytmusic-player-page').getAttribute('player-page-ui-state'),
+            closed: window.__streamShield.internals.musicPanel().closed };
+    });
+    check('music panel: one pulled up afterwards stays up (heartbeats, media events, a tap in the page)',
+        r.still === 'TABS_VIEW' && r.calls.length === 0 && r.closed === 2, r);
+    r = await page.evaluate(() => {
+        const pp = document.querySelector('ytmusic-player-page');
+        pp.removeAttribute('player-page-open');
+        window.__calls = [];
+        const closedPage = window.__streamShield.closeMusicPanel('shown');
+        pp.setAttribute('player-page-open', '');
+        window.__toView('FULL_PLAYER_VIEW');
+        const down = window.__streamShield.closeMusicPanel('shown');
+        return { closedPage, down, calls: window.__calls };
+    });
+    check('music panel: nothing when the player page is closed or the panel is down', r.closedPage === false && r.down === false && r.calls.length === 0, r);
+    r = await page.evaluate((fn) => {
+        document.querySelector('ytmusic-player-page').remove();
+        eval('(' + fn + ')')('transition');
+        const ok = window.__streamShield.closeMusicPanel('back');
+        return { ok, calls: window.__calls };
+    }, songPage.toString());
+    check('music panel: without the bar\'s tap, the transition the drag handle ends in', r.ok === true && r.calls.join() === 'transition FULL_PLAYER_VIEW', r);
+    r = await page.evaluate((fn) => {
+        document.querySelector('ytmusic-player-page').remove();
+        eval('(' + fn + ')')('refuses');
+        const refused = window.__streamShield.closeMusicPanel('back');
+        document.querySelector('ytmusic-player-page').remove();
+        eval('(' + fn + ')')('none');
+        const none = window.__streamShield.closeMusicPanel('back');
+        return { refused, none, stats: window.__streamShield.internals.musicPanel() };
+    }, songPage.toString());
+    check('music panel: a page that does not take it (or has neither) answers false: the app\'s Back goes on',
+        r.refused === false && r.none === false && r.stats.refused === 2, r);
+    await context.close();
+    for (const [config, url, name] of [
+        [{ nativePull: true, pageFull: true }, 'https://m.youtube.com/watch?v=abc123def45', 'm.youtube.com'],
+        [{ nativePull: true, pageFull: true, role: 'browse' }, 'https://music.youtube.com/watch?v=abc123def45', 'the browse page']]) {
+        const other = await openWatchPage(config, url);
+        const o = await other.page.evaluate((fn) => {
+            eval('(' + fn + ')')('top bar');
+            return { answer: window.__streamShield.closeMusicPanel('back'), calls: window.__calls };
+        }, songPage.toString());
+        check('music panel: nothing on ' + name, o.answer === false && o.calls.length === 0, o);
+        await other.context.close();
+    }
+}
+{
     // m.youtube.com and the browse page: never.
     for (const [config, url, name] of [
         [{ nativePull: true, pageFull: true }, 'https://m.youtube.com/watch?v=abc123def45', 'm.youtube.com'],

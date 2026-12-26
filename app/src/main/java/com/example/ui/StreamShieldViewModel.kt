@@ -303,11 +303,11 @@ data class DownloadTarget(
      */
     val listSurface: String = "",
     /**
-     * A song from the Music tab (YouTube Music's page in the player, the Music tab's own lists):
-     * its download keeps the title and artist YouTube Music showed
-     * ([OfflineItemEntity.fromMusicTab], [com.example.download.OfflineDownloader.keptNames]).
-     * Not set for the normal player, Home, the library's lists or playlists (they cannot tell a
-     * song from a music video).
+     * A song from the Music tab (YouTube Music's page in the player, the Music tab's own screens:
+     * Quick picks, Liked songs, its playlists): its download keeps the title and artist YouTube
+     * Music showed ([OfflineItemEntity.fromMusicTab], [com.example.download.OfflineDownloader.keptNames]).
+     * What is done in the Music tab is YouTube Music's (the owner's surface rule, 26 Dec 2026).
+     * Not set for the normal player, Home or the You tab's lists and playlists.
      */
     val fromMusicTab: Boolean = false
 )
@@ -325,6 +325,15 @@ fun downloadTargetOf(v: WebVideoState): DownloadTarget = DownloadTarget(
 /** Download in a song's menu in the Music tab's Quick picks: YouTube Music's title and artist, a song from there. */
 fun downloadTargetOf(song: MusicSong): DownloadTarget = DownloadTarget(
     song.videoId, song.title, song.artist, song.channelId, song.durationSec, isMusic = true, fromMusicTab = true
+)
+
+/**
+ * Download in one of the Music tab's own lists (Liked songs, its playlists, their screens): the
+ * library's names, which are YouTube Music's for a song liked or saved there, kept by the download
+ * ([DownloadTarget.fromMusicTab]).
+ */
+fun musicTabDownloadTarget(song: PlaylistVideo): DownloadTarget = DownloadTarget(
+    song.videoId, song.title, song.channelName, song.channelId, song.durationSec, isMusic = true, fromMusicTab = true
 )
 
 /** The quality sheet: options load from YouTube when it opens. */
@@ -1930,10 +1939,14 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                     viewCount = snapshot.viewCount,
                     isMusic = snapshot.isMusic,
                     isShort = isShort,
-                    live = snapshot.isLive
+                    live = snapshot.isLive,
+                    fromDownload = snapshot.isOffline
                 )
             }
-            val written = library.recordProgress(snapshot.videoId, position, duration, snapshot.isMusic, newSession, live = snapshot.isLive)
+            val written = library.recordProgress(
+                snapshot.videoId, position, duration, snapshot.isMusic, newSession, live = snapshot.isLive,
+                fromDownload = snapshot.isOffline
+            )
             // After the write: it is the change the push carries. Only a stop another device
             // could offer: a song, a Short, a video that ended or the moment between two videos
             // (each track of background listening) waits for the next regular sync.
@@ -5031,7 +5044,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         library.rememberVideo(
             video.videoId, video.title, video.channelId, video.channel, video.bestDurationSec, video.viewCount, video.isMusic,
             isShort = isShort,
-            live = video.isLive
+            live = video.isLive,
+            fromDownload = video.isOffline
         )
     }
 
@@ -5131,7 +5145,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     fun downloadSongs(songs: List<PlaylistVideo>) {
         if (songs.isEmpty()) return
         songs.forEach { s ->
-            enqueueDownload(DownloadTarget(s.videoId, s.title, s.channelName, s.channelId, s.durationSec, isMusic = true), height = 0, quiet = true)
+            enqueueDownload(musicTabDownloadTarget(s), height = 0, quiet = true)
         }
         showBanner(if (songs.size == 1) "Downloading audio… (You → Downloads)" else "Downloading ${songs.size} songs… (You → Downloads)")
     }

@@ -141,6 +141,59 @@ class DownloadNamesTest {
     }
 
     @Test
+    fun `Music tab lists mark their downloads`() {
+        // Liked songs and the Music tab's playlists (shelf, screen, a row's Download, the list's
+        // Download): YouTube Music's names from the library, kept by the download.
+        val song = com.example.data.PlaylistVideo(1L, "dllistAAAA1", 0, "Bohemian Rhapsody", "UCq", "Queen", 360)
+        val target = musicTabDownloadTarget(song)
+        assertTrue(target.fromMusicTab && target.isMusic)
+        assertEquals(listOf("dllistAAAA1", "Bohemian Rhapsody", "Queen", "UCq"), listOf(target.videoId, target.title, target.channelName, target.channelId))
+        assertEquals(360, target.durationSec)
+        // So the download keeps them, whatever YouTube calls the video.
+        val row = download("dllistAAAA1", OfflineOrigin.MANUAL.name, fromMusicTab = target.fromMusicTab)
+            .copy(title = target.title, channelName = target.channelName)
+        assertEquals("Bohemian Rhapsody" to "Queen",
+            OfflineDownloader.keptNames(row, "Queen \u2013 Bohemian Rhapsody (Official Video Remastered)", "Queen Official"))
+
+        // A playlist's Download (every song, audio only) stores the mark.
+        val vm = newViewModel()
+        settle({ vm.preferencesLoaded.value })
+        val dao = StreamShieldDatabase.getInstance(app).offlineDao()
+        fun stored(videoId: String) = runBlocking { dao.getItem(OfflineItemEntity.idFor(videoId, audioOnly = true)) }
+        vm.downloadSongs(listOf(song, song.copy(videoId = "dllistBBBB1", title = "DURA!", channelName = "Daddy Yankee")))
+        settle({ stored("dllistAAAA1") != null && stored("dllistBBBB1") != null })
+        stored("dllistAAAA1")!!.let {
+            assertTrue(it.fromMusicTab)
+            assertEquals("Bohemian Rhapsody" to "Queen", it.title to it.channelName)
+        }
+        assertTrue(stored("dllistBBBB1")!!.fromMusicTab)
+    }
+
+    @Test
+    fun `a download played keeps the song's names`() {
+        // Found 26 Dec 2026: a song downloaded with YouTube's names, played from Downloads,
+        // renamed the library's row (every list) and changed its length by a second.
+        val vm = newViewModel()
+        settle({ vm.preferencesLoaded.value })
+        val library = com.example.data.LibraryRepository(StreamShieldDatabase.getInstance(app).libraryDao())
+        fun video(id: String) = runBlocking { StreamShieldDatabase.getInstance(app).libraryDao().getVideo(id) }
+        runBlocking { library.rememberVideo("dlplayAAAA1", "Bohemian Rhapsody", "UCq", "Queen", 360, 0, isMusic = true) }
+        val youTubeNamed = download("dlplayAAAA1", OfflineOrigin.MANUAL.name, fromMusicTab = false)
+            .copy(title = "Queen \u2013 Bohemian Rhapsody (Official Video Remastered)", channelName = "Queen Official", channelId = "UCo")
+        vm.onVideoState(WebVideoState.ofDownload(youTubeNamed, durationSec = 359, positionSec = 5, isPlaying = true, ended = false))
+        // The watch row is written with the metadata (same coroutine, after it).
+        val watchDao = StreamShieldDatabase.getInstance(app).libraryDao()
+        settle({ runBlocking { watchDao.getWatchEntry("dlplayAAAA1") } != null })
+        video("dlplayAAAA1")!!.let {
+            assertEquals(listOf("Bohemian Rhapsody", "Queen", "UCq"), listOf(it.title, it.channelName, it.channelId))
+            assertEquals(360, it.durationSec)
+        }
+        // History reads the watch row's length first: it keeps the song's too.
+        assertEquals(360, runBlocking { watchDao.getWatchEntry("dlplayAAAA1") }!!.durationSec)
+        assertEquals(360, runBlocking { library.recentHistory(10) }.first { it.videoId == "dlplayAAAA1" }.durationSec)
+    }
+
+    @Test
     fun `downloads store the mark`() {
         val vm = newViewModel()
         settle({ vm.preferencesLoaded.value })
