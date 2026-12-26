@@ -26,6 +26,7 @@ import com.example.data.FeedRefreshText
 import com.example.data.FeedbackType
 import com.example.data.LibraryRepository
 import com.example.data.MusicSearchHistory
+import com.example.data.LegacyPlaylistKinds
 import com.example.data.PlaylistKind
 import com.example.data.PlaylistKindRule
 import com.example.data.PlaylistSummary
@@ -1535,6 +1536,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             subscriptionFeedShown.collect { shown -> if (shown) advanceAlertBaselinesIfOn() }
         }
         viewModelScope.launch(Dispatchers.IO) {
+            // Once per installation: playlists older versions stored as YouTube Music's (from a
+            // music video's isMusic) go back to the You tab (LegacyPlaylistKinds).
+            LegacyPlaylistKinds.runOnce(getApplication(), library)
             library.ensureBuiltInPlaylists()
             // Refresh subscriptions on start if the last refresh is older than an hour. The newest
             // refresh decides: a channel whose feed keeps failing never gets a new time.

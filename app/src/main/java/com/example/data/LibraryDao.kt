@@ -310,6 +310,13 @@ abstract class LibraryDao {
     @Query("DELETE FROM playlists WHERE id = :id AND builtIn IS NULL")
     abstract suspend fun deletePlaylistRow(id: Long)
 
+    /** The user's own playlists (never the built-in lists) stored with [kind]. */
+    @Query("SELECT id FROM playlists WHERE builtIn IS NULL AND kind = :kind ORDER BY id")
+    abstract suspend fun userPlaylistIdsOfKind(kind: String): List<Long>
+
+    @Query("UPDATE playlists SET kind = :kind WHERE id = :id AND builtIn IS NULL")
+    abstract suspend fun setPlaylistKind(id: Long, kind: String)
+
     @Query("DELETE FROM playlist_items WHERE playlistId = :playlistId")
     abstract suspend fun clearPlaylistItems(playlistId: Long)
 
