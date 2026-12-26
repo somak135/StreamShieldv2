@@ -4,6 +4,7 @@ import com.example.data.PreferencesStore
 import com.example.data.StreamShieldDatabase
 import com.example.lyrics.LyricsService
 import com.example.recommend.ChannelAvatars
+import com.example.service.SongCover
 import com.example.sync.SyncEngine
 import org.robolectric.pluginapi.TestEnvironmentLifecyclePlugin
 
@@ -32,6 +33,8 @@ class FreshAppSingletons : TestEnvironmentLifecyclePlugin {
             setStatic(SyncEngine::class.java, "instance", null)
             setStatic(LyricsService::class.java, "instance", null)
             ChannelAvatars::class.java.getDeclaredField("file").apply { isAccessible = true }.set(ChannelAvatars, null)
+            // The lock screen and widget cover (one per process), its loads and listeners.
+            SongCover.resetForTest()
         }
 
         /** Closes the previous test's database (on a helper thread: a lost transaction must not block this one). */
