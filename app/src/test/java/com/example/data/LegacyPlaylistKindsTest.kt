@@ -173,6 +173,46 @@ class LegacyPlaylistKindsTest {
     }
 
     @Test
+    fun `the earliest start of the process is used`() = runBlocking {
+        // Two view models in one process: the first was made at START, the second later, and the
+        // second's pass takes the lock first (nothing stored yet).
+        LegacyPlaylistKinds.noteStart(START)
+        LegacyPlaylistKinds.noteStart(START + 5_000L)
+        val old = oldPlaylist("Songs", PlaylistKind.MUSIC)
+        // Made in the first view model's session.
+        val mix = repo(at = START + 1_000L).createPlaylist("Mix", PlaylistKind.MUSIC)
+        recorded.clear()
+
+        assertEquals(1, LegacyPlaylistKinds.runOnce(context, repo(), START + 5_000L))
+
+        assertEquals("VIDEO", kindOf(old))
+        assertEquals("MUSIC", kindOf(mix))
+        assertEquals(listOf(old), recorded)
+        assertEquals(START, kindPrefs.getLong(LegacyPlaylistKinds.BEFORE_KEY, 0L))
+    }
+
+    @Test
+    fun `a playlist from a wrong clock is turned too`() = runBlocking {
+        // An older version's playlist dated more than a day after this start: the clock is behind
+        // now (or was ahead then). It was not made since, and would otherwise refuse YouTube videos.
+        val future = oldPlaylist("Songs", PlaylistKind.MUSIC, createdAt = START + LegacyPlaylistKinds.CLOCK_FAULT_MS + 1L)
+        // Up to a day after the start counts as made since (strict, as the start itself).
+        val edge = oldPlaylist("Edge", PlaylistKind.MUSIC, createdAt = START + LegacyPlaylistKinds.CLOCK_FAULT_MS)
+        val mix = repo(at = START + 1_000L).createPlaylist("Mix", PlaylistKind.MUSIC)
+        recorded.clear()
+
+        assertEquals(1, LegacyPlaylistKinds.runOnce(context, repo(), START))
+
+        assertEquals("VIDEO", kindOf(future))
+        assertEquals("MUSIC", kindOf(edge))
+        assertEquals("MUSIC", kindOf(mix))
+        assertEquals(listOf(future), recorded)
+        assertTrue(LegacyPlaylistKinds.done(context))
+        // A YouTube video now goes into it.
+        assertTrue(repo().addToPlaylist(future, "vid00000001", PlaylistKind.VIDEO))
+    }
+
+    @Test
     fun `old backups restore music playlists as YouTube's`() = runBlocking {
         val prefs = UserPreferencesRepository(context)
         // Written by this version: marked, so a YouTube Music playlist stays one.

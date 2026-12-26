@@ -1881,8 +1881,13 @@ installs on a phone over USB.
     `madeAt` (wall clock) synchronously when it is made and passes it as `madeBefore`; only
     `createdAt < madeBefore` changes, so every writer (sheets, the Music tab's "+", imports,
     restores, sync, which keeps a playlist's own `createdAt`) is covered and nothing waits for the
-    pass. The first attempt's time is stored (`legacy_music_made_before`, the earliest wins), so a
-    retry after a failed pass or a second ViewModel keeps the playlists made since. Once only: flag
+    pass. Each ViewModel notes its `madeAt` process-wide when made (`LegacyPlaylistKinds.noteStart`)
+    and the first attempt's time is stored (`legacy_music_made_before`); the earliest of these and
+    the caller's wins, so a retry after a failed pass, or a second ViewModel whose pass takes the
+    lock first, keeps the playlists made since. A MUSIC playlist dated more than a day after the
+    start (`CLOCK_FAULT_MS`: a wrong clock, not made since) is turned at once too; it would
+    otherwise refuse YouTube videos for good. `LegacyPlaylistPassVmTest` holds the pass
+    (`beforePassForTests`, reset by FreshAppSingletons) to test the wiring. Once only: flag
     `legacy_music_made_video` in SharedPreferences `playlist_kinds`, kept in Android's Auto Backup
     on purpose (it must travel with the database it describes). The
     app's backup files now carry `"playlistKindsBySurface": true`; a file without it restores its

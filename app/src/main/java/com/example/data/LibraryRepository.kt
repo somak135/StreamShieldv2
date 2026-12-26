@@ -345,12 +345,12 @@ class LibraryRepository(
 
     /**
      * Makes every playlist of the user's own stored as YouTube Music's (MUSIC) and made before
-     * [madeBefore] (`createdAt` strictly earlier) a YouTube playlist (VIDEO), each recorded for
-     * sync (its `pl` record carries `kind`), and returns how many changed. Only for
-     * [LegacyPlaylistKinds]' one-time pass: a kind is otherwise fixed for good.
+     * [madeBefore] or after [madeAfter] (`createdAt` strictly earlier or later) a YouTube playlist
+     * (VIDEO), each recorded for sync (its `pl` record carries `kind`), and returns how many
+     * changed. Only for [LegacyPlaylistKinds]' one-time pass: a kind is otherwise fixed for good.
      */
-    suspend fun makeMusicPlaylistsYouTubes(madeBefore: Long): Int {
-        val ids = dao.userPlaylistIdsOfKind(PlaylistKind.MUSIC.name, madeBefore)
+    suspend fun makeMusicPlaylistsYouTubes(madeBefore: Long, madeAfter: Long = Long.MAX_VALUE): Int {
+        val ids = dao.userPlaylistIdsOfKind(PlaylistKind.MUSIC.name, madeBefore, madeAfter)
         for (id in ids) {
             dao.setPlaylistKind(id, PlaylistKind.VIDEO.name)
             sync.playlistChanged(id)

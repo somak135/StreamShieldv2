@@ -546,9 +546,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     /**
      * When this view model was made, taken before anything it starts can make a playlist: the
-     * one-time playlist kind pass leaves playlists made since alone (LegacyPlaylistKinds).
+     * one-time playlist kind pass leaves playlists made since alone (LegacyPlaylistKinds). Noted
+     * process-wide at once, so another view model's pass that happens to run first keeps them too.
      */
-    private val madeAt = System.currentTimeMillis()
+    private val madeAt = System.currentTimeMillis().also { LegacyPlaylistKinds.noteStart(it) }
     private val database = StreamShieldDatabase.getInstance(application)
     private val prefsRepo = UserPreferencesRepository(application)
     private val sponsorBlock = SponsorBlockClient()

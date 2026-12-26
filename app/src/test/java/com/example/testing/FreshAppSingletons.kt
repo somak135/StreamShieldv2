@@ -1,5 +1,6 @@
 package com.example.testing
 
+import com.example.data.LegacyPlaylistKinds
 import com.example.data.PreferencesStore
 import com.example.data.StreamShieldDatabase
 import com.example.lyrics.LyricsService
@@ -32,6 +33,7 @@ class FreshAppSingletons : TestEnvironmentLifecyclePlugin {
             setStatic(SyncEngine::class.java, "instance", null)
             setStatic(LyricsService::class.java, "instance", null)
             ChannelAvatars::class.java.getDeclaredField("file").apply { isAccessible = true }.set(ChannelAvatars, null)
+            LegacyPlaylistKinds.resetForTests()
         }
 
         /** Closes the previous test's database (on a helper thread: a lost transaction must not block this one). */
