@@ -944,7 +944,7 @@ private fun BackupCard(
 }
 
 /** What the Import row takes (it also takes the app's own backups). */
-internal const val IMPORT_ROW_TEXT = "A StreamShield backup, or Google Takeout, NewPipe, LibreTube, FreeTube and others"
+internal const val IMPORT_ROW_TEXT = "An FTATube backup, or Google Takeout, NewPipe, LibreTube, FreeTube and others"
 
 /** General: the theme (chips) and New upload alerts. */
 @Composable
