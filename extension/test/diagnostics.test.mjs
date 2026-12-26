@@ -72,7 +72,7 @@ test('diagnostics: the text has the build, browser, sync state and counts, and n
     };
     const text = diagnosticsText({ version: '1.0.57', commit: '0123456789abcdef0123456789abcdef01234567', browser: 'Google Chrome 143.0.7499.40', os: 'Windows 11 (x86-64)', info, now });
     assert.equal(text, [
-        'StreamShield Sync diagnostics, 2026-12-24T10:15:00Z',
+        'FTATube Sync diagnostics, 2026-12-24T10:15:00Z',
         'Extension: 1.0.57, commit 0123456789abcdef0123456789abcdef01234567, sync format 1',
         'Browser: Google Chrome 143.0.7499.40',
         'OS: Windows 11 (x86-64)',

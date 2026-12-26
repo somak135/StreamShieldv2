@@ -356,6 +356,15 @@ class ImportReadersTest {
     }
 
     @Test
+    fun `a backup naming the app FTATube is handed to the backup's own import too`() {
+        // The app is called FTATube since 26 Dec 2026 but keeps writing "StreamShield"; a later
+        // version that writes the new name must still be recognised.
+        val c = read("""{"app":"FTATube","format":1,"history":[{"videoId":"$RICK"}],"subscriptions":[]}""", "ftatube-backup.json")
+        assertTrue(c.summary().ownBackup)
+        assertTrue(c.summary().isEmpty)
+    }
+
+    @Test
     fun `damaged and unknown files are counted, what came before the damage is kept`() {
         val c = read(ImportFixtures.takeoutHistoryEn.dropLast(40), "watch-history.json")
         assertTrue(c.history.containsKey(RICK))

@@ -29,7 +29,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-/** The You tab's note from StreamShield and "StreamShield stopped unexpectedly last time" cards. */
+/** The You tab's note from StreamShield and "FTATube stopped unexpectedly last time" cards. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class NoticeCardsTest {
@@ -40,7 +40,7 @@ class NoticeCardsTest {
     private val report = CrashReport(
         at = 1_766_570_000_000L,
         summary = "IllegalStateException at MainActivity.kt:123",
-        text = "StreamShield stopped unexpectedly\nWhat: IllegalStateException at MainActivity.kt:123\n..."
+        text = "FTATube stopped unexpectedly\nWhat: IllegalStateException at MainActivity.kt:123\n..."
     )
 
     private fun showYouTab(
@@ -67,7 +67,7 @@ class NoticeCardsTest {
     }
 
     @Test
-    fun `a note from StreamShield shows on the You tab until dismissed`() {
+    fun `a note from FTATube shows on the You tab until dismissed`() {
         val dismissed = mutableListOf<String>()
         var state by mutableStateOf(
             UpdateUiState(installedCode = 46, notice = ReleaseNotice("n1", "Videos may not start since YouTube's change. Fixed in version 48."))
@@ -86,7 +86,7 @@ class NoticeCardsTest {
             }
         }
         compose.onNodeWithTag("notice_card").assertIsDisplayed()
-        compose.onNodeWithText("From StreamShield").assertIsDisplayed()
+        compose.onNodeWithText("From FTATube").assertIsDisplayed()
         compose.onNodeWithText("Videos may not start since YouTube's change. Fixed in version 48.").assertIsDisplayed()
         compose.onNodeWithTag("notice_dismiss").performClick()
         compose.waitForIdle()
@@ -106,7 +106,7 @@ class NoticeCardsTest {
         var dismissals = 0
         showYouTab(UpdateUiState(installedCode = 46), crash = report, onDismissCrash = { dismissals++ })
         compose.onNodeWithTag("crash_card").assertIsDisplayed()
-        compose.onNodeWithText("StreamShield stopped unexpectedly last time").assertIsDisplayed()
+        compose.onNodeWithText("FTATube stopped unexpectedly last time").assertIsDisplayed()
         compose.onNodeWithText("IllegalStateException at MainActivity.kt:123", substring = true).assertIsDisplayed()
 
         val app = ApplicationProvider.getApplicationContext<Application>()

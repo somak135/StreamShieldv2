@@ -29,7 +29,7 @@ import com.example.download.OfflineStorage
  * drawn with android.graphics.Canvas (no library, no screen capture), so its size does not depend
  * on the screen and it can be made off the main thread. Always dark, in the logo's colours:
  * "MUSIC RECAP" and the period, the top song's cover, the top artists and songs side by side,
- * the minutes and different songs, and "StreamShield · on this phone" at the bottom. No name or
+ * the minutes and different songs, and "FTATube · on this phone" at the bottom. No name or
  * account is on it.
  *
  * The cover is used only if the phone already has it ([coverFor]: a download's thumbnail, else
@@ -163,7 +163,7 @@ object RecapPicture {
     private fun drawFooter(canvas: Canvas, logo: Drawable?) {
         val name = text(36f, WHITE, bold = true)
         val where = text(32f, GREY)
-        val nameText = "StreamShield"
+        val nameText = "FTATube"
         val whereText = "  ·  on this phone"
         val logoHeight = 44
         val logoWidth = if (logo != null && logo.intrinsicHeight > 0) logo.intrinsicWidth * logoHeight / logo.intrinsicHeight else 0

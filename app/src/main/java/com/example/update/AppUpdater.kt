@@ -59,7 +59,7 @@ data class UpdateUiState(
     /** Downloading: 0..1; -1 when not downloading. */
     val progress: Float = -1f,
     val installing: Boolean = false,
-    /** Android's "Install unknown apps" is off for StreamShield (asked once). */
+    /** Android's "Install unknown apps" is off for FTATube (asked once). */
     val needsPermission: Boolean = false,
     val error: String = ""
 ) {
@@ -89,7 +89,7 @@ data class UpdateUiState(
  * the first time), Android 12+ installs its own update without asking again
  * ([PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED] with the
  * UPDATE_PACKAGES_WITHOUT_USER_ACTION permission); older versions show their own confirmation.
- * Android then stops the app; [PackageReplacedReceiver] posts "StreamShield updated".
+ * Android then stops the app; [PackageReplacedReceiver] posts "FTATube updated".
  *
  * Main thread, except the network and file work (on [Dispatchers.IO]).
  */
@@ -154,12 +154,12 @@ class AppUpdater(
     init {
         // Which key signed this copy: a package manager call, so not on the main thread.
         if (official == null) scope.launch { resolveOfficial() }
-        // Just updated by this app: a short note, and "StreamShield updated" is no longer needed
+        // Just updated by this app: a short note, and "FTATube updated" is no longer needed
         // (Android may reopen the app by itself; the notification is for when it does not).
         uiStarted = true
         if (prefs.getInt(KEY_UPDATED_TO, 0) == installedCode) {
             prefs.edit().remove(KEY_UPDATED_TO).apply()
-            android.widget.Toast.makeText(context, "StreamShield updated to version $installedCode", android.widget.Toast.LENGTH_LONG).show()
+            android.widget.Toast.makeText(context, "FTATube updated to version $installedCode", android.widget.Toast.LENGTH_LONG).show()
         }
         runCatching { context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID) }
         // An install that Android turned down (reported by UpdateInstallReceiver).
@@ -316,7 +316,7 @@ class AppUpdater(
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
             } catch (_: Exception) {
-                _state.update { it.copy(error = "Allow StreamShield to install apps in Android's settings, then tap Update.") }
+                _state.update { it.copy(error = "Allow FTATube to install apps in Android's settings, then tap Update.") }
             }
             return
         }
@@ -416,7 +416,7 @@ class AppUpdater(
     private fun download(latest: LatestBuild, url: String, wanted: () -> Boolean, onProgress: (Float) -> Unit): File {
         val dir = File(context.cacheDir, "update").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
-        val file = File(dir, "StreamShield-${latest.versionCode}.apk")
+        val file = File(dir, "FTATube-${latest.versionCode}.apk")
         val request = Request.Builder().url(url).build()
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
@@ -478,7 +478,7 @@ class AppUpdater(
                     apk.inputStream().use { it.copyTo(out) }
                     session.fsync(out)
                 }
-                // For "StreamShield updated" after Android restarts the app.
+                // For "FTATube updated" after Android restarts the app.
                 prefs.edit().putLong(KEY_STARTED_AT, System.currentTimeMillis()).commit()
                 val intent = Intent(context, UpdateInstallReceiver::class.java).setAction(ACTION_INSTALL_STATUS)
                 val flags = PendingIntent.FLAG_UPDATE_CURRENT or
@@ -516,10 +516,10 @@ class AppUpdater(
         private const val KEY_DISMISSED_NOTICES = "dismissed_notices"
         const val ACTION_INSTALL_STATUS = "com.example.update.INSTALL_STATUS"
         private const val MISMATCH = "The download didn't match the published update. Try again."
-        internal const val NOT_OFFICIAL = "The download isn't signed with StreamShield's key, so it wasn't installed."
+        internal const val NOT_OFFICIAL = "The download isn't signed with FTATube's key, so it wasn't installed."
         private const val CHANNEL_ID = "app_updates"
         private const val NOTIFICATION_ID = 7301
-        /** "StreamShield updated" only shortly after an install started from the app. */
+        /** "FTATube updated" only shortly after an install started from the app. */
         private const val UPDATED_NOTICE_WINDOW_MS = 15 * 60 * 1000L
 
         /** The app's screens are up in this process (an updater exists): no notification needed. */
@@ -557,7 +557,7 @@ class AppUpdater(
             // The app is open already (Android may reopen it by itself): the short note instead.
             if (uiStarted) {
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    android.widget.Toast.makeText(context, "StreamShield updated to version ${BuildConfig.VERSION_CODE}", android.widget.Toast.LENGTH_LONG).show()
+                    android.widget.Toast.makeText(context, "FTATube updated to version ${BuildConfig.VERSION_CODE}", android.widget.Toast.LENGTH_LONG).show()
                 }
                 return
             }
@@ -573,7 +573,7 @@ class AppUpdater(
             )
             val notification = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                .setContentTitle("StreamShield updated")
+                .setContentTitle("FTATube updated")
                 .setContentText("Tap to open the new version (${BuildConfig.VERSION_CODE}).")
                 .setContentIntent(open)
                 .setAutoCancel(true)

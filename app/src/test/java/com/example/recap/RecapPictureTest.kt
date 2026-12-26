@@ -136,7 +136,7 @@ class RecapPictureTest {
         val period = RecapPeriod.month(2026, 11)
         val picture = RecapPicture.draw(recap(), null, null)
         val file = RecapShare.writeCacheFile(context, picture, period)
-        assertEquals(File(File(context.cacheDir, "recap"), "StreamShield-Recap-2026-11.png"), file)
+        assertEquals(File(File(context.cacheDir, "recap"), "FTATube-Recap-2026-11.png"), file)
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         // Through a stream closed here (Windows will not delete a file still open).
         file.inputStream().use { BitmapFactory.decodeStream(it, null, options) }
@@ -212,7 +212,7 @@ class RecapPictureTest {
             @Suppress("DEPRECATION")
             val stream = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
             assertNotNull(stream)
-            assertTrue(stream.toString(), stream.toString().endsWith("StreamShield-Recap-2026-11.png"))
+            assertTrue(stream.toString(), stream.toString().endsWith("FTATube-Recap-2026-11.png"))
             withTimeout(5000) { c.screen.first { it?.working == false } }
             assertTrue(banners.toString(), banners.isEmpty())
             // Not enough listening: nothing to share.

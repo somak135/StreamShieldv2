@@ -92,7 +92,7 @@ private fun CardText(text: String, modifier: Modifier = Modifier) {
  */
 @Composable
 internal fun ReleaseNoticeCard(notice: ReleaseNotice, onDismiss: () -> Unit) {
-    YouTabCard(icon = Icons.Default.Campaign, title = "From StreamShield", subtitle = null, testTag = "notice_card") {
+    YouTabCard(icon = Icons.Default.Campaign, title = "From FTATube", subtitle = null, testTag = "notice_card") {
         CardText(notice.text, modifier = Modifier.testTag("notice_text"))
         Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
             TextButton(onClick = onDismiss, modifier = Modifier.testTag("notice_dismiss")) {
@@ -103,7 +103,7 @@ internal fun ReleaseNoticeCard(notice: ReleaseNotice, onDismiss: () -> Unit) {
 }
 
 /**
- * "StreamShield stopped unexpectedly last time" (diagnostics/CrashReports.kt): the report stays on
+ * "FTATube stopped unexpectedly last time" (diagnostics/CrashReports.kt): the report stays on
  * the phone; Copy report puts it on the clipboard, Report on GitHub copies it too and opens
  * GitHub's new-issue page (the link carries nothing from the report), Dismiss hides the card
  * until the next crash.
@@ -121,7 +121,7 @@ internal fun CrashCard(report: CrashReport, onDismiss: () -> Unit) {
     }
     YouTabCard(
         icon = Icons.Default.ErrorOutline,
-        title = "StreamShield stopped unexpectedly last time",
+        title = "FTATube stopped unexpectedly last time",
         subtitle = "${CrashReports.shortTime(report.at)} · ${report.summary}",
         testTag = "crash_card"
     ) {

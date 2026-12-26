@@ -277,6 +277,6 @@ class LyricsFinder(
         /** LRCLIB's longest length: longer, it answers 400 "duration: must be between 1 and 3600". */
         const val LRCLIB_MAX_DURATION_S = 3600
 
-        fun userAgent(versionName: String) = "StreamShield/$versionName (https://github.com/somak135/StreamShieldv2)"
+        fun userAgent(versionName: String) = "FTATube/$versionName (https://github.com/somak135/StreamShieldv2)"
     }
 }

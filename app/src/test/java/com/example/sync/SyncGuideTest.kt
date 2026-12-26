@@ -37,4 +37,10 @@ class SyncGuideTest {
         assertTrue(used.isNotEmpty())
         used.forEach { assertTrue("$it is not a heading of docs/SYNC.md", it in anchors()) }
     }
+
+    @Test
+    fun `the guide quotes the not-a-code message as the app shows it`() {
+        val shown = SyncController.NOT_A_CODE.trimEnd('.')
+        assertTrue("docs/SYNC.md should quote \"$shown\"", guide.readText().contains("\"$shown\""))
+    }
 }

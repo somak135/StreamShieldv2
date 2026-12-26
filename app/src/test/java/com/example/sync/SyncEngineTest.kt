@@ -641,7 +641,7 @@ class SyncEngineTest {
         assertTrue(b.repo.isSubscribed(chan1))
         assertEquals(groupBefore, box.spaces.getValue(space).snapshotGroup)
         assertTrue("the newer batch is kept", box.deltas(space).any { it.device == "newerLaptop" })
-        assertEquals("Update StreamShield first: a newer version is syncing.", b.engine.snapshotNow().message)
+        assertEquals("Update FTATube first: a newer version is syncing.", b.engine.snapshotNow().message)
         assertEquals(groupBefore, box.spaces.getValue(space).snapshotGroup)
         // B still sends its own changes.
         tick()

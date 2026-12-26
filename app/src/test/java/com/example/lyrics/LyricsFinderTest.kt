@@ -87,7 +87,7 @@ class LyricsFinderTest {
         assertEquals("Lyrics from LRCLIB", lyrics.credit)
         assertEquals(listOf("get"), http.names())
         val call = http.calls.single()
-        assertEquals("StreamShield/1.2.3 (https://github.com/somak135/StreamShieldv2)", call.headers["User-Agent"])
+        assertEquals("FTATube/1.2.3 (https://github.com/somak135/StreamShieldv2)", call.headers["User-Agent"])
         assertEquals(setOf("User-Agent", "Accept"), call.headers.keys)
         assertTrue(call.url, call.url.startsWith("https://lrclib.net/api/get?track_name=Despacito&artist_name=Luis%20Fonsi&duration=229"))
     }

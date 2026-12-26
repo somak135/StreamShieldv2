@@ -61,7 +61,7 @@ class LyricsVmTest {
         WorkManagerTestInitHelper.initializeTestWorkManager(app)
         savedService = instanceField.get(null)
         val dir = File(app.cacheDir, "lyrics-test").apply { deleteRecursively() }
-        instanceField.set(null, LyricsService(LyricsCache(dir), LyricsFinder(http, "StreamShield/test (x)", { "1.0" }, sleep = {}), online = { true }))
+        instanceField.set(null, LyricsService(LyricsCache(dir), LyricsFinder(http, "FTATube/test (x)", { "1.0" }, sleep = {}), online = { true }))
         http.lrclibGet = HttpAnswer(
             200,
             """{"trackName":"Despacito","artistName":"Luis Fonsi","duration":229,"instrumental":false,"plainLyrics":"A","syncedLyrics":"[00:06.54] A\n[00:08.74] B"}"""

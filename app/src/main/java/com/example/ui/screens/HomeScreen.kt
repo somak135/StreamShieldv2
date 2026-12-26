@@ -178,9 +178,9 @@ fun HomeScreen(
             modifier = Modifier.fillMaxSize(),
             header = {
                 Column(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
-                    // The owner's choice (2026-12-21): Home is titled like the YouTube app's (the
-                    // word only; the icon stays the app's own).
-                    AppTopBar("YouTube") {
+                    // The owner's choice (2026-12-26): the app's own name beside its logo (it said
+                    // "YouTube" from 2026-12-21 until the app was renamed FTATube).
+                    AppTopBar("FTATube") {
                         IconButton(onClick = { searching = true }, modifier = Modifier.testTag("home_search")) {
                             Icon(Icons.Default.Search, contentDescription = "Search")
                         }

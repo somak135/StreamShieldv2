@@ -8,7 +8,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Ideas are welcome. StreamShield is a small project that puts low battery use and
+        Ideas are welcome. FTATube is a small project that puts low battery use and
         reliability before adding many features, and some ideas were already weighed: see
         [what may come and what was decided against](https://github.com/somak135/StreamShieldv2/blob/main/docs/ROADMAP.md#decided-against).
 

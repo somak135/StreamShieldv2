@@ -177,7 +177,7 @@ async function contentScriptOf(b, page) {
     const contexts = [];
     cdp.on('Runtime.executionContextCreated', (e) => contexts.push(e.context));
     await cdp.send('Runtime.enable');
-    const isolated = contexts.find((ctx) => ctx.auxData && ctx.auxData.type === 'isolated' && /StreamShield/.test(ctx.name));
+    const isolated = contexts.find((ctx) => ctx.auxData && ctx.auxData.type === 'isolated' && /FTATube/.test(ctx.name));
     assert.ok(isolated, 'the content script\'s world: ' + JSON.stringify(contexts.map((ctx) => [ctx.name, ctx.auxData && ctx.auxData.type])));
     return async (expression) => {
         const r = await cdp.send('Runtime.evaluate', { contextId: isolated.id, awaitPromise: true, returnByValue: true, expression });
@@ -283,7 +283,7 @@ test('three browsers sync through the post box', { skip, timeout: 240000 }, asyn
     // Not a join code: refused in plain words.
     await a.lib.getByLabel('Code from the other browser').fill(invite);
     await a.lib.getByRole('button', { name: 'Add', exact: true }).click();
-    await a.lib.getByText(/That is not a code from StreamShield/).waitFor();
+    await a.lib.getByText(/That is not a code from FTATube/).waitFor();
     assert.ok((await b.msg({ type: 'history' })).items.some((r) => r.k === 'vidAAAAAAA01'), 'A\'s history reached B');
     assert.deepEqual((await b.msg({ type: 'subscriptions' })).items.map((s) => s.k), [CHANNEL_A]);
     await b.open('history');
@@ -576,7 +576,7 @@ test('release notices: the first for the extension, until dismissed, read once a
     await lib.getByRole('button', { name: 'Copy diagnostics' }).click();
     await lib.getByText('Copied.', { exact: false }).waitFor();
     const text = await lib.evaluate(() => window.__copied);
-    assert.match(text, /^StreamShield Sync diagnostics, \d{4}-\d{2}-\d{2}T/);
+    assert.match(text, /^FTATube Sync diagnostics, \d{4}-\d{2}-\d{2}T/);
     assert.match(text, new RegExp('^Extension: 1\\.0\\.' + BUILD_NUMBER + ', commit ' + COMMIT + ', sync format 1$', 'm'));
     assert.match(text, /^Browser: (Chromium|Google Chrome|Chrome) \d+/m);
     assert.match(text, /^OS: \S+/m);

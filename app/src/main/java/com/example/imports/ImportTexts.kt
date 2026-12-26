@@ -5,6 +5,9 @@ import com.example.sync.SyncBudget
 /** What Settings says about an import (the summary before it, the banner after it). */
 object ImportTexts {
 
+    /** The banner when the app's own backup was picked together with other files. */
+    const val BACKUP_ON_ITS_OWN = "Choose the FTATube backup on its own"
+
     /** "Import from Google Takeout?" */
     fun title(summary: ImportSummary): String {
         val names = summary.sources.map { it.label }.distinct()
@@ -43,9 +46,9 @@ object ImportTexts {
             val n = summary.channelsToLookUp
             append("\n\n")
             append(
-                if (n == 1) "1 subscription is saved by the channel's name: StreamShield looks it up on YouTube while importing, " +
+                if (n == 1) "1 subscription is saved by the channel's name: FTATube looks it up on YouTube while importing, " +
                     "and leaves it out if YouTube cannot find it."
-                else "${formatCount(n)} subscriptions are saved by the channel's name: StreamShield looks them up on YouTube " +
+                else "${formatCount(n)} subscriptions are saved by the channel's name: FTATube looks them up on YouTube " +
                     "while importing, and leaves out any YouTube cannot find."
             )
         }

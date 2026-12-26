@@ -1,8 +1,8 @@
 # Sync your devices
 
-StreamShield can keep your library the same on your phones and computers: watch history and where
+FTATube can keep your library the same on your phones and computers: watch history and where
 you stopped, subscriptions, likes, Watch later, playlists, "Not interested" and searches. Blocked channels
-and word filters stay on each device. There is no StreamShield account and no StreamShield server.
+and word filters stay on each device. There is no FTATube account and no FTATube server.
 
 Your devices pass their changes to each other through a **post box**: a small free service in
 **your own** Cloudflare account. Everything is encrypted on your devices with a key only they have,
@@ -11,10 +11,10 @@ and yours use nobody else's.
 
 What you need:
 
-- StreamShield on an Android phone.
+- FTATube on an Android phone.
 - A free Cloudflare account. No card is needed. The app makes the post box in it for you, once,
   in about 5 minutes.
-- For a computer: the StreamShield Sync browser extension (Chrome, Edge, Brave and other
+- For a computer: the FTATube Sync browser extension (Chrome, Edge, Brave and other
   Chromium browsers, or Firefox).
 
 Sync is off until you turn it on.
@@ -29,25 +29,26 @@ watch history sync already carries.
 
 ## Set up sync on your first phone
 
-1. In StreamShield, open **You** → the gear (Settings) → **Sync** → **This is my first device**.
+1. In FTATube, open **You** → the gear (Settings) → **Sync** → **This is my first device**.
 2. Tap **Open Cloudflare**. Cloudflare's page opens in your phone's browser.
 3. Sign up (or sign in if you already have an account). You can use an email and password, or
    Google, Apple or GitHub. Cloudflare may ask you to confirm your email: open the email from
    Cloudflare and tap its link.
 4. If you now see Cloudflare's home page instead of a page called "Create API Token", go back to
-   StreamShield and tap **Open Cloudflare** again. You are signed in now, so the right page opens.
-5. On the "Create API Token" page everything is filled in for you: the name "StreamShield post
+   FTATube and tap **Open Cloudflare** again. You are signed in now, so the right page opens.
+5. On the "Create API Token" page everything is filled in for you: the name "FTATube post
    box" and the permissions it needs (Workers Scripts and D1, Edit; Account Settings, Read).
    Scroll down, tap **Continue to summary**, then **Create Token**.
 6. Cloudflare shows the new key once. Tap **Copy**.
-7. Go back to StreamShield and tap **Paste the key**.
-8. StreamShield sets up your post box. This takes about a minute and says what it is doing:
+7. Go back to FTATube and tap **Paste the key**.
+8. FTATube sets up your post box. This takes about a minute and says what it is doing:
    checking the key, making the database, putting the post box online and giving it a web
    address. A brand-new address can take a few more minutes to start working; the app waits.
-9. "Your post box is ready and sync is on." StreamShield forgets the key right away. You can
+9. "Your post box is ready and sync is on." FTATube forgets the key right away. You can
    now delete it on Cloudflare (recommended): open
    [dash.cloudflare.com/profile/api-tokens](https://dash.cloudflare.com/profile/api-tokens),
-   find "StreamShield post box" and delete it. The post box keeps working without it.
+   find "FTATube post box" ("StreamShield post box" if you set it up before the app's new name)
+   and delete it. The post box keeps working without it.
 
 Your post box's address looks like `streamshield-sync.ss-k3f9q2.workers.dev`. You will see it
 under Settings → Sync → Post box. You only need it for a computer (see below).
@@ -55,7 +56,7 @@ under Settings → Sync → Post box. You only need it for a computer (see below
 ## Add another phone
 
 1. On the new phone: Settings → Sync → **I already sync on another device**. The first time,
-   Android asks to let StreamShield use the camera: choose **Allow** (it is used only to scan the
+   Android asks to let FTATube use the camera: choose **Allow** (it is used only to scan the
    code). The camera opens.
 2. On a phone that already syncs: Settings → Sync → **Add a device**. It shows a code for 2
    minutes.
@@ -65,7 +66,7 @@ If the new phone can't use its camera: on the phone that syncs, tap **Copy code*
 and on the new phone tap **Paste a code** under **I already sync on another device**, then
 **Join** after checking the post box it names. This works only where a clipboard reaches both
 phones (a clipboard the phones share). The code is your library's key and never stops working:
-never put it in a message, a note or an email. StreamShield takes it off the clipboard when the
+never put it in a message, a note or an email. FTATube takes it off the clipboard when the
 code hides, but a keyboard's or phone's clipboard history may keep a copy.
 
 The new phone needs no Cloudflare account, key or address: the code carries everything.
@@ -123,8 +124,8 @@ address. They cannot read your library.
 
 - **Don't show your "Add a device" code to anyone.** It holds your library's key: whoever scans
   it can read and change your library. It hides itself after 2 minutes. If you copy it with
-  **Copy code**, paste it only into StreamShield on your own phone.
-- **Don't share the Cloudflare key**, and don't paste it anywhere but StreamShield. Delete it on
+  **Copy code**, paste it only into FTATube on your own phone.
+- **Don't share the Cloudflare key**, and don't paste it anywhere but FTATube. Delete it on
   Cloudflare once the post box is set up.
 - **Don't press "This is my first device" on a second device** that should share your library.
   That starts a separate library. Use "I already sync on another device" (phones) or "Join from
@@ -172,11 +173,11 @@ address. They cannot read your library.
 - **"This code was already used"**: make a new code on the computer and scan that.
 - **"Nothing to paste yet. Copy the code on your other device…"**: copy the code first (Copy
   code on a phone, Copy next to the code on a computer), then tap **Paste a code** again.
-- **"This is not a StreamShield sync code"** after Paste a code: the clipboard held something
-  else; copy the code again. Android's own "StreamShield pasted from your clipboard" note is
+- **"This is not an FTATube sync code"** after Paste a code: the clipboard held something
+  else; copy the code again. Android's own "FTATube pasted from your clipboard" note is
   normal.
-- **"StreamShield needs the camera to scan the code"**: tap again and choose **Allow**. If
-  Android doesn't ask any more, open Android settings → Apps → StreamShield → Permissions →
+- **"FTATube needs the camera to scan the code"**: tap again and choose **Allow**. If
+  Android doesn't ask any more, open Android settings → Apps → FTATube → Permissions →
   Camera, allow it, and scan again.
 - **A lost phone**: if another device syncs, set up the new phone with "I already sync on another
   device" and scan that device's code. If no other device synced, the library on the post box

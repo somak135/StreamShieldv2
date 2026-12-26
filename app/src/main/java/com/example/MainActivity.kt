@@ -528,7 +528,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * YouTube links opened with the app, or text shared to it ("Share → StreamShield"), and the
+     * YouTube links opened with the app, or text shared to it ("Share → FTATube"), and the
      * music widget's taps ([widgetActions]: not for a screen Android recreated from them).
      */
     private fun handleIncomingIntent(intent: Intent?, widgetActions: Boolean = true) {

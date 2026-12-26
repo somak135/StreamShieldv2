@@ -211,7 +211,7 @@ class ImportMergeTest {
     }
 
     @Test
-    fun `an imported library backs up as a stream and the backup is recognised as StreamShield's`() = runBlocking {
+    fun `an imported library backs up as a stream and the backup is recognised as the app's own`() = runBlocking {
         import(*everything().toTypedArray())
         val backup = com.example.data.BackupManager(db, com.example.data.UserPreferencesRepository(context)) { clock }
         val out = java.io.ByteArrayOutputStream()

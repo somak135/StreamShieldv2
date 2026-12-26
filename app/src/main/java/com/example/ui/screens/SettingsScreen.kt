@@ -1004,7 +1004,7 @@ private fun GeneralCard(
 
 /** "Learn more" for "Show dislike count": who is asked, what it learns, how good the numbers are. */
 internal const val RETURN_DISLIKE_INFO_TEXT =
-    "YouTube hides dislike counts. When this is on, StreamShield asks Return YouTube Dislike " +
+    "YouTube hides dislike counts. When this is on, FTATube asks Return YouTube Dislike " +
         "(returnyoutubedislikeapi.com) for an estimate each time you open a video or Short. The estimate " +
         "is made from votes by people with their extension, so it can be off, mostly for new or small videos. " +
         "Video pages also show YouTube's own like count next to Like when there is room (the dislike " +
@@ -1083,7 +1083,7 @@ internal fun dislikesLine(d: DislikeCounts?, music: Boolean): String? {
 
 /** "Learn more" for upload alerts: what is checked, how often, what it costs, Android's limits. */
 internal const val UPLOAD_ALERTS_INFO_TEXT =
-    "About once an hour while your phone is on Wi-Fi, StreamShield reads the public upload feed of each " +
+    "About once an hour while your phone is on Wi-Fi, FTATube reads the public upload feed of each " +
         "channel you starred in Subscriptions and tells you about new videos. Shorts and videos you've already " +
         "opened are skipped. Nothing else leaves your phone, and alerts start from when you turn them on.\n\n" +
         "Checks use Wi-Fi only, never mobile data. Each one reads about 6 KB per starred channel: roughly " +
@@ -1094,7 +1094,7 @@ internal const val UPLOAD_ALERTS_INFO_TEXT =
 
 /** "Learn more" for synced lyrics: who is asked, what they see, when, and what stays on the phone. */
 internal const val LYRICS_INFO_TEXT =
-    "When you open Lyrics on a song, StreamShield asks LRCLIB (lrclib.net, a free community lyrics " +
+    "When you open Lyrics on a song, FTATube asks LRCLIB (lrclib.net, a free community lyrics " +
         "service) for them, sending the song's title, artist and length and the app's name and version. " +
         "LRCLIB sees your IP address but no account, cookie or ID. If LRCLIB has no timed lyrics, YouTube " +
         "Music is asked, signed out, as for the app's other music lists (about 150 KB).\n\n" +
@@ -1105,7 +1105,7 @@ internal const val LYRICS_INFO_TEXT =
 
 /** The dialog when alerts cannot be turned on because Android blocks the app's notifications. */
 internal const val UPLOAD_ALERTS_BLOCKED_TEXT =
-    "Turn on notifications for StreamShield in Android settings to get alerts for new uploads."
+    "Turn on notifications for FTATube in Android settings to get alerts for new uploads."
 
 /**
  * Music & downloads: smart download size and refresh, the up-next cache and synced lyrics (the
@@ -1351,7 +1351,7 @@ internal fun diagnosticItems(
         // Batches that could not be opened (damaged, or another library's key): SPEC 7.
         add(DiagnosticItem.Value("Damaged batches skipped", sync.skippedBatches.toString()))
         sync.error?.let { add(DiagnosticItem.Value("Last error", it)) }
-        if (sync.newerVersionSeen) add(DiagnosticItem.Line("A newer version of StreamShield is syncing; some changes wait for an update."))
+        if (sync.newerVersionSeen) add(DiagnosticItem.Line("A newer version of FTATube is syncing; some changes wait for an update."))
         // SPEC 4: a library that needs more than 4 parts sends no snapshot (changes still sync).
         if (sync.snapshotTooLargeAt > 0) add(DiagnosticItem.Value("Library too big for a snapshot", formatAgo(sync.snapshotTooLargeAt)))
     }
@@ -1729,7 +1729,7 @@ private fun AppUpdateCard(
             SettingDivider()
             SettingRow(
                 icon = Icons.Default.Campaign,
-                title = "From StreamShield",
+                title = "From FTATube",
                 subtitle = notice.text,
                 subtitleMaxLines = 6,
                 alignTop = true,

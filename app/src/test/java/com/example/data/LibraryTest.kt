@@ -626,6 +626,32 @@ class LibraryTest {
     }
 
     @Test
+    fun `backups still say StreamShield, and FTATube ones restore too`() = runBlocking {
+        // The app is called FTATube since 26 Dec 2026. Older versions accept only "StreamShield",
+        // so backups keep it; a backup naming the new name is accepted as well.
+        val prefs = UserPreferencesRepository(context)
+        val from = Room.inMemoryDatabaseBuilder(context, StreamShieldDatabase::class.java).allowMainThreadQueries().build()
+        LibraryRepository(from.libraryDao()) { 10_000L }
+            .rememberVideo("video000001", "A video", "UCaaaaaaaaaaaaaaaaaaaaaa", "Chan", 600, 0, false)
+        val json = BackupManager(from, prefs) { 10_000L }.export()
+        from.close()
+        assertEquals("StreamShield", org.json.JSONObject(json).getString("app"))
+        assertTrue(BackupManager.defaultFileName(0L).matches(Regex("ftatube-backup-\\d{4}-\\d{2}-\\d{2}\\.json")))
+
+        val to = Room.inMemoryDatabaseBuilder(context, StreamShieldDatabase::class.java).allowMainThreadQueries().build()
+        val renamed = org.json.JSONObject(json).put("app", "FTATube").toString()
+        BackupManager(to, prefs) { 20_000L }.import(renamed, ImportMode.MERGE)
+        assertEquals("A video", to.libraryDao().getVideo("video000001")!!.title)
+
+        val other = org.json.JSONObject(json).put("app", "SomethingElse").toString()
+        val refused = try {
+            BackupManager(to, prefs) { 30_000L }.import(other, ImportMode.MERGE); null
+        } catch (e: IllegalArgumentException) { e.message }
+        assertEquals("Not an FTATube backup file", refused)
+        to.close()
+    }
+
+    @Test
     fun `backups keep the Short mark, older backups restore without it`() = runBlocking {
         val prefs = UserPreferencesRepository(context)
         val from = Room.inMemoryDatabaseBuilder(context, StreamShieldDatabase::class.java).allowMainThreadQueries().build()

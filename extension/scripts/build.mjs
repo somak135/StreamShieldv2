@@ -106,13 +106,13 @@ export function manifest(target, version = pkg.version) {
     const icons = { 16: 'icons/icon-16.png', 32: 'icons/icon-32.png', 48: 'icons/icon-48.png', 128: 'icons/icon-128.png' };
     const m = {
         manifest_version: 3,
-        name: 'StreamShield Sync',
-        short_name: 'StreamShield',
+        name: 'FTATube Sync',
+        short_name: 'FTATube',
         version,
-        description: 'Your StreamShield library on desktop YouTube: history, resume points, subscriptions and likes, synced without an account.',
+        description: 'Your FTATube library on desktop YouTube: history, resume points, subscriptions and likes, synced without an account.',
         icons,
         action: {
-            default_title: 'StreamShield',
+            default_title: 'FTATube',
             default_popup: 'popup/popup.html',
             default_icon: { 16: icons[16], 32: icons[32] }
         },

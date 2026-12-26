@@ -1,7 +1,10 @@
 package com.example.ui
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.example.data.FeedItemEntity
@@ -67,6 +70,14 @@ class HomeChipsSeenTest {
         val seen = ArrayList<String>()
         show(HomeChip(HomeChipKind.ALL, "All"), seen = seen, opened = ArrayList())
         assertEquals(listOf("forYouAAAAA", "forYouBBBBB", "forYouOLDDD"), seen.sorted())
+    }
+
+    @Test
+    fun `the top bar names the app FTATube`() {
+        // The owner's choice (26 Dec 2026): the app's own name beside the logo, not "YouTube".
+        show(HomeChip(HomeChipKind.ALL, "All"), seen = ArrayList(), opened = ArrayList())
+        compose.onNodeWithText("FTATube").assertIsDisplayed()
+        compose.onAllNodesWithText("YouTube").assertCountEquals(0)
     }
 
     @Test

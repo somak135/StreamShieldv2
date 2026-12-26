@@ -40,8 +40,8 @@ body:
       description: |
         **Android app:** in **Settings** (the gear on the You tab) → **Diagnostics** (at the
         bottom) → **Copy**, then paste the lines at the top: from the one that starts with
-        "StreamShield" down to the one that starts with "Copied" (older versions have only the
-        first line). They name the version, the phone, Android and WebView.
+        "FTATube" (older versions: "StreamShield") down to the one that starts with "Copied" (older
+        versions have only the first line). They name the version, the phone, Android and WebView.
         **Browser extension:** click its icon → **Open library** → **Sync** → **Advanced** →
         **Copy diagnostics**, and paste it whole: it names the version, the browser and the system,
         and leaves out your post box address, sync code and keys. No such button? The version on
@@ -49,11 +49,11 @@ body:
         **Post box:** whether the app set it up (**This is my first device**) or you did by hand,
         and roughly when.
       placeholder: |
-        StreamShield dev-1a2b3c4 (48), commit 1a2b3c4d5e6f
+        FTATube dev-1a2b3c4 (48), commit 1a2b3c4d5e6f
         Phone: Google Pixel 9 Pro, Android 16 (API 36)
         WebView: com.google.android.webview 143.0.7499.34
-        Installed by: StreamShield (its own update)
-        Signed with StreamShield's key: yes
+        Installed by: FTATube (its own update)
+        Signed with FTATube's key: yes
         Settings: ad blocking on · SponsorBlock on · background play on · ...
         Copied: 2026-12-28 10:30
     validations:

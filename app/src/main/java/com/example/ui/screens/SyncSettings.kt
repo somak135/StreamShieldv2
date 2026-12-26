@@ -153,7 +153,7 @@ internal const val POST_BOX_SETUP_INTRO =
 internal const val POST_BOX_SETUP_STEP_1 =
     "1. Open Cloudflare, then sign up or sign in. If you land on Cloudflare's home page (after confirming your email), come back and tap it again."
 internal const val POST_BOX_SETUP_STEP_2 = "2. On Cloudflare's page, tap Continue to summary, then Create Token, then Copy."
-internal const val POST_BOX_SETUP_STEP_3 = "3. Come back here and paste the key. StreamShield sets up the post box and then forgets the key."
+internal const val POST_BOX_SETUP_STEP_3 = "3. Come back here and paste the key. FTATube sets up the post box and then forgets the key."
 
 /**
  * Settings → Sync (library sync, `sync/`): off, "Sync your library" with Start syncing and Join;
@@ -321,7 +321,7 @@ internal fun SyncSettingsCard(
             )
         }
         if (state.newerVersionSeen) {
-            SettingNote("A newer version of StreamShield is syncing. Update this app to keep up.")
+            SettingNote("A newer version of FTATube is syncing. Update this app to keep up.")
         }
     }
 

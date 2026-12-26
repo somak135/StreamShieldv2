@@ -190,7 +190,7 @@ class SyncEngine(
 
     suspend fun joinFromInvite(qrText: String): SyncResult {
         val qr = SyncCodec.parseQr(qrText) as? SyncCodec.Qr.Invite
-            ?: return SyncResult(false, "This is not a StreamShield sync code.")
+            ?: return SyncResult(false, "This is not an FTATube sync code.")
         return join(qr.secret, qr.serverUrl, from = "")
     }
 
@@ -244,7 +244,7 @@ class SyncEngine(
      */
     suspend fun sendToJoiner(joinQrText: String): SyncResult = withContext(Dispatchers.IO) {
         val qr = SyncCodec.parseQr(joinQrText) as? SyncCodec.Qr.Join
-            ?: return@withContext SyncResult(false, "This is not a StreamShield join code.")
+            ?: return@withContext SyncResult(false, "This is not an FTATube join code.")
         val secret = state.secret ?: return@withContext SyncResult(false, "Sync is off on this device.")
         val url = state.serverUrl ?: return@withContext SyncResult(false, "Sync is off on this device.")
         badAddress(qr.serverUrl)?.let { return@withContext it }
@@ -354,7 +354,7 @@ class SyncEngine(
         val keys = state.secret?.let { SyncCrypto.deriveKeys(it) } ?: return@locked SyncResult(false, "Sync is off.")
         val url = state.serverUrl ?: return@locked SyncResult(false, "Sync is off.")
         // Its snapshot would delete batches it could not read (SPEC 4, "Batches from a newer version").
-        if (state.newerBatchId > 0) return@locked SyncResult(false, "Update StreamShield first: a newer version is syncing.")
+        if (state.newerBatchId > 0) return@locked SyncResult(false, "Update FTATube first: a newer version is syncing.")
         try {
             if (uploadSnapshot(SyncClient(url, http), auth(keys), keys)) SyncResult(true, "Snapshot saved.")
             else SyncResult(false, SNAPSHOT_TOO_LARGE)
@@ -440,7 +440,7 @@ class SyncEngine(
             if (due && state.newerBatchId == 0L) uploadSnapshot(client, auth, keys)
             state.lastSuccessAt = now()
             state.lastError = null
-            val note = if (state.newerBatchId > 0) " A newer version of StreamShield is syncing; update to keep up." else ""
+            val note = if (state.newerBatchId > 0) " A newer version of FTATube is syncing; update to keep up." else ""
             SyncResult(true, (if (received + sent > 0) "Synced." else "Up to date.") + note, received, sent)
         } catch (e: CancellationException) {
             throw e

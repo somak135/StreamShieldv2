@@ -104,7 +104,7 @@ export function countsLine(counts) {
 export function diagnosticsText({ version, commit, browser, os, info = {}, now = Date.now() }) {
     const d = info || {};
     const lines = [
-        'StreamShield Sync diagnostics, ' + when(now),
+        'FTATube Sync diagnostics, ' + when(now),
         'Extension: ' + (version || 'unknown') + ', commit ' + (commit || 'unknown') +
             (d.syncFormat ? ', sync format ' + d.syncFormat : ''),
         'Browser: ' + (browser || 'unknown'),

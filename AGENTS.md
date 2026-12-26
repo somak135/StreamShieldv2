@@ -6,6 +6,21 @@ first for the component map; this file covers commands, conventions and pitfalls
 ## Project at a glance
 
 - Android app, Kotlin + Jetpack Compose, single activity (`MainActivity`), package `com.example`.
+- **The name.** The app is called **FTATube** since 26 Dec 2026 (the owner's choice; said
+  publicly as "free-to-air"; never write out another expansion). It was StreamShield, and this
+  repository is a fork of the original StreamShield project. Only the visible name changed: the
+  launcher label, on-screen texts, Home's top bar, Diagnostics / crash report lines, the Recap
+  picture, the User-Agents sent to LRCLIB, SponsorBlock and Return YouTube Dislike, the post box
+  page, the extension's name ("FTATube Sync") and the release titles. These keep "StreamShield" on
+  purpose: the application id (an update path for every phone), the backup's `"app":
+  "StreamShield"` (older versions accept only it; restore and Import also accept "FTATube"), the
+  `streamshield-auto-` backup prefix (old automatic backups are still cleaned up), the download
+  folders Movies/Music/Pictures `StreamShield` (one folder, not two), the release files
+  `StreamShield.apk` / `version.json` and the repository `somak135/StreamShieldv2` (every
+  installed copy asks for them), the sync salt `streamshield-sync-v1`, the post box Worker and D1
+  name `streamshield-sync` (part of every post box address; setup finds them by name), the
+  extension's Firefox id, local database and zip names, and every internal name (classes,
+  `StreamShieldBridge`, `window.__streamShield`, the log tag, files and preferences).
 - YouTube runs in two WebViews: the player page (`browser/BrowserController.kt`) and the browse
   page (`browser/BrowsePageController.kt`), plus a third, made only while the Shorts tab is in
   use (`browser/ShortsPageController.kt`, see Shorts below). Ad blocking, player control, page
@@ -1003,12 +1018,12 @@ installs on a phone over USB.
   first time; coming back from that page goes on, `onAppShown`). Android only installs it over
   the app when it is signed with the same key. `UpdateInstallReceiver` shows Android's own
   confirmation when it asks for one and reports failures to the card;
-  `PackageReplacedReceiver` posts "StreamShield updated" after an update started from the app.
+  `PackageReplacedReceiver` posts "FTATube updated" after an update started from the app.
   To test on the emulator, install a PC build made with `-PversionCode=<lower than GitHub's>`.
   Tested on the emulator 2026-12-23 (39 → 41): no Android confirmation, but Google Play Protect
   (Finsky, scan verdict 9) paused the session with "App scan recommended" (Scan app / Don't
   install; "Install without scanning" under More details); after Scan app → "This app looks
-  safe" → Install, it installed, StreamShield became its own installer of record, and Android
+  safe" → Install, it installed, the app became its own installer of record, and Android
   reopened the app by itself. A short note ("updated to version N") replaces the notification
   when the app is up already (`uiStarted`).
 - **Updates only for the official key** (December 2026). `AppSigning.OFFICIAL_CERT_SHA256` is the
@@ -1265,7 +1280,7 @@ installs on a phone over USB.
 - **Backups are written as a stream** (`BackupManager.export(OutputStream)`,
   `android.util.JsonWriter`). Building a large library as one JSON tree and string took several
   times the file's size (over 100 MB for 100,000 videos). The format is unchanged and "app" comes
-  first (the Import hands StreamShield backups to Merge / Replace by it). Restoring still reads
+  first (the Import hands the app's own backups (`"app": "StreamShield"`, or "FTATube") to Merge / Replace by it). Restoring still reads
   the whole file.
 - **Subscription feeds, gone channels and upload alerts** (`data/SubscriptionFeed.kt`,
   `data/GoneRule.kt`, `data/UploadAlerts.kt`, `ui/SubscriptionsUi.kt`; measured 24-25 Dec 2026).
@@ -1466,7 +1481,7 @@ installs on a phone over USB.
     fitting, YouTube Music's timed lyrics (private ANDROID_MUSIC 7.21.50 client, browse of the
     song's `MPLYt_` Lyrics tab, ~120-146 KB; the page names the tab in `onLyricsInfo`, else one
     WEB_REMIX `next`), then plain lyrics (LRCLIB's before YouTube's), else none.
-  - **LRCLIB etiquette.** User-Agent `StreamShield/<versionName> (https://github.com/somak135/
+  - **LRCLIB etiquette.** User-Agent `FTATube/<versionName> (https://github.com/somak135/
     StreamShieldv2)`, at least 300 ms between requests, a 429 blocks it until `Retry-After` (60 s
     if absent, 1 h at most, in memory). It accepts `duration=1..3600` only and answers 400
     otherwise: a longer video is not sent, and a 400 counts as "LRCLIB has none". The album is
@@ -1725,7 +1740,7 @@ installs on a phone over USB.
     device sheet's own window (Material 3's sheet is a dialog window) report focus; the release is
     anchored at `onPause`, and the same text put back within 2 s (the emulator's clipboard
     sharing does this) still counts as the copy. An invitation never expires (SPEC 6): the note
-    says to paste it only into StreamShield on one's own phone. Emulator clipboard sharing copies
+    says to paste it only into FTATube on one's own phone. Emulator clipboard sharing copies
     such text to the PC's clipboard too: clear it after testing.
   - **Setting up a post box from the app** (`sync/CloudflareSetup.kt`, December 2026, owner's
     plan): "This is my first device" without a post box opens Cloudflare's token page with the

@@ -2,7 +2,7 @@
   "name": "streamshield-sync-extension",
   "version": "1.0.0",
   "private": true,
-  "description": "StreamShield Sync: the browser extension that keeps desktop YouTube in step with the StreamShield app's library.",
+  "description": "FTATube Sync: the browser extension that keeps desktop YouTube in step with the FTATube app's library.",
   "type": "module",
   "license": "UNLICENSED",
   "engines": {

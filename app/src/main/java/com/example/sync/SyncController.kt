@@ -671,7 +671,7 @@ class SyncController(
         const val POST_BOX_READY = "Your post box is ready and sync is on. You can delete the key on Cloudflare now."
         const val ADDRESS_NOT_READY =
             "Your post box is ready, but its new address doesn't answer yet. In a few minutes, tap This is my first device again."
-        const val NOT_A_CODE = "This is not a StreamShield sync code."
+        const val NOT_A_CODE = "This is not an FTATube sync code."
         const val JOIN_CODE_WHILE_OFF =
             "That code adds a computer to a library that syncs. Start syncing here first, or scan an invitation."
     }

@@ -2,6 +2,7 @@ package com.example.imports
 
 import android.util.JsonReader
 import android.util.JsonToken
+import com.example.data.BackupManager
 import com.example.data.BuiltInPlaylist
 import com.example.data.SubscriptionFeedClient
 import java.io.Reader
@@ -165,8 +166,8 @@ internal object JsonImport {
                 if (key == "app" && json.peek() == JsonToken.STRING) {
                     val app = json.nextString()
                     top[key] = app
-                    if (app == "StreamShield") {
-                        // A StreamShield backup goes to the backup's own import (Merge / Replace).
+                    if (app in BackupManager.APP_NAMES) {
+                        // The app's own backup (written as "StreamShield", the old name) goes to the backup's own import (Merge / Replace).
                         sink.add(ImportItem.OwnBackup)
                         return
                     }

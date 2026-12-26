@@ -328,7 +328,7 @@ off and on, its sheets and dialog, its place between App and Diagnostics) and `S
 - **The phone never shows a join code.** SPEC 6's "join with a code" is for computers, which
   cannot scan; a phone only scans one (**Add a computer**). Both Join and Add a computer open
   the same scanner and the code says which it is: an invitation joins, a join code is answered
-  (only while syncing), anything else is "not a StreamShield sync code".
+  (only while syncing), anything else is "not an FTATube sync code".
 - **Check code** (SPEC 6). After answering a computer's code, Settings shows a dialog with the
   six digits the computer must show too ("Check that the computer shows 752 218"; if it shows
   another number, the person chooses No there and makes a new code). The dialog stays until

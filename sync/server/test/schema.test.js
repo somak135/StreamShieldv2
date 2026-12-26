@@ -92,7 +92,7 @@ describe('home page', () => {
         expect(res.status).toBe(200);
         expect(res.headers.get('Content-Type')).toMatch(/^text\/html/);
         const text = await res.text();
-        expect(text).toContain('StreamShield post box');
+        expect(text).toContain('FTATube post box');
         expect(text).toContain('<code>https://post.box</code>');
         await expectError(await call('POST', '/'), 405, 'method_not_allowed');
     });
