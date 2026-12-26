@@ -581,7 +581,7 @@ So the plan screens many ideas cheaply on the PC and confirms only a few live.
 | Replace the engine with Flow's taste-vector engine | B-flow | Several MB of heap (20k IDF keys), 26-55 requests per refresh, ~20 untested hand-set weights, #907 record |
 | 12 discovery searches and channel Videos tabs on every refresh | B-flow | 2-3× the network (a search is ~56 KB on the wire, ~0.5 MB of JSON) |
 | On-device transformer embeddings | B-flow #907 | RAM, CPU and battery; R9 is the light alternative |
-| ListenBrainz similar recordings | B-others I15 | 2 requests per seed plus a search per track; needs a token, and the app cannot ship keys. (Separate from the ListenBrainz scrobbling you chose.) |
+| ListenBrainz similar recordings | B-others I15 | 2 requests per seed plus a search per track; needs a token, and the app cannot ship keys. |
 | Last.fm similar tracks (Echo) | B-music | Built-in API key; about 6 calls plus 15 searches |
 | Tournesol random picks | B-others I14 | +1 request per refresh, not personalised; a taste feature, not part of this study |
 | AI-artist blocklist (AiSList) | B-music I9 | ~1 MB per fetch, CC BY-NC licence; you already chose to hide AI-labelled videos using YouTube's own label (Feature 8) |

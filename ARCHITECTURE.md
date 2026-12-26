@@ -393,7 +393,7 @@ video.
   right opens Settings), `DownloadsScreen`, `BrowserScreen` (player page: the WebView, the
   opening-video placeholder, the pull indicator and the player control bar: minimize, save,
   download, speed), `BrowsePageScreen`, `OfflinePlayerScreen` and `SettingsScreen` (cards of
-  `SettingRows`: Ad shield, Playback, Appearance, Downloads, Ask, Recommendations, Backup &
+  `SettingRows`: Ad shield, Playback, Appearance, Downloads, Ask, Backup &
   restore, then Diagnostics folded into one row with a Copy button; reached from the You tab's
   gear, the Downloads gear and the Ask sheet; it slides over everything and the WebViews stay
   alive underneath).
@@ -445,8 +445,8 @@ video.
   sync's `sync_records`, `sync_playlist_ids`, `sync_heard`), 5→6 (play flags, the `startedAt`
   index, `sync_heard.at`), 6→7 (`videos.isShort`) and 7→8 (feed kinds, gone channels,
   `upload_baselines` and `notified_uploads`) and 8→9 (`watch_entries.localOnly` and `localSince`,
-  local history) and 9→10 (`offline_items.fromMusicTab`, downloads from YouTube Music's side, for
-  ListenBrainz). The original
+  local history) and 9→10 (`offline_items.fromMusicTab`: downloads made in the Music tab, which
+  keep YouTube Music's title and artist). The original
   tables `bookmarks`, `watch_history` and `downloads` are kept so the schema stays compatible:
   `downloads` (the original simulated downloads) is unused, and `bookmarks` has no UI any more but
   still goes into and out of backups. `fallbackToDestructiveMigration` is on, so **bumping the
@@ -574,15 +574,6 @@ Songs only (YouTube Music and downloaded songs), RemoteViews, updated only on ch
 - `MusicWidgetViews` (strip and card layouts, size mapping) and `MusicWidgetArt` (the cover, once
   per song). The ViewModel's `syncWidget` writes the state; `BackgroundPlaybackService` runs the
   buttons.
-
-### `scrobble/` (optional ListenBrainz)
-Off until the user pastes a token; songs only (YouTube Music's page; downloads from the Music tab,
-smart downloads and the up-next cache: `WebVideoState.isListenBrainzSong`). `ScrobbleRule` (pure: what counts) and
-`ScrobbleTracker` (one play across player switches), `ScrobbleQueue` (on the phone, 5000),
-`ListenBrainzClient` (HTTP, token cleaning), `ListenBrainzSender` (batches, `stillAllowed`),
-`ListenBrainzWorker` (the unique WorkManager job), `ListenBrainzStore` (token in
-`listenbrainz.xml`), `ListenBrainz` and `ListenBrainzUi` (state for the screen). The card is
-`ui/screens/ListenBrainzSettings.kt`.
 
 ### `recap/` (Music Recap)
 This phone's music plays for a month or year; nothing leaves the phone. `MusicRecapRule` (the rule),

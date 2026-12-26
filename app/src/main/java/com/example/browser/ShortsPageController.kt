@@ -463,6 +463,10 @@ class ShortsPageController(
         @JavascriptInterface
         fun onUprightCandidate(data: String?) = Unit
 
+        /** YouTube Music's song screen is in the player page only (the swipe down to minimize). */
+        @JavascriptInterface
+        fun onMusicSwipeCandidate(data: String?) = Unit
+
         @JavascriptInterface
         fun onFullscreenLaidOut(data: String?) = Unit
 

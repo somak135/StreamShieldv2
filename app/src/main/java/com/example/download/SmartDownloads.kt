@@ -20,7 +20,6 @@ import com.example.data.PlayEventEntity
 import com.example.data.SmartSection
 import com.example.data.StreamShieldDatabase
 import com.example.data.UserPreferencesRepository
-import com.example.scrobble.ScrobbleRule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
@@ -264,11 +263,7 @@ object SmartDownloads {
         createdAt = now,
         completedAt = 0L,
         smartSection = r.section.name,
-        smartRank = 0,
-        // A song for ListenBrainz only when it is a YouTube Music song (an Art Track, on an
-        // "Artist - Topic" channel), not a music video: smart downloads pick both. Decided again
-        // on NewPipe's names when it is saved (OfflineDownloader).
-        fromMusicTab = ScrobbleRule.isArtTrackChannel(r.song.channelName)
+        smartRank = 0
     )
 
     /** ".../channel/UCxxxx" -> "UCxxxx" (empty for other URL shapes). */

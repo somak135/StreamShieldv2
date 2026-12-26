@@ -233,13 +233,6 @@ fun SettingsScreen(
     onCheckGeminiKey: () -> Unit = {},
     /** The language Ask writes in (an English name from AskPrompts.LANGUAGES). */
     onSetAskLanguage: (String) -> Unit = {},
-    /** ListenBrainz (com.example.scrobble): the account, the listens waiting, the last token check. */
-    listenBrainz: com.example.scrobble.ListenBrainzUi = com.example.scrobble.ListenBrainzUi(),
-    onToggleListenBrainz: (Boolean) -> Unit = {},
-    onToggleListenBrainzNowPlaying: (Boolean) -> Unit = {},
-    /** "Check token": the token typed (blank: the saved one). */
-    onCheckListenBrainzToken: (String) -> Unit = {},
-    onRemoveListenBrainzToken: () -> Unit = {},
     /** App updates (update/AppUpdater.kt): this version, the daily check, Check now / Update. */
     updateState: com.example.update.UpdateUiState = com.example.update.UpdateUiState(),
     onToggleUpdateChecks: (Boolean) -> Unit = {},
@@ -485,18 +478,6 @@ fun SettingsScreen(
                         onSetSmartSize = onSetSmartSize,
                         onRefreshSmart = onRefreshSmart,
                         onToggleUpNextCache = onToggleUpNextCache
-                    )
-                }
-
-                item {
-                    ListenBrainzSettingsCard(
-                        enabled = preferences.listenBrainzEnabled,
-                        nowPlaying = preferences.listenBrainzNowPlaying,
-                        state = listenBrainz,
-                        onToggle = onToggleListenBrainz,
-                        onToggleNowPlaying = onToggleListenBrainzNowPlaying,
-                        onCheckToken = onCheckListenBrainzToken,
-                        onRemoveToken = onRemoveListenBrainzToken
                     )
                 }
 

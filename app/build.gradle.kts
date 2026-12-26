@@ -44,18 +44,6 @@ fun updateBaseUrlField(testBuild: Boolean): String {
   return "\"" + url.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 }
 
-/**
- * -PlistenBrainzBaseUrl=http://10.0.2.2:8767: a stand-in for api.listenbrainz.org while testing
- * scrobbling (scrobble/ListenBrainzClient.kt reads <base>/1/validate-token and
- * <base>/1/submit-listens). As updateBaseUrl: test builds only (debug, or made with
- * -PwebviewDebug=true; the app checks the same again); every other build gets "" and talks to
- * ListenBrainz itself.
- */
-fun listenBrainzBaseUrlField(testBuild: Boolean): String {
-  val url = if (testBuild) ((project.findProperty("listenBrainzBaseUrl") as String?) ?: "").trim() else ""
-  return "\"" + url.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
-}
-
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -88,8 +76,6 @@ android {
     manifestPlaceholders["networkSecurityConfig"] = syncNetworkConfig(webviewDebug)
     // The in-app update's stand-in for GitHub (see updateBaseUrlField); "" unless a test build.
     buildConfigField("String", "UPDATE_BASE_URL", updateBaseUrlField(webviewDebug))
-    // ListenBrainz's stand-in (see listenBrainzBaseUrlField); "" unless a test build.
-    buildConfigField("String", "LISTENBRAINZ_BASE_URL", listenBrainzBaseUrlField(webviewDebug))
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -125,7 +111,6 @@ android {
       signingConfig = signingConfigs.getByName("debugConfig")
       manifestPlaceholders["networkSecurityConfig"] = syncNetworkConfig(true)
       buildConfigField("String", "UPDATE_BASE_URL", updateBaseUrlField(true))
-      buildConfigField("String", "LISTENBRAINZ_BASE_URL", listenBrainzBaseUrlField(true))
     }
     // The build for daily use: like debug (same application id and debug key, so it installs over
     // debug and GitHub builds), but not debuggable and optimized by R8, which makes the app's own
@@ -142,8 +127,6 @@ android {
       manifestPlaceholders["networkSecurityConfig"] = syncNetworkConfig(webviewDebug)
       // Nor debug's stand-in for GitHub: the phone's build reads GitHub's releases.
       buildConfigField("String", "UPDATE_BASE_URL", updateBaseUrlField(webviewDebug))
-      // Nor its stand-in for ListenBrainz.
-      buildConfigField("String", "LISTENBRAINZ_BASE_URL", listenBrainzBaseUrlField(webviewDebug))
     }
   }
   compileOptions {

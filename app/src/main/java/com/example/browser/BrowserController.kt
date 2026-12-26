@@ -50,6 +50,9 @@ import com.example.engine.SponsorEvent
 import com.example.service.PlaybackCommand
 import com.example.service.PlaybackCommands
 import com.example.ui.StreamShieldViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -127,6 +130,15 @@ class BrowserController(
     /** When the page last said a touch below the video may open upright full screen (uptime ms). */
     @Volatile
     private var uprightCandidateAt = 0L
+    /** When the page last agreed to a swipe down on YouTube Music's song screen (uptime ms) ... */
+    @Volatile
+    private var musicSwipeCandidateAt = 0L
+    /** ... and the top of the song's progress bar it named (CSS px = dp from the page's top). */
+    @Volatile
+    private var musicSwipeBarTopDp = 0f
+    private val _musicSwipe = MutableStateFlow<MusicSwipe?>(null)
+    /** A swipe down on YouTube Music's song screen while it lasts; MainActivity moves the screen with it. */
+    val musicSwipe: StateFlow<MusicSwipe?> = _musicSwipe.asStateFlow()
     /** The move into and out of upright full screen. */
     private val upright by lazy { UprightTransition(activity, webView) }
     /** The full screen shown is upright (from a swipe below the video): leaving it moves back. */
@@ -183,6 +195,24 @@ class BrowserController(
             } else {
                 upright.cancel()
             }
+        }
+        // YouTube Music's song screen: a swipe down above the progress bar does what its ⌄ does
+        // (the page agrees per touch; MainActivity moves the screen, then calls minimizeMusic).
+        playerHost.musicDragEnabled = {
+            !destroyed && fullscreenView == null && !viewModel.isInPipMode.value && _musicSwipe.value == null &&
+                viewModel.playerPageFull.value && webView.url?.startsWith(MUSIC_HOME_URL) == true
+        }
+        playerHost.musicAllowed = { downTime, downYPx ->
+            musicSwipeCandidateAt >= downTime && downYPx < musicSwipeBarTopDp * activity.resources.displayMetrics.density
+        }
+        playerHost.onMusicStart = { _musicSwipe.value = MusicSwipe(toPage = musicMinimizeGoesBack()) }
+        playerHost.onMusicDrag = { distance -> _musicSwipe.value = _musicSwipe.value?.copy(distanceDp = distance) }
+        playerHost.onMusicRelease = { distance, velocity, cancelled ->
+            _musicSwipe.value = _musicSwipe.value?.copy(
+                released = true,
+                commit = !cancelled && PullDownRule.minimizes(distance, velocity),
+                velocityDpPerMs = velocity
+            )
         }
         observeViewModel()
         // Nothing is loaded until the first video or YouTube Music. (It used to open YouTube's
@@ -509,15 +539,52 @@ class BrowserController(
      * YouTube Music's ⌄ on the song's page ([MusicMinimize]): as the app's Back there, back to
      * the YouTube Music page the song was opened from, or the music home with the song in the
      * app's mini-player. With the player open full size (not the Music tab), it minimizes the
-     * player, as Back does.
+     * player, as Back does. The swipe down on the song screen ends here too ([MusicSwipe]); it has
+     * moved the song screen out of sight already, so going back the page goes back itself with its
+     * own collapse animation cut short ([swiped], shield.js `quickMusicBack`; WebView's goBack
+     * only if the page did not).
      */
-    private fun onMusicMinimize() {
+    fun minimizeMusic(swiped: Boolean = false) {
         if (destroyed) return
         when {
             viewModel.playerExpanded.value -> viewModel.collapsePlayer()
-            MusicMinimize.backToPage(previousUrlInSession()) -> goBack()
+            MusicMinimize.backToPage(previousUrlInSession()) -> if (swiped) {
+                webView.evaluateJavascript("!!(window.__streamShield && window.__streamShield.quickMusicBack())") { done ->
+                    if (done != "true" && !destroyed) goBack()
+                }
+            } else {
+                goBack()
+            }
             else -> viewModel.showMusicHome()
         }
+    }
+
+    /** [minimizeMusic] would go back to a YouTube Music page (not down to the mini-player bar). */
+    private fun musicMinimizeGoesBack(): Boolean =
+        !viewModel.playerExpanded.value && MusicMinimize.backToPage(previousUrlInSession())
+
+    /**
+     * The screen has gone down for [swipe]: minimize as the ⌄ does, unless something else moved
+     * meanwhile or the ⌄ would now go elsewhere than the motion showed ([MusicSwipe.stillWanted]).
+     * True when it minimized.
+     */
+    fun finishMusicSwipe(swipe: MusicSwipe, songScreenShown: Boolean): Boolean {
+        if (destroyed || _musicSwipe.value !== swipe) return false
+        if (!MusicSwipe.stillWanted(swipe, songScreenShown, webView.url, musicMinimizeGoesBack())) {
+            android.util.Log.i("StreamShield", "Music swipe: let go, something else moved meanwhile (song screen shown: $songScreenShown)")
+            return false
+        }
+        android.util.Log.i("StreamShield", "Music swipe: minimized ${if (swipe.toPage) "back to a page" else "to the mini-player bar"}")
+        minimizeMusic(swiped = true)
+        return true
+    }
+
+    /** A swipe was let go far or fast enough and the screen is going down: it minimizes itself. */
+    private fun musicSwipeCommitted(): Boolean = _musicSwipe.value?.let { it.released && it.commit } == true
+
+    /** The screen has finished moving for [swipe] (minimized or back in place). */
+    fun musicSwipeDone(swipe: MusicSwipe) {
+        if (_musicSwipe.value === swipe) _musicSwipe.value = null
     }
 
     fun play() = runPageCommand("play()")
@@ -987,6 +1054,18 @@ class BrowserController(
             uprightCandidateAt = SystemClock.uptimeMillis()
         }
 
+        /**
+         * A touch went down on YouTube Music's song screen above the progress bar, with nothing
+         * pulled up over the player and no menu open: a swipe down from it may minimize the song
+         * ([MusicSwipe]). Parsed here (bridge thread); read on the main thread at the drag.
+         */
+        @JavascriptInterface
+        fun onMusicSwipeCandidate(data: String?) {
+            val top = MusicSwipe.barTopOf(data) ?: return
+            musicSwipeBarTopDp = top
+            musicSwipeCandidateAt = SystemClock.uptimeMillis()
+        }
+
         /** The page has drawn its layout after entering ("1") or leaving ("0") full screen. */
         @JavascriptInterface
         fun onFullscreenLaidOut(data: String?) {
@@ -1075,7 +1154,10 @@ class BrowserController(
         /** YouTube Music's ⌄ on the song's page, stopped by the page: what Back does ([MusicMinimize]). */
         @JavascriptInterface
         fun onMusicMinimize(url: String?) {
-            mainHandler.post { this@BrowserController.onMusicMinimize() }
+            mainHandler.post {
+                // Tapped while a swipe takes the song screen down: the swipe minimizes it itself.
+                if (!musicSwipeCommitted()) this@BrowserController.minimizeMusic()
+            }
         }
 
         /** "Share" in YouTube's top-right menu: the page's link to Android's share sheet. */

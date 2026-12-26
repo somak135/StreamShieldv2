@@ -33,6 +33,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -95,7 +97,12 @@ fun BrowserScreen(
     lyricsSheet: (@Composable () -> Unit)? = null,
     /** Videos in the play queue: "Queue · N" in the controls opens the queue sheet ([onOpenQueue]). */
     queueCount: Int = 0,
-    onOpenQueue: () -> Unit = {}
+    onOpenQueue: () -> Unit = {},
+    /**
+     * Moves the page itself (not the bottom bar under it): the swipe down on YouTube Music's song
+     * screen slides it down behind the bottom tabs. Read while drawing, so a move does not recompose.
+     */
+    sheet: GraphicsLayerScope.() -> Unit = {}
 ) {
     // Only while the page is shown full screen; with the tabs on top, Back belongs to them.
     BackHandler(enabled = backEnabled && !isInPipMode, onBack = onBack)
@@ -118,6 +125,7 @@ fun BrowserScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .graphicsLayer(sheet)
                 .background(Color.Black)
         ) {
             AndroidView(

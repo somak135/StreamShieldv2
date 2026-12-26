@@ -31,6 +31,22 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **Like songs.** YouTube Music's phone page has no thumbs, so the song screen now has one at the
+  end of the title row (filled when liked). The Music tab has a **Liked songs** shelf after Quick
+  picks (up to 100, newest first); Quick picks songs have Add / Remove from liked songs; the
+  downloads player has a Like button. YouTube Music's own "Add to liked songs", which only asked
+  you to sign in, is gone. Liked songs also shape Quick picks.
+- **Swipe down to close the song screen.** On YouTube Music's song screen, drag down (past about
+  140 dp, or flick) and it minimizes like its down arrow, following your finger's speed.
+- **Settings: Hidden channels moved to Filters.** The empty "Recommendations" card is gone; "Hidden
+  from recommendations / Show again" is now in Filters.
+- **ListenBrainz removed.** ListenBrainz scrobbling, briefly in test build 51, was removed again
+  (it needs an account token, and ListenBrainz shows listening histories to everyone). On a phone
+  that had it, its token, the listens not sent yet and its settings are deleted at the next start.
+- **Music tab download names.** Songs downloaded in the Music tab (YouTube Music's page in the
+  player, Quick picks) keep the title and artist YouTube Music shows, instead of YouTube's
+  "Artist - Song (Official Video)" by the uploader. Tapping Download again in the Music tab on a
+  song downloaded earlier gives it YouTube Music's names in Downloads, without downloading it again.
 - **Joining through a post box that cannot be reached.** Joining with a code that names a post box
   this phone or computer cannot open (an emulator's or another computer's local test post box)
   now ends within 15-20 seconds with "Could not reach the post box at <address>…" instead of
@@ -49,16 +65,6 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
   only when the song or its state does. After the app was swiped away, Play opens the app and plays
   the last song (on Android 14 and later, the first tap after Android itself ended the app may only
   switch the widget to its "app closed" look).
-- **ListenBrainz (optional, off until you turn it on).** Settings → ListenBrainz: paste your own
-  token and Check token. Songs count at half their length or 4 minutes (for songs of 30 seconds to
-  15 minutes), with the time you started listening; no YouTube link is sent; "Send what's playing
-  now" is off by default. Only songs from YouTube Music are sent: songs played there, songs
-  downloaded in the Music tab and smart downloads of songs (on an "Artist - Topic" channel), under
-  YouTube Music's title and artist; each full replay counts. Smart downloads of music videos are
-  never sent. Music videos downloaded from a video's page are no longer sent. A song you
-  downloaded before this update counts once you tap Download on it again in the Music tab (nothing
-  is downloaded again). Listens wait on the phone (up to 5,000) and are sent in batches when
-  there is a connection; clearing the watch history clears them. The token stays out of backups.
 - **Music Recap.** The chart icon in the Music tab opens your month or year in music, counted from
   this phone's plays: minutes, plays, top 5 songs and artists, and your biggest day. A card shows
   in the first 7 days of the next month (the year's card in the first week of January, then

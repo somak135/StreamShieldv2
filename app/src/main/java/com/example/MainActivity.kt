@@ -133,6 +133,8 @@ import com.example.browser.BrowserController
 import com.example.browser.YouTubePageTheme
 import com.example.browser.BrowsePageController
 import com.example.browser.ShortsPageController
+import com.example.browser.MusicSwipe
+import com.example.browser.PullDownRule
 import com.example.data.OfflineItemEntity
 import com.example.data.WebVideoState
 import com.example.data.OfflineStatus
@@ -201,6 +203,16 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Easing
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.GraphicsLayerScope
 
 class MainActivity : ComponentActivity() {
 
@@ -1051,6 +1063,118 @@ fun StreamShieldApp(
         }
     }
 
+    // Swipe down on YouTube Music's song screen (BrowserController.musicSwipe, MusicSwipe): the
+    // page follows the finger down behind the bottom tabs (they stay in place) and, let go far or
+    // fast enough, glides on from the finger's speed and minimizes as YouTube Music's ⌄ does.
+    // Going down to the mini-player bar, the tabs (the music home with its mini-player) are under
+    // the page all the way. Going back to a YouTube Music page instead, nothing is under it: the
+    // page goes down out of sight, YouTube Music shows that page with its player bar (its own
+    // collapse cut short, or the song screen would go down a second time), and the page fades
+    // back in, as the app's pages do; meanwhile black (YouTube Music's own colour) is under it.
+    // Only the start and the end recompose; the moves are read while drawing.
+    val musicSwipeTo by remember {
+        browser.musicSwipe.map { if (it == null) MUSIC_SWIPE_NONE else if (it.toPage) MUSIC_SWIPE_TO_PAGE else MUSIC_SWIPE_TO_BAR }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(MUSIC_SWIPE_NONE)
+    val musicToBar = musicSwipeTo == MUSIC_SWIPE_TO_BAR
+    // 0 = in place, 1 = down behind the tabs; and the page coming back after going back to a page.
+    val musicSlide = remember { Animatable(0f) }
+    val musicFade = remember { Animatable(1f) }
+    // The bottom tabs under YouTube Music's page: the page goes down behind them.
+    var musicNavPx by remember { mutableIntStateOf(0) }
+    // Let go short on the way to the bar (the song screen stays): the tabs under the page leave at
+    // once and the page stays on top until they have; faded out over it, the music home blinked.
+    var musicSnapBack by remember { mutableStateOf(false) }
+    // Back while the screen moves (the finger on it, or gliding down after it let go) is held: the
+    // swipe does what Back does there (MusicMinimize), and both would go back two pages.
+    var musicBackHeld by remember { mutableStateOf(false) }
+    // The effect below lives as long as the screen; Display size can change meanwhile (MainActivity
+    // handles density changes itself), and an old density would move the page off the finger.
+    val currentDensity by rememberUpdatedState(density)
+    val musicSheet: GraphicsLayerScope.() -> Unit = remember {
+        {
+            val s = musicSlide.value
+            translationY = s * (playerHeightPx - musicNavPx).coerceAtLeast(1)
+            alpha = (1f - Motion.PLAYER_SLIDE_FADE * s) * musicFade.value
+        }
+    }
+    val songScreenShown by rememberUpdatedState(
+        playerExpanded || (currentTab == AppTab.MUSIC && musicPageShown && browserState.url.startsWith(MUSIC_HOME_URL))
+    )
+    val musicPageUrl by rememberUpdatedState(browserState.url)
+    LaunchedEffect(browser) {
+        var toBar = false
+        browser.musicSwipe.collectLatest { swipe ->
+            if (swipe == null) {
+                musicBackHeld = false
+                // Down to the bar, the page is put back once it is under the tabs (below): here
+                // it might still be on top for a frame, and the song screen would blink.
+                if (!toBar) musicSlide.snapTo(0f)
+                musicFade.snapTo(1f)
+                return@collectLatest
+            }
+            musicBackHeld = true
+            toBar = !swipe.toPage
+            val travel = (playerHeightPx - musicNavPx).coerceAtLeast(1).toFloat()
+            if (!swipe.released) {
+                musicSlide.snapTo((swipe.distanceDp * currentDensity.density / travel).coerceIn(0f, 0.9f))
+                return@collectLatest
+            }
+            try {
+                if (!swipe.commit) {
+                    // Let go short: back up in the time the way back takes, slowing down.
+                    musicSlide.animateTo(0f, tween(remainingMs(Motion.PLAYER_MIN_MAX_MS, 1f - musicSlide.value), easing = DecelerateEasing))
+                    return@collectLatest
+                }
+                val from = musicSlide.value
+                val glide = PullDownRule.glide(
+                    (1f - from) * travel,
+                    swipe.velocityDpPerMs * currentDensity.density,
+                    remainingMs(Motion.PLAYER_MIN_MAX_MS, from)
+                )
+                musicSlide.animateTo(1f, tween(glide.ms, easing = Easing { glide.at(it) }))
+                // A tab tapped, the ⌄, or a tap on the page while it glided may have moved things
+                // already: then nothing more is done (MusicSwipe.stillWanted).
+                if (swipe.toPage) {
+                    musicFade.snapTo(0f)
+                    musicSlide.snapTo(0f)
+                    val before = musicPageUrl
+                    val minimized = browser.finishMusicSwipe(swipe, songScreenShown)
+                    musicBackHeld = false
+                    if (minimized) {
+                        withTimeoutOrNull(MusicSwipe.BACK_WAIT_MS) { snapshotFlow { musicPageUrl }.first { it != before } }
+                    }
+                    // Whatever shows now (the page gone back to, or what something else opened)
+                    // fades in where the song screen went out.
+                    delay(MusicSwipe.BACK_SETTLE_MS)
+                    musicFade.animateTo(1f, tween(Motion.PAGE_MS, easing = DecelerateEasing))
+                } else if (browser.finishMusicSwipe(swipe, songScreenShown)) {
+                    musicBackHeld = false
+                    // Under the tabs now: the music home (or the tab the player was opened over)
+                    // takes over before the page leaves the top, so nothing blinks.
+                    withTimeoutOrNull(MusicSwipe.BACK_WAIT_MS) { snapshotFlow { songScreenShown }.first { !it } }
+                } else if (songScreenShown) {
+                    // YouTube Music's page stays in the Music tab (a tap on it opened another of its
+                    // pages meanwhile, say): back up, as after a short drag.
+                    musicBackHeld = false
+                    musicSlide.animateTo(0f, tween(Motion.PLAYER_MIN_MAX_MS, easing = DecelerateEasing))
+                }
+            } finally {
+                musicBackHeld = false
+                if (!swipe.toPage && songScreenShown) musicSnapBack = true
+                browser.musicSwipeDone(swipe)
+            }
+        }
+    }
+    // After going down to the mini-player bar: the page is under the tabs now (not drawn), so it
+    // is put back in place for the next time it shows.
+    LaunchedEffect(musicToBar) {
+        if (!musicToBar && musicSlide.value != 0f) {
+            withFrameNanos { }
+            musicSlide.snapTo(0f)
+        }
+    }
+
     // On a video page the status bar sits on black, as in the YouTube app, so its icons must be
     // light also in the light theme. The Shorts tab is black from top to bottom (both bars).
     val darkTheme = isAppInDarkTheme(preferences.themeMode)
@@ -1072,7 +1196,9 @@ fun StreamShieldApp(
             // (otherwise the tab shows the app's music home).
             val musicMode = currentTab == AppTab.MUSIC && !playerExpanded && musicPageShown &&
                 browserState.url.startsWith(MUSIC_HOME_URL)
-            val tabsUnderPage = musicMode || (playerExpanded && !videoPage)
+            // Kept until a song swiped down to the mini-player bar is under the tabs: the player
+            // controls would show over them for a frame.
+            val tabsUnderPage = musicMode || (playerExpanded && !videoPage) || musicToBar
             val musicPlaying = musicMode && videoState.videoId.isNotBlank() && videoState.isMusicPage
             // The Lyrics sheet shows over YouTube Music's page while a song plays there, or over the
             // player for downloads; anywhere else (another tab, PiP, the player minimized) it closes.
@@ -1086,10 +1212,20 @@ fun StreamShieldApp(
 
             // The tabs: hidden behind an open video (kept until the player has slid over them,
             // and while it is pulled down) and in the Music tab, where YouTube Music's page shows.
-            val showTabs = !isInPipMode && !musicMode &&
-                (!playerExpanded || (videoPage && (!playerOnTop || slideShowing)))
+            // Under YouTube Music's song screen while a swipe takes it down to the mini-player bar.
+            val showTabs = !isInPipMode && (musicToBar ||
+                (!musicMode && (!playerExpanded || (videoPage && (!playerOnTop || slideShowing)))))
+            // The page is drawn above the tabs while a video is open, and while a song is swiped down.
+            val pageOnTop = playerOnTop || musicToBar || musicSnapBack
             val tabsVisibility = remember { MutableTransitionState(showTabs) }
             tabsVisibility.targetState = showTabs
+            val tabsGone = tabsVisibility.isIdle && !tabsVisibility.currentState
+            LaunchedEffect(musicSnapBack, musicToBar, tabsGone) {
+                if (musicSnapBack && !musicToBar) {
+                    if (!tabsGone) delay(MusicSwipe.BACK_WAIT_MS)
+                    musicSnapBack = false
+                }
+            }
             // What each tab's own screen saved (how far its lists were scrolled). Kept here, outside
             // the tabs, which leave the composition behind an open video: as in the YouTube app,
             // a list is where it was after another tab, a video or a page.
@@ -1098,7 +1234,7 @@ fun StreamShieldApp(
             // song or video playing there was redrawn ~25 times a second for nobody (~35% of a
             // core on the emulator). It keeps playing; only the painting stops.
             // The Shorts tab hides it too (a floating card waits there, unseen).
-            val playerCovered = tabsVisibility.isIdle && tabsVisibility.currentState && (!playerOnTop || shortsOverPlayer) && !isInPipMode
+            val playerCovered = tabsVisibility.isIdle && tabsVisibility.currentState && (!pageOnTop || shortsOverPlayer) && !isInPipMode
             // ...and its page script then skips tidying the page (shield.js pageSeen).
             LaunchedEffect(playerCovered) { viewModel.setPlayerPageCovered(playerCovered) }
 
@@ -1113,11 +1249,12 @@ fun StreamShieldApp(
                 pull = webPull?.takeIf { it.source == PullSource.PLAYER },
                 refreshing = webRefreshing == PullSource.PLAYER,
                 modifier = Modifier
-                    .zIndex(if (playerOnTop && !isInPipMode && !shortsOverPlayer) 2f else 0f)
+                    .zIndex(if (pageOnTop && !isInPipMode && !shortsOverPlayer) 2f else 0f)
                     .onSizeChanged {
                         playerHeightPx = it.height.coerceAtLeast(1)
                         playerWidthPx = it.width.coerceAtLeast(1)
                     }
+                    .then(if (musicSwipeTo == MUSIC_SWIPE_TO_PAGE) Modifier.background(Color.Black) else Modifier)
                     .graphicsLayer {
                         // In picture-in-picture the page fills the window as it is.
                         val p = if (isInPipMode) 0f else floatProgress.value
@@ -1150,7 +1287,8 @@ fun StreamShieldApp(
                             scaleY = 1f
                             translationX = 0f
                             translationY = playerSlide.value * playerHeightPx
-                            clip = false
+                            // A song swiped down goes behind the bottom tabs, not below them.
+                            clip = musicSlide.value > 0f
                         }
                         // As in the YouTube app, the page fades as it goes down to the mini-player
                         // (and the floating card as it is swiped away).
@@ -1160,43 +1298,51 @@ fun StreamShieldApp(
                 bottomBar = if (tabsUnderPage) {
                     {
                         Column {
-                            if (musicPlaying) {
-                                NowPlayingDownloadStrip(
-                                    title = videoState.title,
-                                    onDownload = viewModel::downloadCurrent,
-                                    sleepLabel = sleepLabel,
-                                    onSleep = viewModel::openSleepSheet,
-                                    onLyrics = if (lyricsCanOpen) toggleLyrics else null,
-                                    lyricsOpen = lyricsOnWeb
+                            // Above the tabs: goes down with YouTube Music's page when it is swiped down.
+                            Column(modifier = Modifier.graphicsLayer(musicSheet)) {
+                                if (musicPlaying) {
+                                    NowPlayingDownloadStrip(
+                                        title = videoState.title,
+                                        onDownload = viewModel::downloadCurrent,
+                                        sleepLabel = sleepLabel,
+                                        onSleep = viewModel::openSleepSheet,
+                                        onLyrics = if (lyricsCanOpen) toggleLyrics else null,
+                                        lyricsOpen = lyricsOnWeb
+                                    )
+                                }
+                                // A download playing (or paused) keeps its mini-player in the Music tab.
+                                if (offlineActive && videoState.videoId.isNotBlank() && videoState.videoId != miniPlayerDismissedFor) {
+                                    MiniPlayer(
+                                        video = videoState,
+                                        onExpand = viewModel::expandOffline,
+                                        onTogglePlay = { PlaybackCommands.send(PlaybackCommand.TOGGLE) },
+                                        onNext = { PlaybackCommands.send(PlaybackCommand.NEXT) },
+                                        onClose = {
+                                            PlaybackCommands.send(PlaybackCommand.PAUSE)
+                                            viewModel.dismissMiniPlayer()
+                                        },
+                                        sleepLabel = sleepLabel,
+                                        onSleepClick = viewModel::openSleepSheet
+                                    )
+                                }
+                            }
+                            Box(modifier = Modifier.onSizeChanged { musicNavPx = it.height }) {
+                                AppNavigationBar(
+                                    currentTab = currentTab,
+                                    onSelectTab = viewModel::selectTab,
+                                    updateDot = updateState.showCard,
+                                    showShorts = !preferences.hideShorts,
+                                    tabsReady = tabsReady
                                 )
                             }
-                            // A download playing (or paused) keeps its mini-player in the Music tab.
-                            if (offlineActive && videoState.videoId.isNotBlank() && videoState.videoId != miniPlayerDismissedFor) {
-                                MiniPlayer(
-                                    video = videoState,
-                                    onExpand = viewModel::expandOffline,
-                                    onTogglePlay = { PlaybackCommands.send(PlaybackCommand.TOGGLE) },
-                                    onNext = { PlaybackCommands.send(PlaybackCommand.NEXT) },
-                                    onClose = {
-                                        PlaybackCommands.send(PlaybackCommand.PAUSE)
-                                        viewModel.dismissMiniPlayer()
-                                    },
-                                    sleepLabel = sleepLabel,
-                                    onSleepClick = viewModel::openSleepSheet
-                                )
-                            }
-                            AppNavigationBar(
-                                currentTab = currentTab,
-                                onSelectTab = viewModel::selectTab,
-                                updateDot = updateState.showCard,
-                                showShorts = !preferences.hideShorts,
-                                tabsReady = tabsReady
-                            )
                         }
                     }
                 } else null,
                 onBack = {
-                    if (musicMode) {
+                    if (musicBackHeld) {
+                        // A swipe is taking the song screen down: it does what Back does.
+                        android.util.Log.i("StreamShield", "Music swipe: Back held while the screen moves")
+                    } else if (musicMode) {
                         // Stay inside YouTube Music; leaving it goes back to the music home.
                         if (browser.previousUrlInSession()?.startsWith(MUSIC_HOME_URL) == true) browser.goBack()
                         else viewModel.showMusicHome()
@@ -1210,6 +1356,7 @@ fun StreamShieldApp(
                 onDownload = viewModel::downloadCurrent,
                 queueCount = playQueue.size,
                 onOpenQueue = viewModel::openQueueSheet,
+                sheet = musicSheet,
                 // Only while the page is open full size: minimized, the floating card would show
                 // a shrunken copy of the message (and Back belongs to the tabs).
                 notice = botCheck?.takeIf { playerExpanded || musicMode }?.let {
@@ -1309,8 +1456,10 @@ fun StreamShieldApp(
 
             AnimatedVisibility(
                 visibleState = tabsVisibility,
-                enter = fadeIn(tween(120)),
-                exit = fadeOut(tween(150)),
+                // Under a song swiped down: there at once (the page still covers them, and their
+                // bar is the page's own bar again).
+                enter = if (musicToBar) EnterTransition.None else fadeIn(tween(120)),
+                exit = if (musicToBar || musicSnapBack) ExitTransition.None else fadeOut(tween(150)),
                 modifier = Modifier.zIndex(1f)
             ) {
                 // The bar, unless the video floats in its card instead.
@@ -1673,7 +1822,6 @@ fun StreamShieldApp(
                 val sponsorDiagnostics by viewModel.sponsorDiagnostics.collectAsStateWithLifecycle()
                 val geminiHasKey by viewModel.geminiHasKey.collectAsStateWithLifecycle()
                 val geminiKeyStatus by viewModel.geminiKeyStatus.collectAsStateWithLifecycle()
-                val listenBrainz by viewModel.listenBrainzUi.collectAsStateWithLifecycle()
                 val hiddenChannels by viewModel.hiddenChannelCount.collectAsStateWithLifecycle()
                 val recStats by viewModel.recStats.collectAsStateWithLifecycle()
                 val syncState by viewModel.syncState.collectAsStateWithLifecycle()
@@ -1734,7 +1882,6 @@ fun StreamShieldApp(
                 LaunchedEffect(Unit) {
                     viewModel.loadRecStats()
                     viewModel.loadUploadAlertStatus()
-                    viewModel.loadListenBrainzQueue()
                 }
                 val notificationsAllowed by viewModel.notificationsAllowed.collectAsStateWithLifecycle()
                 val uploadAlertsBlockedDialog by viewModel.uploadAlertsBlockedDialog.collectAsStateWithLifecycle()
@@ -1818,11 +1965,6 @@ fun StreamShieldApp(
                     onOpenSleepTimer = viewModel::openSleepSheet,
                     onSetStillWatching = viewModel::setStillWatchingMinutes,
                     onSetAskLanguage = viewModel::setAskLanguage,
-                    listenBrainz = listenBrainz,
-                    onToggleListenBrainz = viewModel::toggleListenBrainz,
-                    onToggleListenBrainzNowPlaying = viewModel::toggleListenBrainzNowPlaying,
-                    onCheckListenBrainzToken = viewModel::checkListenBrainzToken,
-                    onRemoveListenBrainzToken = viewModel::removeListenBrainzToken,
                     updateState = updateState,
                     onToggleUpdateChecks = viewModel::toggleUpdateChecks,
                     onToggleNightlyUpdates = viewModel::toggleNightlyUpdates,
@@ -2246,3 +2388,8 @@ private fun MusicListOverlay(
         likedSongs = liked
     )
 }
+
+/** What a swipe down on YouTube Music's song screen is doing (StreamShieldApp). */
+private const val MUSIC_SWIPE_NONE = 0
+private const val MUSIC_SWIPE_TO_BAR = 1
+private const val MUSIC_SWIPE_TO_PAGE = 2

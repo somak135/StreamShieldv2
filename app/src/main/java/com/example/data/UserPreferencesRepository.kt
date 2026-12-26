@@ -5,6 +5,7 @@ import com.example.ai.AskPrompts
 import com.example.engine.SponsorCategories
 import com.example.engine.SponsorMode
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -93,14 +94,6 @@ data class ShieldPreferencesState(
     val askEnabled: Boolean = false,
     /** The language Ask writes in (an English name from [AskPrompts.LANGUAGES]); another only when asked in the chat. */
     val askLanguage: String = AskPrompts.DEFAULT_LANGUAGE,
-    /**
-     * ListenBrainz (Settings → ListenBrainz, com.example.scrobble): songs played long enough go
-     * to the user's ListenBrainz profile with their own token (kept apart, never in backups). Off
-     * by default; nothing is sent while off.
-     */
-    val listenBrainzEnabled: Boolean = false,
-    /** "Send what's playing now": one call when each song starts. Off by default. */
-    val listenBrainzNowPlaying: Boolean = false,
     /** Look once a day for a newer build on GitHub (update/UpdateRule.kt). On by default. */
     val updateChecks: Boolean = true,
     /**
@@ -245,8 +238,6 @@ class UserPreferencesRepository(private val context: Context) {
         val SHOW_START_TIME = booleanPreferencesKey("show_start_time")
         val ASK_ENABLED = booleanPreferencesKey("ask_enabled")
         val ASK_LANGUAGE = stringPreferencesKey("ask_language")
-        val LISTENBRAINZ = booleanPreferencesKey("listenbrainz")
-        val LISTENBRAINZ_NOW_PLAYING = booleanPreferencesKey("listenbrainz_now_playing")
         val UPDATE_CHECKS = booleanPreferencesKey("update_checks")
         val NIGHTLY_UPDATES = booleanPreferencesKey("nightly_updates")
         val SYNC_SERVER_URL = stringPreferencesKey("sync_server_url")
@@ -318,8 +309,6 @@ class UserPreferencesRepository(private val context: Context) {
             showStartTime = prefs[Keys.SHOW_START_TIME] ?: false,
             askEnabled = prefs[Keys.ASK_ENABLED] ?: false,
             askLanguage = AskPrompts.language(prefs[Keys.ASK_LANGUAGE]),
-            listenBrainzEnabled = prefs[Keys.LISTENBRAINZ] ?: false,
-            listenBrainzNowPlaying = prefs[Keys.LISTENBRAINZ_NOW_PLAYING] ?: false,
             updateChecks = prefs[Keys.UPDATE_CHECKS] ?: true,
             nightlyUpdates = prefs[Keys.NIGHTLY_UPDATES] ?: false,
             syncServerUrl = prefs[Keys.SYNC_SERVER_URL] ?: "",
@@ -422,9 +411,6 @@ class UserPreferencesRepository(private val context: Context) {
         .put("showStartTime", p.showStartTime)
         .put("askEnabled", p.askEnabled)
         .put("askLanguage", p.askLanguage)
-        // The switches only: the token stays on this phone (ListenBrainzStore).
-        .put("listenBrainzEnabled", p.listenBrainzEnabled)
-        .put("listenBrainzNowPlaying", p.listenBrainzNowPlaying)
         .put("updateChecks", p.updateChecks)
         .put("nightlyUpdates", p.nightlyUpdates)
         .put("syncServerUrl", p.syncServerUrl)
@@ -467,9 +453,6 @@ class UserPreferencesRepository(private val context: Context) {
             bool("syncedLyrics", Keys.SYNCED_LYRICS)
             bool("showStartTime", Keys.SHOW_START_TIME)
             bool("askEnabled", Keys.ASK_ENABLED)
-            // On without a token sends nothing: Settings asks for one.
-            bool("listenBrainzEnabled", Keys.LISTENBRAINZ)
-            bool("listenBrainzNowPlaying", Keys.LISTENBRAINZ_NOW_PLAYING)
             bool("updateChecks", Keys.UPDATE_CHECKS)
             bool("nightlyUpdates", Keys.NIGHTLY_UPDATES)
             bool("continueOffers", Keys.CONTINUE_OFFERS)
@@ -610,14 +593,6 @@ class UserPreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.NIGHTLY_UPDATES] = enabled }
     }
 
-    suspend fun setListenBrainzEnabled(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.LISTENBRAINZ] = enabled }
-    }
-
-    suspend fun setListenBrainzNowPlaying(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.LISTENBRAINZ_NOW_PLAYING] = enabled }
-    }
-
     /** "Continue from other devices" (Settings → Sync). */
     suspend fun setContinueOffers(enabled: Boolean) {
         context.dataStore.edit { it[Keys.CONTINUE_OFFERS] = enabled }
@@ -682,16 +657,26 @@ class UserPreferencesRepository(private val context: Context) {
 
     /**
      * Deletes the values of settings that no longer exist: "Allow inspection over USB" (a
-     * temporary Diagnostics switch, December 2026, used to find why captions failed on a phone)
-     * and the remembered download qualities (removed 24 Dec 2026: every download asks).
+     * temporary Diagnostics switch, December 2026, used to find why captions failed on a phone),
+     * the remembered download qualities (removed 24 Dec 2026: every download asks) and the
+     * ListenBrainz switches (test build 51, removed 26 Dec 2026: [ListenBrainzCleanup]). A backup
+     * that still names any of them restores without them ([restoreFromBackup] reads known names only).
      */
     suspend fun dropRemovedSettings() {
         context.dataStore.edit {
             it.remove(Keys.REMOVED_USB_INSPECTION)
             it.remove(Keys.REMOVED_DOWNLOAD_VIDEO_QUALITY)
             it.remove(Keys.REMOVED_DOWNLOAD_MUSIC_QUALITY)
+            ListenBrainzCleanup.dropSettings(it)
         }
     }
+
+    /**
+     * Tests only: changes the stored preferences by key, as an older build wrote them, and returns
+     * them as stored (keys no setting reads any more included). [change] doing nothing only reads.
+     */
+    internal suspend fun editStoredForTest(change: (MutablePreferences) -> Unit = {}): Preferences =
+        context.dataStore.edit { change(it) }
 
     suspend fun setAskEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.ASK_ENABLED] = enabled }
