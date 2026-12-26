@@ -1660,6 +1660,50 @@ installs on a phone over USB.
     (`navigator.webdriver`): every seek stalls, then "Something went wrong"; resume was checked in
     a normal Edge profile and by hand. The extension ignores synthetic (untrusted) clicks on
     YouTube's buttons by design: use the driver's real click.
+- **YouTube Music song likes** (26 Dec 2026, the owner's decisions). YouTube Music's phone page draws
+  no thumbs: `ytmusic-like-button-renderer` is only in the player bar's `.middle-controls-buttons`,
+  which is `display:none` in its mobile layout (chosen by user agent, not width, so landscape does
+  not show it). `shield.js` section 9 (`markMusicLike`) adds the app's own `#ss-music-like` thumb
+  (Material THUMB_UP / THUMB_UP_ON, filled white when liked) at the end of
+  `ytmusic-player-controls .content-info-wrapper`. A tap goes through `onLikeEvent` /
+  `musicLikeButtonFor` with `playingVideoId()` and never reaches YouTube Music. The stylesheet
+  `streamshield-music-like` (hides YouTube Music's Dislike, also `dislike-button-view-model`) and the
+  marking of its own Likes (`MUSIC_OWN_LIKE`) apply without the song screen's row; only the app's
+  thumb needs it. "Add to liked songs" (a `toggleMenuServiceItemRenderer`, icon FAVORITE /
+  UNFAVORITE, sign-in modal) is dropped from every menu in YouTube Music's answers by
+  `dropLikedSongsItems` (in `noteDetails`), found by icon, not text. Save to playlist and Report still
+  ask to sign in. **Liked songs** (Music tab, right after Quick picks) = the LIKED list with a video
+  row that is music (`videos.isMusic`, or a watch row with `isMusic`) and not a Short,
+  newest first, `LIKED_SONGS_LIMIT` 100 (`LibraryDao.observeLikedSongs`); taps log surface `ls`
+  (`RecLog.SURFACE_LIKED_SONGS`; like `sd`/`ff`/`nr` the learner ignores it). Its Download uses
+  `fromMusicTab = false`. Quick picks and Liked songs rows have Add/Remove from liked songs
+  (`toggleLikedSong`, `likedIds`); the downloads player header has Like (`offline_like`). No schema,
+  sync or rule change: a liked song is already a seed in `MusicForYouRule` (+1, artist at most 3).
+  `onLikeTap` carries the song's title, channel and length when the page has its player response
+  (`TappedSong`); otherwise `blankLikedSong` fills the row at the first state report.
+  `toggleLikeCurrent` decides by `likedSnapshot`, not `currentVideoActions.liked`, which lags after
+  the player moves on.
+- **Swipe down on the song screen** (26 Dec 2026, the owner's request; `browser/MusicSwipe.kt`,
+  `browser/PullDownRule.kt`, `PlayerDragLayout` music mode, `shield.js` `musicSwipeStart` /
+  `onMusicSwipeCandidate` / `quickMusicBack`, `MainActivity` `musicSlide` / `musicFade` /
+  `musicSnapBack`). It does what YouTube Music's down arrow does (`BrowserController.minimizeMusic`,
+  shared). The page approves each touch at `touchstart` (song screen `FULL_PLAYER_VIEW`, the visible
+  progress bar present; not Up next / Lyrics pulled up, not the ⋮ menu, `#side-panel`, a vertical
+  scroller, or sideways full screen) and the app takes the drag past the slop (waits up to 250 ms).
+  `PullDownRule` is shared with the video pull-down: 140 dp, or >= 0.8 dp/ms after >= 48 dp. The
+  release glides as a cubic Hermite from the finger's speed to rest over the rest of 410 ms (start
+  slope at most 3, at least 100 ms), so the speed does not jump; a short drag springs back with
+  `DecelerateEasing`. Only the page and the strip above the tabs move; the bottom bar stays
+  (clipped), and tabs enter with `EnterTransition.None` (on a spring back they leave with
+  `ExitTransition.None`). When the down arrow would go back to a YouTube Music page (search, album),
+  the backdrop is black, chosen at drag start; the page then goes back by itself (`quickMusicBack`,
+  `history.back()` with YouTube Music's 300 ms collapse animation cut to 1 ms) and fades in.
+  Back is held while the screen moves (`musicBackHeld`), or both went back two pages. At the end
+  `MusicSwipe.stillWanted` must hold (released, committed, song page still shown, same choice as
+  at the start), else it lets go (`finishMusicSwipe`). Known: ~40 ms before the first frame and
+  ~0.3 s of black when going back to a page. `PlayerDragLayout` reads density, slop and the seek
+  strip live (a stale density shifted the thresholds). Measure with `screenrecord` started 2.5 s
+  before the swipe and `dumpsys gfxinfo <pkg> framestats`.
 
 ## Verifying changes
 

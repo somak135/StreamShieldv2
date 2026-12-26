@@ -393,7 +393,7 @@ video.
   right opens Settings), `DownloadsScreen`, `BrowserScreen` (player page: the WebView, the
   opening-video placeholder, the pull indicator and the player control bar: minimize, save,
   download, speed), `BrowsePageScreen`, `OfflinePlayerScreen` and `SettingsScreen` (cards of
-  `SettingRows`: Ad shield, Playback, Appearance, Downloads, Ask, Recommendations, Backup &
+  `SettingRows`: Ad shield, Playback, Appearance, Downloads, Ask, Backup &
   restore, then Diagnostics folded into one row with a Copy button; reached from the You tab's
   gear, the Downloads gear and the Ask sheet; it slides over everything and the WebViews stay
   alive underneath).

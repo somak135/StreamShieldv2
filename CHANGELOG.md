@@ -31,6 +31,15 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **Like songs.** YouTube Music's phone page has no thumbs, so the song screen now has one at the
+  end of the title row (filled when liked). The Music tab has a **Liked songs** shelf after Quick
+  picks (up to 100, newest first); Quick picks songs have Add / Remove from liked songs; the
+  downloads player has a Like button. YouTube Music's own "Add to liked songs", which only asked
+  you to sign in, is gone. Liked songs also shape Quick picks.
+- **Swipe down to close the song screen.** On YouTube Music's song screen, drag down (past about
+  140 dp, or flick) and it minimizes like its down arrow, following your finger's speed.
+- **Settings: Hidden channels moved to Filters.** The empty "Recommendations" card is gone; "Hidden
+  from recommendations / Show again" is now in Filters.
 - **ListenBrainz removed.** ListenBrainz scrobbling, briefly in test build 51, was removed again
   (it needs an account token, and ListenBrainz shows listening histories to everyone). On a phone
   that had it, its token, the listens not sent yet and its settings are deleted at the next start.

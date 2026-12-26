@@ -200,6 +200,9 @@ Step by step, what to avoid and what to do if something goes wrong:
   flashcards or answers your questions, with times you can tap to jump there. It uses Google's
   Gemini with your own free key (**Settings** → **Ask**; off until you turn it on). Answers are in
   English unless you pick another language there, or ask for one in the chat.
+- **Song likes:** a thumb on the song screen, a Liked songs shelf in the Music tab, and Add /
+  Remove from liked songs in Quick picks; liked songs shape your Quick picks. Swipe down on the
+  song screen to minimize it.
 - **Synced lyrics:** a Lyrics button on songs in the Music tab and on downloaded songs opens a
   sheet where the line being sung lights up and follows the song; tap a line to play from there.
   Lyrics come from [LRCLIB](https://lrclib.net), else YouTube Music's own, and downloaded songs
