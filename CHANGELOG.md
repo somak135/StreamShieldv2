@@ -31,6 +31,11 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **Songs keep their names; Back closes Up next first.** A song downloaded from Liked songs or a
+  music playlist keeps YouTube Music's title and artist, and playing a download no longer renames
+  the song or changes its length in your lists and History. On a song's screen, Back first closes
+  the Up next / Lyrics / Related panel, and a song opened from the app always shows the player
+  with its down arrow.
 - **Music keeps playing while you search.** Opening a YouTube Music search result, an artist,
   album or playlist page while a song plays no longer pauses the song or hides its controls: the
   page opens inside YouTube Music, with its player bar at the bottom.
