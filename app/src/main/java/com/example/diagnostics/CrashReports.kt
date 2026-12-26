@@ -201,8 +201,7 @@ object CrashReports {
     /** Hosts whose names say nothing about the person (the address after them is still dropped). */
     private val PLAIN_HOSTS = listOf(
         "youtube.com", "youtu.be", "googlevideo.com", "ytimg.com", "google.com", "googleapis.com",
-        "gstatic.com", "github.com", "githubusercontent.com", "sponsor.ajay.app", "cloudflare.com",
-        "listenbrainz.org"
+        "gstatic.com", "github.com", "githubusercontent.com", "sponsor.ajay.app", "cloudflare.com"
     )
     private val URL = Regex("\\b[a-zA-Z][a-zA-Z0-9+.-]*://([^/\\s\"'<>?#:]+)[^\\s\"'<>]*")
     private val WORKERS_DEV = Regex("\\b[A-Za-z0-9.-]+\\.workers\\.dev\\b")
@@ -211,8 +210,9 @@ object CrashReports {
     /** Key- and token-like runs: 32+ letters, digits, - and _, with both letters and digits. */
     private val LONG_VALUE = Regex("(?<![A-Za-z0-9_-])(?=[A-Za-z_-]*[0-9])(?=[0-9_-]*[A-Za-z])[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_-])")
     /**
-     * UUID-shaped values: ListenBrainz tokens are UUIDs (also one made only of digits or only of
-     * letters, which [LONG_VALUE] would leave).
+     * UUID-shaped values, a common form for ids and tokens (this installation's id,
+     * [com.example.data.InstallId], is one), also one made only of digits or only of letters,
+     * which [LONG_VALUE] would leave.
      */
     private val UUID_VALUE = Regex("(?<![A-Za-z0-9_-])[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}(?![A-Za-z0-9_-])")
     /**

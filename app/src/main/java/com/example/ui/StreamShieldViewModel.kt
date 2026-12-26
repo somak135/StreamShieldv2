@@ -67,8 +67,8 @@ import com.example.recommend.MusicSource
 import com.example.recommend.PlayInterruptions
 import com.example.recommend.RecLog
 import com.example.recommend.RelatedLists
-import com.example.scrobble.ListenBrainzUi
 import com.example.widget.MusicWidget
+import com.example.widget.MusicWidgetRule
 import com.example.widget.MusicWidgetState
 import com.example.recommend.RecStats
 import com.example.recommend.YtmShelf
@@ -296,17 +296,18 @@ data class DownloadTarget(
     val listSurface: String = "",
     /**
      * A song from the Music tab (YouTube Music's page in the player, the Music tab's own lists):
-     * its download is a song for ListenBrainz ([OfflineItemEntity.fromMusicTab]). Not set for
-     * the normal player, Home, the library's lists or playlists (they cannot tell a song from a
-     * music video).
+     * its download keeps the title and artist YouTube Music showed
+     * ([OfflineItemEntity.fromMusicTab], [com.example.download.OfflineDownloader.keptNames]).
+     * Not set for the normal player, Home, the library's lists or playlists (they cannot tell a
+     * song from a music video).
      */
     val fromMusicTab: Boolean = false
 )
 
 /**
  * What the player's Download button downloads ([StreamShieldViewModel.downloadCurrent]): the video
- * or song open in [v]. A song on YouTube Music's page, or a downloaded song from there, is a song
- * for ListenBrainz; a music video in the normal player is only music.
+ * or song open in [v]. A song on YouTube Music's page, or a downloaded song from there, keeps
+ * YouTube Music's names; a music video in the normal player gets YouTube's.
  */
 fun downloadTargetOf(v: WebVideoState): DownloadTarget = DownloadTarget(
     v.videoId, v.title, v.channel, v.channelId, v.bestDurationSec, v.isMusic,
@@ -394,11 +395,6 @@ private const val PENDING_AFTER_FRAME_MS = 350L
 private const val SHORTS_PREFS = "shorts_tab"
 private const val SHORTS_SEEN_KEY = "seen"
 
-/** One-time fixes of the downloads' rows that are done (a flag each). */
-private const val OFFLINE_FIXES_PREFS = "offline_fixes"
-/** Smart downloads' song marks fixed once ([com.example.data.OfflineDao.markSmartSongs]). */
-private const val SMART_SONG_MARKS_KEY = "smart_song_marks_v1"
-
 /** New channel pictures are written this long after they arrive (at most once per this). */
 private const val AVATARS_SAVE_DELAY_MS = 60_000L
 
@@ -412,25 +408,8 @@ private val CHANNEL_ID_PATTERN = Regex("^UC[A-Za-z0-9_-]{22}$")
 
 /** Listening-log operations, applied in order by one consumer. */
 private sealed interface PlayLogOp {
-    /**
-     * [song]: the play is a song for ListenBrainz (YouTube Music, a downloaded song from there:
-     * [WebVideoState.isListenBrainzSong]); else null.
-     */
-    data class Start(
-        val videoId: String,
-        val at: Long,
-        val position: Int,
-        val duration: Int,
-        val isMusic: Boolean,
-        val song: com.example.scrobble.SongPlay? = null
-    ) : PlayLogOp
-    data class Progress(
-        val videoId: String,
-        val position: Int,
-        val duration: Int,
-        val ended: Boolean,
-        val song: com.example.scrobble.SongPlay? = null
-    ) : PlayLogOp
+    data class Start(val videoId: String, val at: Long, val position: Int, val duration: Int, val isMusic: Boolean) : PlayLogOp
+    data class Progress(val videoId: String, val position: Int, val duration: Int, val ended: Boolean) : PlayLogOp
     /**
      * What happened in the current play's first 30 s ([PlayInterruptions]): written at once (at
      * most one write per flag and play), so a refit never reads a play without what was learned.
@@ -855,8 +834,6 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             forYou.persist()
             musicForYou.persist()
             ChannelAvatars.persist()
-            // A listen counted in the last few seconds (only if ListenBrainz was used).
-            listenBrainzMade?.queue?.saveNow()
         }
         if (!visible) saveQueueNow()
     }
@@ -1323,19 +1300,6 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             } catch (_: Exception) {
             }
         }
-        // Once ever: smart downloads marked as songs for ListenBrainz before only YouTube Music's
-        // songs were (the first database version 10 marked them all, music videos included). Only
-        // once, so that a later rule marking smart downloads from another signal is not undone.
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val fixes = getApplication<Application>().getSharedPreferences(OFFLINE_FIXES_PREFS, android.content.Context.MODE_PRIVATE)
-                if (!fixes.getBoolean(SMART_SONG_MARKS_KEY, false)) {
-                    offlineDao.markSmartSongs()
-                    fixes.edit().putBoolean(SMART_SONG_MARKS_KEY, true).apply()
-                }
-            } catch (_: Exception) {
-            }
-        }
     }
 
     /** Android has a working internet connection (the default network, validated). */
@@ -1362,12 +1326,6 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     private var fallbackQueue: List<QueueSong> = emptyList()
     private var fallbackListId = ""
     private val fallbackPlayed = LinkedHashSet<String>()
-    /**
-     * The YouTube Music song the switch resumed from a download (its id, and the song as the page
-     * reported it): while that download stands in, ListenBrainz goes on with the page's title and
-     * artist ([listenBrainzSong]), also when the download was made in the normal player.
-     */
-    private var fallbackResumedSong: Pair<String, com.example.scrobble.SongPlay>? = null
     private var fallbackTicks = 0
     private val _offlinePauseAtEnd = MutableStateFlow(false)
     /** The offline player stops at the end of the song (YouTube Music continues then). */
@@ -1893,34 +1851,15 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             }
             if (lookAfter) lookForContinueOffer("watching here")
         } }
-        val song = listenBrainzSong(state)
         if (newSession) {
             val now = System.currentTimeMillis()
             // A stall the previous play was left in goes with that play, before the new one.
             val previousFlags = interruptions.started(state.videoId, now)
             if (previousFlags != 0) playLog.trySend(PlayLogOp.Flags(playLogVideo, previousFlags))
             playLogVideo = state.videoId
-            playLog.trySend(PlayLogOp.Start(state.videoId, now, position, duration, state.isMusic, song))
+            playLog.trySend(PlayLogOp.Start(state.videoId, now, position, duration, state.isMusic))
         } else {
-            playLog.trySend(PlayLogOp.Progress(state.videoId, position, duration, state.ended, song))
-        }
-    }
-
-    /**
-     * The play as a song for ListenBrainz, as it is now, or null: a song on YouTube Music's page
-     * or a downloaded song from there ([WebVideoState.isListenBrainzSong]); a music video
-     * downloaded in the normal player is none (the widget still shows it). The song YouTube Music
-     * was playing when downloaded songs stood in for it keeps the page's title and artist
-     * ([fallbackResumedSong]), so its play goes on (ScrobbleRule.continues) whichever download
-     * stands in.
-     */
-    private fun listenBrainzSong(state: WebVideoState): com.example.scrobble.SongPlay? {
-        val resumed = fallbackResumedSong
-        if (resumed != null && fallbackActive && state.isOffline && state.videoId == resumed.first) return resumed.second
-        return if (state.isListenBrainzSong) {
-            com.example.scrobble.SongPlay(state.title, state.channel, state.isOffline, isPlayerShort(state))
-        } else {
-            null
+            playLog.trySend(PlayLogOp.Progress(state.videoId, position, duration, state.ended))
         }
     }
 
@@ -1969,9 +1908,6 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         var playVideo = ""
         var lastPosition = 0
         var listened = 0
-        // ListenBrainz: its own idea of a play (a song taken over by another player goes on, a
-        // repeat is a new one), its start, the song as last reported and what was sent for it.
-        val scrobbles = com.example.scrobble.ScrobbleTracker()
         for (op in playLog) {
             try {
                 when (op) {
@@ -1980,9 +1916,6 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                         playVideo = op.videoId
                         lastPosition = op.position
                         listened = 0
-                        if (!scrobbles.start(op.videoId, op.at, op.position, op.song)) {
-                            scrobbles.announced = op.song == null || announceSong(op.song, op.duration)
-                        }
                         playId = offlineDao.insertPlay(
                             PlayEventEntity(
                                 videoId = op.videoId,
@@ -2001,14 +1934,6 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                         val step = op.position - lastPosition
                         if (step in 1..MAX_LISTEN_STEP_SEC) listened += step
                         lastPosition = op.position
-                        // ListenBrainz (ScrobbleRule): at most one listen per play, once half the
-                        // song (at most 4 minutes) was really listened to; before the write below,
-                        // so a failed write does not lose it.
-                        val counts = scrobbles.progress(op.position, op.duration, op.song, System.currentTimeMillis())
-                        scrobbles.song?.let { s ->
-                            if (!scrobbles.announced) scrobbles.announced = announceSong(s, op.duration)
-                            if (counts) scrobbles.scrobbled = scrobble(s, scrobbles.startedAt, op.duration)
-                        }
                         val completed = (op.duration > 0 && listened >= 0.8 * op.duration) ||
                             (op.ended && op.duration > 0 && listened >= 0.5 * op.duration)
                         val counted = if (op.duration > 0) minOf(listened, op.duration) else listened
@@ -2019,108 +1944,6 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                 // The log is best effort; a failed write must not stop the consumer.
             }
         }
-    }
-
-    // ---- ListenBrainz (scrobble/; Settings → ListenBrainz, off by default) ---------------------
-
-    /** Made on first use: ListenBrainz off, nothing of it is read. */
-    @Volatile private var listenBrainzMade: com.example.scrobble.ListenBrainz? = null
-    private val listenBrainz: com.example.scrobble.ListenBrainz
-        get() = listenBrainzMade ?: com.example.scrobble.ListenBrainz.get(getApplication()).also { listenBrainzMade = it }
-
-    /**
-     * "Send what's playing now" for a song that just started (play-log thread). True when done
-     * with this play (sent, or nothing to send); false to try again at its next report (its
-     * length or title not known yet).
-     */
-    private fun announceSong(song: com.example.scrobble.SongPlay, durationSec: Int): Boolean {
-        val prefs = preferences.value
-        if (!prefs.listenBrainzEnabled || !prefs.listenBrainzNowPlaying) return true
-        if (durationSec <= 0) return false
-        if (!com.example.scrobble.ScrobbleRule.eligible(song = true, short = song.short, durationSec = durationSec)) return true
-        val listen = com.example.scrobble.ScrobbleRule.listenOf(song.title, song.channel, System.currentTimeMillis(), durationSec, song.offline)
-            ?: return false
-        if (network.online.value) listenBrainz.playingNow(listen)
-        return true
-    }
-
-    /**
-     * A song counted ([com.example.scrobble.ScrobbleRule.counts]): kept for ListenBrainz if it is
-     * on (play-log thread). True when done with this play; false while its title or artist is
-     * not known yet (tried again at its next report).
-     */
-    private fun scrobble(song: com.example.scrobble.SongPlay, startedAt: Long, durationSec: Int): Boolean {
-        if (!preferences.value.listenBrainzEnabled) return true
-        val listen = com.example.scrobble.ScrobbleRule.listenOf(song.title, song.channel, startedAt, durationSec, song.offline) ?: return false
-        listenBrainz.listened(listen)
-        return true
-    }
-
-    private val _listenBrainzStatus = MutableStateFlow("")
-    private var listenBrainzCheckJob: Job? = null
-
-    /** Settings → ListenBrainz: the account, the listens waiting and the last token check (collected only there). */
-    val listenBrainzUi: StateFlow<ListenBrainzUi> by lazy {
-        combine(listenBrainz.store.account, listenBrainz.queue.size, _listenBrainzStatus) { account, waiting, status ->
-            ListenBrainzUi(account, waiting, status)
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ListenBrainzUi())
-    }
-
-    /** Settings shows how many listens wait: read their file (once). */
-    fun loadListenBrainzQueue() {
-        if (preferences.value.listenBrainzEnabled || listenBrainz.store.account.value.hasToken) listenBrainz.loadQueue()
-    }
-
-    fun toggleListenBrainz(enabled: Boolean) {
-        // Off: a run sending a long queue stops now (it also checks before each call).
-        if (!enabled) com.example.scrobble.ListenBrainzWorker.cancel(getApplication())
-        viewModelScope.launch {
-            prefsRepo.setListenBrainzEnabled(enabled)
-            if (enabled) listenBrainz.sendWaiting()
-        }
-    }
-
-    fun toggleListenBrainzNowPlaying(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setListenBrainzNowPlaying(enabled) }
-    }
-
-    /**
-     * "Check token": [typed] (a token just pasted), else the saved one. A token ListenBrainz
-     * accepts is saved with its account name, and what waits is sent; one it refuses is not saved.
-     */
-    fun checkListenBrainzToken(typed: String) {
-        val raw = typed.trim().ifEmpty { listenBrainz.store.token }
-        if (raw.isBlank()) return
-        listenBrainzCheckJob?.cancel()
-        // Spaces and invisible characters pasted with it are dropped; anything else a token
-        // cannot hold makes it one ListenBrainz cannot know (nothing is asked).
-        val token = com.example.scrobble.ListenBrainzClient.cleanToken(raw)
-        if (token == null) {
-            _listenBrainzStatus.value = ListenBrainzUi.UNKNOWN_TOKEN
-            return
-        }
-        _listenBrainzStatus.value = ListenBrainzUi.CHECKING
-        listenBrainzCheckJob = viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) { listenBrainz.client.validate(token) }
-            _listenBrainzStatus.value = when (result) {
-                is com.example.scrobble.ListenBrainzClient.TokenCheck.Valid -> {
-                    listenBrainz.store.save(token, result.userName)
-                    listenBrainz.sendWaiting()
-                    ""
-                }
-                com.example.scrobble.ListenBrainzClient.TokenCheck.Invalid -> ListenBrainzUi.UNKNOWN_TOKEN
-                com.example.scrobble.ListenBrainzClient.TokenCheck.Failed -> ListenBrainzUi.UNREACHABLE
-            }
-        }
-    }
-
-    /** "Remove token": the token goes, and the listens waiting for it with it. */
-    fun removeListenBrainzToken() {
-        listenBrainzCheckJob?.cancel()
-        _listenBrainzStatus.value = ""
-        listenBrainz.store.remove()
-        com.example.scrobble.ListenBrainzWorker.cancel(getApplication())
-        viewModelScope.launch(Dispatchers.IO) { listenBrainz.queue.clear() }
     }
 
     /**
@@ -2351,7 +2174,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             MusicWidgetState(
                 videoId = state.videoId,
                 title = state.title,
-                artist = com.example.scrobble.ScrobbleRule.cleanArtist(state.channel),
+                artist = MusicWidgetRule.artistOf(state.channel),
                 offlineId = offlineId
             )
         } else null
@@ -2732,8 +2555,6 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             forYou.clearLog()
             musicForYou.clearLog()
             database.watchHistoryDao().clearAllHistory()
-            // Listens not sent to ListenBrainz yet go with the history (sent ones are ListenBrainz's).
-            listenBrainz.queue.clear()
             showBanner("Watch history cleared")
         }
     }
@@ -2748,7 +2569,6 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         recap.playsChanged()
         forYou.clearLogBefore(before)
         musicForYou.clearLogBefore(before)
-        listenBrainz.queue.clearBefore(before)
         // The Shorts seen in the tab have no times: all of them go.
         viewModelScope.launch(Dispatchers.Main) { forgetShortsSeen() }
     }
@@ -3961,11 +3781,6 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             fallbackQueue = queue
             fallbackListId = listId
             fallbackPlayed.clear()
-            fallbackResumedSong = if (first != null && state.isListenBrainzSong) {
-                from to com.example.scrobble.SongPlay(state.title, state.channel, offline = true, short = isPlayerShort(state))
-            } else {
-                null
-            }
             if (!resumeCurrent) fallbackPlayed.add(from)
             upNext.frozen = true
             upNext.stopFetching()
@@ -4031,7 +3846,6 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         _offlinePauseAtEnd.value = false
         upNext.frozen = false
         fallbackPlayed.clear()
-        fallbackResumedSong = null
         fallbackQueue = emptyList()
         fallbackListId = ""
     }
@@ -5149,11 +4963,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     /**
      * Saves the download row and starts its worker. [OfflineItemEntity.fromMusicTab] only ever
-     * goes from 0 to 1 for a row: a finished download asked for again in the Music tab becomes a
-     * song from there (the file is the one a new download would make), and a song from YouTube
-     * Music's side (a smart download of a song it replaces, a Music tab download that did not
-     * finish) asked for again in the normal player stays one, with the names it had. A smart
-     * download of a music video is no song (ScrobbleRule.isArtTrackChannel) and stays none.
+     * goes from 0 to 1 for a row: a finished download asked for again in the Music tab takes
+     * YouTube Music's title and artist (the file is the one a new download would make), and a
+     * Music tab download that did not finish asked for again in the normal player keeps the names
+     * it had ([com.example.download.OfflineDownloader.keptNames]).
      */
     private fun enqueueDownload(target: DownloadTarget, height: Int) {
         val audioOnly = height == 0
@@ -5520,7 +5333,6 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         }
         // A queue change of the last few seconds.
         saveQueueNow(finalFlushScope)
-        listenBrainzMade?.let { lb -> finalFlushScope.launch { lb.queue.saveNow() } }
         // The players go with the screen: the music widget's Play now opens the app.
         MusicWidget.sessionEnded(getApplication())
         super.onCleared()

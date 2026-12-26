@@ -9,7 +9,8 @@
         <exclude domain="sharedpref" path="gemini_key.xml" />
         <!-- The library sync secret stays on this phone (sync/SyncState). -->
         <exclude domain="sharedpref" path="sync.xml" />
-        <!-- The user's ListenBrainz token stays on this phone (scrobble/ListenBrainzStore). -->
+        <!-- ListenBrainz's token store (test build 51, removed): kept out until the app's first start
+             after the update deletes it (data/ListenBrainzCleanup); a backup can come first. -->
         <exclude domain="sharedpref" path="listenbrainz.xml" />
         <!-- The music widget's last song means nothing on another phone (widget/MusicWidgetStore). -->
         <exclude domain="sharedpref" path="music_widget.xml" />
@@ -22,7 +23,7 @@
         <exclude domain="sharedpref" path="gemini_key.xml" />
         <!-- The library sync secret stays on this phone (sync/SyncState). -->
         <exclude domain="sharedpref" path="sync.xml" />
-        <!-- The user's ListenBrainz token stays on this phone (scrobble/ListenBrainzStore). -->
+        <!-- ListenBrainz's token store until it is deleted (see cloud-backup). -->
         <exclude domain="sharedpref" path="listenbrainz.xml" />
         <exclude domain="sharedpref" path="music_widget.xml" />
     </device-transfer>

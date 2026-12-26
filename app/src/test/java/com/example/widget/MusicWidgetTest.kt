@@ -149,6 +149,14 @@ class MusicWidgetTest {
     }
 
     @Test
+    fun `the artist is shown without YouTube's Topic`() {
+        assertEquals("Daft Punk", MusicWidgetRule.artistOf(" Daft Punk - Topic "))
+        assertEquals("Daft Punk", MusicWidgetRule.artistOf("Daft Punk -Topic"))
+        assertEquals("Topic Band", MusicWidgetRule.artistOf("Topic Band"))
+        assertEquals("", MusicWidgetRule.artistOf(" - Topic"))
+    }
+
+    @Test
     fun `before Android 12 each way gets the layout that fits it`() {
         val strip = R.layout.widget_music_strip
         val card = R.layout.widget_music_card

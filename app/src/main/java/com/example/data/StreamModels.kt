@@ -85,10 +85,9 @@ data class WebVideoState(
     val lastLowQuality: String = "",
     val lastLowMs: Long = 0,
     /**
-     * A download ([isOffline]) that is a song from YouTube Music's side of the app: downloaded in
-     * the Music tab, a smart download of a YouTube Music song (an Art Track) or an up-next song
-     * ([OfflineItemEntity.fromMusicTab]).
-     * Always false on the pages.
+     * A download ([isOffline]) made in the Music tab, or an up-next song, named as YouTube Music
+     * names it ([OfflineItemEntity.fromMusicTab]): Download on it keeps those names. Always false
+     * on the pages.
      */
     val fromMusicTab: Boolean = false
 ) {
@@ -105,25 +104,15 @@ data class WebVideoState(
     /**
      * A song, for the music widget: one on YouTube Music's page, or a music download in the app's
      * player (wherever it was downloaded). Not a video in the normal player, music videos
-     * included. ListenBrainz takes fewer: [isListenBrainzSong].
+     * included.
      */
     val isSong: Boolean get() = videoId.isNotBlank() && (isMusicPage || (isOffline && category.equals("Music", ignoreCase = true)))
-
-    /**
-     * A song for ListenBrainz ([com.example.scrobble.ScrobbleRule], the owner's decision of 25 Dec
-     * 2026: songs only): one on YouTube Music's page, or a downloaded song from YouTube Music's
-     * side of the app ([fromMusicTab]: downloaded in the Music tab, a smart download of a YouTube
-     * Music song, an up-next song). Not a music video downloaded in the normal player or picked by
-     * smart downloads: it plays and counts as music elsewhere, but its YouTube title and channel
-     * are not a song's title and artist.
-     */
-    val isListenBrainzSong: Boolean get() = isSong && (isMusicPage || fromMusicTab)
 
     companion object {
         /**
          * What the app's player (OfflinePlayerController) reports for the download [item], in the
          * web player's shape: the address `offline:<item id>`, "Music" for a music download and
-         * whether it is a song from YouTube Music's side ([fromMusicTab]).
+         * whether it was made in the Music tab ([fromMusicTab]).
          */
         fun ofDownload(
             item: OfflineItemEntity,
