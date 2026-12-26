@@ -1188,6 +1188,18 @@ installs on a phone over USB.
   `#progressContainer`; drawn boxes are remembered (no whole-page query per heartbeat). Test videos:
   -NNCca97v98 (chapters: intro 39.9-45.8, sponsor 702-788.5), kJQP7kiw5Fk (non-music 0-21.8, also on
   YouTube Music).
+  **Previous after a skipped start** (found 2026-12-26). Previous restarts a song past its first
+  5 s (the app's `previous()`, and YouTube Music's own player, which reads the video's time the
+  same way), so a skip from 0:00 (to 0:21.8) made every Previous a restart. Where a skip that
+  began within 1 s of the start (or of where the last such skip landed) landed counts as the
+  start (`sponsorStartSkip`, `secondsFromStart`; cleared by Undo). Within 5 s of it, `previous()`
+  (every app path: notification, lock screen, widget, PiP) puts the time to 0 just before the
+  page's own previous runs (`rewindForPrevious`; in the app's WebView that is the player's
+  `previousVideo()`, which reads the video's time at once), so it goes to the song before; later
+  it restarts as always. YouTube Music's own `.previous-button` decides by the player's cached
+  time, which a seek changes only later (a rewind just before its click still restarted), so a
+  real click on it in that window is stopped at window capture and runs `previous()` instead;
+  other clicks stay YouTube Music's. `internals.previousStart()` shows it.
 - **Blocked channels and word filters** (`data/ContentFilter.kt`, `ui/screens/FilterSettings.kt`,
   shield.js section 19; the owner's choices, December 2026). "Block channel" is in every ⋮ menu the
   app draws; YouTube's own menus are not touched. Blocking a subscribed channel offers "Unsubscribe"
@@ -1658,7 +1670,24 @@ installs on a phone over USB.
   stuck (state -1, no media): neither its play nor `yt-navigate` to it loads it again, so
   `openInPage` of that song, the app's `play` / `togglePlay` and a real tap on the play button
   load it through `player.loadVideoById` (only a song held now or held at the switch, never
-  one still loading).
+  one still loading). Its `/youtubei/v1/next` had failed too, and `loadVideoById` fetches only
+  `/player`, so its Up next / Lyrics / Related tabs stayed a spinner (found 2026-12-26). YouTube
+  Music asks for `next` again only when its queue index changes (`zGb` in its queue service); a
+  `yt-navigate` to the song playing is ignored with an index and, without one, starts a new queue
+  (the song restarted, or the index pointed at another song). So `reloadStuckSong` also runs
+  `ensureMusicWatchNext`: 1.5 s later, if the song screen has no server answer for that song
+  (`playerPage.playerPageWatchNextResponse` with `trackingParams`), it asks through YouTube
+  Music's own `networkManager.fetch('/next', …)` with the queue item's watch endpoint (videoId,
+  playlistId, index, params, playlistSetVideoId) and dispatches the five actions its queue service
+  dispatches after its own answer (`SET_PLAYER_PAGE_WATCH_NEXT_RESPONSE`, `SET_PLAYER_OVERLAY`,
+  `SET_PLAYER_PAGE_WATCH_NEXT_METADATA`, `SET_PLAYER_PAGE_TABS`, `SET_PLAYER_PAGE_TABS_CONTENT`):
+  the queue and playback are not touched. Up to 4 tries 5 s apart while that song is shown;
+  `internals.watchNextFix()` shows how it went. Such a song is also a lone video to YouTube
+  Music's player: its `nextVideo()` / `previousVideo()` did nothing (the notification's Next after
+  a return), so while it is shown the app's `next()` / `previous()` press YouTube Music's own
+  `.next-button` / `.previous-button` (`songLoadedInPlace`), which go through its queue. (The
+  app's WebView has no `navigator.mediaSession`, so `next()` / `previous()` otherwise use the
+  player API.)
   While downloads stand in, the song screen is never shown: at the switch the downloads player
   covers it (`FallbackRule.coversSongScreen`), and `showMusicPage` / `expandPlayer` open the
   downloads player. A tap on Play or Next (bar, downloads player's own controls through a
