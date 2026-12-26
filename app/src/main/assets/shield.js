@@ -389,12 +389,18 @@
     // (`ssSong`: id, title, artist, channel, length, from the menu's own row and its Play next
     // item), and a tap opens the app's own playlist sheet (onSaveVideo). The menus' other items
     // that ask to sign in (Subscribe, Save to library) stay.
+    // Up next's "Save" chip (the queue header's buttons: a chipCloudChipRenderer, icon
+    // ADD_TO_PLAYLIST, whose navigationEndpoint is a sign-in modal next to
+    // saveQueueToPlaylistCommand; live site, 2026-12-26) only asks to sign in on every queue
+    // (radios, the app's temporary lists), so a header button leaves while its endpoint leads to
+    // a sign-in button; signed in it would lead elsewhere and stay.
     var LIKED_SONGS_ICONS = { FAVORITE: true, UNFAVORITE: true };
     // Large parts of an answer that never hold a menu.
     var NO_MENU_KEYS = { responseContext: true, streamingData: true, playerConfig: true, storyboards: true, captions: true,
         playbackTracking: true, frameworkUpdates: true, heartbeatParams: true, attestation: true, trackingParams: true };
     var likedSongsItemsDropped = 0;
     var reportItemsDropped = 0;
+    var queueSaveChipsDropped = 0;
     var saveItemsMarked = 0;
     var DURATION_TEXT = /^\d{1,2}(:\d{2}){1,2}$/;
 
@@ -409,6 +415,22 @@
         var r = item && (item.menuServiceItemRenderer || item.menuNavigationItemRenderer);
         if (!r || !r.icon || r.icon.iconType !== 'FLAG') return false;
         try { return JSON.stringify(r.serviceEndpoint || r.navigationEndpoint || {}).indexOf('signInEndpoint') !== -1; } catch (e) { return false; }
+    }
+
+    // Up next's header buttons that only ask to sign in (its "Save" chip).
+    function tidyQueueHeader(header) {
+        var buttons = header && header.buttons;
+        if (!Array.isArray(buttons)) return;
+        for (var i = buttons.length - 1; i >= 0; i--) {
+            var b = buttons[i];
+            var r = b && (b.chipCloudChipRenderer || b.buttonRenderer);
+            if (!r) continue;
+            var asks = false;
+            try { asks = JSON.stringify(r.navigationEndpoint || r.command || r.serviceEndpoint || {}).indexOf('signInEndpoint') !== -1; } catch (e) {}
+            if (!asks) continue;
+            buttons.splice(i, 1);
+            queueSaveChipsDropped++;
+        }
     }
 
     function saveItemOf(item) {
@@ -517,6 +539,7 @@
         }
         var items = node.menuRenderer && node.menuRenderer.items;
         if (Array.isArray(items)) tidyMusicMenu(items, owner);
+        if (node.musicQueueHeaderRenderer) tidyQueueHeader(node.musicQueueHeaderRenderer);
         for (var key in node) {
             if (NO_MENU_KEYS[key] || !Object.prototype.hasOwnProperty.call(node, key)) continue;
             var value = node[key];
@@ -6185,7 +6208,7 @@
     }
 
     internals.musicSave = function () {
-        return { saves: musicSaves, marked: saveItemsMarked, reportsDropped: reportItemsDropped };
+        return { saves: musicSaves, marked: saveItemsMarked, reportsDropped: reportItemsDropped, queueSaveChipsDropped: queueSaveChipsDropped };
     };
     internals.musicQueue = function () {
         var q = ytmQueue();

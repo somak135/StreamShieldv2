@@ -303,6 +303,21 @@ function nextResponse(kind) {
             playerOverlays: { playerOverlayRenderer: { actions: [menu(true, 'abc123def45')] } },
             results: { musicShelfRenderer: { contents: [row] } } };
     }
+    if (kind === 'music-queue-save') {
+        // Up next's header as the live site sends it signed out (26 Dec 2026): "Playing from
+        // <list>" and a "Save" chip that opens a sign-in modal (next to saveQueueToPlaylistCommand).
+        // The second chip stands for one that does not ask to sign in (signed in, or another chip).
+        const chip = (text, endpoint) => ({ chipCloudChipRenderer: { style: { styleType: 'STYLE_TRANSPARENT' }, text: { runs: [{ text }] },
+            navigationEndpoint: endpoint, icon: { iconType: 'ADD_TO_PLAYLIST' }, uniqueId: text } });
+        const signIn = { modalEndpoint: { modal: { modalWithTitleAndButtonRenderer: { title: { runs: [{ text: 'Für später speichern' }] },
+            button: { buttonRenderer: { text: { runs: [{ text: 'Anmelden' }] }, navigationEndpoint: { signInEndpoint: { hack: true } } } } } } },
+            saveQueueToPlaylistCommand: {} };
+        return { responseContext: {}, contents: { singleColumnMusicWatchNextResultsRenderer: { tabbedRenderer: {
+            watchNextTabbedResultsRenderer: { tabs: [{ tabRenderer: { content: { musicQueueRenderer: {
+                header: { musicQueueHeaderRenderer: { title: { runs: [{ text: 'Wiedergabe von' }] }, subtitle: { runs: [{ text: 'SS Test Mix' }] },
+                    buttons: [chip('Speichern', signIn), chip('Other', { addToPlaylistEndpoint: { playlistId: 'TLGGzGbEh0dHiuMyNjEyMjAyNg' } })] } },
+                content: { playlistPanelRenderer: { playlistId: 'TLGGzGbEh0dHiuMyNjEyMjAyNg', contents: [] } } } } } }] } } } } };
+    }
     if (kind === 'music-tlgg' || kind === 'music-tlgg-radio') {
         // One of the app's playlists played as a temporary list (TLGG...), or YouTube Music's radio of it.
         const list = kind === 'music-tlgg' ? 'TLGGzGbEh0dHiuMyNjEyMjAyNg' : 'RDAMPLTLGGzGbEh0dHiuMyNjEyMjAyNg';
@@ -4116,6 +4131,19 @@ async function addMusicSongScreen(page) {
     const ov = menus.songs.overlay || {};
     check("... the song screen's own ⋮ (no row): the song's id, and the artist's channel from Go to artist", ov.id === 'abc123def45' &&
         ov.title === '' && ov.channelId === 'UCartist0000000000000009', menus.songs);
+
+    // Up next's "Save" chip only asks to sign in: it leaves the queue header, found by its endpoint (any language).
+    const header = await page.evaluate(async () => {
+        const headerOf = (a) => a.contents.singleColumnMusicWatchNextResultsRenderer.tabbedRenderer.watchNextTabbedResultsRenderer.tabs[0]
+            .tabRenderer.content.musicQueueRenderer.header.musicQueueHeaderRenderer;
+        const fetched = headerOf(await (await fetch('/youtubei/v1/next?kind=music-queue-save')).json());
+        const parsed = headerOf(JSON.parse(await (await fetch('/youtubei/v1/next?kind=music-queue-save')).text()));
+        return { fetched: fetched.buttons.map((b) => b.chipCloudChipRenderer.uniqueId), parsed: parsed.buttons.map((b) => b.chipCloudChipRenderer.uniqueId),
+            subtitle: fetched.subtitle.runs[0].text, dropped: window.__streamShield.internals.musicSave().queueSaveChipsDropped };
+    });
+    check('YouTube Music: Up next\'s "Save" chip (it only asks to sign in) leaves the queue header, a chip that does not ask stays',
+        JSON.stringify(header.fetched) === '["Other"]' && JSON.stringify(header.parsed) === '["Other"]' && header.subtitle === 'SS Test Mix' &&
+            header.dropped === 2, header);
     await context.close();
 }
 // YouTube Music's popup menu for [items] (an answer's menu items): elements whose data is the
