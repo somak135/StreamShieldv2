@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.BuiltInPlaylist
 import com.example.data.FeedbackType
+import com.example.data.LegacyPlaylistKinds
 import com.example.data.LibraryRepository
 import com.example.data.PlayEventEntity
 import com.example.data.PlaylistKind
@@ -192,6 +193,25 @@ class SyncEngineTest {
         b.repo.setFeedback("vid00000001", FeedbackType.NOT_INTERESTED, false)
         syncAll(b, a)
         assertEquals(setOf("HIDE_CHANNEL", "DISLIKED"), a.repo.allFeedback().map { it.type }.toSet())
+        assertSameLibrary(a, b)
+    }
+
+    @Test
+    fun `old music playlists go back to YouTube everywhere`() = runBlocking {
+        val (a, b) = space("Phone A", "Laptop B")
+        // As builds up to 51 stored it: a playlist made from a music video got kind MUSIC.
+        val onA = a.repo.createPlaylist("Made from a music video", PlaylistKind.MUSIC)
+        a.repo.addToPlaylist(onA, "vid00000001", PlaylistKind.MUSIC)
+        syncAll(a, b)
+        val onB = b.playlistId("Made from a music video")!!
+        assertEquals("MUSIC", b.db.libraryDao().getPlaylist(onB)!!.kind)
+
+        tick()
+        assertEquals(1, LegacyPlaylistKinds.runOnce(context, a.repo))
+        assertEquals(1, a.db.syncDao().dirtyCount())
+        syncAll(a, b)
+        assertEquals("VIDEO", b.db.libraryDao().getPlaylist(onB)!!.kind)
+        assertEquals(listOf("vid00000001"), b.items(onB))
         assertSameLibrary(a, b)
     }
 

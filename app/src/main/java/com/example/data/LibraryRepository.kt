@@ -303,6 +303,20 @@ class LibraryRepository(
         return id
     }
 
+    /**
+     * Makes every playlist of the user's own stored as YouTube Music's (MUSIC) a YouTube playlist
+     * (VIDEO), each recorded for sync (its `pl` record carries `kind`), and returns how many changed.
+     * Only for [LegacyPlaylistKinds]' one-time pass: a kind is otherwise fixed for good.
+     */
+    suspend fun makeMusicPlaylistsYouTubes(): Int {
+        val ids = dao.userPlaylistIdsOfKind(PlaylistKind.MUSIC.name)
+        for (id in ids) {
+            dao.setPlaylistKind(id, PlaylistKind.VIDEO.name)
+            sync.playlistChanged(id)
+        }
+        return ids.size
+    }
+
     suspend fun renamePlaylist(id: Long, name: String) {
         dao.renamePlaylist(id, name.trim().take(80))
         sync.playlistChanged(id)

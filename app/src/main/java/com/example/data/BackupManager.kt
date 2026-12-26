@@ -44,6 +44,9 @@ enum class ImportMode { MERGE, REPLACE }
  * ```
  * A history row of local history (imported history kept out of sync, [WatchEntryEntity.localOnly])
  * carries `"localOnly": true` (December 2026; absent otherwise, and ignored by older versions).
+ * Files written since playlists' kinds follow the surface they were made from carry
+ * `"playlistKindsBySurface": true` ([KINDS_BY_SURFACE]); an older file's MUSIC playlists came from
+ * a music video's `isMusic` and are restored as YouTube playlists ([LegacyPlaylistKinds]).
  */
 class BackupManager(
     private val db: StreamShieldDatabase,
@@ -83,6 +86,8 @@ class BackupManager(
         w.beginObject()
         w.name("app").value("StreamShield")
         w.name("format").value(FORMAT.toLong())
+        // Playlists' kinds follow the surface they were made from (LegacyPlaylistKinds).
+        w.name(KINDS_BY_SURFACE).value(true)
         w.name("exportedAt").value(now())
         w.name("device").value("${Build.MANUFACTURER} ${Build.MODEL}".trim())
         w.name("preferences")
@@ -254,10 +259,14 @@ class BackupManager(
 
         // Playlists: built-in lists map onto this phone's; others match by name and kind.
         val existing = dao.allPlaylists()
+        val kindsBySurface = root.optBoolean(KINDS_BY_SURFACE)
         root.optJSONArray("playlists").objects().forEach { o ->
             val builtIn = if (o.isNull("builtIn")) null else o.optString("builtIn").takeIf { it.isNotBlank() }
             val name = o.optString("name").ifBlank { "Playlist" }
+            // A file from before kinds followed the surface (no marker) has no YouTube Music
+            // playlists: its MUSIC ones came from a music video's isMusic (LegacyPlaylistKinds).
             val kind = o.optString("kind").ifBlank { PlaylistKind.VIDEO.name }
+                .let { if (builtIn == null && !kindsBySurface && it == PlaylistKind.MUSIC.name) PlaylistKind.VIDEO.name else it }
             val targetId = when {
                 builtIn != null -> dao.getBuiltInPlaylist(builtIn)?.id
                 else -> existing.firstOrNull { it.builtIn == null && it.name == name && it.kind == kind }?.id
@@ -334,6 +343,11 @@ class BackupManager(
 
     companion object {
         const val FORMAT = 1
+        /**
+         * Top-level `true` in files written since playlists' kinds follow the surface they were
+         * made from (December 2026). Without it a playlist's MUSIC is restored as VIDEO.
+         */
+        const val KINDS_BY_SURFACE = "playlistKindsBySurface"
 
         fun defaultFileName(now: Long = System.currentTimeMillis()): String =
             "streamshield-backup-" + SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(now)) + ".json"
