@@ -30,7 +30,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,6 +60,27 @@ import com.example.ui.components.OverflowMenu
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.BrandAccent
 
+/** "Delete download?" with the item's name: the file is removed for good. */
+@Composable
+internal fun DeleteDownloadDialog(item: OfflineItemEntity, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Delete download?") },
+        text = {
+            Text(
+                "\"${item.title.ifBlank { "This download" }}\" will be removed from this phone. You can download it again later.",
+                modifier = Modifier.testTag("delete_download_text")
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm, modifier = Modifier.testTag("delete_download_confirm")) { Text("Delete") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.testTag("delete_download_cancel")) { Text("Cancel") }
+        }
+    )
+}
+
 /** You → Downloads: your downloads, then smart downloads (songs chosen for you). */
 @Composable
 fun DownloadsScreen(
@@ -73,6 +96,20 @@ fun DownloadsScreen(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // A finished download is deleted only after a confirmation (it cannot be undone); cancelling
+    // one still coming needs none.
+    var confirmDelete by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    val askDelete: (OfflineItemEntity) -> Unit = { item -> if (item.isDone) confirmDelete = item.id else onDelete(item) }
+    items.firstOrNull { it.id == confirmDelete }?.let { item ->
+        DeleteDownloadDialog(
+            item = item,
+            onConfirm = {
+                confirmDelete = null
+                onDelete(item)
+            },
+            onDismiss = { confirmDelete = null }
+        )
+    }
     val manual = items.filter { !it.isSmart }
     val smart = items.filter { it.isSmart }.sortedBy { it.smartRank }
     val smartDone = smart.filter { it.isDone }
@@ -100,7 +137,7 @@ fun DownloadsScreen(
             }
         } else {
             items(manual, key = { it.id }) { item ->
-                OfflineRow(item = item, onPlay = onPlay, onDelete = onDelete, onRetry = onRetry)
+                OfflineRow(item = item, onPlay = onPlay, onDelete = askDelete, onRetry = onRetry)
             }
         }
 
@@ -139,7 +176,7 @@ fun DownloadsScreen(
             }
         }
         items(smart, key = { it.id }) { item ->
-            OfflineRow(item = item, onPlay = onPlay, onDelete = onDelete, onRetry = onRetry)
+            OfflineRow(item = item, onPlay = onPlay, onDelete = askDelete, onRetry = onRetry)
         }
         if (smart.isNotEmpty()) {
             item {

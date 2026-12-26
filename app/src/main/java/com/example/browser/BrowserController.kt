@@ -1478,6 +1478,7 @@ class BrowserController(
                     pipStalls = o.optInt("pipStalls"),
                     channelId = o.optString("channelId"),
                     lengthSec = o.optInt("lengthSec"),
+                    isLive = o.optBoolean("live"),
                     viewCount = o.optLong("views"),
                     category = o.optString("category"),
                     positionSec = o.optInt("pos"),

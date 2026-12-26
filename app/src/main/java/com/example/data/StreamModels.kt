@@ -89,10 +89,18 @@ data class WebVideoState(
      * names it ([OfflineItemEntity.fromMusicTab]): Download on it keeps those names. Always false
      * on the pages.
      */
-    val fromMusicTab: Boolean = false
+    val fromMusicTab: Boolean = false,
+    /**
+     * A stream that is live now (the player response's videoDetails.isLive; a finished stream is
+     * an ordinary video). Its media duration is the live window (often an hour), not a length.
+     */
+    val isLive: Boolean = false
 ) {
-    /** Best known duration: the player response's length, else the media element's. */
-    val bestDurationSec: Int get() = if (lengthSec > 0) lengthSec else durationSec
+    /**
+     * Best known duration: the player response's length, else the media element's. 0 for a
+     * stream live now: it has no length (and so no resume point or "Continue watching").
+     */
+    val bestDurationSec: Int get() = if (isLive) 0 else if (lengthSec > 0) lengthSec else durationSec
 
     val isMusicPage: Boolean get() = url.startsWith("https://music.youtube.com")
 

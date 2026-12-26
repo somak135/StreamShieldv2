@@ -62,6 +62,22 @@ object FloatingPlayer {
     /** The player screen's loading-bar slot above the page (BrowserScreen). */
     val PAGE_TOP = 2.dp
 
+    /**
+     * Where the video is on the player page, in the page layer's own coordinates: m.youtube's
+     * player is as wide as the page and 16:9, but never taller than the page area under the
+     * loading slot ([pageAreaHeight], the WebView's height; 0: not known yet). Sideways the page
+     * is wider than 16:9 of its height, so the player fills the page area's height and the 16:9
+     * picture sits in its middle (the rest is black bars): the card shows that middle.
+     */
+    fun videoRect(pageWidth: Float, pageAreaHeight: Float, pageTop: Float): Rect {
+        val box = if (pageAreaHeight > 0f) minOf(pageWidth * 9f / 16f, pageAreaHeight) else pageWidth * 9f / 16f
+        val width = minOf(pageWidth, box * 16f / 9f)
+        val height = width * 9f / 16f
+        val left = (pageWidth - width) / 2f
+        val top = pageTop + (box - height) / 2f
+        return Rect(left, top, left + width, top + height)
+    }
+
     /** Where the card sits, in the coordinates of the screen area the player page fills. */
     fun cardRect(containerWidth: Float, containerHeight: Float, density: Density, tabsShown: Boolean = true): Rect = with(density) {
         val width = minOf(containerWidth * WIDTH_FRACTION, MAX_WIDTH.toPx())
@@ -95,22 +111,24 @@ object FloatingPlayer {
 
 /**
  * Clips the player page while it shrinks to the card: from the whole page (progress 0) to the
- * video area with rounded corners (progress 1). Coordinates are the page's own (before scaling),
- * so the corner radius is divided by the current [scale] to look [cornerPx] on screen.
+ * video area [video] ([FloatingPlayer.videoRect]) with rounded corners (progress 1). Coordinates
+ * are the page's own (before scaling), so the corner radius is divided by the current [scale] to
+ * look [cornerPx] on screen.
  */
 class FloatingClipShape(
     private val progress: Float,
-    private val pageTopPx: Float,
-    private val videoHeightPx: Float,
+    private val video: Rect,
     private val cornerPx: Float,
     private val scale: Float
 ) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
         val p = progress.coerceIn(0f, 1f)
-        val top = pageTopPx * p
-        val bottom = size.height + (pageTopPx + videoHeightPx - size.height) * p
+        val left = video.left * p
+        val top = video.top * p
+        val right = size.width + (video.right - size.width) * p
+        val bottom = size.height + (video.bottom - size.height) * p
         val radius = cornerPx * p / scale.coerceAtLeast(0.01f)
-        return Outline.Rounded(RoundRect(0f, top, size.width, bottom, CornerRadius(radius, radius)))
+        return Outline.Rounded(RoundRect(left, top, right, bottom, CornerRadius(radius, radius)))
     }
 }
 

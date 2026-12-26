@@ -1235,6 +1235,7 @@ fun StreamShieldApp(
                 backEnabled = playerExpanded || musicMode,
                 actionsEnabled = videoState.videoId.isNotBlank(),
                 pendingVideo = if (videoPage) pendingVideo else null,
+                onPageAreaHeight = { playerPageAreaPx = it },
                 pull = webPull?.takeIf { it.source == PullSource.PLAYER },
                 refreshing = webRefreshing == PullSource.PLAYER,
                 modifier = Modifier
@@ -1260,16 +1261,19 @@ fun StreamShieldApp(
                         // so its video area lands on the card, and crop it to the video.
                         if (p > 0f) {
                             val card = FloatingPlayer.cardRect(size.width, size.height, this, tabsCover?.covered != true)
-                            val pageTop = FloatingPlayer.PAGE_TOP.toPx()
-                            val cardScale = card.width / size.width
+                            // The video's place on the page: the top 16:9 upright, the middle of
+                            // the page area's height sideways (the page area is read live, so a
+                            // rotation while minimized lands right).
+                            val video = FloatingPlayer.videoRect(size.width, playerPageAreaPx.toFloat(), FloatingPlayer.PAGE_TOP.toPx())
+                            val cardScale = card.width / video.width
                             val s = 1f + (cardScale - 1f) * p
                             transformOrigin = TransformOrigin(0f, 0f)
                             scaleX = s
                             scaleY = s
-                            translationX = card.left * p + cardDrag.value.x
-                            translationY = (card.top - pageTop * cardScale) * p + playerSlide.value * playerHeightPx +
+                            translationX = (card.left - video.left * cardScale) * p + cardDrag.value.x
+                            translationY = (card.top - video.top * cardScale) * p + playerSlide.value * playerHeightPx +
                                 cardDrag.value.y
-                            shape = FloatingClipShape(p, pageTop, size.width * 9f / 16f, FloatingPlayer.CORNER.toPx(), s)
+                            shape = FloatingClipShape(p, video, FloatingPlayer.CORNER.toPx(), s)
                             clip = true
                         } else {
                             scaleX = 1f
@@ -2075,8 +2079,7 @@ fun StreamShieldApp(
                     buildString {
                         append("From ${sum.device.ifBlank { "another device" }}")
                         if (sum.exportedAt > 0) append(", saved ${formatAgo(sum.exportedAt)}")
-                        append(".\n\n${sum.subscriptions} subscriptions, ${sum.playlists} playlists (${sum.playlistItems} videos), ")
-                        append("${sum.history} watched videos, ${sum.searches} searches, and settings.\n\n")
+                        append(".\n\n").append(ImportTexts.backupContents(sum)).append("\n\n")
                         append("Merge keeps what is on this phone and adds the backup. Replace deletes this phone's library first.")
                     }
                 )

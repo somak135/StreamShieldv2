@@ -4658,6 +4658,9 @@
             channel: (d && d.author) || channel || (mm && mm.artist) || '',
             channelId: d ? d.channelId : '',
             lengthSec: d ? d.lengthSeconds : 0,
+            // Live now (the player response's videoDetails.isLive; a finished stream is not): the
+            // media's duration is then the live window, not a length, and nothing resumes.
+            live: !!(d && d.isLive),
             views: d ? d.viewCount : 0,
             category: d ? d.category : '',
             pos: lastPos,

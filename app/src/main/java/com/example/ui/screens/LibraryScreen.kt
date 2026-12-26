@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -464,14 +466,27 @@ private fun HistoryList(
                 Icon(Icons.Default.DeleteSweep, contentDescription = "Clear history")
             }
         }
+        // The whole row toggles, as Settings' switch rows do (SettingSwitchRow); the switch only
+        // shows the state.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .toggleable(
+                    value = historyPaused,
+                    role = androidx.compose.ui.semantics.Role.Switch,
+                    onValueChange = onTogglePaused
+                )
+                .testTag("history_pause_switch")
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("Pause history", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            FlareSwitch(checked = historyPaused, onCheckedChange = onTogglePaused, modifier = Modifier.testTag("history_pause_switch"))
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.material3.LocalMinimumInteractiveComponentSize provides androidx.compose.ui.unit.Dp.Unspecified
+            ) {
+                FlareSwitch(checked = historyPaused, onCheckedChange = null)
+            }
         }
         // Searches are kept apart from watch history, as in the YouTube apps.
         Row(
