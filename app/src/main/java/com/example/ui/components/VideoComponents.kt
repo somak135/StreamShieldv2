@@ -164,7 +164,9 @@ fun VideoCard(
     Column(
         modifier = modifier
             .width(width)
-            .clip(RoundedCornerShape(8.dp))
+            // Not clipped (the thumbnail rounds itself): the channel line ends the card, and the
+            // card's rounded clip cut the left of its first letter ("jawed" drawn as "iawed": the
+            // j's tail reaches a little left of the text's edge, inside the bottom corner).
             .clickable(onClick = onClick)
     ) {
         VideoThumbnail(videoId = videoId, durationSec = durationSec, progress = progress, modifier = Modifier.fillMaxWidth())

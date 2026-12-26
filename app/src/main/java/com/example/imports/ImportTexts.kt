@@ -105,7 +105,7 @@ object ImportTexts {
             "Imported " + parts.joinToString(", ")
         }
         val notes = listOfNotNull(
-            if (r.historyLeftOut > 0) "${formatCount(r.historyLeftOut)} videos from the last 90 days left out for sync" else null,
+            plural(r.historyLeftOut, "video", "videos")?.let { "$it from the last 90 days left out for sync" },
             plural(r.channelsNotFound, "channel not found on YouTube", "channels not found on YouTube"),
             // Another import of the same file asks for these again (it changes nothing else).
             plural(r.channelsNotLookedUp, "channel could not be looked up", "channels could not be looked up")
@@ -123,6 +123,37 @@ object ImportTexts {
     fun localHistoryText(videos: Int): String =
         "History older than 90 days stays on this phone (${formatCount(videos)} ${if (videos == 1) "video" else "videos"}): " +
             "other devices get the last 90 days."
+
+    /**
+     * What a StreamShield backup file holds, in the "Import backup?" dialog:
+     * "1 subscription, 2 playlists (5 videos), 12 watched videos, 1 search, and settings."
+     */
+    fun backupContents(s: com.example.data.BackupSummary): String {
+        val playlists = countOf(s.playlists, "playlist", "playlists") +
+            if (s.playlists > 0) " (${countOf(s.playlistItems, "video", "videos")})" else ""
+        return listOf(
+            countOf(s.subscriptions, "subscription", "subscriptions"),
+            playlists,
+            countOf(s.history, "watched video", "watched videos"),
+            countOf(s.searches, "search", "searches")
+        ).joinToString(", ") + ", and settings."
+    }
+
+    /** The banner after Export: "Backup saved: 12 watched videos, 2 playlists, 1 subscription". */
+    fun backupSaved(s: com.example.data.BackupSummary): String = "Backup saved: " + backupCounts(s)
+
+    /** The banner after a backup was merged or restored. */
+    fun backupImported(s: com.example.data.BackupSummary, merged: Boolean): String =
+        (if (merged) "Backup merged: " else "Backup restored: ") + backupCounts(s)
+
+    private fun backupCounts(s: com.example.data.BackupSummary): String = listOf(
+        countOf(s.history, "watched video", "watched videos"),
+        countOf(s.playlists, "playlist", "playlists"),
+        countOf(s.subscriptions, "subscription", "subscriptions")
+    ).joinToString(", ")
+
+    /** "0 playlists", "1 search", "903 searches" (zero included). */
+    private fun countOf(n: Int, one: String, many: String): String = "${formatCount(n)} ${if (n == 1) one else many}"
 
     /** "1 search", "903 searches"; null for 0. */
     private fun plural(n: Int, one: String, many: String): String? =

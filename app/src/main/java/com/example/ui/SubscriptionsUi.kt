@@ -39,9 +39,14 @@ object SubscriptionChips {
     fun shown(selected: String, hideShorts: Boolean): SubChip =
         chips(hideShorts).firstOrNull { it.name == selected } ?: SubChip.ALL
 
-    /** Never opened, or left within its first moments. */
+    /**
+     * Never opened, or left within its first moments. A video played without a known length is
+     * watched: a stream watched live (stored with no length or position, so that it is never
+     * "Continue watching"), or history imported without lengths.
+     */
     fun isUnwatched(entry: WatchEntryEntity?): Boolean =
-        entry == null || (entry.watchedFraction < STARTED && entry.positionSec < STARTED_SEC)
+        entry == null || (entry.watchedFraction < STARTED && entry.positionSec < STARTED_SEC &&
+            !(entry.durationSec <= 0 && entry.playCount > 0))
 
     /** Started and not finished (its length known). */
     fun isInProgress(entry: WatchEntryEntity?): Boolean =

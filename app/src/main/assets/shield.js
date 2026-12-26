@@ -4080,6 +4080,35 @@
         if (chosenQuality() !== 'auto' || ownedQuality()) storeChosenQuality();
     })();
 
+    // Captions only when the viewer turns them on (found 2026-12-26). m.youtube's player starts a
+    // video muted when its page was opened without a tap (the app's own loads, see "Muted
+    // autoplay"). For a muted start of a video whose captions are "off, recommended"
+    // (captionsInitialState CAPTIONS_INITIAL_STATE_OFF_RECOMMENDED, most videos with captions) it
+    // turns captions on, so a muted viewer can follow, and saves "captions on" in localStorage
+    // (yt-player-caption-persistence) when nothing was saved yet. The page then unmutes, the
+    // captions stay, and every later video starts with them. A saved "off" keeps muted starts
+    // without captions (checked in Chromium with YouTube's live page), so "off" is saved where
+    // nothing is; YouTube's CC button still saves the viewer's own choice over it. Once
+    // (CAPTIONS_RESET_KEY), an "on" saved before this fix becomes "off" as well: it was the
+    // muted start's (or the old Ask caption fetch's) almost every time.
+    var CAPTIONS_STORE_KEY = 'yt-player-caption-persistence';
+    var CAPTIONS_RESET_KEY = 'ss-captions-reset';
+    (function captionsOffUnlessChosen() {
+        if (!isMobileYouTube || window.top !== window) return;
+        try {
+            var raw = localStorage.getItem(CAPTIONS_STORE_KEY);
+            var firstTime = localStorage.getItem(CAPTIONS_RESET_KEY) !== '1';
+            var on = false;
+            try { on = raw != null && String(JSON.parse(raw).data) === 'true'; } catch (e) {}
+            if (raw == null || (firstTime && on)) {
+                var now = Date.now();
+                // YouTube's own shape for this key (it keeps it for about 99 years).
+                localStorage.setItem(CAPTIONS_STORE_KEY, JSON.stringify({ data: 'false', expiration: now + 3122064000000, creation: now }));
+            }
+            if (firstTime) localStorage.setItem(CAPTIONS_RESET_KEY, '1');
+        } catch (e) {}
+    })();
+
     function qualityPlayer() {
         var p = hookedPlayer || findPlayer();
         return p && typeof p.setPlaybackQualityRange === 'function' ? p : null;

@@ -46,6 +46,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import coil.compose.AsyncImage
@@ -102,7 +103,9 @@ fun BrowserScreen(
      * Moves the page itself (not the bottom bar under it): the swipe down on YouTube Music's song
      * screen slides it down behind the bottom tabs. Read while drawing, so a move does not recompose.
      */
-    sheet: GraphicsLayerScope.() -> Unit = {}
+    sheet: GraphicsLayerScope.() -> Unit = {},
+    /** The page area's (the WebView's) height in px, each time it changes (the floating card's crop). */
+    onPageAreaHeight: (Int) -> Unit = {}
 ) {
     // Only while the page is shown full screen; with the tabs on top, Back belongs to them.
     BackHandler(enabled = backEnabled && !isInPipMode, onBack = onBack)
@@ -125,6 +128,7 @@ fun BrowserScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .onSizeChanged { onPageAreaHeight(it.height) }
                 .graphicsLayer(sheet)
                 .background(Color.Black)
         ) {

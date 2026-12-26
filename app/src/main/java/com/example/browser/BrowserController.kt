@@ -429,6 +429,22 @@ class BrowserController(
         val decision = openFallback.failed(videoId, why, stillWanted(videoId), viewModel.networkOnline.value, SystemClock.elapsedRealtime())
         android.util.Log.i("StreamShield", "In-page open of $videoId did not arrive ($why after $ms ms): ${decision.javaClass.simpleName}")
         if (decision is InPageOpenFallback.Decision.Load) loadFailedOpen(decision.open)
+        if (decision is InPageOpenFallback.Decision.WaitForNetwork) {
+            // The notice then says that only Retry loads it.
+            mainHandler.postDelayed({ if (!destroyed) openFallback.expire(SystemClock.elapsedRealtime()) }, InPageOpenFallback.WAIT_MAX_MS + 100)
+        }
+    }
+
+    /**
+     * An in-page open that failed while offline and waits for the network: the app's notice
+     * (NoConnectionMessage) is shown over the empty page while the address names its video.
+     */
+    val openNotice: StateFlow<InPageOpenFallback.Waiting?> get() = openFallback.notice
+
+    /** That notice's Retry: loads the video's page now. */
+    fun retryOpenNotice() {
+        if (destroyed) return
+        openFallback.retryNotice()?.let(::loadFailedOpen)
     }
 
     /**
@@ -1269,7 +1285,26 @@ class BrowserController(
     }
 
     /** Loads the page again after a network error (a Wi-Fi to mobile data hop), see [PageLoadRetry]. */
-    private val loadRetry by lazy { PageLoadRetry(webView, viewModel.networkOnline, activity.lifecycleScope) }
+    private val loadRetry by lazy { PageLoadRetry(webView, viewModel.networkOnline, activity.lifecycleScope, ::pageStillWanted) }
+
+    /**
+     * A failed page may be loaded again by itself: a video or song only while it still wants to
+     * play ([stillWanted]: not closed, no download instead, the Shorts tab not in front); another
+     * page (YouTube Music's home) while the Shorts tab is not in front.
+     */
+    private fun pageStillWanted(url: String): Boolean {
+        val id = extractYouTubeVideoId(url)
+        return if (id == null) !viewModel.shortsShown.value else stillWanted(id)
+    }
+
+    /**
+     * A page whose load failed on the network and that waits to be loaded again (WebView's error
+     * page is showing): the app covers it with its own notice (NoConnectionMessage).
+     */
+    val loadFailure: StateFlow<PageLoadRetry.Failure?> get() = loadRetry.failure
+
+    /** The notice's Retry: loads the failed page again now. */
+    fun retryFailedLoad() = loadRetry.retry()
 
     private inner class ShieldWebViewClient : WebViewClient() {
         override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: android.webkit.WebResourceError?) {

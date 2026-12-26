@@ -46,7 +46,11 @@ data class WebVideoState(
     val anchorMs: Long = -1L,
     val anchorAt: Long = 0L,
     val anchorRate: Float = 0f,
-    /** A live stream (no position in the notification). */
+    /**
+     * A stream that is live now (the player response's videoDetails.isLive; a finished stream is
+     * an ordinary video): no position in the notification, and its media duration is the live
+     * window (often an hour), not a length.
+     */
     val isLive: Boolean = false,
     val ended: Boolean = false,
     /** The first frame of this video has been drawn (the opening placeholder can go). */
@@ -102,8 +106,11 @@ data class WebVideoState(
      */
     val fromMusicTab: Boolean = false
 ) {
-    /** Best known duration: the player response's length, else the media element's. */
-    val bestDurationSec: Int get() = if (lengthSec > 0) lengthSec else durationSec
+    /**
+     * Best known duration: the player response's length, else the media element's. 0 for a
+     * stream live now: it has no length (and so no resume point or "Continue watching").
+     */
+    val bestDurationSec: Int get() = if (isLive) 0 else if (lengthSec > 0) lengthSec else durationSec
 
     val isMusicPage: Boolean get() = url.startsWith("https://music.youtube.com")
 

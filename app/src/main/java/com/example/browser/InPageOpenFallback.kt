@@ -1,5 +1,9 @@
 package com.example.browser
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
 /**
  * What the player page does when a video or song it opened inside the loaded page
  * ([BrowserController.open], shield.js `openInPage`) did not arrive. Found 2026-12-24 on the
@@ -28,6 +32,12 @@ package com.example.browser
  * stalled request that finished; the page reports it, [arrived]) is not loaded over it.
  * An open that works costs nothing here.
  *
+ * While an open waits for the network, [notice] names it: m.youtube.com shows an empty page with
+ * its own small "You're offline" message, so the app shows the same notice as for a page load
+ * that failed ([PageLoadRetry]), with Retry ([retryNotice]). After [WAIT_MAX_MS] (or when the
+ * network came back after that) the notice stays with Retry only ([expire]); it goes with a new
+ * open or load, the open's page arriving after all, or the open no longer wanted.
+ *
  * Main thread only. Times are elapsed realtime (ms).
  */
 class InPageOpenFallback {
@@ -43,6 +53,14 @@ class InPageOpenFallback {
         /** Load [open]'s address now. */
         data class Load(val open: Open) : Decision()
     }
+
+    /** An open that failed while the network was down; [loadsWhenOnline] until [WAIT_MAX_MS]. */
+    data class Waiting(val open: Open, val loadsWhenOnline: Boolean)
+
+    private val _notice = MutableStateFlow<Waiting?>(null)
+
+    /** The open the app's no-connection notice is about, or null. */
+    val notice: StateFlow<Waiting?> = _notice.asStateFlow()
 
     private var open: Open? = null
     private var openNumber = 0
@@ -63,6 +81,7 @@ class InPageOpenFallback {
     fun started(open: Open): Int {
         this.open = open
         waiting = null
+        _notice.value = null
         openNumber = ++lastNumber
         return openNumber
     }
@@ -80,6 +99,7 @@ class InPageOpenFallback {
     fun cancel() {
         open = null
         waiting = null
+        _notice.value = null
     }
 
     /**
@@ -105,6 +125,7 @@ class InPageOpenFallback {
         waiting = o
         waitingNumber = openNumber
         waitingSince = now
+        _notice.value = Waiting(o, loadsWhenOnline = true)
         return Decision.WaitForNetwork
     }
 
@@ -128,9 +149,28 @@ class InPageOpenFallback {
         val since = waitingSince
         val number = waitingNumber
         cancel()
-        if (now - since > WAIT_MAX_MS) return null
         if (shownId != o.videoId || !wanted(o.videoId)) return null
+        if (now - since > WAIT_MAX_MS) {
+            // Too late to start by itself; the page is still empty, so the notice stays with Retry.
+            _notice.value = Waiting(o, loadsWhenOnline = false)
+            return null
+        }
         loadedNumber = number
+        return o
+    }
+
+    /** [WAIT_MAX_MS] may have passed: the notice then says Retry is needed. */
+    fun expire(now: Long) {
+        val o = waiting ?: return
+        if (now - waitingSince > WAIT_MAX_MS) _notice.value = Waiting(o, loadsWhenOnline = false)
+    }
+
+    /** The notice's Retry: the open to load now (the notice goes; a load that fails is [PageLoadRetry]'s). */
+    fun retryNotice(): Open? {
+        val o = _notice.value?.open ?: return null
+        val number = if (waiting == o) waitingNumber else 0
+        cancel()
+        if (number != 0) loadedNumber = number
         return o
     }
 

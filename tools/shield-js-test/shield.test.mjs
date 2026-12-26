@@ -79,6 +79,8 @@ function watchPage() {
   };
   // What YouTube's player would read when it starts (video quality tests).
   window.__storedQualityAtStart = localStorage.getItem('yt-player-quality');
+  // ...and its caption choice (captions only when chosen).
+  window.__captionsAtStart = localStorage.getItem('yt-player-caption-persistence');
   window.__visibilityEvents = 0;
   window.__inputBlurEvents = 0;
   window.__resizeEvents = 0;
@@ -7175,6 +7177,32 @@ console.log("The notification's position anchor with ad blocking off");
     const now = await page.evaluate(() => Math.round(document.querySelector('video').currentTime * 1000));
     check('anchor (ad blocking off): the class going away moves it on', after.anchorRate === 1 &&
         Math.abs(after.anchorMs + (Date.now() - after.anchorAt) - now) < 500, { after, now });
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log('Captions only when the viewer turns them on');
+{
+    const captionsAtStart = (page) => page.evaluate(() => {
+        const raw = window.__captionsAtStart;
+        return raw == null ? null : JSON.parse(raw).data;
+    });
+    // Nothing saved: "off" is saved before YouTube's player reads it, so a muted start shows none.
+    let { context, page } = await openWatchPage();
+    check('captions: nothing saved becomes "off" before the player starts', (await captionsAtStart(page)) === 'false', await captionsAtStart(page));
+    check('captions: the one-time reset is marked', (await page.evaluate(() => localStorage.getItem('ss-captions-reset'))) === '1');
+    await context.close();
+
+    // "On" saved before this fix (a muted start's): set to "off" once.
+    ({ context, page } = await openWatchPage({}, undefined,
+        "localStorage.setItem('yt-player-caption-persistence', JSON.stringify({ data: 'true', expiration: Date.now() + 1e10, creation: Date.now() }));"));
+    check('captions: an "on" saved before the fix is reset to "off" once', (await captionsAtStart(page)) === 'false', await captionsAtStart(page));
+    await context.close();
+
+    // "On" chosen after that (YouTube's CC button saved it): kept.
+    ({ context, page } = await openWatchPage({}, undefined,
+        "localStorage.setItem('ss-captions-reset', '1'); localStorage.setItem('yt-player-caption-persistence', JSON.stringify({ data: 'true', expiration: Date.now() + 1e10, creation: Date.now() }));"));
+    check("captions: the viewer's own \"on\" is kept", (await captionsAtStart(page)) === 'true', await captionsAtStart(page));
     await context.close();
 }
 

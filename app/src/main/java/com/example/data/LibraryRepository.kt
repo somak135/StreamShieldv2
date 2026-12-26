@@ -70,7 +70,9 @@ class LibraryRepository(
         durationSec: Int,
         viewCount: Long,
         isMusic: Boolean,
-        isShort: Boolean = false
+        isShort: Boolean = false,
+        /** A stream live now: it has no length (one stored from its live window is cleared). */
+        live: Boolean = false
     ) {
         if (videoId.isBlank()) return
         val old = dao.getVideo(videoId)
@@ -81,7 +83,7 @@ class LibraryRepository(
             title = cleanTitle.ifBlank { old?.title.orEmpty() },
             channelId = channelId.ifBlank { old?.channelId.orEmpty() },
             channelName = channelName.ifBlank { old?.channelName.orEmpty() },
-            durationSec = if (durationSec > 0) durationSec else old?.durationSec ?: 0,
+            durationSec = if (live) 0 else if (durationSec > 0) durationSec else old?.durationSec ?: 0,
             viewCount = if (viewCount > 0) viewCount else old?.viewCount ?: 0L,
             isMusic = isMusic || old?.isMusic == true,
             updatedAt = now(),
@@ -125,17 +127,29 @@ class LibraryRepository(
      * afresh, so a video of local history watched again becomes an ordinary, synced one
      * ([WatchEntryEntity.localOnly]).
      */
-    suspend fun recordProgress(videoId: String, positionSec: Int, durationSec: Int, isMusic: Boolean, newSession: Boolean): WatchEntryEntity? {
+    /**
+     * [live]: a stream live now. It has no length and no resume point, so the entry keeps neither
+     * (position, length and watched share 0, also clearing those an older build stored from the
+     * live window): History lists it, "Continue watching" never does.
+     */
+    suspend fun recordProgress(
+        videoId: String,
+        positionSec: Int,
+        durationSec: Int,
+        isMusic: Boolean,
+        newSession: Boolean,
+        live: Boolean = false
+    ): WatchEntryEntity? {
         if (videoId.isBlank()) return null
         val time = now()
         val old = dao.getWatchEntry(videoId)
-        val duration = if (durationSec > 0) durationSec else old?.durationSec ?: 0
+        val duration = if (live) 0 else if (durationSec > 0) durationSec else old?.durationSec ?: 0
         val fraction = if (duration > 0) (positionSec.toFloat() / duration).coerceIn(0f, 1f) else 0f
         val entry = WatchEntryEntity(
             videoId = videoId,
-            positionSec = positionSec.coerceAtLeast(0),
+            positionSec = if (live) 0 else positionSec.coerceAtLeast(0),
             durationSec = duration,
-            watchedFraction = maxOf(fraction, old?.watchedFraction ?: 0f),
+            watchedFraction = if (live) 0f else maxOf(fraction, old?.watchedFraction ?: 0f),
             firstWatchedAt = old?.firstWatchedAt ?: time,
             lastWatchedAt = time,
             playCount = (old?.playCount ?: 0) + if (newSession) 1 else 0,

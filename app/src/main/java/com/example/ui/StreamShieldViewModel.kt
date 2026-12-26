@@ -1906,7 +1906,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
      */
     private fun writeProgress(state: WebVideoState, newSession: Boolean, stopped: Boolean = false) {
         val duration = state.bestDurationSec
-        val position = if (state.ended && duration > 0) duration else state.positionSec
+        // A stream live now has no resume point (and its media duration is the live window).
+        val position = if (state.isLive) 0 else if (state.ended && duration > 0) duration else state.positionSec
         lastWrittenPosition = state.positionSec
         val writeMetadata = newSession || (state.channelId.isNotBlank() && metadataWrittenFor != state.videoId)
         if (state.channelId.isNotBlank()) metadataWrittenFor = state.videoId
@@ -1927,10 +1928,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                     durationSec = duration,
                     viewCount = snapshot.viewCount,
                     isMusic = snapshot.isMusic,
-                    isShort = isShort
+                    isShort = isShort,
+                    live = snapshot.isLive
                 )
             }
-            val written = library.recordProgress(snapshot.videoId, position, duration, snapshot.isMusic, newSession)
+            val written = library.recordProgress(snapshot.videoId, position, duration, snapshot.isMusic, newSession, live = snapshot.isLive)
             // After the write: it is the change the push carries. Only a stop another device
             // could offer: a song, a Short, a video that ended or the moment between two videos
             // (each track of background listening) waits for the next regular sync.
@@ -5014,7 +5016,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     private suspend fun rememberCurrent(video: WebVideoState, isShort: Boolean = isPlayerShort(video)) {
         library.rememberVideo(
             video.videoId, video.title, video.channelId, video.channel, video.bestDurationSec, video.viewCount, video.isMusic,
-            isShort = isShort
+            isShort = isShort,
+            live = video.isLive
         )
     }
 
@@ -5305,6 +5308,13 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     /** Deletes a download. A removed smart download is not downloaded again for 60 days. */
     fun deleteDownload(item: OfflineItemEntity) {
         val app = getApplication<Application>()
+        // The download playing in the app's player: stop it and close its mini-player, as its X
+        // does (it went on playing from the deleted file).
+        if (DownloadPlayback.isPlayingItem(_playbackSource.value, _videoState.value, item.id)) {
+            PlaybackCommands.send(PlaybackCommand.PAUSE)
+            _offlineExpanded.value = false
+            dismissMiniPlayer()
+        }
         viewModelScope.launch(Dispatchers.IO) {
             if (!item.isSmart) DownloadWorker.cancel(app, item.id)
             OfflineDownloader.deleteFiles(app, item)
@@ -5399,12 +5409,14 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     fun exportBackup(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
-            val ok = try {
-                getApplication<Application>().contentResolver.openOutputStream(uri, "wt")?.use { backup.export(it) } != null
+            val saved = try {
+                getApplication<Application>().contentResolver.openOutputStream(uri, "wt")?.use { backup.export(it) }
             } catch (_: Exception) {
-                false
+                null
             }
-            showBanner(if (ok) "Backup saved" else "Could not save the backup")
+            // Longer than the usual banner: it comes back from the system's file picker, and the
+            // result (what was written) is worth reading.
+            showBannerFor(if (saved != null) ImportTexts.backupSaved(saved) else "Could not save the backup", RESULT_BANNER_MS)
         }
     }
 
@@ -5429,10 +5441,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 backup.import(pending.text, mode)
-                showBanner(if (mode == ImportMode.MERGE) "Backup merged" else "Backup restored")
+                showBannerFor(ImportTexts.backupImported(pending.summary, merged = mode == ImportMode.MERGE), RESULT_BANNER_MS)
                 refreshFeeds(manual = false)
             } catch (e: Exception) {
-                showBanner("Import failed: ${e.message ?: "unknown error"}")
+                showBannerFor("Import failed: ${e.message ?: "unknown error"}", RESULT_BANNER_MS)
             }
         }
     }
@@ -5619,6 +5631,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         /** The first update check this long after start (not to slow the first video), then hourly looks. */
         const val UPDATE_FIRST_CHECK_MS = 10_000L
         const val UPDATE_LOOK_EVERY_MS = 60 * 60_000L
+        /** A backup's Export / Merge / Restore result: back from the system's file picker, worth reading. */
+        const val RESULT_BANNER_MS = 5000L
         /** Outlives the ViewModel (its own scope is cancelled before [onCleared]). */
         val finalFlushScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
     }

@@ -957,6 +957,9 @@ fun StreamShieldApp(
     var playerOnTop by remember { mutableStateOf(false) }
     var playerHeightPx by remember { mutableIntStateOf(1) }
     var playerWidthPx by remember { mutableIntStateOf(1) }
+    // The player page's WebView height (0: not laid out yet): sideways the video fills it, not
+    // the top 16:9 of the width (FloatingPlayer.videoRect).
+    var playerPageAreaPx by remember { mutableIntStateOf(0) }
     // 0 = the full video page, 1 = shrunk into the floating card (live mini-player).
     val floatProgress = remember { Animatable(0f) }
     // Where a swipe has moved the floating card (px); it fades as it goes.
@@ -980,6 +983,14 @@ fun StreamShieldApp(
     // YouTube's bot check: its message shows only over the video it is about (another page may
     // have been loaded since, e.g. YouTube Music from the Music tab).
     val botCheck = remember(botCheckReported, browserState.url) { com.example.browser.BotCheck.shownOn(botCheckReported, browserState.url) }
+    // A player page load that failed on the network and waits to be tried again (PageLoadRetry):
+    // the app's notice covers WebView's unreadable error page. Also an open inside the loaded page
+    // that failed while offline (InPageOpenFallback: m.youtube shows an empty page), while the
+    // page's address still names that video. (The connection itself is read inside the notice,
+    // so its changes recompose only the notice.)
+    val loadFailure by browser.loadFailure.collectAsStateWithLifecycle()
+    val openNoticeReported by browser.openNotice.collectAsStateWithLifecycle()
+    val openNotice = openNoticeReported?.takeIf { com.example.data.extractYouTubeVideoId(browserState.url) == it.open.videoId }
     // A YouTube video (not a song, download, Short or a closed one) minimizes into the live
     // floating card; everything else to the mini-player bar.
     val canFloat = playbackSource == PlaybackSource.WEB && FloatingPlayer.isWatchPage(webPageUrl) &&
@@ -1252,6 +1263,7 @@ fun StreamShieldApp(
                 backEnabled = playerExpanded || musicMode,
                 actionsEnabled = videoState.videoId.isNotBlank(),
                 pendingVideo = if (videoPage) pendingVideo else null,
+                onPageAreaHeight = { playerPageAreaPx = it },
                 pull = webPull?.takeIf { it.source == PullSource.PLAYER },
                 refreshing = webRefreshing == PullSource.PLAYER,
                 modifier = Modifier
@@ -1277,16 +1289,19 @@ fun StreamShieldApp(
                         // so its video area lands on the card, and crop it to the video.
                         if (p > 0f) {
                             val card = FloatingPlayer.cardRect(size.width, size.height, this, tabsCover?.covered != true)
-                            val pageTop = FloatingPlayer.PAGE_TOP.toPx()
-                            val cardScale = card.width / size.width
+                            // The video's place on the page: the top 16:9 upright, the middle of
+                            // the page area's height sideways (the page area is read live, so a
+                            // rotation while minimized lands right).
+                            val video = FloatingPlayer.videoRect(size.width, playerPageAreaPx.toFloat(), FloatingPlayer.PAGE_TOP.toPx())
+                            val cardScale = card.width / video.width
                             val s = 1f + (cardScale - 1f) * p
                             transformOrigin = TransformOrigin(0f, 0f)
                             scaleX = s
                             scaleY = s
-                            translationX = card.left * p + cardDrag.value.x
-                            translationY = (card.top - pageTop * cardScale) * p + playerSlide.value * playerHeightPx +
+                            translationX = (card.left - video.left * cardScale) * p + cardDrag.value.x
+                            translationY = (card.top - video.top * cardScale) * p + playerSlide.value * playerHeightPx +
                                 cardDrag.value.y
-                            shape = FloatingClipShape(p, pageTop, size.width * 9f / 16f, FloatingPlayer.CORNER.toPx(), s)
+                            shape = FloatingClipShape(p, video, FloatingPlayer.CORNER.toPx(), s)
                             clip = true
                         } else {
                             scaleX = 1f
@@ -1370,6 +1385,28 @@ fun StreamShieldApp(
                         com.example.ui.components.BotCheckMessage(
                             onRetry = { viewModel.retryBotCheck()?.let(browser::load) },
                             onClose = viewModel::dismissBotCheck
+                        )
+                    }
+                } ?: loadFailure?.let { failed ->
+                    {
+                        val online by viewModel.networkOnline.collectAsStateWithLifecycle()
+                        com.example.ui.components.NoConnectionMessage(
+                            failedUrl = failed.url,
+                            online = online,
+                            timedTries = failed.timedTries,
+                            loadsWhenOnline = failed.loadsWhenOnline,
+                            onRetry = browser::retryFailedLoad
+                        )
+                    }
+                } ?: openNotice?.let { waiting ->
+                    {
+                        val online by viewModel.networkOnline.collectAsStateWithLifecycle()
+                        com.example.ui.components.NoConnectionMessage(
+                            failedUrl = waiting.open.url,
+                            online = online,
+                            timedTries = false,
+                            loadsWhenOnline = waiting.loadsWhenOnline,
+                            onRetry = browser::retryOpenNotice
                         )
                     }
                 },
@@ -2111,8 +2148,7 @@ fun StreamShieldApp(
                     buildString {
                         append("From ${sum.device.ifBlank { "another device" }}")
                         if (sum.exportedAt > 0) append(", saved ${formatAgo(sum.exportedAt)}")
-                        append(".\n\n${sum.subscriptions} subscriptions, ${sum.playlists} playlists (${sum.playlistItems} videos), ")
-                        append("${sum.history} watched videos, ${sum.searches} searches, and settings.\n\n")
+                        append(".\n\n").append(ImportTexts.backupContents(sum)).append("\n\n")
                         append("Merge keeps what is on this phone and adds the backup. Replace deletes this phone's library first.")
                     }
                 )

@@ -238,4 +238,60 @@ class InPageOpenFallbackTest {
         assertEquals(Decision.Load(song), d)
         assertTrue((d as Decision.Load).open.musicSong)
     }
+
+    @Test
+    fun `an open waiting for the network shows the notice until something else happens`() {
+        val f = InPageOpenFallback()
+        f.started(video)
+        assertNull(f.notice.value)
+        // Online: loaded at once, no notice.
+        f.failed(video.videoId, "network", wanted = true, online = true, now = 0L)
+        assertNull(f.notice.value)
+        f.started(video)
+        f.failed(video.videoId, "network", wanted = true, online = false, now = 0L)
+        assertEquals(InPageOpenFallback.Waiting(video, loadsWhenOnline = true), f.notice.value)
+        // Its page came after all; or a new open; or the network is back and it is loaded.
+        f.arrived(video.videoId)
+        assertNull(f.notice.value)
+        f.started(video)
+        f.failed(video.videoId, "network", wanted = true, online = false, now = 0L)
+        f.started(video)
+        assertNull(f.notice.value)
+        f.failed(video.videoId, "network", wanted = true, online = false, now = 0L)
+        assertEquals(video, f.networkBack(video.videoId, now = 1_000L, wanted = always))
+        assertNull(f.notice.value)
+        // Not wanted any more (closed, Shorts): no notice either.
+        f.started(video)
+        f.failed(video.videoId, "network", wanted = true, online = false, now = 0L)
+        assertNull(f.networkBack(video.videoId, now = 1_000L, wanted = { false }))
+        assertNull(f.notice.value)
+        f.started(video)
+        f.failed(video.videoId, "network", wanted = false, online = false, now = 0L)
+        assertNull(f.notice.value)
+    }
+
+    @Test
+    fun `after five minutes the notice asks for Retry, which loads the open once`() {
+        val f = InPageOpenFallback()
+        val number = f.started(video)
+        f.failed(video.videoId, "network", wanted = true, online = false, now = 0L)
+        f.expire(InPageOpenFallback.WAIT_MAX_MS)
+        assertEquals(true, f.notice.value?.loadsWhenOnline)
+        f.expire(InPageOpenFallback.WAIT_MAX_MS + 1)
+        assertEquals(InPageOpenFallback.Waiting(video, loadsWhenOnline = false), f.notice.value)
+        // The network comes back too late: nothing is loaded by itself, the notice stays.
+        assertNull(f.networkBack(video.videoId, now = InPageOpenFallback.WAIT_MAX_MS + 2, wanted = always))
+        assertEquals(false, f.notice.value?.loadsWhenOnline)
+        assertEquals(video, f.retryNotice())
+        assertNull(f.notice.value)
+        assertNull(f.retryNotice())
+        // Retry while still waiting: the page's late answer to that open is known to be loaded over.
+        val f2 = InPageOpenFallback()
+        val n2 = f2.started(video)
+        f2.failed(video.videoId, "network", wanted = true, online = false, now = 0L)
+        assertEquals(video, f2.retryNotice())
+        assertTrue(f2.loadedAlready(n2))
+        assertFalse(f2.isWaiting)
+        assertFalse(f.loadedAlready(number + 1))
+    }
 }

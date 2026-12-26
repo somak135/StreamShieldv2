@@ -80,21 +80,25 @@ class BackupManager(
      * Writes the backup to [out] as it goes (android.util.JsonWriter), table by table: a library
      * with tens of thousands of watched videos (an import) is never built as one JSON tree and
      * string in memory, which took several times the file's size. Same format as before.
+     * Returns what was written (the banner after Export names it).
      */
-    suspend fun export(out: OutputStream) {
+    suspend fun export(out: OutputStream): BackupSummary {
         val w = JsonWriter(OutputStreamWriter(out, Charsets.UTF_8).buffered(64 * 1024))
+        val exportedAt = now()
+        val device = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
         w.beginObject()
         w.name("app").value("StreamShield")
         w.name("format").value(FORMAT.toLong())
         // Playlists' kinds follow the surface they were made from (LegacyPlaylistKinds).
         w.name(KINDS_BY_SURFACE).value(true)
-        w.name("exportedAt").value(now())
-        w.name("device").value("${Build.MANUFACTURER} ${Build.MODEL}".trim())
+        w.name("exportedAt").value(exportedAt)
+        w.name("device").value(device)
         w.name("preferences")
         writeJson(w, prefs.toBackupJson(prefs.preferencesFlow.first()))
 
         w.name("subscriptions").beginArray()
-        dao.allSubscriptions().forEach {
+        val subscriptions = dao.allSubscriptions()
+        subscriptions.forEach {
             w.beginObject().name("channelId").value(it.channelId).name("name").value(it.name).name("subscribedAt").value(it.subscribedAt).endObject()
         }
         w.endArray()
@@ -108,7 +112,8 @@ class BackupManager(
         }
         w.endArray()
         w.name("history").beginArray()
-        dao.allWatchEntries().forEach {
+        val history = dao.allWatchEntries()
+        history.forEach {
             w.beginObject().name("videoId").value(it.videoId).name("positionSec").value(it.positionSec.toLong()).name("durationSec").value(it.durationSec.toLong())
                 .name("watchedFraction").value(it.watchedFraction.toDouble()).name("firstWatchedAt").value(it.firstWatchedAt)
                 .name("lastWatchedAt").value(it.lastWatchedAt).name("playCount").value(it.playCount.toLong()).name("isMusic").value(it.isMusic)
@@ -119,7 +124,8 @@ class BackupManager(
         w.endArray()
         val items = dao.allPlaylistItems().groupBy { it.playlistId }
         w.name("playlists").beginArray()
-        dao.allPlaylists().forEach { p ->
+        val playlists = dao.allPlaylists()
+        playlists.forEach { p ->
             w.beginObject().name("name").value(p.name).name("kind").value(p.kind)
             w.name("builtIn")
             if (p.builtIn == null) w.nullValue() else w.value(p.builtIn)
@@ -135,15 +141,27 @@ class BackupManager(
         }
         w.endArray()
         w.name("searches").beginArray()
-        dao.allSearches().forEach { w.beginObject().name("query").value(it.query).name("lastUsedAt").value(it.lastUsedAt).endObject() }
+        val searches = dao.allSearches()
+        searches.forEach { w.beginObject().name("query").value(it.query).name("lastUsedAt").value(it.lastUsedAt).endObject() }
         w.endArray()
         w.name("bookmarks").beginArray()
-        db.bookmarkDao().allBookmarks().forEach {
+        val bookmarks = db.bookmarkDao().allBookmarks()
+        bookmarks.forEach {
             w.beginObject().name("title").value(it.title).name("url").value(it.url).name("category").value(it.category).name("createdAt").value(it.createdAt).endObject()
         }
         w.endArray()
         w.endObject()
         w.flush()
+        return BackupSummary(
+            exportedAt = exportedAt,
+            device = device,
+            subscriptions = subscriptions.size,
+            playlists = playlists.size,
+            playlistItems = playlists.sumOf { items[it.id]?.size ?: 0 },
+            history = history.size,
+            searches = searches.size,
+            bookmarks = bookmarks.size
+        )
     }
 
     /** A small org.json value (the preferences) written through [w]. */
