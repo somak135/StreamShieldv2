@@ -43,6 +43,8 @@ import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material.icons.outlined.Podcasts
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ThumbDown
+import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -75,6 +77,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.data.PlaylistVideo
 import com.example.data.WatchedVideo
 import com.example.recap.RecapCardState
 import com.example.recap.RecapScreenState
@@ -109,7 +112,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
  * The Music tab's home, laid out like the YouTube Music Android app: a top bar with search and
  * YouTube Music, mood chips, then shelves. First the app's own, from the songs played here:
  * Speed dial (3 x 3 tiles, swipe for more), Quick picks (the music "For you", see
- * MusicForYouRule), Mixed for you (radios), Forgotten favorites, New releases from your artists.
+ * MusicForYouRule), Liked songs (newest like first, when there is one), Mixed for you (radios),
+ * Forgotten favorites, New releases from your artists.
  * Then YouTube Music's own home shelves (signed out; YouTubeMusicHome), more as it is scrolled.
  * A mood chip shows YouTube Music's home for that mood. Songs play in YouTube Music, whose page
  * then fills the tab (Back, or the tab, returns here). The compass opens Explore, YouTube Music's
@@ -150,6 +154,11 @@ fun MusicScreen(
     onLoadMoreYtm: () -> Unit,
     onDownload: (DownloadTarget) -> Unit,
     onNotInterested: (MusicSong) -> Unit,
+    /** The Liked list's songs, newest like first (the Liked songs shelf; none: no shelf). */
+    likedSongs: List<PlaylistVideo> = emptyList(),
+    /** Every liked video and song: a song's menu offers Add to or Remove from liked songs. */
+    likedIds: Set<String> = emptySet(),
+    onToggleLike: (DownloadTarget) -> Unit = {},
     onSeen: (Collection<String>) -> Unit,
     /** Nothing more to add to Quick picks until the next list. */
     forYouEnd: Boolean = false,
@@ -269,6 +278,7 @@ fun MusicScreen(
                                         title = s.title,
                                         subtitle = artistName(s.artist),
                                         menu = listOfNotNull(
+                                            likeSongAction(target, s.videoId in likedIds, onToggleLike),
                                             MenuAction("Download", Icons.Default.Download) { onDownload(target) },
                                             MenuAction("Not interested", Icons.Default.ThumbDown) { onNotInterested(s) },
                                             blockChannelAction(target, block)
@@ -297,6 +307,31 @@ fun MusicScreen(
                             message = "Speed dial, Quick picks and mixes are built from the songs you play here " +
                                 "(at least half of each). Pull down to refresh."
                         )
+                    }
+                }
+                if (likedSongs.isNotEmpty()) {
+                    item(key = "liked_songs") {
+                        Column {
+                            ShelfHeader("Liked songs")
+                            SongColumns(
+                                rows = likedSongs.map { s ->
+                                    // The library's names (YouTube Music's when liked on its page).
+                                    val target = DownloadTarget(s.videoId, s.title, s.channelName, s.channelId, s.durationSec, isMusic = true)
+                                    SongRowData(
+                                        id = s.videoId,
+                                        image = songImage(s.videoId),
+                                        zoom = SONG_ZOOM,
+                                        title = s.title,
+                                        subtitle = artistName(s.channelName),
+                                        menu = listOf(
+                                            likeSongAction(target, true, onToggleLike),
+                                            MenuAction("Download", Icons.Default.Download) { onDownload(target) }
+                                        ),
+                                        onClick = { onPlaySong(s.videoId, RecLog.SURFACE_LIKED_SONGS) }
+                                    )
+                                }
+                            )
+                        }
                     }
                 }
                 if (radios.isNotEmpty()) {
@@ -402,6 +437,12 @@ fun MusicScreen(
 internal const val SONG_ZOOM = 1.34f
 
 internal fun songImage(videoId: String) = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+
+/** "Add to liked songs" / "Remove from liked songs" in a song's ⋮ menu (the Liked list, as the song screen's thumb). */
+private fun likeSongAction(song: DownloadTarget, liked: Boolean, onToggle: (DownloadTarget) -> Unit) = MenuAction(
+    if (liked) "Remove from liked songs" else "Add to liked songs",
+    if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp
+) { onToggle(song) }
 
 /** "Artist - Topic" (YouTube's auto-generated music channels) shown as "Artist". */
 private fun artistName(name: String): String = name.trim().removeSuffix(" - Topic")

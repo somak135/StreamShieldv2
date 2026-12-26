@@ -37,6 +37,8 @@ class LibraryRepository(
     fun feedWatchEntries(): Flow<List<WatchEntryEntity>> = dao.observeFeedWatchEntries()
     fun playlistVideos(playlistId: Long): Flow<List<PlaylistVideo>> = dao.observePlaylistVideos(playlistId)
     fun playlistsContaining(videoId: String): Flow<List<Long>> = dao.observePlaylistsContaining(videoId)
+    /** The Liked list's songs, newest like first (the Music tab's Liked songs). */
+    fun likedSongs(limit: Int = LIKED_SONGS_LIMIT): Flow<List<PlaylistVideo>> = dao.observeLikedSongs(limit)
     fun recentSearches(limit: Int = 8): Flow<List<SearchHistoryEntity>> = dao.observeRecentSearches(limit)
     fun feedbackTargets(type: FeedbackType): Flow<List<String>> = dao.observeFeedbackTargets(type.name)
 
@@ -500,5 +502,8 @@ class LibraryRepository(
 
         /** How many of the subscriptions' newest uploads the lists show (after "Hide Shorts"). */
         const val FEED_LIMIT = 300
+
+        /** How many liked songs the Music tab's Liked songs shows (25 columns of 4). */
+        const val LIKED_SONGS_LIMIT = 100
     }
 }

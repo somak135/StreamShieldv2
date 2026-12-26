@@ -15,6 +15,8 @@ import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,6 +52,9 @@ fun OfflinePlayerScreen(
     /** The sleep timer button ("23 min" / "end" while it runs). */
     sleepLabel: String = "",
     onOpenSleepTimer: () -> Unit = {},
+    /** The Like button: the download is in the Liked list ([liked]: a filled thumb); a tap adds or removes it. */
+    liked: Boolean = false,
+    onToggleLike: (() -> Unit)? = null,
     /** The Lyrics button (a downloaded song, "Synced lyrics" on); [lyricsOpen]: its sheet shows. */
     onLyrics: (() -> Unit)? = null,
     lyricsOpen: Boolean = false,
@@ -86,6 +91,15 @@ fun OfflinePlayerScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (onToggleLike != null) {
+                        IconButton(onClick = onToggleLike, modifier = Modifier.testTag("offline_like")) {
+                            Icon(
+                                if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
+                                contentDescription = if (liked) "Remove from liked" else "Like",
+                                tint = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }

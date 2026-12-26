@@ -1468,6 +1468,9 @@ fun StreamShieldApp(
                                         ) {
                                             // Collected here, only while the tab shows (its search screen).
                                             val recentMusicSearches by viewModel.recentMusicSearches.collectAsStateWithLifecycle()
+                                            // Liked songs and the menus' Add / Remove from liked songs.
+                                            val likedSongs by viewModel.likedSongs.collectAsStateWithLifecycle()
+                                            val likedIds by viewModel.likedIds.collectAsStateWithLifecycle()
                                             MusicScreen(
                                                 // Speed dial, radios and forgotten favorites, as Home's Watched chip.
                                                 history = remember(history, contentFilter) { contentFilter.watched(history) },
@@ -1495,6 +1498,9 @@ fun StreamShieldApp(
                                                 onLoadMoreYtm = viewModel::loadMoreYtm,
                                                 onDownload = viewModel::requestDownload,
                                                 onNotInterested = viewModel::musicNotInterested,
+                                                likedSongs = likedSongs,
+                                                likedIds = likedIds,
+                                                onToggleLike = viewModel::toggleLikedSong,
                                                 onSeen = viewModel::musicSeen,
                                                 forYouEnd = musicForYouState.endReached,
                                                 onLoadMoreForYou = viewModel::musicLoadMore,
@@ -1585,6 +1591,9 @@ fun StreamShieldApp(
 
             // Downloads play in their own player, over everything (also in picture-in-picture).
             if (offlineActive && (offlineExpanded || isInPipMode)) {
+                // From the Liked list itself: currentActions keeps the last download's like for a
+                // moment after the player moves on to the next one.
+                val likedIds by viewModel.likedIds.collectAsStateWithLifecycle()
                 OfflinePlayerScreen(
                     controller = offline,
                     video = videoState,
@@ -1594,6 +1603,8 @@ fun StreamShieldApp(
                     modifier = Modifier.zIndex(3f),
                     sleepLabel = sleepLabel,
                     onOpenSleepTimer = viewModel::openSleepSheet,
+                    liked = videoState.videoId in likedIds,
+                    onToggleLike = viewModel::toggleLikeCurrent,
                     onLyrics = if (lyricsCanOpen) toggleLyrics else null,
                     lyricsOpen = lyricsOnOffline,
                     lyricsSheet = {

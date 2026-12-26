@@ -914,13 +914,22 @@ class BrowserController(
             return viewModel.isChannelSubscribed(channel.id, channel.path)
         }
 
-        /** YouTube's Like / Dislike tapped: {videoId, kind: "like" | "dislike"}. */
+        /**
+         * YouTube's Like / Dislike tapped: {videoId, kind: "like" | "dislike"}; on YouTube Music
+         * also the song's title, channel, channelId and lengthSec when the page has its player response.
+         */
         @JavascriptInterface
         fun onLikeTap(json: String?) {
             val o = try { JSONObject(json ?: return) } catch (_: Exception) { return }
             val videoId = o.optString("videoId")
             val kind = o.optString("kind")
-            mainHandler.post { viewModel.onPageLikeTap(videoId, kind) }
+            val song = StreamShieldViewModel.TappedSong(
+                title = o.optString("title"),
+                channel = o.optString("channel"),
+                channelId = o.optString("channelId"),
+                lengthSec = o.optInt("lengthSec")
+            )
+            mainHandler.post { viewModel.onPageLikeTap(videoId, kind, song) }
         }
 
         /** "like", "dislike" or "" for the page's Like buttons. */
