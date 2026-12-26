@@ -5130,8 +5130,12 @@
         if (list) endpoint.playlistId = list;
         // The song's place in the list (&index=, 1-based as in YouTube's links; 0-based in the
         // endpoint): the app's playlists played from a tapped song (a temporary list).
+        // Not for the song already here: YouTube Music ignores a navigation to the song playing
+        // when it names an index (seen on the emulator, 2026-12-26), and the app's lists hold
+        // each song once, so the song alone finds its place.
+        var same = id === currentVideoId();
         var index = parseInt(target.searchParams.get('index') || '', 10);
-        if (list && index > 0) endpoint.index = index - 1;
+        if (list && index > 0 && !same) endpoint.index = index - 1;
         var start = linkStartSeconds(target.searchParams.get('t') || target.searchParams.get('start'));
         if (start > 0) endpoint.startTimeSeconds = start;
         userPaused = false;
@@ -5140,8 +5144,20 @@
         app.dispatchEvent(new CustomEvent('yt-navigate', {
             bubbles: true, composed: true, detail: { endpoint: { watchEndpoint: endpoint } }
         }));
+        // One of the app's playlists (a temporary list) played from the song already here: its
+        // queue loads without restarting the song (as for a radio), so it starts over and plays,
+        // as a tapped song does.
+        if (same && /^TLGG/.test(list)) {
+            setTimeout(function () {
+                if (currentVideoId() !== id) return;
+                var p = hookedPlayer || findPlayer();
+                try { if (p && typeof p.seekTo === 'function') p.seekTo(0, true); } catch (e) {}
+                resumeVideo(findVideo());
+            }, SAME_SONG_RESTART_MS);
+        }
         return 'ok';
     }
+    var SAME_SONG_RESTART_MS = 400;
 
     function resumeAfterAdvance(video) {
         if (!lastAdvanceAt) return;

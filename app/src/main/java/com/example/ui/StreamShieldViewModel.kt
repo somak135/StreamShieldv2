@@ -5392,7 +5392,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
      * finish) asked for again in the normal player stays one, with the names it had. A smart
      * download of a music video is no song (ScrobbleRule.isArtTrackChannel) and stays none.
      */
-    private fun enqueueDownload(target: DownloadTarget, height: Int, quiet: Boolean = false) {
+    private fun enqueueDownload(target: DownloadTarget, height: Int) = enqueueDownload(target, height, quiet = false)
+
+    /** [quiet]: no banner (a playlist's Download shows one for all its songs). */
+    private fun enqueueDownload(target: DownloadTarget, height: Int, quiet: Boolean) {
         val audioOnly = height == 0
         val id = OfflineItemEntity.idFor(target.videoId, audioOnly)
         val app = getApplication<Application>()

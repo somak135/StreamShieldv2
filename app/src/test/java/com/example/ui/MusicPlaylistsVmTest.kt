@@ -161,17 +161,17 @@ class MusicPlaylistsVmTest {
     fun `the You tab's Liked videos leave songs out`() {
         val vm = newViewModel()
         runBlocking {
-            repo.rememberVideo("likedSongX1", "Song", chan, "Artist", 200, 0, isMusic = true)
-            repo.rememberVideo("likedVidX01", "Video", chan, "Channel", 600, 0, isMusic = false)
-            repo.toggleBuiltIn(BuiltInPlaylist.LIKED, "likedSongX1", currentlyIn = false)
-            repo.toggleBuiltIn(BuiltInPlaylist.LIKED, "likedVidX01", currentlyIn = false)
+            repo.rememberVideo("lvSongX0001", "Song", chan, "Artist", 200, 0, isMusic = true)
+            repo.rememberVideo("lvVideoX001", "Video", chan, "Channel", 600, 0, isMusic = false)
+            repo.toggleBuiltIn(BuiltInPlaylist.LIKED, "lvSongX0001", currentlyIn = false)
+            repo.toggleBuiltIn(BuiltInPlaylist.LIKED, "lvVideoX001", currentlyIn = false)
         }
         val likedId = runBlocking { repo.builtInPlaylistId(BuiltInPlaylist.LIKED) }
         var shown: List<String> = emptyList()
         val job = vm.viewModelScope.launch { vm.playlistItemsFlow(likedId).collect { list -> shown = list.map { it.videoId } } }
-        settle({ "likedVidX01" in shown })
-        assertTrue("likedVidX01" in shown)
-        assertTrue("likedSongX1" !in shown)
+        settle({ "lvVideoX001" in shown })
+        assertTrue("lvVideoX001" in shown)
+        assertTrue("lvSongX0001" !in shown)
         job.cancel()
     }
 }

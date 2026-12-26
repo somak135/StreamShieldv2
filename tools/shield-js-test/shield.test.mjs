@@ -2090,6 +2090,12 @@ console.log('Opening a song inside the loaded YouTube Music page');
     check("a song of a temporary list opens at its place in the list (index 0-based in YouTube Music's endpoint)",
         listed[0].videoId === 'sixth123456' && listed[0].playlistId === 'TLGGzGbEh0dHiuMyNjEyMjAyNg' && listed[0].index === 2 &&
             listed[1].index === undefined, listed);
+    // The song already playing, into one of the app's playlists: YouTube Music ignores a navigation
+    // to the song playing that names an index, so none is sent (the song finds its place).
+    await open('https://music.youtube.com/watch?v=seventh1234&list=TLGGzGbEh0dHiuMyNjEyMjAyNg&index=2');
+    const again = await page.evaluate(() => window.__navigations.slice(-1)[0]);
+    check('the song already playing goes into a temporary list without an index', again.videoId === 'seventh1234' &&
+        again.playlistId === 'TLGGzGbEh0dHiuMyNjEyMjAyNg' && again.index === undefined, again);
     check('a YouTube video from the YouTube Music page is loaded instead', (await open('https://m.youtube.com/watch?v=other123456')) === 'no');
     await context.close();
 }
