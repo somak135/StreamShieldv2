@@ -2915,7 +2915,8 @@
     // (player-page-ui-state TABS_VIEW and is-tabs-view on ytmusic-player-page; the player shrinks
     // to a bar at the top). The app's Back lets the panel down first (the next Back minimizes as
     // before), and a song the app opens or shows again comes with the player view, not a panel
-    // left up from earlier (the app asks when the page goes under its tabs and when it shows).
+    // left up from earlier (the app asks when the page goes under its tabs, when it shows, and
+    // before it opens a song in this page). The page itself never asks.
     // Let down as the page's own UI does it: a tap on that bar at the top (the player page's
     // onTopPlayerBarClick), else the transition its drag handle ends in. Both change the state at
     // once, so the answer says whether the panel is down now (false: nothing was up, or the page
@@ -8389,7 +8390,7 @@
             return quickMusicBack();
         },
         // YouTube Music's Up next / Lyrics / Related panel pulled up over the song screen goes
-        // down to the player view ([why]: 'back', 'shown', 'hidden'). True when it was up and is
+        // down to the player view ([why]: 'back', 'shown', 'hidden', 'open'). True when it was up and is
         // down now; false anywhere else (the app's Back then does what it does without a panel).
         closeMusicPanel: function (why) {
             return closeMusicPanel(why);

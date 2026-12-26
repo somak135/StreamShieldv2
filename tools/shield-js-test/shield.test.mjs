@@ -2078,13 +2078,31 @@ console.log('SponsorBlock: categories, Skip / Button / Off, Undo, seek-bar marks
         window.__calls = [];
         window.__toView('TABS_VIEW');
         const hidden = window.__streamShield.closeMusicPanel('hidden');
-        // A panel pulled up after the song showed is the user's: nothing pulls it down by itself.
-        window.__toView('TABS_VIEW');
-        return { hidden, calls: window.__calls, still: document.querySelector('ytmusic-player-page').getAttribute('player-page-ui-state') };
+        return { hidden, calls: window.__calls };
     });
     check('music panel: a song shown again (the page under the tabs, then shown) comes with the player view',
         r.hidden === true && r.calls.join() === 'top bar', r);
-    check('music panel: one pulled up afterwards stays up', r.still === 'TABS_VIEW', r);
+    // A panel pulled up after the song showed is the user's: the page itself never pulls it down
+    // (its heartbeat, media events and state reports, a song tapped in the page). Only the app's
+    // calls do (Back, the page covered or shown, an open of the app's; tested in MusicPanelTest).
+    r = await page.evaluate(async () => {
+        window.__calls = [];
+        window.__toView('TABS_VIEW');
+        const v = document.querySelector('video');
+        for (const type of ['pause', 'playing', 'timeupdate', 'seeked', 'ratechange']) v.dispatchEvent(new Event(type));
+        const a = document.createElement('a');
+        a.href = '/watch?v=zyxwvut9876';
+        a.addEventListener('click', (e) => e.preventDefault());
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.__streamShield.setConfig && window.__streamShield.setConfig({ nativePull: true, pageFull: true });
+        await new Promise((res) => setTimeout(res, 3300));   // two heartbeats (1.5 s)
+        return { calls: window.__calls, still: document.querySelector('ytmusic-player-page').getAttribute('player-page-ui-state'),
+            closed: window.__streamShield.internals.musicPanel().closed };
+    });
+    check('music panel: one pulled up afterwards stays up (heartbeats, media events, a tap in the page)',
+        r.still === 'TABS_VIEW' && r.calls.length === 0 && r.closed === 2, r);
     r = await page.evaluate(() => {
         const pp = document.querySelector('ytmusic-player-page');
         pp.removeAttribute('player-page-open');

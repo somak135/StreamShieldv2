@@ -317,6 +317,10 @@ class BrowserController(
         // A queued video the app opens by itself: the page starts it although nobody tapped it
         // there, also after the user paused the last one (shield.js openInPage's second argument).
         val how = if (autoStart) ", 'app queue'" else ""
+        // A song the app opens comes with the player view, also when the song screen is showing
+        // already (a shared link, the widget's Play last): YouTube Music keeps a pulled-up Up next
+        // panel across in-page opens. Before the open, in the same order on the page.
+        if (musicSong) collapseMusicPanel("open")
         webView.evaluateJavascript(
             "window.__streamShield && window.__streamShield.openInPage ? window.__streamShield.openInPage(${JSONObject.quote(url)}$how) : 'no'"
         ) { result ->
@@ -763,8 +767,9 @@ class BrowserController(
     /**
      * A song the app opens or shows again comes with YouTube Music's player view: an Up next /
      * Lyrics / Related panel left pulled up goes down when the page goes under the tabs (unseen)
-     * and, should it still be up, when it shows ([why]: "hidden" / "shown"). A panel pulled up while
-     * the song screen shows is left alone.
+     * and, should it still be up, when it shows ([why]: "hidden" / "shown"), and before the app opens
+     * a song inside the loaded page ("open", [open]: the song screen may be showing already). A
+     * panel pulled up while the song screen shows is left alone (nothing else asks; MusicPanelTest).
      */
     private fun collapseMusicPanel(why: String) {
         if (destroyed || webView.url?.startsWith(MUSIC_HOME_URL) != true) return

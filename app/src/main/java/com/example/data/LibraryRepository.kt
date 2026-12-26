@@ -153,12 +153,23 @@ class LibraryRepository(
         durationSec: Int,
         isMusic: Boolean,
         newSession: Boolean,
-        live: Boolean = false
+        live: Boolean = false,
+        /** A download playing: a song keeps the length it has (YouTube Music's), as [keepsNames]. */
+        fromDownload: Boolean = false
     ): WatchEntryEntity? {
         if (videoId.isBlank()) return null
         val time = now()
         val old = dao.getWatchEntry(videoId)
-        val duration = if (live) 0 else if (durationSec > 0) durationSec else old?.durationSec ?: 0
+        // History reads the watch row's length first: a download's file length (often a second
+        // off) must not replace a song's, or You > History and the Music tab's history shelves
+        // show it shorter after a play from Downloads. The video row's length fills a new entry.
+        val keptLength = if (fromDownload) {
+            val video = dao.getVideo(videoId)
+            if (isMusic || old?.isMusic == true || video?.isMusic == true) {
+                old?.durationSec?.takeIf { it > 0 } ?: video?.durationSec?.takeIf { it > 0 }
+            } else null
+        } else null
+        val duration = if (live) 0 else keptLength ?: if (durationSec > 0) durationSec else old?.durationSec ?: 0
         val fraction = if (duration > 0) (positionSec.toFloat() / duration).coerceIn(0f, 1f) else 0f
         val entry = WatchEntryEntity(
             videoId = videoId,

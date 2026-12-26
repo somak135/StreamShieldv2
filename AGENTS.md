@@ -1802,7 +1802,8 @@ installs on a phone over USB.
   from there and from Liked songs are Music tab downloads (`musicTabDownloadTarget`, `fromMusicTab =
   true`; the owner's surface rule, 26 Dec 2026: what is done in the Music tab is YouTube Music's), and
   a download played never renames a song's library row (`LibraryRepository.keepsNames`: only blanks
-  are filled; with YouTube's names it renamed the song in every list and moved its length a second). Keep `enqueueDownload(DownloadTarget,
+  are filled; with YouTube's names it renamed the song in every list and moved its length a second;
+  `recordProgress(fromDownload)` keeps the watch row's length too, which History reads first). Keep `enqueueDownload(DownloadTarget,
   Int)`: tests reach it by reflection. Playback is in YouTube Music's own queue: `TemporaryListClient`
   asks `www.youtube.com/watch_videos?video_ids=...&title=...` (no cookies; ids and name go to YouTube)
   for a temporary `TLGG` list and opens it at the tapped song; it is a real list there (Up next,
@@ -1865,8 +1866,10 @@ installs on a phone over USB.
   before the swipe and `dumpsys gfxinfo <pkg> framestats`. With Up next / Lyrics / Related pulled up
   (TABS_VIEW) Back first lets the panel down (`backOnMusicPage`, shield.js `closeMusicPanel`: the player
   page's own `polymerController.onTopPlayerBarClick()`, the tap on the bar above the panel), and the panel
-  is let down when the page goes under the tabs or shows (`playerPageCovered`), so a song the app opens
-  or expands shows the player view (YouTube Music keeps TABS_VIEW across in-page opens).
+  is let down when the page goes under the tabs or shows (`playerPageCovered`) and before `open` opens a
+  song inside the loaded page (a link or the widget while the song screen shows), so a song the app opens
+  or expands shows the player view (YouTube Music keeps TABS_VIEW across in-page opens). Nothing else
+  asks (`MusicPanelTest`): a panel the user pulls up while the song screen shows stays up.
 
 ## Verifying changes
 

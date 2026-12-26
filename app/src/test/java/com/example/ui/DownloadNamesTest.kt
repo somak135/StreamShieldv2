@@ -188,6 +188,9 @@ class DownloadNamesTest {
             assertEquals(listOf("Bohemian Rhapsody", "Queen", "UCq"), listOf(it.title, it.channelName, it.channelId))
             assertEquals(360, it.durationSec)
         }
+        // History reads the watch row's length first: it keeps the song's too.
+        assertEquals(360, runBlocking { watchDao.getWatchEntry("dlplayAAAA1") }!!.durationSec)
+        assertEquals(360, runBlocking { library.recentHistory(10) }.first { it.videoId == "dlplayAAAA1" }.durationSec)
     }
 
     @Test

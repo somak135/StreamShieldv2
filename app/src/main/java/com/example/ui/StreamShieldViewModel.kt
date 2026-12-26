@@ -1943,7 +1943,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                     fromDownload = snapshot.isOffline
                 )
             }
-            val written = library.recordProgress(snapshot.videoId, position, duration, snapshot.isMusic, newSession, live = snapshot.isLive)
+            val written = library.recordProgress(
+                snapshot.videoId, position, duration, snapshot.isMusic, newSession, live = snapshot.isLive,
+                fromDownload = snapshot.isOffline
+            )
             // After the write: it is the change the push carries. Only a stop another device
             // could offer: a song, a Short, a video that ended or the moment between two videos
             // (each track of background listening) waits for the next regular sync.

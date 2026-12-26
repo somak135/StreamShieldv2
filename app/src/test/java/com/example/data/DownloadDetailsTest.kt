@@ -59,6 +59,31 @@ class DownloadDetailsTest {
     }
 
     @Test
+    fun `a download keeps a song's watched length`() = runBlocking {
+        fun watch(id: String) = runBlocking { db.libraryDao().getWatchEntry(id)!! }
+        // Played on YouTube Music (2:00), then from Downloads (the file says 1:59).
+        repo.rememberVideo("song0000004", "DURA!", "UCd", "Daddy Yankee", 120, 0, isMusic = true)
+        repo.recordProgress("song0000004", 30, 120, isMusic = true, newSession = true)
+        repo.recordProgress("song0000004", 119, 119, isMusic = true, newSession = true, fromDownload = true)
+        assertEquals(120, watch("song0000004").durationSec)
+        assertEquals(2, watch("song0000004").playCount)
+        // First played from Downloads: the song row's length, not the file's.
+        repo.rememberVideo("song0000005", "Song", "UCs", "Singer", 200, 0, isMusic = true)
+        repo.recordProgress("song0000005", 10, 199, isMusic = false, newSession = true, fromDownload = true)
+        assertEquals(200, watch("song0000005").durationSec)
+        // No length known anywhere: the file's.
+        repo.recordProgress("song0000006", 10, 150, isMusic = true, newSession = true, fromDownload = true)
+        assertEquals(150, watch("song0000006").durationSec)
+        // A video's download and YouTube Music's page itself update the length as before.
+        repo.rememberVideo("video000002", "Video", "UCv", "Channel", 600, 0, isMusic = false)
+        repo.recordProgress("video000002", 10, 600, isMusic = false, newSession = true)
+        repo.recordProgress("video000002", 10, 601, isMusic = false, newSession = true, fromDownload = true)
+        assertEquals(601, watch("video000002").durationSec)
+        repo.recordProgress("song0000004", 30, 121, isMusic = true, newSession = false)
+        assertEquals(121, watch("song0000004").durationSec)
+    }
+
+    @Test
     fun `a video's download updates as before`() = runBlocking {
         // A video (not music) downloaded: YouTube's names either way, the file's length.
         repo.rememberVideo("video000001", "Old title", "UCv", "Channel", 600, 0, isMusic = false)
