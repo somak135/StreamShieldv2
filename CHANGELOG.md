@@ -31,6 +31,9 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **Music keeps playing while you search.** Opening a YouTube Music search result, an artist,
+  album or playlist page while a song plays no longer pauses the song or hides its controls: the
+  page opens inside YouTube Music, with its player bar at the bottom.
 - **Fixes from testing.** The floating video card sideways shows the video itself and stays at most
   30 % of the screen high. A video or song that cannot load offline shows the app's own "No
   connection" notice with Retry, and loads by itself when you are back online. Deleting a finished

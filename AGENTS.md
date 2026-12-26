@@ -420,6 +420,33 @@ installs on a phone over USB.
   started (state -1 or 5, not a pause) is started once it can play. The emulator's slowed
   mobile data (`adb emu network speed umts/edge`) stalled far below its nominal speed (2 KB in
   20 s), probably QUIC through the emulator; do not trust it for comparisons.
+- **YouTube Music pages open inside the loaded page too** (26 Dec 2026, the owner's report from
+  build 51: a search result paused the song a moment and it came back without its bottom bar; on
+  the emulator the song stopped and its mini-player closed). Loading a music.youtube.com address
+  ends the website and its song. With a finished YouTube Music page in the player page, the Music
+  tab's search, suggestion and recent-search taps, artist taps (`openMusicArtist`, Recap, Speed
+  dial), album and playlist taps (`openYtmItem`) and pasted music page links go through
+  `BrowserController.openMusicPage` → shield.js `openMusicPage(url)` ('ok' / 'same' / 'no'): a
+  `yt-navigate` with YouTube Music's own endpoints (`searchEndpoint {query}`; `browseEndpoint
+  {browseId}` with `browseEndpointContextSupportedConfigs.browseEndpointContextMusicConfig.pageType`
+  for artist / album / playlist pages; read from its links over CDP, its search box navigates
+  internally and sends no DOM event). The song keeps playing with YouTube Music's own player bar;
+  artist pages end up at `/@handle`. YouTube Music sends `/youtubei/v1/search|browse` ~10 ms after
+  the event but moves the address only when the answer arrives (~1 s on Wi-Fi), so the fallback
+  watches the request, not the address (`musicPageGoing()`: yes / waiting / failed / network / no,
+  from the player page's fetch wrapper; `browser/MusicPageOpen.kt`): it loads the address (restarting
+  the playing song) only when after 1.5 s nothing went, on an error answer, on no answer while
+  online, when the network comes back (up to 5 min) or after a minute on the way; before that it
+  asks inside the page once more (`openMusicPage(url, true)`). Offline, YouTube Music's failed
+  search still moves the address over the old results and never asks again, hence the second ask.
+  A separate bridge entry from `openInPage`, so `config.hold` (downloads standing in) stays. Still
+  loaded as before: a YouTube video in the player page (it stops), nothing loaded yet, a page
+  still loading or a load error being retried. Back from a page opened this way goes to the music
+  home (the visit starts there); search recording, the 60 s unrecorded artist search, `revisit`,
+  `MusicMinimize` and the swipe are unchanged; expanding YouTube Music's bar pushes `/watch`, so the
+  down arrow and swipe go back to the page. An earlier song open still looked after is dropped,
+  and a closed mini-player stays closed (its mark is cleared only when the page is loaded,
+  `onPlayerPageReplaced`).
 - **Live floating mini-player** (`ui/components/FloatingPlayer.kt`, `floatProgress` in
   `MainActivity`). A minimized YouTube video (web playback, a /watch or /live page, not a song,
   download, Short or a closed one: `canFloat`) is not hidden under the tabs: the player page stays
