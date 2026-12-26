@@ -408,6 +408,20 @@ installs on a phone over USB.
   `ComponentActivity`, plus the ViewModel); a shadow extending `ShadowWebView` records every
   `evaluateJavascript` call (`ScriptLogWebView` in `PagePushTest`; Robolectric's own keeps only the
   last).
+- **Unit tests hung for good on Windows** (found 26 Dec 2026; `ContinueVmTest.setUp`, later
+  `MusicPageRouteTest`, every thread idle). Robolectric keeps statics from test to test, so the
+  app's one DataStore lived on from the first test. DataStore runs an edit's transform in the
+  caller's context while holding its write lock, and the ViewModel's start writes a preference from
+  the main thread (`dropRemovedSettings`): when a test ended before that main-looper task ran,
+  Robolectric emptied the looper, the task was lost, the lock stayed held, and the next preference
+  write in any later test waited forever (a race: a busy PC loses it, GitHub's runner had not yet).
+  `PendingPrefsWriteTest` reproduces it. Now `FreshAppSingletons` (a Robolectric
+  `TestEnvironmentLifecyclePlugin` in `META-INF/services`) gives every Robolectric test a fresh
+  DataStore (`PreferencesStore.resetForTests`), database, sync engine, lyrics service and channel
+  pictures file before its Application is made; add any new process-wide singleton there. Guards:
+  `HangGuard` (a rule in every test that builds a ViewModel or BrowserController; add it to new
+  ones) fails a test after 2 minutes with a thread dump, and Gradle stops a test task after 30
+  minutes. JUnit's own `Timeout` rule moves the test off Robolectric's main thread: do not use it.
 - **YouTube Music songs open inside the loaded page too** (December 2026). With YouTube Music
   loaded in the player page, `open` asks it to navigate itself (`openInPage` → the `yt-navigate`
   event its own links send, with a `watchEndpoint`: `videoId`, `playlistId` from `&list=`,

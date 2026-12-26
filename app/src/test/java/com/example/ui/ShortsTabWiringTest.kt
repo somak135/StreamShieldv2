@@ -1,5 +1,7 @@
 package com.example.ui
 
+import com.example.testing.HangGuard
+import org.junit.Rule
 import android.app.Application
 import android.os.Looper
 import androidx.lifecycle.ViewModelProvider
@@ -35,6 +37,9 @@ import java.util.Collections
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ShortsTabWiringTest {
+
+    /** Fails a hung test with a thread dump instead of blocking the run (FreshAppSingletons). */
+    @get:Rule val hangGuard = HangGuard()
 
     private val app: Application get() = ApplicationProvider.getApplicationContext()
     private val commands: MutableList<PlaybackCommand> = Collections.synchronizedList(ArrayList())
