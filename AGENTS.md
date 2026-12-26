@@ -112,11 +112,15 @@ installs on a phone over USB.
   old, out of sync). Its layout changed before release (build 1060 had only `localOnly`): an
   emulator that ran build 1060 must get its version-8 backup back before a newer build is
   installed. Version 10 (25 Dec 2026) adds `offline_items.fromMusicTab` (default 0 in the entity
-  and the `ALTER TABLE`). `MIGRATION_9_10` sets 1 for existing smart downloads; existing manual
-  downloads get 0, because nothing tells the Music tab from the normal player. Tap Download on such
-  a song again in the Music tab: the download already there is marked, not fetched again. Versions
-  8-10 are unpublished, so phones on build 49 (database 7) migrate 7 to 10 at once. Installing a
-  version-9 build over version 10 wipes the library.
+  and the `ALTER TABLE`): a download made in the Music tab, which keeps YouTube Music's title and
+  artist (`OfflineDownloader.keptNames`). `MIGRATION_9_10` gives every existing row 0, because
+  nothing tells the Music tab from the normal player. Tap Download on such a song again in the
+  Music tab: the download already there takes the mark and YouTube Music's names, not fetched
+  again. The column came with ListenBrainz (test build 51), which also marked smart downloads;
+  since ListenBrainz was removed (26 Dec 2026) the column is kept (dropping a column needs a table
+  rebuild) and read only for those names, and build 51's marks on smart downloads are left (nothing
+  reads them). Versions 8-10 are unpublished, so phones on build 49 (database 7) migrate 7 to 10 at
+  once. Installing a version-9 build over version 10 wipes the library.
 - **Reviewed rules.** `SmartRule`, `ForYouRule` and `MusicForYouRule` implement rules the owner
   reviewed; their KDoc is the specification. Change them only with the owner's agreement, and keep their tests in step.
 - **Gradle.** Keep the `signingConfigs` blocks in `app/build.gradle.kts` unchanged; AI Studio
@@ -765,62 +769,16 @@ installs on a phone over USB.
   `navigationEndpoint.searchEndpoint.query`) and a second section of artist and song rows that the
   app does not show. `parseSuggestions` is tested on a saved answer
   (`app/src/test/resources/search/ytm_suggestions_dua.json`).
-- **ListenBrainz scrobbling** (`scrobble/`, Settings -> ListenBrainz, off until the user turns it on
-  and pastes their token; owner's decisions, 25 Dec 2026). `ScrobbleRule`'s KDoc is the
-  specification: songs only: YouTube Music's page, and downloads from YouTube Music's side of the
-  app (`offline_items.fromMusicTab`: the Download button on YouTube Music's page in the player,
-  Quick picks, the up-next cache, and smart downloads on an "Artist - Topic" channel;
-  `WebVideoState.isListenBrainzSong`). Never
-  videos in the normal player, never a music video downloaded there (its YouTube title, the
-  uploader as artist), never Shorts. `isSong` (widget, Recap, recommendations, lyrics, the offline
-  stand-in) is unchanged: every music download is still music.
-  30 s to 15 min long, counted once per play at half the song or 4 minutes of real
-  listening (`consumePlayLog`'s `listened`), `listened_at` = the play's start, the artist without
-  " - Topic", no `origin_url` (no YouTube link is sent), no `recording_msid`, `submission_client`
-  StreamShield. "Send what's playing now" is off by default. Nothing is recorded while history is
-  paused; clearing the history clears the queue.
-  - **ScrobbleTracker** holds ListenBrainz's idea of a play (`play_events` rows are unchanged). The
-    same song taken over by another player near its last position (-5 s to +60 s, within 10
-    minutes) is one play with its first `listened_at` (`ScrobbleRule.continues`); a jump from the
-    last 30 s back to the first 30 s is a repeat that counts again (`repeats`). Repeats count again,
-    and downloaded music videos count only when downloaded in the Music tab (both the owner's
-    decisions, 25 Dec 2026).
-  - **Downloads and the song mark.** A download made in the Music tab keeps the title and artist
-    YouTube Music showed (`OfflineDownloader.keptNames`; the file is still named after YouTube's
-    title); smart downloads and other downloads carry NewPipe's (YouTube's) names. The mark only
-    goes from 0 to 1 for a row (`enqueueDownload`): tapping Download again in the Music tab on a
-    finished download marks it and takes YouTube Music's names without fetching it again; asking
-    again in the normal player never clears it. While downloads stand in for YouTube Music, the
-    song that was playing keeps the page's title and artist (`fallbackResumedSong`), so its play
-    continues and counts once, whichever download stands in.
-  - **Smart downloads** (owner's decision, 25 Dec 2026: only songs, so the public record stays
-    right). Smart downloads also pick music videos (library music, YouTube's related lists, music or
-    VEVO channels' uploads) and are saved under NewPipe's YouTube names, so one counts only on
-    YouTube's "Artist - Topic" channel, the Art Tracks that carry the song's own title
-    (`ScrobbleRule.isArtTrackChannel`; "Various Artists - Topic" compilations excluded). The mark
-    is set when the song is chosen (the candidate's channel) and again when it is saved
-    (`OfflineDao.markDone`, NewPipe's uploader); a fetch writes only to a row still of the kind it
-    fetches, so a smart download replaced by a manual one meanwhile keeps the manual row's names.
-    `OfflineDao.markSmartSongs()` fixed rows the first version-10 migration marked alike, once per
-    install (`offline_fixes`). `SmartRule` is untouched. The up-next cache stays a song (YouTube
-    Music's queue names; `UpNextCache.named`).
-  - **Token.** Kept in `listenbrainz.xml` (out of backups and transfers, never logged), saved only
-    after Check token succeeds. `ListenBrainzClient.cleanToken` drops spaces and invisible
-    characters (NBSP, U+200B, U+FEFF, U+200E); anything else outside printable ASCII makes the token
-    "unknown" with no request (an odd pasted character once crashed building the header). The
-    OkHttp request is built inside the `try`. `CrashReports.redact` also replaces UUID-shaped values
-    (the token's form).
-  - **Queue and sender.** Listens wait in `noBackupFilesDir/listenbrainz_queue.jsonl`
-    (`ScrobbleQueue`: 5000 at most, written 3 s after a change) and go out from one unique
-    WorkManager job (`ListenBrainzWorker`: network, APPEND_OR_REPLACE, backoff from 5 min) in
-    batches of 50 at least 1.1 s apart (`ListenBrainzSender`: 400 -> resent one by one, only refused
-    ones dropped; 401 -> "ListenBrainz signed you out", queue kept; 429 / 5xx -> retry). Before
-    every call the sender asks `stillAllowed`: ListenBrainz is on (read live), the token is the
-    same and the user is not signed out, else it stops (`Outcome.STOPPED`). Turning it off or
-    removing the token calls `ListenBrainzWorker.cancel()`; the queue does not enqueue while signed
-    out.
-  - Test builds: `-PlistenBrainzBaseUrl=http://10.0.2.2:8767` (`BuildConfig.LISTENBRAINZ_BASE_URL`,
-    debug and `-PwebviewDebug` builds only). Never test with a real account.
+- **ListenBrainz scrobbling was removed** (26 Dec 2026, the owner's decision: it needs an account
+  token, and ListenBrainz listening histories are public). It was in test build 51 only.
+  `data/ListenBrainzCleanup.kt` runs at every start (`StreamShieldApplication.onCreate`, four file
+  checks when nothing is there) and removes what it left: the token store `listenbrainz.xml`, the
+  waiting listens `noBackupFilesDir/listenbrainz_queue.jsonl` (and its `.tmp`), a one-time fix's flag
+  (`offline_fixes.xml`) and the sender's unique work `listenbrainz_send` (a run that starts before
+  the cancel finds no worker class: WorkManager marks it failed, no crash); `dropRemovedSettings`
+  drops its two switches, and a backup that names them restores without them. `listenbrainz.xml`
+  stays excluded from Android's backups until then. `isSong` (widget, Recap, recommendations,
+  lyrics, the offline stand-in) and `play_events` were never ListenBrainz's and are unchanged.
 - **Music Recap** (`recap/`, December 2026, owner's decisions of 25 Dec; `MusicRecapRule`'s KDoc is
   the specification). The Music tab's chart icon opens it over the music home (like Explore's
   pages): a calendar month or year in the phone's time zone, from this phone's music plays only

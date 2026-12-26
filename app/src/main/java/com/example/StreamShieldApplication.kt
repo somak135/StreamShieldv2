@@ -2,6 +2,7 @@ package com.example
 
 import android.app.Application
 import android.content.Context
+import com.example.data.ListenBrainzCleanup
 import com.example.data.UploadAlertWorker
 import com.example.diagnostics.CrashReports
 import com.example.recap.RecapTestSeed
@@ -23,6 +24,8 @@ class StreamShieldApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // What ListenBrainz (test build 51, removed again) left: four file checks when nothing is there.
+        ListenBrainzCleanup.run(this)
         // Test builds only (debug, or -PwebviewDebug=true): one upload alert check on request
         // over adb, and YouTube's feeds "down" on request, for as long as the process lives
         // (UploadAlertWorker.TEST_ACTION, FeedTestSwitch), and the Music Recap's test plays

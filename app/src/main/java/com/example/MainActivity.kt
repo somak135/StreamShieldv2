@@ -1645,7 +1645,6 @@ fun StreamShieldApp(
                 val sponsorDiagnostics by viewModel.sponsorDiagnostics.collectAsStateWithLifecycle()
                 val geminiHasKey by viewModel.geminiHasKey.collectAsStateWithLifecycle()
                 val geminiKeyStatus by viewModel.geminiKeyStatus.collectAsStateWithLifecycle()
-                val listenBrainz by viewModel.listenBrainzUi.collectAsStateWithLifecycle()
                 val hiddenChannels by viewModel.hiddenChannelCount.collectAsStateWithLifecycle()
                 val recStats by viewModel.recStats.collectAsStateWithLifecycle()
                 val syncState by viewModel.syncState.collectAsStateWithLifecycle()
@@ -1706,7 +1705,6 @@ fun StreamShieldApp(
                 LaunchedEffect(Unit) {
                     viewModel.loadRecStats()
                     viewModel.loadUploadAlertStatus()
-                    viewModel.loadListenBrainzQueue()
                 }
                 val notificationsAllowed by viewModel.notificationsAllowed.collectAsStateWithLifecycle()
                 val uploadAlertsBlockedDialog by viewModel.uploadAlertsBlockedDialog.collectAsStateWithLifecycle()
@@ -1790,11 +1788,6 @@ fun StreamShieldApp(
                     onOpenSleepTimer = viewModel::openSleepSheet,
                     onSetStillWatching = viewModel::setStillWatchingMinutes,
                     onSetAskLanguage = viewModel::setAskLanguage,
-                    listenBrainz = listenBrainz,
-                    onToggleListenBrainz = viewModel::toggleListenBrainz,
-                    onToggleListenBrainzNowPlaying = viewModel::toggleListenBrainzNowPlaying,
-                    onCheckListenBrainzToken = viewModel::checkListenBrainzToken,
-                    onRemoveListenBrainzToken = viewModel::removeListenBrainzToken,
                     updateState = updateState,
                     onToggleUpdateChecks = viewModel::toggleUpdateChecks,
                     onToggleNightlyUpdates = viewModel::toggleNightlyUpdates,

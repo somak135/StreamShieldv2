@@ -8,7 +8,6 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
-import com.example.scrobble.ScrobbleRule
 import kotlinx.coroutines.flow.Flow
 
 /*
@@ -52,22 +51,17 @@ data class OfflineItemEntity(
     val smartSection: String,
     val smartRank: Int,
     /**
-     * A song from YouTube Music's side of the app (database version 10): downloaded in the Music
-     * tab (YouTube Music's page in the player, or the Music tab's Quick picks), a smart download
-     * that is a YouTube Music song (on one artist's "Artist - Topic" channel,
-     * [com.example.scrobble.ScrobbleRule.isArtTrackChannel]: set when it is chosen, again when it
-     * is saved under NewPipe's names ([OfflineDao.markDone]), and fixed once for older rows
-     * ([OfflineDao.markSmartSongs])), or a song of the up-next cache (never stored; named by
-     * YouTube Music's queue, or on an Art Track's channel: [com.example.offline.UpNextCache.named]).
-     * ListenBrainz hears only of these downloads (the owner's decision, 25 Dec 2026;
-     * [com.example.scrobble.ScrobbleRule]). A music video downloaded in the normal player, or
-     * picked by smart downloads, is still music ([isMusic]: Music Recap, recommendations, the
-     * music widget, standing in for YouTube Music without a connection), but its title and
-     * channel are YouTube's ("Artist - Song (Official Video)" by the uploader), not a song's.
-     * A download made in the Music tab keeps YouTube Music's title and artist
-     * ([com.example.download.OfflineDownloader.keptNames]). On a download made by hand, once set,
-     * the mark stays: asking for the same download again in the Music tab sets it, asking again
-     * in the normal player does not clear it (StreamShieldViewModel.enqueueDownload).
+     * Downloaded in the Music tab (database version 10): YouTube Music's page in the player, or
+     * the Music tab's Quick picks; also set on a song of the up-next cache (never stored) whose
+     * title and artist both came from YouTube Music's queue ([com.example.offline.UpNextCache.named]).
+     * Such a download keeps the title and artist YouTube Music showed
+     * ([com.example.download.OfflineDownloader.keptNames]); others get YouTube's ("Artist - Song
+     * (Official Video)" by the uploader for a music video). On a download made by hand, once set,
+     * the mark stays: asking for the same download again in the Music tab sets it, asking again in
+     * the normal player does not clear it (StreamShieldViewModel.enqueueDownload). Smart downloads
+     * are not marked: test build 51 marked those on an "Artist - Topic" channel, for a feature
+     * since removed (data/ListenBrainzCleanup.kt); such marks are left and never read (keptNames,
+     * enqueueDownload and [WebVideoState.ofDownload] skip smart rows).
      */
     @ColumnInfo(defaultValue = "0") val fromMusicTab: Boolean = false
 ) {
@@ -158,10 +152,7 @@ interface OfflineDao {
     suspend fun updateStatusOf(id: String, origin: String, status: String, error: String)
 
     /**
-     * A finished download, saved under [title] and [channelName]. [smartSong]: for a smart
-     * download, whether it is a song for ListenBrainz under those names
-     * ([com.example.scrobble.ScrobbleRule.isArtTrackChannel]); other downloads keep their
-     * [OfflineItemEntity.fromMusicTab] (it may have been set meanwhile). Only while the row is
+     * A finished download, saved under [title] and [channelName]. Only while the row is
      * still of [origin], the kind the download was fetched as: a smart download asked for by hand
      * meanwhile became a regular download (its own file, perhaps YouTube Music's names), which
      * this must not overwrite. Returns the rows changed: 0 when the row is gone or changed kind.
@@ -169,8 +160,7 @@ interface OfflineDao {
     @Query(
         "UPDATE offline_items SET status = 'DONE', error = '', location = :location, mimeType = :mimeType, " +
             "qualityLabel = :qualityLabel, totalBytes = :size, downloadedBytes = :size, completedAt = :completedAt, " +
-            "title = :title, channelName = :channelName, durationSec = :durationSec, " +
-            "fromMusicTab = CASE WHEN origin = 'SMART' THEN :smartSong ELSE fromMusicTab END " +
+            "title = :title, channelName = :channelName, durationSec = :durationSec " +
             "WHERE id = :id AND origin = :origin"
     )
     suspend fun markDone(
@@ -183,30 +173,16 @@ interface OfflineDao {
         completedAt: Long,
         title: String,
         channelName: String,
-        durationSec: Int,
-        smartSong: Boolean
+        durationSec: Int
     ): Int
-
-    /**
-     * Smart downloads are songs for ListenBrainz only on one artist's "Artist - Topic" channel
-     * ([ScrobbleRule.ART_TRACK_CHANNEL_SQL], the SQL form of [ScrobbleRule.isArtTrackChannel]).
-     * Fixes rows marked before that rule (the first database version 10 marked every smart
-     * download). Run once (StreamShieldViewModel, behind a flag), so that a later rule marking
-     * smart downloads from another signal is not undone at every start. Returns the rows changed.
-     */
-    @Query(
-        "UPDATE offline_items SET fromMusicTab = " + ScrobbleRule.ART_TRACK_CHANNEL_SQL + " " +
-            "WHERE origin = 'SMART' AND fromMusicTab != " + ScrobbleRule.ART_TRACK_CHANNEL_SQL
-    )
-    suspend fun markSmartSongs(): Int
 
     @Query("UPDATE offline_items SET smartSection = :section, smartRank = :rank WHERE id = :id")
     suspend fun updateSmartRank(id: String, section: String, rank: Int)
 
     /**
-     * A finished download asked for again in the Music tab: the same file becomes a song from
-     * there ([OfflineItemEntity.fromMusicTab]) with YouTube Music's title and artist, as a new
-     * download from there would be (StreamShieldViewModel.enqueueDownload).
+     * A finished download asked for again in the Music tab: the same file is marked as one from
+     * there ([OfflineItemEntity.fromMusicTab]) and takes YouTube Music's title and artist, as a
+     * new download from there would (StreamShieldViewModel.enqueueDownload).
      */
     @Query("UPDATE offline_items SET fromMusicTab = 1, title = :title, channelName = :channelName WHERE id = :id")
     suspend fun markFromMusicTab(id: String, title: String, channelName: String)

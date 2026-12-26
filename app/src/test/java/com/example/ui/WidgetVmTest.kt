@@ -13,9 +13,6 @@ import com.example.data.StreamShieldDatabase
 import com.example.data.UserPreferencesRepository
 import com.example.data.WebVideoState
 import com.example.recommend.ChannelAvatars
-import com.example.scrobble.ListenBrainz
-import com.example.scrobble.ListenBrainzUi
-import com.example.scrobble.ListenBrainzWorker
 import com.example.service.PlaybackCommand
 import com.example.service.PlaybackCommands
 import com.example.widget.MusicWidgetState
@@ -40,7 +37,7 @@ import java.util.Collections
  * The music widget's Play after the app's player had gone (StreamShieldViewModel.playLastSong):
  * the Music tab before any song, a song on YouTube Music opened there, a downloaded song played
  * from the phone (the list read from the database at a cold start), or played where it is when
- * still loaded; and the ListenBrainz token check given a token with characters it cannot hold.
+ * still loaded.
  * (Short test name: Robolectric names its temp folder after it, and Windows paths stop at 260.)
  */
 @RunWith(RobolectricTestRunner::class)
@@ -55,8 +52,6 @@ class WidgetVmTest {
     @Before
     fun setUp() {
         WorkManagerTestInitHelper.initializeTestWorkManager(app)
-        ListenBrainz.resetForTest()
-        ListenBrainzWorker.resetForTest()
         // No SponsorBlock lookups for the made-up songs (nothing leaves the test).
         runBlocking { prefs.setSponsorSkipEnabled(false) }
     }
@@ -66,7 +61,6 @@ class WidgetVmTest {
         scope.cancel()
         stores.forEach { it.clear() }
         runBlocking { prefs.setSponsorSkipEnabled(true) }
-        ListenBrainz.resetForTest()
         ChannelAvatars::class.java.getDeclaredField("file").apply { isAccessible = true }.set(ChannelAvatars, null)
     }
 
@@ -148,22 +142,5 @@ class WidgetVmTest {
         assertEquals("https://music.youtube.com/watch?v=songEEEEEE1", opened.last())
         assertEquals(PlaybackSource.WEB, vm.playbackSource.value)
         assertEquals(1, offline.size)
-    }
-
-    @Test
-    fun `odd token is unknown`() {
-        val vm = newViewModel()
-        settle({ vm.preferencesLoaded.value })
-        var ui = ListenBrainzUi()
-        scope.launch { vm.listenBrainzUi.collect { ui = it } }
-        // A character a token cannot hold (OkHttp throws on it in a header): no request, no crash.
-        vm.checkListenBrainzToken("0f1e2d3c-tokén")
-        settle({ ui.status == ListenBrainzUi.UNKNOWN_TOKEN }, maxMs = 2_000)
-        assertEquals(ListenBrainzUi.UNKNOWN_TOKEN, ui.status)
-        assertEquals("", ListenBrainz.get(app).store.token)
-        // Only invisible characters: nothing left to check.
-        vm.checkListenBrainzToken("\u200b")
-        settle({ ui.status == ListenBrainzUi.UNKNOWN_TOKEN }, maxMs = 500)
-        assertEquals(ListenBrainzUi.UNKNOWN_TOKEN, ui.status)
     }
 }

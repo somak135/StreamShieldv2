@@ -106,6 +106,11 @@ object MusicWidgetRule {
     fun aliveHere(state: MusicWidgetState, pid: Int, processStartedAt: Long): Boolean =
         state.pid == pid && state.updatedAt >= processStartedAt
 
+    /** The artist shown for a song on [channel]: "Artist - Topic" (YouTube's channel for an artist's songs) is "Artist". */
+    fun artistOf(channel: String): String = channel.trim().replace(TOPIC_SUFFIX, "").trim()
+
+    private val TOPIC_SUFFIX = Regex("(^|\\s)-\\s*Topic$")
+
     /**
      * [alive]: [aliveHere]; [serviceRunning]: the playback service runs in this process;
      * [playersHere]: the app's players listen for commands in this process. Android stops a
