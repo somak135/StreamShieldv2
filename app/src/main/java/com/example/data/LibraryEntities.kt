@@ -187,11 +187,57 @@ data class SearchHistoryEntity(
     val lastUsedAt: Long
 )
 
-enum class PlaylistKind { VIDEO, MUSIC }
+/**
+ * A playlist is YouTube's (VIDEO) or YouTube Music's (MUSIC), fixed when it is made and never
+ * mixed ([PlaylistKindRule]).
+ */
+enum class PlaylistKind {
+    VIDEO, MUSIC;
+
+    companion object {
+        /** A stored kind; anything but "MUSIC" (an older or unknown value) is a YouTube list. */
+        fun of(stored: String?): PlaylistKind = if (stored == MUSIC.name) MUSIC else VIDEO
+    }
+}
 
 enum class BuiltInPlaylist(val title: String) {
     WATCH_LATER("Watch later"),
     LIKED("Liked videos")
+}
+
+/**
+ * Which playlists a surface may save to (the owner's decision, 26 Dec 2026: "any playlist to be
+ * either of youtube's or youtube music's -- not mixing the two"). What may go in follows the
+ * surface it is saved from, not whether the video is music: YouTube's surfaces (the video page's
+ * Save, the ⋮ of videos in lists, the You tab) save to YouTube lists only, YouTube Music's (its own
+ * ⋮ menus, the Music tab's song menus, music playlist screens) to YouTube Music lists only.
+ * Watch later is a YouTube list. Liked takes both (YouTube's likes and liked songs; the You tab
+ * shows its videos, the Music tab its songs). Existing playlists keep their stored kind.
+ */
+object PlaylistKindRule {
+    /** True if [playlist] takes a video saved from a surface of [from]'s kind. */
+    fun accepts(playlist: PlaylistEntity, from: PlaylistKind): Boolean = when (playlist.builtIn) {
+        BuiltInPlaylist.LIKED.name -> true
+        null -> PlaylistKind.of(playlist.kind) == from
+        else -> from == PlaylistKind.VIDEO
+    }
+
+    /** The playlists a Save sheet of [kind] lists: its own kind's, plus Watch later on YouTube's ([withWatchLater]). */
+    fun shownIn(lists: List<PlaylistSummary>, kind: PlaylistKind, withWatchLater: Boolean): List<PlaylistSummary> =
+        lists.filter { p ->
+            if (p.builtIn == null) PlaylistKind.of(p.kind) == kind
+            else withWatchLater && kind == PlaylistKind.VIDEO && p.builtIn == BuiltInPlaylist.WATCH_LATER.name
+        }
+
+    /**
+     * The You tab's Playlists row: the built-in lists and YouTube's own (never YouTube Music's).
+     * With [likedVideos] (the Liked list without its songs), Liked shows their number and the first.
+     */
+    fun youTab(lists: List<PlaylistSummary>, likedVideos: List<PlaylistVideo>? = null): List<PlaylistSummary> =
+        lists.filter { it.builtIn != null || PlaylistKind.of(it.kind) == PlaylistKind.VIDEO }.map { p ->
+            if (likedVideos == null || p.builtIn != BuiltInPlaylist.LIKED.name) p
+            else p.copy(itemCount = likedVideos.size, firstVideoId = likedVideos.firstOrNull()?.videoId)
+        }
 }
 
 /** DISLIKED: YouTube's Dislike button on a video (left out of Home, lowers its channel). */
@@ -228,6 +274,13 @@ data class PlaylistVideo(
     val durationSec: Int,
     /** A Short saved or liked in the Shorts tab ([VideoEntity.isShort]): no Play next / Add to queue. */
     val isShort: Boolean = false
+)
+
+/** One song of a YouTube Music playlist, in order, for the Music tab's playlist cards. */
+data class MusicPlaylistEntry(
+    val playlistId: Long,
+    val videoId: String,
+    val durationSec: Int
 )
 
 /** A playlist with its size and first video (for the thumbnail). */

@@ -152,6 +152,7 @@ function bridgeInit(config) {
       onResumeResult: function (s) { window.__bridgeLog.push(['resume', s]); },
       onLikeTap: function (j) { window.__bridgeLog.push(['likeTap', JSON.parse(j)]); },
       onMusicQueue: function (j) { window.__bridgeLog.push(['musicQueue', JSON.parse(j)]); },
+      onMusicQueueFailed: function (j) { window.__bridgeLog.push(['musicQueueFailed', JSON.parse(j)]); },
       onRelatedList: function (j) { window.__bridgeLog.push(['related', JSON.parse(j)]); },
       onUprightFullscreen: function () { window.__bridgeLog.push(['upright']); },
       onUprightCandidate: function () { window.__bridgeLog.push(['uprightCandidate']); },
@@ -266,10 +267,12 @@ function nextResponse(kind) {
         // a sign-in prompt; Save to playlist and Report ask to sign in too.
         const modal = (title) => ({ modalEndpoint: { modal: { modalWithTitleAndButtonRenderer: { title: { runs: [{ text: title }] },
             button: { buttonRenderer: { text: { runs: [{ text: 'Sign in' }] }, navigationEndpoint: { signInEndpoint: { hack: true } } } } } } } });
-        const menu = (liked) => ({ menuRenderer: { items: [
+        const menu = (liked, videoId) => ({ menuRenderer: { items: [
             { menuNavigationItemRenderer: { text: { runs: [{ text: 'Start mix' }] }, icon: { iconType: 'MIX' },
-                navigationEndpoint: { watchEndpoint: { videoId: 'abc123def45', playlistId: 'RDAMVMabc123def45' } } } },
-            { menuServiceItemRenderer: { text: { runs: [{ text: 'Play next' }] }, icon: { iconType: 'QUEUE_PLAY_NEXT' } } },
+                navigationEndpoint: { watchEndpoint: { videoId, playlistId: 'RDAMVM' + videoId } } } },
+            { menuServiceItemRenderer: { text: { runs: [{ text: 'Play next' }] }, icon: { iconType: 'QUEUE_PLAY_NEXT' },
+                serviceEndpoint: { queueAddEndpoint: { queueTarget: { videoId, onEmptyQueue: { watchEndpoint: { videoId } } },
+                    queueInsertPosition: 'INSERT_AFTER_CURRENT_VIDEO' } } } },
             { toggleMenuServiceItemRenderer: { defaultText: { runs: [{ text: 'Zu Lieblingssongs hinzufügen' }] }, defaultIcon: { iconType: 'FAVORITE' },
                 defaultServiceEndpoint: modal('Like this song'), toggledText: { runs: [{ text: 'Remove from liked songs' }] },
                 toggledIcon: { iconType: 'UNFAVORITE' }, isToggled: liked } },
@@ -277,16 +280,49 @@ function nextResponse(kind) {
                 toggledIcon: { iconType: 'LIBRARY_SAVED' } } },
             { menuNavigationItemRenderer: { text: { runs: [{ text: 'Save to playlist' }] }, icon: { iconType: 'ADD_TO_PLAYLIST' },
                 navigationEndpoint: modal('Save this for later') } },
+            { menuNavigationItemRenderer: { text: { runs: [{ text: 'Go to artist' }] }, icon: { iconType: 'ARTIST' },
+                navigationEndpoint: { browseEndpoint: { browseId: 'UCartist0000000000000009' } } } },
             { menuServiceItemRenderer: { text: { runs: [{ text: 'Report' }] }, icon: { iconType: 'FLAG' }, serviceEndpoint: modal('Need to report the video?') } }
         ] } });
         const song = (videoId, selected) => ({ playlistPanelVideoRenderer: { videoId, selected,
-            title: { runs: [{ text: 'Song ' + videoId }] }, menu: menu(false),
+            title: { runs: [{ text: 'Song ' + videoId }] }, menu: menu(false, videoId),
+            shortBylineText: { runs: [{ text: 'Artist ' + videoId, navigationEndpoint: { browseEndpoint: { browseId: 'UCartist0000000000000007' } } }] },
+            lengthText: { runs: [{ text: '3:21' }] },
             navigationEndpoint: { watchEndpoint: { videoId, playlistId: 'RDAMVMabc123def45' } } } });
+        // A search result's song row (musicResponsiveListItemRenderer): title, then "Song • 2:45"
+        // with the artist linked in another layout.
+        const row = { musicResponsiveListItemRenderer: { playlistItemData: { videoId: 'rowSong0001' }, menu: menu(false, 'rowSong0001'),
+            flexColumns: [
+                { musicResponsiveListItemFlexColumnRenderer: { text: { runs: [{ text: 'Row song' }] } } },
+                { musicResponsiveListItemFlexColumnRenderer: { text: { runs: [{ text: 'Song' }, { text: ' \u2022 ' },
+                    { text: 'Row Artist', navigationEndpoint: { browseEndpoint: { browseId: 'UCrowartist0000000000001' } } }, { text: ' \u2022 ' }, { text: '2:45' }] } } }
+            ] } };
         return { responseContext: {}, contents: { singleColumnMusicWatchNextResultsRenderer: { tabbedRenderer: {
             watchNextTabbedResultsRenderer: { tabs: [{ tabRenderer: { content: { musicQueueRenderer: { content: {
                 playlistPanelRenderer: { playlistId: 'RDAMVMabc123def45', contents: [song('abc123def45', true),
                     { playlistPanelVideoWrapperRenderer: { primaryRenderer: song('nextSong001', false) } }] } } } } } }] } } } },
-            playerOverlays: { playerOverlayRenderer: { actions: [menu(true)] } } };
+            playerOverlays: { playerOverlayRenderer: { actions: [menu(true, 'abc123def45')] } },
+            results: { musicShelfRenderer: { contents: [row] } } };
+    }
+    if (kind === 'music-queue-save') {
+        // Up next's header as the live site sends it signed out (26 Dec 2026): "Playing from
+        // <list>" and a "Save" chip that opens a sign-in modal (next to saveQueueToPlaylistCommand).
+        // The second chip stands for one that does not ask to sign in (signed in, or another chip).
+        const chip = (text, endpoint) => ({ chipCloudChipRenderer: { style: { styleType: 'STYLE_TRANSPARENT' }, text: { runs: [{ text }] },
+            navigationEndpoint: endpoint, icon: { iconType: 'ADD_TO_PLAYLIST' }, uniqueId: text } });
+        const signIn = { modalEndpoint: { modal: { modalWithTitleAndButtonRenderer: { title: { runs: [{ text: 'Für später speichern' }] },
+            button: { buttonRenderer: { text: { runs: [{ text: 'Anmelden' }] }, navigationEndpoint: { signInEndpoint: { hack: true } } } } } } },
+            saveQueueToPlaylistCommand: {} };
+        return { responseContext: {}, contents: { singleColumnMusicWatchNextResultsRenderer: { tabbedRenderer: {
+            watchNextTabbedResultsRenderer: { tabs: [{ tabRenderer: { content: { musicQueueRenderer: {
+                header: { musicQueueHeaderRenderer: { title: { runs: [{ text: 'Wiedergabe von' }] }, subtitle: { runs: [{ text: 'SS Test Mix' }] },
+                    buttons: [chip('Speichern', signIn), chip('Other', { addToPlaylistEndpoint: { playlistId: 'TLGGzGbEh0dHiuMyNjEyMjAyNg' } })] } },
+                content: { playlistPanelRenderer: { playlistId: 'TLGGzGbEh0dHiuMyNjEyMjAyNg', contents: [] } } } } } }] } } } } };
+    }
+    if (kind === 'music-tlgg' || kind === 'music-tlgg-radio') {
+        // One of the app's playlists played as a temporary list (TLGG...), or YouTube Music's radio of it.
+        const list = kind === 'music-tlgg' ? 'TLGGzGbEh0dHiuMyNjEyMjAyNg' : 'RDAMPLTLGGzGbEh0dHiuMyNjEyMjAyNg';
+        return JSON.parse(JSON.stringify(nextResponse('music-radio')).split('RDAMVMseedSong001').join(list));
     }
     if (kind === 'music') {
         // YouTube Music: the queue in a playlistPanelRenderer, songs wrapped as song/video pairs,
@@ -1320,12 +1356,17 @@ console.log('Speed, SponsorBlock, state reporting');
     const t2 = await page.evaluate(() => document.querySelector('video').currentTime);
     check('segments for a different video are ignored', t2 < 20 && t2 >= 10.5, t2);
 
+    await sleep(600);
+    const beforeSteady = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'state').length);
     await sleep(2500);
     const states = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'state').map((e) => e[1]));
     const last = states[states.length - 1];
     check('state reports video id, title, channel, dimensions', last.videoId === 'abc123def45' && last.title === 'Test video' &&
         last.channel === 'Test Channel' && last.width === 320 && last.height === 180 && last.playing === true, last);
-    check('state is only reported on change (not every tick)', states.length <= 8, states.length);
+    // Every speed change and seek above is reported (the notification's position anchor), but
+    // steady playback with its heartbeat ticks is not.
+    check('state is only reported on change (not every tick)', states.length - beforeSteady <= 1 && states.length <= 16,
+        { steady: states.length - beforeSteady, total: states.length });
     check('diagnostics: load time, start time and ads removed are reported',
         last.loadMs >= 0 && last.startMs >= last.loadMs && last.startMs < 10000 && last.pruned >= 1, last);
 
@@ -2324,6 +2365,19 @@ console.log('Opening a song inside the loaded YouTube Music page');
     await open('https://music.youtube.com/watch?v=fifth123456&t=soon');
     const times = (await page.evaluate(() => window.__navigations.slice(-3))).map((n) => n.startTimeSeconds);
     check("start times read as the app reads them (1m5s is 65 s, start=, nothing unreadable)", times[0] === 65 && times[1] === 90 && times[2] === undefined, times);
+    // One of the app's playlists from its third song: a temporary list, &index= 1-based as in YouTube's links.
+    await open('https://music.youtube.com/watch?v=sixth123456&list=TLGGzGbEh0dHiuMyNjEyMjAyNg&index=3');
+    await open('https://music.youtube.com/watch?v=seventh1234&index=3');
+    const listed = await page.evaluate(() => window.__navigations.slice(-2));
+    check("a song of a temporary list opens at its place in the list (index 0-based in YouTube Music's endpoint)",
+        listed[0].videoId === 'sixth123456' && listed[0].playlistId === 'TLGGzGbEh0dHiuMyNjEyMjAyNg' && listed[0].index === 2 &&
+            listed[1].index === undefined, listed);
+    // The song already playing, into one of the app's playlists: YouTube Music ignores a navigation
+    // to the song playing that names an index, so none is sent (the song finds its place).
+    await open('https://music.youtube.com/watch?v=seventh1234&list=TLGGzGbEh0dHiuMyNjEyMjAyNg&index=2');
+    const again = await page.evaluate(() => window.__navigations.slice(-1)[0]);
+    check('the song already playing goes into a temporary list without an index', again.videoId === 'seventh1234' &&
+        again.playlistId === 'TLGGzGbEh0dHiuMyNjEyMjAyNg' && again.index === undefined, again);
     check('a YouTube video from the YouTube Music page is loaded instead', (await open('https://m.youtube.com/watch?v=other123456')) === 'no');
     await context.close();
 }
@@ -3616,6 +3670,17 @@ console.log('YouTube Music queues (Music tab For you)');
     await fetchNext(page, 'music-radio');
     check('not reported from m.youtube.com', (await queues(page)).length === 0);
     await context.close();
+
+    // The app's own playlists play as temporary lists (TLGG...): the person's choice, not what
+    // YouTube Music plays after a song, so not for Music For you; nor YouTube Music's radio of one.
+    ({ context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=radioSong02'));
+    await fetchNext(page, 'music-tlgg');
+    await fetchNext(page, 'music-tlgg-radio');
+    const tlggUpcoming = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'musicUpcoming').map((e) => e[1]));
+    check("a temporary list (the app's playlist) and its radio are not reported to For you", (await queues(page)).length === 0, await queues(page));
+    check('... but its upcoming songs are (downloads can stand in for them)', tlggUpcoming.length === 2 &&
+        tlggUpcoming[0].list === 'TLGGzGbEh0dHiuMyNjEyMjAyNg' && tlggUpcoming[0].items[0].id === 'radioSong02', tlggUpcoming);
+    await context.close();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -4044,18 +4109,243 @@ async function addMusicSongScreen(page) {
             .tabRenderer.content.musicQueueRenderer.content.playlistPanelRenderer.contents;
         const text = await (await fetch('/youtubei/v1/next?kind=music-menu')).text();
         const parsed = JSON.parse(text);
+        const saveOf = (m) => (m.menuRenderer.items.find((i) => i.menuNavigationItemRenderer && i.menuNavigationItemRenderer.icon.iconType === 'ADD_TO_PLAYLIST') || {})
+            .menuNavigationItemRenderer.ssSong;
         return { first: items(queue[0].playlistPanelVideoRenderer.menu),
             wrapped: items(queue[1].playlistPanelVideoWrapperRenderer.primaryRenderer.playlistPanelVideoRenderer.menu),
             overlay: items(fetched.playerOverlays.playerOverlayRenderer.actions[0]),
             parsed: items(parsed.playerOverlays.playerOverlayRenderer.actions[0]),
-            dropped: window.__streamShield.internals.musicLike().menuItemsDropped };
+            dropped: window.__streamShield.internals.musicLike().menuItemsDropped,
+            save: window.__streamShield.internals.musicSave(),
+            songs: { wrapped: saveOf(queue[1].playlistPanelVideoWrapperRenderer.primaryRenderer.playlistPanelVideoRenderer.menu),
+                overlay: saveOf(fetched.playerOverlays.playerOverlayRenderer.actions[0]),
+                row: saveOf(fetched.results.musicShelfRenderer.contents[0].musicResponsiveListItemRenderer.menu) } };
     });
     const expected = ['menuNavigationItemRenderer:MIX', 'menuServiceItemRenderer:QUEUE_PLAY_NEXT', 'toggleMenuServiceItemRenderer:LIBRARY_ADD',
-        'menuNavigationItemRenderer:ADD_TO_PLAYLIST', 'menuServiceItemRenderer:FLAG'];
-    check('YouTube Music: "Add to liked songs" leaves the song menus, the rest stay',
+        'menuNavigationItemRenderer:ADD_TO_PLAYLIST', 'menuNavigationItemRenderer:ARTIST'];
+    check('YouTube Music: "Add to liked songs" and "Report" (it only asks to sign in) leave the song menus, the rest stay',
         JSON.stringify(menus.first) === JSON.stringify(expected) && JSON.stringify(menus.wrapped) === JSON.stringify(expected), menus);
     check('... also a toggled one ("Remove from liked songs"), and in answers read as text', JSON.stringify(menus.overlay) === JSON.stringify(expected) &&
-        JSON.stringify(menus.parsed) === JSON.stringify(expected) && menus.dropped === 6, menus);
+        JSON.stringify(menus.parsed) === JSON.stringify(expected) && menus.dropped === 8 && menus.save.reportsDropped === 8, menus);
+    const w = menus.songs.wrapped || {};
+    check('YouTube Music: a queue song\'s "Save to playlist" knows its song (id, title, artist, channel, length from its row)',
+        w.id === 'nextSong001' && w.title === 'Song nextSong001' && w.artist === 'Artist nextSong001' && w.channelId === 'UCartist0000000000000007' &&
+            w.dur === 201, menus.songs);
+    const rowSong = menus.songs.row || {};
+    check('... a search row\'s (title, linked artist and length from its columns)', rowSong.id === 'rowSong0001' && rowSong.title === 'Row song' &&
+        rowSong.artist === 'Row Artist' && rowSong.channelId === 'UCrowartist0000000000001' && rowSong.dur === 165, menus.songs);
+    const ov = menus.songs.overlay || {};
+    check("... the song screen's own ⋮ (no row): the song's id, and the artist's channel from Go to artist", ov.id === 'abc123def45' &&
+        ov.title === '' && ov.channelId === 'UCartist0000000000000009', menus.songs);
+
+    // Up next's "Save" chip only asks to sign in: it leaves the queue header, found by its endpoint (any language).
+    const header = await page.evaluate(async () => {
+        const headerOf = (a) => a.contents.singleColumnMusicWatchNextResultsRenderer.tabbedRenderer.watchNextTabbedResultsRenderer.tabs[0]
+            .tabRenderer.content.musicQueueRenderer.header.musicQueueHeaderRenderer;
+        const fetched = headerOf(await (await fetch('/youtubei/v1/next?kind=music-queue-save')).json());
+        const parsed = headerOf(JSON.parse(await (await fetch('/youtubei/v1/next?kind=music-queue-save')).text()));
+        return { fetched: fetched.buttons.map((b) => b.chipCloudChipRenderer.uniqueId), parsed: parsed.buttons.map((b) => b.chipCloudChipRenderer.uniqueId),
+            subtitle: fetched.subtitle.runs[0].text, dropped: window.__streamShield.internals.musicSave().queueSaveChipsDropped };
+    });
+    check('YouTube Music: Up next\'s "Save" chip (it only asks to sign in) leaves the queue header, a chip that does not ask stays',
+        JSON.stringify(header.fetched) === '["Other"]' && JSON.stringify(header.parsed) === '["Other"]' && header.subtitle === 'SS Test Mix' &&
+            header.dropped === 2, header);
+    await context.close();
+}
+// YouTube Music's popup menu for [items] (an answer's menu items): elements whose data is the
+// item's renderer, in a tp-yt-iron-dropdown, as YouTube Music draws its menus. Taps that reach
+// YouTube Music's own handlers are counted (its sign-in prompt).
+async function addMusicPopup(page, kind = 'music-menu') {
+    return page.evaluate(async (k) => {
+        const answer = await (await fetch('/youtubei/v1/next?kind=' + k)).json();
+        const queue = answer.contents.singleColumnMusicWatchNextResultsRenderer.tabbedRenderer.watchNextTabbedResultsRenderer.tabs[0]
+            .tabRenderer.content.musicQueueRenderer.content.playlistPanelRenderer.contents;
+        const items = queue[1].playlistPanelVideoWrapperRenderer.primaryRenderer.playlistPanelVideoRenderer.menu.menuRenderer.items;
+        const dropdown = document.createElement('tp-yt-iron-dropdown');
+        window.__closed = 0;
+        window.__ytmTaps = 0;
+        dropdown.close = () => { window.__closed++; };
+        const list = document.createElement('tp-yt-paper-listbox');
+        dropdown.appendChild(list);
+        document.body.appendChild(dropdown);
+        for (const it of items) {
+            const key = Object.keys(it)[0];
+            const r = it[key];
+            const tag = key === 'menuServiceItemRenderer' ? 'ytmusic-menu-service-item-renderer'
+                : key === 'menuNavigationItemRenderer' ? 'ytmusic-menu-navigation-item-renderer' : 'ytmusic-toggle-menu-service-item-renderer';
+            const el = document.createElement(tag);
+            el.data = r;
+            el.id = 'item_' + ((r.icon || r.defaultIcon || {}).iconType || 'x');
+            el.innerHTML = '<div class="text">' + ((r.text || r.defaultText).runs[0].text) + '</div>';
+            list.appendChild(el);
+        }
+        document.addEventListener('click', (e) => { if (e.target.closest('tp-yt-iron-dropdown')) window.__ytmTaps++; });
+        return items.length;
+    }, kind);
+}
+{
+    // "Save to playlist" in YouTube Music's menus asks to sign in: the app's playlist sheet instead.
+    const { context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45');
+    await addMusicPopup(page);
+    const saves = () => page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'saveVideo').map((e) => JSON.parse(e[1])));
+    await page.click('#item_ADD_TO_PLAYLIST .text');
+    await sleep(100);
+    let saved = await saves();
+    check('YouTube Music: Save to playlist opens the app\'s sheet for that song (onSaveVideo with the song)', saved.length === 1 &&
+        saved[0].id === 'nextSong001' && saved[0].title === 'Song nextSong001' && saved[0].artist === 'Artist nextSong001' && saved[0].dur === 201, saved);
+    check("... YouTube Music's own handlers never see the tap, and its menu closes", (await page.evaluate(() => [window.__ytmTaps, window.__closed])).join() === '0,1',
+        await page.evaluate(() => [window.__ytmTaps, window.__closed]));
+    await page.click('#item_MIX .text');
+    await sleep(100);
+    check('... the menu\'s other items still reach YouTube Music', (await page.evaluate(() => window.__ytmTaps)) === 1);
+    // YouTube Music copied the item without the app's mark: the song from the menu's Play next item.
+    await sleep(650);
+    await page.evaluate(() => {
+        const el = document.getElementById('item_ADD_TO_PLAYLIST');
+        const copy = JSON.parse(JSON.stringify(el.data));
+        delete copy.ssSong;
+        el.data = copy;
+    });
+    await page.click('#item_ADD_TO_PLAYLIST .text');
+    await sleep(100);
+    saved = await saves();
+    check('... an item without the mark: the song from its menu\'s other items', saved.length === 2 && saved[1].id === 'nextSong001' &&
+        saved[1].channelId === 'UCartist0000000000000009', saved);
+    // An album's Save (no single song in the menu): left to YouTube Music.
+    await sleep(650);
+    await page.evaluate(() => {
+        const items = document.querySelectorAll('tp-yt-paper-listbox > *');
+        items.forEach((el) => {
+            if (el.id === 'item_ADD_TO_PLAYLIST') { const d = JSON.parse(JSON.stringify(el.data)); delete d.ssSong; el.data = d; }
+            if (el.id === 'item_QUEUE_PLAY_NEXT') el.data = { icon: { iconType: 'QUEUE_PLAY_NEXT' }, serviceEndpoint: { queueAddEndpoint: { queueTarget: { playlistId: 'OLAK5uy_album' } } } };
+            if (el.id === 'item_MIX') el.data = { icon: { iconType: 'MIX' }, navigationEndpoint: { watchPlaylistEndpoint: { playlistId: 'RDAMPLOLAK5uy_album' } } };
+        });
+    });
+    await page.click('#item_ADD_TO_PLAYLIST .text');
+    await sleep(100);
+    check('... an album\'s Save to playlist (no song in its menu) is left to YouTube Music', (await saves()).length === 2 &&
+        (await page.evaluate(() => window.__ytmTaps)) === 2);
+    await context.close();
+}
+{
+    // m.youtube.com: no such takeover.
+    const { context, page } = await openWatchPage();
+    await addMusicPopup(page);
+    await page.click('#item_ADD_TO_PLAYLIST .text');
+    await sleep(100);
+    check('m.youtube: Save to playlist items are left alone', (await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'saveVideo').length)) === 0 &&
+        (await page.evaluate(() => window.__ytmTaps)) === 1);
+    check('m.youtube: musicQueueAdd says no', (await page.evaluate(() => window.__streamShield.musicQueueAdd(JSON.stringify({ ids: ['song0000001'] })))) === 'no');
+    await context.close();
+}
+{
+    // The app's songs into YouTube Music's own queue: a hidden ytmusic-menu-service-item-renderer
+    // with a queueAddEndpoint, clicked (YouTube Music's own Play next / Add to queue).
+    const { context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45');
+    const add = (req) => page.evaluate((j) => window.__streamShield.musicQueueAdd(j), JSON.stringify(req));
+    check('YouTube Music not there yet: musicQueueAdd says no (the app plays the songs)', (await add({ ids: ['song0000001'], at: 'next' })) === 'no');
+    await page.evaluate(() => {
+        window.__queue = [{ playlistPanelVideoRenderer: { videoId: 'abc123def45' } }];
+        window.__adds = [];
+        window.__navs = [];
+        const app = document.createElement('ytmusic-app');
+        app.getState = () => ({ queue: { items: window.__queue } });
+        app.addEventListener('yt-navigate', (e) => window.__navs.push(e.detail.endpoint));
+        document.body.appendChild(app);
+        // YouTube Music's menu item: its click runs handleQueueAddEndpoint (here: the queue grows).
+        customElements.define('ytmusic-menu-service-item-renderer', class extends HTMLElement {
+            connectedCallback() {
+                this.addEventListener('click', () => {
+                    const qa = this.data.serviceEndpoint.queueAddEndpoint;
+                    window.__adds.push(JSON.parse(JSON.stringify(qa)));
+                    if (window.__refuse) return;
+                    const songs = (qa.queueTargets || [qa.queueTarget]).map((t) => ({ playlistPanelVideoRenderer: { videoId: t.videoId } }));
+                    const put = () => {
+                        if (qa.queueInsertPosition === 'INSERT_AT_END') window.__queue.push(...songs);
+                        else window.__queue.splice(1, 0, ...songs);
+                    };
+                    // get_queue taking a while (window.__delay ms).
+                    if (window.__delay) setTimeout(put, window.__delay); else put();
+                });
+            }
+        });
+        window.__streamShield.internals.setQueueTimes(150, 300, 30);
+    });
+    const adds = () => page.evaluate(() => window.__adds.slice());
+    let r = await add({ ids: ['song0000001', 'song0000002'], at: 'next' });
+    await sleep(50);
+    let a = await adds();
+    check('Play next of two songs: YouTube Music\'s queueAddEndpoint with both, after the song playing', r === 'ok' && a.length === 1 &&
+        JSON.stringify(a[0].queueTargets) === JSON.stringify([{ videoId: 'song0000001' }, { videoId: 'song0000002' }]) &&
+        a[0].queueInsertPosition === 'INSERT_AFTER_CURRENT_VIDEO', a);
+    r = await add({ ids: ['song0000003'], at: 'end' });
+    await sleep(150);
+    a = await adds();
+    check("Add to queue of one song: YouTube Music's own one-song shape (queueTarget with onEmptyQueue), at the end", r === 'ok' &&
+        a[1].queueTarget.videoId === 'song0000003' && a[1].queueTarget.onEmptyQueue.watchEndpoint.videoId === 'song0000003' &&
+        a[1].queueInsertPosition === 'INSERT_AT_END', a);
+    await sleep(400);
+    let q = await page.evaluate(() => window.__streamShield.internals.musicQueue());
+    check('... the queue grew as asked, and the hidden item is gone', q.queue.join() === 'abc123def45,song0000001,song0000002,song0000003' &&
+        q.stats.added === 2 && (await page.evaluate(() => document.querySelectorAll('[data-ss-queue-add]').length)) === 0, q);
+    // The rest of a long list: only once its first song plays here with its queue (an add sent
+    // right after an open is wiped when the open's queue arrives), and a moment after.
+    r = await add({ ids: ['song0000004'], at: 'end', after: 'nextSong001' });
+    await sleep(300);
+    const waiting = (await adds()).length;
+    await page.evaluate(() => history.replaceState(null, '', '/watch?v=nextSong001'));
+    await sleep(300);
+    const noQueueYet = (await adds()).length;
+    await page.evaluate(() => window.__queue.push({ playlistPanelVideoRenderer: { videoId: 'nextSong001' } }));
+    await sleep(80);
+    const settling = (await adds()).length;
+    await sleep(900);
+    a = await adds();
+    check('songs for after an open wait until that song plays with its queue, then a moment', r === 'ok' && waiting === 2 && noQueueYet === 2 &&
+        settling === 2 && a.length === 3 && a[2].queueTarget.videoId === 'song0000004', { waiting, noQueueYet, settling, a });
+    // Requests are done one at a time, in order: the second is clicked only once the first is in.
+    await page.evaluate(() => { window.__delay = 200; });
+    const before = (await adds()).length;
+    await add({ ids: ['song0000006'], at: 'end' });
+    await add({ ids: ['song0000007'], at: 'end' });
+    await sleep(100);
+    const firstOnly = (await adds()).length - before;
+    await sleep(500);
+    a = await adds();
+    q = await page.evaluate(() => window.__streamShield.internals.musicQueue());
+    check('two adds in a row: one at a time, in order (the second waits until the first is in)', firstOnly === 1 && a.length - before === 2 &&
+        q.queue.slice(-2).join() === 'song0000006,song0000007', { firstOnly, a, q });
+    await page.evaluate(() => { window.__delay = 0; });
+    // The rest of a long list that waits for its song does not hold back a Play next, and a new
+    // Play's rest replaces an older one that still waits.
+    const n0 = (await adds()).length;
+    await add({ ids: ['song0000008'], at: 'end', after: 'notYet00001' });
+    await add({ ids: ['song0000009'], at: 'next' });
+    await sleep(150);
+    const notHeld = (await adds()).slice(n0);
+    await add({ ids: ['song0000010'], at: 'end', after: 'notYet00002' });
+    q = await page.evaluate(() => window.__streamShield.internals.musicQueue());
+    check('a waiting rest does not hold back Play next; a newer rest replaces it', notHeld.length === 1 && notHeld[0].queueTarget.videoId === 'song0000009' &&
+        q.requests === 1 && q.pending === 1 && q.stats.replaced === 1, { notHeld, q });
+    // Not taken (the queue did not grow; get_queue answers 404 when one song is unknown): the app
+    // is told, and the song playing goes on (nothing opens over it).
+    await page.evaluate(() => { window.__refuse = true; window.__bridgeLog.length = 0; });
+    await add({ ids: ['song0000005', 'song0000011'], at: 'next', openIfEmpty: true });
+    await add({ ids: [], at: 'next' }).then((x) => check('no songs: no', x === 'no', x));
+    await sleep(500);
+    let navs = await page.evaluate(() => window.__navs.slice());
+    let failed = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'musicQueueFailed').map((e) => e[1]));
+    q = await page.evaluate(() => window.__streamShield.internals.musicQueue());
+    check('... not added to a queue that plays: reported, nothing opens over the song playing', navs.length === 0 && failed.length === 1 &&
+        failed[0].n === 2 && failed[0].rest === false && q.stats.failed === 1, { navs, failed, q });
+    // On an empty queue (YouTube Music opens the song itself when the add works there), a failed
+    // add opens the first song instead.
+    await page.evaluate(() => { window.__queue.length = 0; window.__bridgeLog.length = 0; });
+    await add({ ids: ['song0000005'], at: 'next', openIfEmpty: true });
+    await sleep(500);
+    navs = await page.evaluate(() => window.__navs.slice());
+    failed = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'musicQueueFailed'));
+    check('... not added to an empty queue: the song opens instead', navs.length === 1 && navs[0].watchEndpoint.videoId === 'song0000005' && failed.length === 0, { navs, failed });
     await context.close();
 }
 {
@@ -4101,7 +4391,7 @@ async function addMusicSongScreen(page) {
         return { thumb: !!document.getElementById('ss-music-like'), items: answer.playerOverlays.playerOverlayRenderer.actions[0].menuRenderer.items.length,
             dislike: document.getElementById('ytmDislike').getClientRects().length };
     });
-    check('m.youtube: no song-screen thumb, its menus keep every item', !left.thumb && left.items === 6 && left.dislike === 1, left);
+    check('m.youtube: no song-screen thumb, its menus keep every item', !left.thumb && left.items === 7 && left.dislike === 1, left);
     await context.close();
 }
 
@@ -6722,6 +7012,169 @@ const dislikeRow = (page) => page.evaluate(() => {
     });
     check('right to left: both counts, the like count 6 px from its icon; Share and More do not move', after.count === '524K' && after.likes === '1.2K' &&
         gap === 6 && JSON.stringify([after.share, after.more]) === JSON.stringify([before.share, before.more]), { before, after, gap });
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log("The notification's position anchor (exact position, changed only when playback jumps)");
+{
+    const { context, page } = await openWatchPage({ speed: 1.0 });
+    const lastState = () => page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'state').pop()[1]);
+    const anchorKey = (s) => s.anchorMs + '@' + s.anchorAt + 'x' + s.anchorRate;
+    const exact = () => page.evaluate(() => Math.round(document.querySelector('video').currentTime * 1000));
+
+    const start = await lastState();
+    check('anchor: a paused video has its exact position, not moving', start.anchorMs === 0 && start.anchorRate === 0 &&
+        start.anchorAt > 0 && start.live === false, start);
+
+    await page.evaluate(() => document.querySelector('video').play());
+    await sleep(400);
+    const playing = await lastState();
+    check('anchor: playing moves at the speed', playing.playing === true && playing.anchorRate === 1, playing);
+
+    // Steady playback across a 10 s step of `pos`: new reports, the same anchor.
+    await page.evaluate(() => { document.querySelector('video').currentTime = 8.5; });
+    await page.waitForFunction(() => { const v = document.querySelector('video'); return !v.seeking && v.readyState >= 3; });
+    await sleep(300);
+    const seekedTo = await lastState();
+    check('anchor: a seek moves it to the new position', Math.abs(seekedTo.anchorMs - 8500) < 400 && seekedTo.anchorRate === 1, seekedTo);
+    const reportsBefore = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'state').length);
+    await page.waitForFunction(() => document.querySelector('video').currentTime >= 11, null, { timeout: 8000 });
+    await sleep(1700);   // and a heartbeat tick
+    const steady = await page.evaluate((n) => window.__bridgeLog.filter((e) => e[0] === 'state').slice(n).map((e) => e[1]), reportsBefore);
+    const keys = new Set(steady.map(anchorKey));
+    check('anchor: not changed by the 10 s step or the ticks (pos moved, anchor did not)',
+        steady.some((s) => s.pos === 10) && keys.size === 1 && [...keys][0] === anchorKey(seekedTo), { keys: [...keys], n: steady.length });
+    const drift = await page.evaluate(() => {
+        const a = window.__streamShield.internals.anchor();
+        return Math.round(a.ms + (Date.now() - a.at) * a.rate - document.querySelector('video').currentTime * 1000);
+    });
+    check('anchor: extrapolated from its time and speed, it matches the video', Math.abs(drift) < 300, drift);
+
+    await page.evaluate(() => window.__streamShield.setConfig({ speed: 1.25 }));
+    await sleep(200);
+    const faster = await lastState();
+    const fasterNow = await exact();
+    check('anchor: a speed change re-anchors at the new rate', faster.anchorRate === 1.25 &&
+        Math.abs(faster.anchorMs + (Date.now() - faster.anchorAt) * 1.25 - fasterNow) < 400, { faster, fasterNow });
+
+    await page.evaluate(() => window.__streamShield.pause());
+    await sleep(200);
+    const paused = await lastState();
+    const pausedAt = await exact();
+    check('anchor: pause stops it at the exact position', paused.playing === false && paused.anchorRate === 0 &&
+        Math.abs(paused.anchorMs - pausedAt) <= 50, { paused, pausedAt });
+    await page.evaluate(() => { document.querySelector('video').currentTime = 4.2; });
+    await sleep(300);
+    const pausedSeek = await lastState();
+    check('anchor: a seek while paused moves it, still not moving', Math.abs(pausedSeek.anchorMs - 4200) <= 50 && pausedSeek.anchorRate === 0, pausedSeek);
+    const pausedReports = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'state').length);
+    await sleep(1700);
+    check('anchor: paused, nothing more is reported', (await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'state').length)) === pausedReports);
+
+    // An ad: the anchor stays where the video was, not moving, while the ad is fast-forwarded.
+    await page.evaluate(() => document.querySelector('video').play());
+    await sleep(400);
+    const beforeAd = await lastState();
+    await page.evaluate(() => document.getElementById('movie_player').classList.add('ad-showing'));
+    await sleep(400);
+    const duringAd = await lastState();
+    const adPos = await exact();
+    const beforeAdNow = beforeAd.anchorMs + (duringAd.anchorAt - beforeAd.anchorAt) * beforeAd.anchorRate;
+    check('anchor: an ad freezes it where the video was (the ad itself is fast-forwarded)', duringAd.anchorRate === 0 &&
+        Math.abs(duringAd.anchorMs - beforeAdNow) < 500 && adPos > 20000 && duringAd.anchorMs < 10000, { beforeAd, duringAd, adPos });
+    await page.evaluate(() => {
+        document.getElementById('movie_player').classList.remove('ad-showing');
+        const v = document.querySelector('video');
+        v.currentTime = 2;
+        v.play();
+    });
+    await sleep(500);
+    const afterAd = await lastState();
+    check('anchor: after the ad it follows the video again', afterAd.anchorRate === 1.25 && Math.abs(afterAd.anchorMs - 2000) < 700, afterAd);
+
+    // An in-page change (YouTube Music moving on, an in-page open, the app's queue): the address
+    // and the player response name the next video while the element still holds the old one,
+    // and YouTube's swap sends no 'pause'. "Not known" (-1) until the next video loads, never the
+    // old video's position under the new title and length.
+    const nextPlayer = (id, len) => ({ responseContext: {}, playabilityStatus: { status: 'OK' }, streamingData: { formats: [] },
+        videoDetails: { videoId: id, title: 'Video ' + id, author: 'C', channelId: 'UCtestchannel000000000BB', lengthSeconds: String(len) } });
+    await page.evaluate((r) => { JSON.parse(JSON.stringify(r)); history.pushState({}, '', '/watch?v=nextVideo01'); }, nextPlayer('nextVideo01', 300));
+    await sleep(1700);   // a heartbeat report
+    const named = await lastState();
+    check('anchor: the next video, named before the element holds it, has no position yet', named.videoId === 'nextVideo01' &&
+        named.anchorMs === -1 && named.anchorAt === 0 && named.anchorRate === 0, named);
+    await page.evaluate(() => document.querySelector('video').pause());
+    await sleep(300);
+    const oldPaused = await lastState();
+    check('anchor: a pause of the old video is not the next one\'s position', oldPaused.videoId === 'nextVideo01' &&
+        oldPaused.playing === false && oldPaused.anchorMs === -1, oldPaused);
+    await page.evaluate(() => { document.querySelector('video').src = '/clip.webm?next'; });
+    await page.waitForFunction(() => document.querySelector('video').readyState >= 1);
+    await sleep(300);
+    const loaded = await lastState();
+    const loadedAnchor = await page.evaluate(() => window.__streamShield.internals.anchor());
+    check('anchor: once loaded, the next video has its own position', loaded.videoId === 'nextVideo01' && loaded.anchorMs >= 0 &&
+        loaded.anchorMs < 500 && loaded.anchorAt > 0 && loadedAnchor.id === 'nextVideo01', { loaded, loadedAnchor });
+
+    // The address changing after the next video loaded (its length is the video's): anchored anew.
+    await page.evaluate(() => { document.querySelector('video').src = '/clip.webm?third'; });
+    await page.waitForFunction(() => document.querySelector('video').readyState >= 1);
+    await page.evaluate((r) => { JSON.parse(JSON.stringify(r)); history.pushState({}, '', '/watch?v=thirdVideo1'); }, nextPlayer('thirdVideo1', 30));
+    await sleep(1700);
+    const third = await lastState();
+    check('anchor: an address changed after the video loaded keeps a position', third.videoId === 'thirdVideo1' && third.anchorMs >= 0 &&
+        third.anchorAt > 0, third);
+
+    // A pre-roll before another video: no position (not the previous video's, not the ad's).
+    await page.evaluate(() => document.querySelector('video').play());
+    await sleep(400);
+    await page.evaluate((r) => {
+        JSON.parse(JSON.stringify(r));
+        history.pushState({}, '', '/watch?v=fourthVideo');
+        document.getElementById('movie_player').classList.add('ad-showing');
+    }, nextPlayer('fourthVideo', 300));
+    await sleep(300);
+    const preRoll = await lastState();
+    await page.evaluate(() => { document.querySelector('video').src = '/clip.webm?ad'; });
+    await page.waitForFunction(() => document.querySelector('video').readyState >= 1);
+    await sleep(300);
+    const adLoaded = await lastState();
+    check('anchor: a pre-roll before another video gives it no position', preRoll.videoId === 'fourthVideo' && preRoll.anchorMs === -1 &&
+        adLoaded.videoId === 'fourthVideo' && adLoaded.anchorMs === -1, { preRoll, adLoaded });
+    await page.evaluate(() => {
+        document.getElementById('movie_player').classList.remove('ad-showing');
+        const v = document.querySelector('video');
+        v.currentTime = 3;
+        v.play();
+    });
+    await sleep(600);
+    const fourth = await lastState();
+    check('anchor: after the pre-roll the video has its position', fourth.videoId === 'fourthVideo' && fourth.anchorRate === 1.25 &&
+        Math.abs(fourth.anchorMs - 3000) < 700, fourth);
+    await context.close();
+}
+
+console.log("The notification's position anchor with ad blocking off");
+{
+    // The ad plays (nothing skips it); a stall during it froze the position, and the class going
+    // away must move it on again.
+    const { context, page } = await openWatchPage({ speed: 1.0, adBlock: false });
+    const lastState = () => page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'state').pop()[1]);
+    await page.evaluate(() => document.querySelector('video').play());
+    await sleep(500);
+    await page.evaluate(() => document.getElementById('movie_player').classList.add('ad-showing'));
+    await sleep(200);
+    await page.evaluate(() => document.querySelector('video').dispatchEvent(new Event('waiting')));
+    await sleep(200);
+    const during = await lastState();
+    check('anchor (ad blocking off): an ad stops it', during.anchorRate === 0, during);
+    await page.evaluate(() => document.getElementById('movie_player').classList.remove('ad-showing'));
+    await sleep(300);
+    const after = await lastState();
+    const now = await page.evaluate(() => Math.round(document.querySelector('video').currentTime * 1000));
+    check('anchor (ad blocking off): the class going away moves it on', after.anchorRate === 1 &&
+        Math.abs(after.anchorMs + (Date.now() - after.anchorAt) - now) < 500, { after, now });
     await context.close();
 }
 

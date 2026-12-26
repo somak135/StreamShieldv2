@@ -267,11 +267,14 @@ class BrowserController(
      * starting) instead of playing on from where it is; if the page is still bringing the video
      * from an earlier open at another time, the page is loaded at the time asked for; a YouTube
      * Music song opened again with another list is sought there ([InPageAnswer]). The app's own
-     * resume point ([seekIfShown] false) never moves a video that is showing.
+     * resume point ([seekIfShown] false) never moves a video that is showing. [then]: songs for
+     * YouTube Music's queue once the song plays (the rest of one of the app's playlists, see
+     * MusicListPlayer): sent to the page with an in-page open, or once a loaded page has finished.
      */
-    fun open(url: String, autoStart: Boolean = false, seekIfShown: Boolean = false) {
+    fun open(url: String, autoStart: Boolean = false, seekIfShown: Boolean = false, then: com.example.ui.MusicQueueAdd? = null) {
         if (destroyed) return
         openFallback.cancel()
+        queueAfterLoad = null
         autoStartVideo = if (autoStart) extractYouTubeVideoId(url) else null
         val current = webView.url.orEmpty()
         val targetId = extractYouTubeVideoId(url)
@@ -282,6 +285,7 @@ class BrowserController(
             ((isYouTubeVideoPage(url) && currentHost == "m.youtube.com") || (musicSong && currentHost == "music.youtube.com"))
         if (!inPageCandidate) {
             startSongAfterLoad = if (musicSong) targetId else null
+            queueAfterLoad = then?.takeIf { musicSong }
             load(url)
             return
         }
@@ -309,6 +313,7 @@ class BrowserController(
                     viewModel.onOpenedInPage(targetId, navigated = true)
                     if (musicSong) runPageCommand("startWhenReady(${JSONObject.quote(targetId)})")
                     step.seekSec?.let { sec -> runPageCommand("seekWhenReady(${JSONObject.quote(targetId)}, $sec)") }
+                    then?.let { sendMusicQueueAdd(it) }
                     mainHandler.postDelayed({
                         // Only while this open is still the last one: a newer open or load (a
                         // second tap within the 1.5 s) changed the address itself, and loading
@@ -317,6 +322,7 @@ class BrowserController(
                             extractYouTubeVideoId(webView.url.orEmpty()) != targetId
                         ) {
                             startSongAfterLoad = if (musicSong) targetId else null
+                            queueAfterLoad = then?.takeIf { musicSong }
                             load(url)
                         }
                     }, IN_PAGE_FALLBACK_MS)
@@ -329,6 +335,7 @@ class BrowserController(
                     viewModel.onOpenedInPage(targetId, navigated = false)
                     step.seekSec?.let { sec -> runPageCommand("seekWhenReady(${JSONObject.quote(targetId)}, $sec)") }
                     runPageCommand("play()")
+                    then?.let { sendMusicQueueAdd(it) }
                 }
                 InPageAnswer.Step.StillComing -> {
                     // Tapped again while the page still brings it from the last open: that open
@@ -336,16 +343,66 @@ class BrowserController(
                     // stays until its first frame.
                     viewModel.onOpenedInPage(targetId, navigated = true, stillComing = true)
                     if (musicSong) runPageCommand("startWhenReady(${JSONObject.quote(targetId)})")
+                    then?.let { sendMusicQueueAdd(it) }
                 }
                 is InPageAnswer.Step.Load -> {
                     // Not possible in the page, or (still coming from an earlier open at another
                     // time, and this time was asked for) loaded at the time asked for.
                     startSongAfterLoad = if (musicSong) targetId else null
                     seekAfterLoad = step.musicSeekSec?.let { targetId to it }
+                    queueAfterLoad = then?.takeIf { musicSong }
                     load(url)
                 }
             }
         }
+    }
+
+    /** Songs for YouTube Music's queue once the loaded page has finished ([open]'s then). */
+    private var queueAfterLoad: com.example.ui.MusicQueueAdd? = null
+
+    private fun sendMusicQueueAdd(
+        request: com.example.ui.MusicQueueAdd,
+        onAccepted: (() -> Unit)? = null,
+        onRefused: (() -> Unit)? = null
+    ) {
+        if (destroyed) return
+        webView.evaluateJavascript(
+            "window.__streamShield && window.__streamShield.musicQueueAdd ? window.__streamShield.musicQueueAdd(${JSONObject.quote(request.json())}) : 'no'"
+        ) { result -> if (result?.trim('"') == "ok") onAccepted?.invoke() else onRefused?.invoke() }
+    }
+
+    /** What [musicQueueAdd] does with songs for YouTube Music's queue ([musicQueueStep]). */
+    enum class MusicQueueStep { SEND, HOLD, REFUSE }
+
+    /** Play next / Add to queue asked while the YouTube Music page was loading: sent once it has finished. */
+    private class HeldQueueAdd(val request: com.example.ui.MusicQueueAdd, val onAccepted: () -> Unit, val onRefused: () -> Unit, val at: Long)
+    private val heldQueueAdds = ArrayList<HeldQueueAdd>()
+
+    /**
+     * Songs into the queue of what YouTube Music plays here (the app's Play next / Add to queue,
+     * MusicListPlayer). [onAccepted]: the page took them; [onRefused]: no YouTube Music page here
+     * to take them. While the page loads (a song page after autoplay, a retry after a network
+     * error) they wait for it ([musicQueueStep]): sent then, the songs would land in the old page
+     * or be refused by the new one before its app is there, and the refusal plays them instead
+     * of the song playing.
+     */
+    fun musicQueueAdd(request: com.example.ui.MusicQueueAdd, onAccepted: () -> Unit, onRefused: () -> Unit) {
+        if (destroyed) return
+        when (musicQueueStep(webView.url, webView.progress, loadRetry.pending)) {
+            MusicQueueStep.REFUSE -> onRefused()
+            MusicQueueStep.HOLD -> heldQueueAdds.add(HeldQueueAdd(request, onAccepted, onRefused, SystemClock.elapsedRealtime()))
+            MusicQueueStep.SEND -> sendMusicQueueAdd(request, onAccepted, onRefused)
+        }
+    }
+
+    /** At a finished page load: the held queue adds go to a YouTube Music page; elsewhere they are dropped (the app opened something else). */
+    private fun releaseHeldQueueAdds(url: String?) {
+        if (heldQueueAdds.isEmpty() || loadRetry.pending) return
+        val now = SystemClock.elapsedRealtime()
+        val held = heldQueueAdds.filter { now - it.at <= HELD_QUEUE_ADD_MS }
+        heldQueueAdds.clear()
+        if (RequestFilter.hostOf(url.orEmpty()) != "music.youtube.com") return
+        held.forEach { sendMusicQueueAdd(it.request, it.onAccepted, it.onRefused) }
     }
 
     /** A YouTube Music song the app loaded: started once it can play (shield.js `startWhenReady`). */
@@ -835,6 +892,12 @@ class BrowserController(
                 }
             }
         }
+        activity.lifecycleScope.launch {
+            // The notification's seek bar; the page's seeked event then re-anchors its position.
+            PlaybackCommands.seeks.collect { ms ->
+                if (viewModel.playbackSource.value == PlaybackSource.WEB) seekToMs(ms)
+            }
+        }
     }
 
     // -------------------------------------------------------------------------------------------
@@ -1068,6 +1131,16 @@ class BrowserController(
             viewModel.onMusicQueue(json ?: return)
         }
 
+        /**
+         * Songs the app put into YouTube Music's queue that it did not take (shield.js
+         * musicQueueAdd: the queue did not grow; JSON {n, at, rest}).
+         */
+        @JavascriptInterface
+        fun onMusicQueueFailed(json: String?) {
+            val rest = runCatching { JSONObject(json.orEmpty()).optBoolean("rest") }.getOrDefault(false)
+            mainHandler.post { viewModel.onMusicQueueFailed(rest) }
+        }
+
         /** YouTube Music's songs from the current one on (up-next cache, offline switch). */
         @JavascriptInterface
         fun onMusicUpcoming(json: String?) {
@@ -1154,7 +1227,11 @@ class BrowserController(
 
         /** "Save to playlist" in a Short's menu: only the Shorts tab's page reports it. */
         @JavascriptInterface
-        fun onSaveVideo(videoId: String?) = Unit
+        fun onSaveVideo(song: String?) {
+            // YouTube Music's "Save to playlist" (a song as JSON); m.youtube's player page sends none.
+            val target = parseMusicSave(song) ?: return
+            mainHandler.post { viewModel.onMusicSave(target) }
+        }
 
         /** A SponsorBlock segment was skipped, muted or undone ([SponsorEvent], JSON). */
         @JavascriptInterface
@@ -1261,6 +1338,14 @@ class BrowserController(
                     runPageCommand("startWhenReady(${JSONObject.quote(id)})")
                 }
             }
+            queueAfterLoad?.let { request ->
+                // The page waits until the song plays with its queue, then adds the rest.
+                if (!loadRetry.pending && RequestFilter.hostOf(url.orEmpty()) == "music.youtube.com") {
+                    queueAfterLoad = null
+                    sendMusicQueueAdd(request)
+                }
+            }
+            releaseHeldQueueAdds(url)
             autoStartVideo?.let { id ->
                 // A queued video whose page was loaded (not opened inside the page): with the
                 // screen off or in PiP nobody taps it, so it is started as after autoplay. On
@@ -1408,6 +1493,21 @@ class BrowserController(
         /** [open]: an in-page open whose address has not changed by then is loaded instead. */
         private const val IN_PAGE_FALLBACK_MS = 1_500L
 
+        /** [musicQueueAdd]: a Play next held for a loading page is dropped after this long. */
+        private const val HELD_QUEUE_ADD_MS = 60_000L
+
+        /**
+         * [musicQueueAdd]'s choice for the player page at [url], loaded to [progress] % with a
+         * network retry [retrying] or not: no YouTube Music page refuses (the songs play instead), a
+         * YouTube Music page still loading or waiting to be loaded again holds them until it has
+         * finished, a loaded one takes them.
+         */
+        fun musicQueueStep(url: String?, progress: Int, retrying: Boolean): MusicQueueStep = when {
+            RequestFilter.hostOf(url.orEmpty()) != "music.youtube.com" -> MusicQueueStep.REFUSE
+            progress < 100 || retrying -> MusicQueueStep.HOLD
+            else -> MusicQueueStep.SEND
+        }
+
         /**
          * [preconnect]: no-cors requests with the site's cookies, so they use the same pool of
          * connections as the pages (a request without credentials would open separate ones).
@@ -1416,6 +1516,27 @@ class BrowserController(
             "['https://m.youtube.com/generate_204','https://music.youtube.com/generate_204']" +
                 ".forEach(function(u){try{fetch(u,{mode:'no-cors',credentials:'include',cache:'no-store'})" +
                 ".catch(function(){});}catch(e){}});"
+
+        /**
+         * The song YouTube Music's "Save to playlist" was tapped for (shield.js: JSON with id,
+         * title, artist, channelId, dur; a bare id also works). Null without a valid id.
+         */
+        fun parseMusicSave(song: String?): com.example.ui.DownloadTarget? {
+            val text = song?.trim().orEmpty()
+            if (text.isEmpty()) return null
+            val o = if (text.startsWith("{")) runCatching { JSONObject(text) }.getOrNull() ?: return null else JSONObject().put("id", text)
+            val id = o.optString("id")
+            if (!Regex("^[A-Za-z0-9_-]{11}$").matches(id)) return null
+            return com.example.ui.DownloadTarget(
+                videoId = id,
+                title = o.optString("title").trim().take(300),
+                channelName = o.optString("artist").trim().take(200),
+                channelId = o.optString("channelId").takeIf { it.startsWith("UC") }.orEmpty(),
+                durationSec = o.optInt("dur", 0).coerceIn(0, 24 * 3600),
+                isMusic = true,
+                fromMusicTab = true
+            )
+        }
 
         fun isYouTubeUrl(url: String): Boolean {
             val host = RequestFilter.hostOf(url) ?: return false
@@ -1482,6 +1603,10 @@ class BrowserController(
                     viewCount = o.optLong("views"),
                     category = o.optString("category"),
                     positionSec = o.optInt("pos"),
+                    anchorMs = o.optLong("anchorMs", -1L),
+                    anchorAt = o.optLong("anchorAt"),
+                    anchorRate = o.optDouble("anchorRate", 0.0).toFloat(),
+                    isLive = o.optBoolean("live"),
                     ended = o.optBoolean("ended"),
                     frameShown = o.optBoolean("frame"),
                     timersBoosted = o.optInt("boosted"),

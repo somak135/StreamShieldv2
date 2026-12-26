@@ -66,8 +66,8 @@ class BlockingUiTest {
         playlists = MutableStateFlow(emptyList()),
         playlistsContaining = { flowOf(emptyList()) },
         toggleWatchLater = { _, _ -> },
-        togglePlaylist = { _, _, _ -> },
-        createPlaylist = { _, _ -> },
+        togglePlaylist = { _, _, _, _ -> },
+        createPlaylist = { _, _, _ -> },
         download = {},
         share = {},
         blockChannel = block

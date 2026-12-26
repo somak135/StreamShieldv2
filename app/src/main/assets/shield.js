@@ -381,13 +381,28 @@
     // out only asks to sign in. The app keeps likes itself (the song screen's thumb, section 9),
     // so the item leaves the menus' data before YouTube Music reads it. Found by its icons, not
     // its words (YouTube Music speaks the account's language): a toggleMenuServiceItemRenderer
-    // with defaultIcon FAVORITE / toggledIcon UNFAVORITE (live site, 2026-12-25). The menu's other
-    // items that ask to sign in (Save to playlist, Report) stay.
+    // with defaultIcon FAVORITE / toggledIcon UNFAVORITE (live site, 2026-12-25).
+    // "Report" (a menuServiceItemRenderer with the FLAG icon) only asks to sign in there too
+    // ("Sign in to report inappropriate content"), so it leaves the menus as well, but only while
+    // its answer is that sign-in prompt. "Save to playlist" (icon ADD_TO_PLAYLIST) is taken over
+    // instead (musicSaveItemAt): each such item of a song's menu gets the song it is for
+    // (`ssSong`: id, title, artist, channel, length, from the menu's own row and its Play next
+    // item), and a tap opens the app's own playlist sheet (onSaveVideo). The menus' other items
+    // that ask to sign in (Subscribe, Save to library) stay.
+    // Up next's "Save" chip (the queue header's buttons: a chipCloudChipRenderer, icon
+    // ADD_TO_PLAYLIST, whose navigationEndpoint is a sign-in modal next to
+    // saveQueueToPlaylistCommand; live site, 2026-12-26) only asks to sign in on every queue
+    // (radios, the app's temporary lists), so a header button leaves while its endpoint leads to
+    // a sign-in button; signed in it would lead elsewhere and stay.
     var LIKED_SONGS_ICONS = { FAVORITE: true, UNFAVORITE: true };
     // Large parts of an answer that never hold a menu.
     var NO_MENU_KEYS = { responseContext: true, streamingData: true, playerConfig: true, storyboards: true, captions: true,
         playbackTracking: true, frameworkUpdates: true, heartbeatParams: true, attestation: true, trackingParams: true };
     var likedSongsItemsDropped = 0;
+    var reportItemsDropped = 0;
+    var queueSaveChipsDropped = 0;
+    var saveItemsMarked = 0;
+    var DURATION_TEXT = /^\d{1,2}(:\d{2}){1,2}$/;
 
     function isLikedSongsItem(item) {
         var t = item && item.toggleMenuServiceItemRenderer;
@@ -395,27 +410,140 @@
         return !!((t.defaultIcon && LIKED_SONGS_ICONS[t.defaultIcon.iconType]) || (t.toggledIcon && LIKED_SONGS_ICONS[t.toggledIcon.iconType]));
     }
 
-    function dropLikedSongsItems(node, depth) {
+    // "Report" that only asks to sign in (FLAG icon; its endpoint leads to a sign-in button).
+    function isSignInReportItem(item) {
+        var r = item && (item.menuServiceItemRenderer || item.menuNavigationItemRenderer);
+        if (!r || !r.icon || r.icon.iconType !== 'FLAG') return false;
+        try { return JSON.stringify(r.serviceEndpoint || r.navigationEndpoint || {}).indexOf('signInEndpoint') !== -1; } catch (e) { return false; }
+    }
+
+    // Up next's header buttons that only ask to sign in (its "Save" chip).
+    function tidyQueueHeader(header) {
+        var buttons = header && header.buttons;
+        if (!Array.isArray(buttons)) return;
+        for (var i = buttons.length - 1; i >= 0; i--) {
+            var b = buttons[i];
+            var r = b && (b.chipCloudChipRenderer || b.buttonRenderer);
+            if (!r) continue;
+            var asks = false;
+            try { asks = JSON.stringify(r.navigationEndpoint || r.command || r.serviceEndpoint || {}).indexOf('signInEndpoint') !== -1; } catch (e) {}
+            if (!asks) continue;
+            buttons.splice(i, 1);
+            queueSaveChipsDropped++;
+        }
+    }
+
+    function saveItemOf(item) {
+        var r = item && item.menuNavigationItemRenderer;
+        return r && r.icon && r.icon.iconType === 'ADD_TO_PLAYLIST' ? r : null;
+    }
+
+    // The song a menu is for, from its own items: Play next / Add to queue name it
+    // (queueAddEndpoint.queueTarget.videoId; an album's or a playlist's names a playlist instead),
+    // else Start mix (watchEndpoint.videoId); Go to artist names the artist's channel.
+    function songOfMenuItems(items) {
+        var id = '';
+        var channelId = '';
+        for (var i = 0; i < items.length; i++) {
+            var r = items[i] && (items[i].menuServiceItemRenderer || items[i].menuNavigationItemRenderer);
+            if (!r) continue;
+            var qa = r.serviceEndpoint && r.serviceEndpoint.queueAddEndpoint;
+            var target = qa && qa.queueTarget;
+            if (!id && target && typeof target.videoId === 'string') id = target.videoId;
+            var we = r.navigationEndpoint && r.navigationEndpoint.watchEndpoint;
+            if (!id && r.icon && r.icon.iconType === 'MIX' && we && typeof we.videoId === 'string') id = we.videoId;
+            var be = r.navigationEndpoint && r.navigationEndpoint.browseEndpoint;
+            if (!channelId && r.icon && r.icon.iconType === 'ARTIST' && be && /^UC[A-Za-z0-9_-]{22}$/.test(be.browseId || '')) channelId = be.browseId;
+        }
+        return /^[A-Za-z0-9_-]{11}$/.test(id) ? { id: id, title: '', artist: '', channelId: channelId, dur: 0 } : null;
+    }
+
+    function columnRuns(owner, i) {
+        var c = owner.flexColumns && owner.flexColumns[i];
+        var t = c && c.musicResponsiveListItemFlexColumnRenderer && c.musicResponsiveListItemFlexColumnRenderer.text;
+        return (t && Array.isArray(t.runs)) ? t.runs : [];
+    }
+
+    function artistRunOf(runs) {
+        for (var r = 0; r < runs.length; r++) {
+            var be = runs[r] && runs[r].navigationEndpoint && runs[r].navigationEndpoint.browseEndpoint;
+            if (be && /^UC[A-Za-z0-9_-]{22}$/.test(be.browseId || '')) return { name: runs[r].text || '', id: be.browseId };
+        }
+        return null;
+    }
+
+    // Title, artist and length of the row a menu belongs to: a queue song
+    // (playlistPanelVideoRenderer), a list row (musicResponsiveListItemRenderer) or a tile
+    // (musicTwoRowItemRenderer). Read from the renderers' fields, never from words.
+    function fillSongFromOwner(song, owner) {
+        if (!owner || typeof owner !== 'object') return;
+        if (owner.title && !owner.flexColumns) {
+            song.title = runsText(owner.title);
+            var by = artistRunOf((owner.shortBylineText && owner.shortBylineText.runs) || []) ||
+                artistRunOf((owner.longBylineText && owner.longBylineText.runs) || []) ||
+                artistRunOf((owner.subtitle && owner.subtitle.runs) || []);
+            song.artist = by ? by.name : (runsText(owner.shortBylineText) || runsText(owner.longBylineText).split(' \u2022 ')[0]);
+            // The artist named in the row (its link), over Go to artist's channel: name and id agree.
+            if (by) song.channelId = by.id;
+            song.dur = durationSeconds(runsText(owner.lengthText));
+            return;
+        }
+        if (owner.flexColumns) {
+            song.title = columnRuns(owner, 0).map(function (r) { return (r && r.text) || ''; }).join('');
+            var runs = columnRuns(owner, 1);
+            var artist = artistRunOf(runs);
+            if (artist) {
+                song.artist = artist.name;
+                song.channelId = artist.id;
+            }
+            var cols = (owner.fixedColumns || []).map(function (c) {
+                var f = c && c.musicResponsiveListItemFixedColumnRenderer;
+                return f && f.text ? runsText(f.text) : '';
+            });
+            var texts = runs.map(function (r) { return (r && r.text) || ''; }).concat(cols);
+            for (var t = 0; t < texts.length; t++) {
+                if (DURATION_TEXT.test(texts[t].trim())) { song.dur = durationSeconds(texts[t]); break; }
+            }
+        }
+    }
+
+    function tidyMusicMenu(items, owner) {
+        var save = null;
+        for (var i = items.length - 1; i >= 0; i--) {
+            if (isLikedSongsItem(items[i])) {
+                items.splice(i, 1);
+                likedSongsItemsDropped++;
+            } else if (isSignInReportItem(items[i])) {
+                items.splice(i, 1);
+                reportItemsDropped++;
+            } else if (!save) {
+                save = saveItemOf(items[i]);
+            }
+        }
+        if (!save) return;
+        var song = songOfMenuItems(items);
+        if (!song) return;
+        fillSongFromOwner(song, owner);
+        save.ssSong = song;
+        saveItemsMarked++;
+    }
+
+    // [owner]: the object whose `menu` this node is (the row the menu belongs to), if any.
+    function dropLikedSongsItems(node, depth, owner) {
         if (!node || typeof node !== 'object' || depth > 48) return;
         if (Array.isArray(node)) {
             for (var a = 0; a < node.length; a++) {
-                if (node[a] && typeof node[a] === 'object') dropLikedSongsItems(node[a], depth + 1);
+                if (node[a] && typeof node[a] === 'object') dropLikedSongsItems(node[a], depth + 1, null);
             }
             return;
         }
         var items = node.menuRenderer && node.menuRenderer.items;
-        if (Array.isArray(items)) {
-            for (var i = items.length - 1; i >= 0; i--) {
-                if (isLikedSongsItem(items[i])) {
-                    items.splice(i, 1);
-                    likedSongsItemsDropped++;
-                }
-            }
-        }
+        if (Array.isArray(items)) tidyMusicMenu(items, owner);
+        if (node.musicQueueHeaderRenderer) tidyQueueHeader(node.musicQueueHeaderRenderer);
         for (var key in node) {
             if (NO_MENU_KEYS[key] || !Object.prototype.hasOwnProperty.call(node, key)) continue;
             var value = node[key];
-            if (value && typeof value === 'object') dropLikedSongsItems(value, depth + 1);
+            if (value && typeof value === 'object') dropLikedSongsItems(value, depth + 1, key === 'menu' ? node : null);
         }
     }
 
@@ -1167,6 +1295,10 @@
             });
         }
         reportUpcoming(all, currentId, listId);
+        // A temporary list (TLGG..., the app's own YouTube Music playlists played in YouTube
+        // Music's queue) or YouTube Music's radio of one (RDAMPLTLGG...): the person's own choice,
+        // not what YouTube Music plays after the song, so Music For you does not learn it.
+        if (listId.indexOf('TLGG') !== -1) return;
         var radio = /^RDAMVM([A-Za-z0-9_-]{11})$/.exec(listId);
         var seed = radio ? radio[1] : currentId;
         var items = all.filter(function (it) { return it.id !== seed; }).slice(0, MUSIC_QUEUE_MAX);
@@ -3523,6 +3655,113 @@
     var lastStateJson = '';
     var lastPos = 0;
 
+    // ---- exact position for the app's media notification ----------------------------------
+    // reportState's `pos` moves in 10 s steps while playing, so the state is not re-sent every
+    // tick. Android's notification needs the exact position at a known moment and the speed, and
+    // moves its seek bar by itself from there; without them it counted from the last update and
+    // showed a song at 3:28 as 0:50 (owner's phone, December 2026). This anchor is taken only when
+    // playback jumps: playing, pause, seeked, ratechange, waiting, a new video or song
+    // (loadedmetadata), ended, an ad starting or ending. Steady playback leaves it alone (no new
+    // report). During an ad it stays where the video was, not moving. Media events still come
+    // with the screen off, so it stays right in the background.
+    // Each anchor names its video (id). After an in-page change (YouTube Music moving on, an
+    // in-page open, the app's queue) the address and the player response name the new video
+    // before the media element holds it, and the element's change sends no 'pause'; until the new
+    // video's loadedmetadata the report then says "not known" (-1) instead of pairing the new
+    // title and length with the old video's position.
+    var posAnchor = { ms: -1, at: 0, rate: 0, id: '' };
+    var ANCHOR_SLACK_MS = 50;
+    // The video the hooked media element was loaded for: the one named at its last
+    // loadedmetadata (or when it was hooked). Not reset on 'emptied': m.youtube's quality reload
+    // empties the same video.
+    var mediaVideoId = '';
+
+    function anchorPositionAt(now) {
+        if (posAnchor.ms < 0) return -1;
+        return Math.round(posAnchor.ms + Math.max(0, now - posAnchor.at) * posAnchor.rate);
+    }
+
+    // The video id reportState names (YouTube Music's address often has none: the song playing).
+    function reportedVideoId(video) {
+        var id = currentVideoId();
+        if (!id && isMusicSite() && details && video && !video.ended) id = details.videoId;
+        return id;
+    }
+
+    // The video whose position the element holds: the one named now if it was loaded for it or
+    // has its length (holdsVideo; the address may change after the new video loaded), else the
+    // one it was loaded for.
+    function anchorVideoId(video) {
+        var id = reportedVideoId(video);
+        if (id && (id === mediaVideoId || holdsVideo(video, id))) return id;
+        return mediaVideoId;
+    }
+
+    // Returns true when the anchor changed. Not in the Shorts tab (no notification for Shorts; a
+    // looping Short would be reported at every loop).
+    function takeAnchor(video) {
+        video = video || hookedVideo;
+        if (!video || isShortsRole()) return false;
+        var now = Date.now();
+        var id = anchorVideoId(video);
+        if (adActive || isAdShowing(hookedPlayer)) {
+            // An ad before another video (a pre-roll after an in-page change): that video's
+            // position is not known until it plays itself.
+            if (posAnchor.id !== id) {
+                posAnchor = { ms: -1, at: 0, rate: 0, id: id };
+                return true;
+            }
+            // Frozen where the video was when the ad began (the media element holds the ad now).
+            if (!posAnchor.rate) return false;
+            posAnchor = { ms: anchorPositionAt(now), at: now, rate: 0, id: id };
+            return true;
+        }
+        // Moving only while it really plays: not paused, ended, seeking or waiting for data.
+        var moving = !video.paused && !video.ended && !video.seeking && video.readyState >= 3;
+        var rate = moving ? (Number(video.playbackRate) || 1) : 0;
+        var ms = Math.max(0, Math.round((video.currentTime || 0) * 1000));
+        // Where the anchor already says it is (an event that changed nothing): kept, so the
+        // state stays the same and nothing is sent.
+        if (posAnchor.ms >= 0 && posAnchor.id === id && rate === posAnchor.rate &&
+            Math.abs(anchorPositionAt(now) - ms) <= ANCHOR_SLACK_MS) return false;
+        posAnchor = { ms: ms, at: now, rate: rate, id: id };
+        return true;
+    }
+
+    // The anchor fields of a report naming `videoId`: "not known" (-1) while the anchor belongs
+    // to another video. Once the element holds the named video (its length: the address changed
+    // after it loaded), it is anchored anew.
+    function anchorFor(video, videoId) {
+        if (!posAnchor.id || !videoId || posAnchor.id === videoId) return posAnchor;
+        if (video && holdsVideo(video, videoId)) {
+            mediaVideoId = videoId;
+            takeAnchor(video);
+            if (posAnchor.id === videoId) return posAnchor;
+        }
+        return { ms: -1, at: 0, rate: 0 };
+    }
+
+    function hookAnchor(video) {
+        // Registered before hookVideo's own listeners, so their reports already carry it. Those
+        // that report nothing themselves report here.
+        video.addEventListener('loadedmetadata', function () {
+            if (video !== hookedVideo) return;
+            mediaVideoId = reportedVideoId(video);
+            takeAnchor(video);
+        });
+        ['playing', 'pause', 'ended'].forEach(function (type) {
+            video.addEventListener(type, function () { if (video === hookedVideo) takeAnchor(video); });
+        });
+        ['seeked', 'ratechange', 'waiting'].forEach(function (type) {
+            video.addEventListener(type, function () {
+                if (video === hookedVideo && takeAnchor(video)) reportState();
+            });
+        });
+    }
+    internals.anchor = function () {
+        return { ms: posAnchor.ms, at: posAnchor.at, rate: posAnchor.rate, id: posAnchor.id, media: mediaVideoId };
+    };
+
     function currentVideoId() {
         try {
             var url = new URL(location.href);
@@ -3603,8 +3842,12 @@
         }
     }
 
+    // The player's own ad class, whatever config.adBlock says (the notification's position).
+    var adShownRaw = false;
+
     function onAdStateChanged() {
-        var showing = config.adBlock && isAdShowing(hookedPlayer);
+        var raw = isAdShowing(hookedPlayer);
+        var showing = config.adBlock && raw;
         if (showing && !adActive) {
             adActive = true;
             diag.adSince = Date.now();
@@ -3612,6 +3855,8 @@
             var video = findVideo();
             savedMuted = video ? video.muted : false;
             report('onAdBlocked', 'skip');
+            // The notification's position stops where the video was (takeAnchor).
+            if (takeAnchor()) reportState();
             fastForwardAd();
             // Media events can stall while an ad loads; keep nudging, but only while it lasts.
             if (!adTimer) adTimer = setInterval(fastForwardAd, 100);
@@ -3628,6 +3873,16 @@
                 // Muted before the ad by YouTube's muted autoplay (not by the user): sound on.
                 if (!v.paused) ensureSound(v);
             }
+            // The notification's position follows the video again.
+            if (takeAnchor()) reportState();
+        }
+        // With ad blocking off the ad plays and nothing above runs, and a media event during the
+        // ad (a stall, the video's own 'playing' while the class is still there) froze the
+        // position with nothing after the class went to move it on: the class changing
+        // re-anchors too. With ad blocking on, the branches above already did (no second report).
+        if (raw !== adShownRaw) {
+            adShownRaw = raw;
+            if (takeAnchor()) reportState();
         }
     }
 
@@ -4635,10 +4890,7 @@
         if (isBrowsePage()) return;
         var video = hookedVideo;
         var playing = !!(video && !video.paused && !video.ended && !adActive);
-        var videoId = currentVideoId();
-        if (!videoId && isMusicSite() && details && video && !video.ended) {
-            videoId = details.videoId;
-        }
+        var videoId = reportedVideoId(video);
         var d = detailsFor(videoId);
         // The player response names title and channel; the page is read only as a fallback.
         var title = d && d.title ? '' : textOf('.slim-video-information-title, ytm-slim-video-metadata-section-renderer h2, h1.title') ||
@@ -4651,6 +4903,7 @@
             lastPos = video.paused || video.ended ? Math.floor(t) : Math.floor(t / 10) * 10;
         }
         var mm = mediaMetadata();
+        var anchor = anchorFor(video, videoId);
         var state = {
             videoId: videoId,
             url: location.href,
@@ -4664,6 +4917,13 @@
             views: d ? d.viewCount : 0,
             category: d ? d.category : '',
             pos: lastPos,
+            // The exact position for the app's notification (takeAnchor): ms at anchorAt (ms
+            // since 1970), moving at anchorRate (0: not moving); -1: not known yet (also while
+            // the element still holds the previous video). A live stream has no position there.
+            anchorMs: anchor.ms,
+            anchorAt: anchor.at,
+            anchorRate: anchor.rate,
+            live: !!(d && d.isLive),
             ended: !!(video && video.ended),
             duration: video && isFinite(video.duration) ? Math.round(video.duration) : 0,
             playing: playing,
@@ -4751,6 +5011,7 @@
     function hookVideo(video) {
         if (!video || video === hookedVideo) return;
         hookedVideo = video;
+        hookAnchor(video);
         video.addEventListener('loadedmetadata', function () {
             lastLoadAt = Date.now();
             applyPendingSeek();
@@ -4847,6 +5108,8 @@
         // Hooked while it already plays (a script injected late): its 'playing' went unseen, but
         // the app's placeholder still gets the first frame.
         if (!video.paused && !video.ended) watchFirstFrame(video);
+        mediaVideoId = reportedVideoId(video);
+        takeAnchor(video);
         reportState();
     }
 
@@ -5118,6 +5381,14 @@
         }
         var endpoint = { videoId: id };
         if (list) endpoint.playlistId = list;
+        // The song's place in the list (&index=, 1-based as in YouTube's links; 0-based in the
+        // endpoint): the app's playlists played from a tapped song (a temporary list).
+        // Not for the song already here: YouTube Music ignores a navigation to the song playing
+        // when it names an index (seen on the emulator, 2026-12-26), and the app's lists hold
+        // each song once, so the song alone finds its place.
+        var same = id === currentVideoId();
+        var index = parseInt(target.searchParams.get('index') || '', 10);
+        if (list && index > 0 && !same) endpoint.index = index - 1;
         var start = linkStartSeconds(target.searchParams.get('t') || target.searchParams.get('start'));
         if (start > 0) endpoint.startTimeSeconds = start;
         userPaused = false;
@@ -5126,8 +5397,20 @@
         app.dispatchEvent(new CustomEvent('yt-navigate', {
             bubbles: true, composed: true, detail: { endpoint: { watchEndpoint: endpoint } }
         }));
+        // One of the app's playlists (a temporary list) played from the song already here: its
+        // queue loads without restarting the song (as for a radio), so it starts over and plays,
+        // as a tapped song does.
+        if (same && /^TLGG/.test(list)) {
+            setTimeout(function () {
+                if (currentVideoId() !== id) return;
+                var p = hookedPlayer || findPlayer();
+                try { if (p && typeof p.seekTo === 'function') p.seekTo(0, true); } catch (e) {}
+                resumeVideo(findVideo());
+            }, SAME_SONG_RESTART_MS);
+        }
         return 'ok';
     }
+    var SAME_SONG_RESTART_MS = 400;
 
     function resumeAfterAdvance(video) {
         if (!lastAdvanceAt) return;
@@ -5850,6 +6133,266 @@
         var b = document.getElementById(MUSIC_LIKE_ID);
         return { menuItemsDropped: likedSongsItemsDropped, shown: !!b, pressed: b ? b.getAttribute('aria-pressed') : null,
             song: b ? b.getAttribute('data-ss-for') : null };
+    };
+
+    // ---- YouTube Music: "Save to playlist", and the app's songs in its queue ------------------
+    // "Save to playlist" in YouTube Music's song menus (the song screen's ⋮, the songs of Up next,
+    // search results, albums) asks to sign in. A tap on it goes to the app instead: its own
+    // playlist sheet opens with the app's YouTube Music playlists (onSaveVideo, with the song as
+    // JSON: id, title, artist, channelId, dur), and YouTube Music's menu closes. The item is found
+    // by its icon (ADD_TO_PLAYLIST, in the element's data), the song by the mark the answer walk
+    // put on it (tidyMusicMenu: `ssSong`), else by the menu's own Play next / Start mix items.
+    // An album's or a playlist's Save (no single song) is left to YouTube Music.
+    var MUSIC_SAVE_TAG = 'YTMUSIC-MENU-NAVIGATION-ITEM-RENDERER';
+    var lastMusicSave = 0;
+    var musicSaves = 0;
+
+    function rendererData(el) {
+        if (!el) return null;
+        var d = el.data || (el.__data && el.__data.data);
+        return d && typeof d === 'object' ? d : null;
+    }
+
+    function musicSaveItemAt(e) {
+        if (!isMusicSite() || isShortsRole()) return null;
+        var path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+        if (!path.length) {
+            for (var n = e.target; n && n !== document; n = n.parentNode) path.push(n);
+        }
+        for (var i = 0; i < path.length && i < 16; i++) {
+            var el = path[i];
+            if (!el || el.nodeType !== 1 || el.tagName !== MUSIC_SAVE_TAG) continue;
+            var data = rendererData(el);
+            if (!data || !data.icon || data.icon.iconType !== 'ADD_TO_PLAYLIST') return null;
+            return musicSaveSongOf(el, data) ? el : null;
+        }
+        return null;
+    }
+
+    function musicSaveSongOf(el, data) {
+        var song = data.ssSong;
+        if (!song || !song.id) {
+            // Copied without the mark: the song from the menu's other items.
+            var items = [];
+            var box = el.parentNode;
+            for (var c = box ? box.firstElementChild : null; c; c = c.nextElementSibling) {
+                var d = rendererData(c);
+                if (d) items.push(c.tagName === 'YTMUSIC-MENU-SERVICE-ITEM-RENDERER' ? { menuServiceItemRenderer: d } : { menuNavigationItemRenderer: d });
+            }
+            song = songOfMenuItems(items);
+        }
+        if (!song) return null;
+        var copy = { id: song.id, title: song.title || '', artist: song.artist || '', channelId: song.channelId || '', dur: song.dur || 0 };
+        // The song screen's own ⋮ has no row: the song playing, from its player response.
+        var known = detailsFor(copy.id);
+        if (known) {
+            if (!copy.title) copy.title = known.title;
+            if (!copy.artist) copy.artist = known.author;
+            if (!copy.channelId) copy.channelId = known.channelId;
+            if (!copy.dur) copy.dur = known.lengthSeconds;
+        }
+        return copy;
+    }
+
+    function closeMusicPopup(item) {
+        var dropdown = item.closest ? item.closest('tp-yt-iron-dropdown') : null;
+        try {
+            if (dropdown && typeof dropdown.close === 'function') { dropdown.close(); return; }
+        } catch (e) {}
+        try {
+            var esc = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true };
+            (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', esc));
+        } catch (e) {}
+    }
+
+    ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'click'].forEach(function (type) {
+        window.addEventListener(type, function (e) {
+            if (!isMusicSite()) return;
+            var item = musicSaveItemAt(e);
+            if (!item) return;
+            e.stopImmediatePropagation();
+            if (e.type !== 'click') return;
+            e.preventDefault();
+            if (Date.now() - lastMusicSave < 600) return;
+            lastMusicSave = Date.now();
+            var song = musicSaveSongOf(item, rendererData(item));
+            if (!song) return;
+            musicSaves++;
+            report('onSaveVideo', JSON.stringify(song));
+            closeMusicPopup(item);
+        }, true);
+    });
+
+    // The app's songs into YouTube Music's own queue (musicQueueAdd in the API below): a hidden
+    // ytmusic-menu-service-item-renderer given a queueAddEndpoint and clicked runs YouTube Music's
+    // own Play next / Add to queue (its handleQueueAddEndpoint asks /music/get_queue and inserts
+    // the songs in order; research 2026-12-25). Requests are kept in order and done one at a time
+    // (each waits until the queue grew, or QUEUE_CHECK_MS, before the next is clicked). [after]:
+    // only once that song plays here and its queue holds it, then QUEUE_SETTLE_MS later (an add
+    // sent right after an open is wiped when the open's queue arrives); it does not hold back the
+    // requests behind it, and a newer one with [after] (a new Play's rest) replaces it. One song
+    // YouTube does not know makes get_queue answer 404 and add nothing: if the queue does not grow,
+    // the app is told (onMusicQueueFailed), except on an empty queue with [openIfEmpty], where the
+    // first song opens instead (YouTube Music opens it itself when the add works there).
+    var QUEUE_ADD_WAIT_MS = 30000;
+    var QUEUE_SETTLE_MS = 1200;
+    var QUEUE_CHECK_MS = 10000;
+    var QUEUE_POLL_MS = 250;
+    var queueAdds = [];
+    var queueAddBusy = null;
+    var queueAddTimer = 0;
+    var queueAddStats = { asked: 0, added: 0, failed: 0, expired: 0, opened: 0, replaced: 0, last: '' };
+
+    function ytmQueue() {
+        try {
+            var app = document.querySelector('ytmusic-app');
+            var state = app && typeof app.getState === 'function' ? app.getState() : null;
+            var q = state && state.queue;
+            return q && Array.isArray(q.items) ? q : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function ytmQueueIds(q) {
+        var ids = [];
+        for (var i = 0; q && i < q.items.length; i++) ids.push(queueItemId(queueItem(q.items[i])));
+        return ids;
+    }
+
+    function clickQueueAdd(ids, at) {
+        var targets = ids.map(function (v) {
+            var t = { videoId: v };
+            if (ids.length === 1) t.onEmptyQueue = { watchEndpoint: { videoId: v } };
+            return t;
+        });
+        var endpoint = { queueAddEndpoint: { queueInsertPosition: at === 'end' ? 'INSERT_AT_END' : 'INSERT_AFTER_CURRENT_VIDEO' } };
+        if (targets.length === 1) endpoint.queueAddEndpoint.queueTarget = targets[0];
+        else endpoint.queueAddEndpoint.queueTargets = targets;
+        var el = document.createElement('ytmusic-menu-service-item-renderer');
+        el.hidden = true;
+        el.style.display = 'none';
+        el.setAttribute('data-ss-queue-add', '1');
+        document.body.appendChild(el);
+        el.data = { text: { runs: [{ text: '' }] }, serviceEndpoint: endpoint };
+        el.click();
+        return el;
+    }
+
+    function openMusicSong(id) {
+        var app = document.querySelector('ytmusic-app');
+        if (!app) return;
+        userPaused = false;
+        app.dispatchEvent(new CustomEvent('yt-navigate', {
+            bubbles: true, composed: true, detail: { endpoint: { watchEndpoint: { videoId: id } } }
+        }));
+    }
+
+    function scheduleQueueAdd(ms) {
+        if (queueAddTimer) clearTimeout(queueAddTimer);
+        queueAddTimer = setTimeout(tryQueueAdd, ms);
+    }
+
+    // The request [p] was clicked with [before] songs in the queue: done once the queue grew,
+    // failed if it has not after QUEUE_CHECK_MS (get_queue refused, or no answer).
+    function watchQueueAdd(p, before, startedAt, el) {
+        var after = ytmQueue();
+        if (after && after.items.length > before) {
+            queueAddStats.added++;
+            queueAddStats.last = 'added ' + (after.items.length - before);
+        } else if (Date.now() - startedAt < QUEUE_CHECK_MS) {
+            setTimeout(function () { watchQueueAdd(p, before, startedAt, el); }, QUEUE_POLL_MS);
+            return;
+        } else {
+            queueAddStats.failed++;
+            queueAddStats.last = 'not added';
+            if (before === 0 && p.openIfEmpty && p.ids.length) {
+                queueAddStats.opened++;
+                openMusicSong(p.ids[0]);
+            } else {
+                report('onMusicQueueFailed', JSON.stringify({ n: p.ids.length, at: p.at, rest: !!p.after }));
+            }
+        }
+        // The hidden item goes once its add is settled (YouTube Music's handler is done with it).
+        try { if (el) el.remove(); } catch (e) {}
+        if (queueAddBusy === p) queueAddBusy = null;
+        scheduleQueueAdd(0);
+    }
+
+    function tryQueueAdd() {
+        queueAddTimer = 0;
+        if (queueAddBusy || !queueAdds.length) return;
+        var now = Date.now();
+        queueAdds = queueAdds.filter(function (p) {
+            if (now <= p.until) return true;
+            queueAddStats.expired++;
+            queueAddStats.last = 'expired';
+            return false;
+        });
+        if (!queueAdds.length) return;
+        // YouTube Music defines its menu item once its app has started (a page just loaded).
+        if (typeof customElements !== 'undefined' && !customElements.get('ytmusic-menu-service-item-renderer')) {
+            scheduleQueueAdd(300);
+            return;
+        }
+        var q = ytmQueue();
+        var ids = null;
+        var pick = -1;
+        for (var i = 0; i < queueAdds.length && pick < 0; i++) {
+            var w = queueAdds[i];
+            if (!w.after) { pick = i; break; }
+            if (!ids) ids = ytmQueueIds(q);
+            if (currentVideoId() !== w.after || ids.indexOf(w.after) === -1) { w.readyAt = 0; continue; }
+            if (!w.readyAt) w.readyAt = now;
+            if (now - w.readyAt >= QUEUE_SETTLE_MS) pick = i;
+        }
+        if (pick < 0) { scheduleQueueAdd(300); return; }
+        var p = queueAdds.splice(pick, 1)[0];
+        queueAddBusy = p;
+        var before = q ? q.items.length : 0;
+        var el = null;
+        try { el = clickQueueAdd(p.ids, p.at); } catch (e) {}
+        setTimeout(function () { watchQueueAdd(p, before, now, el); }, QUEUE_POLL_MS);
+    }
+
+    function musicQueueAdd(json) {
+        if (!isMusicSite() || isBrowsePage() || isShortsRole()) return 'no';
+        var req;
+        try { req = typeof json === 'string' ? JSON.parse(json) : json; } catch (e) { return 'no'; }
+        var ids = (req && Array.isArray(req.ids) ? req.ids : []).filter(function (v) { return /^[A-Za-z0-9_-]{11}$/.test(String(v)); });
+        // Songs for after an open may come before YouTube Music's app is there (a page loading).
+        if (!ids.length || (!req.after && !document.querySelector('ytmusic-app'))) return 'no';
+        queueAddStats.asked++;
+        var p = {
+            ids: ids.slice(0, 500), at: req.at === 'end' ? 'end' : 'next', after: /^[A-Za-z0-9_-]{11}$/.test(String(req.after || '')) ? String(req.after) : '',
+            openIfEmpty: req.openIfEmpty === true, until: Date.now() + QUEUE_ADD_WAIT_MS, readyAt: 0
+        };
+        if (p.after) {
+            // A new Play's rest: an older list's rest that still waits is not added any more.
+            queueAdds = queueAdds.filter(function (o) {
+                if (!o.after) return true;
+                queueAddStats.replaced++;
+                return false;
+            });
+        }
+        queueAdds.push(p);
+        if (!queueAddBusy) tryQueueAdd();
+        return 'ok';
+    }
+
+    internals.musicSave = function () {
+        return { saves: musicSaves, marked: saveItemsMarked, reportsDropped: reportItemsDropped, queueSaveChipsDropped: queueSaveChipsDropped };
+    };
+    internals.musicQueue = function () {
+        var q = ytmQueue();
+        var waiting = 0;
+        queueAdds.forEach(function (p) { waiting += p.ids.length; });
+        return { stats: queueAddStats, pending: waiting, requests: queueAdds.length, busy: !!queueAddBusy, queue: ytmQueueIds(q) };
+    };
+    internals.setQueueTimes = function (settle, check, poll) {
+        QUEUE_SETTLE_MS = settle;
+        QUEUE_CHECK_MS = check;
+        if (poll) QUEUE_POLL_MS = poll;
     };
 
     // ---- Ask about this video (the app's optional AI feature: config.ask) --------------------
@@ -7699,6 +8242,13 @@
                 if (called && v && !v.paused && now === id) { report('onResumeResult', 'ok'); return; }
                 if (++tries < 24) setTimeout(attempt, 250); else report('onResumeResult', 'fail');
             })();
+        },
+        // Songs into YouTube Music's own queue (the app's Play next / Add to queue, the rest of a
+        // long playlist): JSON {ids, at: 'next' | 'end', after, openIfEmpty}. 'ok': taken (added in
+        // order, [after] once that song plays with its queue; a queue that does not grow is reported
+        // with onMusicQueueFailed); 'no': no YouTube Music page here (the app plays them).
+        musicQueueAdd: function (json) {
+            try { return musicQueueAdd(json); } catch (e) { return 'no'; }
         },
         // The app opened the song [videoId]: start it once it can play if YouTube Music leaves it
         // unstarted (see startIfPending).

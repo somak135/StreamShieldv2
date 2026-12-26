@@ -66,6 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.BuiltInPlaylist
+import com.example.data.PlaylistKindRule
 import com.example.data.PlaylistSummary
 import com.example.data.PlaylistVideo
 import com.example.data.WatchedVideo
@@ -90,7 +91,9 @@ import kotlinx.coroutines.flow.Flow
 /**
  * The "You" tab (YouTube's name for its library since 2023; internally still the library):
  * downloads, continue watching, history, Watch later, Liked and playlists. The gear at the top
- * right of the page opens Settings, where the YouTube app keeps it too.
+ * right of the page opens Settings, where the YouTube app keeps it too. Only YouTube's playlists
+ * show here (and Liked videos without the liked songs): YouTube Music's are in the Music tab
+ * (the owner's decision, 26 Dec 2026; PlaylistKindRule).
  */
 @Composable
 fun LibraryScreen(
@@ -135,7 +138,7 @@ fun LibraryScreen(
         LibraryRoute.Root -> LibraryRoot(
             history = history,
             continueWatching = continueWatching,
-            playlists = playlists,
+            playlists = remember(playlists) { PlaylistKindRule.youTab(playlists) },
             downloadsSummary = downloadsSummary,
             onNavigate = onNavigate,
             onOpenVideo = onOpenVideo,

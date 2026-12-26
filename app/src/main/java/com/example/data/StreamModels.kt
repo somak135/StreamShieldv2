@@ -37,6 +37,17 @@ data class WebVideoState(
     val category: String = "",
     /** Playback position: exact while paused, in 10 s steps while playing. */
     val positionSec: Int = 0,
+    /**
+     * The exact position for the media notification (service.SessionPosition): [anchorMs] at
+     * [anchorAt] (ms since 1970), moving at [anchorRate] from there (0: paused, waiting for data
+     * or in an ad). Changed only when playback jumps (play, pause, seek, speed, a new video), so
+     * steady playback reports nothing new. -1: not known.
+     */
+    val anchorMs: Long = -1L,
+    val anchorAt: Long = 0L,
+    val anchorRate: Float = 0f,
+    /** A live stream (no position in the notification). */
+    val isLive: Boolean = false,
     val ended: Boolean = false,
     /** The first frame of this video has been drawn (the opening placeholder can go). */
     val frameShown: Boolean = false,
@@ -130,7 +141,10 @@ data class WebVideoState(
             isPlaying: Boolean,
             ended: Boolean,
             videoWidth: Int = 0,
-            videoHeight: Int = 0
+            videoHeight: Int = 0,
+            anchorMs: Long = -1L,
+            anchorAt: Long = 0L,
+            anchorRate: Float = 0f
         ) = WebVideoState(
             videoId = item.videoId,
             url = OFFLINE_URL_PREFIX + item.id,
@@ -144,6 +158,9 @@ data class WebVideoState(
             lengthSec = durationSec,
             category = if (item.isMusic) "Music" else "",
             positionSec = positionSec,
+            anchorMs = anchorMs,
+            anchorAt = anchorAt,
+            anchorRate = anchorRate,
             ended = ended,
             fromMusicTab = item.fromMusicTab && !item.isSmart
         )
