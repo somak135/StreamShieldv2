@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import androidx.annotation.VisibleForTesting
 import com.example.ai.AskPrompts
 import com.example.engine.SponsorCategories
 import com.example.engine.SponsorMode
@@ -14,8 +15,12 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.preferencesDataStoreFile
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -25,7 +30,41 @@ import java.io.File
 import java.util.UUID
 import kotlin.math.roundToInt
 
-private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "streamshield_prefs")
+private val Context.dataStore: DataStore<Preferences> get() = PreferencesStore.of(this)
+
+/**
+ * The app's one preferences DataStore (DataStore allows one per file and process). It is what
+ * `preferencesDataStore(name = "streamshield_prefs")` made (same file, same scope), written out so
+ * unit tests can drop it between tests ([resetForTests]).
+ */
+internal object PreferencesStore {
+    private const val NAME = "streamshield_prefs"
+
+    @Volatile private var instance: DataStore<Preferences>? = null
+    private var scope: CoroutineScope? = null
+
+    fun of(context: Context): DataStore<Preferences> = instance ?: synchronized(this) {
+        instance ?: run {
+            val app = context.applicationContext
+            val storeScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+            PreferenceDataStoreFactory.create(scope = storeScope) { app.preferencesDataStoreFile(NAME) }
+                .also { scope = storeScope; instance = it }
+        }
+    }
+
+    /**
+     * Unit tests only: forgets the store, so the next test makes its own in its own Application's
+     * folder. Robolectric keeps statics from test to test, and a store whose write was cut off by
+     * the end of a test (its transform waiting for a main-looper task Robolectric threw away) held
+     * its write lock for good: every later write waited forever (the unit-test hang, December 2026).
+     */
+    @VisibleForTesting
+    fun resetForTests() = synchronized(this) {
+        scope?.cancel()
+        scope = null
+        instance = null
+    }
+}
 
 /** The app's theme setting: follow the phone (the default), or always light or dark. */
 object ThemeMode {

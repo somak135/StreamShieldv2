@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.time.Duration
 
 plugins {
   alias(libs.plugins.android.application)
@@ -152,6 +153,13 @@ android {
     includeInApk = false
     includeInBundle = true
   }
+}
+
+// A unit-test run that hangs fails instead of blocking the PC or GitHub's runner for hours (a
+// full run takes about 5-10 minutes). The ViewModel and BrowserController tests also have a
+// per-test limit with a thread dump (`HangGuard` in the test sources).
+tasks.withType<Test>().configureEach {
+  timeout.set(Duration.ofMinutes(30))
 }
 
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
