@@ -130,6 +130,7 @@ import kotlinx.coroutines.channels.Channel
 import com.example.service.BackgroundPlaybackService
 import com.example.service.PlaybackCommand
 import com.example.service.PlaybackCommands
+import com.example.service.SessionPosition
 import com.example.sync.CloudflareSetup
 import com.example.sync.ContinueOffer
 import com.example.sync.ContinueRule
@@ -2137,14 +2138,34 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         val playing = state.isPlaying || holding || switching
         // Nothing to show until something actually plays; after that keep the controls updated.
         if (!playing && !bgSessionActive) return
-        val signature = "${state.title}|${state.channel}|${state.durationSec}|$playing"
+        // The player response's length (the media element's during an ad is the ad's); none for
+        // a live stream, which gets no position either.
+        val durationSec = if (state.isLive) 0 else state.bestDurationSec
+        // Moving only while it really plays (not in the gap between two videos).
+        val position = SessionPosition.fromAnchor(
+            anchorMs = state.anchorMs,
+            anchorAt = state.anchorAt,
+            anchorRate = state.anchorRate,
+            playing = state.isPlaying,
+            durationMs = durationSec * 1000L,
+            live = state.isLive,
+            nowWall = System.currentTimeMillis(),
+            nowElapsed = android.os.SystemClock.elapsedRealtime()
+        )
+        // The position's anchor changes only when playback jumps, so steady playback sends
+        // nothing. Built from what the service gets, not the raw anchor: a live stream's
+        // re-anchors at every stall change nothing there and send nothing. The anchor's own
+        // moment, not the converted one, which moves by a millisecond between two reads.
+        val positionKey = if (position.known) "${position.positionMs}|${position.speed}|${state.anchorAt}" else "-"
+        val signature = "${state.title}|${state.channel}|$durationSec|$playing|$positionKey"
         if (signature == lastBgSignature) return
         BackgroundPlaybackService.update(
             context = getApplication(),
             title = state.title,
             artist = state.channel,
-            durationSec = state.durationSec,
+            durationSec = durationSec,
             playing = playing,
+            position = position,
             // Android stops a paused song's service about a minute after the app went to the
             // background: starting it again then needs startForegroundService.
             alreadyRunning = bgSessionActive && BackgroundPlaybackService.isRunning

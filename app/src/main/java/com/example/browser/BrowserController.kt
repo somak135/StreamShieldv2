@@ -835,6 +835,12 @@ class BrowserController(
                 }
             }
         }
+        activity.lifecycleScope.launch {
+            // The notification's seek bar; the page's seeked event then re-anchors its position.
+            PlaybackCommands.seeks.collect { ms ->
+                if (viewModel.playbackSource.value == PlaybackSource.WEB) seekToMs(ms)
+            }
+        }
     }
 
     // -------------------------------------------------------------------------------------------
@@ -1481,6 +1487,10 @@ class BrowserController(
                     viewCount = o.optLong("views"),
                     category = o.optString("category"),
                     positionSec = o.optInt("pos"),
+                    anchorMs = o.optLong("anchorMs", -1L),
+                    anchorAt = o.optLong("anchorAt"),
+                    anchorRate = o.optDouble("anchorRate", 0.0).toFloat(),
+                    isLive = o.optBoolean("live"),
                     ended = o.optBoolean("ended"),
                     frameShown = o.optBoolean("frame"),
                     timersBoosted = o.optInt("boosted"),

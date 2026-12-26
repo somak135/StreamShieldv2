@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
@@ -35,6 +36,10 @@ class BackgroundPlaybackService : Service() {
     private var durationSec = 0
     private var playing = false
     private var isForeground = false
+    /** The seek bar's position; Android moves it by itself from there (see [SessionPosition]). */
+    private var position = SessionPosition.unknown()
+    /** The last speed seen moving: the notification's Play moves the bar at it until the player confirms. */
+    private var lastRate = 1f
 
     override fun onCreate() {
         super.onCreate()
@@ -47,6 +52,7 @@ class BackgroundPlaybackService : Service() {
                 override fun onStop() = handleControl(PlaybackCommand.STOP)
                 override fun onSkipToNext() = handleControl(PlaybackCommand.NEXT)
                 override fun onSkipToPrevious() = handleControl(PlaybackCommand.PREVIOUS)
+                override fun onSeekTo(pos: Long) = seekFromNotification(pos)
             })
             setSessionActivity(openAppIntent())
             isActive = true
@@ -62,6 +68,12 @@ class BackgroundPlaybackService : Service() {
                 artist = intent.getStringExtra(EXTRA_ARTIST).orEmpty()
                 durationSec = intent.getIntExtra(EXTRA_DURATION, 0)
                 playing = intent.getBooleanExtra(EXTRA_PLAYING, false)
+                position = SessionPosition(
+                    intent.getLongExtra(EXTRA_POSITION, SessionPosition.UNKNOWN_MS),
+                    intent.getFloatExtra(EXTRA_SPEED, 0f),
+                    intent.getLongExtra(EXTRA_UPDATE_TIME, SystemClock.elapsedRealtime())
+                )
+                if (position.speed > 0f) lastRate = position.speed
                 render()
             }
             ACTION_PLAY, ACTION_PAUSE, ACTION_STOP, ACTION_NEXT, ACTION_PREVIOUS -> {
@@ -104,13 +116,31 @@ class BackgroundPlaybackService : Service() {
             // Reflect the change immediately; the page confirms it a moment later via ACTION_UPDATE.
             // Going foreground here also happens inside the notification/media-button allowance,
             // which is what lets playback resume from the background on Android 12+.
-            PlaybackCommand.PLAY -> { playing = true; render() }
-            PlaybackCommand.PAUSE -> { playing = false; render() }
-            PlaybackCommand.TOGGLE -> { playing = !playing; render() }
+            // The seek bar stops or moves on from where it is now, until the player's own report.
+            PlaybackCommand.PLAY -> { playing = true; moveBar(); render() }
+            PlaybackCommand.PAUSE -> { playing = false; moveBar(); render() }
+            PlaybackCommand.TOGGLE -> { playing = !playing; moveBar(); render() }
             PlaybackCommand.STOP -> shutdown()
             // The page reports the new track a moment later via ACTION_UPDATE.
             PlaybackCommand.NEXT, PlaybackCommand.PREVIOUS -> Unit
         }
+    }
+
+    private fun moveBar() {
+        val now = SystemClock.elapsedRealtime()
+        position = if (playing) position.moving(now, lastRate) else position.frozen(now)
+    }
+
+    /**
+     * The notification's seek bar was dragged: the playing player seeks ([PlaybackCommands.seeks]),
+     * and the bar shows the new place at once; the player's report re-anchors it a moment later.
+     */
+    private fun seekFromNotification(ms: Long) {
+        if (!position.known || durationSec <= 0) return
+        val to = ms.coerceIn(0L, durationSec * 1000L)
+        PlaybackCommands.seekTo(to)
+        position = position.seekedTo(to, SystemClock.elapsedRealtime())
+        render()
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -155,18 +185,28 @@ class BackgroundPlaybackService : Service() {
                 }
                 .build()
         )
+        // The real position, its moment and speed: Android moves the seek bar from there. Sent as
+        // "unknown" at speed 1, Android counted from -1 at the last update and showed the time
+        // since then: "unknown" (live streams, a video not loaded yet) is sent at speed 0 and
+        // cannot be sought.
+        val shown = position.forSession(playing, durationSec)
+        val seekable = shown.known
+        val state = if (playing) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
         mediaSession.setPlaybackState(
             PlaybackStateCompat.Builder()
                 .setActions(
                     PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or
                         PlaybackStateCompat.ACTION_PLAY_PAUSE or PlaybackStateCompat.ACTION_STOP or
-                        PlaybackStateCompat.ACTION_SKIP_TO_NEXT or PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS
+                        PlaybackStateCompat.ACTION_SKIP_TO_NEXT or PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
+                        (if (seekable) PlaybackStateCompat.ACTION_SEEK_TO else 0L)
                 )
-                .setState(
-                    if (playing) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED,
-                    PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN,
-                    if (playing) 1f else 0f
-                )
+                .apply {
+                    if (seekable) {
+                        setState(state, shown.positionMs, shown.speed, shown.updateTime)
+                    } else {
+                        setState(state, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 0f)
+                    }
+                }
                 .build()
         )
 
@@ -305,6 +345,10 @@ class BackgroundPlaybackService : Service() {
         private const val EXTRA_ARTIST = "extra_artist"
         private const val EXTRA_DURATION = "extra_duration"
         private const val EXTRA_PLAYING = "extra_playing"
+        /** The seek bar ([SessionPosition]): position ms, speed, and the elapsedRealtime it was at. */
+        internal const val EXTRA_POSITION = "extra_position"
+        internal const val EXTRA_SPEED = "extra_speed"
+        internal const val EXTRA_UPDATE_TIME = "extra_update_time"
         /** The control started the service with startForegroundService(). */
         private const val EXTRA_FOREGROUND = "extra_foreground"
 
@@ -347,9 +391,9 @@ class BackgroundPlaybackService : Service() {
         }
 
         /**
-         * Mirrors the page's playback state. [alreadyRunning] (the app's session is on and the
-         * service runs: [isRunning]) selects startService over startForegroundService, which
-         * Android 12+ refuses from the background.
+         * Mirrors the page's playback state, with the seek bar's [position]. [alreadyRunning]
+         * (the app's session is on and the service runs: [isRunning]) selects startService over
+         * startForegroundService, which Android 12+ refuses from the background.
          */
         fun update(
             context: Context,
@@ -357,6 +401,7 @@ class BackgroundPlaybackService : Service() {
             artist: String,
             durationSec: Int,
             playing: Boolean,
+            position: SessionPosition,
             alreadyRunning: Boolean
         ) {
             val intent = Intent(context, BackgroundPlaybackService::class.java)
@@ -365,6 +410,9 @@ class BackgroundPlaybackService : Service() {
                 .putExtra(EXTRA_ARTIST, artist)
                 .putExtra(EXTRA_DURATION, durationSec)
                 .putExtra(EXTRA_PLAYING, playing)
+                .putExtra(EXTRA_POSITION, position.positionMs)
+                .putExtra(EXTRA_SPEED, position.speed)
+                .putExtra(EXTRA_UPDATE_TIME, position.updateTime)
             try {
                 if (!alreadyRunning && playing && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(intent)
