@@ -6605,8 +6605,9 @@
 
     // Its look (the owner's choice, December 2026), so it stands out among YouTube's outline
     // icons as YouTube marks its own AI buttons (a sparkle on a soft gradient wash):
-    // - the star is filled with the logo's gradient, gold to orchid left to right like the app's
-    //   flareTint (#ss-ask-flare, built in markAskButton). The fill names currentColor as its
+    // - the star is filled with the app's one accent, the coral (solid since 26 Dec 2026, "One
+    //   coral"; it was the logo's gradient), like the app's flareTint (#ss-ask-flare, built in
+    //   markAskButton; its five stops now all name the same colour). The fill names currentColor as its
     //   fallback, and the stops are currentColor until this sheet styles them, so the star never
     //   disappears (today's plain star at worst);
     // - a disc of the same colours behind it (::before, under the icon in the isolated button),
@@ -6615,14 +6616,14 @@
     //   (--ss-disc, from the Share button's box);
     // - the button keeps Share's exact box (the disc is absolutely placed, the rest are colours
     //   and transforms), so YouTube's row (compactify, below) sees no change;
-    // - colours for the page's theme: deepened on the cream (the default), the logo's own on
-    //   black (html.ss-black), and a dark page not marked yet follows prefers-color-scheme (the
+    // - colours for the page's theme: the deeper coral on the cream (the default), the bright
+    //   one on black (html.ss-black), and a dark page not marked yet follows prefers-color-scheme (the
     //   WebView follows the app's theme);
     // - a press doubles the wash and shrinks the star a little: the copy has none of YouTube's
     //   own tap feedback (its listeners are not cloned);
     // - the entrance (ss-ask-pending, then ss-ask-intro) is explained at checkAskIntro.
-    var ASK_LIGHT = '--ss-f1: #a26b12; --ss-f2: #b45a1e; --ss-f3: #c8473a; --ss-f4: #c03a70; --ss-f5: #9b4db5; --ss-wash: .2;';
-    var ASK_DARK = '--ss-f1: #ffda8c; --ss-f2: #ffb276; --ss-f3: #ff886f; --ss-f4: #f16c9e; --ss-f5: #d77be6; --ss-wash: .3;';
+    var ASK_LIGHT = '--ss-f1: #c63e2f; --ss-f2: #c63e2f; --ss-f3: #c63e2f; --ss-f4: #c63e2f; --ss-f5: #c63e2f; --ss-wash: .2;';
+    var ASK_DARK = '--ss-f1: #ff7458; --ss-f2: #ff7458; --ss-f3: #ff7458; --ss-f4: #ff7458; --ss-f5: #ff7458; --ss-wash: .3;';
     var ASK_EASE = 'cubic-bezier(.05, 0, 0, 1)';    // emphasized decelerate (Motion.kt)
     var ASK_CSS = [
         '#ss-ask-button { position: relative; isolation: isolate; ' + ASK_LIGHT + ' }',

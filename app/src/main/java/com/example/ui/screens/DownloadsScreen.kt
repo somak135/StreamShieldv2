@@ -150,7 +150,7 @@ fun DownloadsScreen(
         }
         item {
             val status = if (smartSizeMb <= 0) {
-                "Off. Turn on in Settings → Downloads."
+                "Off. Turn on in Settings → Music & downloads."
             } else buildString {
                 append("${smartDone.size} songs · ${DownloadCatalog.formatSize(smartBytes).ifBlank { "0 MB" }} of ")
                 append(DownloadCatalog.formatSize(smartSizeMb * 1024L * 1024L))

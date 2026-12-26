@@ -14,6 +14,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
@@ -45,7 +46,9 @@ import com.example.offline.UpNextCache
 import com.example.recommend.DislikeCounts
 import com.example.recommend.RecStats
 import com.example.ui.components.AskSheet
+import com.example.ui.screens.IMPORT_ROW_TEXT
 import com.example.ui.screens.PipStats
+import com.example.ui.screens.SettingsPage
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.recStatsLines
 import com.example.ui.screens.upNextInfoText
@@ -59,11 +62,14 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * Settings after the owner's alignment and wording pass (December 2026): rows that toggle from
- * their text, "Learn more" behind long explanations, Diagnostics last and folded (with Copy), the
- * start-time note off by default, and the Ask card called "Ask" wherever the app points to it.
+ * their text, "Learn more" behind long explanations, Diagnostics last in the top list and on its
+ * own page (with Copy), the start-time note off by default, and the Ask page called "Ask" wherever
+ * the app points to it. Each test opens the page it needs ([SettingsPage]); the top list, Back and
+ * the links are in SettingsPagesTest.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w411dp-h891dp")
@@ -82,7 +88,8 @@ class SettingsScreenTest {
         preferences: ShieldPreferencesState = ShieldPreferencesState(),
         crashState: CrashState = CrashState(),
         qualityLine: String? = null,
-        importStatus: String? = null
+        importStatus: String? = null,
+        page: SettingsPage? = null
     ) {
         compose.setContent {
             context = LocalContext.current
@@ -115,7 +122,6 @@ class SettingsScreenTest {
                     onRefreshSmart = {},
                     onToggleUpNextCache = { calls += "upNext" to it },
                     onExportBackup = {},
-                    onImportBackup = {},
                     onToggleAutoBackup = {},
                     onChooseBackupFolder = {},
                     onBackupNow = {},
@@ -127,7 +133,8 @@ class SettingsScreenTest {
                     onSetVideoQuality = { wifi, q -> qualityCalls += wifi to q },
                     hiddenChannels = 2,
                     recStats = RecStats(shown = 116, opened = 1, dislikes = DislikeCounts(3, 1)) to RecStats(shown = 40, opened = 2),
-                    crashState = crashState
+                    crashState = crashState,
+                    startPage = page
                 )
             }
         }
@@ -150,9 +157,12 @@ class SettingsScreenTest {
 
     @Test
     fun `Import and the NewPipe export sit in Backup and restore`() {
-        show()
+        show(page = SettingsPage.BACKUP)
         scrollTo("setting_import_row")
-        compose.onNodeWithText("From Google Takeout, NewPipe, LibreTube, FreeTube and similar apps").assertIsDisplayed()
+        // One Import, for the app's own backups and other apps' files alike.
+        compose.onNodeWithText(IMPORT_ROW_TEXT).assertIsDisplayed()
+        compose.onAllNodesWithTag("backup_import").assertCountEquals(0)
+        compose.onNodeWithTag("backup_export").assertExists()
         compose.onNodeWithTag("setting_import_row").performClick()
         scrollTo("setting_export_newpipe_row")
         compose.onNodeWithText("Export subscriptions for NewPipe").assertIsDisplayed()
@@ -163,64 +173,57 @@ class SettingsScreenTest {
 
     @Test
     fun `a running import shows its progress and cannot be started twice`() {
-        show(importStatus = "Importing… 1,000 of 4,000")
+        show(importStatus = "Importing… 1,000 of 4,000", page = SettingsPage.BACKUP)
         scrollTo("setting_import_row")
         compose.onNodeWithText("Importing… 1,000 of 4,000").assertIsDisplayed()
         compose.onNodeWithTag("setting_import_row").assertIsNotEnabled()
         assertTrue(calls.isEmpty())
     }
 
+    // Real text sizes (legacy graphics gives every text line about 35 px), so the rows are as
+    // high as on a phone.
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Test
-    fun `Diagnostics is the last row, folded until it is tapped`() {
+    fun `Diagnostics is the top list's last row and opens its own page, Copy first`() {
         show()
-        scrollTo("setting_export_newpipe_row")
-        scrollTo("settings_diagnostics_row")
+        // Last of the top list, and on screen without scrolling (the list fits one screen).
         compose.onNodeWithTag("settings_diagnostics_row").assertIsDisplayed()
-        // Below everything else, the Backup card's last row included: Diagnostics is the list's
-        // last item, so at the list's end nothing is below it but its card's edge and the list's
-        // padding (any row is 56 dp or more), and the list does not scroll past it. (By now the
-        // Backup card can be out of view, unplaced, so its position is not compared. Where
-        // scrolling to the row stops depends on the cards above it, so the end is reached first.)
-        compose.onNodeWithTag("settings_list").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 2_000f) }
-        compose.waitForIdle()
-        compose.onNodeWithTag("settings_diagnostics_row").assertIsDisplayed()
-        val atEnd = compose.onNodeWithTag("settings_diagnostics_row").getUnclippedBoundsInRoot()
-        assertTrue(compose.onNodeWithTag("settings_list").getUnclippedBoundsInRoot().bottom - atEnd.bottom < 40.dp)
-        compose.onNodeWithTag("settings_list").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 2_000f) }
-        compose.waitForIdle()
-        assertEquals(atEnd.top, compose.onNodeWithTag("settings_diagnostics_row").getUnclippedBoundsInRoot().top)
+        val rows = SettingsPage.entries.map { compose.onNodeWithTag(it.rowTag).getUnclippedBoundsInRoot() }
+        assertTrue(rows.dropLast(1).all { it.bottom <= rows.last().top })
         compose.onNodeWithTag("setting_show_start_time_switch").assertDoesNotExist()
         compose.onNodeWithTag("diagnostics_copy").assertDoesNotExist()
         compose.onAllNodesWithText("Last video start").assertCountEquals(0)
 
         compose.onNodeWithTag("settings_diagnostics_row").performClick()
-        // On screen without scrolling by hand: Diagnostics is the last item, so it opens below
-        // the bottom edge and the list must bring it up, or the tap looks like it did nothing.
-        compose.onNodeWithTag("setting_show_start_time_switch").assertIsDisplayed()
-        compose.onNodeWithTag("diagnostics_copy").assertIsDisplayed()
-        compose.onNodeWithTag("settings_diagnostics_row").assertIsDisplayed()
-        // All of the switch's row, not a sliver at the bottom edge.
-        val listBottom = compose.onNodeWithTag("settings_list").getUnclippedBoundsInRoot().bottom
-        assertTrue(compose.onNodeWithTag("setting_show_start_time_switch").getUnclippedBoundsInRoot().bottom <= listBottom)
+        compose.onNodeWithTag("settings_title").assertTextEquals("Diagnostics")
+        // Copy at the top, then the switch, then the numbers.
+        val copy = compose.onNodeWithTag("diagnostics_copy").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val sw = compose.onNodeWithTag("setting_show_start_time_switch").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(copy.bottom <= sw.top)
         compose.onNodeWithText("Last video start").assertExists()
         compose.onNodeWithText("Ask: last answers").assertExists()
         compose.onNodeWithText("Recently blocked").assertExists()
         compose.onNodeWithText("Dislikes at the last update: 3 channels lowered", substring = true).assertExists()
 
-        compose.onNodeWithTag("settings_diagnostics_row").performClick()
+        compose.onNodeWithTag("settings_back_button").performClick()
         compose.onNodeWithTag("setting_show_start_time_switch").assertDoesNotExist()
+        compose.onNodeWithTag("settings_diagnostics_row").assertIsDisplayed()
     }
 
+    // Real text sizes (legacy graphics gives every text line about 35 px), so the rows are as
+    // high as on a phone.
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Test
-    fun `recommendation numbers in Diagnostics, hidden channels in Filters`() {
+    fun `recommendation numbers in Diagnostics, hidden channels in Shorts and filters`() {
         show()
-        // No Recommendations card (nothing to set there); its hidden-channels row is in Filters.
+        // No Recommendations card (nothing to set there); its hidden-channels row is in Shorts & filters.
+        compose.onNodeWithTag("settings_page_shorts_filters").performClick()
         scrollTo("show_hidden_channels")
         compose.onNodeWithText("Hidden from recommendations").assertExists()
         compose.onAllNodesWithText("picked on this phone", substring = true).assertCountEquals(0)
         compose.onAllNodesWithText("Recommendations").assertCountEquals(0)
         compose.onAllNodesWithText("Last 7 days", substring = true).assertCountEquals(0)
-        scrollTo("settings_diagnostics_row")
+        compose.onNodeWithTag("settings_back_button").performClick()
         compose.onNodeWithTag("settings_diagnostics_row").performClick()
         compose.onNodeWithText("Recommendations: Home").assertExists()
         compose.onNodeWithText("Last 7 days: 116 shown · 1 opened · 0 mostly watched.").assertExists()
@@ -228,7 +231,7 @@ class SettingsScreenTest {
 
     @Test
     fun `a switch row toggles from its title and its description`() {
-        show()
+        show(page = SettingsPage.AD_SHIELD)
         compose.onNodeWithTag("setting_adblock_switch")
             .assertIsOn()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
@@ -239,7 +242,7 @@ class SettingsScreenTest {
 
     @Test
     fun `Learn more explains the up-next cache from its own limits, without toggling it`() {
-        show()
+        show(page = SettingsPage.MUSIC_DOWNLOADS)
         scrollTo("setting_up_next_cache_switch")
         compose.onNodeWithText("Saves the next ${UpNextCache.WINDOW} songs", substring = true).assertExists()
         // By its tag: other rows' "Learn more" can be on screen too.
@@ -255,7 +258,7 @@ class SettingsScreenTest {
 
     @Test
     fun `downloads always ask, with no quality or folder rows, and remembered qualities in an older backup are ignored`() = runBlocking {
-        show()
+        show(page = SettingsPage.MUSIC_DOWNLOADS)
         scrollTo("setting_up_next_cache_switch")
         // The only "Playback quality" row is Playback's (what videos play in, not downloads).
         val qualityRows = compose.onAllNodesWithText("Playback quality").fetchSemanticsNodes()
@@ -279,19 +282,14 @@ class SettingsScreenTest {
         val repo = UserPreferencesRepository(ApplicationProvider.getApplicationContext())
         assertFalse(repo.preferencesFlow.first().showStartTime)
 
-        show()
-        scrollTo("settings_diagnostics_row")
-        compose.onNodeWithTag("settings_diagnostics_row").performClick()
+        show(page = SettingsPage.DIAGNOSTICS)
         compose.onNodeWithTag("setting_show_start_time_switch").assertIsDisplayed().assertIsOff().performClick()
         assertEquals(listOf("startTime" to true), calls)
     }
 
     @Test
     fun `Copy puts every Diagnostics line on the clipboard as plain text`() {
-        show()
-        scrollTo("settings_diagnostics_row")
-        compose.onNodeWithTag("settings_diagnostics_row").performClick()
-        scrollTo("diagnostics_copy")
+        show(page = SettingsPage.DIAGNOSTICS)
         compose.onNodeWithTag("diagnostics_copy").assertIsDisplayed().performClick()
         val text = copiedDiagnostics()
         listOf(
@@ -310,10 +308,7 @@ class SettingsScreenTest {
 
     @Test
     fun `Copy heads the numbers with the build, phone, WebView, installer, key and settings, never the post box`() {
-        show(ShieldPreferencesState(syncServerUrl = "https://ss-1a2b3c4d.workers.dev", sponsorSkipEnabled = false))
-        scrollTo("settings_diagnostics_row")
-        compose.onNodeWithTag("settings_diagnostics_row").performClick()
-        scrollTo("diagnostics_copy")
+        show(ShieldPreferencesState(syncServerUrl = "https://ss-1a2b3c4d.workers.dev", sponsorSkipEnabled = false), page = SettingsPage.DIAGNOSTICS)
         compose.onNodeWithTag("diagnostics_copy").performClick()
         val text = copiedDiagnostics()
         val header = text.substringBefore("\nLast video start")
@@ -338,10 +333,9 @@ class SettingsScreenTest {
             crashState = CrashState(
                 reports = listOf(CrashReport(at, "IllegalStateException at MainActivity.kt:123", "THE WHOLE REPORT")),
                 exits = listOf(AppExit(at, android.app.ApplicationExitInfo.REASON_ANR, 100, ""))
-            )
+            ),
+            page = SettingsPage.DIAGNOSTICS
         )
-        scrollTo("settings_diagnostics_row")
-        compose.onNodeWithTag("settings_diagnostics_row").performClick()
         scrollTo("diagnostics_copy_crash")
         compose.onNodeWithText("Crash reports on this phone").assertExists()
         compose.onNodeWithText("${CrashReports.shortTime(at)} · IllegalStateException at MainActivity.kt:123").assertExists()
@@ -352,9 +346,9 @@ class SettingsScreenTest {
         compose.onNodeWithTag("diagnostics_copy_crash").performScrollTo().performClick()
         compose.waitForIdle()
         assertEquals("THE WHOLE REPORT", clipboard.primaryClip!!.getItemAt(0).text.toString())
-        // The numbers' Copy lists the crashes but leaves the whole report to its own button.
-        scrollTo("diagnostics_copy")
-        compose.onNodeWithTag("diagnostics_copy").performClick()
+        // The numbers' Copy lists the crashes but leaves the whole report to its own button. Copy
+        // heads the page, now far above: brought into view itself.
+        compose.onNodeWithTag("diagnostics_copy").performScrollTo().performClick()
         val text = copiedDiagnostics()
         assertTrue(text, text.contains("Crash reports on this phone\n${CrashReports.shortTime(at)} · IllegalStateException"))
         assertTrue(text, text.contains("App stops recorded by Android\n"))
@@ -363,7 +357,7 @@ class SettingsScreenTest {
 
     @Test
     fun `the still-watching row shows its time and opens its choices`() {
-        show(ShieldPreferencesState(stillWatchingMinutes = 45))
+        show(ShieldPreferencesState(stillWatchingMinutes = 45), page = SettingsPage.PLAYBACK)
         scrollTo("setting_still_watching_row")
         compose.onNodeWithText("45 min").assertExists()
         compose.onNodeWithTag("setting_still_watching_row").performClick()
@@ -372,10 +366,10 @@ class SettingsScreenTest {
 
     @Test
     fun `the video quality row says both choices and its sheet sets each`() {
-        show(ShieldPreferencesState(qualityMobile = VideoQuality.P480))
+        show(ShieldPreferencesState(qualityMobile = VideoQuality.P480), page = SettingsPage.PLAYBACK)
         scrollTo("setting_video_quality_row")
-        // The card below in view too: the row is then whole on screen, and the tap lands on it.
-        scrollTo("setting_theme_system")
+        // The row below in view too: the row is then whole on screen, and the tap lands on it.
+        scrollTo("setting_open_speed_row")
         compose.onNodeWithText("Auto on Wi-Fi · 480p on mobile data").assertExists()
         compose.onNodeWithTag("setting_video_quality_row").performClick()
         compose.onNodeWithTag("video_quality_wifi_auto").assertIsSelected()
@@ -392,11 +386,7 @@ class SettingsScreenTest {
 
     @Test
     fun `Diagnostics shows the last video's quality`() {
-        show(qualityLine = "asked 480p on mobile data · YouTube 480p · picture 360p")
-        scrollTo("settings_diagnostics_row")
-        compose.onNodeWithTag("settings_diagnostics_row").performClick()
-        compose.waitForIdle()
-        scrollTo("diagnostics_copy")
+        show(qualityLine = "asked 480p on mobile data · YouTube 480p · picture 360p", page = SettingsPage.DIAGNOSTICS)
         compose.onNodeWithTag("diagnostics_copy").performClick()
         val text = copiedDiagnostics()
         assertTrue(text, text.contains("\nPlayback quality: asked 480p on mobile data · YouTube 480p · picture 360p\n"))
@@ -427,7 +417,7 @@ class SettingsScreenTest {
 
     @Test
     fun `Ask's language row shows English and opens the choices, only while Ask is on`() {
-        show(ShieldPreferencesState(askEnabled = true))
+        show(ShieldPreferencesState(askEnabled = true), page = SettingsPage.ASK)
         scrollTo("setting_ask_language_row")
         compose.onNodeWithTag("setting_ask_language_row").assertExists()
         compose.onNodeWithText("English").assertExists()
@@ -441,7 +431,7 @@ class SettingsScreenTest {
 
     @Test
     fun `no language row while Ask is off`() {
-        show()
+        show(page = SettingsPage.ASK)
         scrollTo("setting_ask_switch")
         compose.onAllNodesWithTag("setting_ask_language_row").assertCountEquals(0)
     }
@@ -465,9 +455,10 @@ class SettingsScreenTest {
                     onClose = {}, onToggleAdBlock = {}, onToggleSponsorSkip = {}, onToggleBackgroundPlay = {},
                     onToggleAutoPip = {}, onOpenSpeedSheet = {}, onSetThemeMode = {}, onResetCounts = {},
                     onToggleAutoplay = {}, onToggleShowStartTime = {}, onSetSmartSize = {}, onRefreshSmart = {},
-                    onExportBackup = {}, onImportBackup = {}, onToggleAutoBackup = {},
+                    onExportBackup = {}, onToggleAutoBackup = {},
                     onChooseBackupFolder = {}, onBackupNow = {},
                     updateState = state,
+                    startPage = SettingsPage.ABOUT,
                     onCheckForUpdates = { checks++ },
                     onStartUpdate = { updates++ }
                 )
@@ -518,9 +509,10 @@ class SettingsScreenTest {
                     onClose = {}, onToggleAdBlock = {}, onToggleSponsorSkip = {}, onToggleBackgroundPlay = {},
                     onToggleAutoPip = {}, onOpenSpeedSheet = {}, onSetThemeMode = {}, onResetCounts = {},
                     onToggleAutoplay = {}, onToggleShowStartTime = {}, onSetSmartSize = {}, onRefreshSmart = {},
-                    onExportBackup = {}, onImportBackup = {}, onToggleAutoBackup = {},
+                    onExportBackup = {}, onToggleAutoBackup = {},
                     onChooseBackupFolder = {}, onBackupNow = {},
                     updateState = state,
+                    startPage = SettingsPage.ABOUT,
                     onToggleNightlyUpdates = { on -> toggles += on; preferences = preferences.copy(nightlyUpdates = on) }
                 )
             }
@@ -572,9 +564,10 @@ class SettingsScreenTest {
                     onClose = {}, onToggleAdBlock = {}, onToggleSponsorSkip = {}, onToggleBackgroundPlay = {},
                     onToggleAutoPip = {}, onOpenSpeedSheet = {}, onSetThemeMode = {}, onResetCounts = {},
                     onToggleAutoplay = {}, onToggleShowStartTime = {}, onSetSmartSize = {}, onRefreshSmart = {},
-                    onExportBackup = {}, onImportBackup = {}, onToggleAutoBackup = {},
+                    onExportBackup = {}, onToggleAutoBackup = {},
                     onChooseBackupFolder = {}, onBackupNow = {},
                     updateState = state,
+                    startPage = SettingsPage.ABOUT,
                     onDismissNotice = { id -> dismissed += id; state = state.copy(notice = null) }
                 )
             }
@@ -600,8 +593,8 @@ class SettingsScreenTest {
     }
 
     @Test
-    fun `the Settings card for Ask is titled Ask`() {
-        show()
+    fun `the Settings page for Ask is titled Ask`() {
+        show(page = SettingsPage.ASK)
         scrollTo("setting_ask_switch")
         compose.onNodeWithText("Ask").assertExists()
         compose.onAllNodesWithText("Ask (AI)", substring = true).assertCountEquals(0)

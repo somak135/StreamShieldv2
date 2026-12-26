@@ -7,21 +7,22 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-// Accents from the logo (Color.kt): coral, orchid and gold. On these light tones the content is
-// dark (white on the coral was 2.2:1), so a switched-on switch has a dark knob, as Android's own.
+// One accent, the coral (Color.kt; "One coral", the owner's choice of 26 Dec 2026). Secondary
+// is a neutral grey and tertiary the coral again, so nothing Material draws by itself brings in a
+// second colour. Text on the dark theme's coral is dark (6.8:1).
 private val ObsidianDarkColorScheme = darkColorScheme(
-    primary = FlareCoral,
+    primary = CoralDark,
     onPrimary = Color(0xFF2B0E08),
     primaryContainer = Color(0xFF3D1A14),
     onPrimaryContainer = Color(0xFFFFDAD2),
-    secondary = FlareOrchid,
-    onSecondary = Color(0xFF2A0A33),
-    secondaryContainer = Color(0xFF3A1A42),
-    onSecondaryContainer = Color(0xFFF6D9FF),
-    tertiary = FlareGold,
-    onTertiary = Color(0xFF2B1E00),
-    tertiaryContainer = Color(0xFF3D2E0A),
-    onTertiaryContainer = Color(0xFFFFEFC9),
+    secondary = Color(0xFFC7C7C7),
+    onSecondary = Color(0xFF0F0F0F),
+    secondaryContainer = Color(0xFF2A2A2A),
+    onSecondaryContainer = Color(0xFFF1F1F1),
+    tertiary = CoralDark,
+    onTertiary = Color(0xFF2B0E08),
+    tertiaryContainer = Color(0xFF3D1A14),
+    onTertiaryContainer = Color(0xFFFFDAD2),
     background = ObsidianBg,
     onBackground = ObsidianTextPrimary,
     surface = ObsidianSurface,
@@ -57,18 +58,18 @@ private val PureBlackDarkColorScheme = ObsidianDarkColorScheme.copy(
 )
 
 private val DaylightLightColorScheme = lightColorScheme(
-    primary = FlareCoralDeep,
+    primary = CoralLight,
     onPrimary = Color.White,
     primaryContainer = Color(0xFFFFDAD2),
     onPrimaryContainer = Color(0xFF3E0A02),
-    secondary = FlareOrchidDeep,
+    secondary = Color(0xFF4A4A4A),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFF6D9FF),
-    onSecondaryContainer = Color(0xFF33093F),
-    tertiary = FlareGoldDeep,
+    secondaryContainer = Color(0xFFE3E1DC),
+    onSecondaryContainer = Color(0xFF0F0F0F),
+    tertiary = CoralLight,
     onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFFFEFC9),
-    onTertiaryContainer = Color(0xFF3A2800),
+    tertiaryContainer = Color(0xFFFFDAD2),
+    onTertiaryContainer = Color(0xFF3E0A02),
     background = DaylightBg,
     onBackground = DaylightTextPrimary,
     surface = DaylightSurface,

@@ -36,7 +36,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -52,7 +51,6 @@ import com.example.recap.RecapScreenState
 import com.example.ui.components.ChipRow
 import com.example.ui.components.EmptyState
 import com.example.ui.components.LocalChannelAvatars
-import com.example.ui.components.flareColors
 import com.example.ui.components.flareTint
 
 /**
@@ -328,7 +326,7 @@ private fun Actions(working: Boolean, onShare: () -> Unit, onSave: (() -> Unit)?
                 color = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier
                     .clip(pill)
-                    .background(Brush.horizontalGradient(flareColors))
+                    .background(MaterialTheme.colorScheme.primary)
                     .clickable(enabled = !working, role = Role.Button, onClick = onShare)
                     .padding(horizontal = 24.dp, vertical = 10.dp)
                     .alpha(if (working) 0.5f else 1f)

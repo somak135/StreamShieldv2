@@ -18,6 +18,7 @@ import com.example.data.ShieldPreferencesState
 import com.example.data.UploadAlertStatus
 import com.example.data.UserPreferencesRepository
 import com.example.ui.screens.PipStats
+import com.example.ui.screens.SettingsPage
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.UPLOAD_ALERTS_BLOCKED_TEXT
 import com.example.ui.screens.UPLOAD_ALERTS_INFO_TEXT
@@ -51,6 +52,7 @@ class UploadAlertsSettingsTest {
         compose.setContent {
             MaterialTheme {
                 SettingsScreen(
+                    startPage = SettingsPage.GENERAL,
                     preferences = preferences,
                     blockCounts = BlockCounts(ads = 0, requests = 0),
                     lastStart = null,
@@ -69,7 +71,6 @@ class UploadAlertsSettingsTest {
                     onSetSmartSize = {},
                     onRefreshSmart = {},
                     onExportBackup = {},
-                    onImportBackup = {},
                     onToggleAutoBackup = {},
                     onChooseBackupFolder = {},
                     onBackupNow = {},

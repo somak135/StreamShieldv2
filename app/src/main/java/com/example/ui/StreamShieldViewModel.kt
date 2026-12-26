@@ -1,5 +1,6 @@
 package com.example.ui
 
+import com.example.ui.screens.SettingsPage
 import android.app.Application
 import android.media.AudioManager
 import android.net.Uri
@@ -821,6 +822,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     private val _showSettings = MutableStateFlow(false)
     val showSettings: StateFlow<Boolean> = _showSettings.asStateFlow()
+
+    /** The Settings page to open on (null: the top list); read once when Settings opens. */
+    private val _settingsPage = MutableStateFlow<SettingsPage?>(null)
+    val settingsPage: StateFlow<SettingsPage?> = _settingsPage.asStateFlow()
 
     private val _showSpeedSheet = MutableStateFlow(false)
     val showSpeedSheet: StateFlow<Boolean> = _showSpeedSheet.asStateFlow()
@@ -2415,7 +2420,12 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         _isInPipMode.value = inPip
     }
 
-    fun openSettings() {
+    /**
+     * Opens Settings on [page] (the Ask sheet's key link: Ask; the Downloads gear: Music &
+     * downloads), or on its top list (the You tab's gear).
+     */
+    fun openSettings(page: SettingsPage? = null) {
+        _settingsPage.value = page
         _showSettings.value = true
     }
 

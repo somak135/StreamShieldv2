@@ -146,6 +146,7 @@ import com.example.ui.components.NowPlayingDownloadStrip
 import com.example.ui.screens.BrowsePageScreen
 import com.example.ui.screens.DownloadsScreen
 import com.example.ui.screens.OfflinePlayerScreen
+import com.example.ui.screens.SettingsPage
 import androidx.compose.foundation.layout.Column
 import com.example.data.BackupManager
 import com.example.data.ImportMode
@@ -924,9 +925,6 @@ fun StreamShieldApp(
     val exportBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) viewModel.exportBackup(uri)
     }
-    val importBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) viewModel.prepareImport(uri)
-    }
     val backupFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) viewModel.setAutoBackupFolder(uri)
     }
@@ -1441,7 +1439,7 @@ fun StreamShieldApp(
                             onSeek = viewModel::askSeek,
                             onOpenSettings = {
                                 viewModel.closeAsk()
-                                viewModel.openSettings()
+                                viewModel.openSettings(SettingsPage.ASK)
                             }
                         )
                     }
@@ -1598,7 +1596,8 @@ fun StreamShieldApp(
                                         onDelete = viewModel::deleteDownload,
                                         onRetry = viewModel::retryDownload,
                                         onRefreshSmart = viewModel::refreshSmartNow,
-                                        onOpenSettings = viewModel::openSettings,
+                                        // The gear opens the page with the download settings.
+                                        onOpenSettings = { viewModel.openSettings(SettingsPage.MUSIC_DOWNLOADS) },
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 }
@@ -1787,7 +1786,7 @@ fun StreamShieldApp(
                                             onDeletePlaylist = viewModel::deletePlaylist,
                                             onRemoveFromPlaylist = viewModel::removeFromPlaylist,
                                             onMovePlaylistItem = viewModel::movePlaylistItem,
-                                            onOpenSettings = viewModel::openSettings,
+                                            onOpenSettings = { viewModel.openSettings() },
                                             downloadsSummary = downloadsSummary(offlineItems),
                                             onDownload = viewModel::requestDownload,
                                             update = updateState,
@@ -1878,6 +1877,8 @@ fun StreamShieldApp(
                 val importReading by viewModel.importReading.collectAsStateWithLifecycle()
                 // Which "Video quality" choice applies now (Diagnostics' quality line).
                 val networkKind by viewModel.networkKind.collectAsStateWithLifecycle()
+                // The page Settings opens on (the Ask sheet's link, the Downloads gear).
+                val settingsPage by viewModel.settingsPage.collectAsStateWithLifecycle()
                 val context = LocalContext.current
                 // Join and Add a computer both scan; the code itself says which it is. The activity
                 // asks for the camera and opens the scanner (MainActivity.startSyncScan).
@@ -2022,7 +2023,6 @@ fun StreamShieldApp(
                     crashState = crashState,
                     onRefreshSmart = viewModel::refreshSmartNow,
                     onExportBackup = { exportBackupLauncher.launch(BackupManager.defaultFileName()) },
-                    onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                     onToggleAutoBackup = viewModel::toggleAutoBackup,
                     onChooseBackupFolder = { backupFolderLauncher.launch(null) },
                     onBackupNow = viewModel::backupNow,
@@ -2034,7 +2034,8 @@ fun StreamShieldApp(
                     },
                     onExportNewPipe = { exportNewPipeLauncher.launch(NewPipeExport.defaultFileName()) },
                     sync = syncState,
-                    syncActions = syncActions
+                    syncActions = syncActions,
+                    startPage = settingsPage
                 )
             }
 

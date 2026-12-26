@@ -6,8 +6,8 @@
     <color name="widget_text">#F1F1F1</color>
     <color name="widget_text_secondary">#AAAAAA</color>
     <color name="widget_art_placeholder">#272727</color>
-    <!-- The logo's own colours (FlareGold, FlareOrchid), with a dark icon on them (onPrimary). -->
-    <color name="widget_accent_start">#FFDA8C</color>
-    <color name="widget_accent_end">#D77BE6</color>
+    <!-- The app's one accent, solid (CoralDark), with a dark icon on it (onPrimary). -->
+    <color name="widget_accent_start">#FF7458</color>
+    <color name="widget_accent_end">#FF7458</color>
     <color name="widget_on_accent">#2B0E08</color>
 </resources>

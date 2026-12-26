@@ -4,36 +4,29 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 
-// The logo's colours ("Sonic Flow, Solar Flare", the owner's logo since 2026-12-21), gold to
-// orchid along its gradient. They replace the first logo's signal coral, cyan and green.
-val FlareGold = Color(0xFFFFDA8C)
-val FlarePeach = Color(0xFFFFB276)
-val FlareCoral = Color(0xFFFF886F)
-val FlarePink = Color(0xFFF16C9E)
-val FlareOrchid = Color(0xFFD77BE6)
+// The app's one accent ("One coral", the owner's choice, 26 Dec 2026): the logo's own middle
+// colour made a little richer, solid, for switches, links, active values and progress. Icons and
+// titles are plain text colour, as in the YouTube app; the logo keeps its gradient and is the only
+// gradient left. On black #FF7458 is 7.9:1 (dark text on it, 6.8:1); on the cream the deeper
+// #C63E2F is 4.9:1 (white on it, 5.1:1).
+val CoralDark = Color(0xFFFF7458)
+val CoralLight = Color(0xFFC63E2F)
 
-// The same five deepened for the light theme, where the logo's light tones fade on the cream:
-// each about 4.5:1 against it, so they also work as text.
-val FlareGoldDeep = Color(0xFFA26B12)
-val FlarePeachDeep = Color(0xFFB45A1E)
-val FlareCoralDeep = Color(0xFFC8473A)
-val FlarePinkDeep = Color(0xFFC03A70)
-val FlareOrchidDeep = Color(0xFF9B4DB5)
+// Settings in the dark theme: cards a little above black (no shadow, which cannot show on black).
+// Distinct from every scheme colour Material matches content colours by (surfaceVariant #1A1A1A).
+val SettingsCardDark = Color(0xFF141414)
+// Unselected choice chips inside such a card (the black scheme's #1A1A1A barely shows on it).
+val SettingsChipDark = Color(0xFF262626)
 
-/** The logo's colours for the theme in use: its own on dark, deepened on the light cream. */
-object Flare {
-    private val dark: Boolean
-        @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val gold: Color @Composable @ReadOnlyComposable get() = if (dark) FlareGold else FlareGoldDeep
-    val peach: Color @Composable @ReadOnlyComposable get() = if (dark) FlarePeach else FlarePeachDeep
-    val coral: Color @Composable @ReadOnlyComposable get() = if (dark) FlareCoral else FlareCoralDeep
-    val pink: Color @Composable @ReadOnlyComposable get() = if (dark) FlarePink else FlarePinkDeep
-    val orchid: Color @Composable @ReadOnlyComposable get() = if (dark) FlareOrchid else FlareOrchidDeep
-}
+// Switches that are off: a track and an outline with at least 3:1 against the card (Material's
+// #3F3F3F was 2:1 on black, the cream's #CAC8C3 1.6:1).
+val SwitchOffTrackDark = Color(0xFF1F1F1F)
+val SwitchOffOutlineDark = Color(0xFF757575)
+val SwitchOffTrackLight = Color(0xFFEFEEE8)
+val SwitchOffOutlineLight = Color(0xFF7A7873)
 
-/** The app's accent (switches, links, progress, highlights): the logo's coral for the theme. */
+/** The app's accent (switches, links, progress, highlights): the coral for the theme ([CoralDark], [CoralLight]). */
 val BrandAccent: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.primary
 
 val EmeraldSafe = Color(0xFF10B981)

@@ -62,11 +62,12 @@ internal object SettingRowSpec {
 }
 
 /**
- * One Settings row: a gradient icon, a title (16 sp) and an optional description (14 sp grey,
- * kept to 2 lines by its wording; [subtitleMaxLines] only guards against overflow), then an
- * optional [trailing] item (a switch, a value, a text button). [modifier] goes first, so a
- * clickable or toggleable there spans the card from edge to edge. [below] sits under the text
- * (a "Learn more").
+ * One Settings row: an icon in the text colour (as in the YouTube app; until December 2026 in the
+ * logo's gradient), a title (16 sp) and an optional description (14 sp grey, kept to 2 lines by its
+ * wording; [subtitleMaxLines] only guards against overflow), then an optional [trailing] item (a
+ * switch, a value, a text button). [modifier] goes first, so a clickable or toggleable there spans
+ * the card from edge to edge. [below] sits under the text (a "Learn more"). Not [enabled]: icon and
+ * text greyed (38 %), as Material greys a disabled control.
  */
 @Composable
 internal fun SettingRow(
@@ -76,9 +77,11 @@ internal fun SettingRow(
     icon: ImageVector? = null,
     subtitleMaxLines: Int = 4,
     alignTop: Boolean = false,
+    enabled: Boolean = true,
     below: @Composable ColumnScope.() -> Unit = {},
     trailing: (@Composable () -> Unit)? = null
 ) {
+    val faded = if (enabled) 1f else DISABLED_ALPHA
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -91,8 +94,8 @@ internal fun SettingRow(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(SettingRowSpec.IconSlot).flareTint()
+                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = faded),
+                    modifier = Modifier.size(SettingRowSpec.IconSlot)
                 )
             }
         }
@@ -101,7 +104,7 @@ internal fun SettingRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = faded),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -109,7 +112,7 @@ internal fun SettingRow(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = faded),
                     maxLines = subtitleMaxLines,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -127,7 +130,8 @@ internal fun SettingRow(
  * A switch row: the whole row toggles (as in YouTube's and Android's settings), and TalkBack
  * reads it as one switch with its title. [testTag] is on the row, which carries the switch's
  * state. A [learnMore] link under the text is its own button and does not toggle; so is an
- * [actionLink] before it ("Open settings").
+ * [actionLink] before it ("Open settings"). Not [enabled]: greyed and not toggleable ("Learn
+ * more" still opens).
  */
 @Composable
 internal fun SettingSwitchRow(
@@ -140,14 +144,16 @@ internal fun SettingSwitchRow(
     learnMore: (() -> Unit)? = null,
     actionLink: String? = null,
     onActionLink: () -> Unit = {},
-    actionLinkTag: String = "${testTag}_link"
+    actionLinkTag: String = "${testTag}_link",
+    enabled: Boolean = true
 ) {
     SettingRow(
         title = title,
         subtitle = subtitle,
         icon = icon,
+        enabled = enabled,
         modifier = Modifier
-            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
             .testTag(testTag),
         below = {
             if (actionLink != null) RowLink(text = actionLink, onClick = onActionLink, modifier = Modifier.testTag(actionLinkTag))
@@ -156,15 +162,18 @@ internal fun SettingSwitchRow(
         trailing = {
             // The row is the touch target; the switch only shows the state, at its drawn size.
             CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-                FlareSwitch(checked = checked, onCheckedChange = null)
+                FlareSwitch(checked = checked, onCheckedChange = null, enabled = enabled)
             }
         }
     )
 }
 
+/** How much a disabled row's icon and text keep (Material's disabled content alpha). */
+internal const val DISABLED_ALPHA = 0.38f
+
 /**
  * A row that opens a choice (a sheet) and shows the current one on the right ("45 min", "Off",
- * "1.0x"), bold and in the logo's colours when [active].
+ * "1.0x"), bold and in the accent (the coral) when [active].
  */
 @Composable
 internal fun SettingValueRow(
@@ -194,7 +203,6 @@ internal fun SettingValueRow(
 @Composable
 private fun SettingValue(text: String, active: Boolean) {
     Box(contentAlignment = Alignment.CenterEnd, modifier = Modifier.widthIn(min = 52.dp)) {
-        // The gradient spans the text itself, not the box around it.
         Text(
             text,
             style = MaterialTheme.typography.titleMedium,
