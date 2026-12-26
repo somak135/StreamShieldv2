@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.example.data.PlaylistVideo
 import com.example.ui.DownloadTarget
+import com.example.ui.musicTabDownloadTarget
 import com.example.ui.components.MenuAction
 import com.example.ui.components.OverflowMenu
 
@@ -206,7 +207,7 @@ fun MusicPlaylistScreen(
             val shown = if (editing) order else songs
             itemsIndexed(shown, key = { _, s -> s.videoId }) { index, song ->
                 val dragging = editing && dragKey == song.videoId
-                val target = DownloadTarget(song.videoId, song.title, song.channelName, song.channelId, song.durationSec, isMusic = true)
+                val target = musicTabDownloadTarget(song)
                 val liked = song.videoId in likedIds
                 Row(
                     modifier = Modifier

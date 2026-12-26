@@ -99,6 +99,7 @@ import com.example.recommend.YtmLink
 import com.example.recommend.YtmShelf
 import com.example.ui.DownloadTarget
 import com.example.ui.downloadTargetOf
+import com.example.ui.musicTabDownloadTarget
 import com.example.ui.MusicBrowsePage
 import com.example.ui.MusicPlaylistCard
 import com.example.ui.components.AppTopBar
@@ -333,8 +334,8 @@ fun MusicScreen(
                             ShelfHeader("Liked songs", onMore = onOpenLikedSongs)
                             SongColumns(
                                 rows = likedSongs.map { s ->
-                                    // The library's names (YouTube Music's when liked on its page).
-                                    val target = DownloadTarget(s.videoId, s.title, s.channelName, s.channelId, s.durationSec, isMusic = true)
+                                    // The library's names (YouTube Music's when liked on its page), kept by a download.
+                                    val target = musicTabDownloadTarget(s)
                                     SongRowData(
                                         id = s.videoId,
                                         image = songImage(s.videoId),
