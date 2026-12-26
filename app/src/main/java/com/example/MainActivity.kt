@@ -1364,9 +1364,12 @@ fun StreamShieldApp(
                         // A swipe is taking the song screen down: it does what Back does.
                         android.util.Log.i("StreamShield", "Music swipe: Back held while the screen moves")
                     } else if (musicMode) {
-                        // Stay inside YouTube Music; leaving it goes back to the music home.
-                        if (browser.previousUrlInSession()?.startsWith(MUSIC_HOME_URL) == true) browser.goBack()
-                        else viewModel.showMusicHome()
+                        // YouTube Music's Up next / Lyrics / Related panel pulled up goes down first.
+                        // Then: stay inside YouTube Music; leaving it goes back to the music home.
+                        browser.backOnMusicPage {
+                            if (browser.previousUrlInSession()?.startsWith(MUSIC_HOME_URL) == true) browser.goBack()
+                            else viewModel.showMusicHome()
+                        }
                     } else {
                         viewModel.collapsePlayer()
                     }

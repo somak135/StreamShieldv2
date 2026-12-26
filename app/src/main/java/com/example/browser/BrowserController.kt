@@ -740,6 +740,37 @@ class BrowserController(
         }
     }
 
+    /**
+     * Back on YouTube Music's page: an Up next / Lyrics / Related panel pulled up over the song
+     * screen goes down first (shield.js `closeMusicPanel`, as YouTube Music's own tap on the bar
+     * above it), and only a Back without one does [orElse] (what Back did before: the page the song
+     * came from, else the music home). Asks the page only on YouTube Music; the answer comes in a
+     * few ms.
+     */
+    fun backOnMusicPage(orElse: () -> Unit) {
+        if (destroyed) return
+        if (webView.url?.startsWith(MUSIC_HOME_URL) != true) {
+            orElse()
+            return
+        }
+        webView.evaluateJavascript("!!(window.__streamShield && window.__streamShield.closeMusicPanel('back'))") { closed ->
+            if (destroyed) return@evaluateJavascript
+            if (closed == "true") android.util.Log.i("StreamShield", "Music Back: let YouTube Music's Up next panel down")
+            else orElse()
+        }
+    }
+
+    /**
+     * A song the app opens or shows again comes with YouTube Music's player view: an Up next /
+     * Lyrics / Related panel left pulled up goes down when the page goes under the tabs (unseen)
+     * and, should it still be up, when it shows ([why]: "hidden" / "shown"). A panel pulled up while
+     * the song screen shows is left alone.
+     */
+    private fun collapseMusicPanel(why: String) {
+        if (destroyed || webView.url?.startsWith(MUSIC_HOME_URL) != true) return
+        runPageCommand("closeMusicPanel(${JSONObject.quote(why)})")
+    }
+
     /** [minimizeMusic] would go back to a YouTube Music page (not down to the mini-player bar). */
     private fun musicMinimizeGoesBack(): Boolean =
         !viewModel.playerExpanded.value && MusicMinimize.backToPage(previousUrlInSession())
@@ -998,6 +1029,11 @@ class BrowserController(
         }
         activity.lifecycleScope.launch {
             viewModel.subscriptionsChanged.collect { runPageCommand("refreshSubscribeButtons()") }
+        }
+        activity.lifecycleScope.launch {
+            // The page under the tabs (a song minimized, another tab) or shown again: YouTube
+            // Music's Up next panel left pulled up goes down (collapseMusicPanel).
+            viewModel.playerPageCovered.collect { covered -> collapseMusicPanel(if (covered) "hidden" else "shown") }
         }
         activity.lifecycleScope.launch {
             viewModel.networkOnline.collect { online ->
