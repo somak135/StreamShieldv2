@@ -433,6 +433,49 @@ installs on a phone over USB.
   identity explicitly (an early return keeps the last scale). When `canFloat` turns false (closed,
   a download or YouTube Music took over) the card goes down and out and the page returns under
   the tabs.
+- **Fixes from the bug hunt** (26 Dec 2026, merged in 5a0e44e; the owner's decisions).
+  - **Card sideways.** `FloatingPlayer.videoRect(pageWidth, pageAreaHeight, pageTop)` is the
+    video's place on the page: the top 16:9 upright, the 16:9 picture in the middle of the page
+    area sideways (m.youtube's player fills the WebView's height; `BrowserScreen` reports it with
+    `onPageAreaHeight`, read live). The card is at most 30 % of the screen high
+    (`MAX_HEIGHT_FRACTION`); a 360 dp card sideways reached Home's chips.
+  - **No connection notice** (`ui/components/NoConnectionMessage.kt`, in `BrowserScreen`'s notice
+    slot, opaque over the page with its text in the video's 16:9 slot; player page and YouTube
+    Music's song screen). `PageLoadRetry.failure` is `Failure(url, timedTries, loadsWhenOnline)`
+    and its text follows it ("Trying again", "It will load when you're back online", "Tap Retry
+    ..."). After the 2-minute deadline the timed tries stop but the notice stays. Reloads (timed
+    or on a returning connection) happen only while `stillWanted(url)` holds
+    (`BrowserController.pageStillWanted`: `InPageOpenFallback.stillWanted` for a video or song;
+    another page only needs the Shorts tab not in front), so a closed video does not start behind
+    the tabs, and on a returning connection only within `NETWORK_WAIT_MS` (5 min) of the failure
+    or of Retry; later only Retry (`retry()`) loads. Do not tie Retry to `browserState.isLoading`
+    (the timed tries keep it busy; it showed a 1.2 s spinner and is never disabled). For an
+    in-page open waiting for the network, `InPageOpenFallback.notice` drives the same message while
+    the address names that video (m.youtube shows an empty page there); it clears on a new open, a
+    load, arrival or when no longer wanted, and after `WAIT_MAX_MS` offers Retry only
+    (`retryOpenNotice`). The notice reads `networkOnline` inside its own lambda, not at the top of
+    `StreamShieldApp`.
+  - **Downloads.** Deleting a finished download asks first ("Delete download?"; cancelling one
+    still coming does not). Deleting the one in the downloads player stops it and closes its
+    mini-player (`DownloadPlayback.isPlayingItem`: source OFFLINE and `offline:<id>`).
+  - **Live streams** (`WebVideoState.bestDurationSec` is 0 while `isLive`) are stored with length,
+    position and watched share 0 (`rememberVideo` / `recordProgress` with `live = true`; it also
+    clears an hour older builds stored), so never in Continue watching or resume; a position
+    would be passed to `&t=`. `SubscriptionChips.isUnwatched` counts a played entry with no known
+    length as watched (also imported history without lengths). A finished stream is an ordinary
+    video.
+  - **Captions only when chosen** (found 2026-12-26). For a muted start (the app's own page loads)
+    of a video with `captionsInitialState` `CAPTIONS_INITIAL_STATE_OFF_RECOMMENDED`, m.youtube
+    turns English captions on and saves `yt-player-caption-persistence` `true` when nothing was
+    saved; the app's unmute then left them on for every video. `shield.js`
+    (`captionsOffUnlessChosen`) saves `'false'` at document start where nothing is saved, and once
+    (marker `ss-captions-reset`) turns an existing `true` into `false` (it came from the muted
+    start or the old Ask caption fetch). The CC button's later choice is kept.
+  - **Smaller.** The History "Pause history" row toggles from its words (`Role.Switch`, test tag
+    `history_pause_switch`; the `FlareSwitch` only shows the state). Backup Export, Merge, Restore
+    and failures show a 5 s banner with counts (`BackupSummary`, `ImportTexts.backupSaved` /
+    `backupImported`); the dialog's counts use singular and plural. `VideoCard` is not clipped as
+    a whole (the rounded clip cut a leading "j" in the channel line).
 - **Motion values** (`ui/components/Motion.kt`) are the YouTube app's durations and curves; use
   them for new transitions of the player and pages rather than ad-hoc numbers. After a drag,
   animate only the remaining part (`remainingMs`), decelerating.

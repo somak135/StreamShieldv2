@@ -31,6 +31,15 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **Fixes from testing.** The floating video card sideways shows the video itself and stays at most
+  30 % of the screen high. A video or song that cannot load offline shows the app's own "No
+  connection" notice with Retry, and loads by itself when you are back online. Deleting a finished
+  download asks first, and deleting the one that is playing stops it. Live streams no longer get a
+  resume point or show under Continue watching or Unwatched. Captions now stay off until you turn
+  them on with the CC button (a "captions on" saved earlier on m.youtube is reset once; turn them on
+  again if you rely on them). The History "Pause history" row switches from its words. Backup export,
+  merge and restore show a banner with counts, with correct singular and plural.
+
 - **Music playlists.** The Music tab has **Your playlists** (make one with "+"), a Liked songs
   screen and a playlist screen with Play, Shuffle, Download, Play next, Add to queue, Start radio,
   Rename, Delete and drag to reorder. Playlists play in YouTube Music's own queue (Up next, next and
