@@ -531,6 +531,25 @@ class BrowserController(
     private fun musicMinimizeGoesBack(): Boolean =
         !viewModel.playerExpanded.value && MusicMinimize.backToPage(previousUrlInSession())
 
+    /**
+     * The screen has gone down for [swipe]: minimize as the ⌄ does, unless something else moved
+     * meanwhile or the ⌄ would now go elsewhere than the motion showed ([MusicSwipe.stillWanted]).
+     * True when it minimized.
+     */
+    fun finishMusicSwipe(swipe: MusicSwipe, songScreenShown: Boolean): Boolean {
+        if (destroyed || _musicSwipe.value !== swipe) return false
+        if (!MusicSwipe.stillWanted(swipe, songScreenShown, webView.url, musicMinimizeGoesBack())) {
+            android.util.Log.i("StreamShield", "Music swipe: let go, something else moved meanwhile (song screen shown: $songScreenShown)")
+            return false
+        }
+        android.util.Log.i("StreamShield", "Music swipe: minimized ${if (swipe.toPage) "back to a page" else "to the mini-player bar"}")
+        minimizeMusic(swiped = true)
+        return true
+    }
+
+    /** A swipe was let go far or fast enough and the screen is going down: it minimizes itself. */
+    private fun musicSwipeCommitted(): Boolean = _musicSwipe.value?.let { it.released && it.commit } == true
+
     /** The screen has finished moving for [swipe] (minimized or back in place). */
     fun musicSwipeDone(swipe: MusicSwipe) {
         if (_musicSwipe.value === swipe) _musicSwipe.value = null
@@ -1094,7 +1113,10 @@ class BrowserController(
         /** YouTube Music's ⌄ on the song's page, stopped by the page: what Back does ([MusicMinimize]). */
         @JavascriptInterface
         fun onMusicMinimize(url: String?) {
-            mainHandler.post { this@BrowserController.minimizeMusic() }
+            mainHandler.post {
+                // Tapped while a swipe takes the song screen down: the swipe minimizes it itself.
+                if (!musicSwipeCommitted()) this@BrowserController.minimizeMusic()
+            }
         }
 
         /** "Share" in YouTube's top-right menu: the page's link to Android's share sheet. */

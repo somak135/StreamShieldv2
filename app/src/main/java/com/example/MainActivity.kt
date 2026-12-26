@@ -1074,6 +1074,12 @@ fun StreamShieldApp(
     // Let go short on the way to the bar (the song screen stays): the tabs under the page leave at
     // once and the page stays on top until they have; faded out over it, the music home blinked.
     var musicSnapBack by remember { mutableStateOf(false) }
+    // Back while the screen moves (the finger on it, or gliding down after it let go) is held: the
+    // swipe does what Back does there (MusicMinimize), and both would go back two pages.
+    var musicBackHeld by remember { mutableStateOf(false) }
+    // The effect below lives as long as the screen; Display size can change meanwhile (MainActivity
+    // handles density changes itself), and an old density would move the page off the finger.
+    val currentDensity by rememberUpdatedState(density)
     val musicSheet: GraphicsLayerScope.() -> Unit = remember {
         {
             val s = musicSlide.value
@@ -1089,16 +1095,18 @@ fun StreamShieldApp(
         var toBar = false
         browser.musicSwipe.collectLatest { swipe ->
             if (swipe == null) {
+                musicBackHeld = false
                 // Down to the bar, the page is put back once it is under the tabs (below): here
                 // it might still be on top for a frame, and the song screen would blink.
                 if (!toBar) musicSlide.snapTo(0f)
                 musicFade.snapTo(1f)
                 return@collectLatest
             }
+            musicBackHeld = true
             toBar = !swipe.toPage
             val travel = (playerHeightPx - musicNavPx).coerceAtLeast(1).toFloat()
             if (!swipe.released) {
-                musicSlide.snapTo((swipe.distanceDp * density.density / travel).coerceIn(0f, 0.9f))
+                musicSlide.snapTo((swipe.distanceDp * currentDensity.density / travel).coerceIn(0f, 0.9f))
                 return@collectLatest
             }
             try {
@@ -1110,25 +1118,38 @@ fun StreamShieldApp(
                 val from = musicSlide.value
                 val glide = PullDownRule.glide(
                     (1f - from) * travel,
-                    swipe.velocityDpPerMs * density.density,
+                    swipe.velocityDpPerMs * currentDensity.density,
                     remainingMs(Motion.PLAYER_MIN_MAX_MS, from)
                 )
                 musicSlide.animateTo(1f, tween(glide.ms, easing = Easing { glide.at(it) }))
+                // A tab tapped, the ⌄, or a tap on the page while it glided may have moved things
+                // already: then nothing more is done (MusicSwipe.stillWanted).
                 if (swipe.toPage) {
                     musicFade.snapTo(0f)
                     musicSlide.snapTo(0f)
                     val before = musicPageUrl
-                    browser.minimizeMusic(swiped = true)
-                    withTimeoutOrNull(MusicSwipe.BACK_WAIT_MS) { snapshotFlow { musicPageUrl }.first { it != before } }
+                    val minimized = browser.finishMusicSwipe(swipe, songScreenShown)
+                    musicBackHeld = false
+                    if (minimized) {
+                        withTimeoutOrNull(MusicSwipe.BACK_WAIT_MS) { snapshotFlow { musicPageUrl }.first { it != before } }
+                    }
+                    // Whatever shows now (the page gone back to, or what something else opened)
+                    // fades in where the song screen went out.
                     delay(MusicSwipe.BACK_SETTLE_MS)
                     musicFade.animateTo(1f, tween(Motion.PAGE_MS, easing = DecelerateEasing))
-                } else {
+                } else if (browser.finishMusicSwipe(swipe, songScreenShown)) {
+                    musicBackHeld = false
                     // Under the tabs now: the music home (or the tab the player was opened over)
                     // takes over before the page leaves the top, so nothing blinks.
-                    browser.minimizeMusic(swiped = true)
                     withTimeoutOrNull(MusicSwipe.BACK_WAIT_MS) { snapshotFlow { songScreenShown }.first { !it } }
+                } else if (songScreenShown) {
+                    // YouTube Music's page stays in the Music tab (a tap on it opened another of its
+                    // pages meanwhile, say): back up, as after a short drag.
+                    musicBackHeld = false
+                    musicSlide.animateTo(0f, tween(Motion.PLAYER_MIN_MAX_MS, easing = DecelerateEasing))
                 }
             } finally {
+                musicBackHeld = false
                 if (!swipe.toPage && songScreenShown) musicSnapBack = true
                 browser.musicSwipeDone(swipe)
             }
@@ -1307,7 +1328,10 @@ fun StreamShieldApp(
                     }
                 } else null,
                 onBack = {
-                    if (musicMode) {
+                    if (musicBackHeld) {
+                        // A swipe is taking the song screen down: it does what Back does.
+                        android.util.Log.i("StreamShield", "Music swipe: Back held while the screen moves")
+                    } else if (musicMode) {
                         // Stay inside YouTube Music; leaving it goes back to the music home.
                         if (browser.previousUrlInSession()?.startsWith(MUSIC_HOME_URL) == true) browser.goBack()
                         else viewModel.showMusicHome()

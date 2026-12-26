@@ -1838,6 +1838,77 @@ console.log('SponsorBlock: categories, Skip / Button / Off, Undo, seek-bar marks
     });
     l = await touchOn(page, '#msCover');
     check('song screen: again once the panel is down', l.length === 1, l);
+    // A wider layout (a tablet, a phone on its side) may put Up next beside the player, above the
+    // progress bar's top: a downward drag on its list scrolls it. So may another list that scrolls.
+    await page.evaluate(() => {
+        const sp = document.getElementById('side-panel');
+        sp.style.cssText = 'position:absolute;left:200px;width:160px;top:60px;height:400px;display:block;overflow-y:auto';
+        const row = document.createElement('div');
+        row.id = 'msQueueRow';
+        row.style.cssText = 'display:block;height:420px';
+        sp.appendChild(row);
+        const list = document.createElement('div');
+        list.id = 'msList';
+        list.style.cssText = 'position:absolute;left:0;width:150px;top:60px;height:300px;display:block;overflow-y:auto';
+        const inner = document.createElement('div');
+        inner.id = 'msListRow';
+        inner.style.cssText = 'display:block;height:400px';
+        list.appendChild(inner);
+        document.getElementById('player-page').appendChild(list);
+    });
+    l = await touchOn(page, '#msQueueRow');
+    check('song screen: not on Up next laid beside the player, above the progress bar', l.length === 0, l);
+    l = await touchOn(page, '#msListRow');
+    check('song screen: not on another list there that scrolls (at its top or not)', l.length === 0, l);
+    await page.evaluate(() => {
+        document.getElementById('msList').remove();
+        const sp = document.getElementById('side-panel');
+        sp.textContent = '';
+        sp.style.cssText = 'position:absolute;left:0;width:360px;top:700px;height:40px;display:block';
+        // A box that may scroll but is no taller than itself (as around the live song screen).
+        document.getElementById('msTitle').style.overflowY = 'auto';
+    });
+    l = await touchOn(page, '#msTitle');
+    check('song screen: a box that could scroll but has nothing more to show does not stop it', l.length === 1, l);
+    // A real downward drag (the Music tab's pull-to-refresh is on): only the app's swipe is asked
+    // for, the page starts no pull-to-refresh of its own. The same drag at the top of a page does.
+    const dragOn = (page, selector) => page.evaluate(async (selector) => {
+        window.__bridgeLog.length = 0;
+        const el = document.querySelector(selector);
+        const r = el.getBoundingClientRect();
+        const x = r.left + r.width / 2;
+        const y0 = r.top + 10;
+        const frame = () => new Promise((res) => requestAnimationFrame(() => res()));
+        const send = (type, y, down) => {
+            const t = new Touch({ identifier: 1, target: el, clientX: x, clientY: y });
+            el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: down ? [t] : [],
+                targetTouches: down ? [t] : [], changedTouches: [t] }));
+        };
+        send('touchstart', y0, true);
+        for (let dy = 20; dy <= 140; dy += 20) {
+            send('touchmove', y0 + dy, true);
+            await frame();
+        }
+        send('touchend', y0 + 140, false);
+        await frame();
+        await frame();
+        return window.__bridgeLog.map((e) => e[0]).filter((n) => n === 'musicSwipe' || n === 'pull' || n === 'pullEnd');
+    }, selector);
+    for (const [selector, name] of [['#msCover', 'the cover'], ['#collapse-button', 'the top bar']]) {
+        l = await dragOn(page, selector);
+        check('song screen: a drag down on ' + name + ' asks for the swipe once and starts no pull of the page\'s own',
+            l.filter((n) => n === 'musicSwipe').length === 1 && !l.includes('pull') && !l.includes('pullEnd'), l);
+    }
+    await page.evaluate(() => {
+        const top = document.createElement('div');
+        top.id = 'msPageTop';
+        top.style.cssText = 'display:block;height:80px';
+        document.body.insertBefore(top, document.body.firstChild);
+    });
+    l = await dragOn(page, '#msPageTop');
+    check('song screen: (the same drag at the top of the page under it is a pull-to-refresh)',
+        !l.includes('musicSwipe') && l.includes('pull') && l.includes('pullEnd'), l);
+    await page.evaluate(() => document.getElementById('msPageTop').remove());
     await page.evaluate(() => window.__streamShield.setConfig({ pageFull: false }));
     l = await touchOn(page, '#msCover');
     check('song screen: not while the page is not shown full size (minimized, under the tabs)', l.length === 0, l);
@@ -1845,8 +1916,6 @@ console.log('SponsorBlock: categories, Skip / Button / Off, Undo, seek-bar marks
     await page.evaluate(() => document.getElementById('player-page').removeAttribute('player-page-open'));
     l = await touchOn(page, '#msCover');
     check('song screen: not when YouTube Music\'s player page is closed (its own pages)', l.length === 0, l);
-    const pulls = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'pull' || e[0] === 'pullEnd').length);
-    check('song screen: the page reports no pull of its own there', pulls === 0, pulls);
     await context.close();
 }
 {

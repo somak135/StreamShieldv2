@@ -42,6 +42,18 @@ data class MusicSwipe(
         const val BACK_SETTLE_MS = 60L
 
         /**
+         * The screen has gone down for [swipe] (up to 410 ms after the finger let go): it still
+         * minimizes only if nothing else moved meanwhile. [songScreenShown]: the song screen is
+         * still what the app shows (a tab tapped, or the ⌄ itself, has not taken it away);
+         * [urlNow]: the player page is still on a song's page (the next song replaces the
+         * address, which is fine; a tap that opened another page is not); [goesBackNow]: the ⌄
+         * would still go where the motion showed ([toPage]: back to a page over black, or down to
+         * the mini-player bar over the music home). Otherwise the swipe just lets go.
+         */
+        fun stillWanted(swipe: MusicSwipe, songScreenShown: Boolean, urlNow: String?, goesBackNow: Boolean): Boolean =
+            swipe.released && swipe.commit && songScreenShown && MusicMinimize.isSongPage(urlNow) && goesBackNow == swipe.toPage
+
+        /**
          * The page's answer for a touch (`{"barTop": 512}`): the top of YouTube Music's progress
          * bar in CSS px (the WebView's dp), or null when it cannot be read.
          */

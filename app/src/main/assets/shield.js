@@ -2669,6 +2669,23 @@
         return null;
     }
 
+    // Up next / Lyrics / Related. On a phone held upright they lie below the progress bar (or
+    // pulled up, TABS_VIEW); a wider layout may put them beside the player, above the bar's top.
+    var MUSIC_SWIPE_LISTS = '#side-panel, ytmusic-player-queue';
+
+    // Between el and the player page, a box that scrolls up and down (whatever its position): a
+    // downward drag there scrolls it. On the song screen itself nothing does (emulator, upright and
+    // sideways, 25 Dec 2026: the only overflow box there is no taller than itself).
+    function scrollsInMusicPage(el, page) {
+        for (var n = el; n && n.nodeType === 1 && n !== page; n = n.parentElement) {
+            if (n.scrollHeight > n.clientHeight + 1) {
+                var oy = getComputedStyle(n).overflowY;
+                if (oy === 'auto' || oy === 'scroll') return true;
+            }
+        }
+        return false;
+    }
+
     // The top of the progress bar when a touch at (target, clientY) may start the swipe, else null.
     function musicSwipeStart(target, clientY) {
         if (!isMusicSite() || !isPlayerRole() || !config.nativePull || !config.pageFull || config.pip) return null;
@@ -2678,6 +2695,7 @@
         var ui = page.getAttribute('player-page-ui-state');
         if (ui && ui !== 'FULL_PLAYER_VIEW') return null;
         if (!target || target.nodeType !== 1 || !page.contains(target) || musicPopupOpen()) return null;
+        if ((target.closest && target.closest(MUSIC_SWIPE_LISTS)) || scrollsInMusicPage(target, page)) return null;
         var top = musicProgressTop(page);
         if (top === null || !(clientY < top)) return null;
         return top;

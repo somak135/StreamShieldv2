@@ -74,9 +74,12 @@ class PlayerDragLayout(context: Context) : FrameLayout(context) {
     /** As [onRelease], for the song screen's swipe. */
     var onMusicRelease: (distanceDp: Float, velocityDpPerMs: Float, cancelled: Boolean) -> Unit = { _, _, _ -> }
 
-    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
-    private val density = resources.displayMetrics.density
-    private val seekStripPx = SEEK_STRIP_DP * density
+    // Read when used: MainActivity handles density changes itself (Display size), so this view
+    // outlives them, and the app turns the distances back into px with the density of the moment.
+    // A density kept from the start would move the page off the finger and shift the thresholds.
+    private val touchSlop: Int get() = ViewConfiguration.get(context).scaledTouchSlop
+    private val density: Float get() = resources.displayMetrics.density
+    private val seekStripPx: Float get() = SEEK_STRIP_DP * density
 
     private var downX = 0f
     private var downY = 0f
