@@ -180,7 +180,7 @@ class ChannelLookupTest {
         val summary = ImportSummary(sources = listOf(ImportSource.NEWPIPE), subscriptions = 2, channelsToLookUp = 3)
         val body = ImportTexts.body(summary, 0)
         assertTrue(body, body.startsWith("Found: 5 subscriptions."))
-        assertTrue(body, body.contains("3 subscriptions are saved by the channel's name: StreamShield looks them up on YouTube while importing"))
+        assertTrue(body, body.contains("3 subscriptions are saved by the channel's name: FTATube looks them up on YouTube while importing"))
         assertTrue(ImportTexts.body(summary.copy(channelsToLookUp = 1), 0).contains("1 subscription is saved by the channel's name"))
         assertEquals(
             "Imported 4 subscriptions (1 channel not found on YouTube)",

@@ -64,7 +64,7 @@ class AppReportTest {
         })
         // Robolectric's copy carries no certificate: Android can't say ("unknown").
         assertEquals(null, AppReport.collect(context).officialKey)
-        assertTrue(AppReport.header(AppReport.collect(context), null).contains("Signed with StreamShield's key: unknown"))
+        assertTrue(AppReport.header(AppReport.collect(context), null).contains("Signed with FTATube's key: unknown"))
         // Signed with some other key.
         shadowOf(context.packageManager).getInternalMutablePackageInfo(context.packageName).signingInfo =
             Shadow.newInstanceOf(SigningInfo::class.java).also {
@@ -75,18 +75,18 @@ class AppReportTest {
         assertEquals("com.android.vending", info.installer)
         assertEquals(false, info.officialKey)
         val header = AppReport.header(info, "ad blocking on")
-        assertTrue(header, header.startsWith("StreamShield ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}), commit ${BuildConfig.GIT_COMMIT}"))
+        assertTrue(header, header.startsWith("FTATube ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}), commit ${BuildConfig.GIT_COMMIT}"))
         listOf(
             "Phone: ",
             ", Android ${android.os.Build.VERSION.RELEASE} (API 35)",
             "WebView: com.google.android.webview 143.0.7499.34",
             "Installed by: com.android.vending",
-            "Signed with StreamShield's key: no",
+            "Signed with FTATube's key: no",
             "Settings: ad blocking on"
         ).forEach { assertTrue("missing: $it\n$header", header.contains(it)) }
         // Installed by the app itself, or from a computer.
         shadowOf(context.packageManager).setInstallSourceInfo(context.packageName, context.packageName, context.packageName)
-        assertEquals("StreamShield (its own update)", AppReport.collect(context).installer)
+        assertEquals("FTATube (its own update)", AppReport.collect(context).installer)
     }
 
     @Test

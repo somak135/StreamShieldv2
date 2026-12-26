@@ -24,14 +24,14 @@ object SyncScanner {
     const val NOT_READ = "The code could not be read. Try again."
 
     /** The camera was refused at the question: asking again shows the question again. */
-    const val CAMERA_REFUSED = "StreamShield needs the camera only to scan the code. Tap again and choose Allow."
+    const val CAMERA_REFUSED = "FTATube needs the camera only to scan the code. Tap again and choose Allow."
 
     /**
      * Refused for good ("Don't allow" twice, or turned off in settings): Android no longer asks.
      * (A question dismissed without an answer looks the same to the app, hence "if".)
      */
     const val CAMERA_OFF =
-        "StreamShield needs the camera to scan the code. If Android doesn't ask, allow it in Android settings: Apps → StreamShield → Permissions → Camera."
+        "FTATube needs the camera to scan the code. If Android doesn't ask, allow it in Android settings: Apps → FTATube → Permissions → Camera."
 
     /** What a tap on "scan" does first. */
     enum class Start { SCAN, ASK_CAMERA, NO_CAMERA }

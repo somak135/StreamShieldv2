@@ -1,8 +1,12 @@
 <p align="center">
-  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png" width="96" alt="StreamShield icon">
+  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png" width="96" alt="FTATube icon">
 </p>
 
-<h1 align="center">StreamShield</h1>
+<h1 align="center">FTATube</h1>
+
+<p align="center">
+  <i>Formerly StreamShield; this is a fork of the original StreamShield project.</i>
+</p>
 
 <p align="center">
   YouTube and YouTube Music on Android without ads and without a Google account: background
@@ -25,7 +29,7 @@
   <img src="docs/screenshots/settings.jpg" width="160" alt="Ad shield and playback settings, in the light theme">
 </p>
 
-StreamShield shows YouTube's mobile website and YouTube Music inside the app and builds native
+FTATube shows YouTube's mobile website and YouTube Music inside the app and builds native
 screens around them, laid out like the YouTube and YouTube Music apps: Home, Music,
 Subscriptions and You. There is no sign-in; your subscriptions, history and playlists are
 kept on the phone. It is a small personal project, not a Google product, and not on the Play
@@ -42,7 +46,7 @@ Needs Android 7.0 or newer.
 3. Google Play Protect may warn that it doesn't know the app, since it isn't from the Play
    Store. Choose to install anyway if you trust this page. To make sure the file is this
    project's, see [Verify your download](#verify-your-download).
-4. Open StreamShield. There is nothing to sign in to.
+4. Open FTATube. There is nothing to sign in to.
 
 **Releases or test builds:** the app updates to numbered releases (1.1.0, 1.2.0 …). To get every
 change as soon as it is made, turn on **Settings** → **App** → **Test builds**; those builds may
@@ -51,7 +55,7 @@ newer release is out.
 
 **Updating:** once a day the app looks for a newer version, and the You tab then shows
 **Update available**. Tap **Update**: it downloads the new version and installs it over the app
-you have, keeping your library. The first time, Android asks you to allow StreamShield to
+you have, keeping your library. The first time, Android asks you to allow FTATube to
 install apps (a switch in Android's settings); after that, Android itself does not ask again
 (on Android 11 and older it asks you to confirm each update). Google Play Protect may still
 step in with **App scan recommended**, as for any app that is not from the Play Store: choose
@@ -94,8 +98,8 @@ install, is enough.
   `CA:5B:D1:DC:4C:F8:05:F1:1F:A4:C1:6A:E1:F9:8A:07:E8:4B:9C:EF:AE:B7:94:14:F1:4F:33:C6:83:B6:C0:86`
 
 **On the phone:** [AppVerifier](https://github.com/soupslurpr/AppVerifier), a free and open-source
-app, checks an installed app against these two values. Install StreamShield, then copy the two
-lines below and share or paste them into AppVerifier; it says whether StreamShield matches.
+app, checks an installed app against these two values. Install FTATube, then copy the two
+lines below and share or paste them into AppVerifier; it says whether FTATube matches.
 
 ```text
 com.aistudio.streamshield.vytkzp
@@ -123,7 +127,7 @@ of this project) carry another key, which is why they do not install over this o
 ## Bring your YouTube subscriptions and history
 
 Coming from the official YouTube or YouTube Music app? Google lets you download your data with
-Google Takeout, and StreamShield can read it as downloaded. The labels on Google's page may
+Google Takeout, and FTATube can read it as downloaded. The labels on Google's page may
 differ slightly. NewPipe, Tubular, PipePipe, LibreTube and FreeTube backups are read the same
 way (**Settings** → **Backup & restore** → **Import**).
 
@@ -136,7 +140,7 @@ way (**Settings** → **Backup & restore** → **Import**).
 5. Click **Next step**, then **Create export**. Google emails you a download link when it is
    ready, usually within minutes, sometimes hours.
 6. Download the `.zip` on your phone. You do not need to unzip it.
-7. In StreamShield: **Settings** (the gear at the top right of the You tab) → **Backup & restore**
+7. In FTATube: **Settings** (the gear at the top right of the You tab) → **Backup & restore**
    → **Import** → choose the zip (the Subscriptions tab's import button opens the same picker).
    The app shows what it found before it changes anything. It only adds, and importing the same
    file again changes nothing.
@@ -149,8 +153,8 @@ your other synced devices get the last 90 days.
 ## Sync your phones and computer
 
 Optional, off until you turn it on: your history (and where you stopped), subscriptions, likes,
-Watch later and playlists on all your phones, and on a computer with the StreamShield Sync browser
-extension. There is no StreamShield account or server: your devices pass encrypted changes through
+Watch later and playlists on all your phones, and on a computer with the FTATube Sync browser
+extension. There is no FTATube account or server: your devices pass encrypted changes through
 a small free post box in **your own** Cloudflare account, which the app sets up for you in about 5
 minutes (Settings → Sync → **This is my first device**). Other devices join by scanning a code.
 
@@ -239,7 +243,7 @@ Step by step, what to avoid and what to do if something goes wrong:
   downloaded songs take over.
 - **Copes with a bad connection:** a page that failed because the network dropped loads again by
   itself when the connection comes back within two minutes.
-- **Opens shared links:** share a YouTube or YouTube Music link from any app to StreamShield.
+- **Opens shared links:** share a YouTube or YouTube Music link from any app to FTATube.
 - **Updates itself:** a newer release shows on the You tab; **Update** downloads and installs it
   (or every change, with **Test builds** on).
 - **Light, dark or match the phone:** a soft cream light theme and a pure-black dark theme,
@@ -403,5 +407,5 @@ those change.
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
   The summary in the Ask screenshot was written by Gemini.
 
-YouTube and YouTube Music are trademarks of Google LLC. StreamShield is not affiliated with or
+YouTube and YouTube Music are trademarks of Google LLC. FTATube is not affiliated with or
 endorsed by Google.

@@ -144,7 +144,7 @@ class SettingsScreenTest {
     private fun copiedDiagnostics(): String {
         val clipboard = context!!.getSystemService(ClipboardManager::class.java)
         fun current() = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
-        compose.waitUntil(timeoutMillis = 5_000) { current()?.startsWith("StreamShield ") == true }
+        compose.waitUntil(timeoutMillis = 5_000) { current()?.startsWith("FTATube ") == true }
         return current()!!
     }
 
@@ -318,12 +318,12 @@ class SettingsScreenTest {
         val text = copiedDiagnostics()
         val header = text.substringBefore("\nLast video start")
         listOf(
-            "StreamShield ${com.example.BuildConfig.VERSION_NAME} (${com.example.BuildConfig.VERSION_CODE}), commit ${com.example.BuildConfig.GIT_COMMIT}",
+            "FTATube ${com.example.BuildConfig.VERSION_NAME} (${com.example.BuildConfig.VERSION_CODE}), commit ${com.example.BuildConfig.GIT_COMMIT}",
             "\nPhone: ",
             "(API 35)",
             "\nWebView: ",
             "\nInstalled by: ",
-            "\nSigned with StreamShield's key: ",
+            "\nSigned with FTATube's key: ",
             "\nUpdates: releases",
             "\nSettings: ad blocking on · SponsorBlock off · dislike counts off · background play on · auto PiP on · autoplay on · speed 1.0x kept · quality Wi-Fi auto, mobile data auto · theme match device · sync off",
             "\nCopied: "
@@ -584,7 +584,7 @@ class SettingsScreenTest {
         compose.onNodeWithText("Signed with another key: updates come from where this copy came from").assertExists()
         compose.onAllNodesWithTag("setting_update_action").assertCountEquals(0)
         compose.onAllNodesWithText("Version 48 is available").assertCountEquals(0)
-        // The note from StreamShield, as on the You tab.
+        // The note from FTATube, as on the You tab.
         scrollTo("setting_notice")
         compose.onNodeWithText("Videos may not start; fixed in 48.").assertExists()
         compose.onNodeWithTag("setting_notice_dismiss").performClick()

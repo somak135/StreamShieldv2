@@ -1,6 +1,6 @@
-# StreamShield Sync (browser extension)
+# FTATube Sync (browser extension)
 
-Watch YouTube on a computer with the library of StreamShield on your phone. The extension keeps
+Watch YouTube on a computer with the library of FTATube on your phone. The extension keeps
 history and resume positions, subscriptions, likes and dislikes, Watch later and playlists in
 step with the phone app and with other browsers, through the same encrypted sync as the phones
 ([sync/SPEC.md](../sync/SPEC.md)). There is no account: devices that share one sync secret form a
@@ -60,7 +60,7 @@ This writes `dist/chrome/` and `dist/firefox/` (load these unpacked) and the sto
 name: unzipped, each update lands in the same folder, which Chromium needs to keep the same
 extension; a new folder is a new extension with an empty library).
 `SYNC_URL` is the post box a build uses until the person enters another. The published builds
-(`.github/workflows/extension.yml`) have none: StreamShield is used by more people than its
+(`.github/workflows/extension.yml`) have none: FTATube is used by more people than its
 owner, so each person enters the address of their own post box on the Sync page (the one their
 phone shows under Settings → Sync → Post box). Set it only for builds for your own use or tests.
 
@@ -173,7 +173,7 @@ Choices made where the spec was silent, ambiguous or in conflict, and known limi
    `BATCH_VERSION` in `engine.js`); a fetched snapshot with any part from a newer version is not
    applied at all, sets `skippedFrom` = min(`skippedFrom`, cursor + 1) and moves the cursor to its
    `base`. While `skippedFrom` is set the browser sends no snapshot, keeps pushing deltas and shows
-   "A newer version of StreamShield is syncing; update this extension to keep up". Code that reads
+   "A newer version of FTATube is syncing; update this extension to keep up". Code that reads
    a newer version than `skippedBy` sets the cursor to min(cursor, `skippedFrom` − 1) at its next
    pull (and at once after `runtime.onInstalled` with reason `update`). An update that still reads
    only version 1 changes nothing. Settings saved by the first version of this extension

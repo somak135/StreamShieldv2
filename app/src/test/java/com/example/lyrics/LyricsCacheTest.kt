@@ -119,7 +119,7 @@ class LyricsCacheTest {
     private var online = true
     private fun service(cache: LyricsCache = cache()) = LyricsService(
         cache = cache,
-        finder = LyricsFinder(http, "StreamShield/test (x)", { "1.0" }, now = { clock }, sleep = { clock += it }),
+        finder = LyricsFinder(http, "FTATube/test (x)", { "1.0" }, now = { clock }, sleep = { clock += it }),
         online = { online }
     )
     private val song = LyricsSong(id, "Despacito", "Luis Fonsi", 229)
@@ -260,7 +260,7 @@ class LyricsCacheTest {
     fun `a cancelled lookup stops its request and does not hold up the next song`() = runBlocking {
         val stuck = StuckHttp(syncedRecord)
         val cache = cache()
-        val service = LyricsService(cache, LyricsFinder(stuck, "StreamShield/test (x)", { "1.0" }, sleep = {}), online = { true })
+        val service = LyricsService(cache, LyricsFinder(stuck, "FTATube/test (x)", { "1.0" }, sleep = {}), online = { true })
         val first = launch(Dispatchers.IO) { service.load(song) }
         assertTrue(stuck.entered.await(5, TimeUnit.SECONDS))
         first.cancel()

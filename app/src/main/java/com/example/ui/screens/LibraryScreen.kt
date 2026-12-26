@@ -702,8 +702,8 @@ internal fun UpdateCard(state: com.example.update.UpdateUiState, onUpdate: () ->
             }
             val note = when {
                 state.progress >= 0f -> "Downloading… ${(state.progress * 100).toInt()}%"
-                state.installing -> "Installing… StreamShield closes and updates in a moment."
-                state.needsPermission -> "In Android's settings, allow StreamShield to install apps, then come back."
+                state.installing -> "Installing… FTATube closes and updates in a moment."
+                state.needsPermission -> "In Android's settings, allow FTATube to install apps, then come back."
                 state.error.isNotEmpty() -> state.error
                 else -> latest.notes
             }

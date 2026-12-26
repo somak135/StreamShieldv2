@@ -31,7 +31,7 @@ data class AppInfo(
     val webView: String,
     /** The app that installed this copy, in words ("com.google.android.packageinstaller"). */
     val installer: String,
-    /** Signed with StreamShield's key ([AppSigning]); null when Android would not say. */
+    /** Signed with FTATube's key ([AppSigning]); null when Android would not say. */
     val officialKey: Boolean?
 )
 
@@ -81,7 +81,7 @@ object AppReport {
             }
             when (name) {
                 null -> "none (installed from a computer)"
-                pkg -> "StreamShield (its own update)"
+                pkg -> "FTATube (its own update)"
                 else -> name
             }
         }.getOrDefault("unknown")
@@ -100,18 +100,18 @@ object AppReport {
     }
 
     /**
-     * The lines that head Diagnostics' Copy and a crash report. Starts "StreamShield <version>"
+     * The lines that head Diagnostics' Copy and a crash report. Starts "FTATube <version>"
      * (the owner reads the version first); [settings] is [settingsLine] and [updates] is
      * [updatesLine] (which builds the phone takes), each left out when unknown.
      */
     fun header(info: AppInfo, settings: String?, updates: String? = null): String = buildString {
-        append("StreamShield ").append(info.versionName).append(" (").append(info.versionCode).append(')')
+        append("FTATube ").append(info.versionName).append(" (").append(info.versionCode).append(')')
         append(", commit ").append(info.commit)
         append('\n').append("Phone: ").append(phoneName(info.manufacturer, info.model))
         append(", Android ").append(info.androidRelease).append(" (API ").append(info.sdk).append(')')
         append('\n').append("WebView: ").append(info.webView)
         append('\n').append("Installed by: ").append(info.installer)
-        append('\n').append("Signed with StreamShield's key: ").append(
+        append('\n').append("Signed with FTATube's key: ").append(
             when (info.officialKey) {
                 true -> "yes"
                 false -> "no"

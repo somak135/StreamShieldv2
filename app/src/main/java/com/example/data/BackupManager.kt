@@ -87,7 +87,7 @@ class BackupManager(
         val exportedAt = now()
         val device = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
         w.beginObject()
-        w.name("app").value("StreamShield")
+        w.name("app").value(APP_WRITTEN)
         w.name("format").value(FORMAT.toLong())
         // Playlists' kinds follow the surface they were made from (LegacyPlaylistKinds).
         w.name(KINDS_BY_SURFACE).value(true)
@@ -348,8 +348,8 @@ class BackupManager(
     }
 
     private fun parse(text: String): JSONObject {
-        val root = try { JSONObject(text) } catch (e: Exception) { throw IllegalArgumentException("Not a StreamShield backup file") }
-        if (root.optString("app") != "StreamShield") throw IllegalArgumentException("Not a StreamShield backup file")
+        val root = try { JSONObject(text) } catch (e: Exception) { throw IllegalArgumentException(NOT_A_BACKUP) }
+        if (root.optString("app") !in APP_NAMES) throw IllegalArgumentException(NOT_A_BACKUP)
         if (root.optInt("format") > FORMAT) throw IllegalArgumentException("Backup is from a newer version of the app")
         return root
     }
@@ -362,13 +362,22 @@ class BackupManager(
     companion object {
         const val FORMAT = 1
         /**
+         * The backup's `"app"` value: still the app's old name, StreamShield (the app is called
+         * FTATube since 26 Dec 2026). Older versions on other phones accept only this value, so
+         * every version keeps writing it.
+         */
+        const val APP_WRITTEN = "StreamShield"
+        /** `"app"` values a restore and the Import accept: the old name, and the new one in case a later version writes it. */
+        val APP_NAMES = setOf("StreamShield", "FTATube")
+        const val NOT_A_BACKUP = "Not an FTATube backup file"
+        /**
          * Top-level `true` in files written since playlists' kinds follow the surface they were
          * made from (December 2026). Without it a playlist's MUSIC is restored as VIDEO.
          */
         const val KINDS_BY_SURFACE = "playlistKindsBySurface"
 
         fun defaultFileName(now: Long = System.currentTimeMillis()): String =
-            "streamshield-backup-" + SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(now)) + ".json"
+            "ftatube-backup-" + SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(now)) + ".json"
     }
 }
 

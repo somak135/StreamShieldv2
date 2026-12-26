@@ -62,7 +62,7 @@
                 <data android:scheme="https" android:host="youtu.be" />
                 <data android:scheme="https" android:host="music.youtube.com" />
             </intent-filter>
-            <!-- "Share → StreamShield" from other apps: the shared text is searched for a YouTube link. -->
+            <!-- "Share → FTATube" from other apps: the shared text is searched for a YouTube link. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -105,7 +105,7 @@
                 android:resource="@xml/share_paths" />
         </provider>
 
-        <!-- The in-app update: Android's answer to the install, and "StreamShield updated". -->
+        <!-- The in-app update: Android's answer to the install, and "FTATube updated". -->
         <receiver
             android:name=".update.UpdateInstallReceiver"
             android:exported="false" />

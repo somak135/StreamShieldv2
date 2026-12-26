@@ -96,7 +96,7 @@ class ReturnDislikeTest {
         val request = server.requests.single()
         assertEquals("GET", request.method)
         assertEquals("https://ryd.test/votes?videoId=dQw4w9WgXcQ", request.url.toString())
-        assertEquals("StreamShield/1.0", request.header("User-Agent"))
+        assertEquals("FTATube/1.0", request.header("User-Agent"))
         assertNull(request.header("Cookie"))
     }
 

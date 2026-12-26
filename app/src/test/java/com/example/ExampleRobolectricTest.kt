@@ -33,7 +33,7 @@ class ExampleRobolectricTest {
     @Test
     fun `app name resolves`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        assertEquals("StreamShield", context.getString(R.string.app_name))
+        assertEquals("FTATube", context.getString(R.string.app_name))
     }
 
     @Test

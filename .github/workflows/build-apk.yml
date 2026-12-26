@@ -264,7 +264,7 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --prerelease \
-            --title "StreamShield (latest build)" \
+            --title "FTATube (latest build)" \
             --notes "$notes"
 
       # A version tag must hold the newest test build (tag the tip of main). Every build's
@@ -309,6 +309,6 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --latest \
-            --title "StreamShield $GITHUB_REF_NAME" \
+            --title "FTATube $GITHUB_REF_NAME" \
             --notes "$SIGNING_LINE" \
             --generate-notes

@@ -1,11 +1,11 @@
 # Architecture
 
-This document describes how StreamShield is structured, so you can find where a change belongs.
+This document describes how FTATube is structured, so you can find where a change belongs.
 It covers what is stable; details that change often are left to the code.
 
 ## Bird's-eye view
 
-StreamShield is a single-activity Android app. The YouTube mobile website runs in **two
+FTATube is a single-activity Android app. The YouTube mobile website runs in **two
 WebViews** that live as long as the activity: the *player page* (`BrowserController`: videos and
 YouTube Music) and the *browse page* (`BrowsePageController`: search results, channels,
 playlists; nothing plays there, a tapped video is handed to the player page). Downloads play in a
@@ -561,7 +561,7 @@ Import from Google Takeout, NewPipe, Tubular, PipePipe, LibreTube and FreeTube.
   publishes on the "latest" release (pure Kotlin).
 - `AppUpdater.kt`: the check, the download (size and SHA-256 checked) and the install through
   `PackageInstaller` (no confirmation on Android 12+ once "Install unknown apps" is allowed);
-  `UpdateInstallReceiver` (Android's answer) and `PackageReplacedReceiver` ("StreamShield
+  `UpdateInstallReceiver` (Android's answer) and `PackageReplacedReceiver` ("FTATube
   updated"). Shown by the You tab's card (`UpdateCard` in `LibraryScreen`) and Settings → App.
 
 ### `widget/` (home-screen music widget)

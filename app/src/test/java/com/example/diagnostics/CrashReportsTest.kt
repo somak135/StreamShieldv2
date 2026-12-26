@@ -61,10 +61,10 @@ class CrashReportsTest {
         assertEquals(listOf<Throwable>(crash), passedOn)
 
         val report = CrashReports.saved(context).single()
-        assertTrue(report.text, report.text.startsWith("StreamShield stopped unexpectedly\nWhat: RuntimeException at "))
+        assertTrue(report.text, report.text.startsWith("FTATube stopped unexpectedly\nWhat: RuntimeException at "))
         listOf(
             "Thread: ${Thread.currentThread().name}",
-            "StreamShield ",
+            "FTATube ",
             "Settings: ad blocking on · sync on",
             "java.lang.IllegalStateException: Player gone",
             "Caused by: java.lang.RuntimeException: Unable to resolve host \"<post box>\"",
@@ -125,7 +125,7 @@ class CrashReportsTest {
         assertEquals("<file>.m4a: open failed: ENOENT (No such file or directory)", song)
         val inside = CrashReports.redact(
             "copy /data/user/0/com.aistudio.streamshield.vytkzp/files/smart/Another Title.webm failed; " +
-                "\"/sdcard/Download/My Video.mp4\" and file:///data/data/pkg/cache/update/StreamShield-42.apk"
+                "\"/sdcard/Download/My Video.mp4\" and file:///data/data/pkg/cache/update/FTATube-42.apk"
         )
         assertFalse(inside, inside.contains("Title") || inside.contains("My Video") || inside.contains("vytkzp"))
         assertTrue(inside, inside.startsWith("copy <file>"))

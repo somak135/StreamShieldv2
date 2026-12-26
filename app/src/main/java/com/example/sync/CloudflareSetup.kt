@@ -261,7 +261,7 @@ class CloudflareSetup(
             val keys = """[{"key":"workers_scripts","type":"edit"},{"key":"d1","type":"edit"},{"key":"account_settings","type":"read"}]"""
             fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
             "https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=${enc(keys)}" +
-                "&accountId=${enc("*")}&zoneId=all&name=${enc("StreamShield post box")}"
+                "&accountId=${enc("*")}&zoneId=all&name=${enc("FTATube post box")}"
         }
 
         /** Where the person deletes the key afterwards. */
@@ -285,7 +285,7 @@ class CloudflareSetup(
         const val NO_CONNECTION = "No connection to Cloudflare. Check the internet connection and try again."
         const val KEY_REFUSED = "Cloudflare did not accept this key. Make a new one with Open Cloudflare and paste it."
         const val MISSING_PERMISSION =
-            "This key is missing a permission StreamShield needs. Make a new one with Open Cloudflare: its page fills them in."
+            "This key is missing a permission FTATube needs. Make a new one with Open Cloudflare: its page fills them in."
         const val NO_ACCOUNT = "This key can't reach a Cloudflare account. Make a new one with Open Cloudflare and paste it."
         const val CONFIRM_EMAIL_FIRST =
             "Cloudflare wants you to confirm your email first: tap the link in the email Cloudflare sent you, then paste the key again."

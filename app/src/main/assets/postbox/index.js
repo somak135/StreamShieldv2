@@ -147,20 +147,20 @@ async function route(request, env, now) {
 
 /**
  * What a person sees who opens the post box's address in a browser: what it is and the address
- * to enter in StreamShield. Plain text in HTML; the address is escaped.
+ * to enter in FTATube. Plain text in HTML; the address is escaped.
  */
 function homePage(url) {
     const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
     const address = esc(url.origin);
     const html = `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>StreamShield post box</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>FTATube post box</title>
 <style>body{font:16px/1.5 system-ui,sans-serif;max-width:36em;margin:3em auto;padding:0 1em;color:#222;background:#fcfaf4}
 code{font-size:1.1em;background:#0001;padding:.15em .35em;border-radius:4px;word-break:break-all}
 @media (prefers-color-scheme:dark){body{color:#eee;background:#000}code{background:#fff2}}</style></head>
-<body><h1>StreamShield post box</h1>
-<p>This post box passes encrypted library changes between StreamShield devices. It cannot read them.</p>
+<body><h1>FTATube post box</h1>
+<p>This post box passes encrypted library changes between FTATube devices. It cannot read them.</p>
 <p>Its address is <code>${address}</code></p>
-<p>In StreamShield on a phone it is under Settings → Sync → Post box. In the browser extension, enter it on the Sync page.</p>
+<p>In FTATube on a phone it is under Settings → Sync → Post box. In the browser extension, enter it on the Sync page.</p>
 </body></html>`;
     return new Response(html, {
         status: 200,

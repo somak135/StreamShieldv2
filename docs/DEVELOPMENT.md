@@ -1,6 +1,6 @@
 # Development
 
-Building, testing, releasing and signing StreamShield. For how the app works, read
+Building, testing, releasing and signing FTATube. For how the app works, read
 [ARCHITECTURE.md](../ARCHITECTURE.md); for conventions and known pitfalls, [AGENTS.md](../AGENTS.md).
 
 ## Requirements
@@ -125,7 +125,7 @@ their two workflows, the issue forms (`.github/ISSUE_TEMPLATE/`) or `notice.json
 build (`paths-ignore`), so phones are not offered an "update" with the same app. Version tags
 always build.
 
-- **Push to `main`** (or **Run workflow** on `main`): replaces the pre-release **"StreamShield
+- **Push to `main`** (or **Run workflow** on `main`): replaces the pre-release **"FTATube
   (latest build)"** (tag `latest`) with the new `StreamShield.apk`. The README's download link,
   `https://github.com/somak135/StreamShieldv2/releases/download/latest/StreamShield.apk`,
   always serves it, and phones with Settings → App → **Test builds** on update to it (its
@@ -143,7 +143,7 @@ always build.
   git tag v1.1.0 && git push origin v1.1.0
   ```
 
-  The release **StreamShield v1.1.0** gets `StreamShield-v1.1.0.apk`, `StreamShield.apk` and
+  The release **FTATube v1.1.0** gets `StreamShield-v1.1.0.apk`, `StreamShield.apk` and
   `version.json`, and is marked as the repository's latest release, so
   `https://github.com/somak135/StreamShieldv2/releases/latest/download/StreamShield.apk` serves
   the newest version and phones with **Test builds** off are offered it (before this fork's
@@ -183,10 +183,10 @@ Two more workflows run only when their part changes (the APK build skips `extens
   internet".
 - `.github/workflows/extension.yml` (**Browser extension**): builds and tests the extension
   (Playwright with Chromium, ffmpeg) and runs Mozilla's checks for Firefox. On `main` it replaces
-  the pre-release **"StreamShield Sync browser extension (latest build)"** (tag
+  the pre-release **"FTATube Sync browser extension (latest build)"** (tag
   `extension-latest`) with the two zips, Chrome and Firefox.
 
-**No post box is built in.** StreamShield is used by more people than its owner, so the
+**No post box is built in.** FTATube is used by more people than its owner, so the
 published app and extension carry no post box address (the owner's choice, 2026-12-23): each
 person enters the address of their own post box (or one someone they trust runs) on the first
 device, the app under Settings → Sync → Post box, the extension on its Sync page. Devices that

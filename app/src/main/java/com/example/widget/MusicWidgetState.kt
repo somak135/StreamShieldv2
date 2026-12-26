@@ -84,7 +84,7 @@ class MusicWidgetStore(context: Context) {
  */
 object MusicWidgetRule {
     const val EMPTY_TITLE = "No song yet"
-    const val EMPTY_SUBTITLE = "Songs you play in StreamShield show here"
+    const val EMPTY_SUBTITLE = "Songs you play in FTATube show here"
 
     data class Look(
         val title: String,

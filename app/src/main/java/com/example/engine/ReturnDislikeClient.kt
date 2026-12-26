@@ -76,7 +76,7 @@ class ReturnDislikeClient(
             cache[videoId]?.let { if (now() - it.at < CACHE_MS) return it.lookup }
         }
         if (now() < backoffUntil) return DislikeLookup.FAILED
-        val request = Request.Builder().url(lookupUrl(videoId, baseUrl)).header("User-Agent", "StreamShield/1.0").build()
+        val request = Request.Builder().url(lookupUrl(videoId, baseUrl)).header("User-Agent", "FTATube/1.0").build()
         val started = now()
         val lookup = try {
             httpClient.newCall(request).execute().use { response ->

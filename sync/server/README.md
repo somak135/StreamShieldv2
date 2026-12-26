@@ -1,4 +1,4 @@
-# StreamShield sync post box
+# FTATube sync post box
 
 The post box is a small Cloudflare Worker with a D1 database that keeps the encrypted library
 batches a person's devices exchange (see [../SPEC.md](../SPEC.md), sections 4 and 5). It never
@@ -20,7 +20,7 @@ files itself: copy `src/*.js` into `app/src/main/assets/postbox/` after any chan
 (PostBoxBundleTest in the app fails until they match).
 
 Opening the post box's address in a browser shows a short page with the address to enter in
-StreamShield.
+FTATube.
 
 ## Run it on this computer
 
@@ -57,7 +57,7 @@ fix `Date.now()` with Vitest's fake timers.
 
 ## Put it on the internet (free Cloudflare account)
 
-StreamShield's builds have no post box built in: whoever syncs needs one. **The app sets it up**
+FTATube's builds have no post box built in: whoever syncs needs one. **The app sets it up**
 in the person's own free Cloudflare account (Settings → Sync → This is my first device, with a
 Cloudflare API key; [docs/SYNC.md](../../docs/SYNC.md), app/.../sync/CloudflareSetup.kt). By
 hand, from a computer with Node.js 22.19 or later and this repository (about 10 minutes):

@@ -43,9 +43,9 @@ object ImportTexts {
             val n = summary.channelsToLookUp
             append("\n\n")
             append(
-                if (n == 1) "1 subscription is saved by the channel's name: StreamShield looks it up on YouTube while importing, " +
+                if (n == 1) "1 subscription is saved by the channel's name: FTATube looks it up on YouTube while importing, " +
                     "and leaves it out if YouTube cannot find it."
-                else "${formatCount(n)} subscriptions are saved by the channel's name: StreamShield looks them up on YouTube " +
+                else "${formatCount(n)} subscriptions are saved by the channel's name: FTATube looks them up on YouTube " +
                     "while importing, and leaves out any YouTube cannot find."
             )
         }

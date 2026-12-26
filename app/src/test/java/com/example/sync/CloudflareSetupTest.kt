@@ -306,7 +306,7 @@ class CloudflareSetupTest {
         assertEquals(setOf("workers_scripts" to "edit", "d1" to "edit", "account_settings" to "read"), wanted)
         assertEquals("*", params["accountId"])
         assertEquals("all", params["zoneId"])
-        assertEquals("StreamShield post box", params["name"])
+        assertEquals("FTATube post box", params["name"])
         assertFalse(page.contains(' '))
     }
 

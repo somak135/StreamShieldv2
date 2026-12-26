@@ -61,7 +61,7 @@ class SponsorBlockClient(
         synchronized(cache) {
             cache[videoId]?.let { if (it.categories == categories && now() - it.at < CACHE_MS) return it.lookup }
         }
-        val request = Request.Builder().url(lookupUrl(videoId, categories, baseUrl)).header("User-Agent", "StreamShield/1.0").build()
+        val request = Request.Builder().url(lookupUrl(videoId, categories, baseUrl)).header("User-Agent", "FTATube/1.0").build()
         val lookup = try {
             httpClient.newCall(request).execute().use { response ->
                 when {

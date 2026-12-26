@@ -127,8 +127,8 @@ async function accessBanner() {
         return null;
     }
     return h('div', { class: 'panel access' },
-        h('h3', { text: 'Allow StreamShield on YouTube' }),
-        h('p', { text: 'To keep your history and resume points and to make YouTube\'s Subscribe and Like buttons work, StreamShield needs access to youtube.com.' }),
+        h('h3', { text: 'Allow FTATube on YouTube' }),
+        h('p', { text: 'To keep your history and resume points and to make YouTube\'s Subscribe and Like buttons work, FTATube needs access to youtube.com.' }),
         h('div', { class: 'btns' }, h('button', { class: 'btn primary', type: 'button', onclick: async () => {
             try {
                 if (await api.permissions.request(YOUTUBE)) render();
@@ -282,7 +282,7 @@ async function renderHome() {
     out.push(h('div', { class: 'head', dataset: { anchor: 'uploads' } }, h('h2', { text: 'New from your subscriptions' }), h('span', { class: 'spacer' }),
         data.subscriptions ? refresh : null));
     if (!data.subscriptions) {
-        out.push(empty('Subscribe to channels on YouTube, or in StreamShield on your phone, and their new videos show up here.'));
+        out.push(empty('Subscribe to channels on YouTube, or in FTATube on your phone, and their new videos show up here.'));
     } else if (!data.uploads.length) {
         out.push(empty(data.stale ? 'Looking for new videos…' : 'No new videos from your subscriptions.'));
     } else {
@@ -362,7 +362,7 @@ async function renderList(listId) {
     const out = [heading(data.name), h('p', { class: 'lead', text: count })];
     if (!items.length) {
         out.push(empty(listId === 'WATCH_LATER'
-            ? 'Save videos to watch later from the StreamShield button in your toolbar, or on your phone.'
+            ? 'Save videos to watch later from the FTATube button in your toolbar, or on your phone.'
             : listId === 'LIKED' ? 'Videos you like show up here.' : 'This playlist is empty.'));
         return out;
     }
@@ -380,9 +380,9 @@ async function renderList(listId) {
 async function renderPlaylists() {
     const data = await ask({ type: 'playlists' });
     const items = data.items || [];
-    const out = [heading('Playlists'), h('p', { class: 'lead', text: 'Playlists you made in StreamShield on your phone.' })];
+    const out = [heading('Playlists'), h('p', { class: 'lead', text: 'Playlists you made in FTATube on your phone.' })];
     if (!items.length) {
-        out.push(empty('No playlists yet. Playlists you make in StreamShield show up here once your devices sync.'));
+        out.push(empty('No playlists yet. Playlists you make in FTATube show up here once your devices sync.'));
         return out;
     }
     out.push(h('div', { class: 'grid' }, items.map((p) => h('a', { class: 'vcard pcard', href: '#playlist/' + encodeURIComponent(p.id) },
@@ -401,7 +401,7 @@ async function renderSubscriptions() {
     const items = data.items || [];
     const out = [heading('Subscriptions'), h('p', { class: 'lead', text: items.length === 1 ? '1 channel' : items.length + ' channels' })];
     if (!items.length) {
-        out.push(empty('Channels you subscribe to on YouTube in this browser, or in StreamShield on your phone, show up here.'));
+        out.push(empty('Channels you subscribe to on YouTube in this browser, or in FTATube on your phone, show up here.'));
         return out;
     }
     out.push(h('div', { class: 'channels' }, items.map((s) => h('div', { class: 'channel' },
@@ -436,7 +436,7 @@ const SYNC_GUIDE = 'https://github.com/somak135/StreamShieldv2/blob/main/docs/SY
 const GUIDE_ADD_COMPUTER = SYNC_GUIDE + '#add-your-computer';
 
 /** Where the person finds their post box address (as in the app's Settings → Sync). */
-const WHERE_IS_MY_POST_BOX = 'Your phone shows it in StreamShield under Settings → Sync → Post box (another browser that syncs shows it under Sync → Advanced).';
+const WHERE_IS_MY_POST_BOX = 'Your phone shows it in FTATube under Settings → Sync → Post box (another browser that syncs shows it under Sync → Advanced).';
 
 /** A "Learn more" link to a section of the sync guide, in a new tab. */
 function guideLink(href) {
@@ -589,7 +589,7 @@ function notSyncingView(st) {
 
     return [
         heading('Sync'),
-        h('p', { class: 'lead', text: 'Keep this browser in step with StreamShield on your phone: history and where you stopped, subscriptions, likes, Watch later and playlists. There is no account, and everything is encrypted before it leaves this browser.' }),
+        h('p', { class: 'lead', text: 'Keep this browser in step with FTATube on your phone: history and where you stopped, subscriptions, likes, Watch later and playlists. There is no account, and everything is encrypted before it leaves this browser.' }),
         h('div', { class: 'cards' },
             noAddress ? h('div', { class: 'panel wide' },
                 h('h3', { text: 'First, your post box address' }),
@@ -604,7 +604,7 @@ function notSyncingView(st) {
                 // Setting up a post box is done on the phone (StreamShield makes it in the
                 // person's Cloudflare account); a browser starts only with an address it has.
                 h('p', { text: noAddress
-                    ? 'Set up sync on your phone first (StreamShield → Settings → Sync → This is my first device), then join from here. Already run a post box of your own? Enter its address above.'
+                    ? 'Set up sync on your phone first (FTATube → Settings → Sync → This is my first device), then join from here. Already run a post box of your own? Enter its address above.'
                     : 'Start syncing here, then add your phone or another browser.' }),
                 h('div', { class: 'btns' }, startBtn),
                 startMsg)),
@@ -668,7 +668,7 @@ async function showJoin(box, st, button, note = '') {
         qrSvg(encodeQr(code, 'M'), 4),
         h('div', {},
             h('ol', {},
-                h('li', { text: 'Open StreamShield on your phone.' }),
+                h('li', { text: 'Open FTATube on your phone.' }),
                 h('li', { text: 'Go to Settings → Sync → Add a device → Add a computer.' }),
                 h('li', { text: 'Scan this code.' })),
             h('p', { class: 'hint', text: 'From another browser that syncs: copy this code and paste it there under Sync → Add a device.' }),
@@ -823,11 +823,11 @@ async function syncingView(st) {
                 statusEl,
                 st.joinedFrom ? h('div', { class: 'muted small', style: 'margin-top:4px', text: 'Joined with ' + st.joinedFrom + '.' }) : null,
                 pending,
-                st.newer ? h('p', { style: 'margin-top:10px', text: 'A newer version of StreamShield is syncing; update this extension to keep up.' }) : null,
+                st.newer ? h('p', { style: 'margin-top:10px', text: 'A newer version of FTATube is syncing; update this extension to keep up.' }) : null,
                 h('div', { class: 'btns', style: 'margin-top:14px' }, nowBtn)),
             h('div', { class: 'panel wide' },
                 h('h3', { text: 'Add a device' }),
-                h('p', { text: 'A phone: show a code here and scan it with StreamShield on the phone. Keep the code private: whoever has it can read your synced library.' }),
+                h('p', { text: 'A phone: show a code here and scan it with FTATube on the phone. Keep the code private: whoever has it can read your synced library.' }),
                 h('div', { class: 'btns' }, inviteBtn),
                 inviteBox,
                 h('p', { style: 'margin-top:18px', text: 'Another browser: there, open Sync and choose "Join from another device", copy the code it shows and paste it here.' }),
@@ -872,7 +872,7 @@ async function showInvite(box, button) {
         qrSvg(encodeQr(r.code, 'M'), 4),
         h('div', {},
             h('ol', {},
-                h('li', { text: 'On the new phone, open StreamShield and choose to join a sync from Settings → Sync.' }),
+                h('li', { text: 'On the new phone, open FTATube and choose to join a sync from Settings → Sync.' }),
                 h('li', { text: 'Scan this code.' })),
             h('div', { class: 'btns' },
                 h('button', { class: 'btn', type: 'button', onclick: hide }, 'Hide')),

@@ -333,7 +333,7 @@ async function handle(msg, sender) {
             // the rendezvous sealed for that browser and never reaches this page.
             if (!(await engine.getSync())) return { error: 'This browser is not syncing' };
             const code = parseCode(msg.code);
-            if (!code || code.kind !== 'join') return { error: 'That is not a code from StreamShield\'s "Join from another device"' };
+            if (!code || code.kind !== 'join') return { error: 'That is not a code from FTATube\'s "Join from another device"' };
             return guarded(async () => {
                 let answered;
                 try {

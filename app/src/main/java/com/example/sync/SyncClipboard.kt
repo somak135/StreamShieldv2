@@ -34,7 +34,7 @@ object SyncPaste {
      * (when the sheet closes or the app is left, and after 2 minutes). Pasted into a message or a
      * note, it would stay in that history and its backups for good.
      */
-    const val COPIED = "Copied. This code is the key to your library: paste it only into StreamShield on your own " +
+    const val COPIED = "Copied. This code is the key to your library: paste it only into FTATube on your own " +
         "phone, never into a message or a note. It leaves the clipboard when you close this or leave the app, " +
         "and after 2 minutes."
 
@@ -141,7 +141,7 @@ object SyncPaste {
     const val EXTRA_MARKER = "com.example.sync.CLIP_MARKER"
 
     /** The clipboard's label for a copied code (seen by keyboards and clipboard tools; not the code). */
-    const val CLIP_LABEL = "StreamShield sync code"
+    const val CLIP_LABEL = "FTATube sync code"
 
     /**
      * A copied code: plain text marked sensitive, so Android 13+'s clipboard preview (and keyboards

@@ -554,7 +554,7 @@ class SyncSettingsTest {
     fun `a newer app syncing is noted`() {
         show(on.copy(newerVersionSeen = true))
         scrollTo("sync_post_box")
-        compose.onNodeWithText("A newer version of StreamShield is syncing. Update this app to keep up.").assertExists()
+        compose.onNodeWithText("A newer version of FTATube is syncing. Update this app to keep up.").assertExists()
     }
 
     @Test

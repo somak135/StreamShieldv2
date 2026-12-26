@@ -44,7 +44,7 @@ data class CrashState(
  *   own records of how the process ended (`getHistoricalProcessExitReasons`) are read once, and
  *   a report is written for each new one (an ANR's report has the main thread's stack). The
  *   records of the last few crashes, freezes and memory kills are summarised in Diagnostics.
- * - The You tab shows "StreamShield stopped unexpectedly last time" for the newest report until
+ * - The You tab shows "FTATube stopped unexpectedly last time" for the newest report until
  *   it is dismissed.
  */
 object CrashReports {
@@ -60,7 +60,7 @@ object CrashReports {
     private const val PREFS = "crash_reports"
     private const val KEY_DISMISSED = "dismissed_at"
     private const val KEY_EXITS_SEEN = "exits_seen_at"
-    private const val TITLE = "StreamShield stopped unexpectedly"
+    private const val TITLE = "FTATube stopped unexpectedly"
     private val FILE_NAME = Regex("^crash-(\\d+)\\.txt$")
 
     /**
@@ -140,7 +140,7 @@ object CrashReports {
     private fun header(context: Context): String = try {
         AppReport.header(AppReport.info(context), AppReport.settingsSnapshot, AppReport.updatesSnapshot)
     } catch (_: Throwable) {
-        "StreamShield ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}), commit ${BuildConfig.GIT_COMMIT}"
+        "FTATube ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}), commit ${BuildConfig.GIT_COMMIT}"
     }
 
     /**

@@ -32,8 +32,8 @@ object RecapShare {
 
     fun authority(context: Context): String = context.packageName + ".share"
 
-    /** "StreamShield-Recap-2026-11.png". */
-    fun fileName(period: RecapPeriod): String = "StreamShield-Recap-${period.key}.png"
+    /** "FTATube-Recap-2026-11.png". */
+    fun fileName(period: RecapPeriod): String = "FTATube-Recap-${period.key}.png"
 
     private fun dir(context: Context): File = File(context.cacheDir, DIR)
 
