@@ -28,6 +28,10 @@ object OfflineStorage {
     fun thumbnailFile(context: Context, videoId: String): File =
         File(File(context.filesDir, "thumbs").apply { mkdirs() }, "$videoId.jpg")
 
+    /** [thumbnailFile]'s path, without touching the disk (main thread). */
+    fun thumbnailPath(context: Context, videoId: String): String =
+        File(File(context.filesDir, "thumbs"), "$videoId.jpg").absolutePath
+
     fun mimeType(container: Container, audioOnly: Boolean): String = when {
         audioOnly && container == Container.MP4 -> "audio/mp4"
         audioOnly -> "audio/webm"

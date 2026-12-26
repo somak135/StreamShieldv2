@@ -1846,7 +1846,8 @@ class BrowserController(
                     qualityLowStalls = o.optInt("qStall"),
                     qualityReleased = o.optBoolean("qRel"),
                     lastLowQuality = o.optString("qLowQ"),
-                    lastLowMs = o.optLong("qLowMs")
+                    lastLowMs = o.optLong("qLowMs"),
+                    artUrl = o.optString("art")
                 )
             } catch (_: Exception) {
                 null

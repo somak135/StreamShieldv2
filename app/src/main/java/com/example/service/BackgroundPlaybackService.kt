@@ -8,8 +8,11 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.support.v4.media.MediaMetadataCompat
@@ -40,6 +43,25 @@ class BackgroundPlaybackService : Service() {
     private var position = SessionPosition.unknown()
     /** The last speed seen moving: the notification's Play moves the bar at it until the player confirms. */
     private var lastRate = 1f
+    /**
+     * The song's cover to show ([SongCover], [CoverRule]); null for a video or nothing (no picture,
+     * as before). The lock screen's media player and the notification take their picture and
+     * colours from it (Android 12+).
+     */
+    private var coverRequest: CoverRule.Request? = null
+    /** What the session's metadata was last set from: unchanged metadata is not sent again. */
+    private var metadataKey = ""
+    /** The metadata last given to the session (tests read it: Robolectric's session keeps none). */
+    internal var lastMetadata: MediaMetadataCompat? = null
+        private set
+    /** Shut down: a cover arriving now must not bring the notification back. */
+    private var stopped = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val coverArrived: (String) -> Unit = { videoId ->
+        mainHandler.post {
+            if (!stopped && coverRequest?.videoId == videoId) render()
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -57,6 +79,7 @@ class BackgroundPlaybackService : Service() {
             setSessionActivity(openAppIntent())
             isActive = true
         }
+        SongCover.addListener(coverArrived)
         // The music widget's buttons reach the player through this service: drawn live again.
         com.example.widget.MusicWidget.refreshAsync(this)
     }
@@ -64,6 +87,8 @@ class BackgroundPlaybackService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_UPDATE -> {
+                stopped = false
+                coverRequest = coverRequestOf(intent)
                 title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
                 artist = intent.getStringExtra(EXTRA_ARTIST).orEmpty()
                 durationSec = intent.getIntExtra(EXTRA_DURATION, 0)
@@ -77,6 +102,7 @@ class BackgroundPlaybackService : Service() {
                 render()
             }
             ACTION_PLAY, ACTION_PAUSE, ACTION_STOP, ACTION_NEXT, ACTION_PREVIOUS -> {
+                if (intent.action != ACTION_STOP) stopped = false
                 // The music widget started the service again (Android had stopped it while the
                 // song was paused in the background): the song's name until the app's update.
                 if (title.isBlank()) {
@@ -153,6 +179,9 @@ class BackgroundPlaybackService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        stopped = true
+        SongCover.removeListener(coverArrived)
+        mainHandler.removeCallbacksAndMessages(null)
         releaseWakeLock()
         mediaSession.isActive = false
         mediaSession.release()
@@ -169,22 +198,43 @@ class BackgroundPlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun shutdown() {
+        stopped = true
         releaseWakeLock()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         isForeground = false
         stopSelf()
     }
 
+    /** The song's cover once loaded (asked for here, once per song: [SongCover.load]), else null. */
+    private fun currentCover(): Bitmap? {
+        val request = coverRequest ?: return null
+        return SongCover.sessionBitmapFor(request.videoId) ?: run {
+            SongCover.load(this, request)
+            null
+        }
+    }
+
     private fun render() {
-        mediaSession.setMetadata(
-            MediaMetadataCompat.Builder()
+        val cover = currentCover()
+        // Sent only when it changed: the cover goes through Binder with it (up to 512 KB), and
+        // play, pause and seeks re-render.
+        val key = "$title|$artist|$durationSec|${cover?.let { System.identityHashCode(it) } ?: 0}"
+        if (key != metadataKey) {
+            metadataKey = key
+            val metadata = MediaMetadataCompat.Builder()
                 .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title.ifBlank { "YouTube" })
                 .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist)
                 .apply {
                     if (durationSec > 0) putLong(MediaMetadataCompat.METADATA_KEY_DURATION, durationSec * 1000L)
+                    if (cover != null) {
+                        putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, cover)
+                        putBitmap(MediaMetadataCompat.METADATA_KEY_ART, cover)
+                    }
                 }
                 .build()
-        )
+            lastMetadata = metadata
+            mediaSession.setMetadata(metadata)
+        }
         // The real position, its moment and speed: Android moves the seek bar from there. Sent as
         // "unknown" at speed 1, Android counted from -1 at the last update and showed the time
         // since then: "unknown" (live streams, a video not loaded yet) is sent at speed 0 and
@@ -210,7 +260,7 @@ class BackgroundPlaybackService : Service() {
                 .build()
         )
 
-        val notification = buildNotification()
+        val notification = buildNotification(cover)
         if (playing) {
             startForegroundSafely(notification)
             acquireWakeLock()
@@ -293,7 +343,7 @@ class BackgroundPlaybackService : Service() {
         )
     }
 
-    private fun buildNotification(): Notification {
+    private fun buildNotification(cover: Bitmap? = null): Notification {
         val playPause = if (playing) {
             NotificationCompat.Action(android.R.drawable.ic_media_pause, "Pause", serviceIntent(ACTION_PAUSE, 102))
         } else {
@@ -312,6 +362,7 @@ class BackgroundPlaybackService : Service() {
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle(title.ifBlank { "YouTube" })
             .setContentText(artist)
+            .apply { if (cover != null) setLargeIcon(cover) }
             .setContentIntent(openAppIntent())
             .setDeleteIntent(serviceIntent(ACTION_STOP, 104))
             .setOngoing(playing)
@@ -334,14 +385,14 @@ class BackgroundPlaybackService : Service() {
     companion object {
         const val CHANNEL_ID = "streamshield_bg_playback_channel"
         const val NOTIFICATION_ID = 4088
-        private const val ACTION_UPDATE = "com.example.action.BG_UPDATE"
+        internal const val ACTION_UPDATE = "com.example.action.BG_UPDATE"
         private const val ACTION_PLAY = "com.example.action.BG_PLAY"
         private const val ACTION_PAUSE = "com.example.action.BG_PAUSE"
         private const val ACTION_STOP = "com.example.action.BG_STOP"
         private const val ACTION_NEXT = "com.example.action.BG_NEXT"
         private const val ACTION_PREVIOUS = "com.example.action.BG_PREVIOUS"
         private const val ACTION_SHUTDOWN = "com.example.action.BG_SHUTDOWN"
-        private const val EXTRA_TITLE = "extra_title"
+        internal const val EXTRA_TITLE = "extra_title"
         private const val EXTRA_ARTIST = "extra_artist"
         private const val EXTRA_DURATION = "extra_duration"
         private const val EXTRA_PLAYING = "extra_playing"
@@ -351,6 +402,16 @@ class BackgroundPlaybackService : Service() {
         internal const val EXTRA_UPDATE_TIME = "extra_update_time"
         /** The control started the service with startForegroundService(). */
         private const val EXTRA_FOREGROUND = "extra_foreground"
+        /** The song whose cover is shown ("" for a video), the page's artwork and the download's picture. */
+        internal const val EXTRA_COVER_ID = "extra_cover_id"
+        internal const val EXTRA_COVER_ART = "extra_cover_art"
+        internal const val EXTRA_COVER_FILE = "extra_cover_file"
+
+        private fun coverRequestOf(intent: Intent): CoverRule.Request? = CoverRule.request(
+            intent.getStringExtra(EXTRA_COVER_ID).orEmpty(),
+            intent.getStringExtra(EXTRA_COVER_ART).orEmpty(),
+            intent.getStringExtra(EXTRA_COVER_FILE)
+        )
 
         /** The service runs in this process (the music widget's buttons reach the player only then). */
         @Volatile
@@ -402,7 +463,8 @@ class BackgroundPlaybackService : Service() {
             durationSec: Int,
             playing: Boolean,
             position: SessionPosition,
-            alreadyRunning: Boolean
+            alreadyRunning: Boolean,
+            cover: CoverRule.Spec = CoverRule.Spec.NONE
         ) {
             val intent = Intent(context, BackgroundPlaybackService::class.java)
                 .setAction(ACTION_UPDATE)
@@ -413,6 +475,9 @@ class BackgroundPlaybackService : Service() {
                 .putExtra(EXTRA_POSITION, position.positionMs)
                 .putExtra(EXTRA_SPEED, position.speed)
                 .putExtra(EXTRA_UPDATE_TIME, position.updateTime)
+                .putExtra(EXTRA_COVER_ID, cover.videoId)
+                .putExtra(EXTRA_COVER_ART, cover.pageArt)
+                .putExtra(EXTRA_COVER_FILE, cover.savedFile)
             try {
                 if (!alreadyRunning && playing && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(intent)
