@@ -259,6 +259,34 @@ function nextResponse(kind) {
                 { tabRenderer: { title: 'Related', endpoint: { browseEndpoint: { browseId: 'MPTRt_78js9pEDBUZ-1' } } } }
             ] } } } } };
     }
+    if (kind === 'music-menu') {
+        // YouTube Music's song menu as the live site sends it with the queue (25 Dec 2026, signed
+        // out): "Add to liked songs" is a toggle with the FAVORITE / UNFAVORITE icons that opens
+        // a sign-in prompt; Save to playlist and Report ask to sign in too.
+        const modal = (title) => ({ modalEndpoint: { modal: { modalWithTitleAndButtonRenderer: { title: { runs: [{ text: title }] },
+            button: { buttonRenderer: { text: { runs: [{ text: 'Sign in' }] }, navigationEndpoint: { signInEndpoint: { hack: true } } } } } } } });
+        const menu = (liked) => ({ menuRenderer: { items: [
+            { menuNavigationItemRenderer: { text: { runs: [{ text: 'Start mix' }] }, icon: { iconType: 'MIX' },
+                navigationEndpoint: { watchEndpoint: { videoId: 'abc123def45', playlistId: 'RDAMVMabc123def45' } } } },
+            { menuServiceItemRenderer: { text: { runs: [{ text: 'Play next' }] }, icon: { iconType: 'QUEUE_PLAY_NEXT' } } },
+            { toggleMenuServiceItemRenderer: { defaultText: { runs: [{ text: 'Zu Lieblingssongs hinzufügen' }] }, defaultIcon: { iconType: 'FAVORITE' },
+                defaultServiceEndpoint: modal('Like this song'), toggledText: { runs: [{ text: 'Remove from liked songs' }] },
+                toggledIcon: { iconType: 'UNFAVORITE' }, isToggled: liked } },
+            { toggleMenuServiceItemRenderer: { defaultText: { runs: [{ text: 'Save to library' }] }, defaultIcon: { iconType: 'LIBRARY_ADD' },
+                toggledIcon: { iconType: 'LIBRARY_SAVED' } } },
+            { menuNavigationItemRenderer: { text: { runs: [{ text: 'Save to playlist' }] }, icon: { iconType: 'ADD_TO_PLAYLIST' },
+                navigationEndpoint: modal('Save this for later') } },
+            { menuServiceItemRenderer: { text: { runs: [{ text: 'Report' }] }, icon: { iconType: 'FLAG' }, serviceEndpoint: modal('Need to report the video?') } }
+        ] } });
+        const song = (videoId, selected) => ({ playlistPanelVideoRenderer: { videoId, selected,
+            title: { runs: [{ text: 'Song ' + videoId }] }, menu: menu(false),
+            navigationEndpoint: { watchEndpoint: { videoId, playlistId: 'RDAMVMabc123def45' } } } });
+        return { responseContext: {}, contents: { singleColumnMusicWatchNextResultsRenderer: { tabbedRenderer: {
+            watchNextTabbedResultsRenderer: { tabs: [{ tabRenderer: { content: { musicQueueRenderer: { content: {
+                playlistPanelRenderer: { playlistId: 'RDAMVMabc123def45', contents: [song('abc123def45', true),
+                    { playlistPanelVideoWrapperRenderer: { primaryRenderer: song('nextSong001', false) } }] } } } } } }] } } } },
+            playerOverlays: { playerOverlayRenderer: { actions: [menu(true)] } } };
+    }
     if (kind === 'music') {
         // YouTube Music: the queue in a playlistPanelRenderer, songs wrapped as song/video pairs,
         // the current song marked "selected", and (here) no currentVideoEndpoint.
@@ -3655,6 +3683,121 @@ console.log('Like / Dislike buttons');
     });
     const flipped = await page.evaluate(() => [document.getElementById('likeBtn').getAttribute('aria-pressed'), document.getElementById('dislikeBtn').getAttribute('aria-pressed')]);
     check('and follow it when it changes (disliked)', JSON.stringify(flipped) === JSON.stringify(['false', 'true']), flipped);
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log('YouTube Music song likes');
+// YouTube Music's song screen as the live site draws it on a phone (25 Dec 2026): the player
+// bar's Like / Dislike exist but its mobile layout hides them; the song screen (title, artist,
+// seek bar, buttons) has none.
+async function addMusicSongScreen(page) {
+    await page.evaluate(() => {
+        window.__ytmTaps = 0;
+        const pp = document.createElement('ytmusic-player-page');
+        pp.innerHTML = '<ytmusic-player-controls><div class="content-info-wrapper" style="width:347px">' +
+            '<yt-formatted-string class="title" style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:24px">' +
+            'La Cintura (Remix) (feat. Flo Rida &amp; TINI), a long title</yt-formatted-string>' +
+            '<div class="byline-wrapper"><yt-formatted-string class="byline" style="display:block">Alvaro Soler</yt-formatted-string></div>' +
+            '</div></ytmusic-player-controls>';
+        const bar = document.createElement('ytmusic-player-bar');
+        bar.innerHTML = '<div class="middle-controls-buttons"><ytmusic-like-button-renderer like-status="INDIFFERENT">' +
+            '<div class="like-button-wrapper"><yt-button-shape id="button-shape-like"><button id="ytmLike" aria-pressed="false" aria-label="Like">' +
+            '<span id="ytmLikeIcon">L</span></button></yt-button-shape></div>' +
+            '<yt-button-shape id="button-shape-dislike"><button id="ytmDislike" aria-pressed="false" aria-label="Dislike">D</button></yt-button-shape>' +
+            '</ytmusic-like-button-renderer></div>';
+        document.body.append(pp, bar);
+        // YouTube Music's own handlers (its sign-in prompt) count what reaches them.
+        document.addEventListener('click', (e) => { if (e.target.closest('ytmusic-player-page, ytmusic-player-bar')) window.__ytmTaps++; });
+    });
+}
+{
+    const { context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45');
+    await addMusicSongScreen(page);
+    await page.evaluate(() => window.__streamShield.refreshLikeButtons());
+    const put = await page.evaluate(() => {
+        const b = document.getElementById('ss-music-like');
+        const title = document.querySelector('ytmusic-player-controls .title').getBoundingClientRect();
+        const row = document.querySelector('ytmusic-player-controls .content-info-wrapper').getBoundingClientRect();
+        const r = b && b.getBoundingClientRect();
+        return b && { inRow: b.parentElement.classList.contains('content-info-wrapper'), pressed: b.getAttribute('aria-pressed'),
+            d: b.querySelector('path').getAttribute('d'), titleEnds: title.right, thumbStarts: r.left + 12, iconEnds: r.right - 12, rowEnds: row.right,
+            middle: Math.round(r.top + r.height / 2 - (row.top + row.height / 2)) };
+    });
+    check('YouTube Music: the song screen gets a thumb at the end of the title and artist', !!put && put.inRow, put);
+    check('... not pressed, an outlined thumb', put && put.pressed === 'false' && /^M9 21h9/.test(put.d), put);
+    check('... the title stops before it, its icon ends with the row', put && put.titleEnds <= put.thumbStarts &&
+        Math.abs(put.iconEnds - put.rowEnds) < 1 && put.middle === 0, put);
+
+    const taps = () => page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'likeTap').map((e) => e[1]));
+    await page.click('#ss-music-like');
+    await sleep(100);
+    check('YouTube Music: the thumb likes the song in the app', JSON.stringify(await taps()) === JSON.stringify([{ videoId: 'abc123def45', kind: 'like' }]), await taps());
+    check("... and YouTube Music's own handlers never see the tap", (await page.evaluate(() => window.__ytmTaps)) === 0);
+
+    await page.evaluate(() => { window.__likeStates = { abc123def45: 'like' }; window.__streamShield.refreshLikeButtons(); });
+    const liked = await page.evaluate(() => {
+        const b = document.getElementById('ss-music-like');
+        const own = document.getElementById('ytmLike');
+        return { pressed: b.getAttribute('aria-pressed'), d: b.querySelector('path').getAttribute('d'),
+            own: [own.getAttribute('data-ss-like'), own.getAttribute('aria-pressed')] };
+    });
+    check("YouTube Music: a liked song's thumb is filled", liked.pressed === 'true' && /^M1 21h4V9H1v12z/.test(liked.d), liked);
+    check("... and YouTube Music's own Like shows it too", JSON.stringify(liked.own) === JSON.stringify(['1', 'true']), liked);
+
+    // YouTube Music's own Like, should a layout show it: the app's as well; its Dislike is hidden.
+    await sleep(650);
+    await page.click('#ytmLikeIcon');
+    await sleep(100);
+    check("YouTube Music: its own Like goes to the app", (await taps()).length === 2 && (await taps())[1].kind === 'like', await taps());
+    check('... never to its sign-in prompt', (await page.evaluate(() => window.__ytmTaps)) === 0);
+    check("YouTube Music's Dislike is hidden", (await page.evaluate(() => document.getElementById('ytmDislike').getClientRects().length)) === 0);
+
+    // Autoplay moved on: the next song's own state at once (the address changed).
+    await page.evaluate(() => { window.__likeStates = { abc123def45: 'like' }; history.replaceState(null, '', '/watch?v=nextSong001'); });
+    const next = await page.evaluate(() => window.__streamShield.internals.musicLike());
+    check("YouTube Music: another song shows its own state when the address changes", next.song === 'nextSong001' && next.pressed === 'false', next);
+    // The player over another YouTube Music page (no song in the address): the song playing.
+    await page.evaluate(() => history.replaceState(null, '', '/explore'));
+    await sleep(650);
+    await page.click('#ss-music-like');
+    await sleep(100);
+    check('... and a tap with no song in the address likes the song playing', (await taps())[2] && (await taps())[2].videoId === 'abc123def45', await taps());
+
+    // "Add to liked songs" leaves YouTube Music's menus (by its icons: the words are the account's language).
+    const menus = await page.evaluate(async () => {
+        const items = (m) => m.menuRenderer.items.map((i) => Object.keys(i)[0] + ':' +
+            ((i.menuNavigationItemRenderer || i.menuServiceItemRenderer || {}).icon || (i.toggleMenuServiceItemRenderer || {}).defaultIcon || {}).iconType);
+        const fetched = await (await fetch('/youtubei/v1/next?kind=music-menu')).json();
+        const queue = fetched.contents.singleColumnMusicWatchNextResultsRenderer.tabbedRenderer.watchNextTabbedResultsRenderer.tabs[0]
+            .tabRenderer.content.musicQueueRenderer.content.playlistPanelRenderer.contents;
+        const text = await (await fetch('/youtubei/v1/next?kind=music-menu')).text();
+        const parsed = JSON.parse(text);
+        return { first: items(queue[0].playlistPanelVideoRenderer.menu),
+            wrapped: items(queue[1].playlistPanelVideoWrapperRenderer.primaryRenderer.playlistPanelVideoRenderer.menu),
+            overlay: items(fetched.playerOverlays.playerOverlayRenderer.actions[0]),
+            parsed: items(parsed.playerOverlays.playerOverlayRenderer.actions[0]),
+            dropped: window.__streamShield.internals.musicLike().menuItemsDropped };
+    });
+    const expected = ['menuNavigationItemRenderer:MIX', 'menuServiceItemRenderer:QUEUE_PLAY_NEXT', 'toggleMenuServiceItemRenderer:LIBRARY_ADD',
+        'menuNavigationItemRenderer:ADD_TO_PLAYLIST', 'menuServiceItemRenderer:FLAG'];
+    check('YouTube Music: "Add to liked songs" leaves the song menus, the rest stay',
+        JSON.stringify(menus.first) === JSON.stringify(expected) && JSON.stringify(menus.wrapped) === JSON.stringify(expected), menus);
+    check('... also a toggled one ("Remove from liked songs"), and in answers read as text', JSON.stringify(menus.overlay) === JSON.stringify(expected) &&
+        JSON.stringify(menus.parsed) === JSON.stringify(expected) && menus.dropped === 6, menus);
+    await context.close();
+}
+{
+    // m.youtube.com is unchanged: no thumb of the song screen's, the same menus.
+    const { context, page } = await openWatchPage();
+    await addMusicSongScreen(page);
+    await page.evaluate(() => window.__streamShield.refreshLikeButtons());
+    const left = await page.evaluate(async () => {
+        const answer = await (await fetch('/youtubei/v1/next?kind=music-menu')).json();
+        return { thumb: !!document.getElementById('ss-music-like'), items: answer.playerOverlays.playerOverlayRenderer.actions[0].menuRenderer.items.length,
+            dislike: document.getElementById('ytmDislike').getClientRects().length };
+    });
+    check('m.youtube: no song-screen thumb, its menus keep every item', !left.thumb && left.items === 6 && left.dislike === 1, left);
     await context.close();
 }
 

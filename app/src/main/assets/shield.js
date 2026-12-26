@@ -376,6 +376,49 @@
         }
     }
 
+    // YouTube Music's song menus (the song screen's ⋮ and the queue's songs, all from the same
+    // answers) offer "Add to liked songs" ("Remove from liked songs" once toggled), which signed
+    // out only asks to sign in. The app keeps likes itself (the song screen's thumb, section 9),
+    // so the item leaves the menus' data before YouTube Music reads it. Found by its icons, not
+    // its words (YouTube Music speaks the account's language): a toggleMenuServiceItemRenderer
+    // with defaultIcon FAVORITE / toggledIcon UNFAVORITE (live site, 2026-12-25). The menu's other
+    // items that ask to sign in (Save to playlist, Report) stay.
+    var LIKED_SONGS_ICONS = { FAVORITE: true, UNFAVORITE: true };
+    // Large parts of an answer that never hold a menu.
+    var NO_MENU_KEYS = { responseContext: true, streamingData: true, playerConfig: true, storyboards: true, captions: true,
+        playbackTracking: true, frameworkUpdates: true, heartbeatParams: true, attestation: true, trackingParams: true };
+    var likedSongsItemsDropped = 0;
+
+    function isLikedSongsItem(item) {
+        var t = item && item.toggleMenuServiceItemRenderer;
+        if (!t) return false;
+        return !!((t.defaultIcon && LIKED_SONGS_ICONS[t.defaultIcon.iconType]) || (t.toggledIcon && LIKED_SONGS_ICONS[t.toggledIcon.iconType]));
+    }
+
+    function dropLikedSongsItems(node, depth) {
+        if (!node || typeof node !== 'object' || depth > 48) return;
+        if (Array.isArray(node)) {
+            for (var a = 0; a < node.length; a++) {
+                if (node[a] && typeof node[a] === 'object') dropLikedSongsItems(node[a], depth + 1);
+            }
+            return;
+        }
+        var items = node.menuRenderer && node.menuRenderer.items;
+        if (Array.isArray(items)) {
+            for (var i = items.length - 1; i >= 0; i--) {
+                if (isLikedSongsItem(items[i])) {
+                    items.splice(i, 1);
+                    likedSongsItemsDropped++;
+                }
+            }
+        }
+        for (var key in node) {
+            if (NO_MENU_KEYS[key] || !Object.prototype.hasOwnProperty.call(node, key)) continue;
+            var value = node[key];
+            if (value && typeof value === 'object') dropLikedSongsItems(value, depth + 1);
+        }
+    }
+
     var prunedObjects = typeof WeakSet === 'function' ? new WeakSet() : null;
 
     function isPlayerResponse(obj) {
@@ -496,6 +539,8 @@
         // Blocked channels and word filters (section 19): before the page reads the lists.
         if (filterState.active) try { filterLists(obj); } catch (e) {}
         try { dropAppDialogs(obj); } catch (e) {}
+        // YouTube Music's "Add to liked songs" (the app's Like is the song screen's thumb).
+        if (isMusicSite() && 'responseContext' in obj) try { dropLikedSongsItems(obj, 0); } catch (e) {}
         if (isShortsRole()) try {
             steerShortsSequence(obj);
             dropBlockedReels(obj);
@@ -2024,6 +2069,8 @@
         if (isShortsRole()) setTimeout(function () { try { skipFilteredShort(); } catch (e) {} }, 0);
         // Another video or Short: the last one's dislike count goes at once (section 9).
         try { refreshDislikeCount(); } catch (e) {}
+        // Another song on YouTube Music: its own like state on the song screen's thumb at once.
+        if (isMusicSite() && pageSeen()) try { markMusicLike(); } catch (e) {}
         try { maybeResumeTapped(); } catch (e) {}
         try { noteOpenUrl(); } catch (e) {}
         if (!diag) return;
@@ -5163,6 +5210,7 @@
                 try { skipFilteredShort(); } catch (e) {}
             } else {
                 markLikeButtons();
+                try { markMusicLike(); } catch (e) {}
                 try { markAskButton(); } catch (e) {}
                 // After the ✦: the count's room is measured with it in the row.
                 try { markDislikeCount(); } catch (e) {}
@@ -5593,7 +5641,9 @@
     }
 
     function likeButtonFor(target) {
-        if (isBrowsePage() || !isMobileYouTube) return null;
+        if (isBrowsePage()) return null;
+        if (isMusicSite()) return musicLikeButtonFor(target);
+        if (!isMobileYouTube) return null;
         if (location.pathname !== '/watch' && !/^\/shorts\//.test(location.pathname)) return null;
         var btn = target && target.closest && target.closest('button, [role="button"]');
         if (!btn || btn.closest(COMMENT_AREA)) return null;
@@ -5614,6 +5664,87 @@
         likeCache = { id: videoId, value: value, at: Date.now() };
         return value;
     }
+
+    // ---- YouTube Music: Like on the song screen ----------------------------------------------
+    // YouTube Music's website draws no thumbs on a phone: the Like / Dislike of its player bar
+    // (ytmusic-like-button-renderer) are display:none in its mobile layout, and the song screen
+    // (ytmusic-player-controls: title, artist, seek bar, buttons) has none (live site,
+    // 2026-12-25; signed out, its Like would only ask to sign in). So the song screen gets the
+    // app's own thumb at the end of the title and artist, where the YouTube Music app had it. A
+    // tap goes to the app (onLikeTap, kind 'like': Library > Liked videos and the Music tab's
+    // Liked songs), and the thumb is filled while the song is liked, as YouTube Music fills its
+    // own. No thumbs-down: songs are not disliked (the owner's choice, 25 Dec 2026). Should a
+    // layout show YouTube Music's own Like, its taps go to the app too (a tint shows the state),
+    // and its Dislike is hidden.
+    var MUSIC_LIKE_ID = 'ss-music-like';
+    var MUSIC_LIKE_ROW = 'ytmusic-player-page ytmusic-player-controls .content-info-wrapper';
+    var MUSIC_OWN_LIKE = 'ytmusic-player-bar ytmusic-like-button-renderer #button-shape-like button';
+    var MUSIC_LIKE_CSS = [
+        // Room for the thumb at the end of the row: the title and artist stop before it.
+        '.ss-music-like-row { position: relative !important; padding-inline-end: 40px !important; box-sizing: border-box !important; }',
+        // A 48 px touch target whose 24 px icon ends where the seek bar ends.
+        '#' + MUSIC_LIKE_ID + ' { position: absolute; inset-inline-end: -12px; top: 50%; transform: translateY(-50%); ' +
+        'width: 48px; height: 48px; margin: 0; padding: 12px; border: 0; border-radius: 50%; box-sizing: border-box; ' +
+        'background: transparent; color: var(--ytmusic-text-primary, #fff); cursor: pointer; outline: none; ' +
+        '-webkit-tap-highlight-color: transparent; }',
+        '#' + MUSIC_LIKE_ID + ':active { background: rgba(255, 255, 255, 0.12); }',
+        '#' + MUSIC_LIKE_ID + ' svg { display: block; width: 24px; height: 24px; pointer-events: none; }',
+        'ytmusic-like-button-renderer #button-shape-dislike { display: none !important; }'
+    ].join('\n');
+
+    function musicLikeButtonFor(target) {
+        if (!isPlayerRole() || !target || !target.closest) return null;
+        var btn = target.closest('#' + MUSIC_LIKE_ID) || target.closest(MUSIC_OWN_LIKE);
+        return btn ? { btn: btn, kind: 'like' } : null;
+    }
+
+    function musicLikeButton() {
+        var btn = document.createElement('button');
+        btn.id = MUSIC_LIKE_ID;
+        btn.type = 'button';
+        btn.setAttribute('aria-label', 'Like');
+        // Built with DOM calls: YouTube's pages enforce Trusted Types (no innerHTML).
+        var svg = document.createElementNS(SVG_NS, 'svg');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('aria-hidden', 'true');
+        var path = document.createElementNS(SVG_NS, 'path');
+        path.setAttribute('fill', 'currentColor');
+        svg.appendChild(path);
+        btn.appendChild(svg);
+        return btn;
+    }
+
+    /** The song screen's thumb (put in, or brought up to date with the app's like). */
+    function markMusicLike() {
+        if (!isMusicSite() || !isPlayerRole() || !document.body) return;
+        var row = document.querySelector(MUSIC_LIKE_ROW);
+        var id = playingVideoId();
+        var state = row && id ? likeState(id) : null;
+        if (state === null) return;
+        ensureStyle('streamshield-music-like', MUSIC_LIKE_CSS, true);
+        var btn = document.getElementById(MUSIC_LIKE_ID);
+        if (!btn || btn.parentNode !== row) {
+            if (btn) btn.remove();
+            btn = musicLikeButton();
+            row.appendChild(btn);
+        }
+        if (!row.classList.contains('ss-music-like-row')) row.classList.add('ss-music-like-row');
+        var on = state === 'like';
+        if (btn.getAttribute('aria-pressed') !== String(on)) btn.setAttribute('aria-pressed', String(on));
+        if (btn.getAttribute('data-ss-for') !== id) btn.setAttribute('data-ss-for', id);
+        setIconPath(btn, on ? THUMB_UP_ON : THUMB_UP);
+        var own = document.querySelectorAll(MUSIC_OWN_LIKE);
+        if (own.length) ensureStyle('streamshield-like', LIKED_CSS, true);
+        for (var i = 0; i < own.length && i < 4; i++) {
+            if (own[i].getAttribute('data-ss-like') !== (on ? '1' : '0')) own[i].setAttribute('data-ss-like', on ? '1' : '0');
+            if (own[i].getAttribute('aria-pressed') !== String(on)) own[i].setAttribute('aria-pressed', String(on));
+        }
+    }
+    internals.musicLike = function () {
+        var b = document.getElementById(MUSIC_LIKE_ID);
+        return { menuItemsDropped: likedSongsItemsDropped, shown: !!b, pressed: b ? b.getAttribute('aria-pressed') : null,
+            song: b ? b.getAttribute('data-ss-for') : null };
+    };
 
     // ---- Ask about this video (the app's optional AI feature: config.ask) --------------------
     // As in the YouTube app (December 2026): an icon-only ✦ in the row under the video, right
@@ -6099,7 +6230,8 @@
         e.preventDefault();
         if (Date.now() - lastLikeTap < 600) return;
         lastLikeTap = Date.now();
-        var id = currentVideoId();
+        // YouTube Music's address may name no song (its player over another page): the song playing.
+        var id = playingVideoId();
         if (!id) return;
         likeCache = { id: '', value: null, at: 0 };
         report('onLikeTap', JSON.stringify({ videoId: id, kind: found.kind }));
@@ -7408,6 +7540,7 @@
             likeCache = { id: '', value: null, at: 0 };
             try { markShortsActions(); } catch (e) {}
             markLikeButtons();
+            try { markMusicLike(); } catch (e) {}
         },
         // Back in the Shorts tab: closes a panel open over the Short (true), else false (the app
         // goes back itself).

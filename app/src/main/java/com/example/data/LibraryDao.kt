@@ -331,6 +331,27 @@ abstract class LibraryDao {
     )
     abstract fun observePlaylistVideos(playlistId: Long): Flow<List<PlaylistVideo>>
 
+    /**
+     * The Music tab's Liked songs: the Liked list's songs (a video row marked music, or a music
+     * watch row), not Shorts, newest like first. A like with no video row is left out (nothing
+     * to show for it).
+     */
+    @Query(
+        """
+        SELECT i.playlistId AS playlistId, i.videoId AS videoId, i.position AS position,
+               v.title AS title, v.channelId AS channelId, v.channelName AS channelName,
+               v.durationSec AS durationSec, v.isShort AS isShort
+        FROM playlist_items i
+        JOIN playlists p ON p.id = i.playlistId
+        JOIN videos v ON v.videoId = i.videoId
+        WHERE p.builtIn = 'LIKED' AND v.isShort = 0
+          AND (v.isMusic = 1 OR EXISTS (SELECT 1 FROM watch_entries w WHERE w.videoId = i.videoId AND w.isMusic = 1))
+        ORDER BY i.addedAt DESC, i.position DESC
+        LIMIT :limit
+        """
+    )
+    abstract fun observeLikedSongs(limit: Int): Flow<List<PlaylistVideo>>
+
     @Query("SELECT playlistId FROM playlist_items WHERE videoId = :videoId")
     abstract fun observePlaylistsContaining(videoId: String): Flow<List<Long>>
 

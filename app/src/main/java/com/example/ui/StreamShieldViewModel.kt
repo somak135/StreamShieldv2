@@ -649,6 +649,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     val playlists: StateFlow<List<PlaylistSummary>> = library.playlists
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    /** The Music tab's Liked songs: the Liked list's songs, newest like first (collected while the tab shows). */
+    val likedSongs: StateFlow<List<PlaylistVideo>> = library.likedSongs()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val recentSearches: StateFlow<List<SearchHistoryEntity>> = library.recentSearches()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -993,6 +997,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     private var likedSnapshot: Set<String> = emptySet()
     @Volatile
     private var dislikedSnapshot: Set<String> = emptySet()
+    private val _likedIds = MutableStateFlow<Set<String>>(emptySet())
+    /** Every liked video and song (the Liked list's ids): the Music tab's menus say Add or Remove. */
+    val likedIds: StateFlow<Set<String>> = _likedIds.asStateFlow()
     private val _likesChanged = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
     /** Likes or dislikes changed: the page's Like buttons show the new state. */
     val likesChanged: SharedFlow<Unit> = _likesChanged
@@ -1537,6 +1544,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                 .flatMapLatest { id -> if (id == null) flowOf(emptyList()) else library.playlistVideos(id) }
                 .collect { videos ->
                     likedSnapshot = videos.mapTo(HashSet()) { it.videoId }
+                    _likedIds.value = likedSnapshot
                     _likesChanged.tryEmit(Unit)
                 }
         }
@@ -4688,8 +4696,18 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         if (fromShortsTab) rememberShort(videoId)
         // Kept on its row too (the Shorts tab forgets): For you counts a Short's like or dislike half.
         val isShort = fromShortsTab || (player?.let(::isPlayerShort) ?: isKnownShort(videoId))
+        // A song on YouTube Music's page whose state report has not come yet (autoplay moved on a
+        // moment ago): kept as a song, so it shows in the Music tab's Liked songs (its title
+        // follows with the first progress write).
+        val songNotReported = video == null && !isShort && _videoState.value.isMusicPage
         viewModelScope.launch(Dispatchers.IO) {
-            if (video != null) rememberCurrent(video, isShort) else if (isShort) library.markShort(videoId)
+            if (video != null) {
+                rememberCurrent(video, isShort)
+            } else if (isShort) {
+                library.markShort(videoId)
+            } else if (songNotReported) {
+                library.rememberVideo(videoId, "", "", "", 0, 0L, isMusic = true)
+            }
             val liked = videoId in likedSnapshot
             val disliked = videoId in dislikedSnapshot
             if (kind == "like") {
@@ -4998,6 +5016,22 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             rememberTarget(video)
             val nowIn = library.toggleBuiltIn(BuiltInPlaylist.WATCH_LATER, video.videoId, currentlyIn)
             showBanner(if (nowIn) "Saved to Watch later" else "Removed from Watch later")
+        }
+    }
+
+    /**
+     * "Add to liked songs" / "Remove from liked songs" in the Music tab's song menus: the Liked
+     * list (Library > Liked videos, the Music tab's Liked songs), as the song screen's thumb. A like
+     * takes back a dislike, as there.
+     */
+    fun toggleLikedSong(song: DownloadTarget) {
+        if (song.videoId.isBlank()) return
+        val liked = song.videoId in likedSnapshot
+        viewModelScope.launch(Dispatchers.IO) {
+            rememberTarget(song)
+            if (!liked && song.videoId in dislikedSnapshot) library.setFeedback(song.videoId, FeedbackType.DISLIKED, false)
+            val nowLiked = library.toggleBuiltIn(BuiltInPlaylist.LIKED, song.videoId, liked)
+            showBanner(if (nowLiked) "Added to liked songs" else "Removed from liked songs")
         }
     }
 

@@ -661,11 +661,12 @@ class RecLog(private val context: Context, private val name: String) {
         /** Where a pick was opened (`sf`): Home's For you list; the other Home chips' lists. */
         const val SURFACE_HOME = "h"
         const val SURFACE_HOME_CHIP = "hc"
-        /** The Music tab: Quick picks, New releases, Forgotten favorites, Speed dial. */
+        /** The Music tab: Quick picks, New releases, Forgotten favorites, Speed dial, Liked songs. */
         const val SURFACE_QUICK_PICKS = "q"
         const val SURFACE_NEW_RELEASES = "nr"
         const val SURFACE_FORGOTTEN = "ff"
         const val SURFACE_SPEED_DIAL = "sd"
+        const val SURFACE_LIKED_SONGS = "ls"
 
         /**
          * A 64-bit hash (FNV-1a over UTF-8) of a channel or artist key, so shown lines can be
