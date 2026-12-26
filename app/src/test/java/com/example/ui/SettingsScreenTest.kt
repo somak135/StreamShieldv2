@@ -212,10 +212,13 @@ class SettingsScreenTest {
     }
 
     @Test
-    fun `the week's recommendation numbers moved from the Recommendations card into Diagnostics`() {
+    fun `recommendation numbers in Diagnostics, hidden channels in Filters`() {
         show()
+        // No Recommendations card (nothing to set there); its hidden-channels row is in Filters.
         scrollTo("show_hidden_channels")
-        compose.onNodeWithText("picked on this phone", substring = true).assertExists()
+        compose.onNodeWithText("Hidden from recommendations").assertExists()
+        compose.onAllNodesWithText("picked on this phone", substring = true).assertCountEquals(0)
+        compose.onAllNodesWithText("Recommendations").assertCountEquals(0)
         compose.onAllNodesWithText("Last 7 days", substring = true).assertCountEquals(0)
         scrollTo("settings_diagnostics_row")
         compose.onNodeWithTag("settings_diagnostics_row").performClick()

@@ -521,30 +521,13 @@ fun SettingsScreen(
                         onUnblock = onUnblockChannel,
                         onAddWord = onAddWordFilter,
                         onRemoveWord = onRemoveWordFilter,
-                        onToggleSkipAiShorts = onToggleSkipAiShorts
+                        onToggleSkipAiShorts = onToggleSkipAiShorts,
+                        // The Recommendations card (one note and this row) is gone (the owner, 26 Dec
+                        // 2026: a section with nothing to set); the recommendation numbers are in
+                        // Diagnostics (recStatsLines).
+                        hiddenChannels = hiddenChannels,
+                        onShowHiddenChannels = onShowHiddenChannels
                     )
-                }
-
-                item {
-                    // The week's numbers are in Diagnostics (recStatsLines).
-                    SettingsSectionCard(title = "Recommendations") {
-                        SettingNote("Home and Music are picked on this phone from what you play, without an account")
-                        if (hiddenChannels > 0) {
-                            SettingDivider()
-                            SettingRow(
-                                icon = Icons.Default.VisibilityOff,
-                                title = "Hidden channels",
-                                subtitle = "$hiddenChannels hidden with \"Don't recommend channel\"",
-                                trailing = {
-                                    SettingTextAction(
-                                        text = "Show again",
-                                        onClick = onShowHiddenChannels,
-                                        modifier = Modifier.testTag("show_hidden_channels")
-                                    )
-                                }
-                            )
-                        }
-                    }
                 }
 
                 item {

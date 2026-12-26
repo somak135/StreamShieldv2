@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.PersonOff
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -65,7 +66,9 @@ internal fun FiltersCard(
     onUnblock: (BlockedChannel) -> Unit,
     onAddWord: (String) -> Unit,
     onRemoveWord: (String) -> Unit,
-    onToggleSkipAiShorts: (Boolean) -> Unit
+    onToggleSkipAiShorts: (Boolean) -> Unit,
+    hiddenChannels: Int = 0,
+    onShowHiddenChannels: () -> Unit = {}
 ) {
     var showAll by rememberSaveable { mutableStateOf(false) }
     var info by rememberSaveable { mutableStateOf(false) }
@@ -105,6 +108,23 @@ internal fun FiltersCard(
                     )
                 }
             }
+        }
+        // Channels left out of Home and Quick picks with "Don't recommend channel" (they still
+        // show elsewhere, unlike blocked ones); the row shows only while there are some.
+        if (hiddenChannels > 0) {
+            SettingDivider()
+            SettingRow(
+                icon = Icons.Default.VisibilityOff,
+                title = "Hidden from recommendations",
+                subtitle = "$hiddenChannels ${if (hiddenChannels == 1) "channel" else "channels"} hidden with \"Don't recommend channel\"",
+                trailing = {
+                    SettingTextAction(
+                        text = "Show again",
+                        onClick = onShowHiddenChannels,
+                        modifier = Modifier.testTag("show_hidden_channels")
+                    )
+                }
+            )
         }
         SettingDivider()
         SettingRow(
