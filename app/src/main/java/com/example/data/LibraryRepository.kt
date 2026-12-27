@@ -386,9 +386,6 @@ class LibraryRepository(
     /** The name of playlist [playlistId] (null: no such playlist). */
     suspend fun playlistName(playlistId: Long): String? = dao.getPlaylist(playlistId)?.name
 
-    /** The kind of playlist [playlistId] (null: no such playlist). */
-    suspend fun playlistKind(playlistId: Long): PlaylistKind? = dao.getPlaylist(playlistId)?.let { PlaylistKind.of(it.kind) }
-
     suspend fun removeFromPlaylist(playlistId: Long, videoId: String) {
         dao.removeFromPlaylist(playlistId, videoId)
         sync.playlistItemChanged(playlistId, videoId)

@@ -75,7 +75,7 @@ class PlaylistKindsTest {
     fun `a playlist keeps the kind it was made with`() = runBlocking {
         val songs = repo.createPlaylist("Road trip", PlaylistKind.MUSIC)
         repo.renamePlaylist(songs, "Road trip 2")
-        assertEquals(PlaylistKind.MUSIC, repo.playlistKind(songs))
+        assertEquals(PlaylistKind.MUSIC, PlaylistKind.of(db.libraryDao().getPlaylist(songs)!!.kind))
         assertEquals("Road trip 2", repo.playlistName(songs))
         // An unknown stored kind reads as YouTube's.
         assertEquals(PlaylistKind.VIDEO, PlaylistKind.of("SOMETHING"))
