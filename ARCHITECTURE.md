@@ -288,8 +288,8 @@ parts (the file numbers its own sections in another order):
 9. **Like / Dislike buttons** (video and Shorts pages on m.youtube.com, not comments): taps are
    stopped the same way and sent as `onLikeTap {videoId, kind}`; the app keeps likes in Liked
    videos and dislikes as feedback (`DISLIKED`). Buttons show the state from `likeState(videoId)`
-   (`aria-pressed`, a tint); `refreshLikeButtons()` after a change. The browse page never shows a
-   video page, so its bridge answers these calls with no-ops.
+   (`aria-pressed`, a filled thumb in the text colour); `refreshLikeButtons()` after a change.
+   The browse page never shows a video page, so its bridge answers these calls with no-ops.
 10. **Browse page fade:** while YouTube swaps pages in the browse page, `html.ss-nav` dims the body
    briefly.
 11. **Ask about this video** (only with `config.ask`): the ✦ button after Share on m.youtube.com

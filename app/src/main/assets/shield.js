@@ -6613,7 +6613,8 @@
     // 9. Like / Dislike on a video page: kept by the app (there is no Google account)
     // ---------------------------------------------------------------------------------------
     // A tap on YouTube's Like or Dislike for the video (not a comment's) goes to the app instead
-    // of YouTube's sign-in prompt, and the buttons show the app's state (aria-pressed, a tint).
+    // of YouTube's sign-in prompt, and the buttons show the app's state (aria-pressed, a filled
+    // thumb: markVoteIcon).
     var LIKE_HOSTS = 'like-button-view-model, dislike-button-view-model, segmented-like-dislike-button-view-model, ' +
         'ytm-like-button-renderer, ytm-segmented-like-dislike-button-renderer, ytm-slim-video-action-bar-renderer';
     var LIKE_SCAN = LIKE_HOSTS.split(', ').map(function (h) { return h + ' button'; }).join(', ') +
@@ -6626,7 +6627,17 @@
         'ytm-engagement-panel-section-list-renderer, ytm-comment-action-buttons-renderer, ' +
         'engagement-panel-view-model, comment-view-model, ytm-comment-view-model, ytm-comment-thread-view-model';
     var COMMENT_LABEL = /\bcomment|\breply\b/i;
-    var LIKED_CSS = '[data-ss-like="1"], [data-ss-like="1"] * { color: #3ea6ff !important; fill: #3ea6ff !important; }';
+    // A video liked (or disliked) in the app: its button's icon is the filled thumb in the
+    // button's own text colour (white on dark pages, #0F0F0F on light ones), no colour of its own
+    // (the app is monochrome). YouTube's own paths are hidden only while the button is marked.
+    var VOTE_FILL = 'ss-vote-fill';
+    var VOTE_SVG = 'ss-vote-svg';
+    var LIKED_CSS = [
+        '.' + VOTE_FILL + ' { display: none; }',
+        '[data-ss-like="1"] svg.' + VOTE_SVG + ' > :not(.' + VOTE_FILL + ') { display: none !important; }',
+        '[data-ss-like="1"] svg.' + VOTE_SVG + ' > .' + VOTE_FILL + ' { display: inline !important; }',
+        '.' + VOTE_FILL + ' path { fill: currentColor !important; stroke: none !important; }'
+    ].join('\n');
     var likeCache = { id: '', value: null, at: 0 };
     var lastLikeTap = 0;
 
@@ -6674,8 +6685,8 @@
     // tap goes to the app (onLikeTap, kind 'like': Library > Liked videos and the Music tab's
     // Liked songs), and the thumb is filled while the song is liked, as YouTube Music fills its
     // own. No thumbs-down: songs are not disliked (the owner's choice, 25 Dec 2026). Should a
-    // layout show YouTube Music's own Like, its taps go to the app too (a tint shows the state),
-    // and its Dislike is hidden: in every layout, with or without the song screen's row (a wide
+    // layout show YouTube Music's own Like, its taps go to the app too (a filled thumb shows the
+    // state), and its Dislike is hidden: in every layout, with or without the song screen's row (a wide
     // window or a tablet may draw the player bar's thumbs and no song screen). Its answers also
     // carry m.youtube's like / dislike components (playerOverlays' videoActionBar,
     // segmentedLikeDislikeButtonViewModel; not drawn on a phone, 2026-12-25): treated the same.
@@ -6734,6 +6745,7 @@
         for (var i = 0; i < own.length && i < 4; i++) {
             if (own[i].getAttribute('data-ss-like') !== (on ? '1' : '0')) own[i].setAttribute('data-ss-like', on ? '1' : '0');
             if (own[i].getAttribute('aria-pressed') !== String(on)) own[i].setAttribute('aria-pressed', String(on));
+            markVoteIcon(own[i], 'like', on);
         }
         if (!row) return;
         var btn = document.getElementById(MUSIC_LIKE_ID);
@@ -7471,6 +7483,99 @@
         })();
     }
 
+    /** YouTube's own icon in a Like / Dislike button: the first outermost svg that is not the app's thumb. */
+    function voteIconSvg(btn) {
+        var list = btn.querySelectorAll('svg');
+        for (var i = 0; i < list.length && i < 6; i++) {
+            var up = list[i].parentNode;
+            if (!list[i].classList.contains(VOTE_FILL) && !(up && up.closest && up.closest('svg'))) return list[i];
+        }
+        return null;
+    }
+
+    /**
+     * A Like / Dislike button the app's state presses ([on]) shows the filled thumb (YouTube does
+     * not know the app's likes: signed out). The thumb is an svg of the app's own nested in
+     * YouTube's icon svg, over the same box (compactify sees no change; the counts after the icon
+     * stay as they are), and LIKED_CSS hides YouTube's paths while the button is marked. Not
+     * pressed, the thumb goes and YouTube's outlined icon is back as it was (its paths are never
+     * changed). YouTube drawing the icon or the button afresh drops the thumb or the mark; the
+     * next mark (heartbeat, refreshLikeButtons) puts them back. Built with DOM calls: the page
+     * enforces Trusted Types.
+     */
+    function markVoteIcon(btn, kind, on) {
+        var svg = on ? voteIconSvg(btn) : null;
+        var fills = btn.querySelectorAll('svg.' + VOTE_FILL);
+        for (var i = 0; i < fills.length; i++) {
+            if (fills[i].parentNode !== svg) fills[i].remove();
+        }
+        if (!svg) {
+            var marked = btn.querySelectorAll('svg.' + VOTE_SVG);
+            for (var j = 0; j < marked.length; j++) marked[j].classList.remove(VOTE_SVG);
+            return;
+        }
+        var fill = null;
+        for (var c = svg.firstElementChild; c; c = c.nextElementSibling) {
+            if (c.classList && c.classList.contains(VOTE_FILL)) { fill = c; break; }
+        }
+        if (!fill) {
+            fill = document.createElementNS(SVG_NS, 'svg');
+            fill.setAttribute('class', VOTE_FILL);
+            fill.setAttribute('viewBox', '0 0 24 24');
+            fill.setAttribute('aria-hidden', 'true');
+            var path = document.createElementNS(SVG_NS, 'path');
+            path.setAttribute('fill', 'currentColor');
+            fill.appendChild(path);
+            svg.appendChild(fill);
+        }
+        placeVoteFill(svg, fill);
+        var d = kind === 'dislike' ? THUMB_DOWN_ON : THUMB_UP_ON;
+        var p = fill.querySelector('path');
+        if (p && p.getAttribute('d') !== d) p.setAttribute('d', d);
+        if (!svg.classList.contains(VOTE_SVG)) svg.classList.add(VOTE_SVG);
+    }
+
+    /**
+     * Puts the app's thumb where YouTube's glyph is drawn: the icon's own box (the svg's parent),
+     * in the svg's units. m.youtube's Like is an animated (Lottie) icon whose svg is 48 px with a
+     * 48-unit grid, overflowing its 24 px box by 12 px on each side (live site, 26 Dec 2026);
+     * Dislike's is a plain 24 px svg on a 24-unit grid. Measured again only when a size changes.
+     */
+    function placeVoteFill(svg, fill) {
+        var s = svg.getBoundingClientRect();
+        var host = svg.parentElement && svg.parentElement.getBoundingClientRect();
+        if (!s.width || !s.height) {
+            if (!fill.hasAttribute('width')) setFillBox(fill, svg, null);
+            return;
+        }
+        var h = host && host.width >= 4 && host.height >= 4 && host.width <= s.width + 0.5 && host.height <= s.height + 0.5 ? host : s;
+        var key = [s.width, s.height, h.left - s.left, h.top - s.top, h.width, h.height].map(Math.round).join(',');
+        if (fill.getAttribute('data-ss-box') === key) return;
+        fill.setAttribute('data-ss-box', key);
+        setFillBox(fill, svg, { s: s, h: h });
+    }
+
+    function setFillBox(fill, svg, m) {
+        var vb = svg.viewBox && svg.viewBox.baseVal;
+        var hasVb = vb && vb.width > 0 && vb.height > 0;
+        var box;
+        if (!m) {
+            box = hasVb ? [vb.x, vb.y, vb.width, vb.height] : [0, 0, '100%', '100%'];
+        } else {
+            // User units per CSS px (preserveAspectRatio meet: the smaller scale; none: px).
+            var k = hasVb ? Math.max(vb.width / m.s.width, vb.height / m.s.height) : 1;
+            var ox = hasVb ? vb.x + (vb.width - m.s.width * k) / 2 : 0;
+            var oy = hasVb ? vb.y + (vb.height - m.s.height * k) / 2 : 0;
+            var size = Math.min(m.h.width, m.h.height);
+            box = [ox + (m.h.left - m.s.left + (m.h.width - size) / 2) * k, oy + (m.h.top - m.s.top + (m.h.height - size) / 2) * k, size * k, size * k];
+            box = box.map(function (v) { return Math.round(v * 1000) / 1000; });
+        }
+        fill.setAttribute('x', String(box[0]));
+        fill.setAttribute('y', String(box[1]));
+        fill.setAttribute('width', String(box[2]));
+        fill.setAttribute('height', String(box[3]));
+    }
+
     function markLikeButtons() {
         if (!document.body || !isMobileYouTube || isBrowsePage()) return;
         var id = currentVideoId();
@@ -7484,6 +7589,8 @@
             var on = found.kind === state;
             if (found.btn.getAttribute('data-ss-like') !== (on ? '1' : '0')) found.btn.setAttribute('data-ss-like', on ? '1' : '0');
             if (found.btn.getAttribute('aria-pressed') !== String(on)) found.btn.setAttribute('aria-pressed', String(on));
+            // The Shorts tab draws its thumbs itself (markShortsActions: Like's icon, the Dislike copy).
+            if (!isShortsRole()) markVoteIcon(found.btn, found.kind, on);
         }
     }
 
@@ -7908,9 +8015,6 @@
     var SHORTS_TAB_CSS = [
         'html.ss-shorts-tab, html.ss-shorts-tab body { background-color: #000 !important; }',
         'html.ss-shorts-tab ytm-home-logo { visibility: hidden !important; }',
-        // The app's thumbs stay white when on (the YouTube app fills the icon instead of a colour).
-        'html.ss-shorts-tab reel-action-bar-view-model [data-ss-like="1"], html.ss-shorts-tab reel-action-bar-view-model [data-ss-like="1"] * ' +
-        '{ color: inherit !important; fill: currentColor !important; }',
         // The copy has none of YouTube's tap feedback (its listeners are not copied).
         'html.ss-shorts-tab #ss-dislike button:active { opacity: .6; }'
     ].join('\n');

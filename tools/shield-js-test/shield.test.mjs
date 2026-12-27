@@ -4375,7 +4375,14 @@ console.log('Like / Dislike buttons');
         const bar = document.createElement('ytm-slim-video-action-bar-renderer');
         bar.innerHTML = '<segmented-like-dislike-button-view-model>' +
             '<like-button-view-model><button id="likeBtn" aria-label="like this video along with 1,234 other people">' +
-            '<span id="likeIcon">L</span><span>1.2K</span></button></like-button-view-model>' +
+            // The live site's Like (26 Dec 2026): an animated (Lottie) icon, a 48 px svg on a
+            // 48-unit grid overflowing its 24 px box by 12 px on each side.
+            '<span id="likeIcon" style="display:inline-block;width:24px;height:24px;margin:12px"><animated-icon data-size="24" ' +
+            'style="display:block;width:24px;height:24px"><lottie-component style="display:block;width:24px;height:24px">' +
+            '<svg id="ytLikeSvg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" preserveAspectRatio="xMidYMid meet" ' +
+            'style="display:block;width:48px;height:48px;margin:-12px"><g><g><path stroke="currentColor" fill="none" ' +
+            'd="M17 34h18.8l5.2-16.4V13h-13.6l2.4-10.6-2.2-2.4L17 10.8V34z"></path></g></g>' +
+            '</svg></lottie-component></animated-icon></span><span>1.2K</span></button></like-button-view-model>' +
             '<dislike-button-view-model><button id="dislikeBtn" aria-label="Dislike this video">D</button></dislike-button-view-model>' +
             '</segmented-like-dislike-button-view-model>';
         const comment = document.createElement('ytm-comment-renderer');
@@ -4414,6 +4421,104 @@ console.log('Like / Dislike buttons');
     });
     const flipped = await page.evaluate(() => [document.getElementById('likeBtn').getAttribute('aria-pressed'), document.getElementById('dislikeBtn').getAttribute('aria-pressed')]);
     check('and follow it when it changes (disliked)', JSON.stringify(flipped) === JSON.stringify(['false', 'true']), flipped);
+
+    // A liked video: YouTube's Like shows the filled thumb in the button's text colour (YouTube's
+    // own: #f1f1f1 on dark pages, #0f0f0f on light ones), never a colour of its own; YouTube's own
+    // icon comes back as it was when the like goes. Built with DOM calls (Trusted Types).
+    await page.evaluate(() => {
+        const desc = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+        Object.defineProperty(Element.prototype, 'innerHTML', {
+            configurable: true, get: desc.get,
+            set(v) { if (window.__trustedTypes && typeof v === 'string') throw new TypeError("This document requires 'TrustedHTML' assignment."); desc.set.call(this, v); }
+        });
+        window.__trustedTypes = true;
+        const style = document.createElement('style');
+        style.textContent = 'html.t-dark ytm-slim-video-action-bar-renderer button { color: #f1f1f1; }\n' +
+            'html.t-light ytm-slim-video-action-bar-renderer button { color: #0f0f0f; }';
+        document.head.appendChild(style);
+        document.documentElement.classList.add('t-dark');
+        window.__ownLikeD = document.querySelector('#ytLikeSvg path').getAttribute('d');
+    });
+    const likeIcon = () => page.evaluate(() => {
+        const b = document.getElementById('likeBtn');
+        const svg = b.querySelector('svg');
+        const own = [...svg.querySelectorAll('path')].find((p) => !p.closest('.ss-vote-fill'));
+        const host = svg.parentElement;
+        const fill = svg.querySelector(':scope > svg.ss-vote-fill');
+        const fp = fill && fill.querySelector('path');
+        const shown = (el) => !!el && el.getBoundingClientRect().width > 0 && getComputedStyle(el).display !== 'none';
+        // The thumb (1..23 x 1..21 on the 24 px grid) drawn in the icon's own 24 px box.
+        const thumbAt = (p, s) => {
+            const r = p.getBoundingClientRect();
+            const o = s.getBoundingClientRect();
+            return [r.left - o.left, r.top - o.top, r.width, r.height].map(Math.round).join(',');
+        };
+        const colours = [b, ...b.querySelectorAll('*')].map((e) => getComputedStyle(e).color + ' ' + getComputedStyle(e).fill).join(' ');
+        return { filled: shown(fill) && fp ? fp.getAttribute('d').slice(0, 15) : null, fillColour: fp ? getComputedStyle(fp).fill : null,
+            text: getComputedStyle(b).color, ownShown: shown(own), ownSame: own.getAttribute('d') === window.__ownLikeD,
+            sameBox: fp && shown(fill) ? thumbAt(fp, host) === '1,1,22,20' : null, thumbAt: fp ? thumbAt(fp, host) : null,
+            iconBox: host.getBoundingClientRect().width + 'x' + host.getBoundingClientRect().height + ' ' + svg.getBoundingClientRect().width + 'x' + svg.getBoundingClientRect().height, blue: /62, 166, 255/.test(colours), dislikeFills: document.querySelectorAll('#dislikeBtn .ss-vote-fill').length };
+    });
+    await page.evaluate(() => { window.__likeStates = { abc123def45: 'like' }; window.__streamShield.refreshLikeButtons(); });
+    const dark = await likeIcon();
+    check('a liked video: YouTube\'s Like shows the filled thumb in place of its own icon', dark.filled === 'M1 21h4V9H1v12z' && !dark.ownShown &&
+        dark.sameBox === true && dark.iconBox === '24x24 48x48' && dark.dislikeFills === 0, dark);
+    check('... in the text colour on a dark page (white), no blue', dark.fillColour === 'rgb(241, 241, 241)' && dark.text === dark.fillColour && !dark.blue, dark);
+    await page.evaluate(() => document.documentElement.classList.replace('t-dark', 't-light'));
+    const light = await likeIcon();
+    check('... and on a light page (#0f0f0f), no blue', light.filled === 'M1 21h4V9H1v12z' && light.fillColour === 'rgb(15, 15, 15)' &&
+        light.text === light.fillColour && !light.blue, light);
+    await page.evaluate(() => { window.__likeStates = { abc123def45: '' }; window.__streamShield.refreshLikeButtons(); });
+    const unliked = await likeIcon();
+    check('unliking brings back YouTube\'s outlined icon as it was', unliked.filled === null && unliked.ownShown && unliked.ownSame &&
+        (await page.evaluate(() => document.querySelectorAll('.ss-vote-fill, .ss-vote-svg').length)) === 0, unliked);
+
+    // YouTube draws the icon afresh, then the whole button: the heartbeat fills it again.
+    await page.evaluate(() => { window.__likeStates = { abc123def45: 'like' }; window.__streamShield.refreshLikeButtons(); });
+    const redraw = (whole) => page.evaluate((whole) => {
+        const NS = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(NS, 'svg');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('width', '24');
+        svg.setAttribute('height', '24');
+        svg.style.display = 'block';
+        const path = document.createElementNS(NS, 'path');
+        path.setAttribute('d', window.__ownLikeD);
+        svg.appendChild(path);
+        const c3 = document.createElement('c3-icon');
+        c3.style.cssText = 'display:block;width:24px;height:24px';
+        c3.appendChild(svg);
+        const old = document.getElementById('likeBtn');
+        if (whole) {
+            const b = document.createElement('button');
+            b.id = 'likeBtn';
+            b.setAttribute('aria-label', 'like this video along with 1,234 other people');
+            const icon = document.createElement('span');
+            icon.id = 'likeIcon';
+            icon.style.cssText = 'display:inline-block;width:24px;height:24px';
+            icon.appendChild(c3);
+            b.appendChild(icon);
+            old.replaceWith(b);
+        } else {
+            document.getElementById('likeIcon').replaceChildren(c3);
+        }
+    }, whole);
+    const refilled = async () => {
+        for (let i = 0; i < 30; i++) {
+            const s = await likeIcon();
+            if (s.filled) return s;
+            await sleep(100);
+        }
+        return likeIcon();
+    };
+    await redraw(false);
+    const afterIcon = await refilled();
+    check('a liked Like keeps its filled thumb when YouTube draws the icon again', afterIcon.filled === 'M1 21h4V9H1v12z' && !afterIcon.ownShown &&
+        afterIcon.sameBox === true, afterIcon);
+    await redraw(true);
+    const afterButton = await refilled();
+    check('... and when YouTube draws the button again', afterButton.filled === 'M1 21h4V9H1v12z' && !afterButton.ownShown &&
+        afterButton.fillColour === 'rgb(15, 15, 15)', afterButton);
     await context.close();
 }
 
@@ -4434,7 +4539,7 @@ async function addMusicSongScreen(page) {
         const bar = document.createElement('ytmusic-player-bar');
         bar.innerHTML = '<div class="middle-controls-buttons"><ytmusic-like-button-renderer like-status="INDIFFERENT">' +
             '<div class="like-button-wrapper"><yt-button-shape id="button-shape-like"><button id="ytmLike" aria-pressed="false" aria-label="Like">' +
-            '<span id="ytmLikeIcon">L</span></button></yt-button-shape></div>' +
+            '<span id="ytmLikeIcon">L</span><svg viewBox="0 0 24 24" width="24" height="24"><path d="M9 21h9l3-7v-4h-7l1-6-1-1-6 6v12z"></path></svg></button></yt-button-shape></div>' +
             '<yt-button-shape id="button-shape-dislike"><button id="ytmDislike" aria-pressed="false" aria-label="Dislike">D</button></yt-button-shape>' +
             '</ytmusic-like-button-renderer></div>';
         document.body.append(pp, bar);
@@ -4474,11 +4579,18 @@ async function addMusicSongScreen(page) {
     const liked = await page.evaluate(() => {
         const b = document.getElementById('ss-music-like');
         const own = document.getElementById('ytmLike');
+        const fill = own.querySelector('svg.ss-vote-fill');
+        const colours = [b, own, ...b.querySelectorAll('*'), ...own.querySelectorAll('*')]
+            .map((e) => getComputedStyle(e).color + ' ' + getComputedStyle(e).fill).join(' ');
         return { pressed: b.getAttribute('aria-pressed'), d: b.querySelector('path').getAttribute('d'),
-            own: [own.getAttribute('data-ss-like'), own.getAttribute('aria-pressed')] };
+            own: [own.getAttribute('data-ss-like'), own.getAttribute('aria-pressed')],
+            ownFilled: fill && getComputedStyle(fill).display !== 'none' ? fill.querySelector('path').getAttribute('d').slice(0, 15) : null,
+            ownFillColour: fill ? getComputedStyle(fill.querySelector('path')).fill : null, ownText: getComputedStyle(own).color,
+            blue: /62, 166, 255/.test(colours) };
     });
     check("YouTube Music: a liked song's thumb is filled", liked.pressed === 'true' && /^M1 21h4V9H1v12z/.test(liked.d), liked);
     check("... and YouTube Music's own Like shows it too", JSON.stringify(liked.own) === JSON.stringify(['1', 'true']), liked);
+    check('... as a filled thumb in its text colour, no blue', liked.ownFilled === 'M1 21h4V9H1v12z' && liked.ownFillColour === liked.ownText && !liked.blue, liked);
 
     // YouTube Music's own Like, should a layout show it: the app's as well; its Dislike is hidden.
     await sleep(650);
@@ -6091,6 +6203,17 @@ async function openShortsPage(config = {}, beforeShield = null) {
         filled: document.querySelector('#ss-dislike path').getAttribute('d').indexOf('zm4 0v12') !== -1
     }));
     check("the thumbs show the app's state (disliked: filled)", state.like === 'false' && state.dislike === 'true' && state.filled, state);
+    await page.evaluate(() => { window.__likeStates = { shortAAAAA1: 'like' }; window.__streamShield.refreshLikeButtons(); });
+    const plain = await page.evaluate(() => {
+        const like = document.getElementById('shortLike');
+        const dis = document.querySelector('#ss-dislike button');
+        const colours = (b) => [b, ...b.querySelectorAll('*')].map((e) => getComputedStyle(e).color + ' ' + getComputedStyle(e).fill);
+        return { filled: like.querySelector('path').getAttribute('d').slice(0, 15), text: getComputedStyle(like).color,
+            fill: getComputedStyle(like.querySelector('path')).fill, colours: [...new Set(colours(like).concat(colours(dis)))].join(' | '),
+            nested: document.querySelectorAll('reel-action-bar-view-model .ss-vote-fill').length };
+    });
+    check('a liked Short: a filled thumb in the text colour, no blue (and none of the video page\'s thumb)', plain.filled === 'M1 21h4V9H1v12z' &&
+        plain.fill === plain.text && !/62, 166, 255/.test(plain.colours) && plain.nested === 0, plain);
 
     // The next Short's player response arrives ahead (prefetch): Subscribe still names this Short's channel.
     await page.evaluate((o) => JSON.parse(JSON.stringify(o)), shortPlayerResponse('shortBBBBB2', 'UCnextchannel00000000002', 'Next Channel'));
