@@ -102,9 +102,13 @@ to jump there. It uses Google's Gemini with your own free key. Answers are in En
 you pick another language on that page, or ask for one in the chat. Getting the key, what is
 sent to Google and what to do when it fails: [ASK.md](ASK.md).
 
-### Shared links
+### Shared and pasted links
 
-Share a YouTube or YouTube Music link from any app to FTATube and it opens there.
+Share a YouTube or YouTube Music link from any app to FTATube and it opens there. You can also
+paste a link into the search bar on Home or in the Music tab: instead of searching for it, the
+app opens it. A video opens in the player, at the time the link names if it has one; a YouTube
+Music link opens in the Music tab; channels, playlists and other pages open as pages. Short
+youtu.be links work too, and so does a link inside a longer message you pasted.
 
 ## Music
 
@@ -283,11 +287,6 @@ though the ad is removed. Other videos start in about a second
 The first song loads YouTube Music's whole website, so on a very weak signal it can take a
 minute or more to start, or not start at all. Downloaded songs, and the next songs kept ready,
 play without a connection.
-
-### Terms of service
-
-Blocking ads and downloading videos may be against YouTube's Terms of Service. Download only
-what you have the right to keep.
 
 ## How it works
 

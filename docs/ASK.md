@@ -4,8 +4,8 @@ Ask answers questions about the video you are watching, like the Ask button in t
 It can summarize a video, quiz you on it, make flashcards from it, or answer your own questions.
 Answers mention times in the video ("at 2:43"), and you can tap a time to jump there.
 
-Ask uses Google's Gemini with a key of your own. The key is free and takes about two minutes to
-make. Ask is off until you turn it on.
+Ask uses Google's Gemini with a key of your own. The key is free, takes about two minutes to
+make, and you won't pay anything to use it. Ask is off until you turn it on.
 
 What you need:
 
@@ -88,12 +88,14 @@ When you ask about a video, FTATube sends these to Google's Gemini, with your ke
 Nothing from your history, subscriptions or the rest of your library is sent. To choose a model,
 the app also reads Google's public Gemini price list, without your key.
 
-The key costs nothing. Google charges only if you set up billing for it in Google AI Studio
-yourself, and FTATube cannot turn billing on.
+You won't pay anything. The key is free, and Google charges only if you set up billing for it in
+Google AI Studio yourself. FTATube never asks for a card and cannot turn billing on.
 
-The free tier allows a set number of questions a day, and up to 8 hours a day of videos without
-captions. It is also often busy. When one model is busy the app asks the next, so an answer can
-take a little longer. Once the daily limit is reached, Gemini asks you to wait.
+How much you can ask for free is up to Google. It sets the free limits per model, changes them
+from time to time and does not promise exact numbers, so the app cannot tell you how many
+questions you have left. For everyday use it is usually plenty. The free models are also often
+busy. When one is busy the app asks the next, so an answer can take a little longer. If you hit
+one of Google's limits, the app says so, and you can try again later.
 
 On the free tier, Google may use what you send, and the answers, to improve its products. People
 at Google may read some of it; Google says it first separates it from your account and key. The

@@ -53,10 +53,20 @@ setting is.
   another for mobile data.
 - Shorts are hidden unless you want them, in which case they get a tab of their own. You can
   block channels and filter out titles by word.
-- Two extras that are off until you turn them on: dislike counts from
-  [Return YouTube Dislike](https://returnyoutubedislike.com), and Ask, which summarizes a video
-  or answers questions about it using Google's Gemini with your own free key
-  ([how to set it up](docs/ASK.md)).
+- Paste a YouTube or YouTube Music link into either search bar and it opens straight away, at
+  the time the link names. It works even when the link is inside a longer message.
+- Dislike counts from [Return YouTube Dislike](https://returnyoutubedislike.com), if you turn
+  them on.
+
+### Ask about a video
+
+Ask is like the Ask button in the YouTube app. It summarizes the video you are watching, quizzes
+you on it, makes flashcards or answers your own questions, and the times in its answers are
+links that jump the video there. It runs on Google's Gemini with a free key of your own from
+Google AI Studio. You won't pay anything: the app never asks for a card. Google decides how much
+you can ask for free and changes that from time to time, so at busy moments an answer can be
+refused, and the app tries another free model first. Ask is off until you add a key.
+[The Ask guide](docs/ASK.md) walks you through it in about two minutes.
 
 ### Music
 
@@ -158,9 +168,6 @@ Playback and downloads don't work while it does, and the app can't get around it
 **Something stopped working.** The app depends on YouTube's website. When YouTube changes its
 pages, ad blocking, Subscribe buttons or downloads can break until the app is updated. Check
 for an update, then [open an issue](https://github.com/somak135/StreamShieldv2/issues/new/choose).
-
-**Is this allowed?** Blocking ads and downloading videos may be against YouTube's Terms of
-Service. Download only what you have the right to keep.
 
 The full list of limits is in [docs/FEATURES.md](docs/FEATURES.md#limitations).
 
