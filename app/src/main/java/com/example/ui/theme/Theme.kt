@@ -7,22 +7,31 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-// One accent, the coral (Color.kt; "One coral", the owner's choice of 26 Dec 2026). Secondary
-// is a neutral grey and tertiary the coral again, so nothing Material draws by itself brings in a
-// second colour. Text on the dark theme's coral is dark (6.8:1).
+// Monochrome (Color.kt; the owner's choice of 26 Dec 2026): no accent colour. Primary and
+// tertiary are the text colour with the background colour on them (a switch that is on is a white
+// track with a black knob, a filled button white with black text), secondary a grey, and every
+// container and inverse colour a neutral grey, so nothing Material draws by itself (focused text
+// fields, sliders, snackbars, checkboxes) brings in a colour. None of them equals a container
+// colour: Material picks content colours by exact colour (AGENTS.md "Theme colours must not
+// collide"; SettingsPagesTest checks it).
 private val ObsidianDarkColorScheme = darkColorScheme(
-    primary = CoralDark,
-    onPrimary = Color(0xFF2B0E08),
-    primaryContainer = Color(0xFF3D1A14),
-    onPrimaryContainer = Color(0xFFFFDAD2),
+    primary = AccentOnBlack,
+    onPrimary = Color(0xFF0F0F0F),
+    primaryContainer = Color(0xFF363636),
+    onPrimaryContainer = Color(0xFFF1F1F1),
+    inversePrimary = Color(0xFF0F0F0F),
     secondary = Color(0xFFC7C7C7),
     onSecondary = Color(0xFF0F0F0F),
     secondaryContainer = Color(0xFF2A2A2A),
     onSecondaryContainer = Color(0xFFF1F1F1),
-    tertiary = CoralDark,
-    onTertiary = Color(0xFF2B0E08),
-    tertiaryContainer = Color(0xFF3D1A14),
-    onTertiaryContainer = Color(0xFFFFDAD2),
+    tertiary = AccentOnBlack,
+    onTertiary = Color(0xFF0F0F0F),
+    tertiaryContainer = Color(0xFF363636),
+    onTertiaryContainer = Color(0xFFF1F1F1),
+    inverseSurface = Color(0xFFE3E3E3),
+    inverseOnSurface = Color(0xFF0F0F0F),
+    surfaceBright = ObsidianSurfaceBright,
+    surfaceDim = AmoledBg,
     background = ObsidianBg,
     onBackground = ObsidianTextPrimary,
     surface = ObsidianSurface,
@@ -30,7 +39,7 @@ private val ObsidianDarkColorScheme = darkColorScheme(
     surfaceVariant = ObsidianSurfaceVariant,
     onSurfaceVariant = ObsidianTextSecondary,
     // Neutral greys for sheets, menus, bars and dialogs (Material's defaults are tinted), and a
-    // white tint so raised surfaces get lighter grey rather than coral.
+    // white tint so raised surfaces get lighter grey rather than a colour.
     surfaceTint = Color.White,
     surfaceContainerLowest = ObsidianBg,
     surfaceContainerLow = ObsidianSurfaceLow,
@@ -58,26 +67,31 @@ private val PureBlackDarkColorScheme = ObsidianDarkColorScheme.copy(
 )
 
 private val DaylightLightColorScheme = lightColorScheme(
-    primary = CoralLight,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFFFDAD2),
-    onPrimaryContainer = Color(0xFF3E0A02),
+    primary = AccentOnCream,
+    onPrimary = DaylightBg,
+    primaryContainer = Color(0xFFDCDAD5),
+    onPrimaryContainer = Color(0xFF0F0F0F),
+    inversePrimary = Color(0xFFF1F1F1),
     secondary = Color(0xFF4A4A4A),
     onSecondary = Color.White,
     secondaryContainer = Color(0xFFE3E1DC),
     onSecondaryContainer = Color(0xFF0F0F0F),
-    tertiary = CoralLight,
-    onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFFFDAD2),
-    onTertiaryContainer = Color(0xFF3E0A02),
+    tertiary = AccentOnCream,
+    onTertiary = DaylightBg,
+    tertiaryContainer = Color(0xFFDCDAD5),
+    onTertiaryContainer = Color(0xFF0F0F0F),
+    inverseSurface = Color(0xFF303030),
+    inverseOnSurface = Color(0xFFF1F1F1),
+    surfaceBright = DaylightBg,
+    surfaceDim = DaylightSurfaceHighest,
     background = DaylightBg,
     onBackground = DaylightTextPrimary,
     surface = DaylightSurface,
     onSurface = DaylightTextPrimary,
     surfaceVariant = DaylightSurfaceVariant,
     onSurfaceVariant = DaylightTextSecondary,
-    // Neutral greys as in the dark scheme (Material's defaults are tinted), and no coral tint
-    // on raised surfaces (top bars, sheets, the bar under the video were pink).
+    // Neutral greys as in the dark scheme (Material's defaults are tinted), and no tint on raised
+    // surfaces (top bars, sheets, the bar under the video were pink once).
     surfaceTint = Color.White,
     surfaceContainerLowest = DaylightBg,
     surfaceContainerLow = DaylightSurfaceLow,

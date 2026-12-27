@@ -29,11 +29,15 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.example.data.BlockedChannel
 import com.example.data.ShieldPreferencesState
 import com.example.ui.components.FlareSwitch
+import com.example.ui.components.RowLink
 import com.example.ui.components.SettingRow
+import com.example.ui.components.SettingValueRow
 import com.example.ui.screens.AI_SHORTS_NEEDS_TAB
 import com.example.ui.screens.PipStats
 import com.example.ui.screens.SETTINGS_GROUPS
@@ -59,7 +63,8 @@ import kotlin.math.abs
  * Settings as the YouTube app has them (the owner's choice of 26 Dec 2026): a top list of ten
  * pages in three groups that fits on one screen, each with a live status; Back goes page → list →
  * close; the Ask sheet's link and the Downloads gear open their own pages; the page survives the
- * activity being recreated. And the colours ("One coral"): one solid accent, plain icons.
+ * activity being recreated. And the colours (monochrome): no accent colour, plain icons, neutral
+ * switches, grey values and underlined links.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w411dp-h891dp")
@@ -283,7 +288,7 @@ class SettingsPagesTest {
     }
 
     @Test
-    fun `colour roles - one coral as the accent in both themes, everything else neutral`() {
+    fun `colour roles - monochrome, the text colour where the accent was, every colour neutral`() {
         lateinit var dark: ColorScheme
         lateinit var light: ColorScheme
         compose.setContent {
@@ -291,26 +296,51 @@ class SettingsPagesTest {
             MyApplicationTheme(darkTheme = false) { light = MaterialTheme.colorScheme }
         }
         compose.waitForIdle()
-        assertEquals(Color(0xFFFF7458), dark.primary)
-        assertEquals(Color(0xFF2B0E08), dark.onPrimary)
-        assertEquals(Color(0xFFC63E2F), light.primary)
-        assertEquals(Color.White, light.onPrimary)
+        // The owner's choice of 26 Dec 2026: no accent colour. Primary is the text colour with the
+        // background colour on it.
+        assertEquals(Color(0xFFF1F1F1), dark.primary)
+        assertEquals(Color(0xFF0F0F0F), dark.onPrimary)
+        assertEquals(Color(0xFF0F0F0F), light.primary)
+        assertEquals(Color(0xFFFCFAF4), light.onPrimary)
         listOf(dark, light).forEach { s ->
-            // Text on the coral (the speed sheet's selected preset, filled buttons) uses onPrimary,
-            // which reads at 4.5:1 or more on it in both themes; white on the dark coral did not.
-            assertTrue(contrast(s.onPrimary, s.primary) >= 4.5)
-            // One accent: tertiary is the coral again, secondary a grey.
+            // Text on a primary fill (the speed sheet's selected preset, filled buttons, Recap's Share).
+            assertTrue(contrast(s.onPrimary, s.primary) >= 15.0)
             assertEquals(s.primary, s.tertiary)
-            assertTrue(abs(s.secondary.red - s.secondary.green) < 0.01f && abs(s.secondary.green - s.secondary.blue) < 0.01f)
-            // Material picks text colours by exact colour (AGENTS.md "Theme colours must not collide").
+            assertEquals(s.onPrimary, s.onTertiary)
+            // No colour anywhere in the scheme but the error colour: every role a grey (the cream
+            // and its greys are a little warm, under 4 % apart).
+            val roles = listOf(
+                s.primary, s.onPrimary, s.primaryContainer, s.onPrimaryContainer, s.inversePrimary,
+                s.secondary, s.onSecondary, s.secondaryContainer, s.onSecondaryContainer,
+                s.tertiary, s.onTertiary, s.tertiaryContainer, s.onTertiaryContainer,
+                s.background, s.onBackground, s.surface, s.onSurface, s.surfaceVariant, s.onSurfaceVariant,
+                s.surfaceTint, s.inverseSurface, s.inverseOnSurface, s.outline, s.outlineVariant,
+                s.surfaceBright, s.surfaceDim, s.surfaceContainerLowest, s.surfaceContainerLow,
+                s.surfaceContainer, s.surfaceContainerHigh, s.surfaceContainerHighest
+            )
+            roles.forEach { c ->
+                val spread = maxOf(c.red, c.green, c.blue) - minOf(c.red, c.green, c.blue)
+                assertTrue("not neutral: $c", spread < 0.04f)
+            }
+            // Material picks text colours by exact colour (AGENTS.md "Theme colours must not
+            // collide"): surfaceVariant differs from every container, and primary from every
+            // colour something is drawn on.
             listOf(s.surfaceContainerLowest, s.surfaceContainerLow, s.surfaceContainer, s.surfaceContainerHigh, s.surfaceContainerHighest)
                 .forEach { assertNotEquals(s.surfaceVariant, it) }
+            listOf(
+                s.background, s.surface, s.surfaceVariant, s.surfaceBright, s.surfaceDim, s.surfaceContainerLowest,
+                s.surfaceContainerLow, s.surfaceContainer, s.surfaceContainerHigh, s.surfaceContainerHighest,
+                s.primaryContainer, s.secondaryContainer, s.tertiaryContainer, s.inverseSurface, s.secondary
+            ).forEach { assertNotEquals(s.primary, it) }
+            // Text on the inverted banner reads.
+            assertTrue(contrast(s.inverseOnSurface, s.inverseSurface) >= 7.0)
         }
         assertNotEquals(dark.surfaceVariant, SettingsCardDark)
-        // Pure black and the cream stay.
+        assertNotEquals(dark.primary, SettingsCardDark)
+        // Pure black and the cream stay; error keeps its red.
         assertEquals(Color.Black, dark.background)
         assertEquals(Color(0xFFFCFAF4), light.background)
-        assertTrue(contrast(Color.White, dark.primary) < 4.5)
+        assertEquals(Color(0xFFEF4444), dark.error)
     }
 
     /** WCAG contrast ratio of two opaque colours. */
@@ -320,9 +350,20 @@ class SettingsPagesTest {
         return maxOf(la, lb) / minOf(la, lb)
     }
 
+    /** The window drawn into a bitmap (captureToImage waits for a hardware frame Robolectric does not draw). */
+    private fun drawWindow(): android.graphics.Bitmap {
+        val root = compose.activity.window.decorView
+        val bitmap = android.graphics.Bitmap.createBitmap(root.width, root.height, android.graphics.Bitmap.Config.ARGB_8888)
+        compose.runOnUiThread { root.draw(android.graphics.Canvas(bitmap)) }
+        return bitmap
+    }
+
+    private fun near(a: Color, b: Color, tolerance: Float = 0.03f) =
+        abs(a.red - b.red) < tolerance && abs(a.green - b.green) < tolerance && abs(a.blue - b.blue) < tolerance
+
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun `row icons are drawn in the text colour, the switch in the coral`() {
+    fun `row icons are drawn in the text colour, no coral anywhere`() {
         compose.setContent {
             MyApplicationTheme(darkTheme = true) {
                 Column(modifier = Modifier.background(Color.Black)) {
@@ -332,23 +373,123 @@ class SettingsPagesTest {
             }
         }
         compose.waitForIdle()
-        // The window drawn into a bitmap (captureToImage waits for a hardware frame Robolectric
-        // does not draw); then the pixels inside each node's bounds are counted.
-        val root = compose.activity.window.decorView
-        val bitmap = android.graphics.Bitmap.createBitmap(root.width, root.height, android.graphics.Bitmap.Config.ARGB_8888)
-        compose.runOnUiThread { root.draw(android.graphics.Canvas(bitmap)) }
+        val bitmap = drawWindow()
         fun count(tag: String, target: Color): Int {
             val r = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInWindow
             var n = 0
             for (x in r.left.toInt() until r.right.toInt()) for (y in r.top.toInt() until r.bottom.toInt()) {
-                val c = Color(bitmap.getPixel(x, y))
-                if (abs(c.red - target.red) < 0.06f && abs(c.green - target.green) < 0.06f && abs(c.blue - target.blue) < 0.06f) n++
+                if (near(Color(bitmap.getPixel(x, y)), target, 0.06f)) n++
             }
             return n
         }
-        val coral = Color(0xFFFF7458)
-        assertEquals(0, count("icon_row", coral))
+        // Neither the old coral nor any other saturated colour.
+        fun coloured(tag: String): Int {
+            val r = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInWindow
+            var n = 0
+            for (x in r.left.toInt() until r.right.toInt()) for (y in r.top.toInt() until r.bottom.toInt()) {
+                val c = Color(bitmap.getPixel(x, y))
+                if (maxOf(c.red, c.green, c.blue) - minOf(c.red, c.green, c.blue) > 0.1f) n++
+            }
+            return n
+        }
+        assertEquals(0, count("icon_row", Color(0xFFFF7458)))
         assertTrue(count("icon_row", Color(0xFFF1F1F1)) > 20)
-        assertTrue(count("on_switch", coral) > 100)
+        assertEquals(0, coloured("icon_row"))
+        assertEquals(0, coloured("on_switch"))
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a switch that is on is the neutral track with the contrasting knob in both themes`() {
+        compose.setContent {
+            Column {
+                MyApplicationTheme(darkTheme = true) {
+                    Column(modifier = Modifier.background(Color.Black)) {
+                        Box(modifier = Modifier.testTag("dark_on")) { FlareSwitch(checked = true, onCheckedChange = null) }
+                        Box(modifier = Modifier.testTag("dark_off")) { FlareSwitch(checked = false, onCheckedChange = null) }
+                    }
+                }
+                MyApplicationTheme(darkTheme = false) {
+                    Column(modifier = Modifier.background(Color(0xFFFCFAF4))) {
+                        Box(modifier = Modifier.testTag("light_on")) { FlareSwitch(checked = true, onCheckedChange = null) }
+                        Box(modifier = Modifier.testTag("light_off")) { FlareSwitch(checked = false, onCheckedChange = null) }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        val bitmap = drawWindow()
+        val density = compose.activity.resources.displayMetrics.density
+        // The 52 x 32 dp track is centred in the switch's box; the knob of a switch that is on sits
+        // 36 dp from the track's left (12 dp radius), so 8 dp from its left is track only.
+        fun sample(tag: String, dpFromTrackLeft: Float): Color {
+            val r = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInWindow
+            val trackLeft = r.left + (r.width - 52 * density) / 2f
+            return Color(bitmap.getPixel((trackLeft + dpFromTrackLeft * density).toInt(), r.center.y.toInt()))
+        }
+        // Dark: a near-white track (#F1F1F1) with a black knob.
+        assertTrue(sample("dark_on", 8f).toString(), near(sample("dark_on", 8f), Color(0xFFF1F1F1)))
+        assertTrue(sample("dark_on", 36f).toString(), near(sample("dark_on", 36f), Color(0xFF0F0F0F)))
+        // Light: a near-black track (#0F0F0F) with a cream knob.
+        assertTrue(sample("light_on", 8f).toString(), near(sample("light_on", 8f), Color(0xFF0F0F0F)))
+        assertTrue(sample("light_on", 36f).toString(), near(sample("light_on", 36f), Color(0xFFFCFAF4)))
+        // Off as before: the off track, and a small knob in the outline colour at 16 dp.
+        assertTrue(near(sample("dark_off", 36f), Color(0xFF1F1F1F)))
+        assertTrue(near(sample("dark_off", 16f), Color(0xFF757575)))
+        assertTrue(near(sample("light_off", 36f), Color(0xFFEFEEE8)))
+        assertTrue(near(sample("light_off", 16f), Color(0xFF7A7873)))
+    }
+
+    /** The style a text node was laid out with (its colour, weight and decoration). */
+    private fun textStyleOf(node: androidx.compose.ui.test.SemanticsNodeInteraction): androidx.compose.ui.text.TextStyle {
+        val results = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        node.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(results)
+        return results.first().layoutInput.style
+    }
+
+    @Test
+    fun `values at a row's end are the secondary grey, links the text colour underlined`() {
+        lateinit var dark: ColorScheme
+        lateinit var light: ColorScheme
+        compose.setContent {
+            Column {
+                MyApplicationTheme(darkTheme = true) {
+                    dark = MaterialTheme.colorScheme
+                    SettingValueRow(title = "Sleep timer", subtitle = null, icon = null, value = "45 min", onClick = {}, testTag = "dark_row")
+                    RowLink(text = "Learn more", onClick = {}, modifier = Modifier.testTag("dark_link"))
+                }
+                MyApplicationTheme(darkTheme = false) {
+                    light = MaterialTheme.colorScheme
+                    SettingValueRow(title = "Speed", subtitle = null, icon = null, value = "1.5x", onClick = {}, testTag = "light_row")
+                    RowLink(text = "Paste a code", onClick = {}, modifier = Modifier.testTag("light_link"))
+                }
+            }
+        }
+        compose.waitForIdle()
+        listOf("dark" to dark, "light" to light).forEach { (name, scheme) ->
+            val value = textStyleOf(compose.onNodeWithTag("${name}_row_value", useUnmergedTree = true))
+            assertEquals(scheme.onSurfaceVariant, value.color)
+            assertEquals(FontWeight.Normal, value.fontWeight)
+            val link = textStyleOf(compose.onNodeWithTag("${name}_link"))
+            assertEquals(scheme.onSurface, link.color)
+            assertEquals(FontWeight.Medium, link.fontWeight)
+            assertEquals(TextDecoration.Underline, link.textDecoration)
+        }
+        assertEquals(Color(0xFFAAAAAA), dark.onSurfaceVariant)
+        assertEquals(Color(0xFF606060), light.onSurfaceVariant)
+    }
+
+    /** No coral (or its tints) left in the app's code, resources or page script. */
+    @Test
+    fun `no coral left in the sources`() {
+        val main = listOf(java.io.File("src/main"), java.io.File("app/src/main")).firstOrNull { it.isDirectory }
+            ?: error("the sources are not where the test runs")
+        val coral = Regex("(?i)ff7458|c63e2f|2b0e08|3d1a14|ffdad2|3e0a02|Coral(Dark|Light)")
+        val hits = main.walkTopDown()
+            .filter { it.isFile && it.extension in setOf("kt", "xml", "js") && "postbox" !in it.path }
+            .filter { coral.containsMatchIn(it.readText()) }
+            .map { it.path }
+            .toList()
+        assertEquals(emptyList<String>(), hits)
     }
 }

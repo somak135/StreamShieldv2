@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -192,7 +194,9 @@ fun SubscriptionsScreen(
                                         Icons.Default.Star,
                                         contentDescription = "Starred",
                                         tint = BrandAccent,
+                                        // On a ring of the background, so the plain star stands off the picture.
                                         modifier = Modifier.align(Alignment.TopEnd).size(16.dp)
+                                            .background(MaterialTheme.colorScheme.background, CircleShape).padding(1.5.dp)
                                     )
                                 }
                                 DropdownMenu(expanded = menuFor == sub.channelId, onDismissRequest = { menuFor = null }) {

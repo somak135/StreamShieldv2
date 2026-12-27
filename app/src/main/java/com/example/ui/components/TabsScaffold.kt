@@ -204,7 +204,7 @@ fun AppNavigationBar(
                                 tint = content,
                                 modifier = Modifier.size(24.dp)
                             )
-                            // An update is waiting: a small dot in the app's accent (the coral) at
+                            // An update is waiting: a small dot in the text colour (monochrome) at
                             // the icon's top right, ringed in the bar's colour so it stands off it.
                             if (dot) {
                                 Box(

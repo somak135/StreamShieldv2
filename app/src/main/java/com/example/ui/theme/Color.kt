@@ -5,13 +5,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
 
-// The app's one accent ("One coral", the owner's choice, 26 Dec 2026): the logo's own middle
-// colour made a little richer, solid, for switches, links, active values and progress. Icons and
-// titles are plain text colour, as in the YouTube app; the logo keeps its gradient and is the only
-// gradient left. On black #FF7458 is 7.9:1 (dark text on it, 6.8:1); on the cream the deeper
-// #C63E2F is 4.9:1 (white on it, 5.1:1).
-val CoralDark = Color(0xFFFF7458)
-val CoralLight = Color(0xFFC63E2F)
+// Monochrome (the owner's choice, 26 Dec 2026, after a day of "one coral"): the app has no accent
+// colour. What the accent marked (switches that are on, progress, sliders, filled buttons, selected
+// chips, the top-tab underline) is the plain text colour: near-white on black, near-black on the
+// cream, with the background colour on it. The logo and the pictures (thumbnails, covers) are the
+// only colour left; error, warning and success keep theirs. #F1F1F1 is YouTube's dark-theme text,
+// #0F0F0F its light-theme text; neither equals a container colour of its scheme (Material picks
+// content colours by exact colour), and the text drawn on each reads at 17:1 or more.
+val AccentOnBlack = Color(0xFFF1F1F1)
+val AccentOnCream = Color(0xFF0F0F0F)
 
 // Settings in the dark theme: cards a little above black (no shadow, which cannot show on black).
 // Distinct from every scheme colour Material matches content colours by (surfaceVariant #1A1A1A).
@@ -26,7 +28,12 @@ val SwitchOffOutlineDark = Color(0xFF757575)
 val SwitchOffTrackLight = Color(0xFFEFEEE8)
 val SwitchOffOutlineLight = Color(0xFF7A7873)
 
-/** The app's accent (switches, links, progress, highlights): the coral for the theme ([CoralDark], [CoralLight]). */
+/**
+ * Where the accent used to be (switches that are on, progress, sliders, highlights): the theme's
+ * primary, which is the plain text colour now ([AccentOnBlack], [AccentOnCream]). Text drawn on it
+ * uses `onPrimary` (the background colour). Something that showed a state only by this colour
+ * needs another cue now (weight, a check, the inverted chip).
+ */
 val BrandAccent: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.primary
 
 val EmeraldSafe = Color(0xFF10B981)

@@ -76,6 +76,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
@@ -289,7 +290,7 @@ private fun AnswerMessage(
             }
             message.text.isEmpty() -> LoadingCard()
             else -> {
-                val link = MaterialTheme.colorScheme.primary
+                val link = MaterialTheme.colorScheme.onSurface
                 Text(
                     answerText(message.text, link, onSeek),
                     style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 22.sp)
@@ -410,7 +411,8 @@ private fun QuestionBox(enabled: Boolean, onSend: (String) -> Unit) {
 
 /**
  * An answer's Markdown (paragraphs, "- " bullet points, **bold**) with its times, like (2:43-5:31),
- * as links that jump the video ([onSeek] gets the first time's seconds), in [linkColor].
+ * as links that jump the video ([onSeek] gets the first time's seconds): in [linkColor] (the text
+ * colour), medium weight and underlined, so they read as links without an accent colour.
  */
 fun answerText(text: String, linkColor: Color, onSeek: (Int) -> Unit): AnnotatedString = buildAnnotatedString {
     // **bold**, a time, or *italic* (models write titles that way though the prompt asks for bold only).
@@ -455,7 +457,7 @@ fun answerText(text: String, linkColor: Color, onSeek: (Int) -> Unit): Annotated
                 } else {
                     val seconds = AskPrompts.seconds(m.groups[2]?.value.orEmpty())
                     if (seconds == null) append(m.value) else {
-                        withLink(LinkAnnotation.Clickable("t$seconds", TextLinkStyles(SpanStyle(color = linkColor))) { onSeek(seconds) }) {
+                        withLink(LinkAnnotation.Clickable("t$seconds", TextLinkStyles(SpanStyle(color = linkColor, fontWeight = FontWeight.Medium, textDecoration = TextDecoration.Underline))) { onSeek(seconds) }) {
                             append(m.value)
                         }
                     }

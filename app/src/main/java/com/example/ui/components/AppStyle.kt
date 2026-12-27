@@ -270,7 +270,8 @@ fun FeedVideoCard(
                         modifier = Modifier
                             .fillMaxHeight()
                             .fillMaxWidth(progress.coerceIn(0f, 1f))
-                            .background(Color(0xFFFF0033))
+                            // Watched part in the text colour (monochrome; it was YouTube's red).
+                            .background(BrandAccent)
                     )
                 }
             }

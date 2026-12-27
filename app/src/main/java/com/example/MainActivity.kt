@@ -195,7 +195,6 @@ import com.example.sync.SyncController
 import com.example.sync.SyncScanner
 import com.google.zxing.client.android.Intents
 import com.journeyapps.barcodescanner.ScanContract
-import com.example.ui.theme.BrandAccent
 import com.example.ui.theme.MyApplicationTheme
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -2065,7 +2064,7 @@ fun StreamShieldApp(
                             Icon(
                                 imageVector = Icons.Default.Shield,
                                 contentDescription = null,
-                                tint = BrandAccent,
+                                tint = MaterialTheme.colorScheme.inverseOnSurface,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
@@ -2075,7 +2074,7 @@ fun StreamShieldApp(
                                 Spacer(modifier = Modifier.width(4.dp))
                                 TextButton(
                                     onClick = viewModel::onBannerAction,
-                                    colors = ButtonDefaults.textButtonColors(contentColor = BrandAccent),
+                                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.inverseOnSurface),
                                     modifier = Modifier.testTag("status_banner_action")
                                 ) { Text(action.label, fontWeight = FontWeight.Bold) }
                             }

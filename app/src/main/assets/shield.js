@@ -3647,7 +3647,123 @@
         var player = hookedPlayer || findPlayer();
         var args = { videoId: id };
         if (startSec > 0) args.startSeconds = startSec;
-        try { player.loadVideoById(args); return true; } catch (e) { return false; }
+        try { player.loadVideoById(args); } catch (e) { return false; }
+        songLoadedInPlace = id;
+        ensureMusicWatchNext(id);
+        return true;
+    }
+
+    // The song screen of a song loaded again that way (found 2026-12-26): its Up next, Lyrics and
+    // Related tabs stayed a spinner for good. They come from YouTube Music's /youtubei/v1/next
+    // answer for the song, which had failed too while the connection was gone, and
+    // loadVideoById fetches only /player. YouTube Music asks for it again only when its queue's
+    // index changes (its queue service, read on the live site), which a song loaded in place
+    // never does; a navigation to the song playing is either ignored (with its index) or starts a
+    // new queue. So the page asks for it as YouTube Music does (its own network manager, the
+    // queue item's watch endpoint) and hands the answer to the song screen with the same store
+    // actions YouTube Music's queue service uses after its own request: the song keeps playing
+    // where it is and the queue is not touched. Only while that song is the one shown, and only
+    // if its answer did not come by itself; tried again while the connection is still coming
+    // back (WATCH_NEXT_TRIES, WATCH_NEXT_RETRY_MS apart).
+    var WATCH_NEXT_CHECK_MS = 1500;
+    var WATCH_NEXT_RETRY_MS = 5000;
+    var WATCH_NEXT_TRIES = 4;
+    var watchNextFix = { id: '', tries: 0, timer: 0, asked: 0, filled: 0, failed: 0, last: '' };
+    internals.watchNextFix = function () {
+        return { id: watchNextFix.id, tries: watchNextFix.tries, asked: watchNextFix.asked, filled: watchNextFix.filled,
+            failed: watchNextFix.failed, last: watchNextFix.last };
+    };
+    internals.setWatchNextTimes = function (check, retry) {
+        WATCH_NEXT_CHECK_MS = check;
+        WATCH_NEXT_RETRY_MS = retry;
+    };
+
+    function ensureMusicWatchNext(id) {
+        if (!isMusicSite() || !id) return;
+        if (watchNextFix.timer) clearTimeout(watchNextFix.timer);
+        watchNextFix.id = id;
+        watchNextFix.tries = 0;
+        watchNextFix.timer = setTimeout(checkMusicWatchNext, WATCH_NEXT_CHECK_MS);
+    }
+
+    // The renderer of a queue item (a plain one, or the song side of a song / video pair).
+    function queueItemRenderer(item) {
+        if (!item) return null;
+        if (item.playlistPanelVideoRenderer) return item.playlistPanelVideoRenderer;
+        var w = item.playlistPanelVideoWrapperRenderer;
+        return (w && w.primaryRenderer && w.primaryRenderer.playlistPanelVideoRenderer) || null;
+    }
+
+    // The song screen has the answer of YouTube Music's /next for [id]: only a server answer has
+    // trackingParams (the one YouTube Music builds while it waits has not).
+    function musicWatchNextHas(store, id) {
+        var page = null;
+        try { page = store.getState().playerPage; } catch (e) {}
+        var r = page && page.playerPageWatchNextResponse;
+        if (!r || !r.trackingParams) return false;
+        var e = r.currentVideoEndpoint && r.currentVideoEndpoint.watchEndpoint;
+        return !!(e && e.videoId === id);
+    }
+
+    function retryMusicWatchNext(why) {
+        watchNextFix.last = why;
+        if (watchNextFix.tries >= WATCH_NEXT_TRIES) return;
+        watchNextFix.timer = setTimeout(checkMusicWatchNext, WATCH_NEXT_RETRY_MS);
+    }
+
+    function checkMusicWatchNext() {
+        watchNextFix.timer = 0;
+        var id = watchNextFix.id;
+        if (!id || currentVideoId() !== id) { watchNextFix.last = 'moved on'; return; }
+        var app = document.querySelector('ytmusic-app');
+        var inst = app && (app.inst || app);
+        var store = musicQueueStore();
+        var net = inst && inst.networkManager;
+        if (!store || !net || typeof net.fetch !== 'function') { watchNextFix.last = 'no YouTube Music api'; return; }
+        if (musicWatchNextHas(store, id)) { watchNextFix.last = 'came by itself'; return; }
+        if (navigator.onLine === false) return retryMusicWatchNext('offline');
+        // The queue item's own endpoint (its list, place and params), as YouTube Music asks.
+        var req = { enablePersistentPlaylistPanel: true, tunerSettingValue: 'AUTOMIX_SETTING_NORMAL', isAudioOnly: true, videoId: id };
+        try {
+            var q = store.getState().queue;
+            var r = queueItemRenderer(q && q.items && q.items[q.selectedItemIndex]);
+            var we = r && r.videoId === id && r.navigationEndpoint && r.navigationEndpoint.watchEndpoint;
+            if (we) {
+                ['playlistId', 'index', 'params', 'playlistSetVideoId'].forEach(function (k) {
+                    if (we[k] !== undefined && we[k] !== null) req[k] = we[k];
+                });
+            } else {
+                var list = new URL(location.href).searchParams.get('list');
+                if (list) req.playlistId = list;
+            }
+        } catch (e) {}
+        watchNextFix.tries++;
+        watchNextFix.asked++;
+        var answer;
+        try { answer = net.fetch('/next', req); } catch (e) { answer = null; }
+        if (!answer || typeof answer.then !== 'function') { watchNextFix.failed++; return retryMusicWatchNext('no request'); }
+        answer.then(function (resp) {
+            // Meanwhile another song, or YouTube Music's own answer came.
+            if (currentVideoId() !== id || watchNextFix.id !== id) { watchNextFix.last = 'moved on'; return; }
+            if (musicWatchNextHas(store, id)) { watchNextFix.last = 'came by itself'; return; }
+            var e = resp && resp.currentVideoEndpoint && resp.currentVideoEndpoint.watchEndpoint;
+            if (!resp || !resp.contents || (e && e.videoId && e.videoId !== id)) {
+                watchNextFix.failed++;
+                return retryMusicWatchNext('no answer');
+            }
+            var c = resp.contents.singleColumnMusicWatchNextResultsRenderer || null;
+            var tabbed = c && c.tabbedRenderer && c.tabbedRenderer.watchNextTabbedResultsRenderer;
+            store.dispatch({ type: 'SET_PLAYER_PAGE_WATCH_NEXT_RESPONSE', payload: resp });
+            store.dispatch({ type: 'SET_PLAYER_OVERLAY', payload: resp.playerOverlays || null });
+            store.dispatch({ type: 'SET_PLAYER_PAGE_WATCH_NEXT_METADATA', payload: (c && c.metadataScreen) || null });
+            store.dispatch({ type: 'SET_PLAYER_PAGE_TABS', payload: (tabbed && tabbed.tabs) || [] });
+            store.dispatch({ type: 'SET_PLAYER_PAGE_TABS_CONTENT', payload: {} });
+            watchNextFix.filled++;
+            watchNextFix.last = 'filled';
+        }, function () {
+            watchNextFix.failed++;
+            retryMusicWatchNext('failed');
+        });
     }
 
     // m.youtube.com outside a watch page (no video id in the address): YouTube plays feed items
@@ -4702,7 +4818,7 @@
         '#ss-sb-chip.ss-on { display: inline-flex; }',
         '#ss-sb-chip:active { background: rgba(70, 70, 70, 0.9); }',
         '#ss-sb-chip .ss-sb-text { overflow: hidden; text-overflow: ellipsis; }',
-        '#ss-sb-chip .ss-sb-action { font-weight: 700; color: #3ea6ff; }',
+        '#ss-sb-chip .ss-sb-action { font-weight: 700; color: #fff; }',
         '#ss-sb-chip .ss-sb-action:empty { display: none; }',
         '#ss-sb-chip svg { width: 20px; height: 20px; fill: currentColor; flex: none; margin-right: -4px; }',
         '#ss-sb-chip.ss-sb-undo svg { display: none; }',
@@ -4783,7 +4899,7 @@
     }
 
     function checkSponsorSegments(video) {
-        if (!video || adActive) return;
+        if (!video || adActive || Date.now() < sponsorQuietUntil) return;
         var segs = sponsorSegmentsNow();
         // m.youtube changes the address before the player holds the new video: the old one's
         // time must not be taken for the new one's.
@@ -4827,11 +4943,84 @@
         // A part that runs to the end: just before it, so the video ends as it would (autoplay).
         if (isFinite(d) && d > 0 && to > d - 0.25) to = Math.max(seg.s, d - 0.25);
         try { video.currentTime = to; } catch (e) { return; }
+        noteSponsorStartSkip(seg, to);
         // Reported as shown only if it really is: otherwise the app's banner offers Undo.
         var chip = kind === 'auto' && showSponsorChip('undo', seg);
         if (!chip && sponsorChip.id === seg.id) hideSponsorChip();
         reportSponsor(kind, seg, chip);
     }
+
+    // Previous after a skipped start (found 2026-12-26). Previous restarts a song past its first
+    // 5 s, in the app (previous()) and in YouTube Music's own button (its player checks the
+    // time the same way). A part SponsorBlock skips from the start (an intro or a non-music
+    // part from 0:00) puts a song past 5 s at once: Previous restarted it, the skip landed past
+    // 5 s again, and Previous never reached the song before. So where such a skip landed counts
+    // as the start: [at] for the video [id]. A part skipped right where the last one landed (parts
+    // in a row from the start) moves it on; an undone part clears it (undoSponsor).
+    var SPONSOR_START_SLACK_SEC = 1;
+    // Skips wait until then (a Previous putting the time back to 0 for a song loaded in place).
+    var sponsorQuietUntil = 0;
+    var sponsorStartSkip = { id: '', at: 0 };
+
+    function noteSponsorStartSkip(seg, to) {
+        var id = sponsor.videoId;
+        if (!id) return;
+        var edge = sponsorStartSkip.id === id ? sponsorStartSkip.at : 0;
+        if (seg.s <= edge + SPONSOR_START_SLACK_SEC && to > edge) sponsorStartSkip = { id: id, at: to };
+    }
+
+    // How far into the video playback is, counted from where a skipped start landed (seconds).
+    function secondsFromStart(video) {
+        var t = Number(video.currentTime) || 0;
+        var skip = sponsorStartSkip;
+        if (!skip.id || !sponsorSegmentsNow() || skip.id !== playingVideoId()) return t;
+        // Before it (the start being heard, or a seek back into it): the time as it is.
+        return t >= skip.at - 0.5 ? Math.max(0, t - skip.at) : t;
+    }
+
+    // Previous will go to the song before (within its first seconds after a skipped start), but
+    // the skip put the time past what the page's own previous allows.
+    function previousNeedsRewind(video) {
+        if (!video) return false;
+        var t = Number(video.currentTime) || 0;
+        return t > PREVIOUS_RESTART_SEC && secondsFromStart(video) <= PREVIOUS_RESTART_SEC;
+    }
+
+    // Then the time goes back to 0 just before the page's own previous runs, so it goes back
+    // instead of restarting (YouTube Music's player.previousVideo(), which the app's WebView uses
+    // for lack of the Media Session API, reads the video's time at once: checked on the emulator
+    // 2026-12-26). True if it did.
+    function rewindForPrevious(video) {
+        if (!previousNeedsRewind(video)) return false;
+        try { video.currentTime = 0; } catch (e) { return false; }
+        previousRewinds++;
+        return true;
+    }
+    var previousRewinds = 0;
+    var previousButtonTaps = 0;
+    internals.previousStart = function () {
+        var v = findVideo();
+        return { id: sponsorStartSkip.id, at: sponsorStartSkip.at, fromStart: v ? secondsFromStart(v) : -1,
+            rewinds: previousRewinds, buttonTaps: previousButtonTaps };
+    };
+
+    // YouTube Music's own Previous buttons (the song screen's and the player bar's) restart a song
+    // past 5 s by the player's own idea of the time, which a seek changes only later (a rewind
+    // just before its click handler still restarted it, on the emulator 2026-12-26). So a real
+    // click there within the first seconds after a skipped start is the app's Previous instead
+    // (stopped at window capture, before YouTube Music's handler); any other click is left to it.
+    (function installPreviousButtonTakeover() {
+        if (isBrowsePage()) return;
+        window.addEventListener('click', function (e) {
+            if (!e.isTrusted || !isMusicSite() || !isPlayerRole()) return;
+            var t = e.target;
+            if (!t || t.nodeType !== 1 || typeof t.closest !== 'function' || !t.closest('.previous-button')) return;
+            if (!previousNeedsRewind(findVideo())) return;
+            e.stopImmediatePropagation();
+            previousButtonTaps++;
+            previous();
+        }, true);
+    })();
 
     function setSponsorMuted(video, muted) {
         try { video.muted = muted; } catch (e) {}
@@ -5007,6 +5196,8 @@
         var seg = sponsorSegmentById(String(id || ''));
         if (!seg || !sponsorSegmentsNow()) return false;
         sponsorUndone.ids[seg.id] = true;
+        // The start is heard after all: Previous counts from the video's own start again.
+        if (sponsorStartSkip.id === sponsor.videoId && seg.s <= sponsorStartSkip.at) sponsorStartSkip = { id: '', at: 0 };
         if (sponsorChip.id === seg.id) hideSponsorChip();
         var video = findVideo();
         if (seg.a === 'mute') {
@@ -5374,6 +5565,7 @@
         if (mediaHandlers.nexttrack) {
             try { mediaHandlers.nexttrack({ action: 'nexttrack' }); return 'mediaSession'; } catch (e) {}
         }
+        if (loadedInPlace() && clickMusicButton('.next-button')) return 'button';
         var player = hookedPlayer || findPlayer();
         if (player && typeof player.nextVideo === 'function') {
             try { player.nextVideo(); return 'player'; } catch (e) {}
@@ -5386,14 +5578,51 @@
         return '';
     }
 
+    var PREVIOUS_RESTART_SEC = 5;
+    var PREVIOUS_BUTTON_DELAY_MS = 400;
+
+    // A song YouTube Music's player loaded in place (reloadStuckSong, after the hold) is a lone
+    // video to its player: nextVideo() / previousVideo() did nothing until another song played
+    // (the notification's Next, on the emulator 2026-12-26), while YouTube Music's own buttons go
+    // through its queue. For that song the app's next / previous press them (an untrusted click,
+    // which YouTube Music's handlers take and the page's own tap listeners leave alone).
+    var songLoadedInPlace = '';
+    function loadedInPlace() {
+        if (!songLoadedInPlace || !isMusicSite()) return false;
+        if (songLoadedInPlace === currentVideoId()) return true;
+        songLoadedInPlace = '';
+        return false;
+    }
+
+    function clickMusicButton(cls) {
+        var b = document.querySelector('ytmusic-player-bar ' + cls) || document.querySelector('ytmusic-player-controls ' + cls);
+        if (!b) return false;
+        try { b.click(); } catch (e) { return false; }
+        return true;
+    }
     function previous() {
         userPaused = false;
         var video = findVideo();
-        // Like the YouTube app: past the first few seconds, "previous" restarts the video.
-        if (video && video.currentTime > 5) {
+        // Like the YouTube app: past the first few seconds, "previous" restarts the video. The
+        // seconds count from where SponsorBlock's skip of the start landed (secondsFromStart).
+        if (video && secondsFromStart(video) > PREVIOUS_RESTART_SEC) {
             video.currentTime = 0;
             return 'restart';
         }
+        // A song loaded in place: YouTube Music's own button (its player's previous does nothing).
+        // After a skipped start the button needs the player's time back at 0 first, which comes
+        // a moment after the seek; the skip waits meanwhile.
+        if (loadedInPlace()) {
+            if (previousNeedsRewind(video)) {
+                sponsorQuietUntil = Date.now() + 1500;
+                rewindForPrevious(video);
+                setTimeout(function () { clickMusicButton('.previous-button'); }, PREVIOUS_BUTTON_DELAY_MS);
+                return 'button';
+            }
+            if (clickMusicButton('.previous-button')) return 'button';
+        }
+        // Within them after a skipped start: the page's own previous would restart it.
+        rewindForPrevious(video);
         if (mediaHandlers.previoustrack) {
             try { mediaHandlers.previoustrack({ action: 'previoustrack' }); return 'mediaSession'; } catch (e) {}
         }
@@ -6783,27 +7012,26 @@
     var ASK_ID = 'ss-ask-button';
     var ASK_ICON = 'M12 2Q13 11 22 12Q13 13 12 22Q11 13 2 12Q11 11 12 2Z';
 
-    // Its look (the owner's choice, December 2026), so it stands out among YouTube's outline
-    // icons as YouTube marks its own AI buttons (a sparkle on a soft gradient wash):
-    // - the star is filled with the app's one accent, the coral (solid since 26 Dec 2026, "One
-    //   coral"; it was the logo's gradient), like the app's flareTint (#ss-ask-flare, built in
-    //   markAskButton; its five stops now all name the same colour). The fill names currentColor as its
-    //   fallback, and the stops are currentColor until this sheet styles them, so the star never
-    //   disappears (today's plain star at worst);
-    // - a disc of the same colours behind it (::before, under the icon in the isolated button),
-    //   20% strong on the cream and 30% on black, like YouTube's AI washes and the app's
-    //   flareBackground. 36 px, or 40 px (YouTube's own AI disc) when the button is that big
-    //   (--ss-disc, from the Share button's box);
+    // Its look (the owner's choices, December 2026; monochrome since 26 Dec 2026, as the app):
+    // - the star is filled with the plain text colour, like the app's ✦ (FlareSparkle) and the
+    //   other icons: it was the logo's gradient, then the coral (#ss-ask-flare, built in
+    //   markAskButton, stays; its five stops all name the same colour). The fill names
+    //   currentColor as its fallback, and the stops are currentColor until this sheet styles
+    //   them, so the star never disappears;
+    // - a faint neutral disc of the same colour behind it (::before, under the icon in the
+    //   isolated button), 8% on the cream and 12% on black, about YouTube's own grey button
+    //   washes. 36 px, or 40 px (YouTube's own AI disc) when the button is that big (--ss-disc,
+    //   from the Share button's box);
     // - the button keeps Share's exact box (the disc is absolutely placed, the rest are colours
     //   and transforms), so YouTube's row (compactify, below) sees no change;
-    // - colours for the page's theme: the deeper coral on the cream (the default), the bright
-    //   one on black (html.ss-black), and a dark page not marked yet follows prefers-color-scheme (the
+    // - colours for the page's theme: #0f0f0f on the cream (the default), #f1f1f1 on black
+    //   (html.ss-black), and a dark page not marked yet follows prefers-color-scheme (the
     //   WebView follows the app's theme);
     // - a press doubles the wash and shrinks the star a little: the copy has none of YouTube's
     //   own tap feedback (its listeners are not cloned);
     // - the entrance (ss-ask-pending, then ss-ask-intro) is explained at checkAskIntro.
-    var ASK_LIGHT = '--ss-f1: #c63e2f; --ss-f2: #c63e2f; --ss-f3: #c63e2f; --ss-f4: #c63e2f; --ss-f5: #c63e2f; --ss-wash: .2;';
-    var ASK_DARK = '--ss-f1: #ff7458; --ss-f2: #ff7458; --ss-f3: #ff7458; --ss-f4: #ff7458; --ss-f5: #ff7458; --ss-wash: .3;';
+    var ASK_LIGHT = '--ss-f1: #0f0f0f; --ss-f2: #0f0f0f; --ss-f3: #0f0f0f; --ss-f4: #0f0f0f; --ss-f5: #0f0f0f; --ss-wash: .08;';
+    var ASK_DARK = '--ss-f1: #f1f1f1; --ss-f2: #f1f1f1; --ss-f3: #f1f1f1; --ss-f4: #f1f1f1; --ss-f5: #f1f1f1; --ss-wash: .12;';
     var ASK_EASE = 'cubic-bezier(.05, 0, 0, 1)';    // emphasized decelerate (Motion.kt)
     var ASK_CSS = [
         '#ss-ask-button { position: relative; isolation: isolate; ' + ASK_LIGHT + ' }',

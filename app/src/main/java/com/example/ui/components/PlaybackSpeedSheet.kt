@@ -296,7 +296,8 @@ fun PlaybackSpeedBottomSheet(
                             else -> sleepLabel
                         },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = if (sleepLabel.isNotBlank()) BrandAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                        // A value on the right: the secondary grey, as Settings' values (monochrome).
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }

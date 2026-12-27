@@ -104,8 +104,9 @@ installs on a phone over USB.
   owner found Settings misaligned and wordy): icon 16 dp from the card edge in a 24 dp slot, all
   row text on the 56 dp keyline, trailing items ending 16 dp before the edge, titles 16 sp and
   descriptions 14 sp in at most two short lines, dividers starting under the text, switch rows
-  toggling from the whole row (test tag on the row), row icons in the plain text colour.
-  Longer explanations go behind "Learn more". **Pages** (26 Dec 2026, the owner's choice, as
+  toggling from the whole row (test tag on the row), row icons in the plain text colour, values
+  at the end in the secondary grey and links underlined (see Monochrome). Longer explanations
+  go behind "Learn more". **Pages** (26 Dec 2026, the owner's choice, as
   YouTube's settings): `SettingsScreen` opens on a top list of `SettingsPage`s in three groups
   (`SETTINGS_GROUPS`: Ad shield, Playback, Shorts & filters, Music & downloads | Sync, Backup &
   restore, Ask, General | About & updates, Diagnostics last), which must fit on one screen; each
@@ -594,23 +595,38 @@ installs on a phone over USB.
   from bit 0x40000000 of `f6` in its `PREF` cookie; its page script corrects that bit only for
   the next load, so `YouTubePageTheme` sets it when the app's theme is known or changes, the
   browse page reloads, and the player page (it may be playing) loads the next video afresh.
-- **One accent colour, the coral** (`ui/theme/Color.kt`, "One coral", the owner's choice of 26
-  Dec 2026; until then every coloured piece in Settings wore the logo's five-colour gradient,
-  which read as confetti on black). `primary` (and `tertiary`) is `CoralDark` #FF7458 on black
-  with a dark `onPrimary` #2B0E08, and `CoralLight` #C63E2F on the cream with white;
-  `secondary` is a neutral grey. Use `BrandAccent` / `colorScheme.primary` (theme-aware), not a
-  fixed colour, and only for switches, links, active values ("On", "1.5x"), progress and the odd
-  highlight: icons, titles and numbers stay the plain text colour, as in the YouTube app. The logo
-  keeps its gradient and is the only gradient left (the Recap share picture, drawn as a poster,
-  still uses the logo's colours). `ui/components/FlareStyle.kt` holds the accent in one place:
-  `Modifier.flareTint()` (content drawn, then the coral SrcAtop in an offscreen layer),
-  `flareBackground` (a coral wash) and `FlareSwitch` (Material's size and Switch semantics; on: a
-  coral track; off: a #1F1F1F / #EFEEE8 track with a #757575 / #7A7873 outline, 4:1 against the
-  card; also in Library and the speed sheet); the names stay from the gradient days. Selected
-  choice chips are YouTube's inverted neutral, as Home's chips. Dark Settings cards are
-  `SettingsCardDark` #141414 without a shadow (distinct from `surfaceVariant` #1A1A1A), the top
-  bar plain black. The Ask star in the page (`ASK_DARK` / `ASK_LIGHT` in `shield.js`) and the
-  music widget (`colors_widget.xml`) use the same coral.
+- **Monochrome: no accent colour** (`ui/theme/Color.kt`, the owner's choice of 26 Dec 2026, after
+  the logo's five-colour gradient read as confetti and a day of "one coral"). The logo (launcher
+  icon, the top bar's logo) and the pictures (thumbnails, covers, channel pictures and their
+  letter stand-ins) are the only colour; error, warning and success (`CrimsonError`,
+  `AmberWarning`, `EmeraldSafe`) keep theirs, and so do the colours YouTube draws in its own
+  pages. `primary` and `tertiary` are the text colour, `AccentOnBlack` #F1F1F1 on black and
+  `AccentOnCream` #0F0F0F on the cream, with `onPrimary` the background colour (#0F0F0F / the
+  cream #FCFAF4); every container and inverse colour is a neutral grey, and none equals primary
+  (SettingsPagesTest checks). `BrandAccent` (= primary) is what used to be the accent: switches
+  that are on, progress (thumbnails, downloads, the mini-player), sliders, the top-tab underline,
+  the update dot, filled buttons. Text on such a fill uses `onPrimary`; on `inverseSurface` (the
+  status banner) use `inverseOnSurface`, not primary. A state shown only by colour needs another
+  cue now: weight, a check, a filled icon, the label's words, YouTube's inverted chip (selected
+  chips and the speed sheet's selected preset: white with #0F0F0F text on black, #0F0F0F with
+  cream text on the cream). Values at a row's end ("Off", "1.5x", "Auto") are the secondary grey
+  (`onSurfaceVariant`, #AAAAAA / #606060), regular weight; links (`RowLink`, "Learn more", the
+  times in Ask's answers) are the text colour, medium weight and underlined; text buttons are the
+  text colour. `ui/components/FlareStyle.kt`: `Modifier.flareTint()` (content drawn, then primary
+  SrcAtop in an offscreen layer; only on the normal background and cards) and `FlareSwitch`
+  (Material's size and Switch semantics; on: a #F1F1F1 track with a black knob on black, a
+  #0F0F0F track with a cream knob on the cream; off: a #1F1F1F / #EFEEE8 track with a #757575 /
+  #7A7873 outline, 4:1 against the card; also in Library and the speed sheet); the names stay
+  from the gradient days. Dark Settings cards are `SettingsCardDark` #141414 without a shadow
+  (distinct from `surfaceVariant` #1A1A1A), the top bar plain black. The Ask star in the page
+  (`ASK_DARK` / `ASK_LIGHT` in `shield.js`: #f1f1f1 / #0f0f0f, a faint 12% / 8% disc) and in the
+  app (`FlareSparkle`) are the plain text colour; the SponsorBlock chip is white on its dark pill
+  (its Undo bold white, no blue); the music widget's play button (`colors_widget.xml`) is #F1F1F1
+  with a black icon at night and #0F0F0F with a white icon by day (`widget_preview.xml`, drawn
+  before Android 12, has fixed light colours). Left in colour on purpose: SponsorBlock's
+  category colours (the seek-bar marks and Settings' legend dots), the LIVE badge's red, the
+  Recap share picture (drawn as a poster in the logo's colours) and `LIKED_CSS`'s blue on
+  YouTube's Like button for a video liked in the app (its only cue there).
 - **The light theme's cream** (`#FCFAF4`, the owner's choice) is in three places that must match:
   `DaylightBg` in `ui/theme/Color.kt`, `CREAM` in `shield.js` (light m.youtube pages: the page
   background, found white once YouTube's styles apply, is turned cream with `html.ss-cream`),
@@ -624,7 +640,8 @@ installs on a phone over USB.
 - **Theme colours must not collide.** Material picks a surface's content colour by exact colour
   match (`contentColorFor`): a container colour equal to `surfaceVariant` got grey
   `onSurfaceVariant` text (the mini-player did). Keep `surfaceVariant` distinct from every
-  `surfaceContainer*`, or pass `contentColor` explicitly.
+  `surfaceContainer*`, and `primary` (the text colour since the app went monochrome) distinct
+  from every container, background and `inverseSurface`, or pass `contentColor` explicitly.
 - **Measuring on the emulator.** After hours of use the emulator ran short of memory (swap in use)
   and every video start got 1–2 s slower, for every build. Cold-boot it (`-no-snapshot-load`)
   before comparing builds, open a fixed link (VIEW intent) rather than "the first History item"
@@ -1189,6 +1206,18 @@ installs on a phone over USB.
   `#progressContainer`; drawn boxes are remembered (no whole-page query per heartbeat). Test videos:
   -NNCca97v98 (chapters: intro 39.9-45.8, sponsor 702-788.5), kJQP7kiw5Fk (non-music 0-21.8, also on
   YouTube Music).
+  **Previous after a skipped start** (found 2026-12-26). Previous restarts a song past its first
+  5 s (the app's `previous()`, and YouTube Music's own player, which reads the video's time the
+  same way), so a skip from 0:00 (to 0:21.8) made every Previous a restart. Where a skip that
+  began within 1 s of the start (or of where the last such skip landed) landed counts as the
+  start (`sponsorStartSkip`, `secondsFromStart`; cleared by Undo). Within 5 s of it, `previous()`
+  (every app path: notification, lock screen, widget, PiP) puts the time to 0 just before the
+  page's own previous runs (`rewindForPrevious`; in the app's WebView that is the player's
+  `previousVideo()`, which reads the video's time at once), so it goes to the song before; later
+  it restarts as always. YouTube Music's own `.previous-button` decides by the player's cached
+  time, which a seek changes only later (a rewind just before its click still restarted), so a
+  real click on it in that window is stopped at window capture and runs `previous()` instead;
+  other clicks stay YouTube Music's. `internals.previousStart()` shows it.
 - **Blocked channels and word filters** (`data/ContentFilter.kt`, `ui/screens/FilterSettings.kt`,
   shield.js section 19; the owner's choices, December 2026). "Block channel" is in every ⋮ menu the
   app draws; YouTube's own menus are not touched. Blocking a subscribed channel offers "Unsubscribe"
@@ -1659,7 +1688,24 @@ installs on a phone over USB.
   stuck (state -1, no media): neither its play nor `yt-navigate` to it loads it again, so
   `openInPage` of that song, the app's `play` / `togglePlay` and a real tap on the play button
   load it through `player.loadVideoById` (only a song held now or held at the switch, never
-  one still loading).
+  one still loading). Its `/youtubei/v1/next` had failed too, and `loadVideoById` fetches only
+  `/player`, so its Up next / Lyrics / Related tabs stayed a spinner (found 2026-12-26). YouTube
+  Music asks for `next` again only when its queue index changes (`zGb` in its queue service); a
+  `yt-navigate` to the song playing is ignored with an index and, without one, starts a new queue
+  (the song restarted, or the index pointed at another song). So `reloadStuckSong` also runs
+  `ensureMusicWatchNext`: 1.5 s later, if the song screen has no server answer for that song
+  (`playerPage.playerPageWatchNextResponse` with `trackingParams`), it asks through YouTube
+  Music's own `networkManager.fetch('/next', …)` with the queue item's watch endpoint (videoId,
+  playlistId, index, params, playlistSetVideoId) and dispatches the five actions its queue service
+  dispatches after its own answer (`SET_PLAYER_PAGE_WATCH_NEXT_RESPONSE`, `SET_PLAYER_OVERLAY`,
+  `SET_PLAYER_PAGE_WATCH_NEXT_METADATA`, `SET_PLAYER_PAGE_TABS`, `SET_PLAYER_PAGE_TABS_CONTENT`):
+  the queue and playback are not touched. Up to 4 tries 5 s apart while that song is shown;
+  `internals.watchNextFix()` shows how it went. Such a song is also a lone video to YouTube
+  Music's player: its `nextVideo()` / `previousVideo()` did nothing (the notification's Next after
+  a return), so while it is shown the app's `next()` / `previous()` press YouTube Music's own
+  `.next-button` / `.previous-button` (`songLoadedInPlace`), which go through its queue. (The
+  app's WebView has no `navigator.mediaSession`, so `next()` / `previous()` otherwise use the
+  player API.)
   While downloads stand in, the song screen is never shown: at the switch the downloads player
   covers it (`FallbackRule.coversSongScreen`), and `showMusicPage` / `expandPlayer` open the
   downloads player. A tap on Play or Next (bar, downloads player's own controls through a

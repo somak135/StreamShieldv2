@@ -2,7 +2,8 @@
 <!--
   The music widget's picture in the widget list before Android 12 (12+ draws
   layout/widget_music_preview instead): the strip in the light theme, song picture, title and
-  artist as bars, previous / play / next.
+  artist as bars, previous / play / next. Every colour is fixed (the light theme's; the play
+  button near-black with a white icon, as values/colors_widget.xml), so it reads in night mode too.
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="250dp"
@@ -38,7 +39,7 @@
             android:pathData="M6,6h2v12L6,18zM9.5,12l8.5,6L18,6z" />
     </group>
     <path
-        android:fillColor="@color/widget_accent_start"
+        android:fillColor="#0F0F0F"
         android:pathData="M196,14A18,18 0 1 1 195.99,14Z" />
     <group
         android:translateX="184"
