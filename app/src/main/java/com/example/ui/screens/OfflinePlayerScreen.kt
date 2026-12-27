@@ -108,7 +108,7 @@ fun OfflinePlayerScreen(
                             Icon(
                                 Icons.Default.Lyrics,
                                 contentDescription = if (lyricsOpen) LyricsTexts.CLOSE else LyricsTexts.BUTTON,
-                                tint = if (lyricsOpen) BrandAccent else MaterialTheme.colorScheme.onSurface
+                                tint = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
@@ -116,7 +116,7 @@ fun OfflinePlayerScreen(
                         Icon(
                             Icons.Default.Bedtime,
                             contentDescription = "Sleep timer",
-                            tint = if (sleepLabel.isNotBlank()) BrandAccent else MaterialTheme.colorScheme.onSurface
+                            tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
                     if (video.videoWidth > 0) {

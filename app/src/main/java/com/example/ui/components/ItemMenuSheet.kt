@@ -165,7 +165,6 @@ fun ItemMenuSheet(
                         SheetRow(
                             icon = if (inList) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
                             label = if (playlist.id == laterId) "Watch later" else playlist.name,
-                            highlighted = inList,
                             testTag = "menu_playlist_${playlist.id}"
                         ) { videoActions.togglePlaylist(video, playlist.id, inList, kind) }
                     }
@@ -222,7 +221,6 @@ private fun SheetRow(
     icon: ImageVector?,
     label: String,
     testTag: String,
-    highlighted: Boolean = false,
     onClick: () -> Unit
 ) {
     Row(
@@ -238,7 +236,7 @@ private fun SheetRow(
             Icon(
                 icon,
                 contentDescription = null,
-                tint = if (highlighted) BrandAccent else MaterialTheme.colorScheme.onSurface,
+                tint = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(24.dp)
             )
             Spacer(modifier = Modifier.width(20.dp))
