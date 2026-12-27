@@ -5274,14 +5274,14 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         _musicList.value = null
     }
 
-    /** A song's "Save to playlist" in YouTube Music's own ⋮ (the page, BrowserController): the app's sheet. */
+    /**
+     * A song's "Save to playlist": in YouTube Music's own ⋮ (the page, BrowserController) or in a
+     * song's ⋮ in the Music tab (Quick picks, Liked songs, a playlist). Opens the app's sheet.
+     */
     fun onMusicSave(song: DownloadTarget) {
         if (song.videoId.isBlank()) return
         _musicSaveTarget.value = song.copy(isMusic = true)
     }
-
-    /** "Save to playlist" in a song's ⋮ in the Music tab (Quick picks, Liked songs, a playlist). */
-    fun saveSongToPlaylist(song: DownloadTarget) = onMusicSave(song)
 
     fun closeMusicSave() {
         _musicSaveTarget.value = null
