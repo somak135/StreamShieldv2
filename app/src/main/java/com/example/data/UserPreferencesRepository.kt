@@ -173,7 +173,6 @@ data class ShieldPreferencesState(
      * One of [SleepRule.STILL_WATCHING_CHOICES], or another time (at least 15) from a backup.
      */
     val stillWatchingMinutes: Int = SleepRule.STILL_WATCHING_DEFAULT_MIN,
-    /** Remembered download quality: video height, 0 = audio only, -1 = ask each time. */
     val lastSmartRefreshAt: Long = 0L,
     val smartSummary: String = "",
     /** Starred subscriptions (channel ids): an extra boost in the Home tab's "For you", and upload alerts. */

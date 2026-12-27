@@ -141,8 +141,7 @@ class LibraryRepository(
      * watch record carries to the other devices), or null for a blank id. The row is written
      * afresh, so a video of local history watched again becomes an ordinary, synced one
      * ([WatchEntryEntity.localOnly]).
-     */
-    /**
+     *
      * [live]: a stream live now. It has no length and no resume point, so the entry keeps neither
      * (position, length and watched share 0, also clearing those an older build stored from the
      * live window): History lists it, "Continue watching" never does.
