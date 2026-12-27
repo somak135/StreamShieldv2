@@ -1742,6 +1742,14 @@ installs on a phone over USB.
   switches (`fallbackStartingUntil`, and the autoplay gap on the way back), or Android 12+ will
   not let the service back into the foreground from the background. A song paused in the middle
   (a call takes the audio) must not count as "should be playing".
+  Under YouTube Music's search, album, artist or home page (no id in the address, the song in its
+  player bar) the page names the song its player holds (`playerVideoId`, in `reportedVideoId`
+  and `playingVideoId`), also at the song's end and after YouTube Music moved on to a song whose
+  data never came. Named from the address or `details` alone, an ended song was blank and a
+  moved-on one the last song at 0:00 with no length, so downloaded songs never stood in there
+  (found 2026-12-26). The hold, the stuck-song reload and the Up next fill follow the same id,
+  so a return with a search page showing resumes the right song and fills its Up next (checked
+  on Test_Phone_B, 26 Dec 2026).
 - **Downloads.** Stream URLs expire and some need the client's user agent; `RangeFetcher` and
   `OfflineDownloader` handle that. Do not reintroduce placeholder or sample-video fallbacks.
 - **Library sync** (`sync/`, Settings → Sync, December 2026). [sync/SPEC.md](sync/SPEC.md) is the

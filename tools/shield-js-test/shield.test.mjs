@@ -5232,6 +5232,48 @@ console.log('Downloaded songs playing instead: the page is held silent');
 }
 
 // ---------------------------------------------------------------------------------------------
+console.log('YouTube Music: the song in the player bar under a search page is the one reported');
+{
+    // YouTube Music's search (album, artist, home) page shows while the song plays in its player
+    // bar: no id in the address. The state names the song its player holds, also at the song's
+    // end and after YouTube Music moved on to a song whose data never comes (no connection), so
+    // the app can let downloaded songs stand in.
+    const { context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45');
+    const stateNow = async () => {
+        await page.evaluate(() => window.__streamShield.reportState());
+        return lastState(page);
+    };
+    await page.evaluate(async () => {
+        window.__playerId = 'abc123def45';
+        document.getElementById('movie_player').getVideoData = () => ({ video_id: window.__playerId });
+        history.pushState({}, '', '/search?q=abba');
+        await document.querySelector('video').play();
+    });
+    await sleep(300);
+    let s = await stateNow();
+    check('search page, song playing: the song is named', s.videoId === 'abc123def45' && s.playing === true && s.url.includes('/search'), s);
+    await page.evaluate(async () => {
+        const v = document.querySelector('video');
+        v.currentTime = v.duration - 0.2;
+        await v.play();
+    });
+    await page.waitForFunction(() => document.querySelector('video').ended, null, { timeout: 5000 });
+    s = await stateNow();
+    check('search page, song ended: still named, as ended (was blank)', s.videoId === 'abc123def45' && s.ended === true && s.playing === false, s);
+    // YouTube Music moves on offline: its player takes the next id, the song's data never comes.
+    await page.evaluate(() => {
+        window.__playerId = 'nextSong001';
+        const v = document.querySelector('video');
+        v.removeAttribute('src');
+        v.load();
+    });
+    s = await stateNow();
+    check('search page, moved on without data: the next song is named, not started, no length',
+        s.videoId === 'nextSong001' && s.pos === 0 && s.ended === false && s.playing === false && s.lengthSec === 0, s);
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
 console.log('Held: YouTube Music stays on its song, a real tap ends the hold');
 {
     // YouTube Music's queue store (its queue service's `store`, a Redux store) and player API,

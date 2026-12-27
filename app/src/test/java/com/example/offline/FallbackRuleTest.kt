@@ -155,4 +155,18 @@ class FallbackRuleTest {
         assertEquals(false, FallbackRule.expectsPlayback("cur", "cur", 200, true, false, returningTo = ""))
         assertEquals(false, FallbackRule.expectsPlayback("cur", "cur", 83, false, true, returningTo = "q2"))
     }
+
+    @Test
+    fun `a song in the player bar under a search page switches like one on its own page`() {
+        // shield.js names the song YouTube Music's player holds when the address has none (a
+        // search, album, artist or home page shows). The song ended there: named, as ended.
+        assertEquals(true, FallbackRule.expectsPlayback("cur", "cur", 200, reachedEnd = true, autoplayGoesOn = true, returningTo = ""))
+        // Without a connection the switch follows 1.5 s later, as on the song's own page.
+        assertEquals(FallbackTrigger.NO_CONNECTION, FallbackRule.trigger(now, false, web(false), now - 1_500))
+        // YouTube Music moved on: its player names the next song, not started, no length.
+        assertEquals(true, FallbackRule.expectsPlayback("next", "cur", 0, reachedEnd = false, autoplayGoesOn = true, returningTo = ""))
+        // What was reported before: the last song at 0:00 with no length, which looked like a
+        // song paused at its start and never switched.
+        assertEquals(false, FallbackRule.expectsPlayback("cur", "cur", 0, reachedEnd = false, autoplayGoesOn = true, returningTo = ""))
+    }
 }

@@ -3593,7 +3593,7 @@
         // YouTube Music's own play does nothing on a song that failed while held: loaded again.
         if (target === 'play') {
             setTimeout(function () {
-                if (heldSongStuck(true)) reloadStuckSong(currentVideoId(), 0);
+                if (heldSongStuck(true)) reloadStuckSong(playingVideoId(), 0);
             }, PLAY_TAP_CHECK_MS);
         }
     }
@@ -3632,8 +3632,10 @@
     // play() right after its open ('same') would load it a second time, from 0:00.
     var SONG_RELOAD_QUIET_MS = 5000;
     var songReloaded = { id: '', at: 0 };
+    // The song is the one the page's player holds (playingVideoId): YouTube Music's search, album
+    // or artist page can show while it sits in the player bar.
     function heldSongStuck(wasHold) {
-        var id = currentVideoId();
+        var id = playingVideoId();
         if (!id) return false;
         if (songReloaded.id === id && Date.now() - songReloaded.at < SONG_RELOAD_QUIET_MS) return false;
         return (wasHold || id === holdStats.song) && musicSongStuck();
@@ -3644,7 +3646,7 @@
         if (heldSongStuck(wasHold)) {
             var at = 0;
             try { at = Math.floor((v && v.currentTime) || 0); } catch (e) {}
-            if (reloadStuckSong(currentVideoId(), at)) return;
+            if (reloadStuckSong(playingVideoId(), at)) return;
         }
         resumeVideo(v);
     }
@@ -3731,7 +3733,7 @@
     function checkMusicWatchNext() {
         watchNextFix.timer = 0;
         var id = watchNextFix.id;
-        if (!id || currentVideoId() !== id) { watchNextFix.last = 'moved on'; return; }
+        if (!id || playingVideoId() !== id) { watchNextFix.last = 'moved on'; return; }
         var app = document.querySelector('ytmusic-app');
         var inst = app && (app.inst || app);
         var store = musicQueueStore();
@@ -3767,7 +3769,7 @@
         if (!answer || typeof answer.then !== 'function') { watchNextFix.failed++; return retryMusicWatchNext('no request'); }
         answer.then(function (resp) {
             // Meanwhile another song, or YouTube Music's own answer came.
-            if (currentVideoId() !== id || watchNextFix.id !== id) { watchNextFix.last = 'moved on'; return; }
+            if (playingVideoId() !== id || watchNextFix.id !== id) { watchNextFix.last = 'moved on'; return; }
             if (musicWatchNextHas(store, id)) { watchNextFix.last = 'came by itself'; return; }
             var e = resp && resp.currentVideoEndpoint && resp.currentVideoEndpoint.watchEndpoint;
             if (!resp || !resp.contents || (e && e.videoId && e.videoId !== id)) {
@@ -4034,11 +4036,17 @@
         return Math.round(posAnchor.ms + Math.max(0, now - posAnchor.at) * posAnchor.rate);
     }
 
-    // The video id reportState names (YouTube Music's address often has none: the song playing).
+    // The video id reportState names. YouTube Music's address often has none (its search, album,
+    // artist or home page shows while the song plays in its player bar): then the song its player
+    // holds (playerVideoId), also at the song's end. Under such a page `details` alone named
+    // no song at a song's end, and after YouTube Music moved on without a connection (the next
+    // song's data never comes) it went on naming the last song, at 0:00 with no length: the app
+    // never saw the next song fail to start, and downloaded songs did not stand in (found
+    // 2026-12-26; on the song's own page the address names the new song and it worked).
     function reportedVideoId(video) {
         var id = currentVideoId();
-        if (!id && isMusicSite() && details && video && !video.ended) id = details.videoId;
-        return id;
+        if (id || !isMusicSite() || !details || !video) return id;
+        return playerVideoId() || (video.ended ? '' : details.videoId);
     }
 
     // The video whose position the element holds: the one named now if it was loaded for it or
@@ -5627,7 +5635,7 @@
     var songLoadedInPlace = '';
     function loadedInPlace() {
         if (!songLoadedInPlace || !isMusicSite()) return false;
-        if (songLoadedInPlace === currentVideoId()) return true;
+        if (songLoadedInPlace === playingVideoId()) return true;
         songLoadedInPlace = '';
         return false;
     }
@@ -5721,9 +5729,14 @@
         return location.hostname === 'music.youtube.com';
     }
 
-    // On YouTube Music the address often has no video id (the song plays under another page).
+    // On YouTube Music the address often has no video id (the song plays under another page):
+    // the song its player holds. The player takes the next song's id as soon as YouTube Music
+    // moves on, before that song's data and also when its data never comes (measured, section
+    // 16), while `details` is the last song whose data came.
     function playingVideoId() {
-        return currentVideoId() || (isMusicSite() && details ? details.videoId : '');
+        var id = currentVideoId();
+        if (id || !isMusicSite()) return id;
+        return playerVideoId() || (details ? details.videoId : '');
     }
 
     function nextVideoUrl(info) {
@@ -5890,7 +5903,9 @@
         // (a full page load, the warm-up) is left to finish. A list in the address is not
         // compared: the app's return names the stand-in queue's list, which the address may lack,
         // and a navigation cannot load a stuck song.
-        if (id === currentVideoId() && !(openWatch && openWatch.id === id) && heldSongStuck(false) && reloadStuckSong(id, start)) {
+        // The song may sit in YouTube Music's player bar under a search or album page (no id in
+        // the address): the song its player holds counts (playingVideoId).
+        if (id === playingVideoId() && !(openWatch && openWatch.id === id) && heldSongStuck(false) && reloadStuckSong(id, start)) {
             userPaused = false;
             return 'same';
         }
