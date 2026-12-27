@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   The music widget (widget/MusicWidget.kt) in the app's light theme: the cream (DaylightBg, also
-  in colors_window.xml and shield.js), YouTube's text greys and the app's accent for the cream
-  (CoralLight in ui/theme/Color.kt). values-night has the dark theme's. The widget follows the
-  phone's light or dark mode (the home screen draws it).
+  in colors_window.xml and shield.js), YouTube's text greys, and the play button in the app's
+  monochrome (AccentOnCream in ui/theme/Color.kt: near-black with a white icon; no accent
+  colour since 26 Dec 2026). values-night has the dark theme's. The widget follows the phone's
+  light or dark mode (the home screen draws it).
 -->
 <resources>
     <color name="widget_background">#FCFAF4</color>
@@ -11,8 +12,8 @@
     <color name="widget_text_secondary">#606060</color>
     <!-- Behind the song's picture while it loads (DaylightSurfaceVariant). -->
     <color name="widget_art_placeholder">#EFEEE8</color>
-    <!-- The play button: the app's one accent, solid (CoralLight; both ends the same). -->
-    <color name="widget_accent_start">#C63E2F</color>
-    <color name="widget_accent_end">#C63E2F</color>
+    <!-- The play button: the text colour, solid (AccentOnCream; both ends the same). -->
+    <color name="widget_accent_start">#0F0F0F</color>
+    <color name="widget_accent_end">#0F0F0F</color>
     <color name="widget_on_accent">#FFFFFF</color>
 </resources>

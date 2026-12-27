@@ -4828,7 +4828,7 @@
         '#ss-sb-chip.ss-on { display: inline-flex; }',
         '#ss-sb-chip:active { background: rgba(70, 70, 70, 0.9); }',
         '#ss-sb-chip .ss-sb-text { overflow: hidden; text-overflow: ellipsis; }',
-        '#ss-sb-chip .ss-sb-action { font-weight: 700; color: #3ea6ff; }',
+        '#ss-sb-chip .ss-sb-action { font-weight: 700; color: #fff; }',
         '#ss-sb-chip .ss-sb-action:empty { display: none; }',
         '#ss-sb-chip svg { width: 20px; height: 20px; fill: currentColor; flex: none; margin-right: -4px; }',
         '#ss-sb-chip.ss-sb-undo svg { display: none; }',
@@ -7024,27 +7024,26 @@
     var ASK_ICON = 'M12 2Q13 11 22 12Q13 13 12 22Q11 13 2 12Q11 11 12 2Z';
     var SVG_NS = 'http://www.w3.org/2000/svg';
 
-    // Its look (the owner's choice, December 2026), so it stands out among YouTube's outline
-    // icons as YouTube marks its own AI buttons (a sparkle on a soft gradient wash):
-    // - the star is filled with the app's one accent, the coral (solid since 26 Dec 2026, "One
-    //   coral"; it was the logo's gradient), like the app's flareTint (#ss-ask-flare, built in
-    //   markAskButton; its five stops now all name the same colour). The fill names currentColor as its
-    //   fallback, and the stops are currentColor until this sheet styles them, so the star never
-    //   disappears (today's plain star at worst);
-    // - a disc of the same colours behind it (::before, under the icon in the isolated button),
-    //   20% strong on the cream and 30% on black, like YouTube's AI washes and the app's
-    //   flareBackground. 36 px, or 40 px (YouTube's own AI disc) when the button is that big
-    //   (--ss-disc, from the Share button's box);
+    // Its look (the owner's choices, December 2026; monochrome since 26 Dec 2026, as the app):
+    // - the star is filled with the plain text colour, like the app's ✦ (FlareSparkle) and the
+    //   other icons: it was the logo's gradient, then the coral (#ss-ask-flare, built in
+    //   markAskButton, stays; its five stops all name the same colour). The fill names
+    //   currentColor as its fallback, and the stops are currentColor until this sheet styles
+    //   them, so the star never disappears;
+    // - a faint neutral disc of the same colour behind it (::before, under the icon in the
+    //   isolated button), 8% on the cream and 12% on black, about YouTube's own grey button
+    //   washes. 36 px, or 40 px (YouTube's own AI disc) when the button is that big (--ss-disc,
+    //   from the Share button's box);
     // - the button keeps Share's exact box (the disc is absolutely placed, the rest are colours
     //   and transforms), so YouTube's row (compactify, below) sees no change;
-    // - colours for the page's theme: the deeper coral on the cream (the default), the bright
-    //   one on black (html.ss-black), and a dark page not marked yet follows prefers-color-scheme (the
+    // - colours for the page's theme: #0f0f0f on the cream (the default), #f1f1f1 on black
+    //   (html.ss-black), and a dark page not marked yet follows prefers-color-scheme (the
     //   WebView follows the app's theme);
     // - a press doubles the wash and shrinks the star a little: the copy has none of YouTube's
     //   own tap feedback (its listeners are not cloned);
     // - the entrance (ss-ask-pending, then ss-ask-intro) is explained at checkAskIntro.
-    var ASK_LIGHT = '--ss-f1: #c63e2f; --ss-f2: #c63e2f; --ss-f3: #c63e2f; --ss-f4: #c63e2f; --ss-f5: #c63e2f; --ss-wash: .2;';
-    var ASK_DARK = '--ss-f1: #ff7458; --ss-f2: #ff7458; --ss-f3: #ff7458; --ss-f4: #ff7458; --ss-f5: #ff7458; --ss-wash: .3;';
+    var ASK_LIGHT = '--ss-f1: #0f0f0f; --ss-f2: #0f0f0f; --ss-f3: #0f0f0f; --ss-f4: #0f0f0f; --ss-f5: #0f0f0f; --ss-wash: .08;';
+    var ASK_DARK = '--ss-f1: #f1f1f1; --ss-f2: #f1f1f1; --ss-f3: #f1f1f1; --ss-f4: #f1f1f1; --ss-f5: #f1f1f1; --ss-wash: .12;';
     var ASK_EASE = 'cubic-bezier(.05, 0, 0, 1)';    // emphasized decelerate (Motion.kt)
     var ASK_CSS = [
         '#ss-ask-button { position: relative; isolation: isolate; ' + ASK_LIGHT + ' }',

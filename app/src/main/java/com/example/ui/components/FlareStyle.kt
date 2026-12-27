@@ -2,14 +2,12 @@ package com.example.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -19,36 +17,31 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.graphics.luminance
 import com.example.ui.theme.SwitchOffOutlineDark
 import com.example.ui.theme.SwitchOffOutlineLight
 import com.example.ui.theme.SwitchOffTrackDark
 import com.example.ui.theme.SwitchOffTrackLight
 
 /*
- * The app's accent in one place ("One coral", the owner's choice of 26 Dec 2026). Until then
- * every coloured piece (links, values, buttons, switches) was painted with the logo's gradient;
- * now they are one solid coral, the theme's primary, and the logo is the only gradient left. The
- * names stay (flareTint has about 50 uses); icons and titles in Settings are no longer tinted at
- * all (plain text colour, as in the YouTube app).
+ * What used to be the app's accent, in one place. The pieces were painted with the logo's
+ * gradient, then (26 Dec 2026, "One coral") one solid coral; since the same day the app is
+ * monochrome (the owner's choice): the theme's primary is the plain text colour, so these helpers
+ * draw in near-white on black and near-black on the cream. The names stay from the gradient days
+ * (flareTint has about 50 uses).
  */
 
-/** The accent's colours, kept as a list for the few that drew a gradient: one solid colour now. */
-val flareColors: List<Color>
-    @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.primary.let { listOf(it, it) }
-
 /**
- * Paints what this element draws (a link, a value, a check mark) in the accent: the content is
- * drawn in a layer of its own, then the colour over it only where it drew (SrcAtop). The
- * content's own colour does not matter, as long as it is opaque.
+ * Paints what this element draws (a text button's label, a check mark) in the theme's primary, the
+ * text colour: the content is drawn in a layer of its own, then the colour over it only where it
+ * drew (SrcAtop). The content's own colour does not matter, as long as it is opaque. Only on the
+ * normal background and cards: on an inverted or coloured fill use that fill's content colour.
  */
 @Composable
 fun Modifier.flareTint(): Modifier {
@@ -61,16 +54,13 @@ fun Modifier.flareTint(): Modifier {
         }
 }
 
-/** A faint wash of the accent behind a selected option. */
-@Composable
-fun Modifier.flareBackground(shape: Shape, alpha: Float = 0.2f): Modifier =
-    this.background(MaterialTheme.colorScheme.primary.copy(alpha = alpha), shape)
-
 /**
- * A switch in the accent: on, a solid coral track and a white knob; off, a dark (or cream) track
- * with an outline and a small knob that keep 3:1 or more against the card (Material's outline was
- * 2:1 on black). Material's size (52 x 32 dp, a 48 dp touch target) and semantics (a toggleable
- * with the Switch role, so tests and TalkBack see a switch).
+ * A switch. On: a track in the text colour (#F1F1F1 on black, #0F0F0F on the cream) with a knob in
+ * the background's colour (`onPrimary`: black, or the cream), as the YouTube app's switches are
+ * neutral. Off: a dark (or cream) track with an outline and a small knob that keep 3:1 or more
+ * against the card (Material's outline was 2:1 on black). Material's size (52 x 32 dp, a 48 dp
+ * touch target) and semantics (a toggleable with the Switch role, so tests and TalkBack see a
+ * switch).
  */
 @Composable
 fun FlareSwitch(
@@ -80,6 +70,7 @@ fun FlareSwitch(
     enabled: Boolean = true
 ) {
     val onTrack = MaterialTheme.colorScheme.primary
+    val onKnob = MaterialTheme.colorScheme.onPrimary
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val offTrack = if (dark) SwitchOffTrackDark else SwitchOffTrackLight
     val outline = if (dark) SwitchOffOutlineDark else SwitchOffOutlineLight
@@ -115,7 +106,7 @@ fun FlareSwitch(
                     if (progress > 0f) drawRoundRect(onTrack, cornerRadius = radius, alpha = progress)
                     val knob = (8.dp + (12.dp - 8.dp) * progress).toPx()
                     val x = 16.dp.toPx() + (size.width - 32.dp.toPx()) * progress
-                    drawCircle(lerp(outline, Color.White, progress), knob, Offset(x, size.height / 2f))
+                    drawCircle(lerp(outline, onKnob, progress), knob, Offset(x, size.height / 2f))
                 }
         )
     }

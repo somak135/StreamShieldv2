@@ -596,7 +596,9 @@ private fun ActionRow(
         headlineContent = {
             Text(
                 label,
-                color = if (!enabled) MaterialTheme.colorScheme.onSurfaceVariant else if (highlighted) BrandAccent else MaterialTheme.colorScheme.onSurface
+                color = if (!enabled) MaterialTheme.colorScheme.onSurfaceVariant else if (highlighted) BrandAccent else MaterialTheme.colorScheme.onSurface,
+                // Monochrome: the state also shows in the weight (and the filled icon, the label's words).
+                fontWeight = if (highlighted && enabled) FontWeight.Medium else null
             )
         },
         leadingContent = { Icon(icon, contentDescription = null, tint = if (highlighted) BrandAccent else MaterialTheme.colorScheme.onSurfaceVariant) },

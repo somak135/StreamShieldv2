@@ -1457,6 +1457,14 @@ console.log('SponsorBlock: categories, Skip / Button / Off, Undo, seek-bar marks
     check('Skip: an Undo chip shows on the video ("Skipped sponsor" + "Undo")',
         c && c.on && c.kind === 'undo' && c.text === 'Skipped sponsorUndo' && c.label === 'Undo: Skipped sponsor' &&
         c.host === 'player-container-id', c);
+    // Monochrome (26 Dec 2026): the chip's action is white bold text on the dark chip, no blue.
+    const actionLook = await page.evaluate(() => {
+        const a = document.querySelector('#ss-sb-chip .ss-sb-action');
+        const s = getComputedStyle(a);
+        return { color: s.color, weight: s.fontWeight, chip: getComputedStyle(document.getElementById('ss-sb-chip')).color };
+    });
+    check('Skip: the chip\'s Undo is white and bold, as its text (no accent colour)',
+        actionLook.color === 'rgb(255, 255, 255)' && actionLook.weight === '700' && actionLook.chip === 'rgb(255, 255, 255)', actionLook);
 
     // Undo: back to the start, and not skipped again in this viewing.
     await page.click('#ss-sb-chip');
@@ -3244,10 +3252,10 @@ const askLook = (page) => page.evaluate(() => {
         intro: window.__streamShield.internals.askIntro()
     };
 });
-// The app's one accent ("One coral", 26 Dec 2026): every stop the same coral, the deeper one on
-// the cream (CoralLight) and the bright one on black (CoralDark). It was the logo's gradient.
-const LIGHT_FLARE = Array(5).fill('rgb(198, 62, 47)');
-const DARK_FLARE = Array(5).fill('rgb(255, 116, 88)');
+// Monochrome (26 Dec 2026, as the app): every stop the plain text colour, #0f0f0f on the cream and
+// #f1f1f1 on black. It was the logo's gradient, then the coral.
+const LIGHT_FLARE = Array(5).fill('rgb(15, 15, 15)');
+const DARK_FLARE = Array(5).fill('rgb(241, 241, 241)');
 const sameList = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // Waits for the ✦'s entrance and returns what it looked like as it started.
 const awaitIntro = (page, timeout = 5000) => page.waitForFunction(() => {
@@ -3299,7 +3307,7 @@ console.log('Ask about this video: the ✦ button');
         look.star.opacity === '0' && look.disc.opacity === '0' && look.intro.how === '', look);
     check('the star is filled with the accent (#ss-ask-flare), the text colour as its fallback',
         /^url\("?#ss-ask-flare"?\) rgb\(15, 15, 15\)$/.test(look.fill) && look.fillAttr === 'url(#ss-ask-flare) currentColor', look.fill);
-    check('the star is the deeper coral on the cream (the default)', sameList(look.stops, LIGHT_FLARE) &&
+    check('the star is near-black on the cream (the default; no accent colour)', sameList(look.stops, LIGHT_FLARE) &&
         sameList(look.offsets, ['0', '0.25', '0.5', '0.75', '1']), look.stops);
     check('a disc behind the star: 40 px round on a 40 px button, under the icon', look.disc.width === '40px' &&
         look.disc.height === '40px' && look.disc.radius === '50%' && look.disc.z === '-1' && look.disc.content === '""', look.disc);
@@ -3331,7 +3339,7 @@ console.log('Ask about this video: the ✦ button');
         root.classList.remove('ss-black');
         return { black };
     });
-    check('on a black page (html.ss-black) the bright coral', sameList(themes.black, DARK_FLARE), themes);
+    check('on a black page (html.ss-black) the star is near-white', sameList(themes.black, DARK_FLARE), themes);
     await page.emulateMedia({ colorScheme: 'dark' });
     const unmarked = await page.evaluate(() => {
         const stops = () => Array.from(document.querySelectorAll('#ss-ask-flare stop')).map((s) => getComputedStyle(s).stopColor);
@@ -3342,7 +3350,7 @@ console.log('Ask about this video: the ✦ button');
         return { dark, cream };
     });
     await page.emulateMedia({ colorScheme: 'light' });
-    check('a dark page not marked yet follows prefers-color-scheme; a cream page keeps the deeper coral',
+    check('a dark page not marked yet follows prefers-color-scheme; a cream page keeps near-black',
         sameList(unmarked.dark, DARK_FLARE) && sameList(unmarked.cream, LIGHT_FLARE), unmarked);
     await page.evaluate(() => { window.__bridgeLog.length = 0; document.getElementById('ss-ask-button').click(); });
     const log = await page.evaluate(() => ({ asks: window.__bridgeLog.filter((e) => e[0] === 'ask'), rowClicks: window.__rowClicks }));
@@ -3395,8 +3403,8 @@ console.log("Ask about this video: the ✦'s entrance and press");
     check('the star twinkles and the disc grows in', first && first.star === 'ss-ask-twinkle' && first.disc === 'ss-ask-wash', first);
     await sleep(800);
     const rest = await askLook(page);
-    check('then it rests: no classes left, the star shown, the wash 20% on the cream', sameList(rest.classes, []) &&
-        rest.star.opacity === '1' && rest.star.animation === 'none' && rest.disc.opacity === '0.2' && rest.intro.how === 'twinkle', rest);
+    check('then it rests: no classes left, the star shown, a faint neutral wash, 8% on the cream', sameList(rest.classes, []) &&
+        rest.star.opacity === '1' && rest.star.animation === 'none' && rest.disc.opacity === '0.08' && rest.intro.how === 'twinkle', rest);
     await page.hover('#ss-ask-button');
     await page.mouse.down();
     await sleep(250);
@@ -3404,9 +3412,9 @@ console.log("Ask about this video: the ✦'s entrance and press");
     await page.mouse.up();
     await sleep(250);
     const released = await askLook(page);
-    check('a press shows: the wash doubles and the star shrinks a little', pressed.disc.opacity === '0.4' &&
+    check('a press shows: the wash doubles and the star shrinks a little', pressed.disc.opacity === '0.16' &&
         /^matrix\(0\.88, 0, 0, 0\.88/.test(pressed.star.transform), pressed);
-    check('and goes back when released', released.disc.opacity === '0.2' && released.star.transform === 'none', released);
+    check('and goes back when released', released.disc.opacity === '0.08' && released.star.transform === 'none', released);
     const dark = await page.evaluate(async () => {
         document.documentElement.classList.add('ss-black');
         await new Promise((r) => setTimeout(r, 250));    // the wash eases to its new strength
@@ -3414,7 +3422,7 @@ console.log("Ask about this video: the ✦'s entrance and press");
         document.documentElement.classList.remove('ss-black');
         return o;
     });
-    check('the wash is 30% on black', dark === '0.3', dark);
+    check('the wash is 12% on black', dark === '0.12', dark);
     // A refit (YouTube's row measured again): the ✦ is put in again, without a second entrance.
     await page.evaluate(() => { document.getElementById('ss-ask-button').remove(); window.__streamShield.setConfig({}); });
     const refit = await askLook(page);
@@ -3481,7 +3489,7 @@ console.log('Ask about this video: the ✦ with less motion (prefers-reduced-mot
     await page.evaluate(() => window.__streamShield.setConfig({}));
     const look = await askLook(page);
     check('shown at once, no waiting', look && sameList(look.classes, []) && look.star.opacity === '1' &&
-        look.disc.opacity === '0.2' && look.intro.how === 'less motion', look);
+        look.disc.opacity === '0.08' && look.intro.how === 'less motion', look);
     check('the disc fits a smaller button (32 px)', look && look.disc.width === '32px' && look.disc.height === '32px', look && look.disc);
     await page.evaluate(() => document.querySelector('video').play());
     await sleep(1200);
@@ -3501,7 +3509,7 @@ console.log('Ask about this video: the ✦ with less motion (prefers-reduced-mot
     await sleep(250);
     const pressed = await askLook(page);
     await page.mouse.up();
-    check('a press still shows (the wash), without movement', pressed.disc.opacity === '0.4' && pressed.star.transform === 'none', pressed);
+    check('a press still shows (the wash), without movement', pressed.disc.opacity === '0.16' && pressed.star.transform === 'none', pressed);
     await context.close();
 }
 
