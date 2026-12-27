@@ -4,7 +4,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -24,7 +23,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -72,7 +70,7 @@ import com.example.data.formatDuration
 import com.example.ui.theme.BrandAccent
 
 // Pieces laid out like the YouTube and YouTube Music Android apps (full-width feed cards, the
-// top bar, the tabs under it, the search screen).
+// top bar, the search screen).
 
 /** Top bar: the app's mark and [title] on the left, [actions] on the right. */
 @Composable
@@ -99,43 +97,6 @@ fun AppTopBar(title: String, modifier: Modifier = Modifier, actions: @Composable
             modifier = Modifier.weight(1f)
         )
         actions()
-    }
-}
-
-/** Text tabs under the top bar, the selected one underlined (YouTube's Home · Subs · …). */
-@Composable
-fun TopTabs(titles: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        titles.forEachIndexed { i, title ->
-            val on = i == selected
-            Column(
-                modifier = Modifier
-                    .clickable { onSelect(i) }
-                    .padding(horizontal = 10.dp)
-                    .testTag("top_tab_$i"),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
-                    color = if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
-                )
-                Box(
-                    modifier = Modifier
-                        .height(3.dp)
-                        .width(if (on) 24.dp else 0.dp)
-                        .background(BrandAccent, RoundedCornerShape(2.dp))
-                )
-            }
-        }
     }
 }
 
