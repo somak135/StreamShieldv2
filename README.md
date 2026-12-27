@@ -18,10 +18,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/player.jpg" width="190" alt="A video playing, its description open, with the app's bar below">
-  <img src="docs/screenshots/floating.jpg" width="190" alt="A video playing in the floating mini-player over search results, in the dark theme">
-  <img src="docs/screenshots/download.jpg" width="190" alt="Choosing a download quality, in the dark theme">
-  <img src="docs/screenshots/ask.jpg" width="190" alt="Ask about this video: a summary of the film with times to tap">
+  <img src="docs/screenshots/home.jpg" width="190" alt="Home in the dark theme: the FTATube top bar, topic chips and For you, with a video playing in the floating mini-player">
+  <img src="docs/screenshots/player.jpg" width="190" alt="A Blender Studio film playing in the dark theme, its description open, with the app's bar below">
+  <img src="docs/screenshots/music.jpg" width="190" alt="The Music tab in the dark theme: mood chips, Speed dial and Quick picks">
+  <img src="docs/screenshots/settings.jpg" width="190" alt="Settings in the light theme: a list of pages from Ad shield to Diagnostics">
 </p>
 
 FTATube plays YouTube and YouTube Music without the ads. Videos carry on with the screen off or
@@ -65,6 +65,7 @@ setting is.
 - Liked songs and your own music playlists, played in YouTube Music's queue.
 - Smart downloads keep about 1 GB of your music on the phone and refresh it daily on Wi-Fi.
   When the connection drops mid-song, downloaded songs take over.
+- Songs show their cover on the lock screen player and in the notification.
 - A home-screen widget with the cover and previous, play and next.
 - Music Recap: your month or year in minutes, top songs and top artists, counted on the phone.
 
@@ -212,12 +213,11 @@ For people who work on it:
 - [ZXing](https://github.com/zxing/zxing) and
   [ZXing Android Embedded](https://github.com/journeyapps/zxing-android-embedded) for drawing
   and scanning sync codes.
-- The screenshots show the Blender Foundation's open movies (*Big Buck Bunny*, *Tears of Steel*,
-  *Spring*, *Singularity* and others), © Blender Foundation, released under Creative Commons
-  licences: *Big Buck Bunny* and *Tears of Steel* under
-  [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), *Spring* under
-  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-  The summary in the Ask screenshot was written by Gemini.
+- The Home and video screenshots show Blender Studio's open movies *Spring* and *Sprite Fright*,
+  © Blender Foundation, released under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), and its *Project Gold* production
+  logs. The Music screenshot shows YouTube Music's own suggestions, whose pictures belong to
+  their artists and labels.
 
 FTATube is an independent personal project. It is not made by, affiliated with or endorsed by
 YouTube or Google. YouTube and YouTube Music are trademarks of Google LLC.

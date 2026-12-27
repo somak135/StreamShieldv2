@@ -113,7 +113,8 @@ The tab has a speed dial, quick picks, mixes, radios and YouTube Music's own hom
 compass opens
 Explore: new releases, charts, moods and genres, podcasts. Songs play in YouTube Music, whose
 radio carries on after them. The tab's search remembers your recent music searches (on this
-phone only, apart from Home's YouTube searches) and suggests as you type.
+phone only, apart from Home's YouTube searches) and suggests as you type. Songs show their cover
+on the lock screen player and in the notification.
 
 ### Song likes
 
@@ -223,8 +224,9 @@ made. More in [INSTALL.md](INSTALL.md#updating).
 
 ### Theme
 
-Choose light, dark or match the phone in **Settings** → **General** → **Theme**. The light theme is a
-soft cream and the dark theme is pure black, and YouTube's pages follow.
+Choose light, dark or match the phone in **Settings** → **General** → **Theme**. The app is black
+and white: only the logo and the videos and pictures have colour. The light theme keeps its soft
+cream background and the dark theme is pure black, and YouTube's pages follow.
 
 ### A bad connection
 

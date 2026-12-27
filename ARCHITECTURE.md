@@ -320,7 +320,7 @@ apply). Bridge methods run on a background thread; the controllers post to the m
   hour; `SponsorCategories.kt`: the categories, their modes (Skip / Button / Off; the highlight
   Show / Off) and defaults, `SponsorEvent` and `SponsorDiagnostics`. `data/ContentFilter.kt`: blocked
   channels and word filters as one matcher (the app's lists are filtered with it in MainActivity;
-  `ui/screens/FilterSettings.kt` is Settings → Filters).
+  `ui/screens/FilterSettings.kt` is Settings → Shorts & filters).
 - `ReturnDislikeClient.kt`: "Show dislike count" (off by default): `GET
   returnyoutubedislikeapi.com/votes?videoId=` for the video on the player page and the Short on
   screen in the Shorts tab (the ViewModel asks only while the app is in front and not in PiP,
@@ -329,7 +329,7 @@ apply). Bridge methods run on a background thread; the controllers post to the m
   `setDislikes`.
 
 ### `lyrics/` (synced lyrics)
-Settings → Playback → Synced lyrics (on by default). Looked up only when the Lyrics sheet opens,
+Settings → Music & downloads → Synced lyrics (on by default). Looked up only when the Lyrics sheet opens,
 plus once when a music download finishes.
 - `LyricsFinder.kt`: the rule order (LRCLIB `/api/get`, then `/api/search`, then YouTube Music's
   timed lyrics, then plain lyrics) over a `LyricsHttp` interface (`OkLyricsHttp`: LRCLIB's
@@ -392,9 +392,10 @@ video.
   tab: downloads, continue watching, history, Watch later, Liked, playlists; the gear at the top
   right opens Settings), `DownloadsScreen`, `BrowserScreen` (player page: the WebView, the
   opening-video placeholder, the pull indicator and the player control bar: minimize, save,
-  download, speed), `BrowsePageScreen`, `OfflinePlayerScreen` and `SettingsScreen` (cards of
-  `SettingRows`: Ad shield, Playback, Appearance, Downloads, Ask, Backup &
-  restore, then Diagnostics folded into one row with a Copy button; reached from the You tab's
+  download, speed), `BrowsePageScreen`, `OfflinePlayerScreen` and `SettingsScreen` (a list of
+  pages in three groups, `SETTINGS_GROUPS`: Ad shield, Playback, Shorts & filters, Music &
+  downloads; Sync, Backup & restore, Ask, General; About & updates, then Diagnostics with a Copy
+  button; each page is cards of `SettingRows`; reached from the You tab's
   gear, the Downloads gear and the Ask sheet; it slides over everything and the WebViews stay
   alive underneath).
 - `components/`: `TabsScaffold` and `AppNavigationBar` (with `TabsCover` /
@@ -405,8 +406,8 @@ video.
   Ask language sheets), `FloatingPlayer` (the live floating card's geometry, clip shape and
   controls), `AskSheet` (the Ask panel), `DownloadComponents` (quality sheet, the download strip
   above the tabs), `PlaybackSpeedSheet`, `SettingRows` (the rows every Settings card uses: one
-  set of columns, switch rows that toggle from anywhere, "Learn more" dialogs), `FlareStyle` (the
-  logo's gradient: `flareTint`, `flareBackground`, `FlareSwitch`) and `Sparkle` (the ✦, the same
+  set of columns, switch rows that toggle from anywhere, "Learn more" dialogs), `FlareStyle` (what was
+  the accent, now the plain text colour: `flareTint`, `FlareSwitch`) and `Sparkle` (the ✦, the same
   path as shield.js's), `PullRefresh` (`PullToRefreshContainer` for native lists and
   `PullIndicator`, shared with the web pages), `HideOnScroll` (Home's top bar that slides away),
   `TabScroll` (`rememberTabListState`: tab lists keep their place; tapping the shown tab scrolls
@@ -419,8 +420,9 @@ video.
 - `theme/`: colours, typography and `MyApplicationTheme` with two schemes, chosen by the Theme
   setting (match the device (default), light, dark; `isAppInDarkTheme`). Dark is pure black, with
   YouTube's dark greys for raised surfaces; light is a faint cream (`#FCFAF4`, also in `shield.js`
-  and `res/values/colors_window.xml`). Accents are the logo's colours (`Flare.*`, deepened on the
-  cream); the type is Android's standard font.
+  and `res/values/colors_window.xml`). There is no accent colour: the app is black and white,
+  `primary` is the text colour, and only the logo and the pictures have colour (AGENTS.md,
+  Monochrome); the type is Android's standard font.
 
 ### `service/`
 - `BackgroundPlaybackService.kt`: a foreground service (`mediaPlayback` type) with a
@@ -562,7 +564,7 @@ Import from Google Takeout, NewPipe, Tubular, PipePipe, LibreTube and FreeTube.
 - `AppUpdater.kt`: the check, the download (size and SHA-256 checked) and the install through
   `PackageInstaller` (no confirmation on Android 12+ once "Install unknown apps" is allowed);
   `UpdateInstallReceiver` (Android's answer) and `PackageReplacedReceiver` ("FTATube
-  updated"). Shown by the You tab's card (`UpdateCard` in `LibraryScreen`) and Settings → App.
+  updated"). Shown by the You tab's card (`UpdateCard` in `LibraryScreen`) and Settings → About & updates.
 
 ### `widget/` (home-screen music widget)
 Songs only (YouTube Music and downloaded songs), RemoteViews, updated only on change.
