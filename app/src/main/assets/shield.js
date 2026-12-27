@@ -1959,11 +1959,10 @@
     var filterMarks = 0;
 
     function domItemId(el) {
-        var a = el.querySelector('a[href*="watch?v="]');
-        var m = a && /[?&]v=([A-Za-z0-9_-]{11})/.exec(a.getAttribute('href') || '');
-        if (m) return m[1];
-        a = el.querySelector(SHORTS_LINK);
-        m = a && /\/shorts\/([A-Za-z0-9_-]{11})/.exec(a.getAttribute('href') || '');
+        var id = itemVideoId(el);
+        if (id) return id;
+        var a = el.querySelector(SHORTS_LINK);
+        var m = a && /\/shorts\/([A-Za-z0-9_-]{11})/.exec(a.getAttribute('href') || '');
         return m ? m[1] : '';
     }
 
@@ -1989,7 +1988,7 @@
         var root = document.documentElement;
         if (!root || !root.classList) return;
         var on = filterState.active && !isMusicSite() && !isShortsRole();
-        if (root.classList.contains('ss-filtering') !== on) root.classList.toggle('ss-filtering', on);
+        setClass(root, 'ss-filtering', on);
         if (filterMarks > 0) {
             // Shown again when the filters changed or YouTube reused the element for another video.
             var marked = document.querySelectorAll('.ss-blocked');
@@ -2512,7 +2511,7 @@
         var root = document.documentElement;
         if (!root || !root.classList) return;
         var on = isMobileYouTube && !isBrowsePage() && /^\/(watch|live\/)/.test(location.pathname);
-        if (root.classList.contains('ss-watch') !== on) root.classList.toggle('ss-watch', on);
+        setClass(root, 'ss-watch', on);
     }
 
     // The app's themes are a very faint cream (ui/theme/Color.kt DaylightBg) and pure black;
@@ -2596,7 +2595,7 @@
         var root = document.documentElement;
         if (!root || !root.classList) return;
         var on = !!config.hideShorts && !isMusicSite() && !isShortsPage();
-        if (root.classList.contains('ss-hide-shorts') !== on) root.classList.toggle('ss-hide-shorts', on);
+        setClass(root, 'ss-hide-shorts', on);
     }
 
     // Where a Short sits in a list: below these the page is built of items.
@@ -3334,6 +3333,11 @@
         return r.width > 0 && r.height > 0 && getComputedStyle(item).visibility !== 'hidden';
     }
 
+    function pressEscape() {
+        var esc = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true };
+        (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', esc));
+    }
+
     // Closed as the user would. m.youtube.com opens its menus as a history entry (the page's
     // address gets a "#..." part, e.g. "#menu"), which Android's back button closes: so does going
     // back here (seen in the app, December 2026). Otherwise Escape, then a tap on the menu's
@@ -3345,8 +3349,7 @@
             if (viaHistory) {
                 history.back();
             } else {
-                var esc = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true };
-                (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', esc));
+                pressEscape();
             }
         } catch (e) {}
         setTimeout(function () {
@@ -6576,8 +6579,7 @@
             if (dropdown && typeof dropdown.close === 'function') { dropdown.close(); return; }
         } catch (e) {}
         try {
-            var esc = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true };
-            (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', esc));
+            pressEscape();
         } catch (e) {}
     }
 
@@ -7682,10 +7684,9 @@
         var root = document.documentElement;
         if (!root || !root.classList) return;
         var on = isShortsRole() && isMobileYouTube;
-        if (root.classList.contains('ss-shorts-tab') !== on) root.classList.toggle('ss-shorts-tab', on);
+        setClass(root, 'ss-shorts-tab', on);
     }
 
-    /** Sets an icon button's single path (YouTube's own svg, or the copy's) unless it is already [d]. */
     /** An empty icon (setIconPath draws it), as big as Like's ([size] px, read once). */
     var reelIconSize = 0;
     function plainIcon(like) {
@@ -7708,6 +7709,7 @@
         return box;
     }
 
+    /** Sets an icon button's single path (YouTube's own svg, or the copy's) unless it is already [d]. */
     function setIconPath(button, d) {
         var svg = button && button.querySelector('svg');
         if (!svg) return;
@@ -7933,11 +7935,6 @@
         '[role="dialog"], dialog, [aria-modal="true"]';
     var PANEL_CLOSE_LABEL = /^(close|dismiss|cancel)\b/i;
 
-    function shownBox(el) {
-        var r = el.getBoundingClientRect();
-        return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
-    }
-
     function shortsBack() {
         if (/^#(bottom-sheet|searching)/.test(location.hash)) {
             history.back();
@@ -7945,11 +7942,11 @@
         }
         var scrims = document.querySelectorAll('ytw-scrim, .ytWebScrimHost');
         for (var s = 0; s < scrims.length; s++) {
-            if (shownBox(scrims[s])) { scrims[s].click(); return true; }
+            if (itemShown(scrims[s])) { scrims[s].click(); return true; }
         }
         var panels = document.querySelectorAll(SHORTS_PANELS);
         for (var i = panels.length - 1; i >= 0; i--) {
-            if (!shownBox(panels[i])) continue;
+            if (!itemShown(panels[i])) continue;
             var buttons = panels[i].querySelectorAll('button, [role="button"]');
             for (var b = 0; b < buttons.length; b++) {
                 var label = (buttons[b].getAttribute('aria-label') || buttons[b].textContent || '').trim();
@@ -8382,6 +8379,16 @@
     // ---------------------------------------------------------------------------------------
     // 5. Native -> page API
     // ---------------------------------------------------------------------------------------
+    // An in-page open: a tap on a hidden link, which YouTube's router handles like its own.
+    function clickHiddenLink(href) {
+        var a = document.createElement('a');
+        a.href = href;
+        a.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+    }
+
     function nudgeLayout() {
         // YouTube sizes the player from window size in JS; after PiP / fullscreen transitions the
         // WebView settles over a few frames, so re-dispatch resize until it has.
@@ -8688,12 +8695,7 @@
                     if (shortId === currentVideoId()) return 'same';
                     // Opened on purpose: never skipped by the filters (section 19).
                     shortsExempt[shortId] = true;
-                    var s = document.createElement('a');
-                    s.href = '/shorts/' + shortId;
-                    s.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
-                    document.body.appendChild(s);
-                    s.click();
-                    s.remove();
+                    clickHiddenLink('/shorts/' + shortId);
                     return 'ok';
                 }
                 if (target.pathname !== '/watch') return 'no';
@@ -8706,15 +8708,10 @@
                     // Its page never came (section 16): the app loads it.
                     return watchPageDrawn() && id !== failedOpenId ? 'same' : 'no';
                 }
-                var a = document.createElement('a');
-                a.href = '/watch' + target.search;
-                a.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
-                document.body.appendChild(a);
                 if (typeof how === 'string' && how) openingByApp(id);
                 // Watched from before the click: YouTube's router sends its request inside it.
                 watchOpen(id, false);
-                a.click();
-                a.remove();
+                clickHiddenLink('/watch' + target.search);
                 return 'ok';
             } catch (e) {
                 return 'no';
