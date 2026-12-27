@@ -1,6 +1,5 @@
 package com.example.recommend
 
-import android.webkit.CookieManager
 import com.example.download.NewPipeSupport
 import com.example.download.RelatedVideo
 import org.json.JSONObject
@@ -44,7 +43,7 @@ object RelatedLists {
         headers["Referer"] = listOf("https://m.youtube.com/")
         headers["X-YouTube-Client-Name"] = listOf("2")
         headers["X-YouTube-Client-Version"] = listOf(version)
-        webViewCookies()?.let { headers["Cookie"] = listOf(it) }
+        webViewCookies("https://m.youtube.com")?.let { headers["Cookie"] = listOf(it) }
         val response = NewPipe.getDownloader().postWithContentTypeJson(NEXT_URL, headers, body.toString().toByteArray())
         if (response.responseCode() != 200) throw IllegalStateException("HTTP ${response.responseCode()}")
         val videos = YouTubeDestinations.parse(JSONObject(response.responseBody()), MAX, YouTubeDestinations.RELATED_RENDERERS)
@@ -168,10 +167,4 @@ object RelatedLists {
     }
 
     private const val DAY_MS = 24L * 60 * 60 * 1000
-
-    private fun webViewCookies(): String? = try {
-        CookieManager.getInstance().getCookie("https://m.youtube.com")?.takeIf { it.isNotBlank() }
-    } catch (_: Throwable) {
-        null
-    }
 }

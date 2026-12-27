@@ -131,7 +131,7 @@ class LyricsService(
                         finder = LyricsFinder(
                             http = OkLyricsHttp(SubscriptionFeedClient.sharedClient),
                             userAgent = LyricsFinder.userAgent(BuildConfig.VERSION_NAME),
-                            webVersion = { com.example.recommend.YouTubeMusicHome.webClientVersion() }
+                            webVersion = { com.example.recommend.YouTubeMusicHome.clientVersion() }
                         ),
                         online = { onlineCheck(app) }
                     ).also { instance = it }

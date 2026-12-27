@@ -207,15 +207,4 @@ object YouTubeDestinations {
         }
         return null
     }
-
-    private fun text(o: JSONObject?): String {
-        if (o == null) return ""
-        o.optString("simpleText").takeIf { it.isNotBlank() }?.let { return it }
-        return o.optJSONArray("runs").objects().joinToString("") { it.optString("text") }
-    }
-
-    private fun JSONArray?.objects(): List<JSONObject> {
-        if (this == null) return emptyList()
-        return (0 until length()).mapNotNull { optJSONObject(it) }
-    }
 }
