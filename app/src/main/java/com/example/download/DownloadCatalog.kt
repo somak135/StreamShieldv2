@@ -1,7 +1,13 @@
 package com.example.download
 
-/** One choice in the download sheet. [height] 0 = audio only. */
-data class QualityOption(val height: Int, val label: String, val sizeBytes: Long)
+/**
+ * One choice in the download sheet. [height] 0 = audio only, kept as [audio] (Opus or AAC; null
+ * for videos).
+ */
+data class QualityOption(val height: Int, val label: String, val sizeBytes: Long, val audio: AudioChoice? = null) {
+    /** Tells the choices apart (two audio choices share height 0). */
+    val key: String get() = if (audio != null) "audio_" + audio.name.lowercase() else height.toString()
+}
 
 /** Title / channel / length from YouTube, to fill in what the app did not know yet. */
 data class StreamMeta(val title: String, val channelName: String, val durationSec: Int)
@@ -14,8 +20,12 @@ object DownloadCatalog {
         val videos = NewPipeSupport.videoCandidates(info)
         val audios = NewPipeSupport.audioCandidates(info)
         val options = mutableListOf<QualityOption>()
-        StreamChoice.audioPlan(audios)?.let { plan ->
-            options.add(QualityOption(0, "Audio only (" + plan.label.removePrefix("Audio · ").ifBlank { "M4A" } + ")", plan.estimatedBytes(duration)))
+        // Songs: YouTube's best audio (Opus) and the one every player knows (AAC), when the video has each.
+        StreamChoice.exactAudioPlan(audios, AudioChoice.OPUS)?.let { plan ->
+            options.add(QualityOption(0, AudioChoice.OPUS.label, plan.estimatedBytes(duration), AudioChoice.OPUS))
+        }
+        StreamChoice.exactAudioPlan(audios, AudioChoice.AAC)?.let { plan ->
+            options.add(QualityOption(0, AudioChoice.AAC.label, plan.estimatedBytes(duration), AudioChoice.AAC))
         }
         StreamChoice.availableHeights(videos, audios).forEach { height ->
             val plan = StreamChoice.videoPlan(videos, audios, height) ?: return@forEach

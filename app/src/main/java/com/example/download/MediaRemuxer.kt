@@ -4,6 +4,7 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.os.Build
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -11,16 +12,23 @@ import kotlin.math.max
 
 /**
  * Copies the samples of downloaded streams into one file with Android's MediaExtractor and
- * MediaMuxer (no re-encoding): video + audio into an MP4 or WebM, or a single YouTube audio stream
- * (a fragmented MP4) into a regular .m4a that every music player reads.
+ * MediaMuxer (no re-encoding): video + audio into an MP4 or WebM, a single YouTube audio stream
+ * (a fragmented MP4) into a regular .m4a that every music player reads, or YouTube's Opus audio
+ * (WebM) into an Ogg Opus file (.opus, Android 10+, [Container.OGG]).
  */
 object MediaRemuxer {
 
+    /** Android has an Ogg muxer (MUXER_OUTPUT_OGG) from Android 10. */
+    val canWriteOgg: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+
     fun remux(inputs: List<File>, output: File, container: Container) {
-        val outputFormat = if (container == Container.WEBM) {
-            MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM
-        } else {
-            MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
+        val outputFormat = when (container) {
+            Container.WEBM -> MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM
+            Container.OGG -> {
+                if (!canWriteOgg) throw IOException("Ogg needs Android 10")
+                MediaMuxer.OutputFormat.MUXER_OUTPUT_OGG
+            }
+            Container.MP4 -> MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
         }
         if (output.exists()) output.delete()
         val extractors = mutableListOf<MediaExtractor>()

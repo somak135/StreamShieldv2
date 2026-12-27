@@ -4302,7 +4302,9 @@
     // YouTube's name for it ('auto': YouTube's own choice, the default, left alone; 'hd1080',
     // 'hd720', 'large' (480p), 'medium' (360p), 'tiny' (144p)). While only the sound plays (the
     // app hidden, not in PiP) the lowest the video has is asked for instead, to save data and
-    // battery. Only videos on m.youtube.com's watch and live pages: not YouTube Music, not Shorts.
+    // battery. The chosen quality applies only to videos on m.youtube.com's watch and live pages
+    // (not Shorts); YouTube Music gets only the lowest while only the sound plays (December 2026,
+    // the owner's "music data saver"; see musicQualityPage).
     // How YouTube's player takes it (measured on the live m.youtube.com, December 2026):
     //  - setPlaybackQualityRange('auto', q) changes what is fetched from then on: the part already
     //    loaded (up to ~40 s, on a phone up to 2 minutes) plays out first, with no gap and no
@@ -4356,8 +4358,31 @@
         lastLow: { level: '', ms: 0, at: 0 } };
 
     function qualityPage() {
-        return isPlayerRole() && isMobileYouTube &&
-            (location.pathname === '/watch' || location.pathname.indexOf('/live/') === 0);
+        return (isPlayerRole() && isMobileYouTube &&
+            (location.pathname === '/watch' || location.pathname.indexOf('/live/') === 0)) || musicQualityPage();
+    }
+
+    // YouTube Music, on any of its pages while its player holds a song (the song plays on under a
+    // search, album or home page): only the lowest while only the sound plays, otherwise YouTube
+    // Music's own choice (chosenQuality is 'auto' there). Checked over CDP (27 Dec 2026): its
+    // #movie_player is the same html5 player (setPlaybackQualityRange, getAvailableQualityLevels
+    // hd1080 ... tiny), and lowering the picture to 144p left the sound on Opus 251. The range
+    // touches neither its queue nor its autoplay.
+    function musicQualityPage() {
+        return isPlayerRole() && isMusicSite() && !!playingVideoId();
+    }
+
+    // The id of the video the quality follows: on YouTube Music the song its player holds.
+    function qualityVideoId() {
+        return isMusicSite() ? playingVideoId() : currentVideoId();
+    }
+
+    // YouTube Music shows the video only on its open song screen in video mode (ytmusic-player
+    // [video-mode][player-page-open]); otherwise the song's picture (or nothing) shows, and the
+    // picture is not brought back there (a reload costs ~0.25 s of sound on Wi-Fi).
+    function musicPictureShown() {
+        var pl = document.querySelector('ytmusic-player');
+        return !!(pl && pl.hasAttribute('video-mode') && pl.hasAttribute('player-page-open'));
     }
 
     function soundOnly() {
@@ -4365,6 +4390,7 @@
     }
 
     function chosenQuality() {
+        if (isMusicSite()) return 'auto';
         var q = String(config.quality || 'auto');
         return QUALITY_HEIGHTS[q] ? q : 'auto';
     }
@@ -4461,7 +4487,8 @@
     // the network the player page last saw nor at 144p; the browse page (which plays nothing)
     // only gives back a sound-only lowest left behind (the app closed while only the sound played).
     (function primeQuality() {
-        if (!isMobileYouTube || window.top !== window) return;
+        // YouTube Music (its song page loaded while hidden: autoplay's fallback) only in the player page.
+        if (!(isMobileYouTube || (isMusicSite() && isPlayerRole())) || window.top !== window) return;
         if (isShortsRole()) {
             if (ownedQuality()) giveBackStored();
             return;
@@ -4593,7 +4620,7 @@
         if (!qualityPage()) {
             // Left the video for another page (a Short) on the lowest, and seen again: YouTube's
             // stored choice must not keep the lowest for what plays next.
-            if (quality.low && !soundOnly() && isPlayerRole() && isMobileYouTube) {
+            if (quality.low && !soundOnly() && isPlayerRole() && (isMobileYouTube || isMusicSite())) {
                 endLow(now);
                 storeChosenQuality();
             }
@@ -4693,7 +4720,7 @@
         if (!quality.pictureDue || quality.low || !v) return;
         if (quality.lowEndsAt - v.currentTime < QUALITY_PICTURE_MIN_S) { quality.pictureDue = false; return; }
         if (config.appVisible === false || config.pip || config.pageShown === false || adActive ||
-            v.paused || v.ended || !qualityPage()) return;
+            v.paused || v.ended || !qualityPage() || (isMusicSite() && !musicPictureShown())) return;
         var player = qualityPlayer();
         if (!player) return;
         quality.pictureDue = false;
@@ -4766,7 +4793,7 @@
     // chosen one (also after a choice in YouTube's menu on the last video). Not before YouTube's
     // player has its API (quality.playerDue: the heartbeat tries again).
     function noteQualityVideo() {
-        var id = currentVideoId();
+        var id = qualityVideoId();
         if (!id || id === quality.videoId || !qualityPage()) return;
         quality.playerDue = !qualityPlayer();
         if (quality.playerDue) return;
@@ -4835,6 +4862,48 @@
         if (limits.recapAfter != null) QUALITY_RECAP_AFTER_MS = limits.recapAfter;
     };
     internals.watchQuality = function () { watchQuality(); };
+
+    // ---- YouTube Music's audio format (Diagnostics) ---------------------------------------------
+    // Which sound YouTube Music's player plays, for Settings -> Diagnostics ("Music audio: Opus 251,
+    // ~138 kbps"): the player's own audio itag (getVideoStats().afmt) and that format's codec and
+    // average bitrate from the player response. Checked over CDP on the emulator on Wi-Fi (27 Dec
+    // 2026): Opus 251 (~138 kbps on that song), also with the picture lowered to 144p, so the app
+    // does not change YouTube Music's audio formats. Read at most every 10 s (and while not yet
+    // known), not on every state report.
+    var MUSIC_AUDIO_EVERY_MS = 10000;
+    var musicAudio = { id: '', at: 0, value: '' };
+
+    function musicAudioFormat() {
+        if (!isMusicSite() || !isPlayerRole()) return '';
+        var id = playingVideoId();
+        if (!id) return '';
+        var now = Date.now();
+        if (id === musicAudio.id && musicAudio.value && now - musicAudio.at < MUSIC_AUDIO_EVERY_MS) return musicAudio.value;
+        musicAudio.id = id;
+        musicAudio.at = now;
+        musicAudio.value = '';
+        var p = hookedPlayer || findPlayer();
+        try {
+            var stats = p && typeof p.getVideoStats === 'function' ? p.getVideoStats() : null;
+            if (stats && stats.docid && String(stats.docid) !== id) return '';
+            var itag = stats && stats.afmt ? String(stats.afmt) : '';
+            if (!itag) return '';
+            var codec = '', kbps = 0;
+            var pr = typeof p.getPlayerResponse === 'function' ? p.getPlayerResponse() : null;
+            var formats = (pr && pr.streamingData && pr.streamingData.adaptiveFormats) || [];
+            for (var i = 0; i < formats.length; i++) {
+                var f = formats[i];
+                if (String(f.itag) !== itag) continue;
+                var m = /codecs="?([^".]+)/.exec(String(f.mimeType || ''));
+                codec = m ? m[1] : String(f.mimeType || '').split(';')[0];
+                kbps = Math.round((Number(f.averageBitrate) || Number(f.bitrate) || 0) / 1000);
+                break;
+            }
+            musicAudio.value = itag + '|' + codec + '|' + kbps;
+        } catch (e) {}
+        return musicAudio.value;
+    }
+    internals.musicAudio = function () { musicAudio.at = 0; return musicAudioFormat(); };
 
     // ---- SponsorBlock ------------------------------------------------------------------------
     // The app looks up the video's parts on SponsorBlock (hashed: it is told only a 4-character
@@ -5492,7 +5561,9 @@
             qRel: quality.released,
             qLowQ: quality.lastLow.level,
             qLowMs: quality.lastLow.ms,
-            qLowAt: quality.lastLow.at
+            qLowAt: quality.lastLow.at,
+            // YouTube Music's audio format: "itag|codec|kbps" ('' elsewhere or not known yet).
+            aud: musicAudioFormat()
         };
         if (playing && d && isPlayerRole()) reportTopics(d);
         var json = JSON.stringify(state);

@@ -7383,14 +7383,88 @@ const QUALITY_MOCK = `
     check('a Short: no quality reported', state.qNow === '', state);
     await context.close();
 
-    // YouTube Music's songs are left alone, and so is its stored choice.
+    // YouTube Music (the owner's "music data saver", 27 Dec 2026): the app's chosen quality is
+    // never applied there (YouTube Music's own choice), but while only the sound plays the lowest
+    // is asked for, as on m.youtube; its queue and autoplay are not touched.
     ({ context, page } = await openWatchPage({ quality: 'large' }, 'https://music.youtube.com/watch?v=abc123def45', QUALITY_MOCK));
-    await page.evaluate(() => { window.__streamShield.setConfig({ quality: 'hd720', appVisible: false }); document.querySelector('video').play(); });
-    await sleep(300);
+    await page.evaluate(() => { window.__streamShield.setConfig({ quality: 'hd720' }); });
     await page.evaluate(() => window.__streamShield.reportState());
     state = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'state').pop()[1]);
-    check('YouTube Music: songs untouched', (await calls(page)).length === 0 && (await stored(page)) === null && state.qNow === '',
-        { calls: await calls(page), stored: await stored(page), qNow: state.qNow });
+    check("YouTube Music, seen: the app's chosen quality is not applied", (await calls(page)).length === 0 && (await stored(page)) === null,
+        { calls: await calls(page), stored: await stored(page) });
+    await playWithShortTimes(page);
+    await page.evaluate(() => window.__streamShield.setConfig({ appVisible: false }));
+    check('YouTube Music, hidden: not switched at once', (await calls(page)).length === 0, await calls(page));
+    await sleep(400);
+    await page.evaluate(() => window.__streamShield.setConfig({}));     // as the heartbeat does
+    check('YouTube Music, only the sound for a while: the lowest, without a reload', (await calls(page)).join() === 'auto|tiny', await calls(page));
+    await page.evaluate(() => window.__streamShield.reportState());
+    state = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'state').pop()[1]);
+    check('YouTube Music: reported as the lowest while only the sound plays', state.qLow === true && state.qAsk === 'tiny', state);
+    const ytmPlace = await page.evaluate(() => [location.href, document.querySelector('video').paused]);
+    check('YouTube Music: the song plays on where it was (queue and autoplay untouched)',
+        ytmPlace[0] === 'https://music.youtube.com/watch?v=abc123def45' && ytmPlace[1] === false, ytmPlace);
+    await sleep(300);
+    // Seen again with the song's picture, not its video (a mini-player bar, or a song in song mode): no reload.
+    await page.evaluate(() => window.__streamShield.setConfig({ appVisible: true }));
+    check('YouTube Music, seen again without its video showing: its own choice again, no reload',
+        (await calls(page)).join() === 'auto|tiny,auto|auto' && (await stored(page)) === null, await calls(page));
+    await context.close();
+
+    // ... seen again on its open song screen in video mode: the picture comes back (reloaded).
+    ({ context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45', QUALITY_MOCK +
+        `document.addEventListener('DOMContentLoaded', function () {
+            var pl = document.createElement('ytmusic-player');
+            pl.setAttribute('video-mode', ''); pl.setAttribute('player-page-open', '');
+            document.body.appendChild(pl);
+        });`));
+    await playWithShortTimes(page);
+    await page.evaluate(() => window.__streamShield.setConfig({ appVisible: false }));
+    await sleep(400);
+    await page.evaluate(() => window.__streamShield.setConfig({}));
+    await sleep(300);
+    await page.evaluate(() => window.__streamShield.setConfig({ appVisible: true }));
+    check('YouTube Music, seen again with its video on screen: the picture back at once',
+        (await calls(page)).join() === 'auto|tiny,auto|auto,hd720|hd720', await calls(page));
+    await context.close();
+
+    // A song page loaded while only the sound plays (autoplay's fallback) starts at the lowest,
+    // and YouTube Music's choice is given back when seen.
+    ({ context, page } = await openWatchPage({ appVisible: false }, 'https://music.youtube.com/watch?v=abc123def45', QUALITY_MOCK));
+    const ytmHiddenStart = await page.evaluate(() => window.__storedQualityAtStart);
+    check('YouTube Music page loaded while hidden: starts at 144p',
+        !!ytmHiddenStart && JSON.parse(JSON.parse(ytmHiddenStart).data).quality === 144, ytmHiddenStart);
+    await page.evaluate(() => window.__streamShield.setConfig({ appVisible: true }));
+    check("YouTube Music, seen: its stored choice is its own again", (await stored(page)) === null && (await page.evaluate(() => localStorage.getItem('ss-quality'))) === null, await stored(page));
+    await context.close();
+
+    // The browse page never plays music: nothing there.
+    ({ context, page } = await openWatchPage({ role: 'browse', appVisible: false }, 'https://music.youtube.com/watch?v=abc123def45', QUALITY_MOCK));
+    await sleep(300);
+    check('YouTube Music in the browse page: untouched', (await stored(page)) === null && (await calls(page)).length === 0, await calls(page));
+    await context.close();
+
+    // YouTube Music's audio format, for Diagnostics: the player's audio itag and its codec and bitrate.
+    ({ context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45', QUALITY_MOCK + `
+        HTMLDivElement.prototype.getVideoStats = function () { return { docid: 'abc123def45', afmt: window.__afmt || '', fmt: '243' }; };
+        HTMLDivElement.prototype.getPlayerResponse = function () { return { streamingData: { adaptiveFormats: [
+            { itag: 140, mimeType: 'audio/mp4; codecs="mp4a.40.2"', bitrate: 130350, averageBitrate: 129500 },
+            { itag: 251, mimeType: 'audio/webm; codecs="opus"', bitrate: 160000, averageBitrate: 138241 }] } }; };`));
+    let aud = await page.evaluate(() => window.__streamShield.internals.musicAudio());
+    check('music audio: not known before the player names it', aud === '', aud);
+    aud = await page.evaluate(() => { window.__afmt = '251'; return window.__streamShield.internals.musicAudio(); });
+    check('music audio: Opus 251 at its average bitrate', aud === '251|opus|138', aud);
+    await page.evaluate(() => window.__streamShield.reportState());
+    state = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'state').pop()[1]);
+    check('music audio: reported in the state', state.aud === '251|opus|138', state.aud);
+    aud = await page.evaluate(() => { window.__afmt = '140'; return window.__streamShield.internals.musicAudio(); });
+    check('music audio: AAC 140 named as such', aud === '140|mp4a|130', aud);
+    await context.close();
+    ({ context, page } = await openWatchPage({}, undefined, QUALITY_MOCK + `
+        HTMLDivElement.prototype.getVideoStats = function () { return { docid: 'abc123def45', afmt: '251' }; };`));
+    await page.evaluate(() => window.__streamShield.reportState());
+    state = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'state').pop()[1]);
+    check('music audio: nothing reported for m.youtube videos', state.aud === '', state.aud);
     await context.close();
 
     // The Shorts tab (its own page) is left alone too.

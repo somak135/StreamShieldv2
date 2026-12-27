@@ -33,13 +33,16 @@ object OfflineStorage {
         File(File(context.filesDir, "thumbs"), "$videoId.jpg").absolutePath
 
     fun mimeType(container: Container, audioOnly: Boolean): String = when {
+        container == Container.OGG -> "audio/ogg"
         audioOnly && container == Container.MP4 -> "audio/mp4"
         audioOnly -> "audio/webm"
         container == Container.MP4 -> "video/mp4"
         else -> "video/webm"
     }
 
+    /** The file's extension; an Ogg Opus song is ".opus" (Android maps it to audio/ogg). */
     fun extension(container: Container, audioOnly: Boolean): String = when {
+        container == Container.OGG -> "opus"
         audioOnly && container == Container.MP4 -> "m4a"
         else -> if (container == Container.MP4) "mp4" else "webm"
     }

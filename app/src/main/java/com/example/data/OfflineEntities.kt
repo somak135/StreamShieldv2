@@ -31,7 +31,11 @@ data class OfflineItemEntity(
     val durationSec: Int,
     val isMusic: Boolean,
     val audioOnly: Boolean,
-    /** Requested video height (e.g. 720); 0 for audio only. */
+    /**
+     * Requested video height (e.g. 720). Audio only: the audio chosen in the download sheet
+     * (com.example.download.AudioChoice.stored: 0 AAC, as every row made before 27 Dec 2026; 1
+     * Opus). Smart downloads always take Opus (OfflineDownloader.audioChoiceOf).
+     */
     val targetHeight: Int,
     /** What was actually saved, e.g. "720p" or "Audio · 128 kbps". */
     val qualityLabel: String,

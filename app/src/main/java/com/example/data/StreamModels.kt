@@ -86,8 +86,8 @@ data class WebVideoState(
     /**
      * Video quality (Settings → Diagnostics, [VideoQuality.diagnosticsLine]): what the page asked
      * YouTube for (its level name; blank: left to YouTube), whether that was the lowest while only
-     * the sound plays, YouTube's own quality now (player.getPlaybackQuality(); blank on YouTube
-     * Music and Shorts) and how often playback waited for data soon after a switch to the lowest;
+     * the sound plays, YouTube's own quality now (player.getPlaybackQuality(); blank on Shorts,
+     * on YouTube Music while no song is in its player) and how often playback waited for data soon after a switch to the lowest;
      * [qualityReleased]: the chosen quality was left to YouTube because the connection did not keep
      * up; [lastLowQuality] / [lastLowMs]: the last time only the sound played on the page (the
      * level and how long; blank / 0: not yet).
@@ -99,6 +99,11 @@ data class WebVideoState(
     val qualityReleased: Boolean = false,
     val lastLowQuality: String = "",
     val lastLowMs: Long = 0,
+    /**
+     * YouTube Music's audio format, "itag|codec|kbps" (shield.js musicAudioFormat, e.g.
+     * "251|opus|138"), for Diagnostics ([com.example.diagnostics.MusicAudio]); blank elsewhere.
+     */
+    val musicAudio: String = "",
     /**
      * The video's picture from its player response, the one nearest 480 px on its shorter side
      * (shield.js `artFrom`): a square album cover for YouTube Music's songs, 16:9 for videos. The

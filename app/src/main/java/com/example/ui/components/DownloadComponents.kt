@@ -30,7 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -39,13 +39,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.download.AudioChoice
 import com.example.download.DownloadCatalog
 import com.example.download.QualityOption
 import com.example.ui.DownloadSheetState
 
 /**
- * "Download" sheet: audio only or a video quality, with an estimated size. Songs pre-select
- * audio. It shows for every download: no choice is remembered (the owner's choice, 24 Dec 2026).
+ * "Download" sheet: audio only ("Best quality", Opus, or "Most compatible", AAC) or a video
+ * quality, with an estimated size. Songs pre-select audio: Opus, or AAC on Android 9 and older
+ * ([AudioChoice.preferred]). It shows for every download: no choice is remembered (the owner's
+ * choice, 24 Dec 2026; no song quality in Settings either).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -54,16 +57,7 @@ fun DownloadQualitySheet(
     onConfirm: (QualityOption) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val defaultHeight = if (state.target.isMusic) 0 else 720
-    var selectedHeight by remember(state.options) {
-        val heights = state.options.map { it.height }
-        val initial = when {
-            defaultHeight in heights -> defaultHeight
-            defaultHeight == 0 -> heights.firstOrNull() ?: 0
-            else -> heights.filter { it in 1..defaultHeight }.maxOrNull() ?: heights.lastOrNull() ?: 0
-        }
-        mutableIntStateOf(initial)
-    }
+    var selectedKey by remember(state.options) { mutableStateOf(defaultOptionKey(state.options, state.target.isMusic)) }
     ModalBottomSheet(onDismissRequest = onDismiss, shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)) {
         Column(modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 28.dp)) {
             Text("Download", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -92,12 +86,12 @@ fun DownloadQualitySheet(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { selectedHeight = option.height }
+                                .clickable { selectedKey = option.key }
                                 .padding(vertical = 2.dp)
-                                .testTag("download_option_${option.height}"),
+                                .testTag("download_option_${option.key}"),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            RadioButton(selected = selectedHeight == option.height, onClick = { selectedHeight = option.height })
+                            RadioButton(selected = selectedKey == option.key, onClick = { selectedKey = option.key })
                             Icon(
                                 if (option.height == 0) Icons.Default.Headphones else Icons.Default.Movie,
                                 contentDescription = null,
@@ -118,7 +112,7 @@ fun DownloadQualitySheet(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onDismiss) { Text("Cancel") }
                 Spacer(modifier = Modifier.width(8.dp))
-                val option = state.options.firstOrNull { it.height == selectedHeight }
+                val option = state.options.firstOrNull { it.key == selectedKey }
                 Button(
                     onClick = { if (option != null) onConfirm(option) },
                     enabled = option != null && !state.loading,
@@ -131,6 +125,21 @@ fun DownloadQualitySheet(
             }
         }
     }
+}
+
+/**
+ * The sheet's first choice: for a song the preferred audio ([AudioChoice.preferred]), else any
+ * audio; for a video 720p, else the highest below it, else the lowest offered.
+ */
+internal fun defaultOptionKey(options: List<QualityOption>, isMusic: Boolean): String {
+    if (isMusic) {
+        val audio = options.filter { it.height == 0 }
+        return (audio.firstOrNull { it.audio == AudioChoice.preferred() } ?: audio.firstOrNull() ?: options.firstOrNull())?.key.orEmpty()
+    }
+    val videos = options.filter { it.height > 0 }
+    val pick = videos.firstOrNull { it.height == 720 } ?: videos.filter { it.height < 720 }.maxByOrNull { it.height }
+        ?: videos.lastOrNull() ?: options.firstOrNull()
+    return pick?.key.orEmpty()
 }
 
 /** Above the tabs while a song plays in YouTube Music: download it. */

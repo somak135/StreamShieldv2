@@ -41,7 +41,8 @@ data class QueueSong(
  * [CAP_BYTES]. Songs already downloaded (own or smart) are not fetched again. One song at a time,
  * written under a temporary name and renamed when complete. Nothing is fetched while less than
  * [MIN_FREE_BYTES] are free. While downloaded songs play instead of YouTube Music ([frozen])
- * nothing is deleted or fetched.
+ * nothing is deleted or fetched. When it fetches, and how many ahead (3 on mobile data, the
+ * owner's "music data saver"), is [UpNextRule]'s; the caller passes it as `download` and `ahead`.
  */
 class UpNextCache(private val context: Context, private val scope: CoroutineScope) {
 
@@ -68,6 +69,8 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
     @Volatile private var keep: Set<String> = emptySet()
     @Volatile private var skip: (String) -> Boolean = { false }
     @Volatile var frozen: Boolean = false
+    /** Another song may be started (false: only the one being fetched finishes; [update]). */
+    @Volatile private var startNew = true
     private var worker: Job? = null
     private var fetched = 0
     private var failed = 0
@@ -114,22 +117,33 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
     /**
      * YouTube Music plays [current]; [upcoming] are its next songs in order, [recent] the songs
      * played before (newest first). [download]: fetching is allowed now (setting on, online,
-     * music playing); [alreadyDownloaded]: an own or smart download exists.
+     * music playing, the song played 30 s: [UpNextRule]); [ahead]: how many of the next songs are
+     * fetched ([UpNextRule.ahead]: fewer on mobile data; songs saved up to [WINDOW] ahead are kept
+     * all the same); [finishRunning]: with [download] false, a song being fetched that is still
+     * wanted is finished, but no other starts (the 30 s wait at each new song must not throw away
+     * the next song's half-fetched file); [alreadyDownloaded]: an own or smart download exists.
      */
     fun update(
         current: String,
         upcoming: List<QueueSong>,
         recent: List<String>,
         download: Boolean,
+        ahead: Int = WINDOW,
+        finishRunning: Boolean = false,
         alreadyDownloaded: (String) -> Boolean
     ) {
         if (frozen) return
         val next = upcoming.filter { it.videoId != current }.take(WINDOW)
-        window = next
+        window = next.take(ahead.coerceIn(0, WINDOW))
         skip = alreadyDownloaded
         keep = (listOf(current) + next.map { it.videoId } + recent.take(RECENT)).toSet()
         evict { it !in keep }
-        if (download) start() else stopFetching()
+        startNew = download
+        when {
+            download -> start()
+            finishRunning -> Unit
+            else -> stopFetching()
+        }
     }
 
     /** Stops fetching (e.g. the setting was turned off, or music stopped). */
@@ -152,6 +166,7 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
         if (worker?.isActive == true) return
         worker = scope.launch(Dispatchers.IO) {
             while (isActive) {
+                if (!startNew) break
                 val song = window.firstOrNull { s ->
                     !has(s.videoId) && !skip(s.videoId) &&
                         (failures[s.videoId]?.let { System.currentTimeMillis() - it > RETRY_AFTER_MS } ?: true)

@@ -252,6 +252,11 @@ class SettingsScreenTest {
         assertTrue(calls.none { it.first == "upNext" })
         val text = upNextInfoText()
         assertTrue(text.contains("next ${UpNextCache.WINDOW} songs"))
+        // The music data saver (27 Dec 2026): 3 ahead on mobile data, and only after 30 s of a song.
+        compose.onNodeWithText("(${com.example.offline.UpNextRule.MOBILE_AHEAD} on mobile data)", substring = true).assertExists()
+        assertTrue(text.contains("${com.example.offline.UpNextRule.MOBILE_AHEAD} on mobile data"))
+        assertTrue(text.contains("30 seconds"))
+        assertFalse(text.contains("also on mobile data"))
         assertTrue(text.contains("${UpNextCache.CAP_BYTES / (1024 * 1024)} MB"))
         compose.onNodeWithText(text).assertIsDisplayed()
         compose.onNodeWithText("OK").performClick()
