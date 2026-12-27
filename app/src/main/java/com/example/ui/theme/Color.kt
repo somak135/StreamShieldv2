@@ -43,12 +43,7 @@ val CrimsonError = Color(0xFFEF4444)
 // Dark palette (the default): the YouTube app's neutral dark greys (2026-12-21), which are also
 // what YouTube's own pages use inside the app, so native screens and web pages meet without a seam.
 val ObsidianBg = Color(0xFF0F0F0F)
-val ObsidianSurface = Color(0xFF0F0F0F)
 val ObsidianSurfaceLow = Color(0xFF181818)
-// Chips and other variant surfaces (YouTube's chip grey). Must differ from every container
-// colour: Material picks a surface's text colour by matching its exact colour, and a container
-// equal to this one would get grey (onSurfaceVariant) text.
-val ObsidianSurfaceVariant = Color(0xFF272727)
 val ObsidianSurfaceElevated = Color(0xFF212121)
 val ObsidianSurfaceBright = Color(0xFF282828)
 val ObsidianSurfaceHighest = Color(0xFF303030)
