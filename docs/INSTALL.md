@@ -8,7 +8,7 @@ is genuine, and bringing your library from YouTube or from another copy of the a
 FTATube needs Android 7.0 or newer.
 
 1. On your phone, tap
-   [**Download StreamShield.apk**](https://github.com/somak135/StreamShieldv2/releases/download/latest/StreamShield.apk).
+   [**Download StreamShield.apk**](https://github.com/somak135/StreamShieldv2/releases/latest/download/StreamShield.apk).
    The file keeps the app's old name.
 2. Open the downloaded file (from the download notification, or Files → Downloads). If Android
    asks, allow your browser to install apps.
@@ -19,10 +19,9 @@ FTATube needs Android 7.0 or newer.
 
 ## Releases and test builds
 
-The app updates to numbered releases (1.1.0, 1.2.0 and so on). None is out yet, so until the
-first one, turn on **Settings** → **About & updates** → **Test builds** to get updates at all
-(the download above is the newest test build); without it the app says "No release yet". Test
-builds bring every change as soon as it is made, and may be less stable. Turning it off never installs an older version: the app keeps its build until a
+The app updates to numbered releases (1.1.0 was the first, then 1.2.0 and so on), and the
+download above is the newest release. With **Settings** → **About & updates** → **Test builds**
+on, it gets every change as soon as it is made instead; test builds may be less stable. Turning it off never installs an older version: the app keeps its build until a
 newer release is out.
 
 Every change to the app on `main` is built, tested (the unit tests and the page-script tests)

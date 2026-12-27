@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/somak135/StreamShieldv2/releases/download/latest/StreamShield.apk"><b>Download for Android (APK, about 5 MB)</b></a>
+  <a href="https://github.com/somak135/StreamShieldv2/releases/latest/download/StreamShield.apk"><b>Download for Android (APK, about 5 MB)</b></a>
   <br>
   <a href="#install">How to install</a>
   · <a href="docs/FEATURES.md">All features</a>
@@ -96,7 +96,7 @@ turn them on. [docs/PRIVACY.md](docs/PRIVACY.md) lists every server and what it 
 FTATube needs Android 7.0 or newer.
 
 1. On your phone, tap
-   [**Download StreamShield.apk**](https://github.com/somak135/StreamShieldv2/releases/download/latest/StreamShield.apk)
+   [**Download StreamShield.apk**](https://github.com/somak135/StreamShieldv2/releases/latest/download/StreamShield.apk)
    (the file keeps the app's old name).
 2. Open the downloaded file. If Android asks, allow your browser to install apps.
 3. Google Play Protect may warn that it doesn't know the app, since it isn't from the Play
@@ -105,10 +105,9 @@ FTATube needs Android 7.0 or newer.
 4. Open FTATube. There is nothing to sign in to.
 
 After that the app can update itself: once a day it looks for a newer version, and the You tab
-shows **Update available** when there is one. It follows numbered releases, and none is out
-yet: until the first one, turn on **Settings** → **About & updates** → **Test builds** to get
-updates (the download above is the newest test build). [docs/INSTALL.md](docs/INSTALL.md) has
-the details.
+shows **Update available** when there is one. It follows numbered releases, starting with
+1.1.0. To get every change as soon as it is made instead, turn on **Settings** → **About &
+updates** → **Test builds**. [docs/INSTALL.md](docs/INSTALL.md) has the details.
 
 ### Had StreamShield before?
 

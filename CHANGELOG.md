@@ -1,11 +1,12 @@
 # Changelog
 
-This fork publishes every change to `main` as the
-[latest build](https://github.com/somak135/StreamShieldv2/releases/tag/latest); it has no version
-releases yet. Versions 1.0.0 and 1.0.1 were released by the original project:
+This fork's numbered releases start at 1.1.0 ([releases](https://github.com/somak135/StreamShieldv2/releases)).
+Every change to `main` is also published as the
+[latest test build](https://github.com/somak135/StreamShieldv2/releases/tag/latest). Versions
+1.0.0 and 1.0.1 were released by the original project:
 <https://github.com/streamshield-app/StreamShield/releases>.
 
-## Unreleased
+## 1.1.0 (27 December 2026)
 
 In [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) after `c6f91f2` (the fork
 keeps its application id `com.aistudio.streamshield.vytkzp`).
@@ -39,6 +40,8 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **A licence.** FTATube is free software under the GNU GPL v3.0, like the original StreamShield
+  and NewPipe Extractor.
 - **Downloads take over on any YouTube Music page.** When the connection drops while a song plays
   in YouTube Music's bar under a search, album or artist page, your downloaded songs now take over
   there too, and tapping Play once you are back online returns to YouTube Music at the same
