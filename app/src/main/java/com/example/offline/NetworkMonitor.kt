@@ -66,9 +66,6 @@ class NetworkMonitor(context: Context) {
         registered = false
     }
 
-    /** Online without a break for at least [ms]. */
-    fun onlineFor(ms: Long): Boolean = _online.value && SystemClock.elapsedRealtime() - changedAt >= ms
-
     private fun set(value: Boolean) {
         if (_online.value == value) return
         changedAt = SystemClock.elapsedRealtime()

@@ -50,7 +50,6 @@ class MusicWidgetTest {
 
     @Before
     fun setUp() {
-        MusicWidgetArt.resetForTest()
         BackgroundPlaybackService.isRunning = false
     }
 
@@ -357,16 +356,5 @@ class MusicWidgetTest {
         val idle = shadowOf(manager).getViewFor(id)
         assertEquals("Play", idle.findViewById<ImageButton>(R.id.widget_play).contentDescription)
         assertFalse(idle.findViewById<ImageButton>(R.id.widget_next).isEnabled)
-    }
-
-    @Test
-    fun `the cover is the square in the middle of YouTube's picture`() {
-        // hqdefault: 4:3 with black bars around the 16:9 picture.
-        assertEquals(android.graphics.Rect(105, 45, 375, 315), MusicWidgetArt.coverRect(480, 360))
-        // mqdefault (a download's saved picture): 16:9.
-        assertEquals(android.graphics.Rect(70, 0, 250, 180), MusicWidgetArt.coverRect(320, 180))
-        val cover = MusicWidgetArt.squareCover(Bitmap.createBitmap(480, 360, Bitmap.Config.ARGB_8888), MusicWidgetArt.SIZE_PX)
-        assertEquals(MusicWidgetArt.SIZE_PX, cover.width)
-        assertEquals(MusicWidgetArt.SIZE_PX, cover.height)
     }
 }

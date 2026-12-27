@@ -58,8 +58,6 @@ object AdBlockShieldEngine {
         pageShown: Boolean = true,
         /** Downloaded songs play in place of the page: it must stay silent (see shield.js). */
         hold: Boolean = false,
-        /** "Ask about this video" is on: the page shows the ✦ button under videos. */
-        ask: Boolean = false,
         /** The Shorts tab: the app's own Shorts its feed starts with (ShortsTab.startQueue). */
         shortsQueue: List<String> = emptyList(),
         /** Videos wait in the app's play queue: at a video's end the app opens the next one (shield.js). */
@@ -101,7 +99,8 @@ object AdBlockShieldEngine {
             .put("returnDislike", prefs.returnDislikeEnabled && (player || shorts))
             .put("autoplay", prefs.autoplayEnabled && !shorts)
             .put("hold", hold && player)
-            .put("ask", ask && player)
+            // "Ask about this video" on: the player page shows the ✦ button under videos.
+            .put("ask", prefs.askEnabled && player)
             // "Synced lyrics" on: YouTube Music's page names each song's Lyrics tab (onLyricsInfo).
             .put("lyrics", prefs.syncedLyrics && player)
             // Both pages: Shorts and translated titles are in search results and channels too.

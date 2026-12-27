@@ -3,14 +3,8 @@ package com.example.browser
 import com.example.testing.HangGuard
 import com.example.ui.settle
 import org.junit.Rule
-import android.app.Application
 import android.webkit.ValueCallback
 import android.webkit.WebView
-import androidx.activity.ComponentActivity
-import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.ViewModelStore
-import androidx.test.core.app.ApplicationProvider
-import androidx.work.testing.WorkManagerTestInitHelper
 import com.example.data.WebVideoState
 import com.example.engine.ReturnDislikeClient
 import com.example.ui.AppTab
@@ -28,9 +22,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
@@ -52,27 +44,20 @@ class PagePushTest {
     /** Fails a hung test with a thread dump instead of blocking the run (FreshAppSingletons). */
     @get:Rule val hangGuard = HangGuard()
 
-    private val app: Application get() = ApplicationProvider.getApplicationContext()
-    private val stores = ArrayList<ViewModelStore>()
-    private var activity: ActivityController<ComponentActivity>? = null
+    private val harness = ControllerHarness()
 
     @Before
     fun setUp() {
-        WorkManagerTestInitHelper.initializeTestWorkManager(app)
+        harness.setUp()
         ScriptLogWebView.scripts.clear()
     }
 
     @After
-    fun tearDown() {
-        activity?.pause()?.stop()?.destroy()
-        stores.forEach { it.clear() }
-    }
+    fun tearDown() = harness.tearDown()
 
     /** A ViewModel whose Return YouTube Dislike answers here: every video has 1,234 dislikes. */
     private fun newViewModel(): StreamShieldViewModel {
-        val store = ViewModelStore().also { stores.add(it) }
-        // Not getInstance(app): that keeps the first test's Application (AGENTS.md).
-        val vm = ViewModelProvider(store, ViewModelProvider.AndroidViewModelFactory(app))[StreamShieldViewModel::class.java]
+        val vm = harness.newViewModel()
         val service = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .body("{\"likes\":9,\"rawDislikes\":3,\"dislikes\":1234,\"deleted\":false}".toResponseBody("application/json".toMediaType()))
@@ -92,8 +77,7 @@ class PagePushTest {
         vm.toggleReturnDislike(true)
         settle({ vm.preferences.value.returnDislikeEnabled })
 
-        activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
-        BrowserController(activity!!.get(), vm)
+        harness.newController(vm)
         settle(maxMs = 300)
         val call = "window.__streamShield && window.__streamShield.setDislikes(\"videoAAAAA1\", 1234);"
         assertFalse("nothing known yet", ScriptLogWebView.scripts.contains(call))

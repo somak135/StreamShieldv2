@@ -305,9 +305,7 @@ class BrowserController(
         val inPageCandidate = targetId != null && !pageThemeStale && webView.progress >= 100 &&
             ((isYouTubeVideoPage(url) && currentHost == "m.youtube.com") || (musicSong && currentHost == "music.youtube.com"))
         if (!inPageCandidate) {
-            startSongAfterLoad = if (musicSong) targetId else null
-            queueAfterLoad = then?.takeIf { musicSong }
-            load(url)
+            loadInstead(url, targetId, musicSong, then)
             return
         }
         val indexBefore = webView.copyBackForwardList().currentIndex
@@ -346,9 +344,7 @@ class BrowserController(
                         if (!destroyed && openFallback.isCurrent(openNumber) &&
                             extractYouTubeVideoId(webView.url.orEmpty()) != targetId
                         ) {
-                            startSongAfterLoad = if (musicSong) targetId else null
-                            queueAfterLoad = then?.takeIf { musicSong }
-                            load(url)
+                            loadInstead(url, targetId, musicSong, then)
                         }
                     }, IN_PAGE_FALLBACK_MS)
                 }
@@ -373,13 +369,21 @@ class BrowserController(
                 is InPageAnswer.Step.Load -> {
                     // Not possible in the page, or (still coming from an earlier open at another
                     // time, and this time was asked for) loaded at the time asked for.
-                    startSongAfterLoad = if (musicSong) targetId else null
                     seekAfterLoad = step.musicSeekSec?.let { targetId to it }
-                    queueAfterLoad = then?.takeIf { musicSong }
-                    load(url)
+                    loadInstead(url, targetId, musicSong, then)
                 }
             }
         }
+    }
+
+    /**
+     * [open] loads [url] after all: a YouTube Music song is started once the page can play it and
+     * gets [then] for its queue once the page has finished.
+     */
+    private fun loadInstead(url: String, targetId: String?, musicSong: Boolean, then: com.example.ui.MusicQueueAdd?) {
+        startSongAfterLoad = if (musicSong) targetId else null
+        queueAfterLoad = then?.takeIf { musicSong }
+        load(url)
     }
 
     /** Songs for YouTube Music's queue once the loaded page has finished ([open]'s then). */
@@ -515,15 +519,16 @@ class BrowserController(
      */
     fun refreshPage() {
         if (destroyed) return
-        val video = viewModel.videoState.value
-        resumeAfterReload = if (video.isMusicPage && video.isPlaying && video.videoId.isNotBlank()) {
-            video.videoId to video.positionSec
-        } else {
-            null
-        }
+        resumeAfterReload = playingSong()
         openFallback.cancel()
         musicPageOpenNumber++
         webView.reload()
+    }
+
+    /** The YouTube Music song playing now (id, position), to start again after a reload; else null. */
+    private fun playingSong(): Pair<String, Int>? {
+        val video = viewModel.videoState.value
+        return if (video.isMusicPage && video.isPlaying && video.videoId.isNotBlank()) video.videoId to video.positionSec else null
     }
 
     /**
@@ -650,12 +655,7 @@ class BrowserController(
      */
     private fun loadKeepingMusicNow(url: String) {
         if (destroyed) return
-        val video = viewModel.videoState.value
-        resumeAfterReload = if (video.isMusicPage && video.isPlaying && video.videoId.isNotBlank()) {
-            video.videoId to video.positionSec
-        } else {
-            null
-        }
+        resumeAfterReload = playingSong()
         load(url)
     }
 
@@ -943,7 +943,7 @@ class BrowserController(
 
     private fun configureWebView() {
         // Debug builds (and fast builds made with -PwebviewDebug=true): let chrome://inspect /
-        // adb + CDP attach to the YouTube pages (testing). Applies to both WebViews.
+        // adb + CDP attach to the YouTube pages (testing). Applies to all the app's WebViews.
         if (BuildConfig.DEBUG || BuildConfig.WEBVIEW_DEBUG) WebView.setWebContentsDebuggingEnabled(true)
         webView.setBackgroundColor(Color.BLACK)
         webView.layoutParams = ViewGroup.LayoutParams(
@@ -1016,7 +1016,7 @@ class BrowserController(
                 ) { prefs, pip, visible, pull, covered ->
                     { hold: Boolean, queued: Boolean, quality: String, full: Boolean ->
                         AdBlockShieldEngine.configJson(
-                            prefs, pip, appVisible = visible, pull = pull, pageShown = !covered, hold = hold, ask = prefs.askEnabled,
+                            prefs, pip, appVisible = visible, pull = pull, pageShown = !covered, hold = hold,
                             appQueue = queued, quality = quality, pageFull = full
                         )
                     }
@@ -1114,7 +1114,6 @@ class BrowserController(
             pull = viewModel.playerPullMode.value,
             pageShown = !viewModel.playerPageCovered.value,
             hold = viewModel.playbackSource.value == PlaybackSource.OFFLINE,
-            ask = viewModel.preferences.value.askEnabled,
             appQueue = viewModel.playQueue.value.isNotEmpty(),
             quality = viewModel.pageQuality.value,
             pageFull = viewModel.playerPageFull.value
@@ -1427,10 +1426,12 @@ class BrowserController(
             mainHandler.post { viewModel.openVideoUrl(url) }
         }
 
-        /** "Save to playlist" in a Short's menu: only the Shorts tab's page reports it. */
+        /**
+         * YouTube Music's "Save to playlist" (a song as JSON): the app's sheet of music playlists.
+         * m.youtube's player page sends none.
+         */
         @JavascriptInterface
         fun onSaveVideo(song: String?) {
-            // YouTube Music's "Save to playlist" (a song as JSON); m.youtube's player page sends none.
             val target = parseMusicSave(song) ?: return
             mainHandler.post { viewModel.onMusicSave(target) }
         }
@@ -1498,18 +1499,8 @@ class BrowserController(
             if (request?.isForMainFrame == true && error != null) loadRetry.onMainFrameError(request.url.toString(), error.errorCode)
         }
 
-        override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-            if (request == null || request.isForMainFrame) return null
-            val adBlock = viewModel.preferences.value.adBlockEnabled
-            val url = request.url.toString()
-            RequestFilter.surrogateFor(url, adBlock)?.let { script ->
-                viewModel.onRequestBlocked(url)
-                return AdBlockShieldEngine.createScriptResponse(script)
-            }
-            RequestFilter.evaluate(url, adBlock) ?: return null
-            viewModel.onRequestBlocked(url)
-            return AdBlockShieldEngine.createEmptyResponse()
-        }
+        override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? =
+            blockedRequestResponse(request, viewModel)
 
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
             val scheme = request?.url?.scheme ?: return false
