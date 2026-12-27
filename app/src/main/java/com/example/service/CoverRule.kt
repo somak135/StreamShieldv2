@@ -1,5 +1,7 @@
 package com.example.service
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
 /**
  * Which picture is a song's cover on the lock screen, in the media notification and in the music
  * widget ([SongCover]), and which part of it (the owner's request of 26 Dec 2026: "add song's
@@ -49,10 +51,14 @@ object CoverRule {
 
     fun youtubeThumbnail(videoId: String): String = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
 
-    /** An https address on YouTube's picture servers (the page could name anything). */
+    /**
+     * An https address on YouTube's picture servers (the page could name anything). The host is
+     * the one OkHttp (Coil's fetcher) would connect to: it also ends a host at `\` and `#`.
+     */
     fun pageArtAllowed(url: String): Boolean {
         if (!url.startsWith("https://")) return false
-        val host = url.removePrefix("https://").substringBefore('/').substringBefore('?').substringBefore(':').lowercase()
+        val parsed = url.toHttpUrlOrNull()?.takeIf { it.isHttps } ?: return false
+        val host = parsed.host.lowercase()
         return PAGE_ART_HOSTS.any { host.endsWith(it) }
     }
 

@@ -1,5 +1,7 @@
 package com.example.offline
 
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
@@ -49,8 +51,36 @@ class OfflinePlayerController(
      * is back ([returnsToMusic]), as the bar's and the notification's do.
      */
     private val controlsPlayer = object : ForwardingPlayer(player) {
+        // Play on an ended queue: Media3's play button seeks to the start first
+        // (Util.handlePlayButtonAction), and only then plays, when the song no longer reads as
+        // ended. So the return is decided at that seek, and the play() that follows is skipped.
+        private var playTakenUntil = 0L
+
+        override fun seekToDefaultPosition() {
+            if (player.playbackState == Player.STATE_ENDED && returnsToMusic(next = false)) {
+                playTakenUntil = SystemClock.uptimeMillis() + PLAY_AFTER_SEEK_MS
+                return
+            }
+            super.seekToDefaultPosition()
+        }
+
         override fun play() {
+            if (SystemClock.uptimeMillis() < playTakenUntil) {
+                playTakenUntil = 0L
+                return
+            }
             if (!returnsToMusic(next = false)) super.play()
+        }
+
+        // Next stays usable on the last downloaded song standing in: it goes back to YouTube
+        // Music (with nothing to return to, it does what ExoPlayer's Next does there: nothing).
+        override fun isCommandAvailable(command: Int): Boolean =
+            super.isCommandAvailable(command) || (command == Player.COMMAND_SEEK_TO_NEXT && viewModel.standingInForMusic)
+
+        override fun getAvailableCommands(): Player.Commands {
+            val commands = super.getAvailableCommands()
+            if (!viewModel.standingInForMusic || commands.contains(Player.COMMAND_SEEK_TO_NEXT)) return commands
+            return commands.buildUpon().add(Player.COMMAND_SEEK_TO_NEXT).build()
         }
 
         override fun setPlayWhenReady(playWhenReady: Boolean) {
@@ -75,6 +105,8 @@ class OfflinePlayerController(
 
     private var queue: List<OfflineItemEntity> = emptyList()
     private var released = false
+    // Declared before init: its collectors post here (properties are set in textual order).
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var positionJob: Job? = null
     /** Paused at the end of a song because the app asked so (back to YouTube Music next). */
     private var pausedAtEnd = false
@@ -158,11 +190,13 @@ class OfflinePlayerController(
             PlaybackCommands.flow.collect { command ->
                 if (viewModel.playbackSource.value != PlaybackSource.OFFLINE) return@collect
                 when (command) {
-                    PlaybackCommand.PLAY -> if (!returnsToMusic(next = false)) player.play()
                     PlaybackCommand.PAUSE, PlaybackCommand.STOP -> player.pause()
-                    PlaybackCommand.TOGGLE -> if (player.isPlaying) player.pause() else if (!returnsToMusic(next = false)) play()
-                    PlaybackCommand.NEXT -> if (!returnsToMusic(next = true) && player.hasNextMediaItem()) player.seekToNextMediaItem()
                     PlaybackCommand.PREVIOUS -> previous()
+                    // Play and Next may hand the song back to YouTube Music, which switches the
+                    // source to the web player. Done once every collector of this command has
+                    // seen it (posted after them, whatever the order they subscribed in), so the
+                    // browser controller never takes the same command as the web player's too.
+                    else -> mainHandler.post { onPlayOrNext(command) }
                 }
             }
         }
@@ -193,6 +227,17 @@ class OfflinePlayerController(
             next, item.videoId, player.currentPosition, duration,
             ended = player.playbackState == Player.STATE_ENDED || pausedAtEnd
         )
+    }
+
+    /** The media buttons' Play, Play/pause and Next, once every collector has seen them. */
+    private fun onPlayOrNext(command: PlaybackCommand) {
+        if (released || viewModel.playbackSource.value != PlaybackSource.OFFLINE) return
+        when (command) {
+            PlaybackCommand.PLAY -> if (!returnsToMusic(next = false)) player.play()
+            PlaybackCommand.TOGGLE -> if (player.isPlaying) player.pause() else if (!returnsToMusic(next = false)) play()
+            PlaybackCommand.NEXT -> if (!returnsToMusic(next = true) && player.hasNextMediaItem()) player.seekToNextMediaItem()
+            else -> Unit
+        }
     }
 
     private fun play() {
@@ -273,6 +318,9 @@ class OfflinePlayerController(
 private const val HIDDEN_POSITION_MS = 10_000L
 
 private const val ANCHOR_SLACK_MS = 50L
+
+/** How soon after the play button's seek on an ended queue its play() follows (same call). */
+private const val PLAY_AFTER_SEEK_MS = 500L
 
 /** The player's events after which the notification's position is taken again. */
 private val ANCHOR_EVENTS = intArrayOf(

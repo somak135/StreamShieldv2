@@ -205,13 +205,16 @@ class BackgroundPlaybackService : Service() {
         stopSelf()
     }
 
-    /** The song's cover once loaded (asked for here, once per song: [SongCover.load]), else null. */
+    /**
+     * The song's cover once loaded, else null. Asked for at every render: [SongCover.load] does
+     * nothing when the kept or tried cover is at least as good, and starts a better source (the
+     * page's artwork arriving after the thumbnail, the widget's or a download's cover kept first);
+     * its listener renders again when that cover is kept.
+     */
     private fun currentCover(): Bitmap? {
         val request = coverRequest ?: return null
-        return SongCover.sessionBitmapFor(request.videoId) ?: run {
-            SongCover.load(this, request)
-            null
-        }
+        SongCover.load(this, request)
+        return SongCover.sessionBitmapFor(request.videoId)
     }
 
     private fun render() {

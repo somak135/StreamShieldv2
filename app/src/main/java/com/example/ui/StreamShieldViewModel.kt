@@ -4051,12 +4051,20 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         val next = fallbackQueue.getOrNull(FallbackRule.resumeIndex(ids, fallbackPlayed))
         val listId = fallbackListId
         val played = fallbackPlayed.size
+        val wasExpanded = _offlineExpanded.value
         endFallback()
         switchToWebPlayback()
         if (next == null) {
             showBanner("Back online")
             _fallbackDiagnostics.update { it.copy(back = "back online after $played songs (nothing queued)") }
             return
+        }
+        // The downloads player was open full size: YouTube Music's song screen takes its place,
+        // as on a tap (returnNow).
+        if (wasExpanded) {
+            _currentTab.value = AppTab.MUSIC
+            _playerExpanded.value = false
+            _musicPageShown.value = true
         }
         val url = "$MUSIC_HOME_URL/watch?v=${next.videoId}" + (if (listId.isNotBlank()) "&list=" + Uri.encode(listId) else "")
         // Playback is expected now: if YouTube Music cannot start the song, the switch happens again.
@@ -4074,6 +4082,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
      * waits: true, and the offline player leaves the tap alone. [currentId], [positionMs],
      * [durationMs] (0 if not known) and [ended]: the offline player's song. Main thread.
      */
+    /** Downloaded songs are standing in for YouTube Music (their Next may go back to it). */
+    val standingInForMusic: Boolean get() = fallbackActive && _playbackSource.value == PlaybackSource.OFFLINE
+
     fun returnToMusicOnTap(next: Boolean, currentId: String, positionMs: Long, durationMs: Long, ended: Boolean): Boolean {
         if (!fallbackActive || _playbackSource.value != PlaybackSource.OFFLINE) return false
         // The connection must be back (not a weak signal Android reported all along, where

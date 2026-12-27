@@ -10,6 +10,7 @@ import coil.imageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import coil.size.Precision
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -138,8 +139,10 @@ internal object SongCover {
         }
         val request = ImageRequest.Builder(context)
             .data(data)
-            // YouTube's pictures are at most 853x480 now; a larger one is read smaller.
+            // YouTube's pictures are at most 853x480 now; a larger one is read smaller, and a
+            // smaller one is never enlarged (INEXACT: Coil only shrinks to fit).
             .size(1024)
+            .precision(Precision.INEXACT)
             // A software bitmap: it is cut, and sent to the session, notification and home screen.
             .allowHardware(false)
             .memoryCachePolicy(CachePolicy.DISABLED)

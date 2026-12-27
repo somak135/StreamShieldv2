@@ -45,6 +45,10 @@ class CoverRuleTest {
         assertFalse(CoverRule.pageArtAllowed("https://evil.example/i.ytimg.com/x.jpg"))
         assertFalse(CoverRule.pageArtAllowed("https://ytimg.com.evil.example/x.jpg"))
         assertFalse(CoverRule.pageArtAllowed("file:///data/data/x"))
+        // OkHttp ends the host at a backslash and at '#': the request would go to evil.com.
+        assertFalse(CoverRule.pageArtAllowed("https://evil.com\\@i.ytimg.com/x"))
+        assertFalse(CoverRule.pageArtAllowed("https://evil.com#.ytimg.com"))
+        assertFalse(CoverRule.pageArtAllowed("https://evil.com?.ytimg.com"))
         // A refused address is left out, not trusted.
         val r = CoverRule.request("songAAAAAAA", "https://evil.example/x.jpg", null)!!
         assertEquals(CoverRule.RANK_YOUTUBE, r.rank)

@@ -183,6 +183,35 @@ class SongCoverTest {
     }
 
     @Test
+    fun `the page's artwork arriving in a later update replaces a thumbnail already kept`() {
+        val art = "https://yt3.googleusercontent.com/abc=w544-h544-l90-rj"
+        SongCover.fetcher = { _, source ->
+            if (source == art) Bitmap.createBitmap(544, 544, Bitmap.Config.ARGB_8888) else Bitmap.createBitmap(480, 360, Bitmap.Config.ARGB_8888)
+        }
+        // The widget (or the first update, before the page had the player response) kept the
+        // plain thumbnail's cover.
+        runBlocking { SongCover.load(app, request("songFFFFFFF"))!!.join() }
+        val controller = Robolectric.buildService(BackgroundPlaybackService::class.java).create()
+        val service = controller.get()
+        try {
+            service.onStartCommand(update("songFFFFFFF"), 0, 1)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(270, service.metadata()!!.getBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART)!!.width)
+            service.onStartCommand(update("songFFFFFFF", art), 0, 2)
+            val until = System.currentTimeMillis() + 5_000
+            while (System.currentTimeMillis() < until &&
+                service.metadata()?.getBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART)?.width != SongCover.SESSION_PX
+            ) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+            assertEquals(SongCover.SESSION_PX, service.metadata()!!.getBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART)!!.width)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
     fun `a cover arriving after the service stopped does not bring the notification back`() {
         val gate = CompletableDeferred<Bitmap?>()
         SongCover.fetcher = { _, _ -> gate.await() }
