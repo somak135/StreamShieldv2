@@ -305,9 +305,7 @@ class BrowserController(
         val inPageCandidate = targetId != null && !pageThemeStale && webView.progress >= 100 &&
             ((isYouTubeVideoPage(url) && currentHost == "m.youtube.com") || (musicSong && currentHost == "music.youtube.com"))
         if (!inPageCandidate) {
-            startSongAfterLoad = if (musicSong) targetId else null
-            queueAfterLoad = then?.takeIf { musicSong }
-            load(url)
+            loadInstead(url, targetId, musicSong, then)
             return
         }
         val indexBefore = webView.copyBackForwardList().currentIndex
@@ -346,9 +344,7 @@ class BrowserController(
                         if (!destroyed && openFallback.isCurrent(openNumber) &&
                             extractYouTubeVideoId(webView.url.orEmpty()) != targetId
                         ) {
-                            startSongAfterLoad = if (musicSong) targetId else null
-                            queueAfterLoad = then?.takeIf { musicSong }
-                            load(url)
+                            loadInstead(url, targetId, musicSong, then)
                         }
                     }, IN_PAGE_FALLBACK_MS)
                 }
@@ -373,13 +369,21 @@ class BrowserController(
                 is InPageAnswer.Step.Load -> {
                     // Not possible in the page, or (still coming from an earlier open at another
                     // time, and this time was asked for) loaded at the time asked for.
-                    startSongAfterLoad = if (musicSong) targetId else null
                     seekAfterLoad = step.musicSeekSec?.let { targetId to it }
-                    queueAfterLoad = then?.takeIf { musicSong }
-                    load(url)
+                    loadInstead(url, targetId, musicSong, then)
                 }
             }
         }
+    }
+
+    /**
+     * [open] loads [url] after all: a YouTube Music song is started once the page can play it and
+     * gets [then] for its queue once the page has finished.
+     */
+    private fun loadInstead(url: String, targetId: String?, musicSong: Boolean, then: com.example.ui.MusicQueueAdd?) {
+        startSongAfterLoad = if (musicSong) targetId else null
+        queueAfterLoad = then?.takeIf { musicSong }
+        load(url)
     }
 
     /** Songs for YouTube Music's queue once the loaded page has finished ([open]'s then). */
@@ -515,15 +519,16 @@ class BrowserController(
      */
     fun refreshPage() {
         if (destroyed) return
-        val video = viewModel.videoState.value
-        resumeAfterReload = if (video.isMusicPage && video.isPlaying && video.videoId.isNotBlank()) {
-            video.videoId to video.positionSec
-        } else {
-            null
-        }
+        resumeAfterReload = playingSong()
         openFallback.cancel()
         musicPageOpenNumber++
         webView.reload()
+    }
+
+    /** The YouTube Music song playing now (id, position), to start again after a reload; else null. */
+    private fun playingSong(): Pair<String, Int>? {
+        val video = viewModel.videoState.value
+        return if (video.isMusicPage && video.isPlaying && video.videoId.isNotBlank()) video.videoId to video.positionSec else null
     }
 
     /**
@@ -650,12 +655,7 @@ class BrowserController(
      */
     private fun loadKeepingMusicNow(url: String) {
         if (destroyed) return
-        val video = viewModel.videoState.value
-        resumeAfterReload = if (video.isMusicPage && video.isPlaying && video.videoId.isNotBlank()) {
-            video.videoId to video.positionSec
-        } else {
-            null
-        }
+        resumeAfterReload = playingSong()
         load(url)
     }
 
