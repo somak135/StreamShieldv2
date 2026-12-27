@@ -40,10 +40,14 @@ class BackgroundPlaybackService : Service() {
     private var playing = false
     private var isForeground = false
     /**
-     * startForeground() is still owed: the service was started with startForegroundService() (or
-     * has not tried yet) and has not called it. Android stops an app that never does.
+     * startForeground() is still owed: the service was started with startForegroundService()
+     * ([EXTRA_FOREGROUND], which every such start carries) while not in the foreground, and has
+     * not called it yet. Android stops an app that never does (Android 9-11 crash it). A service
+     * started with startService() owes nothing: called from the background, Android only refuses.
      */
-    private var foregroundOwed = true
+    private var foregroundOwed = false
+    /** [leaveForeground] is waiting: later paused updates do not put it off (the pause began then). */
+    private var leavePending = false
     /** The notification last shown (the paused one is shown again when the service leaves the foreground). */
     private var lastNotification: Notification? = null
     /** The seek bar's position; Android moves it by itself from there (see [SessionPosition]). */
@@ -92,7 +96,8 @@ class BackgroundPlaybackService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.getBooleanExtra(EXTRA_FOREGROUND, false) == true) foregroundOwed = true
+        // Already in the foreground, Android asks for nothing more (it takes the call as made).
+        if (intent?.getBooleanExtra(EXTRA_FOREGROUND, false) == true && !isForeground) foregroundOwed = true
         when (intent?.action) {
             ACTION_UPDATE -> {
                 stopped = false
@@ -130,11 +135,8 @@ class BackgroundPlaybackService : Service() {
                 // the command itself drew nothing (next, previous); render() does it.
                 if (intent.getBooleanExtra(EXTRA_FOREGROUND, false) && !isForeground && intent.action != ACTION_STOP) render()
             }
-            ACTION_SHUTDOWN -> {
-                // May arrive right after startForegroundService(): honour that contract first.
-                if (foregroundOwed) startForegroundSafely(buildNotification())
-                shutdown()
-            }
+            // May arrive right after startForegroundService(): shutdown() honours that contract first.
+            ACTION_SHUTDOWN -> shutdown()
             else -> {
                 // Restarted by the system with no state (the WebView is gone): nothing to control.
                 startForegroundSafely(buildNotification())
@@ -206,8 +208,12 @@ class BackgroundPlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun shutdown() {
+        // Started with startForegroundService() a moment ago (an update, a control): the call is
+        // owed even when the service stops at once (Android 9-11 crash the app otherwise).
+        if (foregroundOwed) startForegroundSafely(buildNotification())
         stopped = true
         mainHandler.removeCallbacks(leaveForeground)
+        leavePending = false
         releaseWakeLock()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         isForeground = false
@@ -276,6 +282,7 @@ class BackgroundPlaybackService : Service() {
         lastNotification = notification
         if (playing) {
             mainHandler.removeCallbacks(leaveForeground)
+            leavePending = false
             startForegroundSafely(notification)
             acquireWakeLock()
         } else {
@@ -289,8 +296,10 @@ class BackgroundPlaybackService : Service() {
             // Not at once: from the background Android 12+ never lets the service back into the
             // foreground, and a "paused" that lasts a moment (a seek, the switch between the page
             // and the app's player) then left the app muted (Android 17) and without network.
-            if (isForeground) {
-                mainHandler.removeCallbacks(leaveForeground)
+            // Counted from the pause's first update: later paused ones (a title, a cover, the page
+            // loading the next song) must not keep a paused service in the foreground for good.
+            if (isForeground && !leavePending) {
+                leavePending = true
                 mainHandler.postDelayed(leaveForeground, LEAVE_FOREGROUND_AFTER_MS)
             }
         }
@@ -298,6 +307,7 @@ class BackgroundPlaybackService : Service() {
 
     /** Still paused [LEAVE_FOREGROUND_AFTER_MS] after the pause: out of the foreground, the controls kept. */
     private val leaveForeground = Runnable {
+        leavePending = false
         if (stopped || playing || !isForeground) return@Runnable
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
         isForeground = false

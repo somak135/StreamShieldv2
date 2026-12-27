@@ -187,10 +187,14 @@ installs on a phone over USB.
   download counts as playing while its player means to (`WebVideoState.playRequested`:
   playWhenReady, ready or buffering, as Media3's own session service does; the page's
   `isPlaying` is "not paused" already), a pause leaves the foreground only after it lasted 3 s
-  (`BackgroundPlaybackService.LEAVE_FOREGROUND_AFTER_MS`), and `startForeground` is called again
-  only while owed (`foregroundOwed`: started with `startForegroundService`, `EXTRA_FOREGROUND`),
-  not at every paused update. Holds that say "playing" across a hand-over (the autoplay gap, the
-  switch to downloaded songs, the way back) must outlast whatever takes over after them. Check
+  (`BackgroundPlaybackService.LEAVE_FOREGROUND_AFTER_MS`, counted from the pause's first update:
+  later paused updates do not put it off), and a paused update calls `startForeground` only while
+  owed (`foregroundOwed`: started with `startForegroundService` while not in the foreground; every
+  such start carries `EXTRA_FOREGROUND`, so keep adding it; `shutdown()` pays it too). Holds that
+  say "playing" across a hand-over (the autoplay gap, the switch to downloaded songs, the way back)
+  must outlast whatever takes over after them, and a pause from the notification, the app or a
+  headset ends them (`endReturning`, `fallbackStartingUntil`), or the paused notification would
+  say "playing". Check
   with `adb shell dumpsys activity services <pkg>` (`isForeground=true types=0x00000002`).
 - **Autoplay while hidden.** With the screen off nothing is drawn, so YouTube's "Up next"
   countdown never finishes (in PiP it is hidden). `shield.js` moves on itself when a video ends

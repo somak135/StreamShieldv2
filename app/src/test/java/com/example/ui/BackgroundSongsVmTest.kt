@@ -245,6 +245,24 @@ class BackgroundSongsVmTest {
     }
 
     @Test
+    fun `a pause on the way back is a pause`() {
+        val vm = newViewModel()
+        vm.save(1)
+        val item = switched(vm).single()
+        vm.offline(item, 0, playing = true)
+        vm.offline(item, 200, playing = false, ended = true)
+        assertEquals(PlaybackSource.WEB, vm.playbackSource.value)
+        serviceUpdates()
+        // The user pauses from the notification while the page has not started song 3 yet: the
+        // way back's "playing" (up to 45 s) ends, and the page's report is a pause.
+        com.example.service.PlaybackCommands.send(com.example.service.PlaybackCommand.PAUSE)
+        settle(maxMs = 50)
+        vm.onVideoState(page(2, 0, playing = false))
+        settle(maxMs = 50)
+        assertEquals(false, serviceUpdates().lastOrNull())
+    }
+
+    @Test
     fun `a seek in the app's player keeps the notification playing`() {
         val vm = newViewModel()
         vm.save(1, 2)

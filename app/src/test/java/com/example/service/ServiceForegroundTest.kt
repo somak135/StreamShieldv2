@@ -6,6 +6,7 @@ import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -89,6 +90,69 @@ class ServiceForegroundTest {
             service.onStartCommand(update(playing = true, title = "Another song"), 0, 4)
             pass(10)
             assertFalse(shadowOf(service).isForegroundStopped)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun `later paused updates do not put off leaving the foreground`() {
+        val controller = Robolectric.buildService(BackgroundPlaybackService::class.java).create()
+        val service = controller.get()
+        try {
+            service.onStartCommand(update(playing = true), 0, 1)
+            service.onStartCommand(update(playing = false), 0, 2)
+            pass(BackgroundPlaybackService.LEAVE_FOREGROUND_AFTER_MS - 1_000)
+            // The page loading the next song, paused: a new title, still paused.
+            service.onStartCommand(update(playing = false, title = "Next song"), 0, 3)
+            pass(1_100)
+            assertTrue(shadowOf(service).isForegroundStopped)
+            assertFalse(shadowOf(service).notificationShouldRemoved)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun `started with startService while paused, it does not ask for the foreground`() {
+        val controller = Robolectric.buildService(BackgroundPlaybackService::class.java).create()
+        val service = controller.get()
+        try {
+            service.onStartCommand(update(playing = false), 0, 1)
+            pass(10)
+            // From the background Android only refuses it; nothing is owed.
+            assertEquals(0, shadowOf(service).lastForegroundNotificationId)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun `a shutdown right after startForegroundService still calls startForeground`() {
+        val controller = Robolectric.buildService(BackgroundPlaybackService::class.java).create()
+        val service = controller.get()
+        try {
+            val started = update(playing = true).putExtra(BackgroundPlaybackService.EXTRA_FOREGROUND, true)
+            // Owed from the start command; the shutdown arrives before the service drew anything.
+            service.onStartCommand(Intent(app, BackgroundPlaybackService::class.java)
+                .setAction("com.example.action.BG_SHUTDOWN").putExtra(BackgroundPlaybackService.EXTRA_FOREGROUND, true), 0, 1)
+            // (The removal clears Robolectric's notification; its id stays.)
+            assertEquals(BackgroundPlaybackService.NOTIFICATION_ID, shadowOf(service).lastForegroundNotificationId)
+            assertTrue(shadowOf(service).notificationShouldRemoved)
+            assertTrue(shadowOf(service).isStoppedBySelf)
+            // A pause's pending leave does not outlive a shutdown.
+            val again = Robolectric.buildService(BackgroundPlaybackService::class.java).create()
+            try {
+                val s2 = again.get()
+                s2.onStartCommand(started, 0, 1)
+                s2.onStartCommand(update(playing = false), 0, 2)
+                s2.onStartCommand(Intent(app, BackgroundPlaybackService::class.java).setAction("com.example.action.BG_SHUTDOWN"), 0, 3)
+                assertTrue(shadowOf(s2).notificationShouldRemoved)
+                pass(BackgroundPlaybackService.LEAVE_FOREGROUND_AFTER_MS + 100)
+                assertTrue(shadowOf(s2).notificationShouldRemoved)
+            } finally {
+                again.destroy()
+            }
         } finally {
             controller.destroy()
         }

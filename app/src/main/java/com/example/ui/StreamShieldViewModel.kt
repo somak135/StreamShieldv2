@@ -1664,6 +1664,15 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                 ) {
                     endAutoplayGap(GapEnd.USER)
                 }
+                // A pause (or a toggle of what plays) also ends the holds of a switch between the
+                // page and the app's player: "playing" until the next player starts (up to 45 s on
+                // the way back while hidden) would show over the user's pause.
+                if (command == PlaybackCommand.PAUSE || command == PlaybackCommand.STOP ||
+                    (command == PlaybackCommand.TOGGLE && servicePlaying)
+                ) {
+                    endReturning()
+                    fallbackStartingUntil = 0L
+                }
                 if (command == PlaybackCommand.STOP) {
                     bgSessionActive = false
                     lastBgSignature = ""
@@ -4241,7 +4250,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         // Until the page plays it: the song asked for on the bar, notification and widget (the
         // stand-in's details for the same song, the queue's for the next one), still "playing".
         val shown = if (standIn.videoId == target.videoId) {
-            standIn.copy(url = url, isPlaying = false, positionSec = target.startSec, anchorMs = -1L, ended = false)
+            // Not the app's player's playRequested: a page state, "playing" only by the hold.
+            standIn.copy(url = url, isPlaying = false, playRequested = false, positionSec = target.startSec, anchorMs = -1L, ended = false)
         } else {
             WebVideoState(
                 videoId = target.videoId, url = url, title = song?.title.orEmpty(), channel = song?.artist.orEmpty(),
