@@ -92,6 +92,32 @@ class BackgroundSongsRuleTest {
         )
     }
 
+
+    @Test
+    fun `made ready only in the last seconds, the page woken before the last song ends`() {
+        assertEquals(50_000L, BackgroundSongsRule.leftMs(200_000L, 150_000L))
+        assertEquals(0L, BackgroundSongsRule.leftMs(200_000L, 210_000L))
+        assertNull(BackgroundSongsRule.leftMs(0L, 10_000L))
+        assertFalse(BackgroundSongsRule.prepareNow(50_000L))
+        assertTrue(BackgroundSongsRule.prepareNow(BackgroundSongsRule.PREPARE_AHEAD_MS))
+        // The length not known: made ready at once (as before).
+        assertTrue(BackgroundSongsRule.prepareNow(null))
+        assertTrue(BackgroundSongsRule.wakePage(hidden = true, onLastListed = true, leftMs = 8_000L))
+        assertFalse(BackgroundSongsRule.wakePage(hidden = true, onLastListed = true, leftMs = 30_000L))
+        assertFalse(BackgroundSongsRule.wakePage(hidden = true, onLastListed = false, leftMs = 8_000L))
+        assertFalse(BackgroundSongsRule.wakePage(hidden = false, onLastListed = true, leftMs = 8_000L))
+        assertFalse(BackgroundSongsRule.wakePage(hidden = true, onLastListed = true, leftMs = null))
+    }
+
+    @Test
+    fun `the Diagnostics line names another player taking the sound`() {
+        assertEquals(
+            "2 played, last switch 14:02 (playing now), another player took the sound at 14:02",
+            BackgroundSongsDiagnostics(2, 1L, soundTakenAt = 2L).line { "14:02" }
+        )
+        assertEquals("saved copy did not play", BackgroundBack.FAILED.text)
+    }
+
     @Test
     fun `saved copies take YouTube's Opus audio, user downloads keep m4a`() {
         val audios = listOf(

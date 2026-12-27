@@ -182,8 +182,13 @@ class OfflinePlayerController(
             // A file that is gone (deleted by the smart-download refresh or a file manager):
             // skip to the next one instead of stopping.
             // Not for a list only made ready while YouTube Music's page plays (it would start).
+            // Saved songs playing in the background (strictly in YouTube Music's order): the page
+            // plays that song itself; skipping it would break the order, and an error on the last
+            // song left the player idle and the page held, silent, until a tap.
             override fun onPlayerError(error: PlaybackException) {
                 if (viewModel.playbackSource.value != PlaybackSource.OFFLINE) return
+                val failed = queue.getOrNull(player.currentMediaItemIndex)
+                if (failed != null && viewModel.onBackgroundSongFailed(failed.videoId, player.currentPosition)) return
                 if (player.hasNextMediaItem()) {
                     player.seekToNextMediaItem()
                     player.prepare()
@@ -191,12 +196,18 @@ class OfflinePlayerController(
                 }
             }
         })
+        // Each request runs in its own coroutine, so the collectors never suspend (the view model's
+        // flows have small buffers, and a request refused there would be lost: a switch whose
+        // start never came left the page held and nothing playing). [listLock] is fair, and
+        // Main.immediate runs each launch up to the lock at once, so requests keep their order.
         activity.lifecycleScope.launch {
-            viewModel.offlinePlayRequests.collect { request -> play(request.items, request.index, request.startMs, request.play) }
+            viewModel.offlinePlayRequests.collect { request ->
+                activity.lifecycleScope.launch { play(request.items, request.index, request.startMs, request.play) }
+            }
         }
         // Saved songs found while they play in the background go at the end of the list.
         activity.lifecycleScope.launch {
-            viewModel.offlineAppendRequests.collect { items -> append(items) }
+            viewModel.offlineAppendRequests.collect { items -> activity.lifecycleScope.launch { append(items) } }
         }
         activity.lifecycleScope.launch {
             viewModel.offlineSkips.collect { parts ->
@@ -301,6 +312,8 @@ class OfflinePlayerController(
                     player.seekTo(at, startMs.coerceAtLeast(0L))
                 }
                 player.play()
+                // A non-music part at the song's start (not skipped while only made ready).
+                skipIfInside()
                 return
             }
             // Cover images are read from disk off the main thread.
@@ -351,9 +364,13 @@ class OfflinePlayerController(
         skipIfInside()
     }
 
-    /** The song playing is inside one of its parts (it started there, or came to it): skipped. */
+    /**
+     * The song playing is inside one of its parts (it started there, or came to it): skipped. Not
+     * for a list only made ready (paused): the parts are now looked up before the switch, and a
+     * seek there would be undone when the list starts, and counted though nothing played.
+     */
     private fun skipIfInside() {
-        if (released) return
+        if (released || !player.playWhenReady) return
         val i = player.currentMediaItemIndex
         val item = queue.getOrNull(i) ?: return
         val position = player.currentPosition

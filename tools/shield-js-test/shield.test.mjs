@@ -5565,6 +5565,29 @@ console.log('Background saved songs: the page stays on the song whose end the ap
     check('endHold on another song: this one moves on as usual', other.next === 1 && other.e.queueRefused === 0, other);
     await other.opened.context.close();
 
+    // YouTube's player stopped the song at its end (state 0) without the element's `ended`: its
+    // queue moves are dropped as at a real end, and letting go moves the page on all the same.
+    {
+        const opened = await openWatchPage({ appVisible: false }, 'https://music.youtube.com/watch?v=abc123def45');
+        await addStore(opened.page);
+        await opened.page.evaluate(async () => {
+            window.__streamShield.setConfig({ endHold: 'abc123def45' });
+            const v = document.querySelector('video');
+            await v.play();
+            v.pause();
+            document.getElementById('movie_player').getPlayerState = () => 0;
+        });
+        await sleep(300);
+        const stopMoves = await moves(opened.page);
+        await opened.page.evaluate(() => window.__streamShield.setConfig({ endHold: '' }));
+        await sleep(300);
+        const r = await opened.page.evaluate(() => ({ next: window.__nextCalls, e: window.__streamShield.internals.endHold(),
+            ended: document.querySelector('video').ended }));
+        check('endHold on a song stopped in state 0 (not ended): queue moves dropped; let go, the page moves on',
+            stopMoves.join() === 'SET_IS_PLAYING' && !r.ended && r.next === 1 && r.e.released === 1, { stopMoves, r });
+        await opened.context.close();
+    }
+
     // The app's config carries endHold for the player page only.
     const cfg = await toEnd({});
     await cfg.opened.page.evaluate(() => window.__streamShield.setConfig({ endHold: 'abc123def45' }));

@@ -1490,6 +1490,20 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     private val _backgroundSongsDiagnostics = MutableStateFlow(BackgroundSongsDiagnostics())
     /** Settings → Diagnostics: "Background saved songs". */
     val backgroundSongsDiagnostics: StateFlow<BackgroundSongsDiagnostics> = _backgroundSongsDiagnostics.asStateFlow()
+    /**
+     * Until when (elapsed realtime) the page, back from saved songs played in the background, may
+     * take longer than FallbackRule.START_TIMEOUT_MS to start before the offline stand-in starts.
+     */
+    private var backgroundReturnGraceUntil = 0L
+    private val _playerPageWake = MutableStateFlow(false)
+    /**
+     * The player page is woken (kept "visible" to Chromium, BrowserController) a few seconds before
+     * the last saved song ends while the app is hidden, so the return to it does not start from a
+     * page that rested for minutes (BackgroundSongsRule.wakePage).
+     */
+    val playerPageWake: StateFlow<Boolean> = _playerPageWake.asStateFlow()
+    /** Songs whose non-music parts are being looked up (loadBackgroundSkips runs every second while armed). */
+    private val backgroundSkipsAsked = HashSet<String>()
 
     init {
         // At construction only the first value comes (shown): nothing else is read then, as the
@@ -4017,7 +4031,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         if (from.isNotBlank() && from != fallbackFromId) {
             val web = WebSnapshot(state.isMusicPage, state.isPlaying, state.pageUserPaused, state.stallAt)
             val trigger = FallbackRule.trigger(System.currentTimeMillis(), network.online.value, web, notPlayingSince)
-            if (trigger != FallbackTrigger.NONE) startFallback(trigger, from, state)
+            // Back from saved songs played in the background: the page, rested (hidden) for
+            // minutes, gets longer than 10 s to start the song (BackgroundSongsRule.RETURN_START_MS).
+            val waiting = trigger == FallbackTrigger.NOT_STARTING &&
+                android.os.SystemClock.elapsedRealtime() < backgroundReturnGraceUntil
+            if (trigger != FallbackTrigger.NONE && !waiting) startFallback(trigger, from, state)
         }
         if (++fallbackTicks % 15 == 0) refreshUpNext()
     }
@@ -4076,6 +4094,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             if (!resumeCurrent) fallbackPlayed.add(from)
             upNext.frozen = true
             upNext.stopFetching()
+            // Non-music parts are skipped only by "Play saved songs in the background", not here.
+            _offlineSkips.value = emptyMap()
             _offlinePauseAtEnd.value = false
             // YouTube Music's song screen on view: the page stays on the song it was held at, so
             // the downloads player covers it with the song that plays (FallbackRule).
@@ -4211,9 +4231,12 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
      * notification and widget meanwhile. [wasExpanded]: the downloads player was open full size,
      * so YouTube Music's song screen takes its place.
      */
-    private fun continueOnPage(url: String, shown: WebVideoState, wasExpanded: Boolean, seekIfShown: Boolean) {
+    private fun continueOnPage(
+        url: String, shown: WebVideoState, wasExpanded: Boolean, seekIfShown: Boolean,
+        holdMs: Long = FALLBACK_RETURN_HOLD_MS
+    ) {
         returningTo = shown.videoId
-        returningUntil = android.os.SystemClock.elapsedRealtime() + FALLBACK_RETURN_HOLD_MS
+        returningUntil = android.os.SystemClock.elapsedRealtime() + holdMs
         _videoState.value = shown
         syncBackgroundService(shown)
         syncWidget(shown)
@@ -4230,7 +4253,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         fallbackFromId = ""
         _openUrlRequests.tryEmit(PlayerOpen(url, seekIfShown = seekIfShown))
         viewModelScope.launch {
-            delay(FALLBACK_RETURN_HOLD_MS)
+            delay(holdMs)
             if (returningUntil != 0L && android.os.SystemClock.elapsedRealtime() >= returningUntil) {
                 endReturning()
                 syncBackgroundService(_videoState.value)
@@ -4267,13 +4290,30 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     private fun savedSong(videoId: String): OfflineItemEntity? =
         upNext.item(videoId) ?: offlineItems.value.firstOrNull { it.videoId == videoId && it.isDone && it.isMusic && it.audioOnly }
 
-    /** The saved songs that play after [fromId] (BackgroundSongsRule.savedRun), as the app's player takes them. */
-    private fun backgroundItems(queue: List<String>, fromId: String): List<OfflineItemEntity> =
-        BackgroundSongsRule.savedRun(queue, fromId) { savedSong(it) != null }.mapNotNull { savedSong(it) }
+    /**
+     * The saved songs that play after [fromId] (BackgroundSongsRule.savedRun), as the app's player
+     * takes them. Each song is looked up once (a file check).
+     */
+    private fun backgroundItems(queue: List<String>, fromId: String): List<OfflineItemEntity> {
+        val found = HashMap<String, OfflineItemEntity?>()
+        fun saved(id: String) = found.getOrPut(id) { savedSong(id) }
+        return BackgroundSongsRule.savedRun(queue, fromId) { saved(it) != null }.mapNotNull { saved(it) }
+    }
+
+    /** Time left in [state]'s song (ms), from its exact anchor when it has one; null if its length is not known. */
+    private fun leftMsOf(state: WebVideoState): Long? {
+        val position = if (state.anchorMs >= 0L) {
+            state.anchorMs + ((System.currentTimeMillis() - state.anchorAt).coerceAtLeast(0L) * state.anchorRate).toLong()
+        } else {
+            state.positionSec * 1000L
+        }
+        return BackgroundSongsRule.leftMs(state.bestDurationSec * 1000L, position)
+    }
 
     /**
      * Every second, and when the app is hidden or shown: whether the app's player takes over at
-     * the end of the song playing (the page's `config.endHold`), and the list made ready for it.
+     * the end of the song playing (the page's `config.endHold`), and the list made ready for it
+     * in the song's last seconds (BackgroundSongsRule.prepareNow).
      */
     private fun armBackgroundSongs() {
         val armed = _pageEndHold.value
@@ -4292,15 +4332,30 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         if (arm.isEmpty()) {
             if (backgroundPrepared.isNotEmpty()) {
                 backgroundPrepared = ""
-                if (_playbackSource.value != PlaybackSource.OFFLINE) _offlinePlayRequests.tryEmit(OfflinePlayRequest(emptyList(), 0, play = false))
+                if (_playbackSource.value != PlaybackSource.OFFLINE) emitOfflinePlay(OfflinePlayRequest(emptyList(), 0, play = false))
             }
+            if (_offlineSkips.value.isNotEmpty()) _offlineSkips.value = emptyMap()
             return
         }
         val items = backgroundItems(queue, arm)
+        // The non-music parts are looked up while armed, so the first saved song's is known at the switch.
+        loadBackgroundSkips(items)
+        if (!BackgroundSongsRule.prepareNow(leftMsOf(state))) return
         val key = arm + ":" + items.joinToString(",") { it.id }
         if (key != backgroundPrepared) {
             backgroundPrepared = key
-            _offlinePlayRequests.tryEmit(OfflinePlayRequest(items, 0, play = false))
+            emitOfflinePlay(OfflinePlayRequest(items, 0, play = false))
+        }
+    }
+
+    /**
+     * Hands [request] to the app's player. Its collector never suspends (OfflinePlayerController
+     * queues each request on its own lock), so the buffer only fills if nothing collects; a
+     * refused request is logged rather than lost without a word.
+     */
+    private fun emitOfflinePlay(request: OfflinePlayRequest) {
+        if (!_offlinePlayRequests.tryEmit(request)) {
+            android.util.Log.w("StreamShield", "Downloads player: a play request was not taken (${request.items.size} items, play=${request.play})")
         }
     }
 
@@ -4361,7 +4416,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         _pageEndHold.value = ""
         _offlineExpanded.value = cover
         _videoState.value = WebVideoState()
-        _offlinePlayRequests.tryEmit(OfflinePlayRequest(items, 0))
+        backgroundReturnGraceUntil = 0L
+        emitOfflinePlay(OfflinePlayRequest(items, 0))
         _backgroundSongsDiagnostics.update { it.copy(switchAt = System.currentTimeMillis(), back = "") }
         android.util.Log.i("StreamShield", "Background saved songs: switched after $from, ${items.size} saved")
         loadBackgroundSkips(items)
@@ -4403,10 +4459,17 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     /** Every second while saved songs play in the background. */
     private fun backgroundTick() {
         // In front: the song that plays finishes, then YouTube Music's page continues.
-        val pauseAtEnd = !hiddenNow()
+        val hidden = hiddenNow()
+        val pauseAtEnd = !hidden
         if (_offlinePauseAtEnd.value != pauseAtEnd) _offlinePauseAtEnd.value = pauseAtEnd
         if (++fallbackTicks % 15 == 0) refreshUpNext()
         topUpBackgroundList()
+        // The last listed song nears its end: the page wakes, so the way back starts on a running page.
+        val state = _videoState.value
+        val wake = BackgroundSongsRule.wakePage(
+            hidden, state.videoId.isNotBlank() && state.videoId == backgroundListed.lastOrNull(), leftMsOf(state)
+        )
+        if (_playerPageWake.value != wake) _playerPageWake.value = wake
     }
 
     /** Saved songs that follow the app's player's list in the queue go at its end. */
@@ -4436,9 +4499,13 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
      * Back to YouTube Music's page after [lastId] (the queue's next song, inside the loaded page
      * with the queue's list), for [back].
      */
-    private fun returnFromBackground(lastId: String, back: BackgroundBack) {
+    private fun returnFromBackground(lastId: String, back: BackgroundBack, failedAtMs: Long = 0L) {
         val queue = fallbackQueue
-        val next = queue.getOrNull(FallbackRule.resumeIndex(queue.map { it.videoId }, fallbackPlayed + lastId))
+        val ids = queue.map { it.videoId }
+        // A saved copy that did not play: the page plays that song itself (where it stopped).
+        val failedAt = if (back == BackgroundBack.FAILED) ids.indexOf(lastId) else -1
+        val next = if (failedAt >= 0) queue[failedAt] else queue.getOrNull(FallbackRule.resumeIndex(ids, fallbackPlayed + lastId))
+        val startSec = if (failedAt >= 0 && failedAtMs >= 5_000L) (failedAtMs / 1000L).toInt() else 0
         val listId = fallbackListId
         val wasExpanded = _offlineExpanded.value
         endFallback()
@@ -4449,11 +4516,26 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         if (next == null) return
         var url = "$MUSIC_HOME_URL/watch?v=${next.videoId}"
         if (listId.isNotBlank()) url += "&list=" + Uri.encode(listId)
+        if (startSec > 0) url += "&t=$startSec"
         val shown = WebVideoState(
             videoId = next.videoId, url = url, title = next.title, channel = next.artist,
-            channelId = next.channelId, durationSec = next.durationSec
+            channelId = next.channelId, durationSec = next.durationSec, positionSec = startSec
         )
-        continueOnPage(url, shown, wasExpanded, seekIfShown = false)
+        // A page that rested for minutes, with the screen off, may take longer than 10 s to start
+        // the song: the stand-in waits longer, and the notification stays "playing" meanwhile.
+        backgroundReturnGraceUntil = android.os.SystemClock.elapsedRealtime() + BackgroundSongsRule.RETURN_START_MS
+        continueOnPage(url, shown, wasExpanded, seekIfShown = startSec > 0, holdMs = BackgroundSongsRule.RETURN_START_MS)
+    }
+
+    /**
+     * The app's player could not play the saved copy of [videoId] (stopped at [positionMs]): while
+     * saved songs play in the background, YouTube Music's page plays that song instead. False when
+     * this mode is not on (the offline stand-in keeps its own handling).
+     */
+    fun onBackgroundSongFailed(videoId: String, positionMs: Long): Boolean {
+        if (!fallbackActive || !fallbackBackground || _playbackSource.value != PlaybackSource.OFFLINE) return false
+        returnFromBackground(videoId, BackgroundBack.FAILED, positionMs)
+        return true
     }
 
     /** Taps on Play / Next while saved songs play in the background (see [returnToMusicOnTap]). */
@@ -4467,24 +4549,43 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         return true
     }
 
-    /** SponsorBlock's non-music parts of [items], when that category is set to Skip (hashed lookups). */
+    /**
+     * SponsorBlock's non-music parts of [items], when that category is set to Skip (hashed
+     * lookups). Asked while armed (before the switch) and for songs added later; with the page's
+     * own category list, so SponsorBlockClient's answer (kept by video and categories) serves the
+     * page too when it plays the song later.
+     */
     private fun loadBackgroundSkips(items: List<OfflineItemEntity>) {
         val prefs = preferences.value
         if (!network.online.value || !prefs.sponsorSkipEnabled || prefs.sponsorModes[MUSIC_OFFTOPIC] != com.example.engine.SponsorMode.SKIP) return
         val known = _offlineSkips.value
-        val ids = items.map { it.videoId }.distinct().filter { it !in known }
+        val ids = items.map { it.videoId }.distinct().filter { it !in known && it !in backgroundSkipsAsked }
         if (ids.isEmpty()) return
+        backgroundSkipsAsked.addAll(ids)
+        val categories = SponsorCategories.lookedUp(prefs.sponsorModes)
         viewModelScope.launch(Dispatchers.IO) {
             for (id in ids) {
                 val lookup = try {
-                    sponsorBlock.lookup(id, listOf(MUSIC_OFFTOPIC))
+                    sponsorBlock.lookup(id, categories)
                 } catch (_: Exception) {
-                    continue
+                    null
                 }
-                if (lookup.failed) continue
-                val parts = lookup.segments.filter { it.category == MUSIC_OFFTOPIC && it.action == "skip" && it.end - it.start >= 1.0 }
+                val parts = lookup?.takeIf { !it.failed }?.segments
+                    ?.filter { it.category == MUSIC_OFFTOPIC && it.action == "skip" && it.end - it.start >= 1.0 }
                 withContext(Dispatchers.Main) {
-                    if (fallbackActive && fallbackBackground) _offlineSkips.update { it + (id to parts) }
+                    if (parts == null) {
+                        // No answer: asked again a minute later at the earliest (the arming runs every second).
+                        viewModelScope.launch {
+                            delay(60_000L)
+                            backgroundSkipsAsked.remove(id)
+                        }
+                        return@withContext
+                    }
+                    backgroundSkipsAsked.remove(id)
+                    // Kept while this mode is armed or plays.
+                    if ((fallbackActive && fallbackBackground) || _pageEndHold.value.isNotEmpty()) {
+                        _offlineSkips.update { it + (id to parts) }
+                    }
                 }
             }
         }
@@ -4506,6 +4607,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         fallbackBackground = false
         backgroundListed.clear()
         _offlineSkips.value = emptyMap()
+        _playerPageWake.value = false
         fallbackStartingUntil = 0L
         _offlinePauseAtEnd.value = false
         upNext.frozen = false
@@ -5925,6 +6027,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
      */
     fun onOfflineSoundTaken() {
         if (!fallbackActive) return
+        // Saved songs playing in the background, not standing in for a lost connection: their own line.
+        if (fallbackBackground) {
+            _backgroundSongsDiagnostics.update { it.copy(soundTakenAt = System.currentTimeMillis()) }
+            return
+        }
         val at = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
         _fallbackDiagnostics.update { it.copy(stopped = "at $at: another player took the sound") }
     }

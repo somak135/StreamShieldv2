@@ -132,17 +132,110 @@ class BackgroundSongsVmTest {
         }
     }
 
-    /** Song 1 plays on the page, the app has been hidden long enough: armed at song 1. */
+    /**
+     * Song 1 plays on the page in its last 20 s (the saved songs are made ready only then), the
+     * app has been hidden long enough: armed at song 1.
+     */
     private fun armed(vm: StreamShieldViewModel) {
         vm.queue()
-        vm.onVideoState(page(0, 150, playing = true))
+        vm.onVideoState(page(0, 185, playing = true))
         vm.setAppVisible(false)
         pass(16_000)
         assertEquals(ids[0], vm.pageEndHold.value)
     }
 
+    /** Armed, then song 1 ends on the page: the saved songs play in the app's player. */
+    private fun switched(vm: StreamShieldViewModel): List<OfflineItemEntity> {
+        armed(vm)
+        vm.onVideoState(page(0, 200, playing = false, ended = true))
+        settle(maxMs = 50)
+        assertEquals(PlaybackSource.OFFLINE, vm.playbackSource.value)
+        return plays.last().items
+    }
+
     @Test
-    fun `hidden, the song's end hands over to the saved songs, the list grows, and showing the app goes back after the song`() {
+    fun `made ready only in the armed song's last seconds`() {
+        val vm = newViewModel()
+        vm.save(1, 2)
+        vm.queue()
+        vm.onVideoState(page(0, 100, playing = true))
+        vm.setAppVisible(false)
+        pass(16_000)
+        // Armed, but 100 s to go: nothing made ready yet (a ready player keeps its codec set up).
+        assertEquals(ids[0], vm.pageEndHold.value)
+        assertTrue(plays.isEmpty())
+        vm.onVideoState(page(0, 185, playing = true))
+        pass(1_000)
+        assertFalse(plays.last().play)
+        assertEquals(listOf(ids[1], ids[2]), plays.last().items.map { it.videoId })
+    }
+
+    @Test
+    fun `a saved copy that fails sends the page to that song`() {
+        val vm = newViewModel()
+        vm.save(1, 2)
+        val items = switched(vm)
+        vm.offline(items[0], 40, playing = true)
+        assertTrue(vm.onBackgroundSongFailed(ids[1], 40_000L))
+        assertEquals(PlaybackSource.WEB, vm.playbackSource.value)
+        val open = opens.last()
+        assertTrue(open.url, open.url.startsWith("https://music.youtube.com/watch?v=${ids[1]}&list=$list"))
+        assertTrue(open.url, open.url.endsWith("&t=40"))
+        assertEquals(BackgroundBack.FAILED.text, vm.backgroundSongsDiagnostics.value.back)
+        // Not this mode any more: the stand-in's own handling (skip to the next file) applies.
+        assertFalse(vm.onBackgroundSongFailed(ids[2], 0L))
+    }
+
+    @Test
+    fun `the page is woken before the last saved song ends`() {
+        val vm = newViewModel()
+        vm.save(1)
+        val item = switched(vm).single()
+        vm.offline(item, 100, playing = true)
+        pass(1_000)
+        assertFalse(vm.playerPageWake.value)
+        vm.offline(item, 195, playing = true)
+        pass(1_000)
+        assertTrue(vm.playerPageWake.value)
+        vm.offline(item, 200, playing = false, ended = true)
+        assertFalse(vm.playerPageWake.value)
+        assertEquals(PlaybackSource.WEB, vm.playbackSource.value)
+    }
+
+    @Test
+    fun `back hidden, the stand-in waits 30 s for the page`() {
+        val vm = newViewModel()
+        // Song 4 saved too: what the stand-in plays after the page's song 3 (not saved) fails to start.
+        vm.save(1, 3)
+        val item = switched(vm).single()
+        vm.offline(item, 0, playing = true)
+        vm.setOnline(true)
+        vm.offline(item, 200, playing = false, ended = true)
+        assertEquals(PlaybackSource.WEB, vm.playbackSource.value)
+        // The page has not started the song for 11 s of wall clock (the stand-in's "not starting"
+        // counts on it): before, the stand-in started now.
+        val notPlaying = StreamShieldViewModel::class.java.getDeclaredField("notPlayingSince").apply { isAccessible = true }
+        notPlaying.set(vm, System.currentTimeMillis() - 11_000L)
+        pass(2_000)
+        assertEquals(PlaybackSource.WEB, vm.playbackSource.value)
+        // 30 s after the way back (elapsed realtime): the stand-in starts as before.
+        pass(29_000)
+        settle({ vm.playbackSource.value == PlaybackSource.OFFLINE })
+        assertEquals(PlaybackSource.OFFLINE, vm.playbackSource.value)
+    }
+
+    @Test
+    fun `another player taking the sound goes to this mode's line`() {
+        val vm = newViewModel()
+        vm.save(1)
+        switched(vm)
+        vm.onOfflineSoundTaken()
+        assertTrue(vm.backgroundSongsDiagnostics.value.soundTakenAt > 0L)
+        assertEquals("", vm.fallbackDiagnostics.value.stopped)
+    }
+
+    @Test
+    fun `switch at the end, list grows, back after the song when shown`() {
         val vm = newViewModel()
         vm.save(1, 2)
         armed(vm)
@@ -186,7 +279,7 @@ class BackgroundSongsVmTest {
     }
 
     @Test
-    fun `the list runs out hidden and the page continues with the first song not saved`() {
+    fun `list runs out hidden, page continues with the next song`() {
         val vm = newViewModel()
         vm.save(1)
         armed(vm)
@@ -202,7 +295,7 @@ class BackgroundSongsVmTest {
     }
 
     @Test
-    fun `Next goes to the next saved song while hidden, and to the page after the last one`() {
+    fun `Next stays saved while hidden, page after the last`() {
         val vm = newViewModel()
         vm.save(1, 2)
         armed(vm)
@@ -234,7 +327,7 @@ class BackgroundSongsVmTest {
     }
 
     @Test
-    fun `not armed when the next song is not saved or the app shows again`() {
+    fun `not armed when next not saved or the app shows`() {
         val vm = newViewModel()
         vm.save(2)
         vm.queue()

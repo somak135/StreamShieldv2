@@ -1767,9 +1767,12 @@ installs on a phone over USB.
   a song playing on YouTube Music's page, no videos in the app's queue, no sleep timer to the end
   and no stand-in, and the queue's next song saved (the cache, or an audio download), the ViewModel
   arms that song (`pageEndHold` → shield.js `config.endHold`; one-second tick and visibility
-  changes, `armBackgroundSongs`) and makes the app's player ready with the run paused
-  (`OfflinePlayRequest(play = false)`; `OfflinePlayerController` handles requests and appends one
-  at a time under a `Mutex`, and a list only made ready never starts on an error). At the song's
+  changes, `armBackgroundSongs`) and, in the song's last 20 s only (`prepareNow`: a ready player
+  keeps its codec and audio output set up), makes the app's player ready with the run paused
+  (`OfflinePlayRequest(play = false)`; `OfflinePlayerController` runs each request and append in
+  its own coroutine under a fair `Mutex`, so its collectors never suspend and the flows' small
+  buffers never drop the switch's start; a list only made ready never starts on an error and
+  skips no SponsorBlock part). At the song's
   end the page stays on it (`endHeld()`: its queue's SET_INDEX / SHIFT_AUTOPLAY_ITEMS dropped by
   the hold's queue guard, the page's own autoplay skipped; before the end nothing changes), and the
   report "ended" (or stopped within 2 s of the end, not by the user: `endOfArmedSong`) starts it
@@ -1784,18 +1787,33 @@ installs on a phone over USB.
   at the end of the song playing once the app shows (`offlinePauseAtEnd` follows "hidden"), or at
   Next with no saved song after it or with the app in front (hidden, Next goes to the next saved
   song). Should the app let go without taking over (shown before the end, nothing saved after all),
-  a song left ended moves on by itself (`noteEndHold`). While the app's player plays the page rests:
-  `keepAlive` is already false for the OFFLINE source (`hasWebMedia`). Plays are recorded as the
+  a song left ended moves on by itself (`noteEndHold`, with `endHeld`'s own test, `songAtEnd`: the
+  element's `ended` or player state 0; a song stopped in state 0 only once stayed at its end, its
+  queue moves dropped). A saved copy the app's player cannot play (an error, also on the last
+  song, which left it idle and the page held, silent) goes back to the page at that song and
+  place (`onBackgroundSongFailed`, `BackgroundBack.FAILED`); the stand-in keeps skipping to the
+  next file. A way back with the app hidden keeps the notification "playing" 30 s (not 15) and
+  holds the stand-in's NOT_STARTING for 30 s (`RETURN_START_MS`, `backgroundReturnGraceUntil`;
+  a lost connection and a stall still switch at once), and the page is woken (`playerPageWake`
+  in BrowserController's `keepAlive`) 10 s before the last listed song ends (`wakePage`). While
+  the app's player plays the page rests: `keepAlive` is false for the OFFLINE source
+  (`hasWebMedia`). Measured on the emulator (27 Dec 2026, 60 s, screen off): held page 0.3 % of a
+  core in the renderer and 18 KB, against 4.1 % and 4.3 MB with the page playing; the player
+  WebView's `onPause()` has no caller at all, and with figures this low it is left so. Plays are recorded as the
   stand-in's are (`isMusic`, `fromDownload`: play log, Recap, recommendations, history). The cache
   now saves YouTube's Opus audio (`StreamChoice.cachePlan`, itag 251 WebM ~160 kbps, what the page
   plays); user downloads keep `audioPlan` (.m4a). SponsorBlock's "Non-music part" set to Skip is
-  skipped in the app's player (hashed lookups per song, only while online; `offlineSkips`, player
-  messages at each part's start). Volume levelling is not done: YouTube's `loudnessDb` is only in a
-  song's own player response (NewPipe's streams do not carry it), so saved songs can sound louder
-  than the page's. Diagnostics: "Background saved songs: N played, last switch HH:mm (why back)";
+  skipped in the app's player (hashed lookups per song while armed and for songs added, only
+  while online, with the page's own category list so SponsorBlockClient's cached answer serves
+  the page too; `offlineSkips`, player messages at each part's start). Volume levelling is not
+  done: YouTube's `loudnessDb` is only in a song's own player response (NewPipe's streams do not
+  carry it), so saved songs can sound louder than the page's. Diagnostics: "Background saved
+  songs: N played, last switch HH:mm (why back)", plus when another player took the sound in
+  this mode (not the stand-in's "Downloads stopped");
   logcat `Background saved songs: switched after <id> / back to YouTube Music (<why>)` (and "armed"
   in test builds); shield.js `internals.endHold()`. Not yet checked on a phone: the gap at the
-  switch, and that the held page fetches nothing (Chromium's throttling).
+  switch (on the emulator probably under 0.5 s, not measured on audio), and the way back hidden
+  on mobile data.
 - **Downloads.** Stream URLs expire and some need the client's user agent; `RangeFetcher` and
   `OfflineDownloader` handle that. Do not reintroduce placeholder or sample-video fallbacks.
 - **Library sync** (`sync/`, Settings → Sync, December 2026). [sync/SPEC.md](sync/SPEC.md) is the

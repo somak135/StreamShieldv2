@@ -999,8 +999,10 @@ class BrowserController(
             source == PlaybackSource.WEB && video.videoId.isNotBlank() && (video.videoId != closed || video.isPlaying)
         }.distinctUntilChanged()
         activity.lifecycleScope.launch {
-            combine(viewModel.preferences, viewModel.isInPipMode, hasWebMedia) { prefs, pip, media ->
-                webView.keepAlive = pip || (prefs.backgroundPlayEnabled && media)
+            // Saved songs playing in the background rest the held page (no web media), but wake it
+            // a few seconds before the last of them ends, so the way back starts on a running page.
+            combine(viewModel.preferences, viewModel.isInPipMode, hasWebMedia, viewModel.playerPageWake) { prefs, pip, media, wake ->
+                webView.keepAlive = pip || (prefs.backgroundPlayEnabled && (media || wake))
                 if (pip) {
                     // As the original app did: make sure Chromium's media pipeline and timers run
                     // in the PiP window.

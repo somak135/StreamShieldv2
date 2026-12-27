@@ -9,7 +9,9 @@ enum class BackgroundBack(val text: String) {
     /** The app came to the front: the song that played finished first. */
     APP_SHOWN("app opened"),
     /** Next was tapped with no saved song after it, or with the app in front. */
-    NEXT_TAPPED("Next tapped")
+    NEXT_TAPPED("Next tapped"),
+    /** The app's player could not play a saved copy: the page plays that song itself. */
+    FAILED("saved copy did not play")
 }
 
 /** What [BackgroundSongsRule.mayPlay] looks at, read when it decides. */
@@ -64,6 +66,40 @@ object BackgroundSongsRule {
     /** The app must have been hidden this long before it takes over (a quick look at the phone does not count). */
     const val HIDDEN_MS = 15_000L
 
+    /**
+     * The saved songs are made ready (paused) in the app's player only this close to the armed
+     * song's end ([prepareNow]): a ready player keeps its codec and audio output set up.
+     */
+    const val PREPARE_AHEAD_MS = 20_000L
+
+    /**
+     * The player page is woken this long before the last saved song ends with the app hidden
+     * ([wakePage]), so the way back starts on a page that is running again.
+     */
+    const val WAKE_AHEAD_MS = 10_000L
+
+    /**
+     * Back on the page while hidden: how long it may take to start the song before the offline
+     * stand-in starts (FallbackRule's 10 s is for a page that was playing all along), and how long
+     * the notification stays "playing" meanwhile (the autoplay gap's 30 s, so Android 12+ keeps
+     * the service in the foreground).
+     */
+    const val RETURN_START_MS = 30_000L
+
+    /** Time left in a song of [durationMs] at [positionMs]; null when the length is not known. */
+    fun leftMs(durationMs: Long, positionMs: Long): Long? =
+        if (durationMs <= 0L) null else (durationMs - positionMs.coerceAtLeast(0L)).coerceAtLeast(0L)
+
+    /** The saved songs are made ready now: within [PREPARE_AHEAD_MS] of the end, or the length not known. */
+    fun prepareNow(leftMs: Long?): Boolean = leftMs == null || leftMs <= PREPARE_AHEAD_MS
+
+    /**
+     * The player page is woken: the app hidden, the app's player on the last song it has listed
+     * (the page continues after it) and within [WAKE_AHEAD_MS] of its end.
+     */
+    fun wakePage(hidden: Boolean, onLastListed: Boolean, leftMs: Long?): Boolean =
+        hidden && onLastListed && leftMs != null && leftMs <= WAKE_AHEAD_MS
+
     fun mayPlay(c: BackgroundConditions): Boolean =
         c.enabled && c.upNextOn && !c.appVisible && !c.pip && c.hiddenForMs >= HIDDEN_MS &&
             c.webSource && c.musicSong && c.playing && !c.appQueue && !c.sleepAtEnd && !c.shortsShown && !c.standingIn
@@ -116,14 +152,17 @@ data class BackgroundSongsDiagnostics(
     /** Why it went back to the page the last time ("" while it still plays). */
     val back: String = "",
     /** Non-music parts (SponsorBlock) skipped in the app's player. */
-    val skipped: Int = 0
+    val skipped: Int = 0,
+    /** When another player last took the sound from the app's player in this mode (ms since 1970), 0 if never. */
+    val soundTakenAt: Long = 0L
 ) {
     /** The line, or null before the first switch. [clock] formats a time as "14:02". */
     fun line(clock: (Long) -> String = ::clockOf): String? {
         if (switchAt <= 0L) return null
         val back = if (back.isBlank()) "playing now" else back
         val skips = if (skipped > 0) ", $skipped non-music parts skipped" else ""
-        return "$played played, last switch ${clock(switchAt)} ($back)$skips"
+        val taken = if (soundTakenAt > 0L) ", another player took the sound at ${clock(soundTakenAt)}" else ""
+        return "$played played, last switch ${clock(switchAt)} ($back)$skips$taken"
     }
 
     companion object {

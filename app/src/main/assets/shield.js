@@ -3562,11 +3562,9 @@
             ended: endHoldStats.ended, released: endHoldStats.released, song: endHoldStats.song };
     };
 
-    // The song the app takes over at has ended here (its media element, or YouTube's player state 0).
-    function endHeld() {
-        if (!config.endHold || !isMusicSite() || !isPlayerRole()) return false;
-        if (playingVideoId() !== config.endHold) return false;
-        var v = hookedVideo || findVideo();
+    // The song playing has ended here: its media element, or YouTube's player state 0 (some
+    // players stop at the end without the element's `ended`).
+    function songAtEnd(v) {
         if (v && v.ended) return true;
         var player = hookedPlayer || findPlayer();
         var state = -2;
@@ -3574,15 +3572,27 @@
         return state === 0;
     }
 
+    // The song the app takes over at has ended here (songAtEnd).
+    function endHeld() {
+        if (!config.endHold || !isMusicSite() || !isPlayerRole()) return false;
+        if (playingVideoId() !== config.endHold) return false;
+        return songAtEnd(hookedVideo || findVideo());
+    }
+
     // endHold changed from [was]: the queue guard for a new song, or a song left ended moves on.
+    // "Ended" is endHeld's own test: its queue moves were dropped also for a song that only
+    // reached state 0, and nothing else moves such a song on (scheduleAutoAdvance waits for the
+    // element's `ended`), so the page stayed at its end (review of 27 Dec 2026).
     function noteEndHold(was) {
         if (config.endHold) try { guardMusicQueue(); } catch (e) {}
         if (!was || was === config.endHold || config.hold) return;
         var v = hookedVideo || findVideo();
-        if (!v || !v.ended || playingVideoId() !== was || userPaused || adActive) return;
+        if (playingVideoId() !== was || userPaused || adActive || !songAtEnd(v)) return;
         endHoldStats.released++;
-        if (hiddenForAutoplay()) scheduleAutoAdvance(v);
-        else next();
+        if (v && v.ended && hiddenForAutoplay()) { scheduleAutoAdvance(v); return; }
+        // Hidden: the song the page moves to starts although nobody tapped (resumeAfterAdvance).
+        if (hiddenForAutoplay()) noteAdvance('queue');
+        next();
     }
 
     // Downloaded songs took over: whatever still plays here stops, through the player's own API
