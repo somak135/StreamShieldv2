@@ -7,7 +7,8 @@ import androidx.lifecycle.ViewModelStore
 import org.robolectric.Shadows.shadowOf
 
 /**
- * Shared scaffold of the ViewModel tests (Robolectric): [settle] and [TestViewModels]. The
+ * Shared scaffold of the ViewModel tests and the controller tests' `browser/ControllerHarness`
+ * (Robolectric): [settle] and [TestViewModels]. The
  * process-wide singletons are made fresh for every test by `testing/FreshAppSingletons`.
  */
 
