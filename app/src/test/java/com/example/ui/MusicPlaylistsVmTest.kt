@@ -146,7 +146,6 @@ class MusicPlaylistsVmTest {
         assertTrue("ShelfSongs" in names)
         assertTrue("ShelfVideos" !in names)
         val card = vm.musicPlaylists.value.first { it.name == "ShelfSongs" }
-        assertEquals(300, card.totalSec)
         assertEquals(listOf("shelfSong01", "shelfSong02"), card.coverIds)
         // ... and the You tab only YouTube's.
         val all = runBlocking { repo.playlists.first() }

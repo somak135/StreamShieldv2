@@ -458,13 +458,12 @@ sealed interface MusicListRoute {
 
 /**
  * One of the app's YouTube Music playlists as a card on the Music tab ("Your playlists"): the
- * first songs' covers (a 2x2 collage from 4 songs on), its size and length.
+ * first songs' covers (a 2x2 collage from 4 songs on) and its size.
  */
 data class MusicPlaylistCard(
     val id: Long,
     val name: String,
     val songCount: Int,
-    val totalSec: Int,
     val coverIds: List<String>
 )
 
@@ -850,7 +849,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         lists.filter { it.builtIn == null && PlaylistKind.of(it.kind) == PlaylistKind.MUSIC }
             .map { p ->
                 val songs = byList[p.id].orEmpty()
-                MusicPlaylistCard(p.id, p.name, songs.size, songs.sumOf { it.durationSec }, songs.take(4).map { it.videoId })
+                MusicPlaylistCard(p.id, p.name, songs.size, songs.take(4).map { it.videoId })
             }
             // Newest first (ids grow as playlists are made here or arrive by sync).
             .sortedByDescending { it.id }
