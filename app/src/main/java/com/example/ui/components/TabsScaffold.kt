@@ -9,7 +9,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -110,7 +109,7 @@ fun TabsScaffold(
     currentTab: AppTab,
     onSelectTab: (AppTab) -> Unit,
     miniPlayer: (@Composable () -> Unit)?,
-    /** A newer version of the app is waiting (the You tab's update card): a gold dot on You. */
+    /** A newer version of the app is waiting (the You tab's update card): a dot on You. */
     updateDot: Boolean = false,
     /** "Hide Shorts" is off: the Shorts tab is there. */
     showShorts: Boolean = false,

@@ -45,12 +45,11 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.formatDuration
 import com.example.data.thumbnailUrl
-import com.example.ui.theme.BrandAccent
 
 /** One entry in a row's overflow menu. */
 data class MenuAction(val label: String, val icon: ImageVector? = null, val onClick: () -> Unit)
 
-/** 16:9 thumbnail with a duration badge and an optional red progress line (watched fraction). */
+/** 16:9 thumbnail with a duration badge and an optional progress line (watched fraction). */
 @Composable
 fun VideoThumbnail(
     videoId: String,
@@ -84,22 +83,28 @@ fun VideoThumbnail(
                     .padding(horizontal = 4.dp, vertical = 1.dp)
             )
         }
-        if (progress > 0.01f) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .background(Color.White.copy(alpha = 0.35f))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress.coerceIn(0f, 1f))
-                        .height(3.dp)
-                        .background(BrandAccent)
-                )
-            }
-        }
+        if (progress > 0.01f) WatchedLine(progress, Modifier.align(Alignment.BottomStart))
+    }
+}
+
+/**
+ * The watched part along a thumbnail's bottom edge: a 3 dp see-through white track with the
+ * watched [progress] in the text colour (monochrome; it was YouTube's red).
+ */
+@Composable
+internal fun WatchedLine(progress: Float, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(3.dp)
+            .background(Color.White.copy(alpha = 0.35f))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(progress.coerceIn(0f, 1f))
+                .height(3.dp)
+                .background(MaterialTheme.colorScheme.primary)
+        )
     }
 }
 

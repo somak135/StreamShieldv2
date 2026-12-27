@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -22,7 +23,6 @@ import com.example.ui.PULL_REFRESH_THRESHOLD_DP
 import com.example.ui.WebPull
 import com.example.ui.components.PullIndicator
 import com.example.ui.components.webPullOffsetPx
-import com.example.ui.theme.BrandAccent
 
 /**
  * The browse page inside a tab (search results, channels, playlists): YouTube's own page with a
@@ -46,7 +46,7 @@ fun BrowsePageScreen(
     val density = LocalDensity.current.density
     Column(modifier = modifier.fillMaxSize()) {
         Box(modifier = Modifier.fillMaxWidth().height(2.dp)) {
-            if (state.loading) LinearProgressIndicator(color = BrandAccent, modifier = Modifier.fillMaxSize())
+            if (state.loading) LinearProgressIndicator(color = MaterialTheme.colorScheme.primary, modifier = Modifier.fillMaxSize())
         }
         Box(
             modifier = Modifier

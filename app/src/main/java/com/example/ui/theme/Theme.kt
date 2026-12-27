@@ -14,7 +14,12 @@ import androidx.compose.ui.graphics.Color
 // fields, sliders, snackbars, checkboxes) brings in a colour. None of them equals a container
 // colour: Material picks content colours by exact colour (AGENTS.md "Theme colours must not
 // collide"; SettingsPagesTest checks it).
-private val ObsidianDarkColorScheme = darkColorScheme(
+//
+// The dark theme is pure black (the owner's choice, 2026-12-21; there is no separate "pure black"
+// switch any more), so OLED screens switch the background pixels off. Chips are 10% white over
+// black (#1A1A1A), as YouTube's see-through greys are on its pages, which shield.js turns black
+// too; raised surfaces keep YouTube's dark greys.
+private val PureBlackDarkColorScheme = darkColorScheme(
     primary = AccentOnBlack,
     onPrimary = Color(0xFF0F0F0F),
     primaryContainer = Color(0xFF363636),
@@ -32,17 +37,17 @@ private val ObsidianDarkColorScheme = darkColorScheme(
     inverseOnSurface = Color(0xFF0F0F0F),
     surfaceBright = ObsidianSurfaceBright,
     surfaceDim = AmoledBg,
-    background = ObsidianBg,
+    background = AmoledBg,
     onBackground = ObsidianTextPrimary,
-    surface = ObsidianSurface,
+    surface = AmoledSurface,
     onSurface = ObsidianTextPrimary,
-    surfaceVariant = ObsidianSurfaceVariant,
+    surfaceVariant = AmoledSurfaceElevated,
     onSurfaceVariant = ObsidianTextSecondary,
     // Neutral greys for sheets, menus, bars and dialogs (Material's defaults are tinted), and a
     // white tint so raised surfaces get lighter grey rather than a colour.
     surfaceTint = Color.White,
-    surfaceContainerLowest = ObsidianBg,
-    surfaceContainerLow = ObsidianSurfaceLow,
+    surfaceContainerLowest = AmoledBg,
+    surfaceContainerLow = Color(0xFF0D0D0D),
     surfaceContainer = ObsidianSurfaceElevated,
     surfaceContainerHigh = ObsidianSurfaceBright,
     surfaceContainerHighest = ObsidianSurfaceHighest,
@@ -50,20 +55,6 @@ private val ObsidianDarkColorScheme = darkColorScheme(
     outlineVariant = ObsidianSurfaceHighest,
     error = CrimsonError,
     onError = Color.White
-)
-
-/**
- * The dark theme: pure black (the owner's choice, 2026-12-21; there is no separate "pure black"
- * switch any more), so OLED screens switch the background pixels off. Chips are 10% white over
- * black (#1A1A1A), as YouTube's see-through greys are on its pages, which shield.js turns black
- * too; raised surfaces keep YouTube's dark greys.
- */
-private val PureBlackDarkColorScheme = ObsidianDarkColorScheme.copy(
-    background = AmoledBg,
-    surface = AmoledSurface,
-    surfaceVariant = AmoledSurfaceElevated,
-    surfaceContainerLowest = AmoledBg,
-    surfaceContainerLow = Color(0xFF0D0D0D)
 )
 
 private val DaylightLightColorScheme = lightColorScheme(

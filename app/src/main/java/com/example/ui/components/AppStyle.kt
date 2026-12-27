@@ -4,7 +4,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -17,14 +16,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -69,10 +66,9 @@ import coil.compose.AsyncImage
 import coil.compose.rememberAsyncImagePainter
 import com.example.R
 import com.example.data.formatDuration
-import com.example.ui.theme.BrandAccent
 
 // Pieces laid out like the YouTube and YouTube Music Android apps (full-width feed cards, the
-// top bar, the tabs under it, the search screen).
+// top bar, the search screen).
 
 /** Top bar: the app's mark and [title] on the left, [actions] on the right. */
 @Composable
@@ -99,43 +95,6 @@ fun AppTopBar(title: String, modifier: Modifier = Modifier, actions: @Composable
             modifier = Modifier.weight(1f)
         )
         actions()
-    }
-}
-
-/** Text tabs under the top bar, the selected one underlined (YouTube's Home · Subs · …). */
-@Composable
-fun TopTabs(titles: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        titles.forEachIndexed { i, title ->
-            val on = i == selected
-            Column(
-                modifier = Modifier
-                    .clickable { onSelect(i) }
-                    .padding(horizontal = 10.dp)
-                    .testTag("top_tab_$i"),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
-                    color = if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
-                )
-                Box(
-                    modifier = Modifier
-                        .height(3.dp)
-                        .width(if (on) 24.dp else 0.dp)
-                        .background(BrandAccent, RoundedCornerShape(2.dp))
-                )
-            }
-        }
     }
 }
 
@@ -258,23 +217,7 @@ fun FeedVideoCard(
                         .padding(horizontal = 4.dp, vertical = 1.dp)
                 )
             }
-            if (progress > 0f) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .background(Color.White.copy(alpha = 0.35f))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(progress.coerceIn(0f, 1f))
-                            // Watched part in the text colour (monochrome; it was YouTube's red).
-                            .background(BrandAccent)
-                    )
-                }
-            }
+            if (progress > 0f) WatchedLine(progress, Modifier.align(Alignment.BottomStart))
         }
         Row(
             modifier = Modifier.padding(start = 12.dp, top = 13.5.dp),

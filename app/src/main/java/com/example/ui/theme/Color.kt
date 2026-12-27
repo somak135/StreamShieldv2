@@ -1,17 +1,16 @@
 package com.example.ui.theme
 
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
 
 // Monochrome (the owner's choice, 26 Dec 2026, after a day of "one coral"): the app has no accent
 // colour. What the accent marked (switches that are on, progress, sliders, filled buttons, selected
-// chips, the top-tab underline) is the plain text colour: near-white on black, near-black on the
-// cream, with the background colour on it. The logo and the pictures (thumbnails, covers) are the
-// only colour left; error, warning and success keep theirs. #F1F1F1 is YouTube's dark-theme text,
-// #0F0F0F its light-theme text; neither equals a container colour of its scheme (Material picks
-// content colours by exact colour), and the text drawn on each reads at 17:1 or more.
+// chips) is the theme's primary, the plain text colour: near-white on black, near-black on the
+// cream, with the background colour (onPrimary) on it. A state shown only by that colour needs
+// another cue now (weight, a check, the inverted chip). The logo and the pictures (thumbnails,
+// covers) are the only colour left; error, warning and success keep theirs. #F1F1F1 is YouTube's
+// dark-theme text, #0F0F0F its light-theme text; neither equals a container colour of its scheme
+// (Material picks content colours by exact colour), and the text drawn on each reads at 17:1 or
+// more.
 val AccentOnBlack = Color(0xFFF1F1F1)
 val AccentOnCream = Color(0xFF0F0F0F)
 
@@ -28,14 +27,6 @@ val SwitchOffOutlineDark = Color(0xFF757575)
 val SwitchOffTrackLight = Color(0xFFEFEEE8)
 val SwitchOffOutlineLight = Color(0xFF7A7873)
 
-/**
- * Where the accent used to be (switches that are on, progress, sliders, highlights): the theme's
- * primary, which is the plain text colour now ([AccentOnBlack], [AccentOnCream]). Text drawn on it
- * uses `onPrimary` (the background colour). Something that showed a state only by this colour
- * needs another cue now (weight, a check, the inverted chip).
- */
-val BrandAccent: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.primary
-
 val EmeraldSafe = Color(0xFF10B981)
 val AmberWarning = Color(0xFFF59E0B)
 val CrimsonError = Color(0xFFEF4444)
@@ -43,12 +34,7 @@ val CrimsonError = Color(0xFFEF4444)
 // Dark palette (the default): the YouTube app's neutral dark greys (2026-12-21), which are also
 // what YouTube's own pages use inside the app, so native screens and web pages meet without a seam.
 val ObsidianBg = Color(0xFF0F0F0F)
-val ObsidianSurface = Color(0xFF0F0F0F)
 val ObsidianSurfaceLow = Color(0xFF181818)
-// Chips and other variant surfaces (YouTube's chip grey). Must differ from every container
-// colour: Material picks a surface's text colour by matching its exact colour, and a container
-// equal to this one would get grey (onSurfaceVariant) text.
-val ObsidianSurfaceVariant = Color(0xFF272727)
 val ObsidianSurfaceElevated = Color(0xFF212121)
 val ObsidianSurfaceBright = Color(0xFF282828)
 val ObsidianSurfaceHighest = Color(0xFF303030)

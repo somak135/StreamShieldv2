@@ -55,7 +55,7 @@ import com.example.ui.components.flareTint
 
 /**
  * Music Recap ([MusicRecapRule]), over the Music tab as Explore's pages are: Month / Year chips
- * and the period with arrows, the minutes in the logo's gradient, plays · songs · artists · days,
+ * and the period with arrows, the minutes in large type, plays · songs · artists · days,
  * the top 5 songs and artists as YouTube Music's rows (72 dp, a 56 dp picture, 14 sp), the
  * biggest day, then Share and Save to Pictures, and what is counted. Too little listening shows
  * "Not enough listening yet". Back, the arrow or the Music tab closes it.
@@ -223,7 +223,7 @@ private fun Picker(state: RecapScreenState, onShowYears: (Boolean) -> Unit, onSt
     }
 }
 
-/** The minutes, large, in the logo's gradient. */
+/** The minutes, large, in the text colour. */
 @Composable
 private fun Minutes(recap: MusicRecap) {
     Column(
@@ -313,7 +313,7 @@ private fun RecapRow(
     }
 }
 
-/** Share (the logo's gradient) and Save to Pictures, and what the picture shows. */
+/** Share (a pill in the text colour) and Save to Pictures, and what the picture shows. */
 @Composable
 private fun Actions(working: Boolean, onShare: () -> Unit, onSave: (() -> Unit)?) {
     Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp)) {

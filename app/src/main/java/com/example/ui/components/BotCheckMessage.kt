@@ -29,7 +29,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.ui.theme.BrandAccent
 
 /** What helps against YouTube's bot check, in the order worth trying. */
 internal val BOT_CHECK_TIPS = listOf(
@@ -56,7 +55,7 @@ fun BotCheckMessage(onRetry: () -> Unit, onClose: () -> Unit, modifier: Modifier
             .padding(horizontal = 24.dp, vertical = 28.dp)
             .testTag("bot_check_message")
     ) {
-        Icon(Icons.Default.GppMaybe, contentDescription = null, tint = BrandAccent, modifier = Modifier.size(40.dp))
+        Icon(Icons.Default.GppMaybe, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(40.dp))
         Spacer(Modifier.height(16.dp))
         Text(
             "YouTube wants to check you're not a bot",

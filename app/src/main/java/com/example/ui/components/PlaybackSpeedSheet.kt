@@ -49,7 +49,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.PLAYBACK_SPEED_PRESETS
 import com.example.data.formatSpeedBadge
-import com.example.ui.theme.BrandAccent
 import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -90,7 +89,7 @@ fun PlaybackSpeedBottomSheet(
                     Icon(
                         imageVector = Icons.Default.Speed,
                         contentDescription = "Playback Speed",
-                        tint = BrandAccent,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(26.dp)
                     )
                     Spacer(modifier = Modifier.width(10.dp))
@@ -158,7 +157,7 @@ fun PlaybackSpeedBottomSheet(
                             Text(
                                 text = formatSpeedBadge(sliderSpeed),
                                 style = MaterialTheme.typography.displayMedium,
-                                color = BrandAccent
+                                color = MaterialTheme.colorScheme.primary
                             )
                             Text(
                                 text = when {
@@ -195,8 +194,8 @@ fun PlaybackSpeedBottomSheet(
                         valueRange = 0.25f..3.0f,
                         steps = 54,
                         colors = SliderDefaults.colors(
-                            thumbColor = BrandAccent,
-                            activeTrackColor = BrandAccent
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary
                         ),
                         modifier = Modifier.testTag("speed_slider")
                     )
@@ -241,7 +240,7 @@ fun PlaybackSpeedBottomSheet(
                             )
                         },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = BrandAccent,
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
                             selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                         ),
                         modifier = Modifier.testTag("speed_preset_${preset}")
@@ -286,7 +285,7 @@ fun PlaybackSpeedBottomSheet(
                         .testTag("speed_sheet_sleep_timer"),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.Bedtime, contentDescription = null, tint = if (sleepLabel.isNotBlank()) BrandAccent else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(Icons.Default.Bedtime, contentDescription = null, tint = if (sleepLabel.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(modifier = Modifier.width(12.dp))
                     Text("Sleep timer", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                     Text(

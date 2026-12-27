@@ -34,7 +34,7 @@ import com.example.ui.theme.SwitchOffTrackLight
  * gradient, then (26 Dec 2026, "One coral") one solid coral; since the same day the app is
  * monochrome (the owner's choice): the theme's primary is the plain text colour, so these helpers
  * draw in near-white on black and near-black on the cream. The names stay from the gradient days
- * (flareTint has about 50 uses).
+ * (flareTint has about 40 uses).
  */
 
 /**

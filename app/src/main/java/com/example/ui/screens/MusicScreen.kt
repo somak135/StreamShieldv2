@@ -111,7 +111,6 @@ import com.example.ui.components.blockChannelAction
 import com.example.ui.components.OverflowMenu
 import com.example.ui.components.SearchScreen
 import com.example.ui.components.rememberTabListState
-import com.example.ui.theme.BrandAccent
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
@@ -1073,6 +1072,6 @@ internal fun Loading() {
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = BrandAccent)
+        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
     }
 }

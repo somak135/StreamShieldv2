@@ -83,7 +83,8 @@ import com.example.data.WebVideoState
 import com.example.ui.CurrentVideoActions
 import com.example.ui.SLEEP_END_OF_VIDEO
 import com.example.ui.screens.NameDialog
-import com.example.ui.theme.BrandAccent
+import com.example.ui.screens.SONG_ZOOM
+import com.example.ui.screens.songImage
 
 /**
  * Card above the bottom navigation while a video is loaded in the (hidden) player page. Floats
@@ -130,14 +131,14 @@ fun MiniPlayer(
                             .background(MaterialTheme.colorScheme.surfaceVariant)
                     ) {
                         AsyncImage(
-                            model = "https://i.ytimg.com/vi/${video.videoId}/hqdefault.jpg",
+                            model = songImage(video.videoId),
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
-                                    scaleX = SONG_COVER_ZOOM
-                                    scaleY = SONG_COVER_ZOOM
+                                    scaleX = SONG_ZOOM
+                                    scaleY = SONG_ZOOM
                                 }
                         )
                     }
@@ -152,11 +153,11 @@ fun MiniPlayer(
                             modifier = Modifier.clickable(onClick = onSleepClick).testTag("mini_player_sleep"),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Bedtime, contentDescription = null, tint = BrandAccent, modifier = Modifier.size(12.dp))
+                            Icon(Icons.Default.Bedtime, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(12.dp))
                             Text(
                                 " " + sleepText(sleepLabel, video.isMusic),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = BrandAccent,
+                                color = MaterialTheme.colorScheme.primary,
                                 maxLines = 1
                             )
                         }
@@ -184,7 +185,7 @@ fun MiniPlayer(
             if (duration > 0) {
                 LinearProgressIndicator(
                     progress = { (video.positionSec.toFloat() / duration).coerceIn(0f, 1f) },
-                    color = BrandAccent,
+                    color = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.outlineVariant,
                     drawStopIndicator = {},
                     gapSize = 0.dp,
@@ -222,7 +223,7 @@ fun SleepTimerSheet(label: String, music: Boolean, onSelect: (minutes: Int) -> U
             Text(
                 sleepText(label, music),
                 style = MaterialTheme.typography.bodySmall,
-                color = if (label.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else BrandAccent,
+                color = if (label.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
             )
             listOf(15, 30, 45, 60).forEach { m ->
@@ -568,7 +569,7 @@ fun VideoActionsSheet(
                 ListItem(
                     headlineContent = { Text(playlist.name) },
                     leadingContent = {
-                        Icon(if (inList) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank, contentDescription = null, tint = if (inList) BrandAccent else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(if (inList) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank, contentDescription = null, tint = if (inList) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     },
                     modifier = Modifier.clickable { onTogglePlaylist(playlist.id) }
                 )
@@ -596,17 +597,14 @@ private fun ActionRow(
         headlineContent = {
             Text(
                 label,
-                color = if (!enabled) MaterialTheme.colorScheme.onSurfaceVariant else if (highlighted) BrandAccent else MaterialTheme.colorScheme.onSurface,
+                color = if (!enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                 // Monochrome: the state also shows in the weight (and the filled icon, the label's words).
                 fontWeight = if (highlighted && enabled) FontWeight.Medium else null
             )
         },
-        leadingContent = { Icon(icon, contentDescription = null, tint = if (highlighted) BrandAccent else MaterialTheme.colorScheme.onSurfaceVariant) },
+        leadingContent = { Icon(icon, contentDescription = null, tint = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) },
         modifier = Modifier
             .clickable(enabled = enabled, onClick = onClick)
             .testTag(testTag)
     )
 }
-
-/** Song covers are YouTube's 4:3 video thumbnails zoomed so a square shows the cover (as the Music tab). */
-private const val SONG_COVER_ZOOM = 1.34f

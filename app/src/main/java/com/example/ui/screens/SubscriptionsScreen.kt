@@ -68,7 +68,6 @@ import com.example.ui.components.EmptyState
 import com.example.ui.components.FeedVideoCard
 import com.example.ui.components.rememberTabListState
 import com.example.ui.theme.AmberWarning
-import com.example.ui.theme.BrandAccent
 import kotlinx.coroutines.launch
 
 /**
@@ -193,7 +192,7 @@ fun SubscriptionsScreen(
                                     Icon(
                                         Icons.Default.Star,
                                         contentDescription = "Starred",
-                                        tint = BrandAccent,
+                                        tint = MaterialTheme.colorScheme.primary,
                                         // On a ring of the background, so the plain star stands off the picture.
                                         modifier = Modifier.align(Alignment.TopEnd).size(16.dp)
                                             .background(MaterialTheme.colorScheme.background, CircleShape).padding(1.5.dp)
