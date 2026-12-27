@@ -1832,6 +1832,49 @@ installs on a phone over USB.
   kbps" / "AAC · N kbps". The YouTube Music page itself plays Opus 251 on Wi-Fi (shield.js
   `musicAudioFormat`: `getVideoStats().afmt` plus the format's codec and `averageBitrate`; state
   `aud`, Diagnostics "Music audio: Opus 251, ~139 kbps"), so its formats are not filtered.
+- **Native video player experiment, Stage 0** (`nativeplayer/`, 27 Dec 2026, the owner's go-ahead
+  for "its first stage"; design study: proposal, critique, ftatube-fit). Settings → Diagnostics →
+  last row, "Native video player (experiment)", off by default; stored like upload alerts (this
+  installation's id, `native_video_device`: not in backup files, not synced), read at each open.
+  On, `BrowserController.open` asks `NativeVideoRule` whether the video may go native (an
+  m.youtube / www.youtube watch address; not a Short, YouTube Music, a `list=` mix or playlist,
+  videos in the app's queue, captions chosen in YouTube's player (the page's `cc` report), a video
+  the page already shows, downloads playing, a video that fell back in the last day, or anything
+  for 2 h after a bot check). Then `config.nativeVideo` names it before the page is asked, and
+  shield.js `stripForNative` deletes that video's `streamingData` and ad entries from its player
+  response (never a live one); the page keeps title, Subscribe, the Like row, description,
+  comments and related videos. Measured on the live site (Playwright, Pixel 7 profile): no
+  `videoplayback` request, and YouTube's own "An error occurred" overlay inside the page's top
+  16:9 player box, which the native SurfaceView covers; nothing re-fetched in a loop. The page's
+  `play()` is never refused (AGENTS "Feed previews"). `NativeVideoPlayer` extracts with NewPipe
+  (the pinned commit; 12 s limit), picks streams with `NativeFormats` (the quality rule's height,
+  Auto = 1080p on Wi-Fi / 480p on mobile data as a fixed height; VP9 with a hardware decoder, then
+  H.264, AV1 only in hardware, never HDR / 10-bit; original Opus sound; a video with only a muxed
+  stream or under 480p goes to the page) and plays a `MergingMediaSource` of two progressive
+  sources read in 1 MiB ranges (`ChunkedStreamDataSource`, visionOS user agent for visionOS
+  addresses). Its view (`NativeVideoFrame` in `playerHost`, above the WebView: the top 16:9, the
+  whole page in PiP) has minimal controls (tap: play/pause, time, seek bar; hidden after 3 s while
+  playing). There is no third `PlaybackSource`: `routeReport` lays the native playing, position,
+  anchor, first frame and size over the page's report of that video (`mergeNative`; the page's old
+  video's reports are dropped until it shows the native one), so notification, lock screen,
+  mini-player, history and PiP follow it, and `play` / `pause` / `togglePlay` / `seekTo` /
+  `previous` go to it while it is active (`next` goes to the page, whose next video replaces it).
+  The floating card is off for it (`canFloat`; a SurfaceView does not follow the scaled page).
+  **Fallback** (`NativeFallbackRule`): extraction error or timeout, live, no fitting streams, a
+  player error (HTTP 403/410, decoder) or waiting for data over 8 s with the network up: the strip
+  is cleared first (`pushConfig`), then shield.js `nativeFallback(id, sec)` has the page's player
+  `loadVideoById` at that point ('later' when the page never stripped it: its response comes
+  whole; 'no' loads `watch?v=&t=`), and `holdForPlayerSwitch` keeps the notification "playing" up
+  to 20 s. Live: 0.3 s to playing for Big Buck Bunny, 12.8 s for a video with a scheduled pre-roll
+  (the SABR backoff). Diagnostics: "Native video: N played, M fell back (causes)" and the last
+  open (`NativeVideoStats`); logcat `Native video: <id> ...` (formats, streams and first-frame
+  times, cause; never a title). Test builds: `adb shell "am broadcast -a
+  com.example.nativeplayer.TEST_SWEEP --es ids 'id1,id2'"` (DUMP; `--ei pause_ms`) logs per id
+  `Native sweep <id>: ...` (ok/exception type, heights/codecs/fps, audio itags, picks for Wi-Fi and
+  mobile data, extraction ms). Not in Stage 0: native full screen (the page's own has no picture;
+  upright full screen is off over it), the floating card, SponsorBlock skips, captions, sound only
+  while hidden, adaptive quality, autoplay inside mixes, YouTube's playback reports (views do not
+  count), and the page stays kept alive behind the native player.
 - **Downloads.** Stream URLs expire and some need the client's user agent; `RangeFetcher` and
   `OfflineDownloader` handle that. Do not reintroduce placeholder or sample-video fallbacks.
 - **Library sync** (`sync/`, Settings → Sync, December 2026). [sync/SPEC.md](sync/SPEC.md) is the

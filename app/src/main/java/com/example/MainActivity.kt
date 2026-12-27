@@ -990,8 +990,12 @@ fun StreamShieldApp(
     val openNotice = openNoticeReported?.takeIf { com.example.data.extractYouTubeVideoId(browserState.url) == it.open.videoId }
     // A YouTube video (not a song, download, Short or a closed one) minimizes into the live
     // floating card; everything else to the mini-player bar.
+    // Not the native player's video (the experiment, Stage 0): its SurfaceView is not moved with
+    // the scaled page, so it minimizes to the bar, as downloads do.
+    val nativeVideo by browser.nativeVideo.collectAsStateWithLifecycle()
     val canFloat = playbackSource == PlaybackSource.WEB && FloatingPlayer.isWatchPage(webPageUrl) &&
-        videoState.videoId.isNotBlank() && !videoState.isMusicPage && videoState.videoId != miniPlayerDismissedFor
+        videoState.videoId.isNotBlank() && !videoState.isMusicPage && videoState.videoId != miniPlayerDismissedFor &&
+        nativeVideo == null
     val floating = playerOnTop && !videoPage && canFloat
     // The Shorts tab's page on screen: as in the YouTube app, no mini-player or floating card
     // there (a video or song waits, paused, and shows again on the other tabs).
@@ -1865,6 +1869,7 @@ fun StreamShieldApp(
                 val upNextStats by viewModel.upNextStats.collectAsStateWithLifecycle()
                 val fallbackDiagnostics by viewModel.fallbackDiagnostics.collectAsStateWithLifecycle()
                 val backgroundSongs by viewModel.backgroundSongsDiagnostics.collectAsStateWithLifecycle()
+                val nativeVideoStats by com.example.nativeplayer.NativeVideoStats.stats.collectAsStateWithLifecycle()
                 val askTrace by viewModel.askTrace.collectAsStateWithLifecycle()
                 val sponsorDiagnostics by viewModel.sponsorDiagnostics.collectAsStateWithLifecycle()
                 val geminiHasKey by viewModel.geminiHasKey.collectAsStateWithLifecycle()
@@ -1983,6 +1988,10 @@ fun StreamShieldApp(
                     upNextStats = upNextStats,
                     fallbackDiagnostics = fallbackDiagnostics,
                     backgroundSongsLine = backgroundSongs.line(),
+                    nativeVideoOn = preferences.nativeVideoExperiment,
+                    onToggleNativeVideo = viewModel::toggleNativeVideoExperiment,
+                    nativeVideoLine = com.example.nativeplayer.NativeVideoStats.line(nativeVideoStats),
+                    nativeVideoLast = nativeVideoStats.last,
                     recentBlocked = recentBlocked,
                     onClose = viewModel::closeSettings,
                     onToggleAdBlock = viewModel::toggleAdBlock,

@@ -73,7 +73,10 @@
     // lyrics: "Synced lyrics" is on (section 20: onLyricsInfo for YouTube Music's songs).
     // returnDislike: "Show dislike count" is on: the counts the app hands over (setDislikes) show by
     // the Dislike button, and on video pages YouTube's own like count by Like (section 9).
-    var config = { adBlock: true, bgPlay: true, speed: 1.0, pip: false, sponsorSkip: true, autoplay: true, role: 'player', appVisible: true, pull: 'off', hold: false, ask: false, hideShorts: false, originalAudio: false, appQueue: false, quality: 'auto', lyrics: false, returnDislike: false, endHold: '' };
+    // nativeVideo: the video the app plays in its own player (the native video experiment): the
+    // page keeps that video's player response without its streams (stripForNative), so its own
+    // player neither plays nor downloads it; '' when none.
+    var config = { adBlock: true, bgPlay: true, speed: 1.0, pip: false, sponsorSkip: true, autoplay: true, role: 'player', appVisible: true, pull: 'off', hold: false, ask: false, hideShorts: false, originalAudio: false, appQueue: false, quality: 'auto', lyrics: false, returnDislike: false, endHold: '', nativeVideo: '' };
     try {
         if (bridge && bridge.getConfig) {
             var initial = JSON.parse(String(bridge.getConfig()));
@@ -651,6 +654,77 @@
         ps.backgroundability = { backgroundabilityRenderer: { backgroundable: true } };
     }
 
+    // ---- The native video player experiment (config.nativeVideo; the app's nativeplayer/) ----
+    // The app plays config.nativeVideo in its own player, laid over this page's video area, and
+    // this page shows everything else (title, buttons, description, comments, related videos).
+    // So the page's own player must neither play nor download that video: its player response
+    // loses its streams (streamingData) and its ad entries, nothing else; the page's play() is
+    // not refused (refusing play() on m.youtube once came with a ~30 s black start screen, AGENTS
+    // "Feed previews"). A stream that is live now keeps its streams (the app falls back on live
+    // streams). If the app's player cannot play after all, it clears config.nativeVideo and calls
+    // nativeFallback, which has the page's player load the video again, with its streams, at the
+    // same point (loadVideoById fetches the player response again).
+    var nativeStrip = { count: 0, fallbacks: 0, last: '', ids: Object.create(null) };
+    var NATIVE_STRIPS_KEPT = 8;
+
+    function stripForNative(pr, vd) {
+        var id = String(vd.videoId || '');
+        if (!config.nativeVideo || id !== config.nativeVideo || vd.isLive) return false;
+        if (!pr.streamingData && !pr.adSlots && !pr.playerAds) return false;
+        delete pr.streamingData;
+        delete pr.adSlots;
+        delete pr.playerAds;
+        delete pr.adPlacements;
+        if (!nativeStrip.ids[id]) {
+            var kept = Object.keys(nativeStrip.ids);
+            if (kept.length >= NATIVE_STRIPS_KEPT) delete nativeStrip.ids[kept[0]];
+        }
+        nativeStrip.ids[id] = Date.now();
+        nativeStrip.count++;
+        nativeStrip.last = id;
+        return true;
+    }
+
+    // The app's player gave the video up: the page's own player plays it from startSec.
+    // 'ok': loading; 'later': this page never stripped it (its response still comes, whole);
+    // 'gone': the page shows another video now; 'no': no player to ask (the app loads the page).
+    function nativeFallback(id, startSec) {
+        id = String(id || '');
+        if (!id) return 'no';
+        if (config.nativeVideo === id) config.nativeVideo = '';
+        if (!nativeStrip.ids[id]) return 'later';
+        if (currentVideoId() !== id) return 'gone';
+        var player = hookedPlayer || findPlayer();
+        if (!player || typeof player.loadVideoById !== 'function') return 'no';
+        delete nativeStrip.ids[id];
+        userPaused = false;
+        try {
+            player.loadVideoById({ videoId: id, startSeconds: Math.max(0, Number(startSec) || 0) });
+        } catch (e) {
+            return 'no';
+        }
+        nativeStrip.fallbacks++;
+        return 'ok';
+    }
+
+    // YouTube's captions are chosen in its player (its own key, which section 4's
+    // captionsOffUnlessChosen keeps 'false' until the CC button turns them on): reported as `cc`,
+    // and the app then leaves videos to the page's player (the native one has no captions yet).
+    var captionsChosenAt = 0;
+    var captionsChosenValue = false;
+    function captionsChosen() {
+        var now = Date.now();
+        if (now - captionsChosenAt < 5000) return captionsChosenValue;
+        captionsChosenAt = now;
+        var on = false;
+        try {
+            var raw = localStorage.getItem('yt-player-caption-persistence');
+            on = raw != null && String(JSON.parse(raw).data) === 'true';
+        } catch (e) {}
+        captionsChosenValue = on;
+        return on;
+    }
+
     // The video's picture for the app's lock screen and notification cover (songs only, the app
     // decides): of the player response's thumbnails, the smallest whose shorter side is at least
     // ART_WANT_PX, else the largest. YouTube Music gives songs square album covers (60 to 544 px,
@@ -716,6 +790,9 @@
         // Shorts never play in the background: YouTube's own pause when hidden stays.
         if (pr && !isShortsRole()) allowBackgroundPlay(pr);
         var vd = pr && pr.videoDetails;
+        // The app plays this video in its own player: no streams for the page's (before the
+        // original-audio filter below, which then has nothing to do).
+        if (vd && config.nativeVideo && isPlayerRole() && !isMusicSite()) try { stripForNative(pr, vd); } catch (e) {}
         if (config.originalAudio) try {
             // The player response first: a wrapper can hold both, and the title needs it.
             if (pr) keepOriginalAudio(pr);
@@ -5563,7 +5640,9 @@
             qLowMs: quality.lastLow.ms,
             qLowAt: quality.lastLow.at,
             // YouTube Music's audio format: "itag|codec|kbps" ('' elsewhere or not known yet).
-            aud: musicAudioFormat()
+            aud: musicAudioFormat(),
+            // Captions chosen in YouTube's player (the app then keeps videos on this player).
+            cc: isMobileYouTube ? captionsChosen() : false
         };
         if (playing && d && isPlayerRole()) reportTopics(d);
         var json = JSON.stringify(state);
@@ -8931,6 +9010,11 @@
         }
     }
 
+    // The native video experiment: what the page stripped (stripForNative) and handed back.
+    internals.nativeStrip = function () {
+        return { count: nativeStrip.count, fallbacks: nativeStrip.fallbacks, last: nativeStrip.last, ids: Object.keys(nativeStrip.ids) };
+    };
+
     window.__streamShield = {
         version: 2,
         internals: internals,
@@ -9015,6 +9099,18 @@
         // The app's banner Undo (the page could not show its own chip): true if it was undone.
         sponsorUndo: function (id) {
             return undoSponsor(id);
+        },
+        // The native video experiment: the app's player gave the video up (see stripForNative).
+        nativeFallback: function (id, startSec) {
+            return nativeFallback(id, startSec);
+        },
+        // The app's player drew the video's first frame (the page's own player has no picture):
+        // what waits for the first frame here (the Ask ✦'s entrance) goes on.
+        nativeFrame: function (id) {
+            id = String(id || '');
+            if (!id || currentVideoId() !== id || frameShownFor === id) return 'no';
+            noteFirstFrame(id);
+            return 'ok';
         },
         play: function () {
             // The app sends this only when the page is its player again.

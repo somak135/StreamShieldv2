@@ -203,6 +203,12 @@ data class ShieldPreferencesState(
      * which Android's own backup and device transfer do not copy.
      */
     val uploadAlertsEnabled: Boolean = false,
+    /**
+     * Settings → Diagnostics → "Native video player (experiment)" (Stage 0, nativeplayer/): ordinary
+     * videos the app opens play in the app's own player. Off by default; this phone's own, like
+     * [uploadAlertsEnabled] (not in backup files or sync, on only for this installation's id).
+     */
+    val nativeVideoExperiment: Boolean = false,
     /** Ads removed from YouTube responses or skipped in the player. */
     val adsBlockedCount: Long = 0L,
     /** Ad / tracker network requests refused. */
@@ -306,6 +312,8 @@ class UserPreferencesRepository(private val context: Context) {
         val SKIP_AI_SHORTS = booleanPreferencesKey("skip_ai_shorts")
         /** On: this installation's [InstallId] (a restored value from elsewhere does not match); off: absent. */
         val UPLOAD_ALERTS = stringPreferencesKey("upload_alerts_device")
+        /** The native video experiment: on stores this installation's [InstallId], as [UPLOAD_ALERTS]. */
+        val NATIVE_VIDEO = stringPreferencesKey("native_video_device")
         // v2 keys: the v1 counters were seeded with made-up numbers, so they are not carried over.
         val ADS_BLOCKED = longPreferencesKey("ads_blocked_count_v2")
         val REQUESTS_BLOCKED = longPreferencesKey("requests_blocked_count_v2")
@@ -374,6 +382,7 @@ class UserPreferencesRepository(private val context: Context) {
             skipAiShorts = prefs[Keys.SKIP_AI_SHORTS] ?: false,
             // The install id is read only when the key is there (alerts were turned on somewhere).
             uploadAlertsEnabled = prefs[Keys.UPLOAD_ALERTS]?.let { it == installId.get() } ?: false,
+            nativeVideoExperiment = prefs[Keys.NATIVE_VIDEO]?.let { it == installId.get() } ?: false,
             adsBlockedCount = prefs[Keys.ADS_BLOCKED] ?: 0L,
             requestsBlockedCount = prefs[Keys.REQUESTS_BLOCKED] ?: 0L
         )
@@ -701,6 +710,12 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun setUploadAlerts(enabled: Boolean) {
         val id = if (enabled) withContext(Dispatchers.IO) { installId.get() } else null
         context.dataStore.edit { if (id != null) it[Keys.UPLOAD_ALERTS] = id else it.remove(Keys.UPLOAD_ALERTS) }
+    }
+
+    /** The native video experiment (Diagnostics): on stores this installation's id, off removes the key. */
+    suspend fun setNativeVideoExperiment(enabled: Boolean) {
+        val id = if (enabled) withContext(Dispatchers.IO) { installId.get() } else null
+        context.dataStore.edit { if (id != null) it[Keys.NATIVE_VIDEO] = id else it.remove(Keys.NATIVE_VIDEO) }
     }
 
     suspend fun setShowStartTime(enabled: Boolean) {

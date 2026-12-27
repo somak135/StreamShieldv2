@@ -226,6 +226,14 @@ fun SettingsScreen(
     fallbackDiagnostics: FallbackDiagnostics = FallbackDiagnostics(),
     /** "Background saved songs: N played, last switch ..." (BackgroundSongsDiagnostics.line; null: never on). */
     backgroundSongsLine: String? = null,
+    /**
+     * The native video player experiment (Diagnostics' last row): on or off, its switch, and its
+     * lines (NativeVideoStats: "N played, M fell back (causes)" and the last open; null: none yet).
+     */
+    nativeVideoOn: Boolean = false,
+    onToggleNativeVideo: (Boolean) -> Unit = {},
+    nativeVideoLine: String? = null,
+    nativeVideoLast: String = "",
     onToggleAdBlock: (Boolean) -> Unit,
     onToggleSponsorSkip: (Boolean) -> Unit,
     /** SponsorBlock: what one category does (Settings → Ad shield → SponsorBlock's sheet). */
@@ -613,6 +621,10 @@ fun SettingsScreen(
                                 upNext = upNextStats,
                                 fallback = fallbackDiagnostics,
                                 backgroundSongsLine = backgroundSongsLine,
+                                nativeVideoOn = nativeVideoOn,
+                                onToggleNativeVideo = onToggleNativeVideo,
+                                nativeVideoLine = nativeVideoLine,
+                                nativeVideoLast = nativeVideoLast,
                                 recStats = recStats,
                                 askTrace = askTrace,
                                 recentBlocked = recentBlocked,
@@ -1327,7 +1339,11 @@ internal fun diagnosticItems(
     /** YouTube Music's audio format (MusicAudio.line; null: no song in its player). */
     musicAudio: String? = null,
     /** Data received this session (DataUsage.line; null: not shown). */
-    dataUsage: String? = null
+    dataUsage: String? = null,
+    /** The native video experiment: "N played, M fell back (causes)" (NativeVideoStats.line; null: none). */
+    nativeVideo: String? = null,
+    /** ... and its last open (formats and times, or why it fell back). */
+    nativeVideoLast: String = ""
 ): List<DiagnosticItem> = buildList {
     fun seconds(ms: Int, missing: String = "?") =
         if (ms >= 0) String.format(Locale.US, "%.1f s", ms / 1000.0) else missing
@@ -1417,6 +1433,10 @@ internal fun diagnosticItems(
         if (fallback.back.isNotBlank()) add(DiagnosticItem.Value("Back to YouTube Music", fallback.back))
     }
     backgroundSongs?.let { add(DiagnosticItem.Value("Background saved songs", it)) }
+    nativeVideo?.let {
+        add(DiagnosticItem.Value("Native video", it))
+        if (nativeVideoLast.isNotBlank()) add(DiagnosticItem.Value("Native video (last)", nativeVideoLast))
+    }
     recStats?.let { (home, music) ->
         add(DiagnosticItem.Heading("Recommendations: Home"))
         recStatsLines(home, music = false).forEach { add(DiagnosticItem.Line(it)) }
@@ -1503,13 +1523,18 @@ private fun DiagnosticsCard(
     onToggleShowStartTime: (Boolean) -> Unit,
     botChecks: BotCheckStats = BotCheckStats(),
     sponsor: SponsorDiagnostics? = null,
-    subscriptions: List<Pair<String, String>> = emptyList()
+    subscriptions: List<Pair<String, String>> = emptyList(),
+    nativeVideoOn: Boolean = false,
+    onToggleNativeVideo: (Boolean) -> Unit = {},
+    nativeVideoLine: String? = null,
+    nativeVideoLast: String = ""
 ) {
     val items = diagnosticItems(
         lastStart, pipStats, tapFixes, autoplay, upNext, fallback, recStats, askTrace, recentBlocked, sync, crashes,
         botChecks = botChecks, quality = qualityLine, sponsor = sponsor, subscriptions = subscriptions,
         lyrics = lyricsLine, backgroundSongs = backgroundSongsLine, musicAudio = musicAudioLine,
-        dataUsage = com.example.diagnostics.DataUsage.line()
+        dataUsage = com.example.diagnostics.DataUsage.line(),
+        nativeVideo = nativeVideoLine, nativeVideoLast = nativeVideoLast
     )
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
@@ -1548,6 +1573,16 @@ private fun DiagnosticsCard(
         )
         SettingFullDivider()
         DiagnosticsData(items)
+        // An experiment, off by default (Stage 0 of the native video player, nativeplayer/): last.
+        SettingFullDivider()
+        SettingSwitchRow(
+            icon = Icons.Default.Science,
+            title = "Native video player (experiment)",
+            subtitle = "Plays ordinary videos in the app's own player. May not work.",
+            checked = nativeVideoOn,
+            onCheckedChange = onToggleNativeVideo,
+            testTag = "setting_native_video_switch"
+        )
     }
 }
 

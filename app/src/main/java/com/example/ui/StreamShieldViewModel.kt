@@ -210,6 +210,11 @@ private const val EXPECTED_PLAYING_MS = 30_000L
 /** While downloaded songs start, the notification keeps showing "playing" for at most this. */
 private const val FALLBACK_START_HOLD_MS = 10_000L
 /**
+ * The native video player handed its video to the page's player: the notification keeps "playing"
+ * this long at most (a scheduled pre-roll's wait made the page take 12.8 s on the live site).
+ */
+private const val PLAYER_SWITCH_HOLD_MS = 20_000L
+/**
  * Back to YouTube Music at the user's tap: how long the notification keeps "playing" and reports
  * of another song (the one the page was held at) are not shown, until the song asked for plays.
  */
@@ -2325,10 +2330,13 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         // took the service out of the foreground, which Android does not let it re-enter while
         // the screen is off.
         val holding = holdThroughAutoplayGap(state)
+        // The native video player handed over to the page's (holdForPlayerSwitch): over once it plays.
+        if (state.isPlaying) playerSwitchUntil = 0L
         // Switching to downloaded songs: no "paused" in between (see the gap below).
         val switching = (_playbackSource.value == PlaybackSource.OFFLINE &&
             android.os.SystemClock.elapsedRealtime() < fallbackStartingUntil) ||
-            android.os.SystemClock.elapsedRealtime() < returningUntil
+            android.os.SystemClock.elapsedRealtime() < returningUntil ||
+            android.os.SystemClock.elapsedRealtime() < playerSwitchUntil
         val playing = state.isPlaying || holding || switching
         // Nothing to show until something actually plays; after that keep the controls updated.
         if (!playing && !bgSessionActive) return
@@ -2670,6 +2678,23 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     fun toggleShowStartTime(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setShowStartTime(enabled) }
     }
+
+    /** Settings → Diagnostics → "Native video player (experiment)": read at each open (BrowserController). */
+    fun toggleNativeVideoExperiment(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setNativeVideoExperiment(enabled) }
+    }
+
+    /**
+     * The native video player handed its video to the page's player (BrowserController's native
+     * video experiment): the notification stays "playing" until the page plays, at most
+     * [PLAYER_SWITCH_HOLD_MS], as for the switches to and from downloaded songs (Android 12+ does
+     * not let the service back into the foreground from the background).
+     */
+    fun holdForPlayerSwitch() {
+        if (servicePlaying) playerSwitchUntil = android.os.SystemClock.elapsedRealtime() + PLAYER_SWITCH_HOLD_MS
+    }
+
+    private var playerSwitchUntil = 0L
 
     /** The last Ask answers' timings (Settings → Diagnostics). */
     val askTrace: StateFlow<List<String>> get() = askController.trace
