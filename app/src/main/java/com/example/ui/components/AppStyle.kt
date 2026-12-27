@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -218,23 +217,7 @@ fun FeedVideoCard(
                         .padding(horizontal = 4.dp, vertical = 1.dp)
                 )
             }
-            if (progress > 0f) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .background(Color.White.copy(alpha = 0.35f))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(progress.coerceIn(0f, 1f))
-                            // Watched part in the text colour (monochrome; it was YouTube's red).
-                            .background(MaterialTheme.colorScheme.primary)
-                    )
-                }
-            }
+            if (progress > 0f) WatchedLine(progress, Modifier.align(Alignment.BottomStart))
         }
         Row(
             modifier = Modifier.padding(start = 12.dp, top = 13.5.dp),
