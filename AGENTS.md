@@ -1499,7 +1499,8 @@ installs on a phone over USB.
   choice for Wi-Fi and one for mobile data (Auto by default; 1080p/720p/480p/360p, 144p for mobile
   data). NOT_METERED is Wi-Fi, every metered network is mobile data, a VPN over Wi-Fi counts as
   Wi-Fi. The player page gets YouTube's level name in `config.quality` and applies it only on
-  m.youtube.com watch and live pages (not YouTube Music, not Shorts). Measured on the live site
+  m.youtube.com watch and live pages (not YouTube Music, not Shorts; YouTube Music gets only the
+  sound-only lowest, see "Music data saver"). Measured on the live site
   (Playwright, CDP throttling, 2026-12-24): `setPlaybackQualityRange('auto', q)` never reloads
   (a change shows after what is loaded, 15-40 s) but it is not a cap YouTube adapts below: at
   400 kbps it held q until playback ran dry (8-20 s stalls). So a choice is held only while the
@@ -1788,7 +1789,7 @@ installs on a phone over USB.
   `keepAlive` is already false for the OFFLINE source (`hasWebMedia`). Plays are recorded as the
   stand-in's are (`isMusic`, `fromDownload`: play log, Recap, recommendations, history). The cache
   now saves YouTube's Opus audio (`StreamChoice.cachePlan`, itag 251 WebM ~160 kbps, what the page
-  plays); user downloads keep `audioPlan` (.m4a). SponsorBlock's "Non-music part" set to Skip is
+  plays); for user downloads see "Song audio" below. SponsorBlock's "Non-music part" set to Skip is
   skipped in the app's player (hashed lookups per song, only while online; `offlineSkips`, player
   messages at each part's start). Volume levelling is not done: YouTube's `loudnessDb` is only in a
   song's own player response (NewPipe's streams do not carry it), so saved songs can sound louder
@@ -1796,6 +1797,41 @@ installs on a phone over USB.
   logcat `Background saved songs: switched after <id> / back to YouTube Music (<why>)` (and "armed"
   in test builds); shield.js `internals.endHold()`. Not yet checked on a phone: the gap at the
   switch, and that the held page fetches nothing (Chromium's throttling).
+- **Music data saver** (27 Dec 2026, the owner's idea 2; `offline/UpNextRule.kt`). "Keep next songs
+  ready" saves 4 songs ahead on Wi-Fi and 3 on mobile data (`UpNextRule.ahead(NetworkMonitor.kind)`,
+  the owner: "keep the count 3"; a move to mobile data deletes nothing already saved, it only stops
+  fetching at 3), and only once the song playing has played 30 s (`ListenClock`, fed by the page's
+  and the app player's state reports; pauses not counted; `upNextListenTick` starts the cache at
+  the 30 s mark instead of the next refresh). At a new song the fetch running for a song still
+  wanted finishes (`finishRunning`), no other starts. Both refresh paths (page, and idea 1's
+  background songs) use it. Checked on Test_Phone_B: nothing fetched for 30 s, 3 ahead on mobile
+  data, the 4th fetched at once when Wi-Fi came back. shield.js: the sound-only lowest quality now
+  also applies on YouTube Music's player page while a song is in its player (`musicQualityPage`,
+  `qualityVideoId` = `playingVideoId()`); the app's chosen quality is never applied there
+  (`chosenQuality` is 'auto'), and the picture is reloaded on return only when its video shows
+  (`musicPictureShown`: `ytmusic-player[video-mode][player-page-open]`), else the range is just
+  reopened. Checked over CDP: YouTube Music's `#movie_player` has `setPlaybackQualityRange` /
+  `getAvailableQualityLevels`; hidden it went to 144p (itag 160 / 394) with the sound still Opus
+  251, autoplay moved to the next radio song as before, and the picture came back on return.
+  Diagnostics: "Data this session: app downloads X MB, pages and the rest Y MB"
+  (`diagnostics/DataUsage.kt`: an OkHttp `EventListener` on `NewPipeSupport.http`, which carries
+  downloads, saved songs, smart downloads, NewPipe lookups and the light InnerTube requests;
+  the rest is `TrafficStats.getUidRxBytes` since process start less that).
+- **Song audio: Opus** (27 Dec 2026, the owner's "free audio quality"; `AudioChoice` and
+  `StreamChoice.audioPlan(audios, choice)` are the one place). YouTube's best audio without an
+  account is Opus itag 251 (WebM, ~130-160 kbps VBR); 256 kbps AAC is Premium only (no 320).
+  Saved copies (`cachePlan`) and smart downloads take Opus (falling back to AAC 140); the download
+  sheet offers "Best quality (Opus, about 160 kbps)" (default from Android 10) and "Most compatible
+  (AAC, 128 kbps)" (default on Android 9 and older); no song quality in Settings (an earlier owner
+  decision). The choice is kept in an audio row's `targetHeight` (0 AAC, as every older row; 1
+  Opus; no schema change). A manual Opus song is remuxed into Ogg Opus (`Container.OGG`, `.opus`,
+  `audio/ogg`, MediaMuxer `MUXER_OUTPUT_OGG`, Android 10+, no re-encoding), else kept as `.webm`;
+  smart downloads stay `.webm` inside the app. Checked on Test_Phone_B (Android 17): MediaStore
+  took `x.opus` as audio/ogg with its duration, ffprobe read a valid Ogg Opus (48 kHz stereo,
+  145 kb/s, decodes without errors) and it plays in the downloads player. Labels are "Opus · N
+  kbps" / "AAC · N kbps". The YouTube Music page itself plays Opus 251 on Wi-Fi (shield.js
+  `musicAudioFormat`: `getVideoStats().afmt` plus the format's codec and `averageBitrate`; state
+  `aud`, Diagnostics "Music audio: Opus 251, ~139 kbps"), so its formats are not filtered.
 - **Downloads.** Stream URLs expire and some need the client's user agent; `RangeFetcher` and
   `OfflineDownloader` handle that. Do not reintroduce placeholder or sample-video fallbacks.
 - **Library sync** (`sync/`, Settings → Sync, December 2026). [sync/SPEC.md](sync/SPEC.md) is the
