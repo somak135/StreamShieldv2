@@ -624,9 +624,10 @@ installs on a phone over USB.
   (its Undo bold white, no blue); the music widget's play button (`colors_widget.xml`) is #F1F1F1
   with a black icon at night and #0F0F0F with a white icon by day (`widget_preview.xml`, drawn
   before Android 12, has fixed light colours). Left in colour on purpose: SponsorBlock's
-  category colours (the seek-bar marks and Settings' legend dots), the LIVE badge's red, the
-  Recap share picture (drawn as a poster in the logo's colours) and `LIKED_CSS`'s blue on
-  YouTube's Like button for a video liked in the app (its only cue there).
+  category colours (the seek-bar marks and Settings' legend dots), the LIVE badge's red and the
+  Recap share picture (drawn as a poster in the logo's colours). A video liked in the app shows
+  on YouTube's Like button as a filled thumb in the button's text colour (the owner's choice,
+  26 Dec 2026; it was blue): see "Like / Dislike buttons".
 - **The light theme's cream** (`#FCFAF4`, the owner's choice) is in three places that must match:
   `DaylightBg` in `ui/theme/Color.kt`, `CREAM` in `shield.js` (light m.youtube pages: the page
   background, found white once YouTube's styles apply, is turned cream with `html.ss-cream`),
@@ -1092,7 +1093,15 @@ installs on a phone over USB.
   (`BuildConfig.GIT_COMMIT`), phone, Android, WebView, installer and official key yes/no; never a
   key, secret or post box address (AppReportTest).
 - **Like / Dislike buttons** follow the Subscribe pattern (capture-phase stop, sync state call).
-  Comments have Like buttons too ("Like this comment …"); they must stay YouTube's.
+  Comments have Like buttons too ("Like this comment …"); they must stay YouTube's. The app's
+  state shows as a filled thumb (`markVoteIcon`, 26 Dec 2026; the app is monochrome, it was a
+  blue tint): an svg of the app's own (`.ss-vote-fill`, THUMB_UP_ON / THUMB_DOWN_ON, fill
+  `currentColor`) nested inside YouTube's icon svg, whose own paths `LIKED_CSS` hides while the
+  button has `data-ss-like="1"`. YouTube's paths are never changed, so unliking removes the
+  nested svg and the outlined icon is back; the box is the same, so compactify and the counts
+  after the icon are unaffected. A redraw drops it and the heartbeat puts it back. YouTube
+  Music's own Like (where a layout shows it) gets the same; the Shorts tab draws its thumbs
+  itself (`markShortsActions`), so `markLikeButtons` skips `markVoteIcon` there.
 - **Dislike counts (Return YouTube Dislike)** (`engine/ReturnDislikeClient.kt`, shield.js section 9
   "Dislike counts", Settings → Playback → Show dislike count; the owner's decisions of 25 Dec
   2026: off by default, only on the video page and in the Shorts tab, never send votes, in
