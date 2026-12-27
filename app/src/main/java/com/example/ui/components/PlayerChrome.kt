@@ -8,6 +8,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
+import android.graphics.Bitmap
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.platform.LocalContext
+import com.example.data.thumbnailUrl
+import com.example.download.OfflineStorage
+import com.example.service.SongCover
+import java.io.File
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -121,30 +128,7 @@ fun MiniPlayer(
                     .padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (video.isMusicPage) {
-                    // A song: its square cover, as in the YouTube Music app's mini-player (48 dp);
-                    // YouTube's 4:3 thumbnail zoomed so the square shows the cover (Music tab).
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                    ) {
-                        AsyncImage(
-                            model = songImage(video.videoId),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    scaleX = SONG_ZOOM
-                                    scaleY = SONG_ZOOM
-                                }
-                        )
-                    }
-                } else {
-                    VideoThumbnail(videoId = video.videoId, durationSec = 0, modifier = Modifier.width(96.dp))
-                }
+                MiniPlayerPicture(video)
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(video.title.ifBlank { "Playing" }, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -194,6 +178,60 @@ fun MiniPlayer(
             }
         }
     }
+}
+
+/**
+ * The mini-player's picture: a song's square cover (48 dp, as the YouTube Music app's
+ * mini-player), else the video's 16:9 thumbnail. A download (the downloads player) shows its
+ * saved picture, so it is there offline too ([miniPlayerPicture]).
+ */
+@Composable
+private fun MiniPlayerPicture(video: WebVideoState) {
+    val context = LocalContext.current
+    // The file is looked at once per download, not at every state report.
+    val saved = remember(video.videoId, video.isOffline) {
+        if (video.isOffline && video.videoId.isNotBlank()) {
+            OfflineStorage.thumbnailFile(context, video.videoId).takeIf { it.exists() }
+        } else {
+            null
+        }
+    }
+    val cover = if (saved == null && video.isOffline) SongCover.sessionBitmapFor(video.videoId) else null
+    val model = miniPlayerPicture(video, saved, cover)
+    // Only YouTube's 4:3 hqdefault has bars to zoom past; the saved picture (16:9) and the cover
+    // (square) are centred by Crop alone.
+    val zoom = if (model == songImage(video.videoId)) SONG_ZOOM else 1f
+    val square = video.isMusicPage || (video.isOffline && video.isSong)
+    Box(
+        modifier = (if (square) Modifier.size(48.dp) else Modifier.width(96.dp).aspectRatio(16f / 9f))
+            .clip(RoundedCornerShape(if (square) 4.dp else 8.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .testTag(if (square) "mini_player_cover" else "mini_player_thumbnail")
+    ) {
+        AsyncImage(
+            model = model,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = zoom
+                    scaleY = zoom
+                }
+        )
+    }
+}
+
+/**
+ * What the mini-player's picture loads for [video]: for a download, its [savedFile] (kept on the
+ * phone), else the song cover already loaded for the notification ([cover]); else YouTube's
+ * thumbnail (a song on YouTube Music's page: the 4:3 one the Music tab zooms into).
+ */
+internal fun miniPlayerPicture(video: WebVideoState, savedFile: File?, cover: Bitmap?): Any = when {
+    video.isOffline && savedFile != null -> savedFile
+    video.isOffline && cover != null -> cover
+    video.isMusicPage -> songImage(video.videoId)
+    else -> thumbnailUrl(video.videoId)
 }
 
 /** "Pauses in 23 min" / "Pauses at the end of this song" from the view model's sleep label. */

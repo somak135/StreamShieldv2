@@ -33,7 +33,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.data.WebVideoState
 import com.example.offline.OfflinePlayerController
-import com.example.ui.theme.EmeraldSafe
 import com.example.ui.components.LyricsTexts
 
 /**
@@ -82,16 +81,7 @@ fun OfflinePlayerScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.DownloadDone, contentDescription = null, tint = EmeraldSafe, modifier = Modifier.padding(end = 4.dp))
-                            Text(
-                                video.channel.ifBlank { "Downloaded" },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        DownloadedLine(video.channel)
                     }
                     if (onToggleLike != null) {
                         IconButton(onClick = onToggleLike, modifier = Modifier.testTag("offline_like")) {
@@ -146,5 +136,28 @@ fun OfflinePlayerScreen(
                 if (!isInPipMode) lyricsSheet?.invoke()
             }
         }
+    }
+}
+
+/**
+ * "✓ <channel>" under the downloads player's title: the downloaded mark in the secondary text
+ * colour, as its words (monochrome: it was green).
+ */
+@Composable
+internal fun DownloadedLine(channel: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.testTag("offline_downloaded")) {
+        Icon(
+            Icons.Default.DownloadDone,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(end = 4.dp)
+        )
+        Text(
+            channel.ifBlank { "Downloaded" },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

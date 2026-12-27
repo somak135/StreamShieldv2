@@ -595,39 +595,41 @@ installs on a phone over USB.
   from bit 0x40000000 of `f6` in its `PREF` cookie; its page script corrects that bit only for
   the next load, so `YouTubePageTheme` sets it when the app's theme is known or changes, the
   browse page reloads, and the player page (it may be playing) loads the next video afresh.
-- **Monochrome: no accent colour** (`ui/theme/Color.kt`, the owner's choice of 26 Dec 2026, after
-  the logo's five-colour gradient read as confetti and a day of "one coral"). The logo (launcher
-  icon, the top bar's logo) and the pictures (thumbnails, covers, channel pictures and their
-  letter stand-ins) are the only colour; error, warning and success (`CrimsonError`,
-  `AmberWarning`, `EmeraldSafe`) keep theirs, and so do the colours YouTube draws in its own
-  pages. `primary` and `tertiary` are the text colour, `AccentOnBlack` #F1F1F1 on black and
-  `AccentOnCream` #0F0F0F on the cream, with `onPrimary` the background colour (#0F0F0F / the
-  cream #FCFAF4); every container and inverse colour is a neutral grey, and none equals primary
-  (SettingsPagesTest checks). `colorScheme.primary` is what used to be the accent: switches
-  that are on, progress (thumbnails, downloads, the mini-player), sliders, the update dot, filled
-  buttons. Text on such a fill uses `onPrimary`; on `inverseSurface` (the
-  status banner) use `inverseOnSurface`, not primary. A state shown only by colour needs another
-  cue now: weight, a check, a filled icon, the label's words, YouTube's inverted chip (selected
-  chips and the speed sheet's selected preset: white with #0F0F0F text on black, #0F0F0F with
-  cream text on the cream). Values at a row's end ("Off", "1.5x", "Auto") are the secondary grey
-  (`onSurfaceVariant`, #AAAAAA / #606060), regular weight; links (`RowLink`, "Learn more", the
-  times in Ask's answers) are the text colour, medium weight and underlined; text buttons are the
-  text colour. `ui/components/FlareStyle.kt`: `Modifier.flareTint()` (content drawn, then primary
-  SrcAtop in an offscreen layer; only on the normal background and cards) and `FlareSwitch`
-  (Material's size and Switch semantics; on: a #F1F1F1 track with a black knob on black, a
-  #0F0F0F track with a cream knob on the cream; off: a #1F1F1F / #EFEEE8 track with a #757575 /
-  #7A7873 outline, 4:1 against the card; also in Library and the speed sheet); the names stay
-  from the gradient days. Dark Settings cards are `SettingsCardDark` #141414 without a shadow
-  (distinct from `surfaceVariant` #1A1A1A), the top bar plain black. The Ask star in the page
-  (`ASK_DARK` / `ASK_LIGHT` in `shield.js`: #f1f1f1 / #0f0f0f, a faint 12% / 8% disc) and in the
-  app (`FlareSparkle`) are the plain text colour; the SponsorBlock chip is white on its dark pill
-  (its Undo bold white, no blue); the music widget's play button (`colors_widget.xml`) is #F1F1F1
-  with a black icon at night and #0F0F0F with a white icon by day (`widget_preview.xml`, drawn
-  before Android 12, has fixed light colours). Left in colour on purpose: SponsorBlock's
-  category colours (the seek-bar marks and Settings' legend dots), the LIVE badge's red and the
-  Recap share picture (drawn as a poster in the logo's colours). A video liked in the app shows
-  on YouTube's Like button as a filled thumb in the button's text colour (the owner's choice,
-  26 Dec 2026; it was blue): see "Like / Dislike buttons".
+- **Monochrome: no accent colour** (`ui/theme/Color.kt`, the owner's choice of 26 Dec 2026,
+  after the logo's five-colour gradient read as confetti and a day of "one coral"). The logo
+  (launcher icon, the top bar's logo) and the pictures (thumbnails, covers, channel pictures and
+  their letter stand-ins) are the only colour; error and warning (`CrimsonError`, `AmberWarning`)
+  keep theirs, and so do the colours YouTube draws in its own pages and SponsorBlock's category
+  marks.  "Done" marks are not green (`EmeraldSafe` is gone): the downloads player's downloaded
+  tick (`DownloadedLine`) is the secondary grey. `primary` and `tertiary` are the text colour,
+  `AccentOnBlack` #F1F1F1 on black and `AccentOnCream` #0F0F0F on the cream, with `onPrimary`
+  the background colour (#0F0F0F / the cream #FCFAF4); every container and inverse colour is
+  a neutral grey, and none equals primary (SettingsPagesTest checks). `colorScheme.primary`
+  is what used to be the accent: switches that are on, progress (thumbnails, downloads, the
+  mini-player), sliders, the update dot, filled buttons. Text on such a fill uses `onPrimary`;
+  on `inverseSurface` (the status banner) use `inverseOnSurface`, not primary. A state shown
+  only by colour needs another cue now: weight, a check, a filled icon, the label's words,
+  YouTube's inverted chip (selected chips and the speed sheet's selected preset: white with
+  #0F0F0F text on black, #0F0F0F with cream text on the cream). Values at a row's end ("Off",
+  "1.5x", "Auto") are the secondary grey (`onSurfaceVariant`, #AAAAAA / #606060), regular
+  weight; links (`RowLink`, "Learn more", the times in Ask's answers) are the text colour,
+  medium weight and underlined; text buttons are the text colour. `ui/components/FlareStyle.kt`:
+  `Modifier.flareTint()` (content drawn, then primary SrcAtop in an offscreen layer; only on
+  the normal background and cards) and `FlareSwitch` (Material's size and Switch semantics; on:
+  a #F1F1F1 track with a black knob on black, a #0F0F0F track with a cream knob on the cream;
+  off: a #1F1F1F / #EFEEE8 track with a #757575 / #7A7873 outline, 4:1 against the card; also
+  in Library and the speed sheet); the names stay from the gradient days. Dark Settings cards
+  are `SettingsCardDark` #141414 without a shadow (distinct from `surfaceVariant` #1A1A1A),
+  the top bar plain black. The Ask star in the page (`ASK_DARK` / `ASK_LIGHT` in `shield.js`:
+  #f1f1f1 / #0f0f0f, a faint 12% / 8% disc) and in the app (`FlareSparkle`) are the plain text
+  colour; the SponsorBlock chip is white on its dark pill (its Undo bold white, no blue); the
+  music widget's play button (`colors_widget.xml`) is #F1F1F1 with a black icon at night and
+  #0F0F0F with a white icon by day (`widget_preview.xml`, drawn before Android 12, has fixed
+  light colours). Left in colour on purpose: SponsorBlock's category colours (the seek-bar
+  marks and Settings' legend dots), the LIVE badge's red and the Recap share picture (drawn as
+  a poster in the logo's colours). A video liked in the app shows on YouTube's Like button as
+  a filled thumb in the button's text colour (the owner's choice, 26 Dec 2026; it was blue):
+  see "Like / Dislike buttons".
 - **The light theme's cream** (`#FCFAF4`, the owner's choice) is in three places that must match:
   `DaylightBg` in `ui/theme/Color.kt`, `CREAM` in `shield.js` (light m.youtube pages: the page
   background, found white once YouTube's styles apply, is turned cream with `html.ss-cream`),
