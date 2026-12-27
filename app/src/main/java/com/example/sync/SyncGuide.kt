@@ -10,7 +10,5 @@ import com.example.update.UpdateRule
 object SyncGuide {
     const val URL = "${UpdateRule.REPO}/blob/main/docs/SYNC.md"
     const val SET_UP = "$URL#set-up-sync-on-your-first-phone"
-    const val ADD_PHONE = "$URL#add-another-phone"
-    const val ADD_COMPUTER = "$URL#add-your-computer"
     const val POST_BOX = "$URL#about-the-post-box"
 }

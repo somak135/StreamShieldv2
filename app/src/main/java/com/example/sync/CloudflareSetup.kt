@@ -264,9 +264,6 @@ class CloudflareSetup(
                 "&accountId=${enc("*")}&zoneId=all&name=${enc("FTATube post box")}"
         }
 
-        /** Where the person deletes the key afterwards. */
-        const val TOKENS_PAGE = "https://dash.cloudflare.com/profile/api-tokens"
-
         private val JSON = "application/json".toMediaType()
         private val MODULE = "application/javascript+module".toMediaType()
 

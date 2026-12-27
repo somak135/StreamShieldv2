@@ -187,15 +187,6 @@ class UpdateTest {
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
 
-    /** Runs the main thread's queued work until [condition] holds (at most about two seconds). */
-    private fun waitUntil(condition: () -> Boolean) {
-        val end = System.currentTimeMillis() + 2000
-        while (!condition() && System.currentTimeMillis() < end) {
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            Thread.sleep(20)
-        }
-    }
-
     @Test
     fun `a gold dot on You while an update waits, gone after Later`() {
         var state by androidx.compose.runtime.mutableStateOf(UpdateUiState(installedCode = 40, officialKey = true, latest = UpdateRule.parse(json(42))))

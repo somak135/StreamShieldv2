@@ -222,9 +222,9 @@ class SyncRoundTripTest {
         val roadTrip = dao.localIdFor("S0KtI6NLPZPhupUAz7b9Aw")!!
         assertEquals(listOf("2Sy26YIlKbY", "ltuP7fimhEc", "2vUwyW_HUCg"), dao.playlistItems(roadTrip).map { it.videoId })
         // The search older than the clear is not shown; the newer one is.
-        assertNull(dao.search("paper plane that flies far"))
-        assertNotNull(dao.search("piano cover 夜に駆ける"))
-        assertNull(dao.search("how to fix a bike chain"))
+        assertNull(libDao.getSearch("paper plane that flies far"))
+        assertNotNull(libDao.getSearch("piano cover 夜に駆ける"))
+        assertNull(libDao.getSearch("how to fix a bike chain"))
         // The song: other devices' counts reach the play count and the listening totals.
         assertEquals(12, libDao.getWatchEntry("jt11YkNrjI8")!!.playCount)
         assertEquals(1873 + 590, db.offlineDao().listenedTotals().first { it.videoId == "jt11YkNrjI8" }.listenedSec)

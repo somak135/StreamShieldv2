@@ -84,7 +84,7 @@ internal class SyncLibrary(
         }
         override suspend fun subscription(id: String) = lib.getSubscription(id)
         override suspend fun feedback(target: String, type: String) = sync.feedback(target, type)
-        override suspend fun search(query: String) = sync.search(query)
+        override suspend fun search(query: String) = lib.getSearch(query)
         override suspend fun playlist(localId: Long) = lib.getPlaylist(localId)
         override suspend fun builtInPlaylist(name: String) = lib.getBuiltInPlaylist(name)
         override suspend fun localIdFor(syncId: String) = sync.localIdFor(syncId)
@@ -868,7 +868,7 @@ internal class SyncLibrary(
         SyncTypes.PLI -> SyncRecord.splitPliKey(k)?.let { (playlistId, videoId) ->
             resolvePlaylist(playlistId, DbSource())?.let { sync.playlistItem(it, videoId) != null }
         } ?: false
-        SyncTypes.SEARCH -> sync.search(k) != null
+        SyncTypes.SEARCH -> lib.getSearch(k) != null
         else -> false
     }
 

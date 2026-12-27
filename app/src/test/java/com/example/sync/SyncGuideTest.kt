@@ -23,7 +23,7 @@ class SyncGuideTest {
         assertTrue(guide.isFile)
         assertTrue(SyncGuide.URL.endsWith("/blob/main/docs/SYNC.md"))
         val have = anchors()
-        for (link in listOf(SyncGuide.SET_UP, SyncGuide.ADD_PHONE, SyncGuide.ADD_COMPUTER, SyncGuide.POST_BOX)) {
+        for (link in listOf(SyncGuide.SET_UP, SyncGuide.POST_BOX)) {
             val anchor = link.substringAfter('#')
             assertTrue("$anchor is not a heading of docs/SYNC.md ($have)", anchor in have)
         }

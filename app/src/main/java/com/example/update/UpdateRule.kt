@@ -68,7 +68,6 @@ object UpdateRule {
      */
     const val STABLE_VERSION_URL = "$REPO/releases/latest/download/version.json"
     const val STABLE_APK_URL = "$REPO/releases/latest/download/StreamShield.apk"
-    const val CHANGES_URL = "$REPO/blob/main/CHANGELOG.md"
     /** Where problems are reported (the crash card's "Report on GitHub"; nothing is put in the link). */
     const val NEW_ISSUE_URL = "$REPO/issues/new/choose"
 
