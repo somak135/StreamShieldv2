@@ -1683,7 +1683,7 @@ fun StreamShieldApp(
                                                 SongMenuActions(
                                                     playNext = { song -> viewModel.musicPlayNext(listOf(song.videoId)) },
                                                     addToQueue = { song -> viewModel.musicAddToQueue(listOf(song.videoId)) },
-                                                    saveTo = viewModel::saveSongToPlaylist
+                                                    saveTo = viewModel::onMusicSave
                                                 )
                                             }
                                             MusicScreen(
@@ -2421,7 +2421,7 @@ private fun MusicListOverlay(
             remove = { song -> if (liked) viewModel.unlikeSong(song) else viewModel.removeFromPlaylist(song.playlistId, song.videoId) },
             move = viewModel::moveMusicPlaylistItem,
             toggleLike = viewModel::toggleLikedSong,
-            saveTo = viewModel::saveSongToPlaylist,
+            saveTo = viewModel::onMusicSave,
             rename = playlistId?.let { id -> { name: String -> viewModel.renamePlaylist(id, name) } },
             delete = playlistId?.let { id -> { viewModel.deletePlaylist(id) } }
         )

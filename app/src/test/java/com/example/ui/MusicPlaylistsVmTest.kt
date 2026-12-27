@@ -3,9 +3,6 @@ package com.example.ui
 import com.example.testing.HangGuard
 import org.junit.Rule
 import android.app.Application
-import android.os.Looper
-import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -14,7 +11,6 @@ import com.example.data.LibraryRepository
 import com.example.data.PlaylistKind
 import com.example.data.PlaylistKindRule
 import com.example.data.StreamShieldDatabase
-import com.example.recommend.ChannelAvatars
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -26,7 +22,6 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
@@ -43,7 +38,7 @@ class MusicPlaylistsVmTest {
     @get:Rule val hangGuard = HangGuard()
 
     private val app: Application get() = ApplicationProvider.getApplicationContext()
-    private val stores = ArrayList<ViewModelStore>()
+    private val viewModels = TestViewModels()
     private val chan = "UC" + "p".repeat(22)
 
     @Before
@@ -53,24 +48,13 @@ class MusicPlaylistsVmTest {
 
     @After
     fun tearDown() {
-        stores.forEach { it.clear() }
-        ChannelAvatars::class.java.getDeclaredField("file").apply { isAccessible = true }.set(ChannelAvatars, null)
+        viewModels.clear()
     }
 
     private fun newViewModel(): StreamShieldViewModel {
-        val store = ViewModelStore().also { stores.add(it) }
-        val vm = ViewModelProvider(store, ViewModelProvider.AndroidViewModelFactory(app))[StreamShieldViewModel::class.java]
+        val vm = viewModels.make(app)
         settle({ vm.preferencesLoaded.value })
         return vm
-    }
-
-    private fun settle(done: () -> Boolean = { false }, maxMs: Long = 5_000) {
-        val until = System.currentTimeMillis() + maxMs
-        while (System.currentTimeMillis() < until) {
-            shadowOf(Looper.getMainLooper()).idle()
-            if (done()) return
-            Thread.sleep(10)
-        }
     }
 
     private val repo get() = LibraryRepository(StreamShieldDatabase.getInstance(app).libraryDao())
@@ -146,7 +130,6 @@ class MusicPlaylistsVmTest {
         assertTrue("ShelfSongs" in names)
         assertTrue("ShelfVideos" !in names)
         val card = vm.musicPlaylists.value.first { it.name == "ShelfSongs" }
-        assertEquals(300, card.totalSec)
         assertEquals(listOf("shelfSong01", "shelfSong02"), card.coverIds)
         // ... and the You tab only YouTube's.
         val all = runBlocking { repo.playlists.first() }

@@ -3,15 +3,11 @@ package com.example.ui
 import com.example.testing.HangGuard
 import org.junit.Rule
 import android.app.Application
-import android.os.Looper
-import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.example.data.WebVideoState
 import com.example.engine.DislikeCount
 import com.example.engine.ReturnDislikeClient
-import com.example.recommend.ChannelAvatars
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -26,7 +22,6 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.util.Collections
 
@@ -44,7 +39,7 @@ class DislikeVmTest {
     @get:Rule val hangGuard = HangGuard()
 
     private val app: Application get() = ApplicationProvider.getApplicationContext()
-    private val stores = ArrayList<ViewModelStore>()
+    private val viewModels = TestViewModels()
     /** The video ids the service was asked about. */
     private val asked: MutableList<String> = Collections.synchronizedList(ArrayList())
     /** The service answers 503 (down) while this is set. */
@@ -58,15 +53,12 @@ class DislikeVmTest {
 
     @After
     fun tearDown() {
-        stores.forEach { it.clear() }
-        ChannelAvatars::class.java.getDeclaredField("file").apply { isAccessible = true }.set(ChannelAvatars, null)
+        viewModels.clear()
     }
 
     /** A ViewModel whose Return YouTube Dislike answers here: every video has 1,234 dislikes. */
     private fun newViewModel(): StreamShieldViewModel {
-        val store = ViewModelStore().also { stores.add(it) }
-        // Not getInstance(app): that keeps the first test's Application (AGENTS.md).
-        val vm = ViewModelProvider(store, ViewModelProvider.AndroidViewModelFactory(app))[StreamShieldViewModel::class.java]
+        val vm = viewModels.make(app)
         val service = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
             asked += chain.request().url.queryParameter("videoId").orEmpty()
             if (serviceDown) {
@@ -82,16 +74,6 @@ class DislikeVmTest {
             .set(vm, ReturnDislikeClient(service))
         settle({ vm.preferencesLoaded.value })
         return vm
-    }
-
-    /** Runs the main looper (and waits for the IO threads) until [done] or [maxMs]. */
-    private fun settle(done: () -> Boolean = { false }, maxMs: Long = 5_000) {
-        val until = System.currentTimeMillis() + maxMs
-        while (System.currentTimeMillis() < until) {
-            shadowOf(Looper.getMainLooper()).idle()
-            if (done()) return
-            Thread.sleep(10)
-        }
     }
 
     private fun video(id: String, host: String = "m.youtube.com") =

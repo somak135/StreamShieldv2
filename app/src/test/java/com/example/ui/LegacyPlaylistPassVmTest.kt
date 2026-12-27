@@ -1,16 +1,12 @@
 package com.example.ui
 
 import android.app.Application
-import android.os.Looper
-import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.example.data.LegacyPlaylistKinds
 import com.example.data.PlaylistEntity
 import com.example.data.PlaylistKind
 import com.example.data.StreamShieldDatabase
-import com.example.recommend.ChannelAvatars
 import com.example.testing.HangGuard
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
@@ -22,7 +18,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
@@ -39,7 +34,7 @@ class LegacyPlaylistPassVmTest {
     @get:Rule val hangGuard = HangGuard()
 
     private val app: Application get() = ApplicationProvider.getApplicationContext()
-    private val stores = ArrayList<ViewModelStore>()
+    private val viewModels = TestViewModels()
     private val gate = CompletableDeferred<Unit>()
     private val reached = CompletableDeferred<Unit>()
 
@@ -56,17 +51,7 @@ class LegacyPlaylistPassVmTest {
     fun tearDown() {
         gate.complete(Unit)
         LegacyPlaylistKinds.beforePassForTests = null
-        stores.forEach { it.clear() }
-        ChannelAvatars::class.java.getDeclaredField("file").apply { isAccessible = true }.set(ChannelAvatars, null)
-    }
-
-    private fun settle(done: () -> Boolean = { false }, maxMs: Long = 5_000) {
-        val until = System.currentTimeMillis() + maxMs
-        while (System.currentTimeMillis() < until) {
-            shadowOf(Looper.getMainLooper()).idle()
-            if (done()) return
-            Thread.sleep(10)
-        }
+        viewModels.clear()
     }
 
     private val dao get() = StreamShieldDatabase.getInstance(app).libraryDao()
@@ -85,9 +70,8 @@ class LegacyPlaylistPassVmTest {
             )
         }
 
-        val store = ViewModelStore().also { stores.add(it) }
         val beforeMade = System.currentTimeMillis()
-        val vm = ViewModelProvider(store, ViewModelProvider.AndroidViewModelFactory(app))[StreamShieldViewModel::class.java]
+        val vm = viewModels.make(app)
         val afterMade = System.currentTimeMillis()
         // Its start is noted while it is made, not later by the pass's coroutine (which may run
         // after the first playlist is made): that noted start is the pass's cutoff.

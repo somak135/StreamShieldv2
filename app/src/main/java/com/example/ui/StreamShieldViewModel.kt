@@ -458,13 +458,12 @@ sealed interface MusicListRoute {
 
 /**
  * One of the app's YouTube Music playlists as a card on the Music tab ("Your playlists"): the
- * first songs' covers (a 2x2 collage from 4 songs on), its size and length.
+ * first songs' covers (a 2x2 collage from 4 songs on) and its size.
  */
 data class MusicPlaylistCard(
     val id: Long,
     val name: String,
     val songCount: Int,
-    val totalSec: Int,
     val coverIds: List<String>
 )
 
@@ -850,7 +849,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         lists.filter { it.builtIn == null && PlaylistKind.of(it.kind) == PlaylistKind.MUSIC }
             .map { p ->
                 val songs = byList[p.id].orEmpty()
-                MusicPlaylistCard(p.id, p.name, songs.size, songs.sumOf { it.durationSec }, songs.take(4).map { it.videoId })
+                MusicPlaylistCard(p.id, p.name, songs.size, songs.take(4).map { it.videoId })
             }
             // Newest first (ids grow as playlists are made here or arrive by sync).
             .sortedByDescending { it.id }
@@ -1458,7 +1457,6 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     // ---- sleep protection (SleepRule): the sleep timer and "Still watching?" ----
     private val _sleepTimer = MutableStateFlow(SleepTimer())
-    val sleepTimer: StateFlow<SleepTimer> = _sleepTimer.asStateFlow()
     private val _sleepLabel = MutableStateFlow("")
     /** While the sleep timer runs: "23 min", or "end" (at the end of the video / song); else "". */
     val sleepLabel: StateFlow<String> = _sleepLabel.asStateFlow()
@@ -5276,14 +5274,14 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         _musicList.value = null
     }
 
-    /** A song's "Save to playlist" in YouTube Music's own ⋮ (the page, BrowserController): the app's sheet. */
+    /**
+     * A song's "Save to playlist": in YouTube Music's own ⋮ (the page, BrowserController) or in a
+     * song's ⋮ in the Music tab (Quick picks, Liked songs, a playlist). Opens the app's sheet.
+     */
     fun onMusicSave(song: DownloadTarget) {
         if (song.videoId.isBlank()) return
         _musicSaveTarget.value = song.copy(isMusic = true)
     }
-
-    /** "Save to playlist" in a song's ⋮ in the Music tab (Quick picks, Liked songs, a playlist). */
-    fun saveSongToPlaylist(song: DownloadTarget) = onMusicSave(song)
 
     fun closeMusicSave() {
         _musicSaveTarget.value = null

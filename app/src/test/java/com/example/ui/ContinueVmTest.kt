@@ -3,9 +3,6 @@ package com.example.ui
 import com.example.testing.HangGuard
 import org.junit.Rule
 import android.app.Application
-import android.os.Looper
-import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.example.data.ResumeRule
@@ -14,7 +11,6 @@ import com.example.data.UserPreferencesRepository
 import com.example.data.VideoEntity
 import com.example.data.WatchEntryEntity
 import com.example.data.WebVideoState
-import com.example.recommend.ChannelAvatars
 import com.example.sync.MemorySyncStateStore
 import com.example.sync.SyncEngine
 import com.example.sync.SyncRecordEntity
@@ -34,7 +30,6 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
 import java.io.IOException
@@ -55,7 +50,7 @@ class ContinueVmTest {
     @get:Rule val hangGuard = HangGuard()
 
     private val app: Application get() = ApplicationProvider.getApplicationContext()
-    private val stores = ArrayList<ViewModelStore>()
+    private val viewModels = TestViewModels()
     private val scope = CoroutineScope(Dispatchers.Unconfined)
     private val prefs get() = UserPreferencesRepository(app)
     private val db get() = StreamShieldDatabase.getInstance(app)
@@ -97,26 +92,11 @@ class ContinueVmTest {
     @After
     fun tearDown() {
         scope.cancel()
-        stores.forEach { it.clear() }
+        viewModels.clear()
         engineField.set(null, savedEngine)
-        ChannelAvatars::class.java.getDeclaredField("file").apply { isAccessible = true }.set(ChannelAvatars, null)
     }
 
-    private fun newViewModel(): StreamShieldViewModel {
-        val store = ViewModelStore().also { stores.add(it) }
-        // Not getInstance(app): that keeps the first test's Application (AGENTS.md).
-        return ViewModelProvider(store, ViewModelProvider.AndroidViewModelFactory(app))[StreamShieldViewModel::class.java]
-    }
-
-    /** Runs the main looper (and waits for the IO threads) until [done] or [maxMs]. */
-    private fun settle(done: () -> Boolean = { false }, maxMs: Long = 5_000) {
-        val until = System.currentTimeMillis() + maxMs
-        while (System.currentTimeMillis() < until) {
-            shadowOf(Looper.getMainLooper()).idle()
-            if (done()) return
-            Thread.sleep(10)
-        }
-    }
+    private fun newViewModel() = viewModels.make(app)
 
     /** A video the laptop left at 10:00 five minutes ago, as sync stores it; returns its `l`. */
     private fun watchedOnLaptop(): Long = runBlocking(Dispatchers.IO) {
