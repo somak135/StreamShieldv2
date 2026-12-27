@@ -1,16 +1,7 @@
 package com.example.browser
 
-import android.app.Application
-import android.os.Looper
-import androidx.activity.ComponentActivity
-import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.ViewModelStore
-import androidx.test.core.app.ApplicationProvider
-import androidx.work.testing.WorkManagerTestInitHelper
 import com.example.data.WebVideoState
-import com.example.recommend.ChannelAvatars
 import com.example.testing.HangGuard
-import com.example.ui.AppTab
 import com.example.ui.StreamShieldViewModel
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -19,10 +10,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
-import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 
 /**
@@ -40,46 +28,20 @@ class MusicPanelTest {
     /** Fails a hung test with a thread dump instead of blocking the run (FreshAppSingletons). */
     @get:Rule val hangGuard = HangGuard()
 
-    private val app: Application get() = ApplicationProvider.getApplicationContext()
-    private val stores = ArrayList<ViewModelStore>()
-    private var activity: ActivityController<ComponentActivity>? = null
+    private val harness = ControllerHarness()
     private val songPage = "https://music.youtube.com/watch?v=songAAAAAA1"
 
     @Before
     fun setUp() {
-        WorkManagerTestInitHelper.initializeTestWorkManager(app)
+        harness.setUp()
         AnsweringWebView.scripts.clear()
         AnsweringWebView.answers.clear()
     }
 
     @After
-    fun tearDown() {
-        activity?.pause()?.stop()?.destroy()
-        stores.forEach { it.clear() }
-        ChannelAvatars::class.java.getDeclaredField("file").apply { isAccessible = true }.set(ChannelAvatars, null)
-    }
+    fun tearDown() = harness.tearDown()
 
-    private fun newController(): Pair<StreamShieldViewModel, BrowserController> {
-        val store = ViewModelStore().also { stores.add(it) }
-        // Not getInstance(app): that keeps the first test's Application (AGENTS.md).
-        val vm = ViewModelProvider(store, ViewModelProvider.AndroidViewModelFactory(app))[StreamShieldViewModel::class.java]
-        settle({ vm.preferencesLoaded.value })
-        // Not Home: coming back to it would refresh For you (requests to YouTube).
-        vm.selectTab(AppTab.LIBRARY)
-        activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
-        val controller = BrowserController(activity!!.get(), vm)
-        settle(maxMs = 200)
-        return vm to controller
-    }
-
-    private fun settle(done: () -> Boolean = { false }, maxMs: Long = 5_000) {
-        val until = System.currentTimeMillis() + maxMs
-        while (System.currentTimeMillis() < until) {
-            shadowOf(Looper.getMainLooper()).idle()
-            if (done()) return
-            Thread.sleep(10)
-        }
-    }
+    private fun newController(): Pair<StreamShieldViewModel, BrowserController> = harness.newViewModelAndController()
 
     /** The closeMusicPanel calls sent so far, by their reason. */
     private fun closes(): List<String> = AnsweringWebView.scripts.mapNotNull {
