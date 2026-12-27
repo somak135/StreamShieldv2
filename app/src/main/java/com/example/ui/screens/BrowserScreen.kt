@@ -61,7 +61,6 @@ import com.example.browser.BrowserController
 import com.example.data.ShieldPreferencesState
 import com.example.data.formatSpeedBadge
 import com.example.ui.BrowserUiState
-import com.example.ui.theme.EmeraldSafe
 import com.example.ui.theme.BrandAccent
 
 /**
@@ -265,7 +264,6 @@ internal fun PlayerControlBar(
                     icon = Icons.Default.KeyboardArrowDown,
                     label = "Minimize",
                     active = false,
-                    activeColor = BrandAccent,
                     onClick = onMinimize,
                     testTag = "browser_minimize_button"
                 )
@@ -273,7 +271,6 @@ internal fun PlayerControlBar(
                     icon = Icons.AutoMirrored.Filled.PlaylistAdd,
                     label = "Save",
                     active = false,
-                    activeColor = EmeraldSafe,
                     onClick = { if (actionsEnabled) onOpenActions() },
                     testTag = "browser_actions_button",
                     enabled = actionsEnabled
@@ -282,7 +279,6 @@ internal fun PlayerControlBar(
                     icon = Icons.Default.Download,
                     label = "Download",
                     active = false,
-                    activeColor = EmeraldSafe,
                     onClick = { if (actionsEnabled) onDownload() },
                     testTag = "browser_download_button",
                     enabled = actionsEnabled
@@ -292,7 +288,6 @@ internal fun PlayerControlBar(
                         icon = Icons.AutoMirrored.Filled.PlaylistPlay,
                         label = "Queue · $queueCount",
                         active = true,
-                        activeColor = BrandAccent,
                         onClick = onOpenQueue,
                         testTag = "browser_queue_button"
                     )
@@ -301,7 +296,6 @@ internal fun PlayerControlBar(
                     icon = Icons.Default.Speed,
                     label = formatSpeedBadge(playbackSpeed),
                     active = playbackSpeed != 1.0f,
-                    activeColor = BrandAccent,
                     onClick = onOpenSpeedSheet,
                     testTag = "browser_speed_button"
                 )
@@ -316,14 +310,13 @@ private fun ControlButton(
     icon: ImageVector,
     label: String,
     active: Boolean,
-    activeColor: Color,
     onClick: () -> Unit,
     testTag: String,
     enabled: Boolean = true
 ) {
     val tint = when {
         !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-        active -> activeColor
+        active -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     Column(
