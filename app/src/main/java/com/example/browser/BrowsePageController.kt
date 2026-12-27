@@ -207,7 +207,7 @@ class BrowsePageController(
             mainHandler.post { viewModel.openVideoUrl(url) }
         }
 
-        /** "Save to playlist" in a Short's menu: only the Shorts tab's page reports it. */
+        /** "Save to playlist": only the Shorts tab's page and YouTube Music in the player page report it. */
         @JavascriptInterface
         fun onSaveVideo(videoId: String?) = Unit
 

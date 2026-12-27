@@ -943,7 +943,7 @@ class BrowserController(
 
     private fun configureWebView() {
         // Debug builds (and fast builds made with -PwebviewDebug=true): let chrome://inspect /
-        // adb + CDP attach to the YouTube pages (testing). Applies to both WebViews.
+        // adb + CDP attach to the YouTube pages (testing). Applies to all the app's WebViews.
         if (BuildConfig.DEBUG || BuildConfig.WEBVIEW_DEBUG) WebView.setWebContentsDebuggingEnabled(true)
         webView.setBackgroundColor(Color.BLACK)
         webView.layoutParams = ViewGroup.LayoutParams(
@@ -1426,10 +1426,12 @@ class BrowserController(
             mainHandler.post { viewModel.openVideoUrl(url) }
         }
 
-        /** "Save to playlist" in a Short's menu: only the Shorts tab's page reports it. */
+        /**
+         * YouTube Music's "Save to playlist" (a song as JSON): the app's sheet of music playlists.
+         * m.youtube's player page sends none.
+         */
         @JavascriptInterface
         fun onSaveVideo(song: String?) {
-            // YouTube Music's "Save to playlist" (a song as JSON); m.youtube's player page sends none.
             val target = parseMusicSave(song) ?: return
             mainHandler.post { viewModel.onMusicSave(target) }
         }
