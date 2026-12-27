@@ -47,14 +47,19 @@ data class QueueSong(
  */
 class UpNextCache(private val context: Context, private val scope: CoroutineScope) {
 
-    /** A cached song; [queueNamed]: YouTube Music's queue gave both its title and artist ([named]). */
+    /**
+     * A cached song; [queueNamed]: YouTube Music's queue gave both its title and artist ([named]);
+     * [loudnessDb]: how much louder than YouTube Music's target the saved file is ([SongLoudness];
+     * null: not known, it plays at volume 1). Lives as long as the entry, nowhere else.
+     */
     data class Entry(
         val song: QueueSong,
         val file: File,
         val bytes: Long,
         val mimeType: String,
         val addedAt: Long,
-        val queueNamed: Boolean
+        val queueNamed: Boolean,
+        val loudnessDb: Double? = null
     )
 
     data class Stats(val songs: Int = 0, val bytes: Long = 0L, val fetched: Int = 0, val failed: Int = 0)
@@ -85,6 +90,14 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
     private var failed = 0
 
     fun has(videoId: String): Boolean = entries[videoId]?.file?.exists() == true
+
+    /**
+     * The saved [videoId]'s loudness above YouTube Music's target and the volume the app's player
+     * plays it at, as YouTube Music's page would ([SongLoudness.volumeFor]); null when the song is
+     * not saved or its loudness is not known (volume 1). Any thread.
+     */
+    fun levelling(videoId: String): Pair<Double, Float>? =
+        entries[videoId]?.loudnessDb?.let { it to SongLoudness.volumeFor(it) }
 
     /** Cached songs, as songs that play without a connection. */
     fun localSongs(): List<LocalSong> = entries.values.filter { it.file.exists() }.map {
@@ -207,8 +220,12 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
         val id = song.videoId
         val stop = { !active() || frozen || window.none { it.videoId == id } }
         var temp: File? = null
+        // Its loudness comes with NewPipe's own player answer (SongLoudness.Capture).
+        var reading: SongLoudness.Reading? = null
+        SongLoudness.Capture.watch(id)
         return try {
             var info = NewPipeSupport.streamInfo(id)
+            reading = SongLoudness.Capture.take(id)
             if (info.duration > MAX_SONG_SEC) return false
             var plan = StreamChoice.cachePlan(NewPipeSupport.audioCandidates(info)) ?: return false
             val estimate = plan.estimatedBytes(info.duration)
@@ -223,7 +240,9 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
                     break
                 } catch (e: ExpiredUrlException) {
                     if (++attempt > 1) throw e
+                    SongLoudness.Capture.watch(id)
                     info = NewPipeSupport.streamInfo(id)
+                    reading = SongLoudness.Capture.take(id) ?: reading
                     plan = StreamChoice.cachePlan(NewPipeSupport.audioCandidates(info)) ?: return false
                     part.delete()
                 }
@@ -236,18 +255,21 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
             val now = System.currentTimeMillis()
             val durationSec = if (info.duration > 0) info.duration.toInt() else song.durationSec
             val (named, queueNamed) = named(song, info.name, info.uploaderName)
+            val itag = SongLoudness.itagOf(plan.audio?.url)
             entries[id] = Entry(
                 named.copy(durationSec = durationSec),
                 target,
                 target.length(),
                 OfflineStorage.mimeType(plan.container, audioOnly = true),
                 now,
-                queueNamed
+                queueNamed,
+                reading?.loudnessDb(itag)
             )
             fetched++
             // Over the cap after all (estimates are rough): drop what is not needed.
             if (totalBytes() > CAP_BYTES) evict { it !in keep }
             publish()
+            learnLoudness(id, target, reading, itag)
             true
         } catch (e: kotlinx.coroutines.CancellationException) {
             temp?.delete()
@@ -257,6 +279,28 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
             failed++
             publish()
             false
+        } finally {
+            SongLoudness.Capture.take(id)
+        }
+    }
+
+    /**
+     * The saved song's loudness when NewPipe's answer had none ([reading] null): one player
+     * request of our own, once per saved song, after the song is already playable (it plays at
+     * volume 1 until this ends; a failure leaves it so). Logs one line, never the title.
+     */
+    private fun learnLoudness(id: String, file: File, reading: SongLoudness.Reading?, itag: Int?) {
+        var db = reading?.loudnessDb(itag)
+        if (reading == null) {
+            db = SongLoudness.fetchOwn(NewPipeSupport.http, id)?.loudnessDb(itag)
+            if (db != null) entries.computeIfPresent(id) { _, e -> if (e.file == file) e.copy(loudnessDb = db) else e }
+        }
+        try {
+            val from = if (reading != null) "NewPipe's answer" else "own request"
+            val text = if (db == null) "unknown ($from) -> volume 1"
+            else "%.2f dB (%s) -> volume %.3f".format(java.util.Locale.ROOT, db, from, SongLoudness.volumeFor(db))
+            android.util.Log.i("StreamShield", "Volume: $id loudness $text")
+        } catch (_: Throwable) {
         }
     }
 
@@ -271,8 +315,8 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
     }
 
     /** Tests: [song] saved as [file], as a finished fetch leaves it. */
-    internal fun putForTests(song: QueueSong, file: File, mimeType: String = "audio/webm") {
-        entries[song.videoId] = Entry(song, file, file.length(), mimeType, System.currentTimeMillis(), queueNamed = true)
+    internal fun putForTests(song: QueueSong, file: File, mimeType: String = "audio/webm", loudnessDb: Double? = null) {
+        entries[song.videoId] = Entry(song, file, file.length(), mimeType, System.currentTimeMillis(), queueNamed = true, loudnessDb = loudnessDb)
         publish()
     }
 

@@ -148,6 +148,7 @@ class OfflinePlayerController(
         player.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 if (events.containsAny(*ANCHOR_EVENTS)) takeAnchor()
+                if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_TIMELINE_CHANGED)) applyVolume()
                 if (skips.isNotEmpty()) {
                     if (events.contains(Player.EVENT_TIMELINE_CHANGED)) scheduleSkips()
                     else if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) skipIfInside()
@@ -300,6 +301,7 @@ class OfflinePlayerController(
                 if (player.currentMediaItemIndex != at || player.currentPosition != startMs.coerceAtLeast(0L)) {
                     player.seekTo(at, startMs.coerceAtLeast(0L))
                 }
+                applyVolume()
                 player.play()
                 return
             }
@@ -309,6 +311,8 @@ class OfflinePlayerController(
             queue = items
             pausedAtEnd = false
             player.setMediaItems(mediaItems, at, startMs.coerceAtLeast(0L))
+            // Before the first sound (the timeline event comes a moment later).
+            applyVolume()
             player.prepare()
             if (start) player.play() else player.playWhenReady = false
         }
@@ -392,12 +396,41 @@ class OfflinePlayerController(
             .setArtist(item.channelName)
             .apply { if (artwork != null) setArtworkData(artwork, MediaMetadata.PICTURE_TYPE_FRONT_COVER) }
             .build()
+        // A song saved for later plays as loud as YouTube Music's page would play it (its
+        // loudness was learned when it was saved); a download of the user's own plays at 1.
+        val levelling = viewModel.savedSongLevelling(item)?.let { (db, volume) -> Levelling(item.videoId, db, volume) }
         return MediaItem.Builder()
             .setMediaId(item.id)
             .setUri(OfflineStorage.playableUri(item.location))
             .setMediaMetadata(metadata)
+            .setTag(levelling)
             .build()
     }
+
+    /**
+     * The song playing gets its own volume ([Levelling], else 1): set when the list changes and
+     * at each move to another song. Media3 applies it to the audio output at once, so the first
+     * moment of a song may still play at the previous song's volume.
+     */
+    private fun applyVolume() {
+        if (released) return
+        val levelling = player.currentMediaItem?.localConfiguration?.tag as? Levelling
+        val volume = levelling?.volume ?: 1f
+        if (player.volume == volume) return
+        player.volume = volume
+        if (levelling != null) {
+            try {
+                android.util.Log.i(
+                    "StreamShield",
+                    "Volume: ${levelling.videoId} loudness %.2f dB -> volume %.3f".format(java.util.Locale.ROOT, levelling.loudnessDb, volume)
+                )
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    /** A saved song's loudness above YouTube Music's target and the volume it plays at. */
+    private data class Levelling(val videoId: String, val loudnessDb: Double, val volume: Float)
 
     private fun publish() {
         if (released) return

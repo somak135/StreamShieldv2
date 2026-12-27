@@ -254,6 +254,9 @@ class OkHttpExtractorDownloader(private val client: OkHttpClient) : Downloader()
         client.newCall(builder.build()).execute().use { response ->
             if (response.code == 429) throw ReCaptchaException("reCaptcha Challenge requested", request.url())
             val text = response.body?.string()
+            // A song being saved for later learns its loudness from this answer (no request of
+            // its own); returns at once when no song is being saved.
+            com.example.offline.SongLoudness.Capture.onPlayerAnswer(response.request.url.encodedPath, data, text)
             return Response(
                 response.code,
                 response.message,
