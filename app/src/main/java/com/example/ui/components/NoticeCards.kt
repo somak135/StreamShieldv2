@@ -41,7 +41,7 @@ import com.example.update.UpdateRule
 
 /**
  * A card at the top of the You tab, drawn as the "Update available" card is (LibraryScreen's
- * UpdateCard): a gradient icon, a bold title and a grey line under it, then [content].
+ * UpdateCard): an icon in the text colour, a bold title and a grey line under it, then [content].
  */
 @Composable
 private fun YouTabCard(

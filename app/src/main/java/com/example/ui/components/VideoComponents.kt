@@ -49,7 +49,7 @@ import com.example.data.thumbnailUrl
 /** One entry in a row's overflow menu. */
 data class MenuAction(val label: String, val icon: ImageVector? = null, val onClick: () -> Unit)
 
-/** 16:9 thumbnail with a duration badge and an optional red progress line (watched fraction). */
+/** 16:9 thumbnail with a duration badge and an optional progress line (watched fraction). */
 @Composable
 fun VideoThumbnail(
     videoId: String,

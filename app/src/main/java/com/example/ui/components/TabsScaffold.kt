@@ -110,7 +110,7 @@ fun TabsScaffold(
     currentTab: AppTab,
     onSelectTab: (AppTab) -> Unit,
     miniPlayer: (@Composable () -> Unit)?,
-    /** A newer version of the app is waiting (the You tab's update card): a gold dot on You. */
+    /** A newer version of the app is waiting (the You tab's update card): a dot on You. */
     updateDot: Boolean = false,
     /** "Hide Shorts" is off: the Shorts tab is there. */
     showShorts: Boolean = false,
