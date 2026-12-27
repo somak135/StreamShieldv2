@@ -1749,7 +1749,10 @@ installs on a phone over USB.
   moved-on one the last song at 0:00 with no length, so downloaded songs never stood in there
   (found 2026-12-26). The hold, the stuck-song reload and the Up next fill follow the same id,
   so a return with a search page showing resumes the right song and fills its Up next (checked
-  on Test_Phone_B, 26 Dec 2026).
+  on Test_Phone_B, 26 Dec 2026). As on the song's page, a queue that really ends while online
+  (YouTube Music's Autoplay off, an album's end) with the app's Autoplay on lets downloaded songs
+  start after 10 s (`NOT_STARTING`); not changed. `MusicStandInVmTest` feeds such reports to the
+  ViewModel.
 - **Downloads.** Stream URLs expire and some need the client's user agent; `RangeFetcher` and
   `OfflineDownloader` handle that. Do not reintroduce placeholder or sample-video fallbacks.
 - **Library sync** (`sync/`, Settings → Sync, December 2026). [sync/SPEC.md](sync/SPEC.md) is the

@@ -5640,6 +5640,42 @@ console.log('A song loaded again after the hold gets its Up next (YouTube Music\
     check('moved on to another song before the check: nothing asked', r.asked.length === 0 && r.fix.last === 'moved on', r);
     await context.close();
 
+    // The same return with YouTube Music's search page showing and the song in its player bar
+    // (no id in the address): the song its player holds is the one loaded again and filled.
+    const underSearch = async () => {
+        const opened = await setup();
+        await opened.page.evaluate((id) => {
+            window.__playerId = id;
+            document.getElementById('movie_player').getVideoData = () => ({ video_id: window.__playerId });
+            history.pushState({}, '', '/search?q=abba');
+        }, ID);
+        return opened;
+    };
+    ({ context, page } = await underSearch());
+    const searchAnswer = await page.evaluate((id) => window.__streamShield.openInPage('https://music.youtube.com/watch?v=' + id + '&list=RDAMVMother000001&t=83'), ID);
+    await page.waitForFunction(() => window.__streamShield.internals.watchNextFix().last === 'filled', null, { timeout: 3000 }).catch(() => {});
+    r = await result(page);
+    check('search page showing: the return loads the song in the player bar again at its time ("same") and fills its Up next',
+        searchAnswer === 'same' && r.loads.length === 1 && r.loads[0].videoId === ID && r.loads[0].startSeconds === 83 &&
+        r.asked.length === 1 && r.asked[0].req.videoId === ID && r.fix.last === 'filled' && r.tabs === 3, { searchAnswer, r });
+    await context.close();
+    for (const command of ['play', 'togglePlay']) {
+        ({ context, page } = await underSearch());
+        await page.evaluate((c) => window.__streamShield[c](), command);
+        await page.waitForFunction(() => window.__streamShield.internals.watchNextFix().last === 'filled', null, { timeout: 3000 }).catch(() => {});
+        r = await result(page);
+        check(`search page showing: the app's ${command}() loads the held song again and fills its Up next`,
+            r.loads.length === 1 && r.loads[0].videoId === ID && r.fix.last === 'filled', r);
+        await context.close();
+    }
+    // The player moved on to another song before the check: nothing asked.
+    ({ context, page } = await underSearch());
+    await page.evaluate(() => { window.__streamShield.play(); window.__playerId = 'another0001'; });
+    await sleep(600);
+    r = await result(page);
+    check('search page showing, the player moved on before the check: nothing asked', r.asked.length === 0 && r.fix.last === 'moved on', r);
+    await context.close();
+
     // A song played as usual (never held, its media there): nothing loaded, nothing asked.
     ({ context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=' + ID));
     await page.evaluate(() => {

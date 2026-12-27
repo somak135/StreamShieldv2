@@ -160,6 +160,8 @@ class FallbackRuleTest {
     fun `a song in the player bar under a search page switches like one on its own page`() {
         // shield.js names the song YouTube Music's player holds when the address has none (a
         // search, album, artist or home page shows). The song ended there: named, as ended.
+        // The rule itself is unchanged; this documents what it decides on those reports (the
+        // ViewModel path with them is MusicStandInVmTest).
         assertEquals(true, FallbackRule.expectsPlayback("cur", "cur", 200, reachedEnd = true, autoplayGoesOn = true, returningTo = ""))
         // Without a connection the switch follows 1.5 s later, as on the song's own page.
         assertEquals(FallbackTrigger.NO_CONNECTION, FallbackRule.trigger(now, false, web(false), now - 1_500))
