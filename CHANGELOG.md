@@ -6,6 +6,15 @@ Every change to `main` is also published as the
 1.0.0 and 1.0.1 were released by the original project:
 <https://github.com/streamshield-app/StreamShield/releases>.
 
+## 1.1.1 (27 December 2026)
+
+- **Step-by-step guides.** The Sync, Ask and Backup & restore pages in Settings now start with a
+  **Step-by-step guide** link that opens a guide in your browser:
+  [setting up sync](docs/SYNC.md), [getting a free key for Ask](docs/ASK.md) and
+  [backing up, restoring and importing](docs/BACKUP.md).
+- **README.** Ask has its own section, and it mentions that a link pasted into search opens
+  straight away.
+
 ## 1.1.0 (27 December 2026)
 
 In [somak135/StreamShieldv2](https://github.com/somak135/StreamShieldv2) after `c6f91f2` (the fork
