@@ -12,10 +12,13 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **Highlights:**
 
+- A new name: FTATube, formerly StreamShield. Only the name changed: it updates over the old app
+  and keeps your library.
 - Looks, moves and feels more like the YouTube and YouTube Music apps: a live floating
   mini-player, a video you pull down with your finger, upright full screen by swiping below the
-  video, Home's chip row, a You tab with Settings behind its gear, Explore in the Music tab, and
-  the new logo's colours with a Match device / Light / Dark theme.
+  video, Home's chip row, a You tab with Settings behind its gear (a short list of categories with
+  a page each), Explore in the Music tab, and a black and white look with a Match device / Light /
+  Dark theme.
 - Faster: an optimized build, videos and songs that open inside the page already loaded, and no
   more ~5 s wait for a video page's controls.
 - Recommendations that learn on the phone from what you open, watch and skip, and find channels
@@ -23,14 +26,72 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 - Ask about this video (optional): summaries, quizzes, flashcards and answers from Google's Gemini
   with your own free key, in the language you choose.
 - Sturdier on a bad connection: pages load again by themselves, the next songs can be kept ready,
-  and downloaded songs take over when the connection drops.
+  and downloaded songs take over when the connection drops, then hand back to YouTube Music when
+  you tap Play or Next once it is back.
 - A sleep timer, a choosable "Still watching?", search suggestions, and videos that continue where
   you stopped wherever you open them.
+- Songs show their cover on the lock screen, in the media notification and on the music widget.
 - Your library on all your phones and computers, without an account: encrypted sync, and a
   browser extension for YouTube on a computer.
+- A shorter README, with guides to every feature, installing and privacy in
+  [docs/FEATURES.md](docs/FEATURES.md), [docs/INSTALL.md](docs/INSTALL.md) and
+  [docs/PRIVACY.md](docs/PRIVACY.md).
 
 **All changes**, newest first:
 
+- **Under the hood.** Less duplicated code; no change in behaviour.
+- **A filled thumb for your likes.** On a video you liked or disliked in the app, YouTube's Like
+  or Dislike button now shows a filled thumb in the page's text colour instead of turning blue.
+  Unliking brings YouTube's outlined thumb back.
+- **A new README.** The README is now a short description with a feature list and four
+  screenshots (Home, a video, the Music tab and Settings). The details moved to new guides:
+  [docs/FEATURES.md](docs/FEATURES.md) lists every feature and where its setting is,
+  [docs/INSTALL.md](docs/INSTALL.md) covers installing, updating, checking a download and
+  bringing your data from other apps, and [docs/PRIVACY.md](docs/PRIVACY.md) says which servers
+  the app talks to and what it sends them.
+- **Black and white.** FTATube no longer has an accent colour. The logo's gradient in Settings,
+  the coral of switches, links and selected options, the Ask star's colours and the red watched
+  line under thumbnails are now the text colour: white on black, near-black on the cream. A switch
+  that is on is a white track with a black knob in the dark theme and a black track with a cream
+  knob in the light one, and links are underlined. The logo keeps its colours.
+- **Up next and Previous fixes.** A song you go back to after downloaded songs stood in for it
+  now fills its Up next, Lyrics and Related tabs (they kept spinning), and Next and Previous from
+  the notification, lock screen or widget work on it (they did nothing). On a song whose intro
+  SponsorBlock skipped, Previous pressed within 5 seconds of the skip now goes to the song before,
+  as it does at the start of a song, instead of starting the same song over.
+- **Song covers on the lock screen.** For songs from YouTube Music and for downloaded songs, the
+  lock screen player and the media notification show the song's cover (on Android 12 and later
+  the player also takes its colours from it). It is YouTube Music's square album cover where there
+  is one, else a download's saved picture or YouTube's thumbnail. The music widget shows the same
+  cover. Videos keep the plain look.
+- **Music playlists made just after an update stay music playlists.** Older versions stored a
+  playlist made from a music video on YouTube as a music playlist, and a one-time step turns those
+  into YouTube playlists. It could also catch a YouTube Music playlist made or synced in the first
+  moments after the update; it now changes only playlists made before the updated app first
+  started.
+- **New name: FTATube (formerly StreamShield).** The launcher, Home's top bar, messages, the
+  widget, the Recap picture and the browser extension (now FTATube Sync) use the new name. Only
+  the name changed: the app updates over StreamShield and keeps your library, settings and sync,
+  backups work as before, and downloads still go to the StreamShield folders.
+- **Settings as a list of categories.** Settings opens on a short list that fits on one screen:
+  Ad shield, Playback, Shorts & filters, Music & downloads, Sync, Backup & restore, Ask, General,
+  About & updates and Diagnostics. Each row has a line saying how it is set (for example the ads
+  blocked, or when sync last ran) and opens its own page; Back goes from the page to the list.
+  While an update is offered, a line at the top says so with an Update button. Some settings
+  moved: Show dislike count is in Playback, Synced lyrics in Music & downloads, Hide Shorts next to
+  "Skip Shorts made with AI" in Shorts & filters, and one Import row in Backup & restore takes an
+  FTATube backup or another app's file. The Downloads gear opens Music & downloads and the Ask
+  sheet's key link opens Ask.
+- **Downloaded songs stand in without losing your place.** When the connection drops and
+  downloaded songs take over, YouTube Music's page now stays on the song it was playing. Before,
+  it failed each song in turn and moved through its whole queue, so its song screen ended on
+  another song paused at 0:00, and back online the first tap on Play did nothing. While downloads
+  play, the downloads player now covers the song screen. Once the connection is back, Play or
+  Next (in the mini-player, the downloads player, the notification or the widget) goes back to
+  YouTube Music at once instead of waiting for the automatic return. After a switch caused by a
+  weak signal, taps stay with the downloads until 5 minutes have passed, as the automatic return
+  does. If the song you go back to does not start, downloads take over again. After an album or
+  playlist, going back continues with the album's next song instead of YouTube Music's automix.
 - **Songs keep their names; Back closes Up next first.** A song downloaded from Liked songs or a
   music playlist keeps YouTube Music's title and artist, and playing a download no longer renames
   the song or changes its length in your lists and History. On a song's screen, Back first closes
