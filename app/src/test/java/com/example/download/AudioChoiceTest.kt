@@ -7,7 +7,9 @@ import com.example.diagnostics.DataUsage
 import com.example.diagnostics.MusicAudio
 import com.example.ui.components.defaultOptionKey
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -81,6 +83,25 @@ class AudioChoiceTest {
         assertEquals("opus", OfflineStorage.extension(Container.OGG, audioOnly = true))
         assertEquals("audio/ogg", OfflineStorage.mimeType(Container.OGG, audioOnly = true))
         assertEquals("webm", OfflineStorage.extension(Container.WEBM, audioOnly = true))
+    }
+
+    @Test
+    fun oggNameFollowsWhatAndroidKnows() {
+        assertEquals("opus" to "audio/ogg", OfflineStorage.publicOggName("audio/ogg"))
+        assertEquals("opus" to "audio/opus", OfflineStorage.publicOggName("audio/opus"))
+        // An Android that does not know ".opus" would rename "Title.opus" to "Title.opus.ogg".
+        assertEquals("ogg" to "audio/ogg", OfflineStorage.publicOggName(null))
+    }
+
+    @Test
+    fun oggFileMustReadBackAsTheSameOpus() {
+        assertTrue(MediaRemuxer.opusLooksRight(1, "audio/opus", 188_000_000L, 188_020_000L))
+        assertTrue(MediaRemuxer.opusLooksRight(1, "audio/opus", 188_000_000L, -1L))
+        assertFalse(MediaRemuxer.opusLooksRight(0, "", -1L, 188_000_000L))
+        assertFalse(MediaRemuxer.opusLooksRight(1, "audio/vorbis", 188_000_000L, 188_000_000L))
+        assertFalse(MediaRemuxer.opusLooksRight(2, "audio/opus", 188_000_000L, 188_000_000L))
+        assertFalse(MediaRemuxer.opusLooksRight(1, "audio/opus", 0L, 188_000_000L))
+        assertFalse(MediaRemuxer.opusLooksRight(1, "audio/opus", 120_000_000L, 188_000_000L))
     }
 
     @Test

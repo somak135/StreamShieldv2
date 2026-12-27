@@ -9,6 +9,7 @@ import com.example.download.OfflineStorage
 import com.example.download.RangeFetcher
 import com.example.download.StreamChoice
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -72,6 +73,14 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
     /** Another song may be started (false: only the one being fetched finishes; [update]). */
     @Volatile private var startNew = true
     private var worker: Job? = null
+    /**
+     * Guards the worker's decision to stop against [start]: a worker about to stop (nothing to
+     * start, or [startNew] false) marks itself [workerLeaving] under this lock, so a [start] at
+     * that moment (the 30 s tick) launches a new worker instead of returning because the old one
+     * is still active (the songs would otherwise wait for the next 15 s refresh).
+     */
+    private val startLock = Any()
+    private var workerLeaving = false
     private var fetched = 0
     private var failed = 0
 
@@ -162,14 +171,19 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
         publish()
     }
 
-    private fun start() {
-        if (worker?.isActive == true) return
-        worker = scope.launch(Dispatchers.IO) {
+    private fun start(): Unit = synchronized(startLock) {
+        if (worker?.isActive == true && !workerLeaving) return
+        workerLeaving = false
+        lateinit var job: Job
+        job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
             while (isActive) {
-                if (!startNew) break
-                val song = window.firstOrNull { s ->
-                    !has(s.videoId) && !skip(s.videoId) &&
-                        (failures[s.videoId]?.let { System.currentTimeMillis() - it > RETRY_AFTER_MS } ?: true)
+                val song = synchronized(startLock) {
+                    val next = if (!startNew) null else window.firstOrNull { s ->
+                        !has(s.videoId) && !skip(s.videoId) &&
+                            (failures[s.videoId]?.let { System.currentTimeMillis() - it > RETRY_AFTER_MS } ?: true)
+                    }
+                    if (next == null && worker === job) workerLeaving = true
+                    next
                 } ?: break
                 if (dir.apply { mkdirs() }.usableSpace < MIN_FREE_BYTES) break
                 try {
@@ -181,6 +195,8 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
                 }
             }
         }
+        worker = job
+        job.start()
     }
 
     /**

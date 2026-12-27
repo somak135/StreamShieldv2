@@ -129,9 +129,11 @@ class OfflineDownloader(
                 }
                 // A song saved to the Music folder in Opus: an Ogg Opus file (.opus), which music
                 // players and file managers know better than an audio-only .webm (Android 10+;
-                // the same Opus packets, not re-encoded). Kept as .webm if that fails.
+                // the same Opus packets, not re-encoded). Kept as .webm if that fails, or if the
+                // written file does not read back as the same Opus audio (checkOggOpus).
                 audioFile != null && plan.container == Container.WEBM && wantsOgg(item) -> try {
                     MediaRemuxer.remux(listOf(audioFile), output, Container.OGG)
+                    MediaRemuxer.checkOggOpus(output, audioFile)
                     container = Container.OGG
                     output
                 } catch (_: IOException) {

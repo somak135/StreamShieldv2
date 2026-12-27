@@ -1809,12 +1809,18 @@ installs on a phone over USB.
   also applies on YouTube Music's player page while a song is in its player (`musicQualityPage`,
   `qualityVideoId` = `playingVideoId()`); the app's chosen quality is never applied there
   (`chosenQuality` is 'auto'), and the picture is reloaded on return only when its video shows
-  (`musicPictureShown`: `ytmusic-player[video-mode][player-page-open]`), else the range is just
-  reopened. Checked over CDP: YouTube Music's `#movie_player` has `setPlaybackQualityRange` /
+  (`musicPictureShown`: `ytmusic-player-page[player-page-open]` holding
+  `ytmusic-player[video-mode][player-page-open]`, Up next / Lyrics panel down; read over CDP: both
+  elements carry both attributes on the open song screen, and the mobile site's Song/Video toggle is
+  disabled with `video-mode` kept in either `playback-mode`), else the range is just reopened and
+  the picture comes back at a heartbeat once the screen shows. A wait for data after the switch
+  (`quality.blocked`) stops further switches only for that song on YouTube Music (its page lives
+  for hours), for the page on m.youtube. Checked over CDP: YouTube Music's `#movie_player` has `setPlaybackQualityRange` /
   `getAvailableQualityLevels`; hidden it went to 144p (itag 160 / 394) with the sound still Opus
   251, autoplay moved to the next radio song as before, and the picture came back on return.
   Diagnostics: "Data this session: app downloads X MB, pages and the rest Y MB"
-  (`diagnostics/DataUsage.kt`: an OkHttp `EventListener` on `NewPipeSupport.http`, which carries
+  (`diagnostics/DataUsage.kt`: an OkHttp network interceptor counting body bytes as read, also of
+  a body that failed half way, on `NewPipeSupport.http`, which carries
   downloads, saved songs, smart downloads, NewPipe lookups and the light InnerTube requests;
   the rest is `TrafficStats.getUidRxBytes` since process start less that).
 - **Song audio: Opus** (27 Dec 2026, the owner's "free audio quality"; `AudioChoice` and
@@ -1825,7 +1831,11 @@ installs on a phone over USB.
   (AAC, 128 kbps)" (default on Android 9 and older); no song quality in Settings (an earlier owner
   decision). The choice is kept in an audio row's `targetHeight` (0 AAC, as every older row; 1
   Opus; no schema change). A manual Opus song is remuxed into Ogg Opus (`Container.OGG`, `.opus`,
-  `audio/ogg`, MediaMuxer `MUXER_OUTPUT_OGG`, Android 10+, no re-encoding), else kept as `.webm`;
+  `audio/ogg`, MediaMuxer `MUXER_OUTPUT_OGG`, Android 10+, no re-encoding), checked after writing
+  (`MediaRemuxer.checkOggOpus`: one Opus track within 2 s of the source's length), else kept as
+  `.webm`; where Android's MIME table does not know `.opus` (`MimeTypeMap`), it is saved as `.ogg`
+  so MediaStore does not rename it `x.opus.ogg` (`OfflineStorage.publicOggName`; not checked on an
+  Android 10-12 device);
   smart downloads stay `.webm` inside the app. Checked on Test_Phone_B (Android 17): MediaStore
   took `x.opus` as audio/ogg with its duration, ffprobe read a valid Ogg Opus (48 kHz stereo,
   145 kb/s, decodes without errors) and it plays in the downloads player. Labels are "Opus · N
