@@ -6852,6 +6852,11 @@ const QUALITY_MOCK = `
         const v = document.querySelector('video');
         return !v.paused && v.readyState >= 3 && v.buffered.length > 0 && v.buffered.end(v.buffered.length - 1) - v.currentTime >= 5;
     }, null, { timeout: 5000 });
+    // Short quality timings (no widening, no release at a peak), then play until 5 s are loaded.
+    const playWithShortTimes = async (page) => {
+        await page.evaluate(() => { window.__streamShield.internals.setQualityTimes(300, 200, { widenAfter: 60000, releasePeak: 1e9 }); document.querySelector('video').play(); });
+        await playingWithBuffer(page);
+    };
 
     // A quality chosen for the network: YouTube's stored choice is set before its player starts,
     // and the video is asked for it when it loads (no reload).
@@ -6943,8 +6948,7 @@ const QUALITY_MOCK = `
 
     // The heartbeat switches by itself (no timer of its own); a video without 144p gets its lowest.
     ({ context, page } = await openWatchPage({ quality: 'hd720' }, undefined, QUALITY_MOCK + `window.__levels = ['hd720', 'large', 'small', 'auto'];`));
-    await page.evaluate(() => { window.__streamShield.internals.setQualityTimes(300, 200, { widenAfter: 60000, releasePeak: 1e9 }); document.querySelector('video').play(); });
-    await playingWithBuffer(page);
+    await playWithShortTimes(page);
     await page.evaluate(() => window.__streamShield.setConfig({ appVisible: false }));
     await page.waitForFunction(() => window.__qCalls.slice(-1)[0] === 'auto|small', null, { timeout: 7000 }).catch(() => {});
     check('the heartbeat switches to the lowest the video has (240p here)', (await last(page)) === 'auto|small', await calls(page));
@@ -6955,8 +6959,7 @@ const QUALITY_MOCK = `
     const hiddenStart = await page.evaluate(() => window.__storedQualityAtStart);
     check('page loaded while hidden: YouTube starts it at 144p',
         !!hiddenStart && JSON.parse(JSON.parse(hiddenStart).data).quality === 144, hiddenStart);
-    await page.evaluate(() => { window.__streamShield.internals.setQualityTimes(300, 200, { widenAfter: 60000, releasePeak: 1e9 }); document.querySelector('video').play(); });
-    await playingWithBuffer(page);
+    await playWithShortTimes(page);
     await page.evaluate(() => window.__streamShield.setConfig({ appVisible: true }));
     check('seen: the chosen quality at once', (await last(page)) === 'large|large', await calls(page));
     await context.close();
@@ -6964,8 +6967,7 @@ const QUALITY_MOCK = `
     // The same with Auto: the picture comes back in the quality YouTube names, the next video is
     // YouTube's choice again.
     ({ context, page } = await openWatchPage({ appVisible: false }, undefined, QUALITY_MOCK));
-    await page.evaluate(() => { window.__streamShield.internals.setQualityTimes(300, 200, { widenAfter: 60000, releasePeak: 1e9 }); document.querySelector('video').play(); });
-    await playingWithBuffer(page);
+    await playWithShortTimes(page);
     await page.evaluate(() => window.__streamShield.setConfig({ appVisible: true }));
     check('Auto, seen again: YouTube chooses, and its pick is loaded at once',
         (await calls(page)).slice(-2).join() === 'auto|auto,medium|medium', await calls(page));
@@ -6984,8 +6986,7 @@ const QUALITY_MOCK = `
     // ... and once that reload played, the range is opened again (YouTube's own choice) and the
     // fixed level is not left in YouTube's stored choice for later videos.
     ({ context, page } = await openWatchPage({ appVisible: false }, undefined, QUALITY_MOCK));
-    await page.evaluate(() => { window.__streamShield.internals.setQualityTimes(300, 200, { widenAfter: 60000, releasePeak: 1e9 }); document.querySelector('video').play(); });
-    await playingWithBuffer(page);
+    await playWithShortTimes(page);
     await page.evaluate(() => window.__streamShield.setConfig({ appVisible: true }));
     await page.evaluate(() => { const v = document.querySelector('video'); v.dispatchEvent(new Event('emptied')); v.dispatchEvent(new Event('playing')); });
     check('Auto: the reload played, the range is opened again',
@@ -7004,8 +7005,7 @@ const QUALITY_MOCK = `
     // sound played, the picture coming back and the next video.
     const menu1080 = `localStorage.setItem('yt-player-quality', JSON.stringify({ data: JSON.stringify({ quality: 1080 }) }));`;
     ({ context, page } = await openWatchPage({}, undefined, QUALITY_MOCK + menu1080));
-    await page.evaluate(() => { window.__streamShield.internals.setQualityTimes(300, 200, { widenAfter: 60000, releasePeak: 1e9 }); document.querySelector('video').play(); });
-    await playingWithBuffer(page);
+    await playWithShortTimes(page);
     await page.evaluate(() => window.__streamShield.setConfig({ appVisible: false }));
     await sleep(400);
     await page.evaluate(() => window.__streamShield.setConfig({}));
@@ -7038,8 +7038,7 @@ const QUALITY_MOCK = `
     // Seen again while paused (paused from the lock screen or a headset): what is fetched next is
     // the chosen quality at once, and the picture comes back when the video plays again.
     ({ context, page } = await openWatchPage({ quality: 'large' }, undefined, QUALITY_MOCK));
-    await page.evaluate(() => { window.__streamShield.internals.setQualityTimes(300, 200, { widenAfter: 60000, releasePeak: 1e9 }); document.querySelector('video').play(); });
-    await playingWithBuffer(page);
+    await playWithShortTimes(page);
     await page.evaluate(() => window.__streamShield.setConfig({ appVisible: false }));
     await sleep(400);
     await page.evaluate(() => window.__streamShield.setConfig({}));
@@ -7055,8 +7054,7 @@ const QUALITY_MOCK = `
 
     // Seen again but covered by the app's own screens: the reload waits until the video shows.
     ({ context, page } = await openWatchPage({ quality: 'large' }, undefined, QUALITY_MOCK));
-    await page.evaluate(() => { window.__streamShield.internals.setQualityTimes(300, 200, { widenAfter: 60000, releasePeak: 1e9 }); document.querySelector('video').play(); });
-    await playingWithBuffer(page);
+    await playWithShortTimes(page);
     await page.evaluate(() => window.__streamShield.setConfig({ appVisible: false }));
     await sleep(400);
     await page.evaluate(() => window.__streamShield.setConfig({}));
@@ -7097,8 +7095,7 @@ const QUALITY_MOCK = `
 
     // A wait for data right after a seek (a skipped segment, the app's resume) is not the switch's.
     ({ context, page } = await openWatchPage({ quality: 'large' }, undefined, QUALITY_MOCK));
-    await page.evaluate(() => { window.__streamShield.internals.setQualityTimes(300, 200, { widenAfter: 60000, releasePeak: 1e9 }); document.querySelector('video').play(); });
-    await playingWithBuffer(page);
+    await playWithShortTimes(page);
     await page.evaluate(() => window.__streamShield.setConfig({ appVisible: false }));
     await sleep(400);
     await page.evaluate(() => window.__streamShield.setConfig({}));
@@ -7218,8 +7215,7 @@ const QUALITY_MOCK = `
     await context.close();
     // ... nor when the player page left the video for a Short while only the sound played.
     ({ context, page } = await openWatchPage({ quality: 'large' }, undefined, QUALITY_MOCK));
-    await page.evaluate(() => { window.__streamShield.internals.setQualityTimes(300, 200, { widenAfter: 60000, releasePeak: 1e9 }); document.querySelector('video').play(); });
-    await playingWithBuffer(page);
+    await playWithShortTimes(page);
     await page.evaluate(() => window.__streamShield.setConfig({ appVisible: false }));
     await sleep(400);
     await page.evaluate(() => window.__streamShield.setConfig({}));

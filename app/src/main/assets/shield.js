@@ -231,6 +231,7 @@
     var AVATAR_REPORT_DELAY_MS = 2000;
     var AVATAR_SEEN_MAX = 3000;
     var CHANNEL_ID_RE = /^UC[A-Za-z0-9_-]{22}$/;
+    var VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
     var avatarBatch = null;
     var avatarSeen = {};
     var avatarSeenCount = 0;
@@ -453,9 +454,9 @@
             var we = r.navigationEndpoint && r.navigationEndpoint.watchEndpoint;
             if (!id && r.icon && r.icon.iconType === 'MIX' && we && typeof we.videoId === 'string') id = we.videoId;
             var be = r.navigationEndpoint && r.navigationEndpoint.browseEndpoint;
-            if (!channelId && r.icon && r.icon.iconType === 'ARTIST' && be && /^UC[A-Za-z0-9_-]{22}$/.test(be.browseId || '')) channelId = be.browseId;
+            if (!channelId && r.icon && r.icon.iconType === 'ARTIST' && be && CHANNEL_ID_RE.test(be.browseId || '')) channelId = be.browseId;
         }
-        return /^[A-Za-z0-9_-]{11}$/.test(id) ? { id: id, title: '', artist: '', channelId: channelId, dur: 0 } : null;
+        return VIDEO_ID_RE.test(id) ? { id: id, title: '', artist: '', channelId: channelId, dur: 0 } : null;
     }
 
     function columnRuns(owner, i) {
@@ -467,7 +468,7 @@
     function artistRunOf(runs) {
         for (var r = 0; r < runs.length; r++) {
             var be = runs[r] && runs[r].navigationEndpoint && runs[r].navigationEndpoint.browseEndpoint;
-            if (be && /^UC[A-Za-z0-9_-]{22}$/.test(be.browseId || '')) return { name: runs[r].text || '', id: be.browseId };
+            if (be && CHANNEL_ID_RE.test(be.browseId || '')) return { name: runs[r].text || '', id: be.browseId };
         }
         return null;
     }
@@ -1192,16 +1193,9 @@
     }
 
     function artistChannelOf(item) {
-        var lists = [item.shortBylineText, item.longBylineText];
-        for (var l = 0; l < lists.length; l++) {
-            var runs = lists[l] && lists[l].runs;
-            if (!Array.isArray(runs)) continue;
-            for (var r = 0; r < runs.length; r++) {
-                var be = runs[r] && runs[r].navigationEndpoint && runs[r].navigationEndpoint.browseEndpoint;
-                if (be && /^UC[A-Za-z0-9_-]{22}$/.test(be.browseId || '')) return be.browseId;
-            }
-        }
-        return '';
+        function runs(t) { return (t && Array.isArray(t.runs)) ? t.runs : []; }
+        var by = artistRunOf(runs(item.shortBylineText)) || artistRunOf(runs(item.longBylineText));
+        return by ? by.id : '';
     }
 
     // YouTube's related list for a video the player page opened (m.youtube's list under the
@@ -1212,7 +1206,7 @@
     var reportedRelated = Object.create(null);
     var reportedRelatedKeys = [];
     function relatedItem(r) {
-        if (!r || typeof r.videoId !== 'string' || !/^[A-Za-z0-9_-]{11}$/.test(r.videoId)) return null;
+        if (!r || typeof r.videoId !== 'string' || !VIDEO_ID_RE.test(r.videoId)) return null;
         var style = '';
         (r.thumbnailOverlays || []).forEach(function (o) {
             var s = o && o.thumbnailOverlayTimeStatusRenderer;
@@ -1232,7 +1226,7 @@
             id: r.videoId,
             title: runsText(r.headline) || runsText(r.title),
             channel: (run && run.text) || '',
-            channelId: /^UC[A-Za-z0-9_-]{22}$/.test(channelId) ? channelId : '',
+            channelId: CHANNEL_ID_RE.test(channelId) ? channelId : '',
             dur: dur || 0,
             views: views,
             age: runsText(r.publishedTimeText)
@@ -1309,7 +1303,7 @@
         for (var i = 0; i < contents.length && all.length < QUEUE_READ_MAX; i++) {
             var item = queueItem(contents[i]);
             var id = queueItemId(item);
-            if (!/^[A-Za-z0-9_-]{11}$/.test(id) || ids[id]) continue;
+            if (!VIDEO_ID_RE.test(id) || ids[id]) continue;
             ids[id] = true;
             var e = endpointOf(item);
             if (!listId && e && typeof e.playlistId === 'string') listId = e.playlistId;
@@ -1369,7 +1363,7 @@
     }
 
     function reportLyricsInfo(obj, queues, currentId) {
-        if (!config.lyrics || !isPlayerRole() || !isMusicSite() || !/^[A-Za-z0-9_-]{11}$/.test(currentId)) return;
+        if (!config.lyrics || !isPlayerRole() || !isMusicSite() || !VIDEO_ID_RE.test(currentId)) return;
         var item = null;
         for (var q = 0; q < queues.length && !item; q++) {
             for (var i = 0; i < queues[q].length; i++) {
@@ -1965,11 +1959,10 @@
     var filterMarks = 0;
 
     function domItemId(el) {
-        var a = el.querySelector('a[href*="watch?v="]');
-        var m = a && /[?&]v=([A-Za-z0-9_-]{11})/.exec(a.getAttribute('href') || '');
-        if (m) return m[1];
-        a = el.querySelector(SHORTS_LINK);
-        m = a && /\/shorts\/([A-Za-z0-9_-]{11})/.exec(a.getAttribute('href') || '');
+        var id = itemVideoId(el);
+        if (id) return id;
+        var a = el.querySelector(SHORTS_LINK);
+        var m = a && /\/shorts\/([A-Za-z0-9_-]{11})/.exec(a.getAttribute('href') || '');
         return m ? m[1] : '';
     }
 
@@ -1995,7 +1988,7 @@
         var root = document.documentElement;
         if (!root || !root.classList) return;
         var on = filterState.active && !isMusicSite() && !isShortsRole();
-        if (root.classList.contains('ss-filtering') !== on) root.classList.toggle('ss-filtering', on);
+        setClass(root, 'ss-filtering', on);
         if (filterMarks > 0) {
             // Shown again when the filters changed or YouTube reused the element for another video.
             var marked = document.querySelectorAll('.ss-blocked');
@@ -2518,7 +2511,7 @@
         var root = document.documentElement;
         if (!root || !root.classList) return;
         var on = isMobileYouTube && !isBrowsePage() && /^\/(watch|live\/)/.test(location.pathname);
-        if (root.classList.contains('ss-watch') !== on) root.classList.toggle('ss-watch', on);
+        setClass(root, 'ss-watch', on);
     }
 
     // The app's themes are a very faint cream (ui/theme/Color.kt DaylightBg) and pure black;
@@ -2602,7 +2595,7 @@
         var root = document.documentElement;
         if (!root || !root.classList) return;
         var on = !!config.hideShorts && !isMusicSite() && !isShortsPage();
-        if (root.classList.contains('ss-hide-shorts') !== on) root.classList.toggle('ss-hide-shorts', on);
+        setClass(root, 'ss-hide-shorts', on);
     }
 
     // Where a Short sits in a list: below these the page is built of items.
@@ -2856,14 +2849,7 @@
     var MUSIC_POPUPS = 'ytmusic-popup-container tp-yt-iron-dropdown, tp-yt-paper-dialog, ytmusic-dialog, ' +
         '[role="dialog"], [aria-modal="true"]';
 
-    function shownOnScreen(el) {
-        if (!el || !el.getBoundingClientRect) return false;
-        var r = el.getBoundingClientRect();
-        if (r.width < 1 || r.height < 1) return false;
-        var cs = getComputedStyle(el);
-        return cs.display !== 'none' && cs.visibility !== 'hidden' && el.getAttribute('aria-hidden') !== 'true';
-    }
-
+    // shownOnScreen is the play/pause tap fix's (section 4, below): at least 8 px, not faded out.
     function musicPopupOpen() {
         var list = document.querySelectorAll(MUSIC_POPUPS);
         for (var i = 0; i < list.length; i++) if (shownOnScreen(list[i])) return true;
@@ -3347,6 +3333,11 @@
         return r.width > 0 && r.height > 0 && getComputedStyle(item).visibility !== 'hidden';
     }
 
+    function pressEscape() {
+        var esc = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true };
+        (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', esc));
+    }
+
     // Closed as the user would. m.youtube.com opens its menus as a history entry (the page's
     // address gets a "#..." part, e.g. "#menu"), which Android's back button closes: so does going
     // back here (seen in the app, December 2026). Otherwise Escape, then a tap on the menu's
@@ -3358,8 +3349,7 @@
             if (viaHistory) {
                 history.back();
             } else {
-                var esc = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true };
-                (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', esc));
+                pressEscape();
             }
         } catch (e) {}
         setTimeout(function () {
@@ -6830,8 +6820,7 @@
             if (dropdown && typeof dropdown.close === 'function') { dropdown.close(); return; }
         } catch (e) {}
         try {
-            var esc = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true };
-            (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', esc));
+            pressEscape();
         } catch (e) {}
     }
 
@@ -6989,12 +6978,12 @@
         if (!isMusicSite() || isBrowsePage() || isShortsRole()) return 'no';
         var req;
         try { req = typeof json === 'string' ? JSON.parse(json) : json; } catch (e) { return 'no'; }
-        var ids = (req && Array.isArray(req.ids) ? req.ids : []).filter(function (v) { return /^[A-Za-z0-9_-]{11}$/.test(String(v)); });
+        var ids = (req && Array.isArray(req.ids) ? req.ids : []).filter(function (v) { return VIDEO_ID_RE.test(String(v)); });
         // Songs for after an open may come before YouTube Music's app is there (a page loading).
         if (!ids.length || (!req.after && !document.querySelector('ytmusic-app'))) return 'no';
         queueAddStats.asked++;
         var p = {
-            ids: ids.slice(0, 500), at: req.at === 'end' ? 'end' : 'next', after: /^[A-Za-z0-9_-]{11}$/.test(String(req.after || '')) ? String(req.after) : '',
+            ids: ids.slice(0, 500), at: req.at === 'end' ? 'end' : 'next', after: VIDEO_ID_RE.test(String(req.after || '')) ? String(req.after) : '',
             openIfEmpty: req.openIfEmpty === true, until: Date.now() + QUEUE_ADD_WAIT_MS, readyAt: 0
         };
         if (p.after) {
@@ -7034,7 +7023,6 @@
     // ui/components/Sparkle.kt; a unit test keeps them equal).
     var ASK_ID = 'ss-ask-button';
     var ASK_ICON = 'M12 2Q13 11 22 12Q13 13 12 22Q11 13 2 12Q11 11 12 2Z';
-    var SVG_NS = 'http://www.w3.org/2000/svg';
 
     // Its look (the owner's choices, December 2026; monochrome since 26 Dec 2026, as the app):
     // - the star is filled with the plain text colour, like the app's ✦ (FlareSparkle) and the
@@ -7677,7 +7665,6 @@
     var LIKE_COUNT_ID = 'ss-like-count';
     var DISLIKE_COUNTS_KEPT = 8;
     var DISLIKE_ROOM_SLACK = 8;    // px kept free at the row's left (YouTube's -7 px overlap, rounding)
-    var DISLIKE_VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
     var ACTION_ROW = '.ytCompactifyVideoActionBarViewModelActionButtons';
     var DISLIKE_COUNT_CSS = 'button[data-ss-dislikes], button[data-ss-likes] { width: auto !important; padding: 0 12px !important; }\n' +
         '#' + DISLIKE_COUNT_ID + ', #' + LIKE_COUNT_ID + ' { margin-inline-start: 6px; font-size: 14px; font-weight: 500; line-height: 20px; ' +
@@ -7713,7 +7700,7 @@
     /** Keeps [count] (null: the service knows none) for the video [id]; false for a bad id. */
     function noteDislikeCount(id, count) {
         id = String(id || '');
-        if (!DISLIKE_VIDEO_ID.test(id)) return false;
+        if (!VIDEO_ID_RE.test(id)) return false;
         var n = count === null || count === undefined || count === '' ? NaN : Number(count);
         var value = isFinite(n) && n >= 0 ? Math.floor(n) : null;
         dislikeCounts = dislikeCounts.filter(function (e) { return e.id !== id; });
@@ -7976,7 +7963,6 @@
     // December 2026).
     var reelStats = { steered: 0, marked: 0, observed: 0 };
     var shortsSteered = false;
-    var SHORT_ID = /^[A-Za-z0-9_-]{11}$/;
 
     function reelEntry(id) {
         return { command: {
@@ -7999,7 +7985,7 @@
         var add = [];
         for (var i = 0; i < queue.length && add.length < 30; i++) {
             var id = String(queue[i] || '');
-            if (!SHORT_ID.test(id) || id === current || queued[id]) continue;
+            if (!VIDEO_ID_RE.test(id) || id === current || queued[id]) continue;
             queued[id] = true;
             add.push(reelEntry(id));
         }
@@ -8030,10 +8016,9 @@
         var root = document.documentElement;
         if (!root || !root.classList) return;
         var on = isShortsRole() && isMobileYouTube;
-        if (root.classList.contains('ss-shorts-tab') !== on) root.classList.toggle('ss-shorts-tab', on);
+        setClass(root, 'ss-shorts-tab', on);
     }
 
-    /** Sets an icon button's single path (YouTube's own svg, or the copy's) unless it is already [d]. */
     /** An empty icon (setIconPath draws it), as big as Like's ([size] px, read once). */
     var reelIconSize = 0;
     function plainIcon(like) {
@@ -8056,6 +8041,7 @@
         return box;
     }
 
+    /** Sets an icon button's single path (YouTube's own svg, or the copy's) unless it is already [d]. */
     function setIconPath(button, d) {
         var svg = button && button.querySelector('svg');
         if (!svg) return;
@@ -8281,11 +8267,6 @@
         '[role="dialog"], dialog, [aria-modal="true"]';
     var PANEL_CLOSE_LABEL = /^(close|dismiss|cancel)\b/i;
 
-    function shownBox(el) {
-        var r = el.getBoundingClientRect();
-        return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
-    }
-
     function shortsBack() {
         if (/^#(bottom-sheet|searching)/.test(location.hash)) {
             history.back();
@@ -8293,11 +8274,11 @@
         }
         var scrims = document.querySelectorAll('ytw-scrim, .ytWebScrimHost');
         for (var s = 0; s < scrims.length; s++) {
-            if (shownBox(scrims[s])) { scrims[s].click(); return true; }
+            if (itemShown(scrims[s])) { scrims[s].click(); return true; }
         }
         var panels = document.querySelectorAll(SHORTS_PANELS);
         for (var i = panels.length - 1; i >= 0; i--) {
-            if (!shownBox(panels[i])) continue;
+            if (!itemShown(panels[i])) continue;
             var buttons = panels[i].querySelectorAll('button, [role="button"]');
             for (var b = 0; b < buttons.length; b++) {
                 var label = (buttons[b].getAttribute('aria-label') || buttons[b].textContent || '').trim();
@@ -8730,6 +8711,16 @@
     // ---------------------------------------------------------------------------------------
     // 5. Native -> page API
     // ---------------------------------------------------------------------------------------
+    // An in-page open: a tap on a hidden link, which YouTube's router handles like its own.
+    function clickHiddenLink(href) {
+        var a = document.createElement('a');
+        a.href = href;
+        a.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+    }
+
     function nudgeLayout() {
         // YouTube sizes the player from window size in JS; after PiP / fullscreen transitions the
         // WebView settles over a few frames, so re-dispatch resize until it has.
@@ -9036,12 +9027,7 @@
                     if (shortId === currentVideoId()) return 'same';
                     // Opened on purpose: never skipped by the filters (section 19).
                     shortsExempt[shortId] = true;
-                    var s = document.createElement('a');
-                    s.href = '/shorts/' + shortId;
-                    s.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
-                    document.body.appendChild(s);
-                    s.click();
-                    s.remove();
+                    clickHiddenLink('/shorts/' + shortId);
                     return 'ok';
                 }
                 if (target.pathname !== '/watch') return 'no';
@@ -9054,15 +9040,10 @@
                     // Its page never came (section 16): the app loads it.
                     return watchPageDrawn() && id !== failedOpenId ? 'same' : 'no';
                 }
-                var a = document.createElement('a');
-                a.href = '/watch' + target.search;
-                a.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
-                document.body.appendChild(a);
                 if (typeof how === 'string' && how) openingByApp(id);
                 // Watched from before the click: YouTube's router sends its request inside it.
                 watchOpen(id, false);
-                a.click();
-                a.remove();
+                clickHiddenLink('/watch' + target.search);
                 return 'ok';
             } catch (e) {
                 return 'no';
