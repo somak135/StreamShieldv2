@@ -60,27 +60,19 @@ If you installed it from this project's page, install the new file over it. Noth
 
 If you installed it some other way (through Google AI Studio, or someone else's build of this
 project), Android refuses with "App not installed" or "conflicts with an existing package",
-because that copy was signed with a different key. Move your library over like this:
-
-1. In the old app: **Settings** (the gear on the You tab, called Library in older versions) →
-   **Backup & restore** → **Export**. Save the file somewhere you can find it (Downloads,
-   Google Drive).
-2. Uninstall the old app (long-press its icon → App info → Uninstall). This erases its library,
-   which is why the backup comes first.
-3. Install this one as described under [Install](#install).
-4. In the new app: **Settings** → **Backup & restore** → **Import** → pick the file →
-   **Replace**.
+because that copy was signed with a different key. Back up in the old app, uninstall it, install
+this one and restore the backup: the steps are in
+[BACKUP.md](BACKUP.md#move-to-a-new-phone-or-another-copy).
 
 The original StreamShield app
 ([streamshield-app/StreamShield](https://github.com/streamshield-app/StreamShield)) is a
-separate app and installs next to this one. Export a backup there (step 1 above), import it
-here (step 4), then uninstall the original if you like.
+separate app and installs next to this one. Export a backup there and
+[restore it here](BACKUP.md#restore-a-backup), then uninstall the original if you like.
 
 ### What a backup holds
 
-Backups hold your subscriptions, playlists, likes, history, searches and settings. Downloaded
-videos and songs are not in them, and neither is your Gemini key (for Ask) or the sync secret.
-Download those again and paste the key again.
+Your library, history and settings, but not downloads, your Gemini key or the sync secret. The
+full list is in [BACKUP.md](BACKUP.md#what-a-backup-holds).
 
 ## Verify your download
 
@@ -128,34 +120,12 @@ why they do not install over this one.
 
 ## Bring your YouTube subscriptions and history
 
-Coming from the official YouTube or YouTube Music app? Google lets you download your data with
-Google Takeout, and FTATube can read it as downloaded. The labels on Google's page may differ
-slightly from the ones below.
-
-1. In a browser, open [takeout.google.com](https://takeout.google.com) and sign in to your
-   Google account.
-2. Click **Deselect all**, then scroll down and tick **YouTube and YouTube Music**.
-3. Under it, click **All YouTube data included**, keep only **history** and **subscriptions**,
-   and click OK.
-4. Click **Multiple formats** and set **history** to **JSON** (HTML also works). Click OK.
-5. Click **Next step**, then **Create export**. Google emails you a download link when it is
-   ready, usually within minutes, sometimes hours.
-6. Download the `.zip` on your phone. You do not need to unzip it.
-7. In FTATube: **Settings** (the gear at the top right of the You tab) → **Backup & restore**
-   → **Import** → choose the zip. The Subscriptions tab's import button opens the same picker.
-
-The app shows what it found before it changes anything. It only adds, and importing the same
-file again changes nothing.
-
-Your history then shapes "For you" on Home and Quick picks in the Music tab. Videos without a
-viewing time go to the bottom of History. Imported history last watched more than 90 days
-before the import stays on this phone, with sync on or off: it is in History, resume and "For
-you", and your other synced devices get the last 90 days.
+Coming from the YouTube or YouTube Music app? Download your data with Google Takeout and import
+the zip in **Settings** → **Backup & restore** → **Import**. The step-by-step guide is in
+[BACKUP.md](BACKUP.md#bring-your-youtube-subscriptions-and-history).
 
 ### From NewPipe, Tubular, PipePipe, LibreTube or FreeTube
 
-Backups from these apps are read the same way: **Settings** → **Backup & restore** →
-**Import**, then pick the file the other app exported. You can pick several files at once.
-
-To go the other way, **Settings** → **Backup & restore** → **Export subscriptions for
-NewPipe** writes a file that NewPipe, Tubular, PipePipe, LibreTube and FreeTube can import.
+Export from the other app, then pick the file in **Settings** → **Backup & restore** →
+**Import**. Where each app keeps its export, and how to send your subscriptions back the other
+way, is in [BACKUP.md](BACKUP.md#from-newpipe-tubular-pipepipe-libretube-or-freetube).

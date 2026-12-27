@@ -13,7 +13,7 @@
   <br>
   <a href="#install">How to install</a>
   · <a href="docs/FEATURES.md">All features</a>
-  · <a href="docs/INSTALL.md#bring-your-youtube-subscriptions-and-history">Bring your YouTube data</a>
+  · <a href="docs/BACKUP.md#bring-your-youtube-subscriptions-and-history">Bring your YouTube data</a>
   · <a href="#had-streamshield-before">Had StreamShield before?</a>
 </p>
 
@@ -55,7 +55,8 @@ setting is.
   block channels and filter out titles by word.
 - Two extras that are off until you turn them on: dislike counts from
   [Return YouTube Dislike](https://returnyoutubedislike.com), and Ask, which summarizes a video
-  or answers questions about it using Google's Gemini with your own free key.
+  or answers questions about it using Google's Gemini with your own free key
+  ([how to set it up](docs/ASK.md)).
 
 ### Music
 
@@ -77,7 +78,8 @@ setting is.
   and play there.
 - Imports history, subscriptions and playlists from Google Takeout, NewPipe, Tubular, PipePipe,
   LibreTube and FreeTube.
-- Backs up to a file whenever you ask, or to a folder every day.
+- Backs up to a file whenever you ask, or to a folder every day. See
+  [docs/BACKUP.md](docs/BACKUP.md).
 - Optional sync between your phones and a computer (through a
   [browser extension](extension/README.md)). It is encrypted on your devices and goes through a
   small post box in your own Cloudflare account, which the app sets up in about five minutes.
@@ -142,7 +144,7 @@ AI Studio, which needs an account. The app itself still has no sign-in.
 
 **Can I see my YouTube account's subscriptions and history?** Not by signing in. You can bring
 them over once with
-[Google Takeout](docs/INSTALL.md#bring-your-youtube-subscriptions-and-history). After that,
+[Google Takeout](docs/BACKUP.md#bring-your-youtube-subscriptions-and-history). After that,
 what you like and subscribe to in FTATube stays in FTATube. Your YouTube account does not see
 it.
 
@@ -185,9 +187,11 @@ and page-script tests, and the extension's or post box's own tests when those ch
 For people who use the app:
 
 - [docs/FEATURES.md](docs/FEATURES.md): every feature, its settings and its limits.
-- [docs/INSTALL.md](docs/INSTALL.md): installing, updating, moving from another copy, importing
-  your YouTube data.
-- [docs/SYNC.md](docs/SYNC.md): setting up sync.
+- [docs/INSTALL.md](docs/INSTALL.md): installing, updating and checking a download.
+- [docs/BACKUP.md](docs/BACKUP.md): backing up, restoring, moving to a new phone, importing your
+  YouTube data and other apps' exports.
+- [docs/SYNC.md](docs/SYNC.md): setting up sync on your phones and computers.
+- [docs/ASK.md](docs/ASK.md): getting a free Gemini key and using Ask.
 - [docs/PRIVACY.md](docs/PRIVACY.md): what is sent where.
 - [CHANGELOG.md](CHANGELOG.md): what changed.
 
