@@ -1458,7 +1458,6 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     // ---- sleep protection (SleepRule): the sleep timer and "Still watching?" ----
     private val _sleepTimer = MutableStateFlow(SleepTimer())
-    val sleepTimer: StateFlow<SleepTimer> = _sleepTimer.asStateFlow()
     private val _sleepLabel = MutableStateFlow("")
     /** While the sleep timer runs: "23 min", or "end" (at the end of the video / song); else "". */
     val sleepLabel: StateFlow<String> = _sleepLabel.asStateFlow()
