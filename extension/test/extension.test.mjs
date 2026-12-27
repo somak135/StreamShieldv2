@@ -769,9 +769,13 @@ test('continue from another device: a card on Home and a line in the popup until
     // So does Home's Continue (here the library tab goes to the video itself).
     const at4 = Date.now() + 3000;
     await phoneSends([watched('vidCCCCCCC03', 'Third video', at4, 150)]);
-    await a.open('home');
-    await card.waitFor();
-    await Promise.all([a.lib.waitForURL(/youtube\.com\/watch/), card.getByRole('link', { name: 'Continue', exact: true }).click()]);
+    // Already on Home (open('home') would not draw it again), and Home still shows the First
+    // video card dismissed in the popup until its debounced redraw; a click there opened that
+    // video and dismissed it again (GitHub run 52049104221). Drawn afresh, and this video's card.
+    await a.lib.reload();
+    const third = card.filter({ hasText: 'Continue Third video' });
+    await third.waitFor();
+    await Promise.all([a.lib.waitForURL(/youtube\.com\/watch/), third.getByRole('link', { name: 'Continue', exact: true }).click()]);
     await waitFor(async () => (await dismissedKey(popup)) === 'vidCCCCCCC03@' + at4,
         'opening the Home card dismisses it');
     await a.open('history');
