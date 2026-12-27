@@ -10,7 +10,6 @@ import androidx.room.Query
 import com.example.data.FeedbackEntity
 import com.example.data.ListenedTotal
 import com.example.data.PlaylistItemEntity
-import com.example.data.SearchHistoryEntity
 
 /*
  * Database version 5: what sync keeps besides the library itself. Same conventions as
@@ -127,9 +126,6 @@ interface SyncDao {
     @Query("SELECT * FROM sync_records")
     suspend fun all(): List<SyncRecordEntity>
 
-    @Query("SELECT COUNT(*) FROM sync_records")
-    suspend fun count(): Int
-
     @Query("SELECT MAX(u) FROM sync_records WHERE `type` = :type")
     suspend fun maxU(type: String): Long?
 
@@ -177,9 +173,6 @@ interface SyncDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPlaylistId(row: SyncPlaylistIdEntity)
-
-    @Query("DELETE FROM sync_playlist_ids WHERE localId = :localId")
-    suspend fun deletePlaylistId(localId: Long)
 
     @Query("DELETE FROM sync_playlist_ids WHERE syncId = :syncId")
     suspend fun deletePlaylistIdsFor(syncId: String)
@@ -240,10 +233,4 @@ interface SyncDao {
 
     @Query("SELECT * FROM feedback WHERE targetId = :targetId AND type = :type LIMIT 1")
     suspend fun feedback(targetId: String, type: String): FeedbackEntity?
-
-    @Query("SELECT * FROM search_history WHERE `query` = :query LIMIT 1")
-    suspend fun search(query: String): SearchHistoryEntity?
-
-    @Query("DELETE FROM search_history")
-    suspend fun clearSearches()
 }

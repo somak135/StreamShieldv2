@@ -82,7 +82,7 @@ class SyncStorageTest {
         val repo = LibraryRepository(db.libraryDao(), engine.recorder) { clock }
         repo.recordProgress("vid00000001", 10, 100, false, newSession = true)
         repo.subscribe("UCaaaaaaaaaaaaaaaaaaaaaa", "Chan")
-        assertEquals(0, db.syncDao().count())
+        assertEquals(0, db.syncDao().all().size)
     }
 
     @Test
