@@ -1,5 +1,6 @@
 package com.example.lyrics
 
+import com.example.download.NewPipeSupport
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -26,7 +27,7 @@ object YouTubeLyrics {
     const val ANDROID_MUSIC_VERSION = "7.21.50"
     const val ANDROID_MUSIC_UA = "com.google.android.apps.youtube.music/$ANDROID_MUSIC_VERSION (Linux; U; Android 11) gzip"
     /** A browser's name for the website's client (YouTube answers WEB_REMIX requests from browsers). */
-    const val WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0"
+    const val WEB_UA = NewPipeSupport.USER_AGENT
     private const val MAX_DEPTH = 48
     private val LYRICS_ID = Regex("^MPLYt_[A-Za-z0-9_-]+$")
 

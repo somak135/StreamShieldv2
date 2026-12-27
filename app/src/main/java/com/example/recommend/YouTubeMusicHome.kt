@@ -1,6 +1,7 @@
 package com.example.recommend
 
 import com.example.download.NewPipeSupport
+import com.example.imports.YouTubeRefs.VIDEO_ID
 import org.json.JSONArray
 import org.json.JSONObject
 import org.schabi.newpipe.extractor.NewPipe
@@ -224,7 +225,7 @@ object YouTubeMusicHome {
 
     private fun radioSong(r: JSONObject): MusicSong? {
         val id = r.optString("videoId")
-        if (!Regex("^[A-Za-z0-9_-]{11}$").matches(id)) return null
+        if (!VIDEO_ID.matches(id)) return null
         val byline = r.optJSONObject("longBylineText")?.optJSONArray("runs").objects()
         val artist = text(r.optJSONObject("shortBylineText")).ifBlank { byline.firstOrNull()?.optString("text").orEmpty() }
         val channelId = byline.firstNotNullOfOrNull { run ->

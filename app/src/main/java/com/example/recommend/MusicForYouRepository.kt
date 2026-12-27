@@ -6,6 +6,7 @@ import com.example.data.FeedbackType
 import com.example.data.StreamShieldDatabase
 import com.example.data.SubscriptionFeedClient
 import com.example.download.NewPipeSupport
+import com.example.imports.YouTubeRefs.VIDEO_ID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -857,7 +858,5 @@ class MusicForYouRepository(private val context: Context) {
         } catch (_: Exception) {
             null
         }
-
-        private val VIDEO_ID = Regex("^[A-Za-z0-9_-]{11}$")
     }
 }

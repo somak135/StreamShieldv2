@@ -1,7 +1,9 @@
 package com.example.recommend
 
+import com.example.data.MwebBrowse
 import com.example.download.NewPipeSupport
 import com.example.download.RelatedVideo
+import com.example.imports.YouTubeRefs.VIDEO_ID
 import org.json.JSONObject
 import org.schabi.newpipe.extractor.NewPipe
 import java.util.Locale
@@ -20,10 +22,7 @@ import java.util.Locale
  */
 object RelatedLists {
     private const val NEXT_URL = "https://m.youtube.com/youtubei/v1/next?prettyPrint=false"
-    private const val MOBILE_UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) " +
-        "Chrome/131.0.0.0 Mobile Safari/537.36"
     private const val MAX = 30
-    private val VIDEO_ID = Regex("^[A-Za-z0-9_-]{11}$")
 
     /** Blocking network call: YouTube's related videos for [videoId], in YouTube's order. */
     fun fetch(videoId: String): List<RelatedVideo> {
@@ -38,7 +37,7 @@ object RelatedLists {
             .put("gl", Locale.getDefault().country.ifBlank { "US" })
         val body = JSONObject().put("context", JSONObject().put("client", client)).put("videoId", videoId)
         val headers = HashMap<String, List<String>>()
-        headers["User-Agent"] = listOf(MOBILE_UA)
+        headers["User-Agent"] = listOf(MwebBrowse.MOBILE_UA)
         headers["Origin"] = listOf("https://m.youtube.com")
         headers["Referer"] = listOf("https://m.youtube.com/")
         headers["X-YouTube-Client-Name"] = listOf("2")

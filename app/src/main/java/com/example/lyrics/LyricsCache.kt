@@ -1,5 +1,6 @@
 package com.example.lyrics
 
+import com.example.imports.YouTubeRefs.VIDEO_ID
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -163,7 +164,6 @@ class LyricsCache(
         /** A miss is looked up again after a week. */
         const val MISS_RECHECK_MS = 7L * 24 * 60 * 60 * 1000
         const val KEPT = "kept"
-        private val VIDEO_ID = Regex("^[A-Za-z0-9_-]{11}$")
 
         fun dirOf(noBackupDir: File): File = File(noBackupDir, "lyrics")
     }
