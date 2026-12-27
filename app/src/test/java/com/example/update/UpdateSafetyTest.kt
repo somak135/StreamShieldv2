@@ -12,11 +12,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import okhttp3.Interceptor
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -31,7 +26,6 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowSigningInfo
 import java.io.File
-import java.security.MessageDigest
 
 /**
  * Safer updates: only a copy signed with StreamShield's key is offered one, a download must be
@@ -191,31 +185,7 @@ class UpdateSafetyTest {
         assertEquals("Built outside GitHub: no updates from here", appUpdateStatus(unknown.copy(installedCode = 1)))
     }
 
-    /** Answers by address; anything else is a 404. Records what was asked for. */
-    private class FakeGitHub {
-        val routes = mutableMapOf<String, Pair<Int, ByteArray>>()
-        val asked = mutableListOf<String>()
-        val client: OkHttpClient = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
-            val url = chain.request().url.toString()
-            synchronized(asked) { asked += url }
-            val (code, body) = routes[url] ?: (404 to "Not Found".toByteArray())
-            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("x")
-                .body(body.toResponseBody()).build()
-        }).build()
-    }
-
-    private val apkBytes = ByteArray(5000) { (it % 251).toByte() }
-    private fun versionJson(code: Int = 42) = """{"versionCode":$code,"commit":"170f2ff","builtAt":"2026-12-23T03:21:22Z",""" +
-        """"notes":"x","size":${apkBytes.size},"sha256":"${MessageDigest.getInstance("SHA-256").digest(apkBytes).joinToString("") { "%02x".format(it) }}"}"""
     private val noticeJson = """{"notices":[{"id":"n1","text":"Videos may not start; fixed in 48.","fixedIn":48},{"id":"n2","text":"Second note."}]}"""
-
-    private fun waitUntil(condition: () -> Boolean) {
-        val end = System.currentTimeMillis() + 3000
-        while (!condition() && System.currentTimeMillis() < end) {
-            shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(20)
-        }
-    }
 
     @Test
     fun `a copy signed with another key checks the notices but is never offered an update`() {

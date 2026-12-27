@@ -13,11 +13,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import okhttp3.Interceptor
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -31,7 +26,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 /**
  * Numbered releases and test builds (the owner's decision, December 2026): where each is read,
@@ -55,39 +49,11 @@ class UpdateChannelTest {
         scope.coroutineContext[Job]?.cancel()
     }
 
-    private val apkBytes = ByteArray(5000) { (it % 251).toByte() }
-    private fun versionJson(code: Int) = """{"versionCode":$code,"commit":"170f2ff","builtAt":"2026-12-23T03:21:22Z",""" +
-        """"notes":"Build $code","size":${apkBytes.size},"sha256":"${AppSigning.sha256Hex(apkBytes)}"}"""
-
-    /** Answers by address; anything else is a 404. Records what was asked for. */
-    private class FakeGitHub {
-        val routes = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, ByteArray>>()
-        val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
-        /** An address whose answer waits for this latch (a slow GitHub). */
-        @Volatile var slow: Pair<String, CountDownLatch>? = null
-        val client: OkHttpClient = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
-            val url = chain.request().url.toString()
-            asked += url
-            slow?.let { (address, latch) -> if (address == url) latch.await(5, TimeUnit.SECONDS) }
-            val (code, body) = routes[url] ?: (404 to "Not Found".toByteArray())
-            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("x")
-                .body(body.toResponseBody()).build()
-        }).build()
-    }
-
     private fun updater(github: FakeGitHub, installedCode: Int, base: String = "", apkCheck: (java.io.File) -> Boolean = { true }) =
         AppUpdater(
             context, scope, github.client, installedCode = installedCode, installedName = "dev",
             official = true, apkIsOfficial = apkCheck, baseUrl = base
         )
-
-    private fun waitUntil(condition: () -> Boolean) {
-        val end = System.currentTimeMillis() + 3000
-        while (!condition() && System.currentTimeMillis() < end) {
-            shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(20)
-        }
-    }
 
     private fun AppUpdater.checkAndWait() {
         check()
