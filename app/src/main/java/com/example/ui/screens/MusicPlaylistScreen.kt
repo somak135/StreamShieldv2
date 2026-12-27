@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.example.data.PlaylistVideo
+import com.example.data.formatDuration
 import com.example.ui.DownloadTarget
 import com.example.ui.musicTabDownloadTarget
 import com.example.ui.components.MenuAction
@@ -226,7 +227,7 @@ fun MusicPlaylistScreen(
                     Spacer(modifier = Modifier.width(16.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(song.title.ifBlank { "Song" }, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val line = listOf(song.channelName.trim().removeSuffix(" - Topic"), lengthText(song.durationSec))
+                        val line = listOf(song.channelName.trim().removeSuffix(" - Topic"), formatDuration(song.durationSec))
                             .filter { it.isNotBlank() }.joinToString(" \u2022 ")
                         if (line.isNotBlank()) {
                             Text(
@@ -426,14 +427,6 @@ internal fun songsLine(count: Int, totalSec: Int): String {
         else -> "${minutes / 60} hr ${minutes % 60} min"
     }
     return "$songs \u2022 $length"
-}
-
-private fun lengthText(sec: Int): String {
-    if (sec <= 0) return ""
-    val h = sec / 3600
-    val m = (sec % 3600) / 60
-    val s = sec % 60
-    return if (h > 0) String.format(java.util.Locale.ROOT, "%d:%02d:%02d", h, m, s) else String.format(java.util.Locale.ROOT, "%d:%02d", m, s)
 }
 
 /** YouTube Music's list rows: 64 dp, a 48 dp cover. */
