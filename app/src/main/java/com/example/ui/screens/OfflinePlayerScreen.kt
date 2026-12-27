@@ -111,11 +111,21 @@ fun OfflinePlayerScreen(
                             )
                         }
                     }
+                    // A running timer shows its time beside the icon (monochrome: not by colour
+                    // alone), as the download strip does.
+                    if (sleepLabel.isNotBlank()) {
+                        Text(
+                            sleepLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.testTag("offline_sleep_label")
+                        )
+                    }
                     IconButton(onClick = onOpenSleepTimer, modifier = Modifier.testTag("offline_sleep_timer")) {
                         Icon(
                             Icons.Default.Bedtime,
-                            contentDescription = "Sleep timer",
-                            tint = MaterialTheme.colorScheme.onSurface
+                            contentDescription = if (sleepLabel.isNotBlank()) "Sleep timer: $sleepLabel" else "Sleep timer",
+                            tint = if (sleepLabel.isNotBlank()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     if (video.videoWidth > 0) {

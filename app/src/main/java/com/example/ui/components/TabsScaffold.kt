@@ -213,7 +213,9 @@ fun AppNavigationBar(
                                         .size(10.dp)
                                         .background(background, CircleShape)
                                         .padding(1.5.dp)
-                                        .background(MaterialTheme.colorScheme.primary, CircleShape)
+                                        // The bar's own text colour: white on the black bar under
+                                        // the Shorts tab, whatever the theme.
+                                        .background(content, CircleShape)
                                         .testTag("tab_you_update_dot")
                                 )
                             }

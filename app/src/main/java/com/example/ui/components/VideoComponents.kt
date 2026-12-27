@@ -89,7 +89,9 @@ fun VideoThumbnail(
 
 /**
  * The watched part along a thumbnail's bottom edge: a 3 dp see-through white track with the
- * watched [progress] in the text colour (monochrome; it was YouTube's red).
+ * watched [progress] in the text colour (monochrome; it was YouTube's red). The track has a dark
+ * backing, so the near-white watched part of the dark theme still stands out over a bright
+ * thumbnail.
  */
 @Composable
 internal fun WatchedLine(progress: Float, modifier: Modifier = Modifier) {
@@ -97,6 +99,7 @@ internal fun WatchedLine(progress: Float, modifier: Modifier = Modifier) {
         modifier = modifier
             .fillMaxWidth()
             .height(3.dp)
+            .background(Color.Black.copy(alpha = 0.5f))
             .background(Color.White.copy(alpha = 0.35f))
     ) {
         Box(
