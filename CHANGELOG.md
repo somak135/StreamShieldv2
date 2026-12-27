@@ -39,6 +39,11 @@ keeps its application id `com.aistudio.streamshield.vytkzp`).
 
 **All changes**, newest first:
 
+- **Downloads take over on any YouTube Music page.** When the connection drops while a song plays
+  in YouTube Music's bar under a search, album or artist page, your downloaded songs now take over
+  there too, and tapping Play once you are back online returns to YouTube Music at the same
+  place. A downloaded song shows its own picture in the mini-player, offline as well, and its
+  "downloaded" tick is grey like the rest of the app.
 - **Under the hood.** Less duplicated code; no change in behaviour.
 - **A filled thumb for your likes.** On a video you liked or disliked in the app, YouTube's Like
   or Dislike button now shows a filled thumb in the page's text colour instead of turning blue.
