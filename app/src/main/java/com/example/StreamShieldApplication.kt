@@ -24,6 +24,8 @@ class StreamShieldApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Diagnostics' "Data this session" counts from here.
+        com.example.diagnostics.DataUsage.start()
         // What ListenBrainz (test build 51, removed again) left: four file checks when nothing is there.
         ListenBrainzCleanup.run(this)
         // Test builds only (debug, or -PwebviewDebug=true): one upload alert check on request

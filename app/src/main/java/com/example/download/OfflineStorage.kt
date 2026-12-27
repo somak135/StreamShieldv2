@@ -33,16 +33,29 @@ object OfflineStorage {
         File(File(context.filesDir, "thumbs"), "$videoId.jpg").absolutePath
 
     fun mimeType(container: Container, audioOnly: Boolean): String = when {
+        container == Container.OGG -> "audio/ogg"
         audioOnly && container == Container.MP4 -> "audio/mp4"
         audioOnly -> "audio/webm"
         container == Container.MP4 -> "video/mp4"
         else -> "video/webm"
     }
 
+    /** The file's extension; an Ogg Opus song is ".opus" (Android maps it to audio/ogg). */
     fun extension(container: Container, audioOnly: Boolean): String = when {
+        container == Container.OGG -> "opus"
         audioOnly && container == Container.MP4 -> "m4a"
         else -> if (container == Container.MP4) "mp4" else "webm"
     }
+
+    /**
+     * The extension and MIME type an Ogg Opus song is saved to the Music folder with. MediaStore
+     * keeps a name only when its extension maps to the MIME type given, and adds one of its own
+     * otherwise ("Title.opus.ogg"). So ".opus" with the type Android names for it ([opusMime],
+     * MimeTypeMap's answer for "opus"), or ".ogg" / audio/ogg where Android does not know ".opus"
+     * (unchecked on an Android 10-12 phone; the same Opus audio either way).
+     */
+    internal fun publicOggName(opusMime: String?): Pair<String, String> =
+        if (opusMime.isNullOrBlank()) "ogg" to "audio/ogg" else "opus" to opusMime
 
     /** Copies a finished file into the Music or Movies folder; returns its location. */
     fun savePublic(
@@ -52,8 +65,13 @@ object OfflineStorage {
         container: Container,
         audioOnly: Boolean
     ): String {
-        val name = safeFileName(title) + "." + extension(container, audioOnly)
-        val mime = mimeType(container, audioOnly)
+        var name = safeFileName(title) + "." + extension(container, audioOnly)
+        var mime = mimeType(container, audioOnly)
+        if (container == Container.OGG) {
+            val (ext, oggMime) = publicOggName(android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension("opus"))
+            name = safeFileName(title) + "." + ext
+            mime = oggMime
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
             val collection = if (audioOnly) {

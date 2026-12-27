@@ -103,6 +103,7 @@ import com.example.download.SmartDownloads
 import com.example.engine.SponsorDiagnostics
 import com.example.engine.SponsorMode
 import com.example.offline.UpNextCache
+import com.example.offline.UpNextRule
 import com.example.recommend.DislikeCounts
 import com.example.recommend.RecRanker
 import com.example.recommend.RecStats
@@ -210,6 +211,8 @@ fun SettingsScreen(
     qualityLine: String? = null,
     /** Diagnostics: how the last lyrics lookup went (LyricsService.lastLookupLine; null: none yet). */
     lyricsLine: String? = null,
+    /** Diagnostics: YouTube Music's audio format (MusicAudio.line; null: no song in its player). */
+    musicAudioLine: String? = null,
     /** "Video quality" on Wi-Fi (true) or on mobile data. */
     onSetVideoQuality: (wifi: Boolean, quality: VideoQuality) -> Unit = { _, _ -> },
     /** Play/pause taps the page missed and the app applied (this session), and what was on top. */
@@ -603,6 +606,7 @@ fun SettingsScreen(
                                 lastStart = lastStart,
                                 qualityLine = qualityLine,
                                 lyricsLine = lyricsLine,
+                                musicAudioLine = musicAudioLine,
                                 pipStats = pipStats,
                                 tapFixes = tapFixes,
                                 autoplay = autoplayDiagnostics,
@@ -1214,7 +1218,7 @@ private fun DownloadsCard(
         SettingSwitchRow(
             icon = Icons.Default.CloudOff,
             title = "Keep next songs ready",
-            subtitle = "Saves the next ${UpNextCache.WINDOW} songs for when the signal drops",
+            subtitle = "Saves the next ${UpNextCache.WINDOW} songs (${UpNextRule.MOBILE_AHEAD} on mobile data)",
             checked = preferences.upNextCacheEnabled,
             onCheckedChange = onToggleUpNextCache,
             testTag = "setting_up_next_cache_switch",
@@ -1264,8 +1268,9 @@ internal fun backgroundSongsInfoText(): String =
 
 /** "Learn more" for the up-next cache, from its own limits. */
 internal fun upNextInfoText(): String =
-    "While YouTube Music plays, its next ${UpNextCache.WINDOW} songs are saved, also on mobile data, so they " +
-        "keep playing if the connection drops. They are kept in the app's cache, at most " +
+    "While YouTube Music plays, its next ${UpNextCache.WINDOW} songs are saved (${UpNextRule.MOBILE_AHEAD} on mobile data), " +
+        "so they keep playing if the connection drops. Saving starts once a song has played " +
+        "${UpNextRule.LISTEN_FIRST_MS / 1000} seconds, so skipping through songs uses no data. They are kept in the app's cache, at most " +
         "${UpNextCache.CAP_BYTES / (1024 * 1024)} MB, and cleared when you swipe the app away. " +
         "Your downloaded songs play without a connection either way."
 
@@ -1318,7 +1323,11 @@ internal fun diagnosticItems(
     /** The last lyrics lookup: what it found, from where, how long, each request's answer. */
     lyrics: String? = null,
     /** Saved songs played in the background (BackgroundSongsDiagnostics.line; null: none). */
-    backgroundSongs: String? = null
+    backgroundSongs: String? = null,
+    /** YouTube Music's audio format (MusicAudio.line; null: no song in its player). */
+    musicAudio: String? = null,
+    /** Data received this session (DataUsage.line; null: not shown). */
+    dataUsage: String? = null
 ): List<DiagnosticItem> = buildList {
     fun seconds(ms: Int, missing: String = "?") =
         if (ms >= 0) String.format(Locale.US, "%.1f s", ms / 1000.0) else missing
@@ -1358,6 +1367,10 @@ internal fun diagnosticItems(
     // Settings → Playback → Playback quality at work: what the app asked, what YouTube fetches and
     // the picture's size (YouTube may name a quality before its picture arrives).
     if (quality != null) add(DiagnosticItem.Value("Playback quality", quality))
+    // The sound YouTube Music's player plays (Opus 251 is YouTube's best without an account).
+    if (musicAudio != null) add(DiagnosticItem.Value("Music audio", musicAudio))
+    // What this session received: the app's own downloads, and the pages with everything else.
+    if (dataUsage != null) add(DiagnosticItem.Value("Data this session", dataUsage))
     // The last video SponsorBlock was asked about (also a song): what it marked and what was skipped.
     if (sponsor != null) add(DiagnosticItem.Value("SponsorBlock", sponsor.summary()))
     if (!lyrics.isNullOrBlank()) add(DiagnosticItem.Value("Lyrics (last lookup)", lyrics))
@@ -1471,6 +1484,7 @@ private fun DiagnosticsCard(
     lastStart: StartDiagnostics?,
     qualityLine: String?,
     lyricsLine: String?,
+    musicAudioLine: String?,
     pipStats: PipStats,
     tapFixes: Pair<Int, String>,
     autoplay: AutoplayDiagnostics,
@@ -1494,7 +1508,8 @@ private fun DiagnosticsCard(
     val items = diagnosticItems(
         lastStart, pipStats, tapFixes, autoplay, upNext, fallback, recStats, askTrace, recentBlocked, sync, crashes,
         botChecks = botChecks, quality = qualityLine, sponsor = sponsor, subscriptions = subscriptions,
-        lyrics = lyricsLine, backgroundSongs = backgroundSongsLine
+        lyrics = lyricsLine, backgroundSongs = backgroundSongsLine, musicAudio = musicAudioLine,
+        dataUsage = com.example.diagnostics.DataUsage.line()
     )
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current

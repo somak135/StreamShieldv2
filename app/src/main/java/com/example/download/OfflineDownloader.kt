@@ -127,6 +127,18 @@ class OfflineDownloader(
                 } catch (_: IOException) {
                     audioFile
                 }
+                // A song saved to the Music folder in Opus: an Ogg Opus file (.opus), which music
+                // players and file managers know better than an audio-only .webm (Android 10+;
+                // the same Opus packets, not re-encoded). Kept as .webm if that fails, or if the
+                // written file does not read back as the same Opus audio (checkOggOpus).
+                audioFile != null && plan.container == Container.WEBM && wantsOgg(item) -> try {
+                    MediaRemuxer.remux(listOf(audioFile), output, Container.OGG)
+                    MediaRemuxer.checkOggOpus(output, audioFile)
+                    container = Container.OGG
+                    output
+                } catch (_: IOException) {
+                    audioFile
+                }
                 audioFile != null -> audioFile
                 videoFile != null -> videoFile
                 else -> throw IOException("Nothing was downloaded")
@@ -195,7 +207,7 @@ class OfflineDownloader(
     private fun choosePlan(info: StreamInfo, item: OfflineItemEntity): DownloadPlan? {
         val audios = NewPipeSupport.audioCandidates(info)
         return if (item.audioOnly) {
-            StreamChoice.audioPlan(audios)
+            StreamChoice.audioPlan(audios, audioChoiceOf(item))
         } else {
             StreamChoice.videoPlan(NewPipeSupport.videoCandidates(info), audios, item.targetHeight)
         }
@@ -306,6 +318,19 @@ class OfflineDownloader(
             )
             return if (changed > 0) title to channel else null
         }
+
+        /**
+         * Which audio a song download keeps: smart downloads YouTube's best (Opus, like the songs
+         * "Keep next songs ready" saves); a download made by hand what its sheet chose, stored in
+         * the row's targetHeight ([AudioChoice.fromStored]; every row made before the choice
+         * existed is AAC, as it was).
+         */
+        internal fun audioChoiceOf(item: OfflineItemEntity): AudioChoice =
+            if (item.origin == OfflineOrigin.SMART.name) AudioChoice.OPUS else AudioChoice.fromStored(item.targetHeight)
+
+        /** An Opus song saved to the Music folder becomes an Ogg Opus file where Android can write one. */
+        private fun wantsOgg(item: OfflineItemEntity): Boolean =
+            item.audioOnly && item.origin != OfflineOrigin.SMART.name && MediaRemuxer.canWriteOgg
 
         /** Manual and smart downloads of the same song use separate temp files. */
         private fun tempBaseFor(context: Context, item: OfflineItemEntity): File {

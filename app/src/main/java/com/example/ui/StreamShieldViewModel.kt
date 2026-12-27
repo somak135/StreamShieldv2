@@ -57,6 +57,7 @@ import com.example.data.OfflineOrigin
 import com.example.data.OfflineStatus
 import com.example.data.PlayEventEntity
 import com.example.data.SmartRemovedEntity
+import com.example.download.AudioChoice
 import com.example.download.DownloadCatalog
 import com.example.download.DownloadErrors
 import com.example.download.DownloadWorker
@@ -117,6 +118,8 @@ import com.example.offline.NetworkMonitor
 import com.example.offline.QueueSong
 import com.example.offline.ReturnTarget
 import com.example.offline.UpNextCache
+import com.example.offline.UpNextRule
+import com.example.offline.ListenClock
 import com.example.offline.BackgroundBack
 import com.example.offline.BackgroundConditions
 import com.example.offline.BackgroundSongsDiagnostics
@@ -164,6 +167,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -1432,6 +1436,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     private val recentMusic = ArrayDeque<String>()
     /** The YouTube Music song that played last. */
     private var lastMusicId = ""
+    /** How long the song playing has played, for the up-next cache's 30 s rule (UpNextRule). */
+    private val listenClock = ListenClock()
+    /** The song whose 30 s already let the up-next cache start (upNextListenTick, once per song). */
+    private var upNextListenedFor = ""
     /** When YouTube Music last played, and since when it is not playing although it should (ms since 1970). */
     private var lastWebPlayingAt = 0L
     private var notPlayingSince = 0L
@@ -1732,11 +1740,14 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             while (true) {
                 delay(1_000L)
                 fallbackTick()
+                upNextListenTick()
                 sleepTick()
                 stillWatchingTick()
             }
         }
         viewModelScope.launch { network.online.collect { online -> if (online) refreshUpNext() } }
+        // Wi-Fi or mobile data: how many next songs are saved (UpNextRule.ahead).
+        viewModelScope.launch { network.kind.drop(1).collect { refreshUpNext() } }
         // Ask: another video closes the sheet of the previous one (its conversation is kept).
         viewModelScope.launch {
             _videoState.map { it.videoId }.distinctUntilChanged().collect { askController.onVideoChanged(it) }
@@ -3943,10 +3954,27 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         val current = lastMusicId
         val at = up.songs.indexOfFirst { it.videoId == current }
         if (current.isBlank() || at < 0) return
-        val download = preferences.value.upNextCacheEnabled && network.online.value &&
-            _videoState.value.isMusicPage && System.currentTimeMillis() - lastWebPlayingAt <= UP_NEXT_PLAYING_MS
+        val now = System.currentTimeMillis()
+        val allowed = preferences.value.upNextCacheEnabled && network.online.value &&
+            _videoState.value.isMusicPage && now - lastWebPlayingAt <= UP_NEXT_PLAYING_MS
+        val download = allowed && UpNextRule.listenedEnough(listenClock.heardMs(current, now))
         val downloaded = offlineItems.value.filter { it.isDone }.mapTo(HashSet()) { it.videoId }
-        upNext.update(current, up.songs.drop(at + 1), recentMusic.toList(), download) { it in downloaded }
+        upNext.update(
+            current, up.songs.drop(at + 1), recentMusic.toList(), download, UpNextRule.ahead(network.kind.value),
+            finishRunning = allowed
+        ) { it in downloaded }
+    }
+
+    /**
+     * The song playing has just played 30 s (UpNextRule): the up-next cache may start saving the
+     * next songs now rather than at its next 15 s refresh. Once per song.
+     */
+    private fun upNextListenTick() {
+        val id = lastMusicId
+        if (id.isBlank() || id == upNextListenedFor) return
+        if (!UpNextRule.listenedEnough(listenClock.heardMs(id, System.currentTimeMillis()))) return
+        upNextListenedFor = id
+        refreshUpNext()
     }
 
     /** Follows playback for the switch to downloaded songs and back, and for the up-next cache. */
@@ -3972,6 +4000,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             return
         }
         val now = System.currentTimeMillis()
+        listenClock.note(state.videoId, state.isPlaying, now)
         when {
             state.isPlaying -> {
                 lastWebPlayingAt = now
@@ -4434,6 +4463,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     /** The app's player's reports while saved songs play in the background. */
     private fun trackBackgroundSongs(state: WebVideoState) {
         val id = state.videoId
+        listenClock.note(id, state.isPlaying, System.currentTimeMillis())
         if (state.isPlaying && id.isNotBlank()) {
             fallbackStartingUntil = 0L
             if (fallbackPlayed.add(id)) _backgroundSongsDiagnostics.update { it.copy(played = it.played + 1) }
@@ -4490,9 +4520,13 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         val queue = fallbackQueue
         val at = queue.indexOfFirst { it.videoId == current }
         if (current.isBlank() || at < 0) return
-        val download = preferences.value.upNextCacheEnabled && network.online.value && state.isPlaying
+        val allowed = preferences.value.upNextCacheEnabled && network.online.value && state.isPlaying
+        val download = allowed && UpNextRule.listenedEnough(listenClock.heardMs(current, System.currentTimeMillis()))
         val downloaded = offlineItems.value.filter { it.isDone }.mapTo(HashSet()) { it.videoId }
-        upNext.update(current, queue.drop(at + 1), recentMusic.toList(), download) { it in downloaded }
+        upNext.update(
+            current, queue.drop(at + 1), recentMusic.toList(), download, UpNextRule.ahead(network.kind.value),
+            finishRunning = allowed
+        ) { it in downloaded }
     }
 
     /**
@@ -5889,7 +5923,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     fun confirmDownload(option: QualityOption) {
         val sheet = _downloadSheet.value ?: return
         _downloadSheet.value = null
-        enqueueDownload(sheet.target, option.height)
+        enqueueDownload(sheet.target, option.height, quiet = false, audio = option.audio ?: AudioChoice.preferred())
     }
 
     fun dismissDownloadSheet() {
@@ -5905,8 +5939,12 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
      */
     private fun enqueueDownload(target: DownloadTarget, height: Int) = enqueueDownload(target, height, quiet = false)
 
-    /** [quiet]: no banner (a playlist's Download shows one for all its songs). */
-    private fun enqueueDownload(target: DownloadTarget, height: Int, quiet: Boolean) {
+    /**
+     * [quiet]: no banner (a playlist's Download shows one for all its songs). [audio]: the audio a
+     * song is saved in (the sheet's choice; a playlist's "Download as audio" takes the default,
+     * Opus from Android 10), kept in the row's targetHeight ([AudioChoice.stored]).
+     */
+    private fun enqueueDownload(target: DownloadTarget, height: Int, quiet: Boolean, audio: AudioChoice = AudioChoice.preferred()) {
         val audioOnly = height == 0
         val id = OfflineItemEntity.idFor(target.videoId, audioOnly)
         val app = getApplication<Application>()
@@ -5935,7 +5973,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                     durationSec = target.durationSec,
                     isMusic = target.isMusic,
                     audioOnly = audioOnly,
-                    targetHeight = if (audioOnly) 0 else height,
+                    targetHeight = if (audioOnly) audio.stored else height,
                     qualityLabel = "",
                     origin = OfflineOrigin.MANUAL.name,
                     status = OfflineStatus.QUEUED.name,

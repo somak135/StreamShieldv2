@@ -247,11 +247,18 @@ class SettingsScreenTest {
         show(page = SettingsPage.MUSIC_DOWNLOADS)
         scrollTo("setting_up_next_cache_switch")
         compose.onNodeWithText("Saves the next ${UpNextCache.WINDOW} songs", substring = true).assertExists()
+        // The music data saver (27 Dec 2026): 3 ahead on mobile data, said in the row (before the
+        // dialog repeats it).
+        compose.onNodeWithText("(${com.example.offline.UpNextRule.MOBILE_AHEAD} on mobile data)", substring = true).assertExists()
         // By its tag: other rows' "Learn more" can be on screen too.
         compose.onNodeWithTag("setting_up_next_cache_switch_learn_more").performClick()
         assertTrue(calls.none { it.first == "upNext" })
         val text = upNextInfoText()
         assertTrue(text.contains("next ${UpNextCache.WINDOW} songs"))
+        // ... and saving starts only after 30 s of a song.
+        assertTrue(text.contains("${com.example.offline.UpNextRule.MOBILE_AHEAD} on mobile data"))
+        assertTrue(text.contains("30 seconds"))
+        assertFalse(text.contains("also on mobile data"))
         assertTrue(text.contains("${UpNextCache.CAP_BYTES / (1024 * 1024)} MB"))
         compose.onNodeWithText(text).assertIsDisplayed()
         compose.onNodeWithText("OK").performClick()

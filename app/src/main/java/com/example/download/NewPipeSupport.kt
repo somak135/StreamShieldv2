@@ -34,6 +34,8 @@ object NewPipeSupport {
         OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
+            // Diagnostics' "Data this session": the app's own downloads.
+            .addNetworkInterceptor(com.example.diagnostics.DataUsage.interceptor)
             .build()
     }
 

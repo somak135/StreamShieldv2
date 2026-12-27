@@ -1963,6 +1963,7 @@ fun StreamShieldApp(
                     lastStart = lastStart,
                     pipStats = PipStats(videoState.pipBlockedPauses, videoState.pipSystemPauses, videoState.pipStalls),
                     lyricsLine = com.example.lyrics.LyricsService.lastLookupLine(),
+                    musicAudioLine = com.example.diagnostics.MusicAudio.line(videoState.musicAudio),
                     qualityLine = VideoQuality.diagnosticsLine(
                         asked = videoState.qualityAsked,
                         low = videoState.qualityLow,

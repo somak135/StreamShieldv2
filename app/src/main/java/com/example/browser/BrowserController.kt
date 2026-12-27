@@ -1843,6 +1843,7 @@ class BrowserController(
                     qualityReleased = o.optBoolean("qRel"),
                     lastLowQuality = o.optString("qLowQ"),
                     lastLowMs = o.optLong("qLowMs"),
+                    musicAudio = o.optString("aud"),
                     artUrl = o.optString("art")
                 )
             } catch (_: Exception) {

@@ -1,7 +1,35 @@
 package com.example.download
 
-/** File container of a stream / of the saved file. MP4 audio is the .m4a format. */
-enum class Container { MP4, WEBM }
+/**
+ * File container of a stream / of the saved file. MP4 audio is the .m4a format. [OGG] is only ever
+ * a saved song's format (Ogg Opus, .opus: YouTube's Opus audio remuxed, MediaRemuxer), never a
+ * stream's.
+ */
+enum class Container { MP4, WEBM, OGG }
+
+/**
+ * Which audio a song is saved in (the owner's "free audio quality", 27 Dec 2026). [OPUS]: YouTube's
+ * best audio without an account (itag 251, Opus in WebM, about 160 kbps, variable; what YouTube
+ * Music's page plays), for downloads made by hand ("Best quality", the sheet's default from
+ * Android 10), smart downloads and the songs "Keep next songs ready" saves. [AAC]: itag 140 (.m4a,
+ * 128 kbps), "Most compatible", every row made before the choice existed. Chosen in the download
+ * sheet for each download; Settings has no song quality (an earlier owner decision).
+ */
+enum class AudioChoice(val label: String, val stored: Int) {
+    OPUS("Best quality (Opus, about 160 kbps)", 1),
+    AAC("Most compatible (AAC, 128 kbps)", 0);
+
+    companion object {
+        /** A download row's choice from its targetHeight (audio rows only). */
+        fun fromStored(targetHeight: Int): AudioChoice = if (targetHeight == OPUS.stored) OPUS else AAC
+
+        /**
+         * The sheet's default: Opus from Android 10, where it is saved as an Ogg Opus file; AAC on
+         * Android 9 and older (Opus stays a .webm there, which fewer players know).
+         */
+        fun preferred(sdk: Int = android.os.Build.VERSION.SDK_INT): AudioChoice = if (sdk >= 29) OPUS else AAC
+    }
+}
 
 data class VideoCandidate(
     val url: String,
@@ -56,27 +84,35 @@ object StreamChoice {
             .sortedWith(compareByDescending<AudioCandidate> { it.original }.thenByDescending { it.bitrate })
             .firstOrNull()
 
-    /** Audio only: AAC (.m4a, plays everywhere) if available, else Opus (.webm). */
-    fun audioPlan(audios: List<AudioCandidate>): DownloadPlan? {
-        val m4a = bestAudio(audios, Container.MP4)
-        if (m4a != null) return DownloadPlan(null, m4a, Container.MP4, audioLabel(m4a))
-        val opus = bestAudio(audios, Container.WEBM) ?: return null
-        return DownloadPlan(null, opus, Container.WEBM, audioLabel(opus))
+    private fun isOpus(a: AudioCandidate) = a.container == Container.WEBM && (a.codec.isBlank() || "opus" in a.codec)
+
+    /**
+     * The one place a song's audio is chosen ([AudioChoice]): [choice] when the video has it (the
+     * original track first, then the highest bitrate), else the other one, else any WebM audio.
+     */
+    fun audioPlan(audios: List<AudioCandidate>, choice: AudioChoice = AudioChoice.AAC): DownloadPlan? {
+        val other = if (choice == AudioChoice.OPUS) AudioChoice.AAC else AudioChoice.OPUS
+        exactAudioPlan(audios, choice)?.let { return it }
+        exactAudioPlan(audios, other)?.let { return it }
+        val webm = bestAudio(audios, Container.WEBM) ?: return null
+        return DownloadPlan(null, webm, Container.WEBM, audioLabel(webm))
+    }
+
+    /** Only [choice]'s format (null when the video has none): the download sheet's options. */
+    fun exactAudioPlan(audios: List<AudioCandidate>, choice: AudioChoice): DownloadPlan? {
+        val pick = when (choice) {
+            AudioChoice.AAC -> bestAudio(audios, Container.MP4)
+            AudioChoice.OPUS -> bestAudio(audios.filter { isOpus(it) }, Container.WEBM)
+        } ?: return null
+        return DownloadPlan(null, pick, pick.container, audioLabel(pick))
     }
 
     /**
-     * The up-next cache's copy of a song (offline.UpNextCache): YouTube's Opus audio (WebM, itag
-     * 251, about 160 kbps), which YouTube Music's page plays, when there is one, so a saved song
-     * played in the app's player ("Play saved songs in the background") sounds as it does there;
-     * else what [audioPlan] picks. User downloads keep [audioPlan] (.m4a).
+     * The up-next cache's copy of a song (offline.UpNextCache): Opus ([AudioChoice.OPUS]), which
+     * YouTube Music's page plays, so a saved song played in the app's player ("Play saved songs in
+     * the background") sounds as it does there; else AAC.
      */
-    fun cachePlan(audios: List<AudioCandidate>): DownloadPlan? {
-        val opus = audios.filter { it.container == Container.WEBM && (it.codec.isBlank() || "opus" in it.codec) }
-            .sortedWith(compareByDescending<AudioCandidate> { it.original }.thenByDescending { it.bitrate })
-            .firstOrNull()
-        if (opus != null) return DownloadPlan(null, opus, Container.WEBM, audioLabel(opus))
-        return audioPlan(audios)
-    }
+    fun cachePlan(audios: List<AudioCandidate>): DownloadPlan? = audioPlan(audios, AudioChoice.OPUS)
 
     /** Video heights that can be downloaded with sound, highest first. */
     fun availableHeights(videos: List<VideoCandidate>, audios: List<AudioCandidate>): List<Int> =
@@ -136,8 +172,14 @@ object StreamChoice {
 
     fun videoLabel(v: VideoCandidate): String = "${v.height}p" + if (v.fps > 30) v.fps.toString() else ""
 
+    /** "Opus · 138 kbps", "AAC · 130 kbps" (a download's quality in the Downloads list). */
     fun audioLabel(a: AudioCandidate): String {
         val kbps = a.bitrate / 1000
-        return if (kbps > 0) "Audio · $kbps kbps" else "Audio"
+        val name = when {
+            a.container == Container.MP4 -> "AAC"
+            isOpus(a) -> "Opus"
+            else -> "Audio"
+        }
+        return if (kbps > 0) "$name · $kbps kbps" else name
     }
 }
