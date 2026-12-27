@@ -433,7 +433,8 @@ class OfflinePlayerController(
                 videoHeight = size.height,
                 anchorMs = anchorMs,
                 anchorAt = anchorAt,
-                anchorRate = anchorRate
+                anchorRate = anchorRate,
+                playRequested = meansToPlay(player.playWhenReady, player.playbackState)
             )
         )
     }
@@ -446,6 +447,16 @@ class OfflinePlayerController(
         player.release()
     }
 }
+
+/**
+ * The player means to play: asked to (playWhenReady) and ready or buffering, whether or not it
+ * sounds this moment (a seek, data coming, a call holding the sound: ExoPlayer's isPlaying is
+ * false then). What the playback service's "playing" follows for a download
+ * ([WebVideoState.playRequested]), as Media3's own session service does; a seek's moment of
+ * buffering took the service out of the foreground for good while the app was hidden.
+ */
+internal fun meansToPlay(playWhenReady: Boolean, playbackState: Int): Boolean =
+    playWhenReady && (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING)
 
 /** A playing download reports its position this often while the app is hidden (every second on screen). */
 private const val HIDDEN_POSITION_MS = 10_000L

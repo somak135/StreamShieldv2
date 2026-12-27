@@ -11,6 +11,7 @@ import com.example.offline.BackgroundBack
 import com.example.offline.NetworkMonitor
 import com.example.offline.QueueSong
 import com.example.offline.UpNextCache
+import com.example.service.BackgroundPlaybackService
 import com.example.testing.HangGuard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -123,6 +124,18 @@ class BackgroundSongsVmTest {
         settle(maxMs = 50)
     }
 
+    /** What the playback service was told since the last call: playing (true) or paused, in order. */
+    private fun serviceUpdates(): List<Boolean> {
+        val out = ArrayList<Boolean>()
+        while (true) {
+            val next = shadowOf(app).nextStartedService ?: break
+            if (next.component?.className == BackgroundPlaybackService::class.java.name && next.action == BackgroundPlaybackService.ACTION_UPDATE) {
+                out.add(next.getBooleanExtra(BackgroundPlaybackService.EXTRA_PLAYING, false))
+            }
+        }
+        return out
+    }
+
     /** Advances the clock (the hidden time and the one-second ticks). */
     private fun pass(ms: Long) {
         var left = ms
@@ -210,6 +223,7 @@ class BackgroundSongsVmTest {
         val item = switched(vm).single()
         vm.offline(item, 0, playing = true)
         vm.setOnline(true)
+        serviceUpdates()
         vm.offline(item, 200, playing = false, ended = true)
         assertEquals(PlaybackSource.WEB, vm.playbackSource.value)
         // The page has not started the song for 11 s of wall clock (the stand-in's "not starting"
@@ -222,6 +236,36 @@ class BackgroundSongsVmTest {
         pass(29_000)
         settle({ vm.playbackSource.value == PlaybackSource.OFFLINE })
         assertEquals(PlaybackSource.OFFLINE, vm.playbackSource.value)
+        // The notification said "playing" all along, from the way back to the stand-in: a "paused"
+        // in between took the service out of the foreground, which Android does not give back
+        // while hidden (and Android 17 muted the stand-in).
+        val told = serviceUpdates()
+        assertTrue(told.isNotEmpty())
+        assertTrue(told.toString(), told.all { it })
+    }
+
+    @Test
+    fun `a seek in the app's player keeps the notification playing`() {
+        val vm = newViewModel()
+        vm.save(1, 2)
+        val items = switched(vm)
+        vm.offline(items[0], 100, playing = true)
+        // Past the switch's own "playing" hold.
+        pass(11_000)
+        serviceUpdates()
+        // SponsorBlock skips the song's last seconds: ExoPlayer buffers a moment after the seek
+        // (not playing, still meant to): the service is not told "paused" (it left the
+        // foreground there, and hidden could not return).
+        vm.onOfflineState(WebVideoState.ofDownload(items[0], durationSec = 200, positionSec = 199,
+            isPlaying = false, ended = false, anchorMs = 199_700L, anchorAt = System.currentTimeMillis(), playRequested = true))
+        settle(maxMs = 50)
+        vm.offline(items[0], 199, playing = true)
+        assertTrue(serviceUpdates().all { it })
+        // The user's pause is a pause.
+        vm.onOfflineState(WebVideoState.ofDownload(items[0], durationSec = 200, positionSec = 150,
+            isPlaying = false, ended = false, playRequested = false))
+        settle(maxMs = 50)
+        assertEquals(false, serviceUpdates().lastOrNull())
     }
 
     @Test

@@ -115,7 +115,17 @@ data class WebVideoState(
      * names it ([OfflineItemEntity.fromMusicTab]): Download on it keeps those names. Always false
      * on the pages.
      */
-    val fromMusicTab: Boolean = false
+    val fromMusicTab: Boolean = false,
+    /**
+     * A download's player means to play (ExoPlayer's playWhenReady while ready or buffering),
+     * though [isPlaying] may be false for a moment: a seek (SponsorBlock's skip of a song's last
+     * seconds, the notification's seek bar), data still coming, a call holding the sound. The
+     * playback service stays "playing", and so in the foreground, through these, as it does for
+     * the page, whose [isPlaying] (not paused) counts a seek as playing: from the background
+     * Android 12+ does not let it back into the foreground, and Android 17 then mutes the app and
+     * cuts its network (found 27 Dec 2026). Downloads only.
+     */
+    val playRequested: Boolean = false
 ) {
     /**
      * Best known duration: the player response's length, else the media element's. 0 for a
@@ -154,7 +164,8 @@ data class WebVideoState(
             videoHeight: Int = 0,
             anchorMs: Long = -1L,
             anchorAt: Long = 0L,
-            anchorRate: Float = 0f
+            anchorRate: Float = 0f,
+            playRequested: Boolean = isPlaying
         ) = WebVideoState(
             videoId = item.videoId,
             url = OFFLINE_URL_PREFIX + item.id,
@@ -172,7 +183,8 @@ data class WebVideoState(
             anchorAt = anchorAt,
             anchorRate = anchorRate,
             ended = ended,
-            fromMusicTab = item.fromMusicTab && !item.isSmart
+            fromMusicTab = item.fromMusicTab && !item.isSmart,
+            playRequested = playRequested
         )
     }
 }

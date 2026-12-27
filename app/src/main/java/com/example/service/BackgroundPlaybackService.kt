@@ -39,6 +39,13 @@ class BackgroundPlaybackService : Service() {
     private var durationSec = 0
     private var playing = false
     private var isForeground = false
+    /**
+     * startForeground() is still owed: the service was started with startForegroundService() (or
+     * has not tried yet) and has not called it. Android stops an app that never does.
+     */
+    private var foregroundOwed = true
+    /** The notification last shown (the paused one is shown again when the service leaves the foreground). */
+    private var lastNotification: Notification? = null
     /** The seek bar's position; Android moves it by itself from there (see [SessionPosition]). */
     private var position = SessionPosition.unknown()
     /** The last speed seen moving: the notification's Play moves the bar at it until the player confirms. */
@@ -85,6 +92,7 @@ class BackgroundPlaybackService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.getBooleanExtra(EXTRA_FOREGROUND, false) == true) foregroundOwed = true
         when (intent?.action) {
             ACTION_UPDATE -> {
                 stopped = false
@@ -124,7 +132,7 @@ class BackgroundPlaybackService : Service() {
             }
             ACTION_SHUTDOWN -> {
                 // May arrive right after startForegroundService(): honour that contract first.
-                if (!isForeground) startForegroundSafely(buildNotification())
+                if (foregroundOwed) startForegroundSafely(buildNotification())
                 shutdown()
             }
             else -> {
@@ -199,6 +207,7 @@ class BackgroundPlaybackService : Service() {
 
     private fun shutdown() {
         stopped = true
+        mainHandler.removeCallbacks(leaveForeground)
         releaseWakeLock()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         isForeground = false
@@ -264,22 +273,41 @@ class BackgroundPlaybackService : Service() {
         )
 
         val notification = buildNotification(cover)
+        lastNotification = notification
         if (playing) {
+            mainHandler.removeCallbacks(leaveForeground)
             startForegroundSafely(notification)
             acquireWakeLock()
         } else {
             // A service started with startForegroundService() must call startForeground() once,
-            // even if the video was paused in the meantime.
-            if (!isForeground) startForegroundSafely(notification)
-            // Paused: let the system reclaim the app if it needs to, but keep the controls around.
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
-            isForeground = false
+            // even if the video was paused in the meantime. Only then: called again from the
+            // background after a pause, Android only refuses it (a "Disallowed" log line each time).
+            if (foregroundOwed) startForegroundSafely(notification)
             getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification)
             releaseWakeLock()
+            // Paused: let the system reclaim the app if it needs to, but keep the controls around.
+            // Not at once: from the background Android 12+ never lets the service back into the
+            // foreground, and a "paused" that lasts a moment (a seek, the switch between the page
+            // and the app's player) then left the app muted (Android 17) and without network.
+            if (isForeground) {
+                mainHandler.removeCallbacks(leaveForeground)
+                mainHandler.postDelayed(leaveForeground, LEAVE_FOREGROUND_AFTER_MS)
+            }
         }
     }
 
+    /** Still paused [LEAVE_FOREGROUND_AFTER_MS] after the pause: out of the foreground, the controls kept. */
+    private val leaveForeground = Runnable {
+        if (stopped || playing || !isForeground) return@Runnable
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
+        isForeground = false
+        // Detached, the notification stays; shown again so it is the paused one whatever the
+        // system did with the foreground one.
+        lastNotification?.let { getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, it) }
+    }
+
     private fun startForegroundSafely(notification: Notification) {
+        foregroundOwed = false
         try {
             ServiceCompat.startForeground(
                 this,
@@ -388,6 +416,11 @@ class BackgroundPlaybackService : Service() {
     companion object {
         const val CHANNEL_ID = "streamshield_bg_playback_channel"
         const val NOTIFICATION_ID = 4088
+        /**
+         * A pause leaves the foreground only after this long ([leaveForeground]): a "paused" that
+         * lasts a moment must not cost the foreground, which the app cannot get back while hidden.
+         */
+        internal const val LEAVE_FOREGROUND_AFTER_MS = 3_000L
         internal const val ACTION_UPDATE = "com.example.action.BG_UPDATE"
         private const val ACTION_PLAY = "com.example.action.BG_PLAY"
         private const val ACTION_PAUSE = "com.example.action.BG_PAUSE"
@@ -398,13 +431,13 @@ class BackgroundPlaybackService : Service() {
         internal const val EXTRA_TITLE = "extra_title"
         private const val EXTRA_ARTIST = "extra_artist"
         private const val EXTRA_DURATION = "extra_duration"
-        private const val EXTRA_PLAYING = "extra_playing"
+        internal const val EXTRA_PLAYING = "extra_playing"
         /** The seek bar ([SessionPosition]): position ms, speed, and the elapsedRealtime it was at. */
         internal const val EXTRA_POSITION = "extra_position"
         internal const val EXTRA_SPEED = "extra_speed"
         internal const val EXTRA_UPDATE_TIME = "extra_update_time"
-        /** The control started the service with startForegroundService(). */
-        private const val EXTRA_FOREGROUND = "extra_foreground"
+        /** Sent with startForegroundService() (a control, or the update that starts the service): startForeground() is owed. */
+        internal const val EXTRA_FOREGROUND = "extra_foreground"
         /** The song whose cover is shown ("" for a video), the page's artwork and the download's picture. */
         internal const val EXTRA_COVER_ID = "extra_cover_id"
         internal const val EXTRA_COVER_ART = "extra_cover_art"
@@ -483,7 +516,7 @@ class BackgroundPlaybackService : Service() {
                 .putExtra(EXTRA_COVER_FILE, cover.savedFile)
             try {
                 if (!alreadyRunning && playing && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(intent)
+                    context.startForegroundService(intent.putExtra(EXTRA_FOREGROUND, true))
                 } else {
                     context.startService(intent)
                 }

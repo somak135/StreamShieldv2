@@ -135,4 +135,26 @@ class BackgroundSongsRuleTest {
         val vorbis = listOf(AudioCandidate("vorbis", 128_000, "vorbis", Container.WEBM, original = true), audios[0])
         assertEquals("m4a", StreamChoice.cachePlan(vorbis)!!.audio!!.url)
     }
+
+    @Test
+    fun `the notification plays on the way back until the stand-in had its chance`() {
+        // The stand-in starts once the page had RETURN_START_MS and was not playing for
+        // FallbackRule.START_TIMEOUT_MS; the notification's "playing" must outlast that, or the
+        // service leaves the foreground just before the stand-in plays (refused, then muted).
+        assertTrue(BackgroundSongsRule.RETURN_HOLD_MS >= BackgroundSongsRule.RETURN_START_MS + FallbackRule.START_TIMEOUT_MS)
+        assertTrue(BackgroundSongsRule.RETURN_HOLD_MS > BackgroundSongsRule.RETURN_START_MS)
+    }
+
+    @Test
+    fun `a download's player means to play through a seek, not when paused or ended`() {
+        val ready = androidx.media3.common.Player.STATE_READY
+        val buffering = androidx.media3.common.Player.STATE_BUFFERING
+        assertTrue(meansToPlay(playWhenReady = true, playbackState = ready))
+        // A seek (SponsorBlock's skip, the notification's seek bar): buffering for a moment.
+        assertTrue(meansToPlay(playWhenReady = true, playbackState = buffering))
+        assertFalse(meansToPlay(playWhenReady = false, playbackState = ready))
+        assertFalse(meansToPlay(playWhenReady = false, playbackState = buffering))
+        assertFalse(meansToPlay(playWhenReady = true, playbackState = androidx.media3.common.Player.STATE_ENDED))
+        assertFalse(meansToPlay(playWhenReady = true, playbackState = androidx.media3.common.Player.STATE_IDLE))
+    }
 }

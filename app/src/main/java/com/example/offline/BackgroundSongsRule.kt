@@ -80,11 +80,21 @@ object BackgroundSongsRule {
 
     /**
      * Back on the page while hidden: how long it may take to start the song before the offline
-     * stand-in starts (FallbackRule's 10 s is for a page that was playing all along), and how long
-     * the notification stays "playing" meanwhile (the autoplay gap's 30 s, so Android 12+ keeps
-     * the service in the foreground).
+     * stand-in starts (FallbackRule's 10 s is for a page that was playing all along).
      */
     const val RETURN_START_MS = 30_000L
+
+    /**
+     * How long the notification stays "playing" on the way back while hidden, so the service
+     * stays in the foreground (Android 12+ does not let it return from the background): past
+     * [RETURN_START_MS], until the stand-in had its chance to start ([STAND_IN_START_MS] for its
+     * switch, which reads the history first). Ending with [RETURN_START_MS] sent "paused" a moment
+     * before the stand-in's "playing", which Android then refused, and Android 17 muted the
+     * stand-in (emulator, 27 Dec 2026). The page playing, the stand-in starting or the user's
+     * pause end it sooner.
+     */
+    const val STAND_IN_START_MS = 15_000L
+    const val RETURN_HOLD_MS = RETURN_START_MS + STAND_IN_START_MS
 
     /** Time left in a song of [durationMs] at [positionMs]; null when the length is not known. */
     fun leftMs(durationMs: Long, positionMs: Long): Long? =

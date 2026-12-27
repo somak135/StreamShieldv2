@@ -177,6 +177,21 @@ installs on a phone over USB.
   use `startService`. Stopping goes through `ACTION_SHUTDOWN` so a just-started service can still
   call `startForeground` (Android 9–11 crash otherwise). Download workers fall back to normal
   background work when a foreground notification is not allowed.
+  **Never leave the foreground for a moment while hidden** (found 27 Dec 2026 on Android 17): once
+  out of it, `startForeground` from the background is refused (logcat `Background started FGS:
+  Disallowed ... BG_UPDATE`), Android 17 mutes the app's players (`AS.AudioService: AudioHardening
+  background playback muted ... level: partial`; `dumpsys audio` shows the player
+  `mutedState:opControlAudio`) and cuts its network (`dumpsys netpolicy`: the uid's
+  `APP_BACKGROUND`), so the page cannot load the next song either. The trigger was SponsorBlock's
+  skip of a saved song's last seconds: the seek's moment of buffering reported "paused". So a
+  download counts as playing while its player means to (`WebVideoState.playRequested`:
+  playWhenReady, ready or buffering, as Media3's own session service does; the page's
+  `isPlaying` is "not paused" already), a pause leaves the foreground only after it lasted 3 s
+  (`BackgroundPlaybackService.LEAVE_FOREGROUND_AFTER_MS`), and `startForeground` is called again
+  only while owed (`foregroundOwed`: started with `startForegroundService`, `EXTRA_FOREGROUND`),
+  not at every paused update. Holds that say "playing" across a hand-over (the autoplay gap, the
+  switch to downloaded songs, the way back) must outlast whatever takes over after them. Check
+  with `adb shell dumpsys activity services <pkg>` (`isForeground=true types=0x00000002`).
 - **Autoplay while hidden.** With the screen off nothing is drawn, so YouTube's "Up next"
   countdown never finishes (in PiP it is hidden). `shield.js` moves on itself when a video ends
   while the app is hidden: on m.youtube.com it opens the next video named by the watch-next
@@ -1793,9 +1808,11 @@ installs on a phone over USB.
   queue moves dropped). A saved copy the app's player cannot play (an error, also on the last
   song, which left it idle and the page held, silent) goes back to the page at that song and
   place (`onBackgroundSongFailed`, `BackgroundBack.FAILED`); the stand-in keeps skipping to the
-  next file. A way back with the app hidden keeps the notification "playing" 30 s (not 15) and
-  holds the stand-in's NOT_STARTING for 30 s (`RETURN_START_MS`, `backgroundReturnGraceUntil`;
-  a lost connection and a stall still switch at once), and the page is woken (`playerPageWake`
+  next file. A way back with the app hidden holds the stand-in's NOT_STARTING for 30 s
+  (`RETURN_START_MS`, `backgroundReturnGraceUntil`; a lost connection and a stall still switch at
+  once) and keeps the notification "playing" 45 s (`RETURN_HOLD_MS`: those 30 s plus 15 s for the
+  stand-in's switch; ending both at 30 s sent "paused" just before the stand-in's "playing", which
+  Android refused, see "Foreground service rules"), and the page is woken (`playerPageWake`
   in BrowserController's `keepAlive`) 10 s before the last listed song ends (`wakePage`). While
   the app's player plays the page rests: `keepAlive` is false for the OFFLINE source
   (`hasWebMedia`). Measured on the emulator (27 Dec 2026, 60 s, screen off): held page 0.3 % of a

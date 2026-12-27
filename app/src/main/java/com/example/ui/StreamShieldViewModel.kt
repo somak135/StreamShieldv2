@@ -2343,7 +2343,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         val switching = (_playbackSource.value == PlaybackSource.OFFLINE &&
             android.os.SystemClock.elapsedRealtime() < fallbackStartingUntil) ||
             android.os.SystemClock.elapsedRealtime() < returningUntil
-        val playing = state.isPlaying || holding || switching
+        // A download's player that means to play stays "playing" through a seek's moment of
+        // buffering (SponsorBlock skipping a song's last seconds): reported "paused", the service
+        // left the foreground and, hidden, could not return; Android 17 then muted the app and cut
+        // its network, so the way back to YouTube Music never loaded (found 27 Dec 2026).
+        val playing = state.isPlaying || state.playRequested || holding || switching
         // Nothing to show until something actually plays; after that keep the controls updated.
         if (!playing && !bgSessionActive) return
         // The player response's length (the media element's during an ad is the ad's); none for
@@ -4556,9 +4560,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             channelId = next.channelId, durationSec = next.durationSec, positionSec = startSec
         )
         // A page that rested for minutes, with the screen off, may take longer than 10 s to start
-        // the song: the stand-in waits longer, and the notification stays "playing" meanwhile.
+        // the song: the stand-in waits longer, and the notification stays "playing" meanwhile, past
+        // that wait until the stand-in has started (RETURN_HOLD_MS): ending both at once sent
+        // "paused" just before the stand-in's "playing", and Android refused the foreground then.
         backgroundReturnGraceUntil = android.os.SystemClock.elapsedRealtime() + BackgroundSongsRule.RETURN_START_MS
-        continueOnPage(url, shown, wasExpanded, seekIfShown = startSec > 0, holdMs = BackgroundSongsRule.RETURN_START_MS)
+        continueOnPage(url, shown, wasExpanded, seekIfShown = startSec > 0, holdMs = BackgroundSongsRule.RETURN_HOLD_MS)
     }
 
     /**
