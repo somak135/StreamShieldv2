@@ -1,6 +1,7 @@
 package com.example.recommend
 
 import com.example.download.NewPipeSupport
+import com.example.imports.YouTubeRefs.VIDEO_ID
 import org.json.JSONArray
 import org.json.JSONObject
 import org.schabi.newpipe.extractor.NewPipe
@@ -23,7 +24,6 @@ object YouTubeDestinations {
     /** Seen on www.youtube.com on 3 Nov 2026. */
     private const val FALLBACK_CLIENT_VERSION = "2.20261030.01.00"
     private const val MAX_VIDEOS = 120
-    private val VIDEO_ID = Regex("^[A-Za-z0-9_-]{11}$")
 
     /** Blocking network call: the page's videos, in the page's order. */
     fun fetch(page: YtPage): List<ChipVideo> {
@@ -206,16 +206,5 @@ object YouTubeDestinations {
             is JSONArray -> for (i in 0 until node.length()) findBadge(node.opt(i), depth + 1)?.let { return it }
         }
         return null
-    }
-
-    private fun text(o: JSONObject?): String {
-        if (o == null) return ""
-        o.optString("simpleText").takeIf { it.isNotBlank() }?.let { return it }
-        return o.optJSONArray("runs").objects().joinToString("") { it.optString("text") }
-    }
-
-    private fun JSONArray?.objects(): List<JSONObject> {
-        if (this == null) return emptyList()
-        return (0 until length()).mapNotNull { optJSONObject(it) }
     }
 }

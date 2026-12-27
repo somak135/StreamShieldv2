@@ -1,7 +1,7 @@
 package com.example.recommend
 
-import android.webkit.CookieManager
 import com.example.download.NewPipeSupport
+import com.example.imports.YouTubeRefs.VIDEO_ID
 import org.json.JSONArray
 import org.json.JSONObject
 import org.schabi.newpipe.extractor.NewPipe
@@ -225,7 +225,7 @@ object YouTubeMusicHome {
 
     private fun radioSong(r: JSONObject): MusicSong? {
         val id = r.optString("videoId")
-        if (!Regex("^[A-Za-z0-9_-]{11}$").matches(id)) return null
+        if (!VIDEO_ID.matches(id)) return null
         val byline = r.optJSONObject("longBylineText")?.optJSONArray("runs").objects()
         val artist = text(r.optJSONObject("shortBylineText")).ifBlank { byline.firstOrNull()?.optString("text").orEmpty() }
         val channelId = byline.firstNotNullOfOrNull { run ->
@@ -263,14 +263,12 @@ object YouTubeMusicHome {
         return JSONObject().put("client", client)
     }
 
-    /** The website's client version for other YouTube Music requests (the Lyrics sheet's). */
-    fun webClientVersion(): String = clientVersion()
-
     /**
      * The website's client version, as NewPipe Extractor finds it (checks its built-in one, else
-     * reads YouTube Music's service worker); a recent known one if that fails.
+     * reads YouTube Music's service worker); a recent known one if that fails. Also used for other
+     * YouTube Music requests (the Lyrics sheet's).
      */
-    private fun clientVersion(): String = try {
+    internal fun clientVersion(): String = try {
         NewPipeSupport.ensureInit()
         YoutubeParsingHelper.getYoutubeMusicClientVersion()
     } catch (_: Exception) {
@@ -289,16 +287,10 @@ object YouTubeMusicHome {
         headers["X-YouTube-Client-Name"] = listOf("67")
         headers["X-YouTube-Client-Version"] = listOf(version)
         if (visitorData.isNotBlank()) headers["X-Goog-Visitor-Id"] = listOf(visitorData)
-        webViewCookies()?.let { headers["Cookie"] = listOf(it) }
+        webViewCookies("https://music.youtube.com")?.let { headers["Cookie"] = listOf(it) }
         val response = NewPipe.getDownloader().postWithContentTypeJson(url, headers, body.toString().toByteArray())
         if (response.responseCode() != 200) throw IllegalStateException("HTTP ${response.responseCode()}")
         return JSONObject(response.responseBody())
-    }
-
-    private fun webViewCookies(): String? = try {
-        CookieManager.getInstance().getCookie("https://music.youtube.com")?.takeIf { it.isNotBlank() }
-    } catch (_: Throwable) {
-        null
     }
 
     // ---- parsing ------------------------------------------------------------------------------
@@ -448,17 +440,6 @@ object YouTubeMusicHome {
     }
 
     private val SIZE_SUFFIX = Regex("=w\\d+-h\\d+")
-
-    private fun text(o: JSONObject?): String {
-        if (o == null) return ""
-        o.optString("simpleText").takeIf { it.isNotBlank() }?.let { return it }
-        return o.optJSONArray("runs").objects().joinToString("") { it.optString("text") }
-    }
-
-    private fun JSONArray?.objects(): List<JSONObject> {
-        if (this == null) return emptyList()
-        return (0 until length()).mapNotNull { optJSONObject(it) }
-    }
 
     // ---- kept on the phone (shown at once on the next start, refreshed in the background) -----
 

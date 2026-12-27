@@ -1,5 +1,6 @@
 package com.example.lyrics
 
+import com.example.imports.YouTubeRefs.VIDEO_ID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -163,6 +164,5 @@ class LyricsController(
 
     companion object {
         private const val HINTS = 30
-        private val VIDEO_ID = Regex("^[A-Za-z0-9_-]{11}$")
     }
 }
