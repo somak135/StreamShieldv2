@@ -10,9 +10,6 @@ object SyncTypes {
     const val SEARCH = "search"
     const val CLEAR = "clear"
 
-    /** Types this version understands; others are kept as they came and sent on unchanged. */
-    val KNOWN = setOf(WATCH, SUB, FB, PL, PLI, SEARCH, CLEAR)
-
     /** Types a `clear` record can name. */
     val CLEARABLE = setOf(WATCH, SEARCH)
 
