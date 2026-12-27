@@ -21,7 +21,6 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.example.data.isYouTubeVideoPage
 import com.example.engine.AdBlockShieldEngine
-import com.example.engine.RequestFilter
 import com.example.ui.PullSource
 import com.example.ui.StreamShieldViewModel
 import org.json.JSONObject
@@ -360,18 +359,8 @@ class BrowsePageController(
             if (request?.isForMainFrame == true && error != null) loadRetry.onMainFrameError(request.url.toString(), error.errorCode)
         }
 
-        override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-            if (request == null || request.isForMainFrame) return null
-            val adBlock = viewModel.preferences.value.adBlockEnabled
-            val url = request.url.toString()
-            RequestFilter.surrogateFor(url, adBlock)?.let { script ->
-                viewModel.onRequestBlocked(url)
-                return AdBlockShieldEngine.createScriptResponse(script)
-            }
-            RequestFilter.evaluate(url, adBlock) ?: return null
-            viewModel.onRequestBlocked(url)
-            return AdBlockShieldEngine.createEmptyResponse()
-        }
+        override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? =
+            blockedRequestResponse(request, viewModel)
 
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
             if (request == null) return false
