@@ -3,6 +3,7 @@ package com.example.download
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.os.Build
 import java.io.File
@@ -20,6 +21,71 @@ object MediaRemuxer {
 
     /** Android has an Ogg muxer (MUXER_OUTPUT_OGG) from Android 10. */
     val canWriteOgg: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+
+    /** How far the Ogg file's length may be from the source's (microseconds). */
+    private const val OPUS_LENGTH_SLACK_US = 2_000_000L
+
+    /**
+     * Throws unless [output] (an Ogg file just written from [source]) reads back as one Opus track
+     * about as long as the source: the muxer can finish "successfully" yet write a file players
+     * cannot read (an older Android's Ogg writer, a missing Opus header), and such a file must not
+     * reach the Music folder (the caller keeps the .webm instead).
+     */
+    fun checkOggOpus(output: File, source: File) {
+        val out = probe(output)
+        val src = probe(source)
+        if (!opusLooksRight(out.tracks, out.mime, out.durationUs, src.durationUs)) {
+            output.delete()
+            throw IOException(
+                "The Ogg file did not read back (${out.tracks} tracks, ${out.mime}, ${out.durationUs} us of ${src.durationUs} us)"
+            )
+        }
+    }
+
+    /**
+     * [checkOggOpus]'s rule: exactly one track, Opus, with a length; within
+     * [OPUS_LENGTH_SLACK_US] of the source when the source's length is known.
+     */
+    internal fun opusLooksRight(tracks: Int, mime: String, outUs: Long, sourceUs: Long): Boolean {
+        if (tracks != 1 || mime != MediaFormat.MIMETYPE_AUDIO_OPUS || outUs <= 0L) return false
+        return sourceUs <= 0L || kotlin.math.abs(outUs - sourceUs) <= OPUS_LENGTH_SLACK_US
+    }
+
+    private class Probe(val tracks: Int, val mime: String, val durationUs: Long)
+
+    /** The file's track count, its first track's type and its length (-1 when unknown). */
+    private fun probe(file: File): Probe {
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(file.absolutePath)
+            val tracks = extractor.trackCount
+            val format = if (tracks > 0) extractor.getTrackFormat(0) else null
+            val mime = format?.getString(MediaFormat.KEY_MIME).orEmpty()
+            var duration = if (format != null && format.containsKey(MediaFormat.KEY_DURATION)) {
+                format.getLong(MediaFormat.KEY_DURATION)
+            } else {
+                -1L
+            }
+            if (duration <= 0L) duration = retrieverDurationUs(file)
+            Probe(tracks, mime, duration)
+        } catch (_: Exception) {
+            Probe(0, "", -1L)
+        } finally {
+            runCatching { extractor.release() }
+        }
+    }
+
+    private fun retrieverDurationUs(file: File): Long {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.times(1000L) ?: -1L
+        } catch (_: Exception) {
+            -1L
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
 
     fun remux(inputs: List<File>, output: File, container: Container) {
         val outputFormat = when (container) {

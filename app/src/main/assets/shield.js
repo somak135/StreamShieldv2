@@ -4454,12 +4454,20 @@
         return isMusicSite() ? playingVideoId() : currentVideoId();
     }
 
-    // YouTube Music shows the video only on its open song screen in video mode (ytmusic-player
-    // [video-mode][player-page-open]); otherwise the song's picture (or nothing) shows, and the
-    // picture is not brought back there (a reload costs ~0.25 s of sound on Wi-Fi).
+    // YouTube Music shows the video only on its open song screen (ytmusic-player-page#player-page
+    // [player-page-open] holding ytmusic-player#player[video-mode][player-page-open]), with its
+    // Up next / Lyrics panel down; otherwise the song's picture, a small bar or nothing shows, and
+    // the picture is not brought back yet (a reload costs ~0.25 s of sound on Wi-Fi; it is brought
+    // back once the screen shows, while enough of the lowest is left). Read on the emulator over
+    // CDP (27 Dec 2026, Test_Phone_B): both elements carry player-page-open and video-mode on the
+    // open song screen; the mobile site's Song/Video toggle is disabled (toggle-disabled) and
+    // video-mode stays in either playback-mode, the video element showing (a song's cover is its
+    // video); after 25 s with the screen off the reload ran 8 ms after the return (medium, medium).
     function musicPictureShown() {
+        var page = document.querySelector('ytmusic-player-page');
         var pl = document.querySelector('ytmusic-player');
-        return !!(pl && pl.hasAttribute('video-mode') && pl.hasAttribute('player-page-open'));
+        return !!(page && pl && page.hasAttribute('player-page-open') && pl.hasAttribute('video-mode') &&
+            pl.hasAttribute('player-page-open') && !musicPanelUp(page));
     }
 
     function soundOnly() {
@@ -4660,9 +4668,9 @@
 
     // 'low' (the lowest: only the sound plays) or the chosen level / 'auto'. [fresh]: a video was
     // just loaded (nothing of it to keep). Once on the lowest it stays there while hidden; a wait
-    // for data soon after a switch stops further switches of a playing video on this page
-    // (quality.blocked). A new video loaded while hidden still starts at the lowest: nothing is
-    // switched there, and on a slow connection the lowest is the safest.
+    // for data soon after a switch stops further switches of a playing video on this page (for
+    // that song on YouTube Music: quality.blocked). A new video loaded while hidden still starts at
+    // the lowest: nothing is switched there, and on a slow connection the lowest is the safest.
     function qualityTarget(fresh) {
         if (soundOnly()) {
             var hiddenLong = quality.hiddenSince > 0 && Date.now() - quality.hiddenSince >= QUALITY_LOW_AFTER_MS;
@@ -4874,6 +4882,10 @@
         if (!id || id === quality.videoId || !qualityPage()) return;
         quality.playerDue = !qualityPlayer();
         if (quality.playerDue) return;
+        // A wait after a switch stops switches for the page (quality.blocked). YouTube Music's page
+        // lives for hours (songs and pages open inside it), so there it lasts one song: the next
+        // song may be switched again, and another wait stops it again.
+        if (quality.videoId && isMusicSite()) { quality.blocked = false; quality.watchTo = 0; }
         quality.videoId = id;
         quality.peakAhead = 0;
         quality.pictureDue = false;

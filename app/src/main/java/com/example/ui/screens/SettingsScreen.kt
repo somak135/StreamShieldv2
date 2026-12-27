@@ -1230,7 +1230,7 @@ private fun DownloadsCard(
         SettingSwitchRow(
             icon = Icons.Default.CloudOff,
             title = "Keep next songs ready",
-            subtitle = "Saves the next ${UpNextCache.WINDOW} songs (${UpNextRule.MOBILE_AHEAD} on mobile data) for when the signal drops",
+            subtitle = "Saves the next ${UpNextCache.WINDOW} songs (${UpNextRule.MOBILE_AHEAD} on mobile data)",
             checked = preferences.upNextCacheEnabled,
             onCheckedChange = onToggleUpNextCache,
             testTag = "setting_up_next_cache_switch",

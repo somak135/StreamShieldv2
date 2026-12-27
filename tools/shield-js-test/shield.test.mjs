@@ -7411,13 +7411,23 @@ const QUALITY_MOCK = `
         (await calls(page)).join() === 'auto|tiny,auto|auto' && (await stored(page)) === null, await calls(page));
     await context.close();
 
-    // ... seen again on its open song screen in video mode: the picture comes back (reloaded).
-    ({ context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45', QUALITY_MOCK +
-        `document.addEventListener('DOMContentLoaded', function () {
+    // ... seen again on its open song screen: the picture comes back (reloaded). The markup is
+    // YouTube Music's as read over CDP on the emulator (27 Dec 2026): the song screen
+    // ytmusic-player-page#player-page and the player ytmusic-player#player both carry
+    // player-page-open and video-mode (video-mode stays in either playback-mode on the mobile site).
+    const YTM_SONG_SCREEN = `document.addEventListener('DOMContentLoaded', function () {
+            var pp = document.createElement('ytmusic-player-page');
+            pp.id = 'player-page';
+            pp.setAttribute('player-page-open', ''); pp.setAttribute('video-mode', '');
+            pp.setAttribute('player-page-ui-state', 'FULL_PLAYER_VIEW'); pp.setAttribute('player-ui-state', 'PLAYER_PAGE_OPEN');
             var pl = document.createElement('ytmusic-player');
-            pl.setAttribute('video-mode', ''); pl.setAttribute('player-page-open', '');
-            document.body.appendChild(pl);
-        });`));
+            pl.id = 'player';
+            pl.setAttribute('video-mode', ''); pl.setAttribute('playback-mode', 'ATV_PREFERRED');
+            pl.setAttribute('player-ui-state', 'PLAYER_PAGE_OPEN'); pl.setAttribute('player-page-open', '');
+            pp.appendChild(pl);
+            document.body.appendChild(pp);
+        });`;
+    ({ context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45', QUALITY_MOCK + YTM_SONG_SCREEN));
     await playWithShortTimes(page);
     await page.evaluate(() => window.__streamShield.setConfig({ appVisible: false }));
     await sleep(400);
@@ -7426,6 +7436,48 @@ const QUALITY_MOCK = `
     await page.evaluate(() => window.__streamShield.setConfig({ appVisible: true }));
     check('YouTube Music, seen again with its video on screen: the picture back at once',
         (await calls(page)).join() === 'auto|tiny,auto|auto,hd720|hd720', await calls(page));
+    await context.close();
+
+    // ... with Up next / Lyrics pulled up over the song screen (the video a small bar): not yet;
+    // once the panel is down again, the heartbeat brings the picture back.
+    ({ context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45', QUALITY_MOCK + YTM_SONG_SCREEN));
+    await playWithShortTimes(page);
+    await page.evaluate(() => {
+        const pp = document.getElementById('player-page');
+        pp.setAttribute('is-tabs-view', ''); pp.setAttribute('player-page-ui-state', 'TABS_VIEW');
+        window.__streamShield.setConfig({ appVisible: false });
+    });
+    await sleep(400);
+    await page.evaluate(() => window.__streamShield.setConfig({}));
+    await sleep(300);
+    await page.evaluate(() => window.__streamShield.setConfig({ appVisible: true }));
+    check('YouTube Music, seen again with its panel up: no reload yet',
+        (await calls(page)).join() === 'auto|tiny,auto|auto', await calls(page));
+    await page.evaluate(() => {
+        const pp = document.getElementById('player-page');
+        pp.removeAttribute('is-tabs-view'); pp.setAttribute('player-page-ui-state', 'FULL_PLAYER_VIEW');
+        window.__streamShield.internals.watchQuality();
+    });
+    check('...the panel let down: the picture back',
+        (await calls(page)).join() === 'auto|tiny,auto|auto,hd720|hd720', await calls(page));
+    await context.close();
+
+    // A wait for data after the switch stops switches on YouTube Music for that song only: its
+    // page lives for hours, so the next song may be switched again.
+    ({ context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45', QUALITY_MOCK));
+    await playWithShortTimes(page);
+    await page.evaluate(() => window.__streamShield.setConfig({ appVisible: false }));
+    await sleep(400);
+    await page.evaluate(() => window.__streamShield.setConfig({}));
+    await page.evaluate(() => document.querySelector('video').dispatchEvent(new Event('waiting')));
+    q = await page.evaluate(() => window.__streamShield.internals.quality());
+    check('YouTube Music: a wait after the switch stops switches for the song', q.stalls === 1 && q.blocked, q);
+    await page.evaluate(() => {
+        history.pushState({}, '', '/watch?v=nextsong123');
+        document.querySelector('video').dispatchEvent(new Event('loadedmetadata'));
+    });
+    q = await page.evaluate(() => window.__streamShield.internals.quality());
+    check('YouTube Music: the next song may be switched again', !q.blocked && q.videoId === 'nextsong123' && q.stalls === 1, q);
     await context.close();
 
     // A song page loaded while only the sound plays (autoplay's fallback) starts at the lowest,

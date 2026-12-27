@@ -35,7 +35,7 @@ object NewPipeSupport {
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             // Diagnostics' "Data this session": the app's own downloads.
-            .eventListener(com.example.diagnostics.DataUsage.listener)
+            .addNetworkInterceptor(com.example.diagnostics.DataUsage.interceptor)
             .build()
     }
 
