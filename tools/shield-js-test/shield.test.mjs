@@ -2404,11 +2404,17 @@ console.log('Previous after SponsorBlock skipped the start');
             });
             window.__streamShield.setSponsorSegments('abc123def45', segs);
             const v = document.querySelector('video');
-            v.currentTime = 0;
+            // Into the start (a seek, so the skip comes even before playback does).
+            v.currentTime = 0.1;
             // Not awaited: a play() that stays pending must not hold the test up.
             v.play().catch(() => {});
         }, segs);
-        await opened.page.waitForFunction(() => document.querySelector('video').currentTime >= 12, null, { timeout: 5000 }).catch(() => {});
+        // Playing past the skipped start (a slow start is played again).
+        await opened.page.waitForFunction(() => {
+            const v = document.querySelector('video');
+            if (v.paused) v.play().catch(() => {});
+            return v.currentTime >= 4.9;
+        }, null, { timeout: 10000, polling: 200 }).catch(() => {});
         return opened;
     };
     const prev = (page) => page.evaluate(() => {
@@ -2435,6 +2441,10 @@ console.log('Previous after SponsorBlock skipped the start');
     // Parts in a row from the start (0-5, then 5-12): the start is where the last one landed.
     ({ context, page } = await setup('https://m.youtube.com/watch?v=abc123def45', [
         { s: 0, e: 5, c: 'music_offtopic', a: 'skip', id: 'a' }, { s: 5.2, e: 12, c: 'sponsor', a: 'skip', id: 'b' }]));
+    // The second part from where the first landed (a seek into it if playback has not got there).
+    await page.waitForFunction(() => window.__streamShield.internals.previousStart().at >= 4.9, null, { timeout: 5000 }).catch(() => {});
+    await page.evaluate(() => { const v = document.querySelector('video'); if (v.currentTime < 11) v.currentTime = 5.3; });
+    await page.waitForFunction(() => window.__streamShield.internals.previousStart().at >= 11.9, null, { timeout: 5000 }).catch(() => {});
     await sleep(1000);
     r = await prev(page);
     check('parts skipped in a row from the start count as one start', r.r === 'mediaSession' && r.calls === 1 && Math.abs(r.start.at - 11.5) < 0.6, r);
