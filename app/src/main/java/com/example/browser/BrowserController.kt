@@ -1016,7 +1016,7 @@ class BrowserController(
                 ) { prefs, pip, visible, pull, covered ->
                     { hold: Boolean, queued: Boolean, quality: String, full: Boolean ->
                         AdBlockShieldEngine.configJson(
-                            prefs, pip, appVisible = visible, pull = pull, pageShown = !covered, hold = hold, ask = prefs.askEnabled,
+                            prefs, pip, appVisible = visible, pull = pull, pageShown = !covered, hold = hold,
                             appQueue = queued, quality = quality, pageFull = full
                         )
                     }
@@ -1114,7 +1114,6 @@ class BrowserController(
             pull = viewModel.playerPullMode.value,
             pageShown = !viewModel.playerPageCovered.value,
             hold = viewModel.playbackSource.value == PlaybackSource.OFFLINE,
-            ask = viewModel.preferences.value.askEnabled,
             appQueue = viewModel.playQueue.value.isNotEmpty(),
             quality = viewModel.pageQuality.value,
             pageFull = viewModel.playerPageFull.value
