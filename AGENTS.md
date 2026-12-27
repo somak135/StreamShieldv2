@@ -118,7 +118,7 @@ installs on a phone over USB.
   Music & downloads, the Ask sheet's key link Ask. Every page's list keeps the `settings_list`
   tag; tests pass `startPage`. Sync, Ask and Backup & restore start with a card of their own,
   "Step-by-step guide" (`settings_guide_sync` / `_ask` / `_backup`), which opens the whole of
-  docs/SYNC.md, ASK.md or BACKUP.md on GitHub in the phone's browser (`sync/Guides.kt`, the
+  docs/SYNC.md, ASK.md or BACKUP.md on GitHub in the phone's browser (`ui/Guides.kt`, the
   owner's request of 26 Dec 2026: steps on the page would crowd it); keep those files' names
   (GuidesTest). Diagnostics is its own page with Copy at the top. The bar under
   videos has no Settings button.

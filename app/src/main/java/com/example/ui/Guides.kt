@@ -1,8 +1,9 @@
-package com.example.sync
+package com.example.ui
 
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import com.example.sync.SyncGuide
 import com.example.update.UpdateRule
 
 /**

@@ -192,8 +192,6 @@ address. They cannot read your library.
 - **"That code adds a computer to a library that syncs"**: you scanned a computer's code on a
   phone that does not sync yet. Set up sync on the phone first (or join with another phone's
   code), then use **Add a device** → **Add a computer**.
-- **"Set the post box address first"**: **This is my first device** has no post box to start
-  with. Set one up with **Open Cloudflare**, or enter your own under **Post box** → **Change**.
 - **"Nothing to paste yet. Copy the code on your other device…"**: copy the code first (Copy
   code on a phone, Copy next to the code on a computer), then tap **Paste a code** again.
 - **"This is not an FTATube sync code"** after Paste a code: the clipboard held something

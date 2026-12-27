@@ -1885,7 +1885,7 @@ fun StreamShieldApp(
                 val scanSyncCode = { scanSyncCodeNow.value() }
                 // Cloudflare's pages and the guides (sync, Ask, backups) open in the phone's browser
                 // (Cloudflare's sign-in does not work in a WebView).
-                val openWebPage: (String) -> Unit = { url -> com.example.sync.Guides.openInBrowser(context, url) }
+                val openWebPage: (String) -> Unit = { url -> com.example.ui.Guides.openInBrowser(context, url) }
                 val syncActions = remember(viewModel) {
                     SyncSettingsActions(
                         onStart = viewModel::startSync,

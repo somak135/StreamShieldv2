@@ -1,7 +1,8 @@
-# Install, update and move your data
+# Install and update
 
-This page covers putting FTATube on a phone, keeping it up to date, checking that a download
-is genuine, and bringing your library from YouTube or from another copy of the app.
+This page covers putting FTATube on a phone, keeping it up to date and checking that a download
+is genuine. Backups, moving to a new phone and bringing your library from YouTube or other apps
+are in [BACKUP.md](BACKUP.md).
 
 ## Install
 

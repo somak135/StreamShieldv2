@@ -11,7 +11,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.assertCountEquals
 import com.example.data.ShieldPreferencesState
-import com.example.sync.Guides
 import com.example.ui.screens.PipStats
 import com.example.ui.screens.SettingsPage
 import com.example.ui.screens.SettingsScreen

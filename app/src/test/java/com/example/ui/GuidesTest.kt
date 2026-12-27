@@ -1,5 +1,6 @@
-package com.example.sync
+package com.example.ui
 
+import com.example.sync.SyncGuide
 import com.example.update.UpdateRule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

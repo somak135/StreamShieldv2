@@ -66,8 +66,8 @@ restore the same way.
 If both phones should stay in step from now on, use [sync](SYNC.md) instead: the new phone joins
 by scanning a code and gets the whole library.
 
-To swap one copy of the app for another on the same phone (for example a copy from Google AI
-Studio for this project's build, which Android refuses to install over it):
+To replace another copy of the app on the same phone, such as one installed from Google AI
+Studio (Android refuses to install this project's build over it):
 
 1. In the old copy, [back up to a file](#back-up-to-a-file) and save it where you can find it
    (Downloads, Google Drive). In older versions the tab with the gear is called Library, and the

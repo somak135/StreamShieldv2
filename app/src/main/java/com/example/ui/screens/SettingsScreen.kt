@@ -109,9 +109,9 @@ import com.example.sync.SyncUiState
 import com.example.ui.AutoplayDiagnostics
 import com.example.ui.BlockCounts
 import com.example.ui.FallbackDiagnostics
+import com.example.ui.Guides
 import com.example.ui.StartDiagnostics
 import com.example.ui.UploadAlertsUi
-import com.example.sync.Guides
 import com.example.ui.components.AskLanguageSheet
 import com.example.ui.components.AskSparkleIcon
 import com.example.ui.components.InfoDialog

@@ -127,8 +127,9 @@ more** link under "Your questions and the video's details go to Google" sums thi
   switched it on yet. Wait a minute and ask again.
 - "Gemini is busy right now. Try again in a moment." means every free model was busy at once.
   Tap **Try again** after a few seconds.
-- "Gemini's free limit is reached for now. Try again a little later." means you used up the free
-  tier for now. Google resets it once a day.
+- "Gemini's free limit is reached for now. Try again a little later." means the free models hit
+  one of Google's limits. Some clear within a minute and the daily ones once a day: try again in
+  a minute, and later if it still says so.
 - "Gemini isn't available for this key or this video." means Google refused this request. Try
   another question or another video.
 - "No connection. Try again when you're online." means the phone is offline.
