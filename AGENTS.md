@@ -1639,9 +1639,10 @@ installs on a phone over USB.
     `AIza`: never check the prefix. Google refuses a wrong `AQ.` key with 401 UNAUTHENTICATED
     (an `AIza` one with 400 `API_KEY_INVALID`), and a just-made key gets the same 401 for up to
     a minute, so "Check key" tries a 401 again 3 times, 20 s apart, before calling it wrong.
-  - The ✦'s look (December 2026, owner's choice): the star in the logo gradient (`#ss-ask-flare`,
-    createElementNS, falling back to currentColor) on a `::before` disc of the same colours (20%
-    on the cream, 30% on black, like YouTube's AI buttons), keeping the Share button's exact box
+  - The ✦'s look (December 2026; monochrome since): the star in the plain text colour (#0f0f0f
+    on the cream, #f1f1f1 on black; still drawn through `#ss-ask-flare`, createElementNS, falling
+    back to currentColor) on a `::before` disc of the same colour (8% on the cream, 12% on
+    black: `ASK_LIGHT` / `ASK_DARK`), keeping the Share button's exact box
     so compactify sees no change; `:active` doubles the wash (the clone has none of YouTube's
     tap feedback). Entrance once per video (rotate -90° and scale 0.5 → 1.12 → 1, 640 ms) only
     once the row is visible and the first frame was reported 650 ms ago (the placeholder is gone);

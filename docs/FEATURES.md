@@ -230,8 +230,9 @@ cream background and the dark theme is pure black, and YouTube's pages follow.
 
 ### A bad connection
 
-A page that failed because the network dropped loads again by itself when the connection comes
-back within two minutes. After that the app shows its own "No connection" notice with Retry.
+When a page fails because the network dropped, the app shows its own "No connection" notice at
+once. The page tries again by itself for two minutes, and also loads when the connection comes
+back within five minutes. After that, tap Retry.
 
 ### Diagnostics
 

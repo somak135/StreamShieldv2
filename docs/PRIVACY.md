@@ -20,7 +20,9 @@ out (see [the app's own lists and searches](#the-apps-own-lists-and-searches)).
 If the app stops unexpectedly, the crash report is written to the phone and stays there. The
 You tab offers to copy it or to open this project's issue form. Nothing is sent by itself.
 
-**Music Recap** and the home-screen widget use only what is on the phone.
+**Music Recap** uses only what is on the phone. The home-screen widget, the lock screen and the
+media notification show the song's cover: a download's saved picture, else the picture loaded
+from YouTube's picture servers (i.ytimg.com and the like).
 
 ## Servers the app always uses
 

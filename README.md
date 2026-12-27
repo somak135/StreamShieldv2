@@ -63,7 +63,7 @@ setting is.
   and new releases.
 - Synced lyrics: the line being sung lights up, and tapping a line plays from there.
 - Liked songs and your own music playlists, played in YouTube Music's queue.
-- Smart downloads keep about 1 GB of your music on the phone and refresh it daily on Wi-Fi.
+- Smart downloads keep about 1 GB of your music on the phone and refresh it daily on Wi-Fi while charging.
   When the connection drops mid-song, downloaded songs take over.
 - Songs show their cover on the lock screen player and in the notification.
 - A home-screen widget with the cover and previous, play and next.
@@ -104,10 +104,11 @@ FTATube needs Android 7.0 or newer.
    [check the file first](#verify-your-download).
 4. Open FTATube. There is nothing to sign in to.
 
-After that the app updates itself: once a day it looks for a newer version, and the You tab
-shows **Update available** when there is one. It follows numbered releases. If you would rather
-get every change as soon as it is made, turn on **Settings** → **About & updates** → **Test
-builds**. [docs/INSTALL.md](docs/INSTALL.md) has the details.
+After that the app can update itself: once a day it looks for a newer version, and the You tab
+shows **Update available** when there is one. It follows numbered releases, and none is out
+yet: until the first one, turn on **Settings** → **About & updates** → **Test builds** to get
+updates (the download above is the newest test build). [docs/INSTALL.md](docs/INSTALL.md) has
+the details.
 
 ### Had StreamShield before?
 

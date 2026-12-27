@@ -19,9 +19,10 @@ FTATube needs Android 7.0 or newer.
 
 ## Releases and test builds
 
-The app updates to numbered releases (1.1.0, 1.2.0 and so on). To get every change as soon as
-it is made, turn on **Settings** → **About & updates** → **Test builds**. Those builds may be
-less stable. Turning it off never installs an older version: the app keeps its build until a
+The app updates to numbered releases (1.1.0, 1.2.0 and so on). None is out yet, so until the
+first one, turn on **Settings** → **About & updates** → **Test builds** to get updates at all
+(the download above is the newest test build); without it the app says "No release yet". Test
+builds bring every change as soon as it is made, and may be less stable. Turning it off never installs an older version: the app keeps its build until a
 newer release is out.
 
 Every change to the app on `main` is built, tested (the unit tests and the page-script tests)
