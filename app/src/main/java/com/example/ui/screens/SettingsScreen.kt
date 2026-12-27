@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AvTimer
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Bedtime
@@ -220,6 +221,8 @@ fun SettingsScreen(
     /** The up-next cache, and the last switch to downloaded songs (this session). */
     upNextStats: UpNextCache.Stats = UpNextCache.Stats(),
     fallbackDiagnostics: FallbackDiagnostics = FallbackDiagnostics(),
+    /** "Background saved songs: N played, last switch ..." (BackgroundSongsDiagnostics.line; null: never on). */
+    backgroundSongsLine: String? = null,
     onToggleAdBlock: (Boolean) -> Unit,
     onToggleSponsorSkip: (Boolean) -> Unit,
     /** SponsorBlock: what one category does (Settings → Ad shield → SponsorBlock's sheet). */
@@ -244,6 +247,7 @@ fun SettingsScreen(
     onSetSmartSize: (Int) -> Unit,
     onRefreshSmart: () -> Unit,
     onToggleUpNextCache: (Boolean) -> Unit = {},
+    onToggleBackgroundSavedSongs: (Boolean) -> Unit = {},
     /** Sleep protection: the sleep timer ("23 min" / "end" while it runs) and "Still watching?". */
     sleepLabel: String = "",
     onOpenSleepTimer: () -> Unit = {},
@@ -517,6 +521,7 @@ fun SettingsScreen(
                                 onSetSmartSize = onSetSmartSize,
                                 onRefreshSmart = onRefreshSmart,
                                 onToggleUpNextCache = onToggleUpNextCache,
+                                onToggleBackgroundSavedSongs = onToggleBackgroundSavedSongs,
                                 onToggleSyncedLyrics = onToggleSyncedLyrics,
                                 onLyricsInfo = { showLyricsInfo = true }
                             )
@@ -603,6 +608,7 @@ fun SettingsScreen(
                                 autoplay = autoplayDiagnostics,
                                 upNext = upNextStats,
                                 fallback = fallbackDiagnostics,
+                                backgroundSongsLine = backgroundSongsLine,
                                 recStats = recStats,
                                 askTrace = askTrace,
                                 recentBlocked = recentBlocked,
@@ -1156,10 +1162,12 @@ private fun DownloadsCard(
     onSetSmartSize: (Int) -> Unit,
     onRefreshSmart: () -> Unit,
     onToggleUpNextCache: (Boolean) -> Unit,
+    onToggleBackgroundSavedSongs: (Boolean) -> Unit,
     onToggleSyncedLyrics: (Boolean) -> Unit,
     onLyricsInfo: () -> Unit
 ) {
     var upNextInfo by rememberSaveable { mutableStateOf(false) }
+    var backgroundSongsInfo by rememberSaveable { mutableStateOf(false) }
     SettingsSectionCard(title = null) {
         SettingRow(
             icon = Icons.Default.AutoAwesome,
@@ -1213,6 +1221,18 @@ private fun DownloadsCard(
             learnMore = { upNextInfo = true }
         )
         SettingDivider()
+        // Plays only songs the up-next cache saved, so it is off (greyed) while that is off.
+        SettingSwitchRow(
+            icon = Icons.Default.BatterySaver,
+            title = "Play saved songs in the background",
+            subtitle = "Uses less battery and data while the app is hidden",
+            checked = preferences.backgroundSavedSongs && preferences.upNextCacheEnabled,
+            onCheckedChange = onToggleBackgroundSavedSongs,
+            testTag = "setting_background_saved_songs_switch",
+            learnMore = { backgroundSongsInfo = true },
+            enabled = preferences.upNextCacheEnabled
+        )
+        SettingDivider()
         SettingSwitchRow(
             icon = Icons.Default.Lyrics,
             title = "Synced lyrics",
@@ -1226,7 +1246,21 @@ private fun DownloadsCard(
     if (upNextInfo) {
         InfoDialog(title = "Keep next songs ready", text = upNextInfoText(), onDismiss = { upNextInfo = false })
     }
+    if (backgroundSongsInfo) {
+        InfoDialog(
+            title = "Play saved songs in the background",
+            text = backgroundSongsInfoText(),
+            onDismiss = { backgroundSongsInfo = false }
+        )
+    }
 }
+
+/** "Learn more" for playing saved songs in the background. */
+internal fun backgroundSongsInfoText(): String =
+    "When the app has been in the background for a little while, the next songs of YouTube Music's queue " +
+        "that are already saved play in the app's own player, in the same order, instead of YouTube Music's " +
+        "web page. The page rests meanwhile, which uses less battery and data. When a song is not saved yet, " +
+        "or when you open the app, YouTube Music takes over again after the song that plays."
 
 /** "Learn more" for the up-next cache, from its own limits. */
 internal fun upNextInfoText(): String =
@@ -1282,7 +1316,9 @@ internal fun diagnosticItems(
     /** The subscriptions' state and the last upload alert check ([UploadAlertsUi.diagnostics]). */
     subscriptions: List<Pair<String, String>> = emptyList(),
     /** The last lyrics lookup: what it found, from where, how long, each request's answer. */
-    lyrics: String? = null
+    lyrics: String? = null,
+    /** Saved songs played in the background (BackgroundSongsDiagnostics.line; null: none). */
+    backgroundSongs: String? = null
 ): List<DiagnosticItem> = buildList {
     fun seconds(ms: Int, missing: String = "?") =
         if (ms >= 0) String.format(Locale.US, "%.1f s", ms / 1000.0) else missing
@@ -1367,6 +1403,7 @@ internal fun diagnosticItems(
         if (fallback.stopped.isNotBlank()) add(DiagnosticItem.Value("Downloads stopped", fallback.stopped))
         if (fallback.back.isNotBlank()) add(DiagnosticItem.Value("Back to YouTube Music", fallback.back))
     }
+    backgroundSongs?.let { add(DiagnosticItem.Value("Background saved songs", it)) }
     recStats?.let { (home, music) ->
         add(DiagnosticItem.Heading("Recommendations: Home"))
         recStatsLines(home, music = false).forEach { add(DiagnosticItem.Line(it)) }
@@ -1439,6 +1476,7 @@ private fun DiagnosticsCard(
     autoplay: AutoplayDiagnostics,
     upNext: UpNextCache.Stats,
     fallback: FallbackDiagnostics,
+    backgroundSongsLine: String?,
     recStats: Pair<RecStats, RecStats>?,
     askTrace: List<String>,
     recentBlocked: List<String>,
@@ -1456,7 +1494,7 @@ private fun DiagnosticsCard(
     val items = diagnosticItems(
         lastStart, pipStats, tapFixes, autoplay, upNext, fallback, recStats, askTrace, recentBlocked, sync, crashes,
         botChecks = botChecks, quality = qualityLine, sponsor = sponsor, subscriptions = subscriptions,
-        lyrics = lyricsLine
+        lyrics = lyricsLine, backgroundSongs = backgroundSongsLine
     )
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current

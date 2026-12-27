@@ -1014,22 +1014,25 @@ class BrowserController(
                 combine(
                     viewModel.pagePreferences, viewModel.isInPipMode, viewModel.appVisible, viewModel.playerPullMode, viewModel.playerPageCovered
                 ) { prefs, pip, visible, pull, covered ->
-                    { hold: Boolean, queued: Boolean, quality: String, full: Boolean ->
+                    { hold: Boolean, endHold: String, queued: Boolean, quality: String, full: Boolean ->
                         AdBlockShieldEngine.configJson(
                             prefs, pip, appVisible = visible, pull = pull, pageShown = !covered, hold = hold,
-                            appQueue = queued, quality = quality, pageFull = full
+                            appQueue = queued, quality = quality, pageFull = full, endHold = endHold
                         )
                     }
                 },
                 // Downloaded songs playing in the page's place: the page stays silent (see shield.js).
-                viewModel.playbackSource,
+                // And the song at whose end the app's player takes over (BackgroundSongsRule): the
+                // page stays on it when it ends. The source changes first at the switch, so the page
+                // is held before it lets go of the end.
+                combine(viewModel.playbackSource, viewModel.pageEndHold) { source, endHold -> source to endHold },
                 // Videos queued in the app: the page leaves the next video to the app.
                 viewModel.playQueue.map { it.isNotEmpty() }.distinctUntilChanged(),
                 // The quality chosen for the network in use (Wi-Fi / mobile data): re-sent when either changes.
                 viewModel.pageQuality,
                 // Shown full size (not the floating card or under the mini-player): chips on the video.
                 viewModel.playerPageFull
-            ) { json, source, queued, quality, full -> json(source == PlaybackSource.OFFLINE, queued, quality, full) }
+            ) { json, (source, endHold), queued, quality, full -> json(source == PlaybackSource.OFFLINE, endHold, queued, quality, full) }
                 .distinctUntilChanged().collect { pushConfig(it) }
         }
         activity.lifecycleScope.launch {

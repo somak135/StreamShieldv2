@@ -1864,6 +1864,7 @@ fun StreamShieldApp(
                 val autoplayDiagnostics by viewModel.autoplayDiagnostics.collectAsStateWithLifecycle()
                 val upNextStats by viewModel.upNextStats.collectAsStateWithLifecycle()
                 val fallbackDiagnostics by viewModel.fallbackDiagnostics.collectAsStateWithLifecycle()
+                val backgroundSongs by viewModel.backgroundSongsDiagnostics.collectAsStateWithLifecycle()
                 val askTrace by viewModel.askTrace.collectAsStateWithLifecycle()
                 val sponsorDiagnostics by viewModel.sponsorDiagnostics.collectAsStateWithLifecycle()
                 val geminiHasKey by viewModel.geminiHasKey.collectAsStateWithLifecycle()
@@ -1980,6 +1981,7 @@ fun StreamShieldApp(
                     autoplayDiagnostics = autoplayDiagnostics,
                     upNextStats = upNextStats,
                     fallbackDiagnostics = fallbackDiagnostics,
+                    backgroundSongsLine = backgroundSongs.line(),
                     recentBlocked = recentBlocked,
                     onClose = viewModel::closeSettings,
                     onToggleAdBlock = viewModel::toggleAdBlock,
@@ -2005,6 +2007,7 @@ fun StreamShieldApp(
                     onCheckGeminiKey = viewModel::checkGeminiKey,
                     onSetSmartSize = viewModel::setSmartSize,
                     onToggleUpNextCache = viewModel::toggleUpNextCache,
+                    onToggleBackgroundSavedSongs = viewModel::toggleBackgroundSavedSongs,
                     sleepLabel = sleepLabel,
                     onOpenSleepTimer = viewModel::openSleepSheet,
                     onSetStillWatching = viewModel::setStillWatchingMinutes,

@@ -169,6 +169,12 @@ data class ShieldPreferencesState(
     /** Keep the next songs of YouTube Music's queue downloaded while music plays (up-next cache). */
     val upNextCacheEnabled: Boolean = true,
     /**
+     * "Play saved songs in the background": with the app hidden, the songs the up-next cache saved
+     * play in the app's own player instead of YouTube Music's page (BackgroundSongsRule). Off by
+     * default; works only while [upNextCacheEnabled] is on.
+     */
+    val backgroundSavedSongs: Boolean = false,
+    /**
      * "Still watching?" after this many minutes without a touch while something plays; 0 = off.
      * One of [SleepRule.STILL_WATCHING_CHOICES], or another time (at least 15) from a backup.
      */
@@ -286,6 +292,7 @@ class UserPreferencesRepository(private val context: Context) {
         val REMOVED_USB_INSPECTION = booleanPreferencesKey("usb_inspection")
         val SMART_SIZE_MB = intPreferencesKey("smart_size_mb")
         val UP_NEXT_CACHE = booleanPreferencesKey("up_next_cache")
+        val BACKGROUND_SAVED_SONGS = booleanPreferencesKey("background_saved_songs")
         val STILL_WATCHING_MIN = intPreferencesKey("still_watching_min")
         /** The remembered download qualities, removed 24 Dec 2026: every download asks (the owner's choice). */
         val REMOVED_DOWNLOAD_VIDEO_QUALITY = intPreferencesKey("download_video_quality")
@@ -355,6 +362,7 @@ class UserPreferencesRepository(private val context: Context) {
             recapDismissed = prefs[Keys.RECAP_DISMISSED] ?: "",
             smartSizeMb = prefs[Keys.SMART_SIZE_MB] ?: 1024,
             upNextCacheEnabled = prefs[Keys.UP_NEXT_CACHE] ?: true,
+            backgroundSavedSongs = prefs[Keys.BACKGROUND_SAVED_SONGS] ?: false,
             stillWatchingMinutes = SleepRule.clampStillWatching(
                 prefs[Keys.STILL_WATCHING_MIN] ?: SleepRule.STILL_WATCHING_DEFAULT_MIN
             ),
@@ -455,6 +463,7 @@ class UserPreferencesRepository(private val context: Context) {
         .put("continueOffers", p.continueOffers)
         .put("smartSizeMb", p.smartSizeMb)
         .put("upNextCacheEnabled", p.upNextCacheEnabled)
+        .put("backgroundSavedSongs", p.backgroundSavedSongs)
         .put("stillWatchingMinutes", p.stillWatchingMinutes)
         .put("starredChannels", JSONArray(p.starredChannels.sorted()))
         .put("blockedChannels", JSONArray(ContentFilter.channelsToJson(p.blockedChannels)))
@@ -498,6 +507,7 @@ class UserPreferencesRepository(private val context: Context) {
             // Only an address: a backup from a phone that used the build's own keeps the one set here.
             json.optString("syncServerUrl").trim().takeIf { it.isNotEmpty() }?.let { prefs[Keys.SYNC_SERVER_URL] = it }
             bool("upNextCacheEnabled", Keys.UP_NEXT_CACHE)
+            bool("backgroundSavedSongs", Keys.BACKGROUND_SAVED_SONGS)
             // A value edited by hand, or one not offered there, becomes Auto.
             if (json.has("qualityWifi")) prefs[Keys.QUALITY_WIFI] = VideoQuality.ofWifi(json.optString("qualityWifi")).key
             if (json.has("qualityMobile")) prefs[Keys.QUALITY_MOBILE] = VideoQuality.ofMobile(json.optString("qualityMobile")).key
@@ -663,6 +673,10 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setUpNextCache(enabled: Boolean) {
         context.dataStore.edit { it[Keys.UP_NEXT_CACHE] = enabled }
+    }
+
+    suspend fun setBackgroundSavedSongs(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.BACKGROUND_SAVED_SONGS] = enabled }
     }
 
     suspend fun setSmartSize(mb: Int) {

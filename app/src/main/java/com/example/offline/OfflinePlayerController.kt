@@ -21,7 +21,11 @@ import com.example.service.PlaybackCommands
 import com.example.ui.PlaybackSource
 import com.example.ui.StreamShieldViewModel
 import androidx.media3.common.PlaybackException
+import androidx.media3.exoplayer.PlayerMessage
+import com.example.engine.SponsorSegment
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -105,6 +109,14 @@ class OfflinePlayerController(
 
     private var queue: List<OfflineItemEntity> = emptyList()
     private var released = false
+    /** Play, make-ready and append requests change the list one at a time, in the order they came. */
+    private val listLock = Mutex()
+    /**
+     * SponsorBlock's non-music parts of the saved songs playing in the background (by video id;
+     * StreamShieldViewModel.offlineSkips), and the player messages that skip them.
+     */
+    private var skips: Map<String, List<SponsorSegment>> = emptyMap()
+    private val skipMessages = ArrayList<PlayerMessage>()
     // Declared before init: its collectors post here (properties are set in textual order).
     private val mainHandler = Handler(Looper.getMainLooper())
     private var positionJob: Job? = null
@@ -136,6 +148,10 @@ class OfflinePlayerController(
         player.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 if (events.containsAny(*ANCHOR_EVENTS)) takeAnchor()
+                if (skips.isNotEmpty()) {
+                    if (events.contains(Player.EVENT_TIMELINE_CHANGED)) scheduleSkips()
+                    else if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) skipIfInside()
+                }
                 publish()
             }
 
@@ -165,7 +181,9 @@ class OfflinePlayerController(
 
             // A file that is gone (deleted by the smart-download refresh or a file manager):
             // skip to the next one instead of stopping.
+            // Not for a list only made ready while YouTube Music's page plays (it would start).
             override fun onPlayerError(error: PlaybackException) {
+                if (viewModel.playbackSource.value != PlaybackSource.OFFLINE) return
                 if (player.hasNextMediaItem()) {
                     player.seekToNextMediaItem()
                     player.prepare()
@@ -174,7 +192,17 @@ class OfflinePlayerController(
             }
         })
         activity.lifecycleScope.launch {
-            viewModel.offlinePlayRequests.collect { request -> play(request.items, request.index, request.startMs) }
+            viewModel.offlinePlayRequests.collect { request -> play(request.items, request.index, request.startMs, request.play) }
+        }
+        // Saved songs found while they play in the background go at the end of the list.
+        activity.lifecycleScope.launch {
+            viewModel.offlineAppendRequests.collect { items -> append(items) }
+        }
+        activity.lifecycleScope.launch {
+            viewModel.offlineSkips.collect { parts ->
+                skips = parts
+                scheduleSkips()
+            }
         }
         // Downloaded songs playing while the connection was gone: once it is back, stop at the
         // end of the song (YouTube Music continues then).
@@ -246,18 +274,106 @@ class OfflinePlayerController(
         player.play()
     }
 
-    fun play(items: List<OfflineItemEntity>, index: Int, startMs: Long = 0L) {
-        if (released || items.isEmpty()) return
-        activity.lifecycleScope.launch {
+    /**
+     * Plays [items] from [index] ([start] false: makes them ready, paused, for a switch that
+     * comes at a song's end; with no items, lets such a list go unless this player is the one
+     * playing). Main thread; one request at a time ([listLock]).
+     */
+    private suspend fun play(items: List<OfflineItemEntity>, index: Int, startMs: Long = 0L, start: Boolean = true) {
+        if (released) return
+        listLock.withLock {
+            if (released) return
+            if (items.isEmpty()) {
+                if (!start && viewModel.playbackSource.value != PlaybackSource.OFFLINE && !player.playWhenReady) {
+                    player.stop()
+                    player.clearMediaItems()
+                    queue = emptyList()
+                }
+                return
+            }
+            val at = index.coerceIn(0, items.lastIndex)
+            // The same list made ready ahead (and not played since): it starts at once.
+            if (start && queue.map { it.id } == items.map { it.id } && !player.playWhenReady &&
+                player.playbackState != Player.STATE_IDLE && player.mediaItemCount == items.size
+            ) {
+                pausedAtEnd = false
+                if (player.currentMediaItemIndex != at || player.currentPosition != startMs.coerceAtLeast(0L)) {
+                    player.seekTo(at, startMs.coerceAtLeast(0L))
+                }
+                player.play()
+                return
+            }
             // Cover images are read from disk off the main thread.
             val mediaItems = withContext(Dispatchers.IO) { items.map { mediaItem(it) } }
-            if (released) return@launch
+            if (released) return
             queue = items
             pausedAtEnd = false
-            player.setMediaItems(mediaItems, index.coerceIn(0, items.lastIndex), startMs.coerceAtLeast(0L))
+            player.setMediaItems(mediaItems, at, startMs.coerceAtLeast(0L))
             player.prepare()
-            player.play()
+            if (start) player.play() else player.playWhenReady = false
         }
+    }
+
+    /** Adds [items] at the end of the list (saved songs that follow it in YouTube Music's queue). */
+    private suspend fun append(items: List<OfflineItemEntity>) {
+        if (released || items.isEmpty()) return
+        listLock.withLock {
+            if (released || queue.isEmpty()) return
+            val mediaItems = withContext(Dispatchers.IO) { items.map { mediaItem(it) } }
+            if (released) return
+            queue = queue + items
+            player.addMediaItems(mediaItems)
+        }
+    }
+
+    // ---- SponsorBlock's non-music parts in saved songs played in the background ----
+
+    /** One player message at the start of each part of each song on the list (main looper). */
+    private fun scheduleSkips() {
+        skipMessages.forEach { it.cancel() }
+        skipMessages.clear()
+        if (released || skips.isEmpty()) return
+        val current = player.currentMediaItemIndex
+        val position = player.currentPosition
+        queue.forEachIndexed { i, item ->
+            if (i >= player.mediaItemCount) return@forEachIndexed
+            skips[item.videoId]?.forEach { part ->
+                val startMs = (part.start * 1000).toLong()
+                // A part already reached in the song playing is skipped below.
+                if (i < current || (i == current && position >= startMs)) return@forEach
+                skipMessages += player.createMessage { _, _ -> skipPart(i, part) }
+                    .setLooper(Looper.getMainLooper())
+                    .setPosition(i, startMs)
+                    .setDeleteAfterDelivery(true)
+                    .send()
+            }
+        }
+        skipIfInside()
+    }
+
+    /** The song playing is inside one of its parts (it started there, or came to it): skipped. */
+    private fun skipIfInside() {
+        if (released) return
+        val i = player.currentMediaItemIndex
+        val item = queue.getOrNull(i) ?: return
+        val position = player.currentPosition
+        skips[item.videoId]?.firstOrNull { position >= (it.start * 1000).toLong() - 500 && position < (it.end * 1000).toLong() - SKIP_MIN_LEFT_MS }
+            ?.let { skipPart(i, it) }
+    }
+
+    private fun skipPart(index: Int, part: SponsorSegment) {
+        if (released || player.currentMediaItemIndex != index) return
+        val startMs = (part.start * 1000).toLong()
+        val endMs = (part.end * 1000).toLong()
+        val position = player.currentPosition
+        if (position < startMs - 1_000L || position >= endMs - SKIP_MIN_LEFT_MS) return
+        val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
+        // A part to the song's end: its last moment still plays, so the song ends as songs do
+        // (a pause at its end, when asked, still applies).
+        val target = if (duration != null && endMs >= duration - SKIP_MIN_LEFT_MS) duration - SKIP_MIN_LEFT_MS else endMs
+        if (target <= position) return
+        player.seekTo(index, target)
+        viewModel.onBackgroundSkip()
     }
 
     private fun previous() {
@@ -318,6 +434,9 @@ class OfflinePlayerController(
 private const val HIDDEN_POSITION_MS = 10_000L
 
 private const val ANCHOR_SLACK_MS = 50L
+
+/** A part ending closer than this (ms) is not skipped; a part to the song's end leaves this much. */
+private const val SKIP_MIN_LEFT_MS = 300L
 
 /** How soon after the play button's seek on an ended queue its play() follows (same call). */
 private const val PLAY_AFTER_SEEK_MS = 500L

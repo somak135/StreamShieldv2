@@ -73,7 +73,7 @@
     // lyrics: "Synced lyrics" is on (section 20: onLyricsInfo for YouTube Music's songs).
     // returnDislike: "Show dislike count" is on: the counts the app hands over (setDislikes) show by
     // the Dislike button, and on video pages YouTube's own like count by Like (section 9).
-    var config = { adBlock: true, bgPlay: true, speed: 1.0, pip: false, sponsorSkip: true, autoplay: true, role: 'player', appVisible: true, pull: 'off', hold: false, ask: false, hideShorts: false, originalAudio: false, appQueue: false, quality: 'auto', lyrics: false, returnDislike: false };
+    var config = { adBlock: true, bgPlay: true, speed: 1.0, pip: false, sponsorSkip: true, autoplay: true, role: 'player', appVisible: true, pull: 'off', hold: false, ask: false, hideShorts: false, originalAudio: false, appQueue: false, quality: 'auto', lyrics: false, returnDislike: false, endHold: '' };
     try {
         if (bridge && bridge.getConfig) {
             var initial = JSON.parse(String(bridge.getConfig()));
@@ -3532,13 +3532,57 @@
         if (!store || store === guardedMusicStore) return;
         var dispatch = store.dispatch;
         store.dispatch = function (action) {
-            if (config.hold && action && HELD_QUEUE_ACTIONS[action.type] === 1) {
-                holdStats.queueRefused++;
-                return action;
+            if (action && HELD_QUEUE_ACTIONS[action.type] === 1) {
+                if (config.hold) {
+                    holdStats.queueRefused++;
+                    return action;
+                }
+                if (endHeld()) {
+                    endHoldStats.queueRefused++;
+                    return action;
+                }
             }
             return dispatch.apply(this, arguments);
         };
         guardedMusicStore = store;
+    }
+
+    // "Play saved songs in the background" (the app's BackgroundSongsRule): with the app hidden,
+    // the next songs of YouTube Music's queue that the app has saved play in its own player. It
+    // takes over at the end of a song (config.endHold names it), so at that song's end YouTube
+    // Music must not move on: its queue's moves are dropped as while held (guardMusicQueue) and
+    // the page's own autoplay waits; the song simply ends here and the page reports it ended. The
+    // app then holds the page (config.hold) and plays the next song itself. Before the end, and
+    // for any other song, nothing changes. If the app lets go instead (endHold cleared while not
+    // held: the app came to the front, the next song is not saved after all), a song that ended
+    // meanwhile moves on now, as it would have.
+    var endHoldStats = { queueRefused: 0, ended: 0, released: 0, song: '' };
+    internals.endHold = function () {
+        return { endHold: config.endHold || '', held: endHeld(), queueRefused: endHoldStats.queueRefused,
+            ended: endHoldStats.ended, released: endHoldStats.released, song: endHoldStats.song };
+    };
+
+    // The song the app takes over at has ended here (its media element, or YouTube's player state 0).
+    function endHeld() {
+        if (!config.endHold || !isMusicSite() || !isPlayerRole()) return false;
+        if (playingVideoId() !== config.endHold) return false;
+        var v = hookedVideo || findVideo();
+        if (v && v.ended) return true;
+        var player = hookedPlayer || findPlayer();
+        var state = -2;
+        try { if (player && typeof player.getPlayerState === 'function') state = player.getPlayerState(); } catch (e) {}
+        return state === 0;
+    }
+
+    // endHold changed from [was]: the queue guard for a new song, or a song left ended moves on.
+    function noteEndHold(was) {
+        if (config.endHold) try { guardMusicQueue(); } catch (e) {}
+        if (!was || was === config.endHold || config.hold) return;
+        var v = hookedVideo || findVideo();
+        if (!v || !v.ended || playingVideoId() !== was || userPaused || adActive) return;
+        endHoldStats.released++;
+        if (hiddenForAutoplay()) scheduleAutoAdvance(v);
+        else next();
     }
 
     // Downloaded songs took over: whatever still plays here stops, through the player's own API
@@ -5542,6 +5586,13 @@
             reportState();
             // Shorts loop; the Shorts tab never moves on to other videos.
             if (!isPlayerRole()) return;
+            // The app plays the next song from its saved copy: the page stays on this one.
+            if (endHeld()) {
+                endHoldStats.ended++;
+                endHoldStats.song = playingVideoId();
+                cancelAutoAdvance();
+                return;
+            }
             if (config.appQueue && !isMusicSite()) waitForAppQueue(video);
             else if (hiddenForAutoplay()) scheduleAutoAdvance(video);
             else scheduleAutoplay();
@@ -5686,12 +5737,12 @@
     function scheduleAutoplay() {
         if (autoplayTimer) clearTimeout(autoplayTimer);
         // Held (downloaded songs play instead): the page stays on its song.
-        if (!config.autoplay || adActive || config.hold) return;
+        if (!config.autoplay || adActive || config.hold || endHeld()) return;
         var endedId = currentVideoId();
         autoplayTimer = setTimeout(function () {
             autoplayTimer = null;
             var v = findVideo();
-            if (config.autoplay && !adActive && !userPaused && !config.hold && currentVideoId() === endedId && v && v.ended) next();
+            if (config.autoplay && !adActive && !userPaused && !config.hold && !endHeld() && currentVideoId() === endedId && v && v.ended) next();
         }, AUTOPLAY_DELAY_MS);
     }
     var AUTOPLAY_DELAY_MS = 4000;
@@ -5771,7 +5822,7 @@
 
     function scheduleAutoAdvance(video) {
         cancelAutoAdvance();
-        if (adActive || userPaused || config.hold) return;
+        if (adActive || userPaused || config.hold || endHeld()) return;
         var id = playingVideoId();
         var music = isMusicSite();
         var info = nextByVideo[id];
@@ -5779,7 +5830,7 @@
         // video only with the app's Autoplay setting on.
         if (!config.autoplay && !music && !(info && info.inPlaylist)) return;
         function stillStuck() {
-            return playingVideoId() === id && video.ended && !userPaused && !adActive && !config.hold;
+            return playingVideoId() === id && video.ended && !userPaused && !adActive && !config.hold && !endHeld();
         }
         advanceTimers.push(setTimeout(function () {
             if (!stillStuck()) return;
@@ -6280,7 +6331,7 @@
         if (isPlayerRole()) {
             // Held: YouTube Music's queue stays put also on a page loaded while held, or whose
             // queue store came after the switch (returns at once once guarded).
-            if (config.hold) try { guardMusicQueue(); } catch (e) {}
+            if (config.hold || config.endHold) try { guardMusicQueue(); } catch (e) {}
             applyPendingSeek();
             if (lastAdvanceAt) resumeAfterAdvance(hookedVideo);
             startIfPending();
@@ -8818,6 +8869,7 @@
             var wasAdBlock = config.adBlock;
             var wasSeen = pageSeen();
             var wasHold = !!config.hold;
+            var wasEndHold = config.endHold || '';
             var wasSoundOnly = soundOnly();
             for (var key in next) {
                 if (Object.prototype.hasOwnProperty.call(next, key)) config[key] = next[key];
@@ -8838,6 +8890,8 @@
             // Downloaded songs took over: whatever still plays here stops (the app pauses too), and
             // YouTube Music stays on its song (holdPage).
             if (config.hold && !wasHold) holdPage();
+            // The app takes over at a song's end (or no longer does): see noteEndHold.
+            if ((config.endHold || '') !== wasEndHold) try { noteEndHold(wasEndHold); } catch (e) {}
             applyStyles();
             // The Ask setting turned on or off: the button comes or goes at once.
             if (document.body) try { markAskButton(); } catch (e) {}

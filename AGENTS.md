@@ -1759,6 +1759,43 @@ installs on a phone over USB.
   (YouTube Music's Autoplay off, an album's end) with the app's Autoplay on lets downloaded songs
   start after 10 s (`NOT_STARTING`); not changed. `MusicStandInVmTest` feeds such reports to the
   ViewModel.
+- **Play saved songs in the background** (27 Dec 2026, the owner's idea 1; `offline/BackgroundSongsRule.kt`
+  is the rule, Settings → Music & downloads, under "Keep next songs ready": `backgroundSavedSongs`,
+  off by default, in backups, greyed while the up-next cache is off). Measured: with the screen off
+  YouTube Music's page took 8-12 % of a core and ~10 MB a minute (Flow 2 %, the YouTube Music app
+  1.5 %) while the up-next cache already held the next songs. With the app hidden 15 s (not PiP),
+  a song playing on YouTube Music's page, no videos in the app's queue, no sleep timer to the end
+  and no stand-in, and the queue's next song saved (the cache, or an audio download), the ViewModel
+  arms that song (`pageEndHold` → shield.js `config.endHold`; one-second tick and visibility
+  changes, `armBackgroundSongs`) and makes the app's player ready with the run paused
+  (`OfflinePlayRequest(play = false)`; `OfflinePlayerController` handles requests and appends one
+  at a time under a `Mutex`, and a list only made ready never starts on an error). At the song's
+  end the page stays on it (`endHeld()`: its queue's SET_INDEX / SHIFT_AUTOPLAY_ITEMS dropped by
+  the hold's queue guard, the page's own autoplay skipped; before the end nothing changes), and the
+  report "ended" (or stopped within 2 s of the end, not by the user: `endOfArmedSong`) starts it
+  (`startBackgroundSongs`): the offline stand-in's machinery with `fallbackBackground`, source
+  OFFLINE first (the page is held: `config.hold`), then `endHold` cleared. Songs: strictly YouTube
+  Music's queue after the song, while each is saved (`savedRun`; never FallbackRule.order's extra
+  groups, and never the queue's last song, so the page always has one to continue with and an
+  album's end keeps YouTube Music's own autoplay). The cache is not frozen in this mode
+  (`refreshBackgroundUpNext` from the song the app plays), and songs saved later go on the list
+  (`offlineAppendRequests`). Back to the page (`returnFromBackground` → `continueOnPage`, shared
+  with `returnNow`: an in-page open of the queue's next song with `&list=`): at the end of the run,
+  at the end of the song playing once the app shows (`offlinePauseAtEnd` follows "hidden"), or at
+  Next with no saved song after it or with the app in front (hidden, Next goes to the next saved
+  song). Should the app let go without taking over (shown before the end, nothing saved after all),
+  a song left ended moves on by itself (`noteEndHold`). While the app's player plays the page rests:
+  `keepAlive` is already false for the OFFLINE source (`hasWebMedia`). Plays are recorded as the
+  stand-in's are (`isMusic`, `fromDownload`: play log, Recap, recommendations, history). The cache
+  now saves YouTube's Opus audio (`StreamChoice.cachePlan`, itag 251 WebM ~160 kbps, what the page
+  plays); user downloads keep `audioPlan` (.m4a). SponsorBlock's "Non-music part" set to Skip is
+  skipped in the app's player (hashed lookups per song, only while online; `offlineSkips`, player
+  messages at each part's start). Volume levelling is not done: YouTube's `loudnessDb` is only in a
+  song's own player response (NewPipe's streams do not carry it), so saved songs can sound louder
+  than the page's. Diagnostics: "Background saved songs: N played, last switch HH:mm (why back)";
+  logcat `Background saved songs: switched after <id> / back to YouTube Music (<why>)` (and "armed"
+  in test builds); shield.js `internals.endHold()`. Not yet checked on a phone: the gap at the
+  switch, and that the held page fetches nothing (Chromium's throttling).
 - **Downloads.** Stream URLs expire and some need the client's user agent; `RangeFetcher` and
   `OfflineDownloader` handle that. Do not reintroduce placeholder or sample-video fallbacks.
 - **Library sync** (`sync/`, Settings → Sync, December 2026). [sync/SPEC.md](sync/SPEC.md) is the

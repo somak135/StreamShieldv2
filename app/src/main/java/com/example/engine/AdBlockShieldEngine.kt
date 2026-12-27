@@ -72,7 +72,13 @@ object AdBlockShieldEngine {
          * the floating card or under the mini-player: it may show its own chips on the video
          * (SponsorBlock's Skip and Undo), which the app's banner stands in for otherwise.
          */
-        pageFull: Boolean = true
+        pageFull: Boolean = true,
+        /**
+         * The YouTube Music song at whose end the app's own player takes over with saved songs
+         * ("Play saved songs in the background", BackgroundSongsRule): the page stays on it when
+         * it ends. "" when none. Only the player page.
+         */
+        endHold: String = ""
     ): String {
         // Only the player page plays in the background, in PiP and with the app's speed; the
         // Shorts tab plays only while it is on screen, at YouTube's own speed.
@@ -99,6 +105,7 @@ object AdBlockShieldEngine {
             .put("returnDislike", prefs.returnDislikeEnabled && (player || shorts))
             .put("autoplay", prefs.autoplayEnabled && !shorts)
             .put("hold", hold && player)
+            .put("endHold", if (player) endHold else "")
             // "Ask about this video" on: the player page shows the ✦ button under videos.
             .put("ask", prefs.askEnabled && player)
             // "Synced lyrics" on: YouTube Music's page names each song's Lyrics tab (onLyricsInfo).

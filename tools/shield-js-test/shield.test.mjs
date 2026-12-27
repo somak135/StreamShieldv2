@@ -5495,6 +5495,84 @@ console.log('Held: YouTube Music stays on its song, a real tap ends the hold');
 }
 
 // ---------------------------------------------------------------------------------------------
+console.log('Background saved songs: the page stays on the song whose end the app takes over (config.endHold)');
+{
+    const addStore = (page) => page.evaluate(() => {
+        window.__queueLog = [];
+        const store = { dispatch(a) { window.__queueLog.push(a.type); return a; }, getState() { return {}; } };
+        const app = document.createElement('ytmusic-app');
+        app.inst = { queue: { store } };
+        document.body.appendChild(app);
+        window.__ytmStore = store;
+    });
+    const moves = (page) => page.evaluate(() => {
+        window.__queueLog = [];
+        window.__ytmStore.dispatch({ type: 'SHIFT_AUTOPLAY_ITEMS', payload: [] });
+        window.__ytmStore.dispatch({ type: 'SET_INDEX', payload: 3 });
+        window.__ytmStore.dispatch({ type: 'SET_IS_PLAYING', payload: false });
+        return window.__queueLog.slice();
+    });
+    // YouTube Music's song played to its end with the app hidden.
+    const toEnd = async (config) => {
+        const opened = await openWatchPage(Object.assign({ appVisible: false }, config), 'https://music.youtube.com/watch?v=abc123def45');
+        await addStore(opened.page);
+        await opened.page.evaluate(async () => {
+            window.__streamShield.internals.setAdvanceDelays(300, 800);
+            await document.querySelector('video').play();
+        });
+        await sleep(300);
+        // Before the end the queue moves as usual (a radio's next songs come in).
+        const playingMoves = await moves(opened.page);
+        await opened.page.evaluate(() => { const v = document.querySelector('video'); v.currentTime = v.duration - 0.3; });
+        await opened.page.waitForFunction(() => document.querySelector('video').ended, null, { timeout: 5000 });
+        await sleep(1500);
+        const endMoves = await moves(opened.page);
+        const r = await opened.page.evaluate(() => {
+            const s = window.__bridgeLog.filter((e) => e[0] === 'state');
+            return { next: window.__nextCalls, e: window.__streamShield.internals.endHold(), last: s.length ? s[s.length - 1][1] : null };
+        });
+        return Object.assign(r, { playingMoves, endMoves, opened });
+    };
+
+    const free = await toEnd({});
+    check('no endHold: the page moves on by itself at the song\'s end (its queue too)',
+        free.next === 1 && free.endMoves.join() === 'SHIFT_AUTOPLAY_ITEMS,SET_INDEX,SET_IS_PLAYING', free);
+    await free.opened.context.close();
+
+    const held = await toEnd({ endHold: 'abc123def45' });
+    check('endHold on the song: before its end YouTube Music\'s queue moves as usual',
+        held.playingMoves.join() === 'SHIFT_AUTOPLAY_ITEMS,SET_INDEX,SET_IS_PLAYING', held.playingMoves);
+    check('endHold on the song: at its end the page does not move on (no next track, its queue moves dropped) and reports it ended',
+        held.next === 0 && held.endMoves.join() === 'SET_IS_PLAYING' && held.e.held && held.e.ended === 1 && held.e.queueRefused === 2 &&
+        held.last && held.last.ended === true && held.last.videoId === 'abc123def45', held);
+    // The app switches: it holds the page (downloads play), then lets go of the end; nothing moves.
+    await held.opened.page.evaluate(() => window.__streamShield.setConfig({ hold: true }));
+    await held.opened.page.evaluate(() => window.__streamShield.setConfig({ endHold: '' }));
+    await sleep(1500);
+    const switched = await held.opened.page.evaluate(() => ({ next: window.__nextCalls, e: window.__streamShield.internals.endHold() }));
+    check('... the app holds the page, then lets go of the end: the page still does not move on', switched.next === 0 && switched.e.released === 0, switched);
+    await held.opened.context.close();
+
+    // The app lets go without taking over (it came to the front, the next song was not saved after all).
+    const released = await toEnd({ endHold: 'abc123def45' });
+    await released.opened.page.evaluate(() => window.__streamShield.setConfig({ endHold: '' }));
+    await sleep(1500);
+    const after = await released.opened.page.evaluate(() => ({ next: window.__nextCalls, e: window.__streamShield.internals.endHold() }));
+    check('endHold let go after the end without a hold: the page moves on as it would have', after.next === 1 && after.e.released === 1, after);
+    await released.opened.context.close();
+
+    const other = await toEnd({ endHold: 'zzzzzzzzzzz' });
+    check('endHold on another song: this one moves on as usual', other.next === 1 && other.e.queueRefused === 0, other);
+    await other.opened.context.close();
+
+    // The app's config carries endHold for the player page only.
+    const cfg = await toEnd({});
+    await cfg.opened.page.evaluate(() => window.__streamShield.setConfig({ endHold: 'abc123def45' }));
+    const c = await cfg.opened.page.evaluate(() => window.__streamShield.getConfig().endHold);
+    check('setConfig takes endHold', c === 'abc123def45', c);
+    await cfg.opened.context.close();
+}
+
 console.log('A song loaded again after the hold gets its Up next (YouTube Music\'s /next asked again)');
 {
     // YouTube Music's store (queue and song screen, as on the live site 2026-12-26), its network

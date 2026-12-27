@@ -52,6 +52,7 @@ import com.example.ui.screens.SettingsPage
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.recStatsLines
 import com.example.ui.screens.upNextInfoText
+import com.example.ui.screens.backgroundSongsInfoText
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -121,6 +122,7 @@ class SettingsScreenTest {
                     onSetSmartSize = {},
                     onRefreshSmart = {},
                     onToggleUpNextCache = { calls += "upNext" to it },
+                    onToggleBackgroundSavedSongs = { calls += "bgSongs" to it },
                     onExportBackup = {},
                     onToggleAutoBackup = {},
                     onChooseBackupFolder = {},
@@ -254,6 +256,28 @@ class SettingsScreenTest {
         compose.onNodeWithText(text).assertIsDisplayed()
         compose.onNodeWithText("OK").performClick()
         compose.onNodeWithText(text).assertDoesNotExist()
+    }
+
+    @Test
+    fun `background saved songs sit under Keep next songs ready, off by default, greyed while the cache is off`() {
+        assertFalse(ShieldPreferencesState().backgroundSavedSongs)
+        show(page = SettingsPage.MUSIC_DOWNLOADS)
+        scrollTo("setting_background_saved_songs_switch")
+        compose.onNodeWithTag("setting_background_saved_songs_switch").assertIsOff().performClick()
+        assertEquals(listOf("bgSongs" to true), calls)
+        val upNextTop = compose.onNodeWithTag("setting_up_next_cache_switch").getUnclippedBoundsInRoot().top
+        val rowTop = compose.onNodeWithTag("setting_background_saved_songs_switch").getUnclippedBoundsInRoot().top
+        assertTrue(rowTop > upNextTop)
+        compose.onNodeWithTag("setting_background_saved_songs_switch_learn_more").performClick()
+        compose.onNodeWithText(backgroundSongsInfoText()).assertIsDisplayed()
+        compose.onNodeWithText("OK").performClick()
+    }
+
+    @Test
+    fun `background saved songs cannot be turned on while Keep next songs ready is off`() {
+        show(preferences = ShieldPreferencesState(upNextCacheEnabled = false, backgroundSavedSongs = true), page = SettingsPage.MUSIC_DOWNLOADS)
+        scrollTo("setting_background_saved_songs_switch")
+        compose.onNodeWithTag("setting_background_saved_songs_switch").assertIsOff().assertIsNotEnabled()
     }
 
     @Test

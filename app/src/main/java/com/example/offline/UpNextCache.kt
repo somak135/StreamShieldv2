@@ -29,8 +29,10 @@ data class QueueSong(
 )
 
 /**
- * The up-next cache: the next [WINDOW] songs of YouTube Music's queue, downloaded (audio, normal
- * quality) while music plays, so they can play when the connection is gone. Separate from smart
+ * The up-next cache: the next [WINDOW] songs of YouTube Music's queue, downloaded (audio: Opus as
+ * the page plays it when there is one, [StreamChoice.cachePlan]) while music plays, so they can
+ * play when the connection is gone, or in the app's own player while it is hidden ("Play saved
+ * songs in the background", [BackgroundSongsRule]; it keeps topping up then). Separate from smart
  * downloads: a folder in the app's cache, not listed under Downloads, emptied when the app is
  * swiped away and whenever the app starts.
  *
@@ -177,7 +179,7 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
         return try {
             var info = NewPipeSupport.streamInfo(id)
             if (info.duration > MAX_SONG_SEC) return false
-            var plan = StreamChoice.audioPlan(NewPipeSupport.audioCandidates(info)) ?: return false
+            var plan = StreamChoice.cachePlan(NewPipeSupport.audioCandidates(info)) ?: return false
             val estimate = plan.estimatedBytes(info.duration)
             if (!makeRoom(estimate)) return false
             val ext = OfflineStorage.extension(plan.container, audioOnly = true)
@@ -191,7 +193,7 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
                 } catch (e: ExpiredUrlException) {
                     if (++attempt > 1) throw e
                     info = NewPipeSupport.streamInfo(id)
-                    plan = StreamChoice.audioPlan(NewPipeSupport.audioCandidates(info)) ?: return false
+                    plan = StreamChoice.cachePlan(NewPipeSupport.audioCandidates(info)) ?: return false
                     part.delete()
                 }
             }
@@ -235,6 +237,12 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
             remove(e.song.videoId)
         }
         return totalBytes() + bytes <= CAP_BYTES
+    }
+
+    /** Tests: [song] saved as [file], as a finished fetch leaves it. */
+    internal fun putForTests(song: QueueSong, file: File, mimeType: String = "audio/webm") {
+        entries[song.videoId] = Entry(song, file, file.length(), mimeType, System.currentTimeMillis(), queueNamed = true)
+        publish()
     }
 
     private fun evict(drop: (String) -> Boolean) {

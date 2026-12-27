@@ -64,6 +64,20 @@ object StreamChoice {
         return DownloadPlan(null, opus, Container.WEBM, audioLabel(opus))
     }
 
+    /**
+     * The up-next cache's copy of a song (offline.UpNextCache): YouTube's Opus audio (WebM, itag
+     * 251, about 160 kbps), which YouTube Music's page plays, when there is one, so a saved song
+     * played in the app's player ("Play saved songs in the background") sounds as it does there;
+     * else what [audioPlan] picks. User downloads keep [audioPlan] (.m4a).
+     */
+    fun cachePlan(audios: List<AudioCandidate>): DownloadPlan? {
+        val opus = audios.filter { it.container == Container.WEBM && (it.codec.isBlank() || "opus" in it.codec) }
+            .sortedWith(compareByDescending<AudioCandidate> { it.original }.thenByDescending { it.bitrate })
+            .firstOrNull()
+        if (opus != null) return DownloadPlan(null, opus, Container.WEBM, audioLabel(opus))
+        return audioPlan(audios)
+    }
+
     /** Video heights that can be downloaded with sound, highest first. */
     fun availableHeights(videos: List<VideoCandidate>, audios: List<AudioCandidate>): List<Int> =
         options(videos, audios).map { it.video!!.height }.distinct().sortedDescending()
