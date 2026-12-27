@@ -313,7 +313,6 @@ object ForYouRule {
     const val PIN_HOURS = 48
     const val MAX_PINNED = 4
     const val PIN_MAX_IMPRESSIONS = 2
-    const val SUBSCRIPTION_EVERY = 3
     const val CHANNEL_WINDOW = 20
     const val MAX_PER_WINDOW = 2
     const val MAX_LIST = 200

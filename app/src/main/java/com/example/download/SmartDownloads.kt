@@ -17,7 +17,6 @@ import com.example.data.OfflineItemEntity
 import com.example.data.OfflineOrigin
 import com.example.data.OfflineStatus
 import com.example.data.PlayEventEntity
-import com.example.data.SmartSection
 import com.example.data.StreamShieldDatabase
 import com.example.data.UserPreferencesRepository
 import kotlinx.coroutines.Dispatchers

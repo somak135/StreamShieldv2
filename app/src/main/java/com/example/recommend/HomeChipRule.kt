@@ -7,26 +7,25 @@ import kotlin.math.ln
  * YouTube's own topic pages (its Explore destinations) that return videos without an account.
  * Checked signed out on 3 Nov 2026 (US, English): Music 36 videos, Gaming 25, Live 63, News 204,
  * Podcasts 24 episodes, Sports 30, Learning 103, Fashion & Beauty 83. [params] as YouTube's own
- * links resolve them; [webPath] is the page on m.youtube.com; [categories] are the YouTube
- * categories (of videos you watch) that count for the page.
+ * links resolve them; [categories] are the YouTube categories (of videos you watch) that count
+ * for the page.
  */
 enum class YtPage(
     val label: String,
     val browseId: String,
     val params: String,
-    val webPath: String,
     val categories: Set<String>,
     /** Always a chip; the others only when you watch their categories (always in Explore). */
     val always: Boolean
 ) {
-    MUSIC("Music", "UC-9-kyTW8ZkZNDHQJ6FgpwQ", "", "/channel/UC-9-kyTW8ZkZNDHQJ6FgpwQ", setOf("Music"), true),
-    GAMING("Gaming", "UCOpNcN46UbXVtpKMrmU4Abg", "EgC4AQCSAwDyBgQKAjIA", "/gaming", setOf("Gaming"), true),
-    LIVE("Live", "UC4R8DWoMoI7CAwX8_LjQHig", "", "/channel/UC4R8DWoMoI7CAwX8_LjQHig", emptySet(), true),
-    NEWS("News", "UCYfdidRxbB8Qhf0Nx7ioOYw", "", "/channel/UCYfdidRxbB8Qhf0Nx7ioOYw", setOf("News & Politics"), true),
-    PODCASTS("Podcasts", "FEpodcasts_destination", "qgcCCAE=", "/podcasts", emptySet(), true),
-    SPORTS("Sports", "UCEgdi0XIXXZ-qJOFPf4JSKw", "", "/channel/UCEgdi0XIXXZ-qJOFPf4JSKw", setOf("Sports"), false),
-    LEARNING("Learning", "UCtFRv9O2AHqOZjjynzrv-xg", "", "/channel/UCtFRv9O2AHqOZjjynzrv-xg", setOf("Education", "Science & Technology"), false),
-    FASHION("Fashion & Beauty", "UCrpQ4p1Ql_hG8rKXIKM1MOQ", "", "/channel/UCrpQ4p1Ql_hG8rKXIKM1MOQ", emptySet(), false)
+    MUSIC("Music", "UC-9-kyTW8ZkZNDHQJ6FgpwQ", "", setOf("Music"), true),
+    GAMING("Gaming", "UCOpNcN46UbXVtpKMrmU4Abg", "EgC4AQCSAwDyBgQKAjIA", setOf("Gaming"), true),
+    LIVE("Live", "UC4R8DWoMoI7CAwX8_LjQHig", "", emptySet(), true),
+    NEWS("News", "UCYfdidRxbB8Qhf0Nx7ioOYw", "", setOf("News & Politics"), true),
+    PODCASTS("Podcasts", "FEpodcasts_destination", "qgcCCAE=", emptySet(), true),
+    SPORTS("Sports", "UCEgdi0XIXXZ-qJOFPf4JSKw", "", setOf("Sports"), false),
+    LEARNING("Learning", "UCtFRv9O2AHqOZjjynzrv-xg", "", setOf("Education", "Science & Technology"), false),
+    FASHION("Fashion & Beauty", "UCrpQ4p1Ql_hG8rKXIKM1MOQ", "", emptySet(), false)
 }
 
 /** An Explore entry: a topic page shown in the app like a chip, or a page that opens on YouTube. */
