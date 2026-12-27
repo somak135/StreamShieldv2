@@ -2389,6 +2389,118 @@ console.log('Next / previous / autoplay');
 }
 
 // ---------------------------------------------------------------------------------------------
+console.log('Previous after SponsorBlock skipped the start');
+{
+    const MODES = { music_offtopic: 'skip', sponsor: 'skip' };
+    // The page's own previous (Media Session), recording the time it saw: YouTube Music's player
+    // restarts a song past 5 s itself.
+    const setup = async (url, segs) => {
+        const opened = await openWatchPage({ sponsorModes: MODES }, url);
+        await opened.page.evaluate((segs) => {
+            window.__prevAt = [];
+            navigator.mediaSession.setActionHandler('previoustrack', function () {
+                window.__prevCalls++;
+                window.__prevAt.push(document.querySelector('video').currentTime);
+            });
+            window.__streamShield.setSponsorSegments('abc123def45', segs);
+            const v = document.querySelector('video');
+            // Into the start (a seek, so the skip comes even before playback does).
+            v.currentTime = 0.1;
+            // Not awaited: a play() that stays pending must not hold the test up.
+            v.play().catch(() => {});
+        }, segs);
+        // Playing past the skipped start (a slow start is played again).
+        await opened.page.waitForFunction(() => {
+            const v = document.querySelector('video');
+            if (v.paused) v.play().catch(() => {});
+            return v.currentTime >= 4.9;
+        }, null, { timeout: 10000, polling: 200 }).catch(() => {});
+        return opened;
+    };
+    const prev = (page) => page.evaluate(() => {
+        const r = window.__streamShield.previous();
+        return { r, calls: window.__prevCalls, at: (window.__prevAt || []).slice(), t: document.querySelector('video').currentTime,
+            start: window.__streamShield.internals.previousStart() };
+    });
+
+    // A non-music part from 0:00 skipped (to 0:12): 1 s after where it landed.
+    let { context, page } = await setup('https://m.youtube.com/watch?v=abc123def45', [{ s: 0, e: 12, c: 'music_offtopic', a: 'skip', id: 'nm' }]);
+    await sleep(1000);
+    let r = await prev(page);
+    check('previous() within 5 s after a skipped start goes to the track before (the time put back to 0 for the page\'s own previous)',
+        r.r === 'mediaSession' && r.calls === 1 && r.at[0] < 1 && r.start.id === 'abc123def45' && Math.abs(r.start.at - 11.5) < 0.6, r);
+    // Later in the song (8 s after the landing point): it restarts, as always.
+    await page.evaluate(() => { document.querySelector('video').currentTime = 20; });
+    await sleep(300);
+    r = await prev(page);
+    check('previous() later in the song still restarts it (the skip lands again)', r.r === 'restart' && r.calls === 1, r);
+    await sleep(800);
+    check('... and the restarted song skips its start again', (await page.evaluate(() => document.querySelector('video').currentTime)) >= 11);
+    await context.close();
+
+    // Parts in a row from the start (0-5, then 5-12): the start is where the last one landed.
+    ({ context, page } = await setup('https://m.youtube.com/watch?v=abc123def45', [
+        { s: 0, e: 5, c: 'music_offtopic', a: 'skip', id: 'a' }, { s: 5.2, e: 12, c: 'sponsor', a: 'skip', id: 'b' }]));
+    // The second part from where the first landed (a seek into it if playback has not got there).
+    await page.waitForFunction(() => window.__streamShield.internals.previousStart().at >= 4.9, null, { timeout: 5000 }).catch(() => {});
+    await page.evaluate(() => { const v = document.querySelector('video'); if (v.currentTime < 11) v.currentTime = 5.3; });
+    await page.waitForFunction(() => window.__streamShield.internals.previousStart().at >= 11.9, null, { timeout: 5000 }).catch(() => {});
+    await sleep(1000);
+    r = await prev(page);
+    check('parts skipped in a row from the start count as one start', r.r === 'mediaSession' && r.calls === 1 && Math.abs(r.start.at - 11.5) < 0.6, r);
+    await context.close();
+
+    // A part skipped in the middle (3-8 s) is not the start: past 5 s Previous restarts.
+    ({ context, page } = await openWatchPage({ sponsorModes: MODES }));
+    await page.evaluate(() => {
+        window.__streamShield.setSponsorSegments('abc123def45', [{ s: 3, e: 8, c: 'sponsor', a: 'skip', id: 'mid' }]);
+        const v = document.querySelector('video');
+        v.currentTime = 3.2;
+        v.play().catch(() => {});
+    });
+    await page.waitForFunction(() => document.querySelector('video').currentTime >= 8, null, { timeout: 5000 }).catch(() => {});
+    await sleep(300);
+    r = await prev(page);
+    check('a part skipped after the start: Previous past 5 s restarts', r.r === 'restart' && r.calls === 0 && r.start.id === '', r);
+    await context.close();
+
+    // YouTube Music's own Previous button: its handler restarts a song past 5 s by the player's
+    // own time, which a seek changes only later, so a click right after a skipped start is the
+    // app's previous instead (the page's Media Session previous, the time put back to 0).
+    ({ context, page } = await setup('https://music.youtube.com/watch?v=abc123def45', [{ s: 0, e: 12, c: 'music_offtopic', a: 'skip', id: 'nm' }]));
+    await page.evaluate(() => {
+        window.__buttonAt = [];
+        const b = document.createElement('yt-icon-button');
+        b.className = 'previous-button style-scope ytmusic-player-controls';
+        b.style.cssText = 'display:block;position:fixed;top:0;left:0;width:48px;height:48px;z-index:99999;background:#888';
+        b.addEventListener('click', () => { window.__buttonAt.push(document.querySelector('video').currentTime); });
+        document.body.appendChild(b);
+    });
+    await sleep(1000);
+    await page.click('.previous-button');
+    const early = await page.evaluate(() => ({ button: window.__buttonAt.slice(), calls: window.__prevCalls, at: window.__prevAt.slice(),
+        taps: window.__streamShield.internals.previousStart().buttonTaps }));
+    check("YouTube Music's own Previous within 5 s after a skipped start goes to the song before (the app's previous, not its restart)",
+        early.button.length === 0 && early.calls === 1 && early.at[0] < 1 && early.taps === 1, early);
+    await page.waitForFunction(() => document.querySelector('video').currentTime >= 11, null, { timeout: 3000 }).catch(() => {});
+    await page.evaluate(() => { document.querySelector('video').currentTime = 22; });
+    await sleep(300);
+    await page.click('.previous-button');
+    const late = await page.evaluate(() => ({ button: window.__buttonAt.slice(), calls: window.__prevCalls }));
+    check("... and later in the song the click is YouTube Music's own (it restarts)", late.button.length === 1 && late.button[0] >= 21 && late.calls === 1, late);
+    await context.close();
+
+    // Undone: the start is heard, Previous counts from the video's own start again.
+    ({ context, page } = await setup('https://m.youtube.com/watch?v=abc123def45', [{ s: 0, e: 12, c: 'music_offtopic', a: 'skip', id: 'nm' }]));
+    const undone = await page.evaluate(() => {
+        window.__streamShield.sponsorUndo('nm');
+        return window.__streamShield.internals.previousStart();
+    });
+    check('an undone start: Previous counts from 0:00 again', undone.id === '', undone);
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
 console.log('Feed previews on m.youtube.com');
 {
     // Outside a watch page (here YouTube's home page) YouTube plays feed items as muted
@@ -5177,6 +5289,155 @@ console.log('Held: YouTube Music stays on its song, a real tap ends the hold');
     const lateGuard = await page.evaluate(() => window.__streamShield.internals.hold());
     check('loaded while held: the queue store found later is guarded too',
         lateGuard.queueGuard && (await queueMoves(page)).join() === 'SET_IS_PLAYING', lateGuard);
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log('A song loaded again after the hold gets its Up next (YouTube Music\'s /next asked again)');
+{
+    // YouTube Music's store (queue and song screen, as on the live site 2026-12-26), its network
+    // manager (fetch('/next', request) -> the answer) and a song that failed while held.
+    const ID = 'abc123def45';
+    const setup = async (opts = {}) => {
+        const opened = await openWatchPage({}, 'https://music.youtube.com/watch?v=' + ID + '&list=RDAMVMother000001');
+        await opened.page.evaluate(({ ID, opts }) => {
+            window.__actions = [];
+            window.__asked = [];
+            window.__navigations = 0;
+            const item = (id, index) => ({ playlistPanelVideoRenderer: { videoId: id, navigationEndpoint: { watchEndpoint: {
+                videoId: id, playlistId: 'RDAMVMother000001', index, params: 'OAHyAQIIAQ%3D%3D',
+                watchEndpointMusicSupportedConfigs: { watchEndpointMusicConfig: { musicVideoType: 'MUSIC_VIDEO_TYPE_OMV' } } } } } });
+            // What YouTube Music shows while it waits: no trackingParams.
+            const state = {
+                queue: { items: [item('before00001', 0), item(ID, 1), item('after000001', 2)], selectedItemIndex: 1 },
+                playerPage: { playerPageWatchNextResponse: opts.answered
+                    ? { trackingParams: 'x', currentVideoEndpoint: { watchEndpoint: { videoId: ID } }, contents: {} }
+                    : { currentVideoEndpoint: { watchEndpoint: { videoId: ID } }, contents: {} } }
+            };
+            const store = {
+                dispatch(a) {
+                    window.__actions.push(a.type);
+                    if (a.type === 'SET_PLAYER_PAGE_WATCH_NEXT_RESPONSE') state.playerPage = Object.assign({}, state.playerPage, { playerPageWatchNextResponse: a.payload });
+                    if (a.type === 'SET_PLAYER_PAGE_TABS') state.playerPage = Object.assign({}, state.playerPage, { playerPageTabs: a.payload });
+                    return a;
+                },
+                getState() { return state; }
+            };
+            let fails = opts.fails || 0;
+            const networkManager = {
+                fetch(path, req) {
+                    window.__asked.push({ path, req: JSON.parse(JSON.stringify(req)) });
+                    if (fails > 0) { fails--; return Promise.reject(new Error('net::ERR_INTERNET_DISCONNECTED')); }
+                    return Promise.resolve({ trackingParams: 't', currentVideoEndpoint: { watchEndpoint: { videoId: req.videoId } },
+                        playerOverlays: { playerOverlayRenderer: {} },
+                        contents: { singleColumnMusicWatchNextResultsRenderer: { metadataScreen: { m: 1 },
+                            tabbedRenderer: { watchNextTabbedResultsRenderer: { tabs: [{ tabRenderer: {} }, { tabRenderer: {} }, { tabRenderer: {} }] } } } } });
+                }
+            };
+            const app = document.createElement('ytmusic-app');
+            app.inst = { queue: { store }, networkManager };
+            app.addEventListener('yt-navigate', () => { window.__navigations++; });
+            document.body.appendChild(app);
+            window.__state = state;
+            window.__loads = [];
+            const p = document.getElementById('movie_player');
+            p.getPlayerState = () => (document.querySelector('video').readyState === 0 ? -1 : 1);
+            p.loadVideoById = (a) => { window.__loads.push(a); };
+            window.__streamShield.internals.setWatchNextTimes(150, 300);
+            window.__streamShield.setConfig({ hold: true });
+            const v = document.querySelector('video');
+            v.removeAttribute('src');
+            v.load();
+        }, { ID, opts });
+        return opened;
+    };
+    const result = (page) => page.evaluate(() => ({
+        loads: window.__loads, asked: window.__asked, actions: window.__actions.slice(), navigations: window.__navigations,
+        fix: window.__streamShield.internals.watchNextFix(),
+        tabs: (window.__state.playerPage.playerPageTabs || []).length
+    }));
+
+    // The app's return: the song is loaded again where the downloaded one was.
+    let { context, page } = await setup();
+    const answer = await page.evaluate((id) => window.__streamShield.openInPage('https://music.youtube.com/watch?v=' + id + '&list=RDAMVMother000001&t=83'), ID);
+    await page.waitForFunction(() => window.__streamShield.internals.watchNextFix().last === 'filled', null, { timeout: 3000 }).catch(() => {});
+    let r = await result(page);
+    check('a song loaded again: YouTube Music\'s /next for it is asked once, with the queue item\'s own endpoint',
+        answer === 'same' && r.loads.length === 1 && r.loads[0].startSeconds === 83 && r.asked.length === 1 && r.asked[0].path === '/next' &&
+        r.asked[0].req.videoId === ID && r.asked[0].req.playlistId === 'RDAMVMother000001' && r.asked[0].req.index === 1 &&
+        r.asked[0].req.params === 'OAHyAQIIAQ%3D%3D' && r.asked[0].req.enablePersistentPlaylistPanel === true &&
+        !('watchEndpointMusicSupportedConfigs' in r.asked[0].req), r);
+    check('... the answer goes to the song screen as YouTube Music\'s queue service hands it on (tabs filled)',
+        r.actions.join() === 'SET_PLAYER_PAGE_WATCH_NEXT_RESPONSE,SET_PLAYER_OVERLAY,SET_PLAYER_PAGE_WATCH_NEXT_METADATA,SET_PLAYER_PAGE_TABS,SET_PLAYER_PAGE_TABS_CONTENT' &&
+        r.tabs === 3 && r.fix.filled === 1, r);
+    check('... without touching the queue or navigating (the song is not started again)',
+        !r.actions.some((a) => /INDEX|ITEMS|QUEUE/.test(a)) && r.navigations === 0 && r.loads.length === 1, r);
+    // Its player knows it as a lone video: the app's next / previous press YouTube Music's own
+    // buttons (they go through its queue).
+    const buttons = await page.evaluate(() => {
+        window.__pressed = [];
+        const bar = document.createElement('ytmusic-player-bar');
+        ['previous-button', 'next-button'].forEach((c) => {
+            const b = document.createElement('yt-icon-button');
+            b.className = c;
+            b.addEventListener('click', () => window.__pressed.push(c));
+            bar.appendChild(b);
+        });
+        document.body.appendChild(bar);
+        // The app's WebView has no Media Session API (navigator.mediaSession is undefined there).
+        navigator.mediaSession.setActionHandler('nexttrack', null);
+        navigator.mediaSession.setActionHandler('previoustrack', null);
+        window.__nextCalls = 0;
+        window.__prevCalls = 0;
+        const n = window.__streamShield.next();
+        const p = window.__streamShield.previous();
+        return { n, p, pressed: window.__pressed.slice(), media: window.__nextCalls + window.__prevCalls };
+    });
+    check("... and the app's next / previous on it press YouTube Music's own buttons",
+        buttons.n === 'button' && buttons.p === 'button' && buttons.pressed.join() === 'next-button,previous-button', buttons);
+    await page.evaluate(() => history.pushState({}, '', '/watch?v=another0001'));
+    const later = await page.evaluate(() => { window.__pressed = []; return { n: window.__streamShield.next(), pressed: window.__pressed.length }; });
+    check('... but not once another song is shown', later.n !== 'button' && later.pressed === 0, later);
+    await context.close();
+
+    // The connection is still coming back: asked again a few seconds later.
+    ({ context, page } = await setup({ fails: 1 }));
+    await page.evaluate(() => window.__streamShield.play());
+    await page.waitForFunction(() => window.__streamShield.internals.watchNextFix().last === 'filled', null, { timeout: 3000 }).catch(() => {});
+    r = await result(page);
+    check('the app\'s play() on such a song: a failed /next is asked again, then filled',
+        r.loads.length === 1 && r.asked.length === 2 && r.fix.failed === 1 && r.fix.filled === 1 && r.tabs === 3, r);
+    await context.close();
+
+    // YouTube Music's own answer came: nothing asked.
+    ({ context, page } = await setup({ answered: true }));
+    await page.evaluate(() => window.__streamShield.play());
+    await sleep(600);
+    r = await result(page);
+    check('the song screen has its answer already: nothing asked', r.loads.length === 1 && r.asked.length === 0 && r.fix.last === 'came by itself', r);
+    await context.close();
+
+    // Another song by the time of the check: nothing asked.
+    ({ context, page } = await setup());
+    await page.evaluate(() => { window.__streamShield.play(); history.pushState({}, '', '/watch?v=another0001'); });
+    await sleep(600);
+    r = await result(page);
+    check('moved on to another song before the check: nothing asked', r.asked.length === 0 && r.fix.last === 'moved on', r);
+    await context.close();
+
+    // A song played as usual (never held, its media there): nothing loaded, nothing asked.
+    ({ context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=' + ID));
+    await page.evaluate(() => {
+        window.__asked = [];
+        const app = document.createElement('ytmusic-app');
+        app.inst = { queue: { store: { dispatch: (a) => a, getState: () => ({}) } },
+            networkManager: { fetch(path) { window.__asked.push(path); return Promise.resolve({}); } } };
+        document.body.appendChild(app);
+        window.__streamShield.internals.setWatchNextTimes(150, 300);
+        window.__streamShield.play();
+    });
+    await sleep(500);
+    check('a song played as usual: nothing asked', (await page.evaluate(() => window.__asked.length)) === 0);
     await context.close();
 }
 
