@@ -2856,14 +2856,7 @@
     var MUSIC_POPUPS = 'ytmusic-popup-container tp-yt-iron-dropdown, tp-yt-paper-dialog, ytmusic-dialog, ' +
         '[role="dialog"], [aria-modal="true"]';
 
-    function shownOnScreen(el) {
-        if (!el || !el.getBoundingClientRect) return false;
-        var r = el.getBoundingClientRect();
-        if (r.width < 1 || r.height < 1) return false;
-        var cs = getComputedStyle(el);
-        return cs.display !== 'none' && cs.visibility !== 'hidden' && el.getAttribute('aria-hidden') !== 'true';
-    }
-
+    // shownOnScreen is the play/pause tap fix's (section 4, below): at least 8 px, not faded out.
     function musicPopupOpen() {
         var list = document.querySelectorAll(MUSIC_POPUPS);
         for (var i = 0; i < list.length; i++) if (shownOnScreen(list[i])) return true;
@@ -6793,7 +6786,6 @@
     // ui/components/Sparkle.kt; a unit test keeps them equal).
     var ASK_ID = 'ss-ask-button';
     var ASK_ICON = 'M12 2Q13 11 22 12Q13 13 12 22Q11 13 2 12Q11 11 12 2Z';
-    var SVG_NS = 'http://www.w3.org/2000/svg';
 
     // Its look (the owner's choice, December 2026), so it stands out among YouTube's outline
     // icons as YouTube marks its own AI buttons (a sparkle on a soft gradient wash):
