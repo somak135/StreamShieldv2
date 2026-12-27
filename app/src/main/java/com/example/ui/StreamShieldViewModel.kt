@@ -1430,6 +1430,15 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     val networkOnline: StateFlow<Boolean> get() = network.online
     private val upNext = UpNextCache(application, viewModelScope)
     val upNextStats: StateFlow<UpNextCache.Stats> = upNext.stats
+
+    /**
+     * Volume levelling of a song the app's player plays (loudness above YouTube Music's target,
+     * volume): only songs saved for later ([UpNextCache], as YouTube Music's page would play them);
+     * null (volume 1) for the user's own downloads and songs whose loudness is not known. Any
+     * thread (the offline player asks while building its list off the main thread).
+     */
+    fun savedSongLevelling(item: OfflineItemEntity): Pair<Double, Float>? =
+        if (item.origin == UpNextCache.ORIGIN) upNext.levelling(item.videoId) else null
     @Volatile
     private var upcoming: Upcoming? = null
     /** YouTube Music songs played before the current one, newest first. */
