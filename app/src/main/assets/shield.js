@@ -3627,10 +3627,16 @@
     }
 
     // A song stuck that way because of the hold: held now ([wasHold]) or the song held at the
-    // switch (holdStats.song), so a song merely still loading is not loaded again.
+    // switch (holdStats.song), so a song merely still loading is not loaded again. Nor is a song
+    // just loaded again (songReloaded): until /player answers it still looks stuck, and the app's
+    // play() right after its open ('same') would load it a second time, from 0:00.
+    var SONG_RELOAD_QUIET_MS = 5000;
+    var songReloaded = { id: '', at: 0 };
     function heldSongStuck(wasHold) {
         var id = currentVideoId();
-        return !!id && (wasHold || id === holdStats.song) && musicSongStuck();
+        if (!id) return false;
+        if (songReloaded.id === id && Date.now() - songReloaded.at < SONG_RELOAD_QUIET_MS) return false;
+        return (wasHold || id === holdStats.song) && musicSongStuck();
     }
 
     // Play for the app's commands: a song stuck after the hold is loaded again where it was.
@@ -3648,6 +3654,7 @@
         var args = { videoId: id };
         if (startSec > 0) args.startSeconds = startSec;
         try { player.loadVideoById(args); } catch (e) { return false; }
+        songReloaded = { id: id, at: Date.now() };
         songLoadedInPlace = id;
         ensureMusicWatchNext(id);
         return true;
@@ -3668,7 +3675,7 @@
     var WATCH_NEXT_CHECK_MS = 1500;
     var WATCH_NEXT_RETRY_MS = 5000;
     var WATCH_NEXT_TRIES = 4;
-    var watchNextFix = { id: '', tries: 0, timer: 0, asked: 0, filled: 0, failed: 0, last: '' };
+    var watchNextFix = { id: '', tries: 0, timer: 0, waitOnline: false, asked: 0, filled: 0, failed: 0, last: '' };
     internals.watchNextFix = function () {
         return { id: watchNextFix.id, tries: watchNextFix.tries, asked: watchNextFix.asked, filled: watchNextFix.filled,
             failed: watchNextFix.failed, last: watchNextFix.last };
@@ -3683,8 +3690,18 @@
         if (watchNextFix.timer) clearTimeout(watchNextFix.timer);
         watchNextFix.id = id;
         watchNextFix.tries = 0;
+        watchNextFix.waitOnline = false;
         watchNextFix.timer = setTimeout(checkMusicWatchNext, WATCH_NEXT_CHECK_MS);
+        if (!watchNextOnlineHooked) {
+            watchNextOnlineHooked = true;
+            window.addEventListener('online', function () {
+                if (!watchNextFix.waitOnline || watchNextFix.timer) return;
+                watchNextFix.waitOnline = false;
+                watchNextFix.timer = setTimeout(checkMusicWatchNext, WATCH_NEXT_CHECK_MS);
+            });
+        }
     }
+    var watchNextOnlineHooked = false;
 
     // The renderer of a queue item (a plain one, or the song side of a song / video pair).
     function queueItemRenderer(item) {
@@ -3721,7 +3738,13 @@
         var net = inst && inst.networkManager;
         if (!store || !net || typeof net.fetch !== 'function') { watchNextFix.last = 'no YouTube Music api'; return; }
         if (musicWatchNextHas(store, id)) { watchNextFix.last = 'came by itself'; return; }
-        if (navigator.onLine === false) return retryMusicWatchNext('offline');
+        // Offline: nothing is asked until the connection is back (the 'online' event), rather
+        // than waking every few seconds for as long as it stays gone.
+        if (navigator.onLine === false) {
+            watchNextFix.last = 'offline';
+            watchNextFix.waitOnline = true;
+            return;
+        }
         // The queue item's own endpoint (its list, place and params), as YouTube Music asks.
         var req = { enablePersistentPlaylistPanel: true, tunerSettingValue: 'AUTOMIX_SETTING_NORMAL', isAudioOnly: true, videoId: id };
         try {
@@ -5009,17 +5032,32 @@
     // just before its click handler still restarted it, on the emulator 2026-12-26). So a real
     // click there within the first seconds after a skipped start is the app's Previous instead
     // (stopped at window capture, before YouTube Music's handler); any other click is left to it.
+    // A finger's tap is taken at its first event that ends it (pointerup, then touchend): YouTube
+    // Music's buttons can act on the touch's end, before the click (see the hold tap). The rest of
+    // that tap (touchend, click) is swallowed too, so the page's own previous never follows.
+    var PREVIOUS_TAP_REST_MS = 800;
+    var previousTakenUntil = 0;
     (function installPreviousButtonTakeover() {
         if (isBrowsePage()) return;
-        window.addEventListener('click', function (e) {
+        var takeOver = function (e) {
             if (!e.isTrusted || !isMusicSite() || !isPlayerRole()) return;
             var t = e.target;
             if (!t || t.nodeType !== 1 || typeof t.closest !== 'function' || !t.closest('.previous-button')) return;
-            if (!previousNeedsRewind(findVideo())) return;
+            var rest = Date.now() < previousTakenUntil;
+            if (!rest && !previousNeedsRewind(findVideo())) return;
             e.stopImmediatePropagation();
+            if (e.cancelable) e.preventDefault();
+            if (rest) {
+                if (e.type === 'click') previousTakenUntil = 0;
+                return;
+            }
+            previousTakenUntil = e.type === 'click' ? 0 : Date.now() + PREVIOUS_TAP_REST_MS;
             previousButtonTaps++;
             previous();
-        }, true);
+        };
+        ['pointerup', 'touchend', 'click'].forEach(function (type) {
+            window.addEventListener(type, takeOver, { capture: true, passive: false });
+        });
     })();
 
     function setSponsorMuted(video, muted) {
@@ -5848,7 +5886,11 @@
         var start = linkStartSeconds(target.searchParams.get('t') || target.searchParams.get('start'));
         // This song failed while the connection was gone (downloaded songs stood in): loaded again
         // through the player, from the time asked for; the app then plays it as a song shown here.
-        if (id === currentVideoId() && !(openWatch && openWatch.id === id) && musicSongStuck() && reloadStuckSong(id, start)) {
+        // Only the song held at the switch (heldSongStuck): one merely still fetching its /player
+        // (a full page load, the warm-up) is left to finish. A list in the address is not
+        // compared: the app's return names the stand-in queue's list, which the address may lack,
+        // and a navigation cannot load a stuck song.
+        if (id === currentVideoId() && !(openWatch && openWatch.id === id) && heldSongStuck(false) && reloadStuckSong(id, start)) {
             userPaused = false;
             return 'same';
         }

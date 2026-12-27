@@ -2402,8 +2402,8 @@ console.log('Previous after SponsorBlock skipped the start');
     const MODES = { music_offtopic: 'skip', sponsor: 'skip' };
     // The page's own previous (Media Session), recording the time it saw: YouTube Music's player
     // restarts a song past 5 s itself.
-    const setup = async (url, segs) => {
-        const opened = await openWatchPage({ sponsorModes: MODES }, url);
+    const setup = async (url, segs, contextOptions = {}) => {
+        const opened = await openWatchPage({ sponsorModes: MODES }, url, '', contextOptions);
         await opened.page.evaluate((segs) => {
             window.__prevAt = [];
             navigator.mediaSession.setActionHandler('previoustrack', function () {
@@ -2496,6 +2496,29 @@ console.log('Previous after SponsorBlock skipped the start');
     await page.click('.previous-button');
     const late = await page.evaluate(() => ({ button: window.__buttonAt.slice(), calls: window.__prevCalls }));
     check("... and later in the song the click is YouTube Music's own (it restarts)", late.button.length === 1 && late.button[0] >= 21 && late.calls === 1, late);
+    await context.close();
+
+    // A finger's tap, on a button that acts at the touch's end (before the click): taken over
+    // there, and the rest of the tap does not reach the button either.
+    ({ context, page } = await setup('https://music.youtube.com/watch?v=abc123def45', [{ s: 0, e: 12, c: 'music_offtopic', a: 'skip', id: 'nm' }], { hasTouch: true }));
+    await page.evaluate(() => {
+        window.__buttonAt = [];
+        const b = document.createElement('yt-icon-button');
+        b.className = 'previous-button style-scope ytmusic-player-controls';
+        b.style.cssText = 'display:block;position:fixed;top:0;left:0;width:48px;height:48px;z-index:99999;background:#888';
+        const act = (e) => { window.__buttonAt.push(e.type + '@' + document.querySelector('video').currentTime); };
+        b.addEventListener('touchend', act);
+        b.addEventListener('pointerup', act);
+        b.addEventListener('click', act);
+        document.body.appendChild(b);
+    });
+    await sleep(1000);
+    await page.touchscreen.tap(24, 24);
+    await sleep(300);
+    const touched = await page.evaluate(() => ({ button: window.__buttonAt.slice(), calls: window.__prevCalls, at: window.__prevAt.slice(),
+        taps: window.__streamShield.internals.previousStart().buttonTaps }));
+    check("a finger's tap on YouTube Music's Previous within 5 s after a skipped start: the app's previous once, nothing reaches the button",
+        touched.button.length === 0 && touched.calls === 1 && touched.at[0] < 1 && touched.taps === 1, touched);
     await context.close();
 
     // Undone: the start is heard, Previous counts from the video's own start again.
@@ -5303,10 +5326,27 @@ console.log('Held: YouTube Music stays on its song, a real tap ends the hold');
     });
     const fine = await page.evaluate(() => window.__streamShield.openInPage('https://music.youtube.com/watch?v=abc123def45'));
     check('a song with its media: "same", not loaded again', fine === 'same' && (await page.evaluate(() => window.__loads.length)) === 0, fine);
+    // Still fetching its media but never held (a full page load): left to finish.
     await page.evaluate(() => { const v = document.querySelector('video'); v.removeAttribute('src'); v.load(); });
+    const loading = await page.evaluate(() => window.__streamShield.openInPage('https://music.youtube.com/watch?v=abc123def45&t=83'));
+    check('a song still loading, never held: "same", not loaded again', loading === 'same' && (await page.evaluate(() => window.__loads.length)) === 0, loading);
+    // Held at the switch, then stuck: the app's return (its open, then the play() it always sends).
+    await page.evaluate(() => {
+        const v = document.querySelector('video');
+        v.src = '/clip.webm';
+        v.load();
+    });
+    await page.waitForFunction(() => document.querySelector('video').readyState > 0, null, { timeout: 5000 }).catch(() => {});
+    await page.evaluate(() => {
+        window.__streamShield.setConfig({ hold: true });
+        const v = document.querySelector('video');
+        v.removeAttribute('src');
+        v.load();
+    });
     const stuck = await page.evaluate(() => window.__streamShield.openInPage('https://music.youtube.com/watch?v=abc123def45&list=RDAMVMabc123def45&t=83'));
+    await page.evaluate(() => window.__streamShield.play());
     const loads = await page.evaluate(() => window.__loads);
-    check('a song that failed: loaded again through the player at the time asked for ("same")',
+    check('a song that failed while held: loaded again through the player once, at the time asked for ("same"), also with the play() that follows',
         stuck === 'same' && loads.length === 1 && loads[0].videoId === 'abc123def45' && loads[0].startSeconds === 83, { stuck, loads });
     await context.close();
 
@@ -5527,6 +5567,19 @@ console.log('A song loaded again after the hold gets its Up next (YouTube Music\
     r = await result(page);
     check('the app\'s play() on such a song: a failed /next is asked again, then filled',
         r.loads.length === 1 && r.asked.length === 2 && r.fix.failed === 1 && r.fix.filled === 1 && r.tabs === 3, r);
+    await context.close();
+
+    // Offline: nothing asked and no timer while it stays gone; asked once it is back.
+    ({ context, page } = await setup());
+    await context.setOffline(true);
+    await page.evaluate(() => window.__streamShield.play());
+    await sleep(1200);
+    const offline = await result(page);
+    await context.setOffline(false);
+    await page.waitForFunction(() => window.__streamShield.internals.watchNextFix().last === 'filled', null, { timeout: 3000 }).catch(() => {});
+    r = await result(page);
+    check('offline: /next is not asked (no retries while the connection stays gone), then asked once it is back',
+        offline.asked.length === 0 && offline.fix.last === 'offline' && offline.fix.tries === 0 && r.asked.length === 1 && r.fix.filled === 1, { offline, r });
     await context.close();
 
     // YouTube Music's own answer came: nothing asked.
