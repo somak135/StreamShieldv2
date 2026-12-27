@@ -3,9 +3,6 @@ package com.example.ui
 import com.example.testing.HangGuard
 import org.junit.Rule
 import android.app.Application
-import android.os.Looper
-import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.example.data.UserPreferencesRepository
@@ -17,7 +14,6 @@ import com.example.lyrics.LyricsFinder
 import com.example.lyrics.LyricsService
 import com.example.lyrics.LyricsStatus
 import com.example.lyrics.PageLyricTimes
-import com.example.recommend.ChannelAvatars
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -28,7 +24,6 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 
@@ -46,7 +41,7 @@ class LyricsVmTest {
     @get:Rule val hangGuard = HangGuard()
 
     private val app: Application get() = ApplicationProvider.getApplicationContext()
-    private val stores = ArrayList<ViewModelStore>()
+    private val viewModels = TestViewModels()
     private val prefs get() = UserPreferencesRepository(app)
     private val instanceField = LyricsService::class.java.getDeclaredField("instance").apply { isAccessible = true }
     private var savedService: Any? = null
@@ -71,25 +66,12 @@ class LyricsVmTest {
 
     @After
     fun tearDown() {
-        stores.forEach { it.clear() }
+        viewModels.clear()
         instanceField.set(null, savedService)
-        ChannelAvatars::class.java.getDeclaredField("file").apply { isAccessible = true }.set(ChannelAvatars, null)
         runBlocking { prefs.setSyncedLyrics(true) }
     }
 
-    private fun newViewModel(): StreamShieldViewModel {
-        val store = ViewModelStore().also { stores.add(it) }
-        return ViewModelProvider(store, ViewModelProvider.AndroidViewModelFactory(app))[StreamShieldViewModel::class.java]
-    }
-
-    private fun settle(done: () -> Boolean = { false }, maxMs: Long = 5_000) {
-        val until = System.currentTimeMillis() + maxMs
-        while (System.currentTimeMillis() < until) {
-            shadowOf(Looper.getMainLooper()).idle()
-            if (done()) return
-            Thread.sleep(10)
-        }
-    }
+    private fun newViewModel() = viewModels.make(app)
 
     @Test
     fun `off asks nothing`() {

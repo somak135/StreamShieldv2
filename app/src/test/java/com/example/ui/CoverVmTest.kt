@@ -2,14 +2,10 @@ package com.example.ui
 
 import android.app.Application
 import android.content.Intent
-import android.os.Looper
-import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.example.data.OfflineItemEntity
 import com.example.data.WebVideoState
-import com.example.recommend.ChannelAvatars
 import com.example.service.BackgroundPlaybackService
 import com.example.testing.HangGuard
 import org.junit.After
@@ -35,7 +31,7 @@ class CoverVmTest {
     @get:Rule val hangGuard = HangGuard()
 
     private val app: Application get() = ApplicationProvider.getApplicationContext()
-    private val stores = ArrayList<ViewModelStore>()
+    private val viewModels = TestViewModels()
 
     @Before
     fun setUp() {
@@ -44,24 +40,13 @@ class CoverVmTest {
 
     @After
     fun tearDown() {
-        stores.forEach { it.clear() }
-        ChannelAvatars::class.java.getDeclaredField("file").apply { isAccessible = true }.set(ChannelAvatars, null)
+        viewModels.clear()
     }
 
     private fun newViewModel(): StreamShieldViewModel {
-        val store = ViewModelStore().also { stores.add(it) }
-        val vm = ViewModelProvider(store, ViewModelProvider.AndroidViewModelFactory(app))[StreamShieldViewModel::class.java]
+        val vm = viewModels.make(app)
         settle({ vm.preferencesLoaded.value })
         return vm
-    }
-
-    private fun settle(done: () -> Boolean = { false }, maxMs: Long = 5_000) {
-        val until = System.currentTimeMillis() + maxMs
-        while (System.currentTimeMillis() < until) {
-            shadowOf(Looper.getMainLooper()).idle()
-            if (done()) return
-            Thread.sleep(10)
-        }
     }
 
     private fun updates(): List<Intent> {

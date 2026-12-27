@@ -1,12 +1,8 @@
 package com.example.ui
 
 import android.app.Application
-import android.os.Looper
-import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
-import com.example.recommend.ChannelAvatars
 import com.example.testing.HangGuard
 import com.example.ui.screens.SettingsPage
 import org.junit.After
@@ -19,7 +15,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
@@ -35,7 +30,7 @@ class SettingsLinkVmTest {
     @get:Rule val hangGuard = HangGuard()
 
     private val app: Application get() = ApplicationProvider.getApplicationContext()
-    private val stores = ArrayList<ViewModelStore>()
+    private val viewModels = TestViewModels()
 
     @Before
     fun setUp() {
@@ -44,26 +39,13 @@ class SettingsLinkVmTest {
 
     @After
     fun tearDown() {
-        stores.forEach { it.clear() }
-        ChannelAvatars::class.java.getDeclaredField("file").apply { isAccessible = true }.set(ChannelAvatars, null)
+        viewModels.clear()
     }
 
     private fun newViewModel(): StreamShieldViewModel {
-        val store = ViewModelStore().also { stores.add(it) }
-        // Not getInstance(app): that keeps the first test's Application (AGENTS.md).
-        val vm = ViewModelProvider(store, ViewModelProvider.AndroidViewModelFactory(app))[StreamShieldViewModel::class.java]
-        settle { vm.preferencesLoaded.value }
+        val vm = viewModels.make(app)
+        settle({ vm.preferencesLoaded.value })
         return vm
-    }
-
-    /** Runs the main looper until [done] or 5 s. */
-    private fun settle(done: () -> Boolean) {
-        val until = System.currentTimeMillis() + 5_000
-        while (System.currentTimeMillis() < until) {
-            shadowOf(Looper.getMainLooper()).idle()
-            if (done()) return
-            Thread.sleep(10)
-        }
     }
 
     @Test
