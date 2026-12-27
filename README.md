@@ -13,7 +13,7 @@
   <br>
   <a href="#install">How to install</a>
   · <a href="docs/FEATURES.md">All features</a>
-  · <a href="docs/INSTALL.md#bring-your-youtube-subscriptions-and-history">Bring your YouTube data</a>
+  · <a href="docs/BACKUP.md#bring-your-youtube-subscriptions-and-history">Bring your YouTube data</a>
   · <a href="#had-streamshield-before">Had StreamShield before?</a>
 </p>
 
@@ -53,9 +53,20 @@ setting is.
   another for mobile data.
 - Shorts are hidden unless you want them, in which case they get a tab of their own. You can
   block channels and filter out titles by word.
-- Two extras that are off until you turn them on: dislike counts from
-  [Return YouTube Dislike](https://returnyoutubedislike.com), and Ask, which summarizes a video
-  or answers questions about it using Google's Gemini with your own free key.
+- Paste a YouTube or YouTube Music link into either search bar and it opens straight away, at
+  the time the link names. It works even when the link is inside a longer message.
+- Dislike counts from [Return YouTube Dislike](https://returnyoutubedislike.com), if you turn
+  them on.
+
+### Ask about a video
+
+Ask is like the Ask button in the YouTube app. It summarizes the video you are watching, quizzes
+you on it, makes flashcards or answers your own questions, and the times in its answers are
+links that jump the video there. It runs on Google's Gemini with a free key of your own from
+Google AI Studio. You won't pay anything: the app never asks for a card. Google decides how much
+you can ask for free and changes that from time to time, so at busy moments an answer can be
+refused, and the app tries another free model first. Ask is off until you add a key.
+[The Ask guide](docs/ASK.md) walks you through it in about two minutes.
 
 ### Music
 
@@ -77,7 +88,8 @@ setting is.
   and play there.
 - Imports history, subscriptions and playlists from Google Takeout, NewPipe, Tubular, PipePipe,
   LibreTube and FreeTube.
-- Backs up to a file whenever you ask, or to a folder every day.
+- Backs up to a file whenever you ask, or to a folder every day. See
+  [docs/BACKUP.md](docs/BACKUP.md).
 - Optional sync between your phones and a computer (through a
   [browser extension](extension/README.md)). It is encrypted on your devices and goes through a
   small post box in your own Cloudflare account, which the app sets up in about five minutes.
@@ -142,7 +154,7 @@ AI Studio, which needs an account. The app itself still has no sign-in.
 
 **Can I see my YouTube account's subscriptions and history?** Not by signing in. You can bring
 them over once with
-[Google Takeout](docs/INSTALL.md#bring-your-youtube-subscriptions-and-history). After that,
+[Google Takeout](docs/BACKUP.md#bring-your-youtube-subscriptions-and-history). After that,
 what you like and subscribe to in FTATube stays in FTATube. Your YouTube account does not see
 it.
 
@@ -156,9 +168,6 @@ Playback and downloads don't work while it does, and the app can't get around it
 **Something stopped working.** The app depends on YouTube's website. When YouTube changes its
 pages, ad blocking, Subscribe buttons or downloads can break until the app is updated. Check
 for an update, then [open an issue](https://github.com/somak135/StreamShieldv2/issues/new/choose).
-
-**Is this allowed?** Blocking ads and downloading videos may be against YouTube's Terms of
-Service. Download only what you have the right to keep.
 
 The full list of limits is in [docs/FEATURES.md](docs/FEATURES.md#limitations).
 
@@ -185,9 +194,11 @@ and page-script tests, and the extension's or post box's own tests when those ch
 For people who use the app:
 
 - [docs/FEATURES.md](docs/FEATURES.md): every feature, its settings and its limits.
-- [docs/INSTALL.md](docs/INSTALL.md): installing, updating, moving from another copy, importing
-  your YouTube data.
-- [docs/SYNC.md](docs/SYNC.md): setting up sync.
+- [docs/INSTALL.md](docs/INSTALL.md): installing, updating and checking a download.
+- [docs/BACKUP.md](docs/BACKUP.md): backing up, restoring, moving to a new phone, importing your
+  YouTube data and other apps' exports.
+- [docs/SYNC.md](docs/SYNC.md): setting up sync on your phones and computers.
+- [docs/ASK.md](docs/ASK.md): getting a free Gemini key and using Ask.
 - [docs/PRIVACY.md](docs/PRIVACY.md): what is sent where.
 - [CHANGELOG.md](CHANGELOG.md): what changed.
 

@@ -1883,15 +1883,9 @@ fun StreamShieldApp(
                 // asks for the camera and opens the scanner (MainActivity.startSyncScan).
                 val scanSyncCodeNow = androidx.compose.runtime.rememberUpdatedState(onScanSyncCode)
                 val scanSyncCode = { scanSyncCodeNow.value() }
-                // Cloudflare's pages and the sync guide open in the phone's browser (Cloudflare's
-                // sign-in does not work in a WebView).
-                val openWebPage: (String) -> Unit = { url ->
-                    runCatching {
-                        context.startActivity(
-                            Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
-                        )
-                    }
-                }
+                // Cloudflare's pages and the guides (sync, Ask, backups) open in the phone's browser
+                // (Cloudflare's sign-in does not work in a WebView).
+                val openWebPage: (String) -> Unit = { url -> com.example.ui.Guides.openInBrowser(context, url) }
                 val syncActions = remember(viewModel) {
                     SyncSettingsActions(
                         onStart = viewModel::startSync,
@@ -1947,6 +1941,8 @@ fun StreamShieldApp(
                     fallback = feedFallbackStatus
                 )
                 SettingsScreen(
+                    // The step-by-step guides at the top of Sync, Ask and Backup & restore (Guides).
+                    onOpenGuide = openWebPage,
                     uploadAlerts = uploadAlerts,
                     onToggleUploadAlerts = { on -> if (on) turnOnUploadAlertsNow.value() else viewModel.toggleUploadAlerts(false) },
                     onOpenNotificationSettings = {
