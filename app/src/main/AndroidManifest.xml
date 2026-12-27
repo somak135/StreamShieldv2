@@ -123,9 +123,7 @@
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
 
-        <!-- The sync code scanner's camera screen (zxing-android-embedded, open source), upright.
-             It replaced Google's code scanner in December 2026, and with it the ML Kit start-up
-             provider this file used to remove. -->
+        <!-- The sync code scanner's camera screen (zxing-android-embedded, open source), upright. -->
         <activity
             android:name=".sync.SyncScanActivity"
             android:clearTaskOnLaunch="true"

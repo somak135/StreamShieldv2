@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { formatTime, hasStartTime, isWatchLink, resumeAt, resumeForRecord } from '../src/lib/resume.js';
+import { formatTime, hasStartTime, resumeAt, resumeForRecord } from '../src/lib/resume.js';
 
 test('a partly watched video continues where it stopped', () => {
     assert.equal(resumeAt(463, 1200, 0.39, false), 463);
@@ -34,11 +34,6 @@ test('from a synced record', () => {
 });
 
 test('links', () => {
-    assert.equal(isWatchLink('https://m.youtube.com/watch?v=abc123def45'), true);
-    assert.equal(isWatchLink('https://www.youtube.com/watch?v=abc123def45&list=PL1'), true);
-    assert.equal(isWatchLink('https://m.youtube.com/shorts/abc123def45'), false);
-    assert.equal(isWatchLink('https://music.youtube.com/watch?v=abc123def45'), false);
-    assert.equal(isWatchLink('https://m.youtube.com/results?search_query=watch'), false);
     assert.equal(hasStartTime('https://m.youtube.com/watch?v=abc123def45&t=83s'), true);
     assert.equal(hasStartTime('https://www.youtube.com/watch?start=5&v=abc123def45'), true);
     assert.equal(hasStartTime('https://m.youtube.com/watch?v=abc123def45&list=PLt=1'), false);

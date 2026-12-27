@@ -34,6 +34,4 @@
 }
 
 # The sync code scanner is ZXing (zxing-android-embedded): plain classes called directly, and its
-# camera screen is named in the manifest, so it needs no rule. Google's code scanner, which it
-# replaced (December 2026), needed ML Kit's ComponentRegistrar constructors kept: without that rule
-# it failed only in the fast build ("Could not instantiate ...CommonComponentRegistrar").
+# camera screen is named in the manifest, so it needs no rule.

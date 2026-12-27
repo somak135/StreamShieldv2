@@ -123,7 +123,5 @@ export function nextUAfterClear(previous, now, clear) {
     return clear && isLive(clear) ? Math.max(u, (Number(clear.u) || 0) + 1) : u;
 }
 
-export const BUILT_IN_LISTS = ['WATCH_LATER', 'LIKED'];
-export const RECORD_TYPES = ['watch', 'sub', 'fb', 'pl', 'pli', 'search', 'clear'];
 /** The types a `clear` record can clear (SPEC 3). */
 export const CLEARABLE = ['watch', 'search'];

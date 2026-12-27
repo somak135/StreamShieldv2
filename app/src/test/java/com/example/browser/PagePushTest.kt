@@ -1,9 +1,9 @@
 package com.example.browser
 
 import com.example.testing.HangGuard
+import com.example.ui.settle
 import org.junit.Rule
 import android.app.Application
-import android.os.Looper
 import android.webkit.ValueCallback
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
@@ -13,7 +13,6 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.example.data.WebVideoState
 import com.example.engine.ReturnDislikeClient
-import com.example.recommend.ChannelAvatars
 import com.example.ui.AppTab
 import com.example.ui.StreamShieldViewModel
 import okhttp3.Interceptor
@@ -31,7 +30,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
@@ -68,7 +66,6 @@ class PagePushTest {
     fun tearDown() {
         activity?.pause()?.stop()?.destroy()
         stores.forEach { it.clear() }
-        ChannelAvatars::class.java.getDeclaredField("file").apply { isAccessible = true }.set(ChannelAvatars, null)
     }
 
     /** A ViewModel whose Return YouTube Dislike answers here: every video has 1,234 dislikes. */
@@ -85,16 +82,6 @@ class PagePushTest {
             .set(vm, ReturnDislikeClient(service))
         settle({ vm.preferencesLoaded.value })
         return vm
-    }
-
-    /** Runs the main looper (and waits for the IO threads) until [done] or [maxMs]. */
-    private fun settle(done: () -> Boolean = { false }, maxMs: Long = 5_000) {
-        val until = System.currentTimeMillis() + maxMs
-        while (System.currentTimeMillis() < until) {
-            shadowOf(Looper.getMainLooper()).idle()
-            if (done()) return
-            Thread.sleep(10)
-        }
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.example.browser
 
 import com.example.testing.HangGuard
+import com.example.ui.settle
 import org.junit.Rule
 import android.app.Application
 import android.os.Handler
@@ -12,7 +13,6 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
-import com.example.recommend.ChannelAvatars
 import com.example.ui.AppTab
 import com.example.ui.StreamShieldViewModel
 import org.junit.After
@@ -63,7 +63,6 @@ class MusicPageRouteTest {
     fun tearDown() {
         activity?.pause()?.stop()?.destroy()
         stores.forEach { it.clear() }
-        ChannelAvatars::class.java.getDeclaredField("file").apply { isAccessible = true }.set(ChannelAvatars, null)
     }
 
     private fun newController(): Pair<StreamShieldViewModel, BrowserController> {
@@ -77,15 +76,6 @@ class MusicPageRouteTest {
         val controller = BrowserController(activity!!.get(), vm)
         settle(maxMs = 200)
         return vm to controller
-    }
-
-    private fun settle(done: () -> Boolean = { false }, maxMs: Long = 5_000) {
-        val until = System.currentTimeMillis() + maxMs
-        while (System.currentTimeMillis() < until) {
-            shadowOf(Looper.getMainLooper()).idle()
-            if (done()) return
-            Thread.sleep(10)
-        }
     }
 
     /** Moves the main looper's clock on (the controller's checks are delayed posts). */
