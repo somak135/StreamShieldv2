@@ -29,7 +29,8 @@ watch history sync already carries.
 
 ## Set up sync on your first phone
 
-1. In FTATube, open **You** → the gear (Settings) → **Sync** → **This is my first device**.
+1. In FTATube, open **You**, tap the gear at the top right (Settings), then **Sync**, then
+   **This is my first device**. Three short steps open under it, with the buttons used below.
 2. Tap **Open Cloudflare**. Cloudflare's page opens in your phone's browser.
 3. Sign up (or sign in if you already have an account). You can use an email and password, or
    Google, Apple or GitHub. Cloudflare may ask you to confirm your email: open the email from
@@ -53,6 +54,11 @@ watch history sync already carries.
 Your post box's address looks like `streamshield-sync.ss-k3f9q2.workers.dev`. You will see it
 under Settings → Sync → Post box. You only need it for a computer (see below).
 
+Once sync is on, the Sync page shows when it last synced, with **Sync now** next to it. Phones
+sync by themselves: a few seconds after the app opens, about half a minute after a change, and
+about once an hour in the background. **Devices** lists every phone and browser that shares the
+library.
+
 ## Add another phone
 
 1. On the new phone: Settings → Sync → **I already sync on another device**. The first time,
@@ -61,6 +67,9 @@ under Settings → Sync → Post box. You only need it for a computer (see below
 2. On a phone that already syncs: Settings → Sync → **Add a device**. It shows a code for 2
    minutes.
 3. Scan that code with the new phone. It joins, and its own history is added to the library.
+
+A computer that already syncs can add a phone too: on its Sync page, click **Show a code for a
+phone**, and scan that code with **I already sync on another device**.
 
 If the new phone can't use its camera: on the phone that syncs, tap **Copy code** under the code,
 and on the new phone tap **Paste a code** under **I already sync on another device**, then
@@ -84,26 +93,31 @@ The new phone needs no Cloudflare account, key or address: the code carries ever
    The extension is not in the browsers' add-on stores (Chrome Web Store, Microsoft Edge
    Add-ons, Firefox Add-ons). If you would like it to be available there, please
    [open an issue on GitHub](https://github.com/somak135/StreamShieldv2/issues/new) and say so.
-2. Click the extension's button → **Open library** → **Sync**.
+2. Click the extension's button in the browser's toolbar (in Chrome and Edge it may be under the
+   puzzle-piece button), then **Open library**, then **Sync** in the library's menu.
 3. Enter your post box address. Your phone shows it under Settings → Sync → Post box (you can type
    it without `https://`). Click **Save**.
 4. Click **Join from another device**. A code appears.
 5. On your phone: Settings → Sync → **Add a device** → **Add a computer**, and scan the code.
    If the phone can't use its camera, click **Copy** next to the code on the computer, get the
    text to your phone (this code holds no key), copy it there and tap **Paste a code** next to
-   Add a computer; confirm **Send your library's key?** only if the post box it names is yours
-   (tap **Cancel** if a warning shows).
-6. Both show six digits. If they are the same, click **Yes, join** on the computer. If not, click
-   **No**: someone else answered the code, and you get a new one.
+   Add a computer. The phone asks **Send your library's key?** and names the post box: tap
+   **Send** only if it is yours (tap **Cancel** if a warning shows).
+6. The phone shows **Check the computer** with six digits, and the computer asks whether your
+   phone shows the same code. If they are the same, click **Yes, join** on the computer and tap
+   **Done** on the phone. If not, click **No**: someone else answered the code, and you get a new
+   one.
 
 A second computer joins the same way, or from the first computer: there, Sync → Add a device, and
-paste the code the new computer shows.
+paste the code the new computer shows, click **Add**, and check that both show the same six
+digits.
 
 ## Use a post box you already have
 
 If you run a post box yourself, or someone you trust runs one for you, you don't need Cloudflare:
 Settings → Sync → **This is my first device** → **I have a post box address** (or Post box →
-**Change**), enter its address, then tap **This is my first device** again.
+**Change**), enter its address in **Post box address** and tap **Save**, then tap **This is my
+first device** again. It now says "Start syncing with your post box", and syncing starts.
 
 Someone who runs a post box for you can see when and how much your devices sync, and your IP
 address. They cannot read your library.
@@ -145,7 +159,7 @@ address. They cannot read your library.
   adds the newest that fit and says how many stay out, and a phone whose synced part is bigger
   cannot start or join sync (the app says so).
 - **Sync is not a backup.** Removing a video from your history removes it on every device. Keep a
-  backup file too: Settings → Backup & restore.
+  backup file too: Settings → Backup & restore ([how](BACKUP.md)).
 
 ## If something goes wrong
 
@@ -159,6 +173,10 @@ address. They cannot read your library.
   a new key with **Open Cloudflare**; its page fills them in again.
 - **"Nothing to paste yet"** or **"That isn't a Cloudflare key"**: on Cloudflare's page, tap
   **Copy** next to the new key, then **Paste the key**.
+- **"This key can't reach a Cloudflare account"**: make a new key with **Open Cloudflare**, and
+  leave the account choice on Cloudflare's page as it is.
+- **"Cloudflare is busy"** or **"No connection to Cloudflare"**: wait a minute, check the phone's
+  connection, then tap **Try again**.
 - **"Its new address doesn't answer yet"**: a new web address can take a few minutes. Wait, then
   tap **This is my first device** again.
 - Every message about Cloudflare ends with where it stopped and Cloudflare's own code, in
@@ -171,6 +189,11 @@ address. They cannot read your library.
   address opens from this device, or make a new code from a device that uses a reachable post box,
   then try again.
 - **"This code was already used"**: make a new code on the computer and scan that.
+- **"That code adds a computer to a library that syncs"**: you scanned a computer's code on a
+  phone that does not sync yet. Set up sync on the phone first (or join with another phone's
+  code), then use **Add a device** → **Add a computer**.
+- **"Set the post box address first"**: **This is my first device** has no post box to start
+  with. Set one up with **Open Cloudflare**, or enter your own under **Post box** → **Change**.
 - **"Nothing to paste yet. Copy the code on your other device…"**: copy the code first (Copy
   code on a phone, Copy next to the code on a computer), then tap **Paste a code** again.
 - **"This is not an FTATube sync code"** after Paste a code: the clipboard held something
@@ -181,14 +204,18 @@ address. They cannot read your library.
   Camera, allow it, and scan again.
 - **A lost phone**: if another device syncs, set up the new phone with "I already sync on another
   device" and scan that device's code. If no other device synced, the library on the post box
-  can't be opened any more (only your devices had its key): restore a backup file instead.
+  can't be opened any more (only your devices had its key):
+  [restore a backup file](BACKUP.md#restore-a-backup) instead.
 
 ## Stop syncing
 
-Settings → Sync → **Stop syncing on this phone** (on a computer: Sync → Stop syncing on this
-browser). The library stays on the device; the others keep syncing. To remove the post box
-itself, delete the Worker and the D1 database named `streamshield-sync` in Cloudflare's
-dashboard.
+On a phone: Settings → Sync → **Stop syncing on this phone**, then **Stop syncing** to confirm.
+On a computer: the extension's Sync page → **Stop syncing on this browser**. The library stays on
+the device, and the others keep syncing. To sync that device again later, join with a code as
+above.
+
+To remove the post box itself, delete the Worker and the D1 database named `streamshield-sync`
+in Cloudflare's dashboard.
 
 ## For developers
 

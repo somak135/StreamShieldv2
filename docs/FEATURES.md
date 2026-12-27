@@ -99,7 +99,8 @@ room. Your own votes are never sent.
 Ask is off until you turn it on in **Settings** → **Ask**. A star button (✦) under the video
 summarizes it, quizzes you, makes flashcards or answers your questions, with times you can tap
 to jump there. It uses Google's Gemini with your own free key. Answers are in English unless
-you pick another language on that page, or ask for one in the chat.
+you pick another language on that page, or ask for one in the chat. Getting the key, what is
+sent to Google and what to do when it fails: [ASK.md](ASK.md).
 
 ### Shared links
 
@@ -187,14 +188,15 @@ and a thumbs-down lowers a channel a little.
 **Settings** → **Backup & restore** → **Import** reads history, subscriptions and playlists
 from Google Takeout (the zip as downloaded), NewPipe, Tubular, PipePipe, LibreTube and FreeTube.
 **Export subscriptions for NewPipe** goes the other way. Old imported history stays on the
-phone you import on, so a big history works with sync on. The steps for Google Takeout are in
-[INSTALL.md](INSTALL.md#bring-your-youtube-subscriptions-and-history).
+phone you import on, so a big history works with sync on. The steps for Google Takeout and
+each app are in [BACKUP.md](BACKUP.md#bring-your-youtube-subscriptions-and-history).
 
 ### Backups
 
 **Settings** → **Backup & restore** → **Export backup** writes your library, history and
-settings to one file. **Daily backup** writes one every day to a folder of your choice.
-[What a backup holds](INSTALL.md#what-a-backup-holds).
+settings to one file. **Daily backup** writes one every day to a folder of your choice, and
+keeps the newest 7. **Import** restores a backup, merged with what is on the phone or replacing
+it. Step by step, and what a backup holds: [BACKUP.md](BACKUP.md).
 
 ## Sync between devices
 
@@ -212,7 +214,8 @@ of Home and You, so you can continue where you stopped. In the extension the car
 library's Home and in its popup. **Settings** → **Sync** → **Continue from other devices** turns
 it off.
 
-Step by step, what to avoid and what to do if something goes wrong: [SYNC.md](SYNC.md).
+Step by step, adding phones and computers, what to avoid and what to do if something goes
+wrong: [SYNC.md](SYNC.md).
 
 ## The app itself
 
@@ -267,7 +270,7 @@ you imported, not from your YouTube account. They get better as you watch and li
 The key comes from [Google AI Studio](https://aistudio.google.com/apikey), which needs a
 Google account (the app itself still has no sign-in). The free tier has daily limits and is
 often busy, so an answer can take a while (the app then asks another model), and AI can make
-mistakes.
+mistakes. How to get the key: [ASK.md](ASK.md#get-a-free-gemini-key).
 
 ### Videos with a pre-roll ad start a few seconds later
 

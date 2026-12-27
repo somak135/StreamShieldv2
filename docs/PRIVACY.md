@@ -12,7 +12,8 @@ stored only on the phone. They leave it only in copies:
 - Android's own backup to your Google account, or its transfer to a new phone, if you use them;
 - if you turn on sync, encrypted copies for your other devices (see [Sync](#sync)).
 
-Your Gemini key and the sync secret are in none of the backups.
+Your Gemini key and the sync secret are in none of the backups. The backup file itself is not
+encrypted, so keep it somewhere private. What a backup holds: [BACKUP.md](BACKUP.md#what-a-backup-holds).
 
 To build "For you" and Quick picks, the app asks YouTube about some of what you watched, signed
 out (see [the app's own lists and searches](#the-apps-own-lists-and-searches)).
@@ -123,8 +124,10 @@ kept on the phone for an hour.
 This is used only if you turn on Ask (**Settings** → **Ask**). Google's Gemini API
 (`generativelanguage.googleapis.com`) is called with your own key. For each video you open Ask
 on, it receives the video's title, channel, description and captions (or its link, when it has
-none, so Gemini can watch it) and your questions. On the free tier Google may use them to
-improve its products.
+none, so Gemini can watch it) and your questions. On the free tier Google may use them and the
+answers to improve its products, and people at Google may read some of them (Google's
+[Gemini API terms](https://aistudio.google.com/docs/terms), "Unpaid Services"). Your key is kept
+on the phone only, out of every backup. How to get a key and remove it: [ASK.md](ASK.md).
 
 To pick a free model, the app also reads Google's public Gemini price list (`ai.google.dev`),
 without your key: when you save or check a key, and when you use Ask and the last reading is
@@ -139,6 +142,7 @@ address is under **Settings** → **Sync** → **Post box**. Your library is enc
 with a key only your devices have (it travels in the code you scan) before anything is sent, so
 the post box cannot read it. It sees random numbers for your library and devices, how much is
 sent and when, and your IP address. Stopping sync on a phone keeps its library on the phone.
+How to set it up: [SYNC.md](SYNC.md).
 
 ### Cloudflare, while setting up a post box
 
