@@ -116,7 +116,11 @@ installs on a phone over USB.
   leaves the composition when closed, so it opens at its `startPage` again. Back goes sheet →
   page → list → close. `openSettings(page)`: the You tab's gear opens the list, the Downloads gear
   Music & downloads, the Ask sheet's key link Ask. Every page's list keeps the `settings_list`
-  tag; tests pass `startPage`. Diagnostics is its own page with Copy at the top. The bar under
+  tag; tests pass `startPage`. Sync, Ask and Backup & restore start with a card of their own,
+  "Step-by-step guide" (`settings_guide_sync` / `_ask` / `_backup`), which opens the whole of
+  docs/SYNC.md, ASK.md or BACKUP.md on GitHub in the phone's browser (`sync/Guides.kt`, the
+  owner's request of 26 Dec 2026: steps on the page would crowd it); keep those files' names
+  (GuidesTest). Diagnostics is its own page with Copy at the top. The bar under
   videos has no Settings button.
 - **Preferences.** New preferences go in `ShieldPreferencesState` + `UserPreferencesRepository`
   (and `toBackupJson` / `restoreFromBackup` if they belong in backups). Toggles are exposed as

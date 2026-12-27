@@ -24,6 +24,8 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AvTimer
@@ -109,6 +111,7 @@ import com.example.ui.BlockCounts
 import com.example.ui.FallbackDiagnostics
 import com.example.ui.StartDiagnostics
 import com.example.ui.UploadAlertsUi
+import com.example.sync.Guides
 import com.example.ui.components.AskLanguageSheet
 import com.example.ui.components.AskSparkleIcon
 import com.example.ui.components.InfoDialog
@@ -297,6 +300,8 @@ fun SettingsScreen(
     onToggleUploadAlerts: (Boolean) -> Unit = {},
     onOpenNotificationSettings: () -> Unit = {},
     onDismissUploadAlertsDialog: () -> Unit = {},
+    /** A page's step-by-step guide ([Guides]: Sync, Ask, Backup & restore), in the phone's browser. */
+    onOpenGuide: (String) -> Unit = {},
     /** The page to open on (null: the top list). */
     startPage: SettingsPage? = null,
     modifier: Modifier = Modifier
@@ -517,42 +522,51 @@ fun SettingsScreen(
                             )
                         }
 
-                        SettingsPage.SYNC -> item {
-                            SyncSettingsCard(
-                                state = sync,
-                                customServerUrl = preferences.syncServerUrl,
-                                buildServerUrl = BuildConfig.SYNC_URL,
-                                actions = syncActions,
-                                continueOffers = preferences.continueOffers,
-                                // The page's title says it.
-                                title = null
-                            )
+                        SettingsPage.SYNC -> {
+                            item(key = "guide") { GuideCard(Guides.SYNC, "settings_guide_sync", onOpenGuide) }
+                            item {
+                                SyncSettingsCard(
+                                    state = sync,
+                                    customServerUrl = preferences.syncServerUrl,
+                                    buildServerUrl = BuildConfig.SYNC_URL,
+                                    actions = syncActions,
+                                    continueOffers = preferences.continueOffers,
+                                    // The page's title says it.
+                                    title = null
+                                )
+                            }
                         }
 
-                        SettingsPage.BACKUP -> item {
-                            BackupCard(
-                                preferences = preferences,
-                                onExportBackup = onExportBackup,
-                                onToggleAutoBackup = onToggleAutoBackup,
-                                onChooseBackupFolder = onChooseBackupFolder,
-                                onBackupNow = onBackupNow,
-                                onImport = onImport,
-                                importStatus = importStatus,
-                                onExportNewPipe = onExportNewPipe
-                            )
+                        SettingsPage.BACKUP -> {
+                            item(key = "guide") { GuideCard(Guides.BACKUP, "settings_guide_backup", onOpenGuide) }
+                            item {
+                                BackupCard(
+                                    preferences = preferences,
+                                    onExportBackup = onExportBackup,
+                                    onToggleAutoBackup = onToggleAutoBackup,
+                                    onChooseBackupFolder = onChooseBackupFolder,
+                                    onBackupNow = onBackupNow,
+                                    onImport = onImport,
+                                    importStatus = importStatus,
+                                    onExportNewPipe = onExportNewPipe
+                                )
+                            }
                         }
 
-                        SettingsPage.ASK -> item {
-                            AskSettingsCard(
-                                enabled = preferences.askEnabled,
-                                hasKey = geminiHasKey,
-                                keyStatus = geminiKeyStatus,
-                                language = preferences.askLanguage,
-                                onToggle = onToggleAsk,
-                                onSaveKey = onSaveGeminiKey,
-                                onCheckKey = onCheckGeminiKey,
-                                onOpenLanguage = { showAskLanguage = true }
-                            )
+                        SettingsPage.ASK -> {
+                            item(key = "guide") { GuideCard(Guides.ASK, "settings_guide_ask", onOpenGuide) }
+                            item {
+                                AskSettingsCard(
+                                    enabled = preferences.askEnabled,
+                                    hasKey = geminiHasKey,
+                                    keyStatus = geminiKeyStatus,
+                                    language = preferences.askLanguage,
+                                    onToggle = onToggleAsk,
+                                    onSaveKey = onSaveGeminiKey,
+                                    onCheckKey = onCheckGeminiKey,
+                                    onOpenLanguage = { showAskLanguage = true }
+                                )
+                            }
                         }
 
                         SettingsPage.GENERAL -> item {
@@ -660,6 +674,34 @@ fun SettingsScreen(
             mobile = preferences.qualityMobile,
             onSelect = onSetVideoQuality,
             onDismiss = { showVideoQuality = false }
+        )
+    }
+}
+
+/**
+ * The page's step-by-step guide on GitHub ([Guides]), in a card of its own at the top of Sync, Ask
+ * and Backup & restore (the owner's request, December 2026: these features need steps a first-time
+ * user can follow, and writing them on the page would crowd it). A tap opens the browser; the ↗ at
+ * the end says it leaves the app.
+ */
+@Composable
+private fun GuideCard(url: String, testTag: String, onOpenGuide: (String) -> Unit) {
+    SettingsSectionCard(title = null) {
+        SettingRow(
+            icon = Icons.AutoMirrored.Filled.MenuBook,
+            title = "Step-by-step guide",
+            subtitle = "Opens in your browser",
+            modifier = Modifier
+                .clickable(role = Role.Button, onClick = { onOpenGuide(url) })
+                .testTag(testTag),
+            trailing = {
+                Icon(
+                    Icons.AutoMirrored.Filled.OpenInNew,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(SettingRowSpec.IconSlot)
+                )
+            }
         )
     }
 }
