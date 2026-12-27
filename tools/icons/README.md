@@ -28,6 +28,3 @@ ffmpeg -i tools/icons/StreamShield-SonicFlow-SolarFlare.png \
 ffmpeg -i tools/icons/StreamShield-SonicFlow-SolarFlare.png \
   -vf "format=rgba,scale=I:I:flags=lanczos,pad=S:S:P:P:color=black@0" app/src/main/res/mipmap-mdpi/ic_launcher.png
 ```
-
-`previous/` holds the earlier logo (a red shield on a navy square) and the script that built
-raster icons from it.
