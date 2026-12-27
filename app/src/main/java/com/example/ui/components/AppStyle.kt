@@ -67,7 +67,6 @@ import coil.compose.AsyncImage
 import coil.compose.rememberAsyncImagePainter
 import com.example.R
 import com.example.data.formatDuration
-import com.example.ui.theme.BrandAccent
 
 // Pieces laid out like the YouTube and YouTube Music Android apps (full-width feed cards, the
 // top bar, the search screen).
@@ -232,7 +231,7 @@ fun FeedVideoCard(
                             .fillMaxHeight()
                             .fillMaxWidth(progress.coerceIn(0f, 1f))
                             // Watched part in the text colour (monochrome; it was YouTube's red).
-                            .background(BrandAccent)
+                            .background(MaterialTheme.colorScheme.primary)
                     )
                 }
             }

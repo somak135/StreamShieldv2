@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
@@ -41,7 +42,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.data.WebVideoState
-import com.example.ui.theme.BrandAccent
 import kotlin.math.roundToInt
 
 /**
@@ -205,7 +205,7 @@ fun FloatingPlayerControls(
                     .height(2.dp)
                     .background(Color.White.copy(alpha = 0.3f))
             ) {
-                Box(modifier = Modifier.fillMaxWidth(fraction).height(2.dp).background(BrandAccent))
+                Box(modifier = Modifier.fillMaxWidth(fraction).height(2.dp).background(MaterialTheme.colorScheme.primary))
             }
         }
     }

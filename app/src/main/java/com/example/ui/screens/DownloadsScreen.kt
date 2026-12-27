@@ -58,7 +58,6 @@ import com.example.ui.components.blockChannelAction
 import com.example.ui.DownloadTarget
 import com.example.ui.components.OverflowMenu
 import com.example.ui.components.SectionHeader
-import com.example.ui.theme.BrandAccent
 
 /** "Delete download?" with the item's name: the file is removed for good. */
 @Composable
@@ -161,7 +160,7 @@ fun DownloadsScreen(
                 append(".")
             }
             Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp), verticalAlignment = Alignment.Top) {
-                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = BrandAccent, modifier = Modifier.padding(end = 8.dp, top = 2.dp))
+                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(end = 8.dp, top = 2.dp))
                 Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -181,7 +180,7 @@ fun DownloadsScreen(
         if (smart.isNotEmpty()) {
             item {
                 TextButton(onClick = onOpenSettings, modifier = Modifier.padding(horizontal = 8.dp)) {
-                    Text("Change smart download size", color = BrandAccent)
+                    Text("Change smart download size", color = MaterialTheme.colorScheme.primary)
                 }
             }
         }
@@ -256,7 +255,7 @@ private fun OfflineRow(
                 Spacer(modifier = Modifier.height(4.dp))
                 LinearProgressIndicator(
                     progress = { item.progress },
-                    color = BrandAccent,
+                    color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.fillMaxWidth().height(3.dp)
                 )
             }

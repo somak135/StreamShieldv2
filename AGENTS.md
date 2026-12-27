@@ -603,9 +603,9 @@ installs on a phone over USB.
   pages. `primary` and `tertiary` are the text colour, `AccentOnBlack` #F1F1F1 on black and
   `AccentOnCream` #0F0F0F on the cream, with `onPrimary` the background colour (#0F0F0F / the
   cream #FCFAF4); every container and inverse colour is a neutral grey, and none equals primary
-  (SettingsPagesTest checks). `BrandAccent` (= primary) is what used to be the accent: switches
-  that are on, progress (thumbnails, downloads, the mini-player), sliders, the top-tab underline,
-  the update dot, filled buttons. Text on such a fill uses `onPrimary`; on `inverseSurface` (the
+  (SettingsPagesTest checks). `colorScheme.primary` is what used to be the accent: switches
+  that are on, progress (thumbnails, downloads, the mini-player), sliders, the update dot, filled
+  buttons. Text on such a fill uses `onPrimary`; on `inverseSurface` (the
   status banner) use `inverseOnSurface`, not primary. A state shown only by colour needs another
   cue now: weight, a check, a filled icon, the label's words, YouTube's inverted chip (selected
   chips and the speed sheet's selected preset: white with #0F0F0F text on black, #0F0F0F with

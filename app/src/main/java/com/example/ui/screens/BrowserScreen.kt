@@ -61,7 +61,6 @@ import com.example.browser.BrowserController
 import com.example.data.ShieldPreferencesState
 import com.example.data.formatSpeedBadge
 import com.example.ui.BrowserUiState
-import com.example.ui.theme.BrandAccent
 
 /**
  * The player page: the YouTube WebView (YouTube's own header and search stay visible) with a thin
@@ -118,7 +117,7 @@ fun BrowserScreen(
             // Fixed-height slot so the page does not jump when loading starts/stops.
             Box(modifier = Modifier.fillMaxWidth().height(2.dp)) {
                 if (browserState.isLoading) {
-                    LinearProgressIndicator(color = BrandAccent, modifier = Modifier.fillMaxSize())
+                    LinearProgressIndicator(color = MaterialTheme.colorScheme.primary, modifier = Modifier.fillMaxSize())
                 }
             }
         }

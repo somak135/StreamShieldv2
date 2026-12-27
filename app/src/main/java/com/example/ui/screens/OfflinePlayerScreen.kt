@@ -34,7 +34,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.example.data.WebVideoState
 import com.example.offline.OfflinePlayerController
 import com.example.ui.theme.EmeraldSafe
-import com.example.ui.theme.BrandAccent
 import com.example.ui.components.LyricsTexts
 
 /**
