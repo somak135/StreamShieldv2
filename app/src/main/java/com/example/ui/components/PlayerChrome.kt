@@ -83,6 +83,8 @@ import com.example.data.WebVideoState
 import com.example.ui.CurrentVideoActions
 import com.example.ui.SLEEP_END_OF_VIDEO
 import com.example.ui.screens.NameDialog
+import com.example.ui.screens.SONG_ZOOM
+import com.example.ui.screens.songImage
 import com.example.ui.theme.BrandAccent
 
 /**
@@ -130,14 +132,14 @@ fun MiniPlayer(
                             .background(MaterialTheme.colorScheme.surfaceVariant)
                     ) {
                         AsyncImage(
-                            model = "https://i.ytimg.com/vi/${video.videoId}/hqdefault.jpg",
+                            model = songImage(video.videoId),
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
-                                    scaleX = SONG_COVER_ZOOM
-                                    scaleY = SONG_COVER_ZOOM
+                                    scaleX = SONG_ZOOM
+                                    scaleY = SONG_ZOOM
                                 }
                         )
                     }
@@ -607,6 +609,3 @@ private fun ActionRow(
             .testTag(testTag)
     )
 }
-
-/** Song covers are YouTube's 4:3 video thumbnails zoomed so a square shows the cover (as the Music tab). */
-private const val SONG_COVER_ZOOM = 1.34f
