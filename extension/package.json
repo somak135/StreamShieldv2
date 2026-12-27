@@ -4,7 +4,7 @@
   "private": true,
   "description": "FTATube Sync: the browser extension that keeps desktop YouTube in step with the FTATube app's library.",
   "type": "module",
-  "license": "UNLICENSED",
+  "license": "GPL-3.0-only",
   "engines": {
     "node": ">=22"
   },

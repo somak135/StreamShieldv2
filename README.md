@@ -222,3 +222,9 @@ For people who work on it:
 
 FTATube is an independent personal project. It is not made by, affiliated with or endorsed by
 YouTube or Google. YouTube and YouTube Music are trademarks of Google LLC.
+
+## Licence
+
+FTATube is free software under the [GNU General Public License v3.0](LICENSE), like the
+[original StreamShield](https://github.com/streamshield-app/StreamShield) it is forked from and
+[NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor), which it uses.
