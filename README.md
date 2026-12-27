@@ -85,7 +85,8 @@ refused, and the app tries another free model first. Ask is off until you add a 
 - Subscriptions, history that resumes where you stopped, Watch later, likes and playlists, all
   without an account. YouTube's own Subscribe and Like buttons work.
 - "For you" on Home and Quick picks in Music are worked out on the phone from what you watch
-  and play there.
+  and play there, building on YouTube's own related videos. See
+  [how recommendations work](docs/RECOMMENDATIONS.md).
 - Imports history, subscriptions and playlists from Google Takeout, NewPipe, Tubular, PipePipe,
   LibreTube and FreeTube.
 - Backs up to a file whenever you ask, or to a folder every day. See
@@ -199,6 +200,8 @@ For people who use the app:
   YouTube data and other apps' exports.
 - [docs/SYNC.md](docs/SYNC.md): setting up sync on your phones and computers.
 - [docs/ASK.md](docs/ASK.md): getting a free Gemini key and using Ask.
+- [docs/RECOMMENDATIONS.md](docs/RECOMMENDATIONS.md): how "For you" and Quick picks choose and
+  learn.
 - [docs/PRIVACY.md](docs/PRIVACY.md): what is sent where.
 - [CHANGELOG.md](CHANGELOG.md): what changed.
 

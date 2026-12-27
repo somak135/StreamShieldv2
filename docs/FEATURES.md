@@ -185,7 +185,8 @@ checked about once an hour, on Wi-Fi only, and a new upload is announced as YouT
 "For you" on Home and Quick picks in the Music tab start from what you watch and play here.
 They mix in new uploads from your subscriptions and channels new to you, and learn which picks
 you actually watch. **⋮** → **Not interested** or **Don't recommend channel** takes things out,
-and a thumbs-down lowers a channel a little.
+and a thumbs-down lowers a channel a little. [How recommendations work](RECOMMENDATIONS.md)
+explains how the picks are chosen and how they learn.
 
 ### Bring your data from other apps
 
