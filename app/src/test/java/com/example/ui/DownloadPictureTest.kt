@@ -19,6 +19,10 @@ import com.example.data.thumbnailUrl
 import com.example.download.OfflineStorage
 import com.example.ui.components.MiniPlayer
 import com.example.ui.components.miniPlayerPicture
+import com.example.ui.components.rememberMiniPlayerPicture
+import com.example.service.CoverRule
+import com.example.service.SongCover
+import kotlinx.coroutines.runBlocking
 import com.example.ui.screens.DownloadedLine
 import com.example.ui.screens.songImage
 import com.example.ui.theme.MyApplicationTheme
@@ -46,6 +50,17 @@ class DownloadPictureTest {
 
     private val song = WebVideoState(videoId = "songAAAAAAA", url = "offline:7", title = "A song", category = "Music")
     private val video = WebVideoState(videoId = "videoAAAAAA", url = "offline:8", title = "A video")
+
+    /** Idles the main thread until [done] (the work runs on IO and SongCover's thread). */
+    private fun settleUntil(done: () -> Boolean) {
+        val until = System.currentTimeMillis() + 5_000
+        while (true) {
+            compose.waitForIdle()
+            if (done()) return
+            assertTrue("condition not met in 5 s", System.currentTimeMillis() < until)
+            Thread.sleep(20)
+        }
+    }
 
     @Test
     fun `a download's picture is its saved file, then the cover, then YouTube's`() {
@@ -75,6 +90,38 @@ class DownloadPictureTest {
         compose.onNodeWithTag("mini_player_cover", useUnmergedTree = true).assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
         compose.runOnUiThread { shown = video }
         compose.onNodeWithTag("mini_player_thumbnail", useUnmergedTree = true).assertWidthIsEqualTo(96.dp).assertHeightIsEqualTo(54.dp)
+    }
+
+    @Test
+    fun `a cover kept after the bar is drawn shows, an empty saved file does not`() {
+        val app = compose.activity
+        SongCover.resetForTest()
+        try {
+            // A download whose picture was not saved (an empty file left by a failed write).
+            val id = "coverAAAAAA"
+            OfflineStorage.thumbnailFile(app, id).writeBytes(ByteArray(0))
+            val download = WebVideoState(videoId = id, url = "offline:9", title = "A song", category = "Music")
+            var model: Any? = null
+            var shown by mutableStateOf(download)
+            compose.setContent { model = rememberMiniPlayerPicture(shown) }
+            compose.waitForIdle()
+            assertEquals(thumbnailUrl(id), model)
+            // The notification's cover arrives later; the bar takes it without a new state report.
+            val bitmap = Bitmap.createBitmap(64, 36, Bitmap.Config.ARGB_8888)
+            SongCover.fetcher = { _, _ -> bitmap }
+            runBlocking { SongCover.load(app, CoverRule.request(id, "", null))?.join() }
+            org.junit.Assert.assertNotNull("cover kept", SongCover.sessionBitmapFor(id))
+            settleUntil { model is Bitmap }
+            assertSame(SongCover.sessionBitmapFor(id), model)
+            // Once the picture is saved, the next download that opens uses its file.
+            val next = WebVideoState(videoId = "savedAAAAAA", url = "offline:10", title = "Next", category = "Music")
+            val file = OfflineStorage.thumbnailFile(app, next.videoId).apply { writeBytes(ByteArray(16)) }
+            compose.runOnUiThread { shown = next }
+            settleUntil { model is java.io.File }
+            assertEquals(file.absolutePath, (model as java.io.File).absolutePath)
+        } finally {
+            SongCover.resetForTest()
+        }
     }
 
     @Test

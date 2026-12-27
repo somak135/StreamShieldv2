@@ -15,6 +15,9 @@ import com.example.data.thumbnailUrl
 import com.example.download.OfflineStorage
 import com.example.service.SongCover
 import java.io.File
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -187,17 +190,7 @@ fun MiniPlayer(
  */
 @Composable
 private fun MiniPlayerPicture(video: WebVideoState) {
-    val context = LocalContext.current
-    // The file is looked at once per download, not at every state report.
-    val saved = remember(video.videoId, video.isOffline) {
-        if (video.isOffline && video.videoId.isNotBlank()) {
-            OfflineStorage.thumbnailFile(context, video.videoId).takeIf { it.exists() }
-        } else {
-            null
-        }
-    }
-    val cover = if (saved == null && video.isOffline) SongCover.sessionBitmapFor(video.videoId) else null
-    val model = miniPlayerPicture(video, saved, cover)
+    val model = rememberMiniPlayerPicture(video)
     // Only YouTube's 4:3 hqdefault has bars to zoom past; the saved picture (16:9) and the cover
     // (square) are centred by Crop alone.
     val zoom = if (model == songImage(video.videoId)) SONG_ZOOM else 1f
@@ -220,6 +213,45 @@ private fun MiniPlayerPicture(video: WebVideoState) {
                 }
         )
     }
+}
+
+/**
+ * [miniPlayerPicture] for [video], kept up to date: a download's saved file is looked for off the
+ * main thread (once per download; an empty file does not count), and when there is none, the song
+ * cover is taken as soon as [SongCover] keeps it (it loads for the notification, often after the
+ * bar is drawn).
+ */
+@Composable
+internal fun rememberMiniPlayerPicture(video: WebVideoState): Any {
+    val context = LocalContext.current
+    val id = video.videoId
+    val offline = video.isOffline && id.isNotBlank()
+    // Keyed by the id it was looked for: produceState keeps the last value when its keys change,
+    // and the previous download's file must not show for the next one meanwhile.
+    val found by produceState<Pair<String, File?>?>(null, id, offline) {
+        value = id to if (offline) {
+            withContext(Dispatchers.IO) {
+                File(OfflineStorage.thumbnailPath(context, id)).takeIf { it.isFile && it.length() > 0 }
+            }
+        } else {
+            null
+        }
+    }
+    val saved = found?.takeIf { it.first == id }?.second
+    val wantsCover = offline && saved == null
+    // SongCover is not Compose state: each cover it keeps for this song bumps a count, which
+    // reads the cover again below.
+    val coversKept by produceState(0, id, wantsCover) {
+        if (!wantsCover) return@produceState
+        // Runs on SongCover's thread; a State may be written from any thread.
+        val listener: (String) -> Unit = { kept -> if (kept == id) value += 1 }
+        SongCover.addListener(listener)
+        // A cover kept between the first read and the listener's start.
+        value += 1
+        awaitDispose { SongCover.removeListener(listener) }
+    }
+    val cover = if (wantsCover && coversKept >= 0) SongCover.sessionBitmapFor(id) else null
+    return miniPlayerPicture(video, saved, cover)
 }
 
 /**
