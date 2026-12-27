@@ -31,17 +31,6 @@ export function hasStartTime(url) {
     return /[?&](t|start)=/.test(String(url).split('#')[0]);
 }
 
-/** A desktop or mobile watch page link (not Shorts, live or YouTube Music). */
-export function isWatchLink(url) {
-    try {
-        const u = new URL(url);
-        return u.pathname === '/watch' &&
-            ['m.youtube.com', 'www.youtube.com', 'youtube.com'].includes(u.hostname);
-    } catch (e) {
-        return false;
-    }
-}
-
 /** "8:05", "1:02:03". */
 export function formatTime(sec) {
     const s = Math.max(0, Math.floor(Number(sec) || 0));

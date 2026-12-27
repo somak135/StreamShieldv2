@@ -63,13 +63,7 @@ export function timeAgo(ms, now = Date.now()) {
     return y <= 1 ? '1 year ago' : y + ' years ago';
 }
 
-export function formatTime(sec) {
-    const s = Math.max(0, Math.floor(Number(sec) || 0));
-    const hr = Math.floor(s / 3600);
-    const m = Math.floor((s % 3600) / 60);
-    const r = String(s % 60).padStart(2, '0');
-    return hr > 0 ? hr + ':' + String(m).padStart(2, '0') + ':' + r : m + ':' + r;
-}
+export { formatTime } from '../lib/resume.js';
 
 export function thumb(videoId) {
     return 'https://i.ytimg.com/vi/' + encodeURIComponent(videoId) + '/mqdefault.jpg';
