@@ -227,6 +227,8 @@ fun SettingsScreen(
     fallbackDiagnostics: FallbackDiagnostics = FallbackDiagnostics(),
     /** "Background saved songs: N played, last switch ..." (BackgroundSongsDiagnostics.line; null: never on). */
     backgroundSongsLine: String? = null,
+    /** "Idle": the player page resting, the one-second loop (IdleDiagnostics.line; null: not shown). */
+    idleLine: String? = null,
     /**
      * The native video player experiment (Diagnostics' last row): on or off, its switch, and its
      * lines (NativeVideoStats: "N played, M fell back (causes)" and the last open; null: none yet).
@@ -622,6 +624,7 @@ fun SettingsScreen(
                                 upNext = upNextStats,
                                 fallback = fallbackDiagnostics,
                                 backgroundSongsLine = backgroundSongsLine,
+                                idleLine = idleLine,
                                 nativeVideoOn = nativeVideoOn,
                                 onToggleNativeVideo = onToggleNativeVideo,
                                 nativeVideoLine = nativeVideoLine,
@@ -1337,6 +1340,8 @@ internal fun diagnosticItems(
     lyrics: String? = null,
     /** Saved songs played in the background (BackgroundSongsDiagnostics.line; null: none). */
     backgroundSongs: String? = null,
+    /** The player page resting and the one-second loop (IdleDiagnostics.line; null: not shown). */
+    idle: String? = null,
     /** YouTube Music's audio format (MusicAudio.line; null: no song in its player). */
     musicAudio: String? = null,
     /** Data received this session (DataUsage.line; null: not shown). */
@@ -1434,6 +1439,7 @@ internal fun diagnosticItems(
         if (fallback.back.isNotBlank()) add(DiagnosticItem.Value("Back to YouTube Music", fallback.back))
     }
     backgroundSongs?.let { add(DiagnosticItem.Value("Background saved songs", it)) }
+    idle?.let { add(DiagnosticItem.Value("Idle", it)) }
     nativeVideo?.let {
         add(DiagnosticItem.Value("Native video", it))
         if (nativeVideoLast.isNotBlank()) add(DiagnosticItem.Value("Native video (last)", nativeVideoLast))
@@ -1528,7 +1534,8 @@ private fun DiagnosticsCard(
     nativeVideoOn: Boolean = false,
     onToggleNativeVideo: (Boolean) -> Unit = {},
     nativeVideoLine: String? = null,
-    nativeVideoLast: String = ""
+    nativeVideoLast: String = "",
+    idleLine: String? = null
 ) {
     // Read once each time the page shows, off the main thread: TrafficStats asks Android's network
     // stats service (a binder call on Android 12 and later), and this card recomposes at every
@@ -1540,7 +1547,7 @@ private fun DiagnosticsCard(
         lastStart, pipStats, tapFixes, autoplay, upNext, fallback, recStats, askTrace, recentBlocked, sync, crashes,
         botChecks = botChecks, quality = qualityLine, sponsor = sponsor, subscriptions = subscriptions,
         lyrics = lyricsLine, backgroundSongs = backgroundSongsLine, musicAudio = musicAudioLine,
-        dataUsage = dataUsage,
+        dataUsage = dataUsage, idle = idleLine,
         nativeVideo = nativeVideoLine, nativeVideoLast = nativeVideoLast
     )
     val clipboard = LocalClipboardManager.current

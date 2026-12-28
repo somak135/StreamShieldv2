@@ -638,6 +638,45 @@ installs on a phone over USB.
   closed (or it plays again); closing the mini-player also ends the notification session. When
   `keepAlive` changes while the app is hidden, the WebView passes the real window visibility on
   to Chromium (it was told VISIBLE), or the page kept running at full speed (~7% of a core).
+- **A paused page rests after 2 minutes** (idea 4, E6, the owner's approval of 28 Dec 2026;
+  `ui/PageRestRule.kt`, its KDoc is the rule). A video or song paused *by the user* (or ended)
+  with the app hidden, not in PiP, the service not told "playing" (the 30 s autoplay gap, the
+  holds of a player switch, a seek's buffering), no stand-in waiting and no song armed for the
+  background saved songs, for 2 minutes without a break: `playerPageResting` turns true and
+  `BrowserController` stops keeping the page alive (`PageRestRule.keepAlive`; the saved songs'
+  `playerPageWake` still wins). Measured before: 0.8-1.0 % of a core paused in the background.
+  A pause the user did not ask for (a call took the sound) never rests, so Chromium's own resume
+  works. **Wake before play**: every path that may start playback on the page calls
+  `BrowserController.wakePage()` first (`play`, `togglePlay`, `next`, `previous`, so every
+  `PlaybackCommand` from the notification, lock screen, headset, widget and PiP; `open`, `load`,
+  `loadAndStart` (the way back from downloaded songs), `loadKeepingMusic`, `musicQueueAdd`,
+  `refreshPage`, the native player's hand-over `nativeFellBack` and its autoplay `next()`). It sets
+  `keepAlive` at once, from the current values (the collector follows); when that woke a hidden
+  page, `runPageCommand` holds page commands for `WAKE_SETTLE_MS` (150 ms) and sends them in
+  order (a PAUSE right after a PLAY stays after it), so the play reaches a page Chromium already
+  shows. A new play path must call `wakePage()` before it reaches the page. The VM's
+  `playbackInputsChanged()` re-decides after each player report, service re-sync, gap end and
+  stand-in change; anything new that holds the service "playing" must be in
+  `pageRestInputs().servicePlaying`. Diagnostics "Idle" shows it; logcat "Player page: resting" /
+  "awake" / "woken to play". Test on a device: pause, Home, wait 2+ min (`dumpsys gfxinfo` / top
+  shows the renderer idle), then Play from the lock screen, also after `dumpsys deviceidle
+  force-idle`; `PageWakeTest` / `IdleDrainVmTest`.
+- **The one-second loop runs only when needed** (idea 4, E7; `ui/TickNeedRule.kt`, its KDoc is
+  the rule). `fallbackTick`, `upNextListenTick`, `sleepTick` and `stillWatchingTick` ran every
+  second for the process's whole life; now `ensureTicker()` (end of the ViewModel) starts the loop
+  when a need may have begun (player reports, `resyncService`, the gap's end, the stand-in's
+  start, end and way back, and a collector on visibility, PiP, source, sleep timer, the question,
+  the armed song and the settings) and it stops after a tick that finds none: the sleep timer
+  counting, "Still watching?" asked or on while playing (on by default: anything playing runs
+  it; the gain is when paused or idle), the stand-in or background saved songs
+  playing, a song armed/prepared, YouTube Music playing on the page, the stand-in waiting for a
+  start (`notPlayingSince` set and not yet decided for that song), and 76 s after YouTube Music
+  last played (the up-next cache's 15 s refresh must see the 60 s stop; the loop's end also
+  refreshes once). A state that a tick needs must be one of these, and setting it must call
+  `playbackInputsChanged()` (or be a flow in that collector), or the loop may not be running.
+  Nothing between the loop's last check and `tickJob = null` may suspend. The other
+  `while (true)` loops were left: the update check wakes hourly, the Continue look waits only
+  while a card shows.
 - **Saving only in `onStop` is not enough.** With a video playing, Home turns the app into PiP
   (paused, not stopped), and the process can end without `onStop` ever running. Channel pictures
   (`ChannelAvatars`) are therefore also written a minute after new ones arrive; they were lost on

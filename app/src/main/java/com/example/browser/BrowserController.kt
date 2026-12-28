@@ -40,6 +40,7 @@ import com.example.data.WebVideoState
 import com.example.data.extractYouTubeVideoId
 import com.example.data.isYouTubeBrowsePage
 import com.example.data.isYouTubeVideoPage
+import com.example.ui.PageRestRule
 import com.example.ui.PlaybackSource
 import com.example.ui.PageChannel
 import com.example.ui.PullSource
@@ -161,6 +162,13 @@ class BrowserController(
         override fun handleOnBackPressed() = exitFullscreen()
     }
     private var destroyed = false
+    /**
+     * Until when (uptime ms) page commands wait after the page was woken from rest (PageRestRule:
+     * Chromium is told the page shows, then the play arrives), and how many wait. Declared before
+     * `init`: commands may come from the collectors it starts.
+     */
+    private var wakeSettleUntil = 0L
+    private var settlingCommands = 0
     /**
      * The last in-page open, loaded instead if its page does not arrive ([InPageOpenFallback]).
      * Declared before `init`: the network collector it starts ([observeViewModel]) reads it at once.
@@ -289,6 +297,7 @@ class BrowserController(
 
     /** Loads [url] as a new visit from the app (a search, a video, a channel, a shared link). */
     fun load(url: String) {
+        wakePage()
         // Another page than the native player's video: it lets its video go.
         if (native.active && extractYouTubeVideoId(url) != native.videoId) stopNative()
         musicPageOpenNumber++
@@ -331,6 +340,8 @@ class BrowserController(
      */
     fun open(url: String, autoStart: Boolean = false, seekIfShown: Boolean = false, then: com.example.ui.MusicQueueAdd? = null) {
         if (destroyed) return
+        // Whatever it opens plays: a page resting after a long pause is woken first (PageRestRule).
+        wakePage()
         // The native player's video opened again (a Continue card, a link with a time, a tap on
         // its card): it shows and plays, from the time asked for if any.
         if (native.active && !MusicPageOpen.isPage(url) && RequestFilter.hostOf(url) != "music.youtube.com" &&
@@ -496,6 +507,8 @@ class BrowserController(
         lastNativeReport = null
         if (destroyed) return
         viewModel.holdForPlayerSwitch()
+        // The page's player plays now: awake first (PageRestRule).
+        wakePage()
         pushConfig()
         webView.evaluateJavascript(
             "window.__streamShield && window.__streamShield.nativeFallback ? " +
@@ -519,7 +532,7 @@ class BrowserController(
             if (destroyed || native.videoId != videoId) return@postDelayed
             val f = native.fields()
             if (!f.ended || f.userPaused) return@postDelayed
-            runPageCommand("next()")
+            next()
         }, NATIVE_AUTOPLAY_DELAY_MS)
     }
 
@@ -627,6 +640,8 @@ class BrowserController(
      */
     fun musicQueueAdd(request: com.example.ui.MusicQueueAdd, onAccepted: () -> Unit, onRefused: () -> Unit) {
         if (destroyed) return
+        // With no YouTube Music page to take them, the songs play.
+        wakePage()
         when (musicQueueStep(webView.url, webView.progress, loadRetry.pending)) {
             MusicQueueStep.REFUSE -> onRefused()
             MusicQueueStep.HOLD -> heldQueueAdds.add(HeldQueueAdd(request, onAccepted, onRefused, SystemClock.elapsedRealtime()))
@@ -729,6 +744,7 @@ class BrowserController(
      */
     fun refreshPage() {
         if (destroyed) return
+        wakePage()
         resumeAfterReload = playingSong()
         openFallback.cancel()
         musicPageOpenNumber++
@@ -747,6 +763,7 @@ class BrowserController(
      */
     fun loadKeepingMusic(url: String) {
         if (destroyed) return
+        wakePage()
         if (MusicPageOpen.isPage(url)) openMusicPage(url, replacesClosed = false) else loadKeepingMusicNow(url)
     }
 
@@ -905,6 +922,7 @@ class BrowserController(
      */
     fun loadAndStart(url: String) {
         if (destroyed) return
+        wakePage()
         autoStartAfterLoad = true
         load(url)
     }
@@ -1016,7 +1034,10 @@ class BrowserController(
 
     // While the native player has the video, the app's play / pause / seek go to it (the page's
     // player has no streams then); next goes to the page, whose next video replaces it.
-    fun play() = if (native.active) native.play() else runPageCommand("play()")
+    fun play() {
+        wakePage()
+        if (native.active) native.play() else runPageCommand("play()")
+    }
 
     fun pause() = if (native.active) native.pause() else runPageCommand("pause()")
 
@@ -1030,12 +1051,20 @@ class BrowserController(
     fun seekToMs(ms: Long) = if (native.active) native.seekTo(ms) else
         runPageCommand("seekTo(${String.format(java.util.Locale.ROOT, "%.3f", ms.coerceAtLeast(0L) / 1000.0)})")
 
-    fun togglePlay() = if (native.active) native.toggle() else runPageCommand("togglePlay()")
+    fun togglePlay() {
+        // A toggle may play: awake first (one that pauses leaves the page to rest again later).
+        wakePage()
+        if (native.active) native.toggle() else runPageCommand("togglePlay()")
+    }
 
     /** Next / previous track, through the page's own queue, autoplay or playlist. */
-    fun next() = runPageCommand("next()")
+    fun next() {
+        wakePage()
+        runPageCommand("next()")
+    }
 
     fun previous() {
+        wakePage()
         // Past its first seconds the native video restarts, as the page's previous does.
         if (native.restartIfPlayedOn()) return
         runPageCommand("previous()")
@@ -1214,13 +1243,17 @@ class BrowserController(
         // while a download plays) is left to Chromium's normal background throttling.
         // A video whose mini-player was closed does not count (unless it plays again).
         val hasWebMedia = combine(viewModel.videoState, viewModel.playbackSource, viewModel.miniPlayerDismissedFor) { video, source, closed ->
-            source == PlaybackSource.WEB && video.videoId.isNotBlank() && (video.videoId != closed || video.isPlaying)
+            hasWebMedia(video, source, closed)
         }.distinctUntilChanged()
         activity.lifecycleScope.launch {
             // Saved songs playing in the background rest the held page (no web media), but wake it
             // a few seconds before the last of them ends, so the way back starts on a running page.
-            combine(viewModel.preferences, viewModel.isInPipMode, hasWebMedia, viewModel.playerPageWake) { prefs, pip, media, wake ->
-                webView.keepAlive = pip || (prefs.backgroundPlayEnabled && (media || wake))
+            // A video or song paused for 2 minutes in the background rests it too (PageRestRule);
+            // every play wakes it first (wakePage).
+            combine(
+                viewModel.preferences, viewModel.isInPipMode, hasWebMedia, viewModel.playerPageWake, viewModel.playerPageResting
+            ) { prefs, pip, media, wake, resting ->
+                webView.keepAlive = PageRestRule.keepAlive(pip, prefs.backgroundPlayEnabled, media, resting, wake)
                 if (pip) {
                     // As the original app did: make sure Chromium's media pipeline and timers run
                     // in the PiP window.
@@ -1400,7 +1433,43 @@ class BrowserController(
 
     private fun runPageCommand(call: String) {
         if (destroyed) return
+        // Just woken from rest: after Chromium was told the page shows, in the order sent.
+        if (settlingCommands > 0 || SystemClock.uptimeMillis() < wakeSettleUntil) {
+            settlingCommands++
+            mainHandler.postAtTime({
+                settlingCommands--
+                if (!destroyed) webView.evaluateJavascript("window.__streamShield && window.__streamShield.$call;", null)
+            }, wakeSettleUntil)
+            return
+        }
         webView.evaluateJavascript("window.__streamShield && window.__streamShield.$call;", null)
+    }
+
+    /** The player page has web media to keep alive in the background (not a closed video, unless it plays). */
+    private fun hasWebMedia(video: WebVideoState, source: PlaybackSource, closed: String): Boolean =
+        source == PlaybackSource.WEB && video.videoId.isNotBlank() && (video.videoId != closed || video.isPlaying)
+
+    /**
+     * Before anything that may start playback on the page: a page resting after a long pause in
+     * the background (PageRestRule) is kept alive again at once, before the play is sent; the
+     * commands that follow within [PageRestRule.WAKE_SETTLE_MS] wait for Chromium to show it.
+     */
+    fun wakePage() {
+        if (destroyed) return
+        viewModel.wakePlayerPage()
+        val was = webView.keepAlive
+        val now = PageRestRule.keepAlive(
+            viewModel.isInPipMode.value,
+            viewModel.preferences.value.backgroundPlayEnabled,
+            hasWebMedia(viewModel.videoState.value, viewModel.playbackSource.value, viewModel.miniPlayerDismissedFor.value),
+            resting = false,
+            wake = viewModel.playerPageWake.value
+        )
+        if (now && !was) {
+            webView.keepAlive = true
+            if (!viewModel.appVisible.value) wakeSettleUntil = SystemClock.uptimeMillis() + PageRestRule.WAKE_SETTLE_MS
+            android.util.Log.i("StreamShield", "Player page: woken to play")
+        }
     }
 
     /** Older WebViews without document-start scripts: inject as early as the callbacks allow. */

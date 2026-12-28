@@ -1869,6 +1869,7 @@ fun StreamShieldApp(
                 val upNextStats by viewModel.upNextStats.collectAsStateWithLifecycle()
                 val fallbackDiagnostics by viewModel.fallbackDiagnostics.collectAsStateWithLifecycle()
                 val backgroundSongs by viewModel.backgroundSongsDiagnostics.collectAsStateWithLifecycle()
+                val idleDiagnostics by viewModel.idleDiagnostics.collectAsStateWithLifecycle()
                 val nativeVideoStats by com.example.nativeplayer.NativeVideoStats.stats.collectAsStateWithLifecycle()
                 val askTrace by viewModel.askTrace.collectAsStateWithLifecycle()
                 val sponsorDiagnostics by viewModel.sponsorDiagnostics.collectAsStateWithLifecycle()
@@ -1988,6 +1989,7 @@ fun StreamShieldApp(
                     upNextStats = upNextStats,
                     fallbackDiagnostics = fallbackDiagnostics,
                     backgroundSongsLine = backgroundSongs.line(),
+                    idleLine = idleDiagnostics.line(),
                     nativeVideoOn = preferences.nativeVideoExperiment,
                     onToggleNativeVideo = viewModel::toggleNativeVideoExperiment,
                     nativeVideoLine = com.example.nativeplayer.NativeVideoStats.line(nativeVideoStats),
