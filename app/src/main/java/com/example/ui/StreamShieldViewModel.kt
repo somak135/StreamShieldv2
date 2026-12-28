@@ -608,6 +608,13 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     val pagePreferences: Flow<ShieldPreferencesState> = preferences.distinctUntilChanged { a, b -> a.sameExceptCounts(b) }
 
     /**
+     * The stored preferences, read from the store itself: for what must decide by a stored setting
+     * before [preferencesLoaded] (a link opened at a cold start), and just after it, when
+     * [preferences] may still hold the defaults (AGENTS "preferencesLoaded").
+     */
+    suspend fun storedPreferences(): ShieldPreferencesState = prefsRepo.preferencesFlow.first()
+
+    /**
      * Music Recap (recap/): its screen over the Music tab, the card in a month's first days and the
      * picture to share. Reads this phone's music plays only when asked; nothing in the background.
      */

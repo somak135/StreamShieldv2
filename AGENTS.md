@@ -1845,7 +1845,9 @@ installs on a phone over USB.
   for "its first stage"; design study: proposal, critique, ftatube-fit; the owner accepted that
   videos played natively are not counted as YouTube views). Settings → Diagnostics → last row,
   "Native video player (experiment)", off by default; stored like upload alerts (this
-  installation's id, `native_video_device`: not in backup files, not synced), read at each open.
+  installation's id, `native_video_device`: not in backup files, not synced), read at each open
+  (a video link opened at a cold start, before the stored settings are read, waits for them:
+  `BrowserController.open` → `storedPreferences()`; it read as the default, off).
   On, `BrowserController.open` asks `NativeVideoRule` whether the video may go native (an
   m.youtube / www.youtube watch address; not a Short, YouTube Music, a `list=` mix or playlist,
   videos in the app's queue, captions wanted, a video the page already shows, downloads playing, a
@@ -1871,9 +1873,13 @@ installs on a phone over USB.
   below). A time asked for before the streams came (a Continue card, a timed link
   opened again) is kept for the start. Its view (`NativeVideoFrame` in `playerHost`, above the
   WebView: the top 16:9, the whole page in PiP) has minimal controls (tap: play/pause, time, seek
-  bar; hidden after 3 s while playing). There is no third `PlaybackSource`: `routeReport` lays the
+  bar; hidden after 3 s while playing, and whenever they cannot be seen: app hidden, player not
+  full size, PiP, `setControlsSeen`; paused, they stayed up with their 500 ms tick, also in the
+  background). There is no third `PlaybackSource`: `routeReport` lays the
   native playing, position, anchor, first frame and size over the page's report of that video
-  (`mergeNative`; the page's old video's reports are dropped until it shows the native one), so
+  (`mergeNative`; the page's old video's reports are dropped until it shows the native one; a
+  move to a Short that goes to the Shorts tab, after which the page is put back, does not let the
+  native video go: review of round 2, life-3), so
   notification, lock screen, mini-player, history and PiP follow it, and `play` / `pause` /
   `togglePlay` / `seekTo` / `previous` go to it while it is active.
   - **"Playing" is the page's meaning** (`NativePlaybackRule.reportsPlaying`): asked to play and
@@ -1903,22 +1909,39 @@ installs on a phone over USB.
     picture, with the sound behind it). The floating card is off for it (`canFloat`; a
     SurfaceView does not follow the scaled page).
   - **Shown again by Back.** A video the app let go without a fallback (another one tapped in the
-    page or opened by the app; `nativeLetGo(id, sec)` tells the page where) keeps its stripped
-    response in YouTube's cache; shown again by Back or the page's history with no fresh response,
-    shield.js `reviveStripped` has its player `loadVideoById` it there after 1.2 s (heartbeat;
-    once). Usually YouTube fetches a fresh response instead (with its streams), and its player
-    then started from 0:00 (4702 test, 27 Dec 2026); `noteNativeKept` clears the mark and sets a
-    `pendingSeek` to the let-go point (`afterLoad`, as a tapped video's resume; not when the address
-    names a time). `internals.nativeStrip()` shows `revived`, `resumed`, `letGo` and the seek.
+    page or opened by the app; `nativeLetGo(id, sec, openT)` tells the page where, 0 for a video
+    that ended or was within 10 s of its end, `NativePlaybackRule.letGoSec`, and the `t=` of the
+    app's open, -1 for none) keeps its stripped response in YouTube's cache; shown again by Back or
+    the page's history with no fresh response, shield.js `reviveStripped` has its player
+    `loadVideoById` it there after 1.2 s (heartbeat; once), but only once the page has shown
+    another video and come back to it (`away`, from the history hooks, `noteNativeAddress`): the
+    old page goes on running while the app loads another, and once started the let-go video there
+    (review of round 2, page-1). A video the app gave up (a fallback, also one waiting for the
+    network) has no let-go point and is never revived: the app hands it over itself. Usually
+    YouTube fetches a fresh response instead (with its streams), and its player then started from
+    0:00 (4702 test, 27 Dec 2026); `noteNativeKept` clears the mark and, only when the page went
+    back to it (popstate: `nativeStrip.back`; a tap on it in the page, its autoplay or an open by
+    the app start it as YouTube does), sets a `pendingSeek` to the let-go point (`afterLoad`, as a
+    tapped video's resume), unless the address names a time other than the app's own open's
+    (`openT`: the app's resume point stays in the address after an in-page open). The page keeps
+    the 8 videos stripped last (one stripped again moves to the end). `internals.nativeStrip()`
+    shows `revived`, `resumed`, `letGo`, `away`, `openT`, `back`, the seek and the paused hold.
   - **Fallback** (`NativeFallbackRule`): extraction error or timeout, live, no fitting streams, a
     player error (HTTP 403/410, decoder) or waiting for data over 8 s with the network up for 8 s
     (`onlineForMs`: a wait that began offline once gave up the moment the network came back): the
-    strip is cleared first (`pushConfig`), then shield.js `nativeFallback(id, sec)` has the page's
-    player `loadVideoById` at that point and sets a `pendingSeek` there ('later' when the page
-    never stripped it: its response comes whole; 'no' loads `watch?v=&t=`), and
+    strip is cleared first (`pushConfig`), then shield.js `nativeFallback(id, sec, play)` has the
+    page's player `loadVideoById` at that point and sets a `pendingSeek` there ('later' when the
+    page never stripped it: its response comes whole; 'no' loads `watch?v=&t=`), and
     `holdForPlayerSwitch` keeps the notification "playing" up to 20 s. The handover point is the
-    native position only when the native player had this video's streams, else the open's (or a
-    later asked) time (`handoverSec`).
+    native position when the native player had this video's streams (0 too: a restart), else the
+    time asked for (the open's, or a seek since, 0 too; `handoverSec`). **Paused stays paused**
+    (review of round 2, life-1: `loadVideoById` plays by itself, so a paused or closed video
+    started on the page after a 403 or a long offline wait): `play` is the native player's wanted
+    state; false, the page sets `userPaused` and pauses each start YouTube makes
+    (`holdHandoverPaused`, capture listeners for `play` / `playing`) until the app's play, a play
+    right after a trusted touch on the page, another video or 2 minutes; a page the app loads for
+    it (the 'no' answer, the watch's reload) gets `config.nativePaused` and does the same from
+    document start; the notification is not held "playing".
   - **No network is not a fallback** (`NativeNetworkRule`, 4702 test: a fallback while offline
     left m.youtube's player on "An error occurred" for good, or played from 0:02 instead of 3:07
     once the network was back). A network error (not an HTTP status) while `NetworkMonitor` is
@@ -1927,13 +1950,21 @@ installs on a phone over USB.
     more than 5 minutes offline hands over (now with a network). Online, 3 tries 2, 4 and 8 s
     apart, then the page. An extraction that fails offline waits the same way and extracts again.
     A fallback for another cause while offline waits for the network before the page is asked
-    (`nativeHandoverWaiting`). `NativeVideoPlayer.networkWait` says "offline" / "retry".
+    (`nativeHandoverWaiting`); meanwhile the page's reports of it (the stripped page plays nothing)
+    read as the native video's did, playing if wanted and waiting at the point (`stallAt`), or the
+    notification left the foreground after the first hold (review of round 2, life-4); the app's
+    play and pause while it waits decide how it is handed over. A video paused or closed while it
+    waits is neither prepared, fetched again nor handed over when the network is back (it buffered
+    20-40 s of video, or played on the page, for nobody): the user's play tries then (life-6).
+    `NativeVideoPlayer.networkWait` says "offline" / "retry".
   - **After the handover** (`NativeHandover`, `NativeHandoverWatch`): the page's reports of the
     video below the point are dropped for 20 s, then passed with the position raised to the point,
     with no time limit, so History, Continue, RecLog and the play log never take a rewind; it ends
     when the page reaches the point, the user seeks (the app's seekTo / previous, or a seek on the
-    page's player within 3 s of a trusted touch on it: shield.js `nativeHand.userSeek`), or another
-    video is opened. The app also asks the page every 3 s (`nativeHandoverState(id)`: playing /
+    page's player within 3 s of a trusted touch on it: shield.js `nativeHand.userSeek`, or a time
+    asked for when it is opened again: a Continue card, a timed link), or another video is opened
+    (that video opened again from a list keeps it, as a load of it does: review of round 2,
+    life-7). The app also asks the page every 3 s (`nativeHandoverState(id)`: playing /
     paused with its time, loading, stuck = no media and YouTube's error, no player response or the
     stripped one, gone): stuck after 8 s or loading after 25 s loads the page again at the point
     (`watch?v=&t=`, once, never offline); playing or paused more than 10 s before the point is

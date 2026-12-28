@@ -127,7 +127,7 @@ class NativePlayerTest {
         assertTrue(NativeTestFallback.handler!!.invoke("test: unit"))
         settle(maxMs = 100)
         assertNull(c.nativeVideo.value)
-        assertTrue(scripts().toString(), scripts().any { "nativeFallback(\"nativeVid01\", 45)" in it })
+        assertTrue(scripts().toString(), scripts().any { "nativeFallback(\"nativeVid01\", 45, true)" in it })
         // The page's player has not reached 0:45 yet: its "0:00, paused" is not the app's.
         report(c, state("nativeVid01", 0, false))
         assertTrue("held: ${vm.videoState.value}", vm.videoState.value.videoId != "nativeVid01" || vm.videoState.value.positionSec != 0)
@@ -157,8 +157,8 @@ class NativePlayerTest {
         assertNull(c.nativeVideo.value)
         assertFalse("not to the page while offline", scripts().any { "nativeFallback(\"nativeVid01\"" in it })
         setOnline(vm, true)
-        settle({ scripts().any { "nativeFallback(\"nativeVid01\", 45)" in it } }, maxMs = 2_000)
-        assertTrue(scripts().toString(), scripts().any { "nativeFallback(\"nativeVid01\", 45)" in it })
+        settle({ scripts().any { "nativeFallback(\"nativeVid01\", 45, true)" in it } }, maxMs = 2_000)
+        assertTrue(scripts().toString(), scripts().any { "nativeFallback(\"nativeVid01\", 45, true)" in it })
         // The page plays from the start: past the first hold its reports go through, at the point.
         pageSays("playing", t = 50, us = false)
         advance(NativeHandover.HOLD_MS + 1_000L)
@@ -218,12 +218,258 @@ class NativePlayerTest {
     @Test
     fun `page moves on, let go`() {
         val (_, c) = newController()
-        c.open(url)
+        // No t= in the address (review of round 2, life-11: the point equalled the open's t=30s,
+        // so a let-go point taken from the open passed too): the native position, 0:42.
+        c.open("https://m.youtube.com/watch?v=nativeVid01")
         settle(maxMs = 100)
+        c.seekTo(42)
+        assertEquals(42_000L, player(c).positionMs())
         report(c, state("nativeVid01", 30, true))
         report(c, state("otherVid001", 0, true))
         assertNull(c.nativeVideo.value)
-        assertTrue(scripts().toString(), scripts().any { "nativeLetGo(\"nativeVid01\", 30)" in it })
+        // And the open's own t= (none: -1), so the page tells the app's resume point from a time of the user's.
+        assertTrue(scripts().toString(), scripts().any { "nativeLetGo(\"nativeVid01\", 42, -1)" in it })
+    }
+
+    /** Review of round 2, life-2: the open's t= goes with the let-go point. */
+    @Test
+    fun `let go names the open's time`() {
+        val (_, c) = newController()
+        c.open(url)
+        settle(maxMs = 100)
+        c.seekTo(50)
+        c.open("https://m.youtube.com/watch?v=otherVid001")
+        settle(maxMs = 100)
+        assertTrue(scripts().toString(), scripts().any { "nativeLetGo(\"nativeVid01\", 50, 30)" in it })
+    }
+
+    /** Review of round 2, tests-2: the page's old video's late reports, before it shows the native one, are dropped. */
+    @Test
+    fun `old video's reports dropped`() {
+        val (vm, c) = newController()
+        c.open(url)
+        settle(maxMs = 100)
+        report(c, state("otherVid001", 10, true))
+        assertEquals("nativeVid01", c.nativeVideo.value)
+        assertFalse(scripts().any { "nativeLetGo(" in it })
+        assertTrue(vm.videoState.value.videoId != "otherVid001")
+    }
+
+    /**
+     * Review of round 2, life-1 / page-2: a fallback of a paused video leaves it paused on the page's
+     * player (nativeFallback's third argument), and so does a page loaded again for it (the 'no'
+     * answer, the watch's reload: config.nativePaused).
+     */
+    @Test
+    fun `paused fallback stays paused`() {
+        val (vm, c) = newController()
+        setOnline(vm, true)
+        c.open(url)
+        settle(maxMs = 100)
+        c.pause()
+        AnsweringWebView.answers["nativeFallback("] = { "\"no\"" }
+        assertTrue(NativeTestFallback.handler!!.invoke("test: unit"))
+        settle(maxMs = 100)
+        assertTrue(scripts().toString(), scripts().any { "nativeFallback(\"nativeVid01\", 30, false)" in it })
+        // No player on the page: loaded again, and the new page is told to keep it paused.
+        assertEquals("https://m.youtube.com/watch?v=nativeVid01&t=30s", shadowOf(c.webView).lastLoadedUrl)
+        settle(maxMs = 100)
+        assertTrue(scripts().toString(), scripts().any { "setConfig(" in it && "\"nativePaused\":\"nativeVid01\"" in it })
+        // The user's play: a page loaded from now on is theirs.
+        c.play()
+        settle(maxMs = 100)
+        val last = scripts().last { "setConfig(" in it }
+        assertTrue(last, "\"nativePaused\":\"\"" in last)
+    }
+
+    /** The watch's reload of a paused handover keeps it paused too (life-1). */
+    @Test
+    fun `paused reload stays paused`() {
+        val (vm, c) = newController()
+        setOnline(vm, true)
+        c.open(url)
+        settle(maxMs = 100)
+        c.pause()
+        AnsweringWebView.answers["nativeFallback("] = { "\"ok\"" }
+        pageSays("stuck")
+        assertTrue(NativeTestFallback.handler!!.invoke("test: unit"))
+        settle(maxMs = 100)
+        advance(NativeHandoverWatch.STUCK_AFTER_MS + NativeHandoverWatch.CHECK_MS)
+        assertEquals("https://m.youtube.com/watch?v=nativeVid01&t=30s", shadowOf(c.webView).lastLoadedUrl)
+        assertTrue(scripts().toString(), scripts().any { "setConfig(" in it && "\"nativePaused\":\"nativeVid01\"" in it })
+    }
+
+    /**
+     * Review of round 2, life-6 (and life-1's long wait): a video paused while it waits for the
+     * network is neither fetched again nor handed over when the network is back; the user's play
+     * tries then.
+     */
+    @Test
+    fun `paused wait not revived`() {
+        val (vm, c) = newController()
+        setOnline(vm, false)
+        val extractions = java.util.concurrent.atomic.AtomicInteger()
+        NativeVideoPlayer.extractionForTests = { extractions.incrementAndGet() }
+        c.open(url)
+        val p = player(c)
+        settle({ p.networkWait == "offline" }, maxMs = 3_000)
+        assertEquals(1, extractions.get())
+        c.pause()
+        // Back after more than the long wait: neither the streams again nor the page's player.
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(com.example.nativeplayer.NativeNetworkRule.WAIT_MAX_MS + 1_000L))
+        AnsweringWebView.answers["nativeFallback("] = { "\"ok\"" }
+        setOnline(vm, true)
+        settle(maxMs = 200)
+        assertEquals(1, extractions.get())
+        assertEquals("nativeVid01", c.nativeVideo.value)
+        assertFalse(scripts().any { "nativeFallback(" in it })
+        assertFalse("paused: not reported playing", p.fields().isPlaying)
+        // The user's play tries now (the stand-in fails again, online: the page's player, playing).
+        c.play()
+        settle({ c.nativeVideo.value == null }, maxMs = 3_000)
+        assertEquals(2, extractions.get())
+        assertTrue(scripts().toString(), scripts().any { "nativeFallback(\"nativeVid01\", 30, true)" in it })
+    }
+
+    /**
+     * Review of round 2, life-4: a handover waiting for the network reads as the native video did,
+     * playing and waiting at the point, also after the first hold (the page's own reports said
+     * "not playing" and the notification left the foreground).
+     */
+    @Test
+    fun `waiting handover reads playing`() {
+        val (vm, c) = newController()
+        setOnline(vm, true)
+        c.open(url)
+        settle(maxMs = 100)
+        c.seekTo(45)
+        setOnline(vm, false)
+        assertTrue(NativeTestFallback.handler!!.invoke("test: unit"))
+        settle(maxMs = 100)
+        advance(NativeHandover.HOLD_MS + 1_000L)
+        report(c, state("nativeVid01", 0, false))
+        assertEquals("nativeVid01", vm.videoState.value.videoId)
+        assertEquals(45, vm.videoState.value.positionSec)
+        assertTrue(vm.videoState.value.isPlaying)
+        assertTrue("waiting for data", vm.videoState.value.stallAt > 0L)
+        // Paused meanwhile: it reads paused, and is handed over paused.
+        c.pause()
+        report(c, state("nativeVid01", 0, false))
+        assertFalse(vm.videoState.value.isPlaying)
+        AnsweringWebView.answers["nativeFallback("] = { "\"ok\"" }
+        setOnline(vm, true)
+        settle({ scripts().any { "nativeFallback(\"nativeVid01\"" in it } }, maxMs = 2_000)
+        assertTrue(scripts().toString(), scripts().any { "nativeFallback(\"nativeVid01\", 45, false)" in it })
+    }
+
+    /**
+     * Review of round 2, life-7: the video handed over opened again (a History row with its resume
+     * point) while the page still brings it to the point: the guard goes on.
+     */
+    @Test
+    fun `reopen keeps the handover`() {
+        val (vm, c) = newController()
+        setOnline(vm, true)
+        c.open(url)
+        settle(maxMs = 100)
+        c.seekTo(45)
+        AnsweringWebView.answers["nativeFallback("] = { "\"ok\"" }
+        assertTrue(NativeTestFallback.handler!!.invoke("test: unit"))
+        settle(maxMs = 100)
+        c.open("https://m.youtube.com/watch?v=nativeVid01&t=45s")
+        settle(maxMs = 100)
+        report(c, state("nativeVid01", 0, false))
+        assertFalse("not rewound: ${vm.videoState.value}", vm.videoState.value.videoId == "nativeVid01" && vm.videoState.value.positionSec == 0)
+        // A time asked for (a Continue card) is the user's: the guard ends.
+        c.open("https://m.youtube.com/watch?v=nativeVid01&t=5s", seekIfShown = true)
+        settle(maxMs = 100)
+        report(c, state("nativeVid01", 5, true))
+        assertEquals(5, vm.videoState.value.positionSec)
+    }
+
+    /** Review of round 2, life-10: a seek to 0:00 while the streams came is the handover point, not the open's t=. */
+    @Test
+    fun `zero point stays zero`() {
+        val (vm, c) = newController()
+        setOnline(vm, true)
+        c.open(url)
+        settle(maxMs = 100)
+        c.seekTo(0)
+        AnsweringWebView.answers["nativeFallback("] = { "\"ok\"" }
+        assertTrue(NativeTestFallback.handler!!.invoke("test: unit"))
+        settle(maxMs = 100)
+        assertTrue(scripts().toString(), scripts().any { "nativeFallback(\"nativeVid01\", 0, true)" in it })
+    }
+
+    /**
+     * Review of round 2, life-3: a move to a Short the page script missed (Hide Shorts off) goes to
+     * the Shorts tab and the page is put back on the native video: the native player keeps it.
+     */
+    @Test
+    fun `short put back keeps native`() {
+        val (vm, c) = newController()
+        vm.toggleHideShorts(false)
+        settle({ !vm.preferences.value.hideShorts })
+        c.open(url)
+        settle(maxMs = 100)
+        report(c, state("nativeVid01", 30, true))
+        val client = shadowOf(c.webView).webViewClient!!
+        client.doUpdateVisitedHistory(c.webView, "https://m.youtube.com/watch?v=nativeVid01", false)
+        client.doUpdateVisitedHistory(c.webView, "https://m.youtube.com/shorts/shortVid001", false)
+        settle(maxMs = 100)
+        assertEquals("nativeVid01", c.nativeVideo.value)
+        assertFalse(scripts().toString(), scripts().any { "nativeLetGo(" in it })
+    }
+
+    /**
+     * Review of round 2, life-5: the controls (and their 500 ms tick) go when they cannot be seen:
+     * the app hidden, the player minimized; a tap then shows none.
+     */
+    @Test
+    fun `controls only when seen`() {
+        val (vm, c) = newController()
+        vm.expandPlayer()
+        c.open(url)
+        settle(maxMs = 100)
+        val p = player(c)
+        p.view.performClick()
+        assertTrue(p.controlsShown)
+        c.pause()
+        vm.setAppVisible(false)
+        settle(maxMs = 100)
+        assertFalse("hidden with the app", p.controlsShown)
+        vm.setAppVisible(true)
+        settle(maxMs = 100)
+        p.view.performClick()
+        assertTrue(p.controlsShown)
+        vm.collapsePlayer()
+        settle(maxMs = 100)
+        assertFalse("minimized", p.controlsShown)
+        p.view.performClick()
+        assertFalse("a tap while minimized shows none", p.controlsShown)
+    }
+
+    /**
+     * Review of round 2, life-8: a video link opened at a cold start, before the stored settings
+     * are read, goes native by the stored switch (it read as the default, off).
+     */
+    @Test
+    fun `cold start reads stored switch`() {
+        kotlinx.coroutines.runBlocking { com.example.data.UserPreferencesRepository(harness.app).setNativeVideoExperiment(true) }
+        // The activity first, then the ViewModel and the controller with no turn of the main
+        // looper between: the stored settings are not read yet, as at a cold start's intent.
+        val activity = org.robolectric.Robolectric.buildActivity(androidx.activity.ComponentActivity::class.java).setup()
+        try {
+            val vm = harness.newViewModel()
+            val c = BrowserController(activity.get(), vm)
+            assertFalse("still the defaults", vm.preferencesLoaded.value)
+            assertFalse(vm.preferences.value.nativeVideoExperiment)
+            c.open(url)
+            settle({ c.nativeVideo.value != null }, maxMs = 3_000)
+            assertEquals("nativeVid01", c.nativeVideo.value)
+        } finally {
+            activity.pause().stop().destroy()
+        }
     }
 
     /** An extraction that fails offline waits for the network, then tries again (no fallback meanwhile). */
@@ -246,7 +492,7 @@ class NativePlayerTest {
         setOnline(vm, true)
         settle({ c.nativeVideo.value == null }, maxMs = 3_000)
         assertNull(c.nativeVideo.value)
-        assertTrue(scripts().toString(), scripts().any { "nativeFallback(\"nativeVid01\", 30)" in it })
+        assertTrue(scripts().toString(), scripts().any { "nativeFallback(\"nativeVid01\", 30, true)" in it })
     }
 
     @Test

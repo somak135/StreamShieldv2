@@ -211,9 +211,21 @@ class BrowserController(
      * could not load the video either): video id, point (s), cause. Handed over when it is back.
      * (Declared before init: the network collector started there reads it.)
      */
-    private var nativeHandoverWaiting: Triple<String, Int, String>? = null
+    private var nativeHandoverWaiting: HandoverWaiting? = null
+    /**
+     * A handover waiting for the network: [play] whether playing was wanted (a paused or closed
+     * video stays paused on the page), [since] when it began to wait (ms since 1970: reported as
+     * the video's wait for data, [routeReport]).
+     */
+    private class HandoverWaiting(val videoId: String, val atSec: Int, val cause: String, var play: Boolean, val since: Long)
+    /**
+     * A video the native player gave up while paused that the app loads in the page again
+     * (config.nativePaused; the 'no' answer and the watch's reload): the new page keeps it paused
+     * (review of round 2, life-1). "" when none. Declared before init: the config collector reads it.
+     */
+    private val _nativePaused = MutableStateFlow("")
     /** The page's player after a handover, looked at until it plays at the point ([watchHandover]). */
-    private class HandoverWatch(val videoId: String, val atSec: Int, val startedAt: Long) {
+    private class HandoverWatch(val videoId: String, val atSec: Int, val startedAt: Long, var play: Boolean) {
         var sought = false
         var reloaded = false
     }
@@ -223,7 +235,8 @@ class BrowserController(
     private val nativeTestFallback: (String) -> Boolean = { cause -> !destroyed && native.forceFallback(cause) }
     private val native: NativeVideoPlayer = NativeVideoPlayer(activity, activity.lifecycleScope, object : NativeVideoPlayer.Host {
         override fun onNativeChanged() = publishNative()
-        override fun onNativeFallback(videoId: String, positionSec: Int, cause: String) = nativeFellBack(videoId, positionSec, cause)
+        override fun onNativeFallback(videoId: String, positionSec: Int, cause: String, play: Boolean) =
+            nativeFellBack(videoId, positionSec, cause, play)
         override fun onNativeEnded(videoId: String) = nativeEnded(videoId)
         override fun onNativeFirstFrame(videoId: String) = runPageCommand("nativeFrame(${JSONObject.quote(videoId)})")
         override fun quality() = viewModel.preferences.value.let { Triple(it.qualityWifi, it.qualityMobile, viewModel.networkKind.value) }
@@ -315,7 +328,7 @@ class BrowserController(
         // Another page than the native player's video: it lets its video go.
         if (native.active && extractYouTubeVideoId(url) != native.videoId) stopNative()
         // Another video than one just handed to the page's player: its guard and watch end.
-        if (extractYouTubeVideoId(url).let { it != nativeHandover.holding && it != handoverWatch?.videoId }) endHandover()
+        if (!handedOver(extractYouTubeVideoId(url))) endHandover()
         musicPageOpenNumber++
         sessionStartIndex = webView.copyBackForwardList().currentIndex + 1
         pageThemeStale = false
@@ -356,6 +369,22 @@ class BrowserController(
      */
     fun open(url: String, autoStart: Boolean = false, seekIfShown: Boolean = false, then: com.example.ui.MusicQueueAdd? = null) {
         if (destroyed) return
+        // A video link opened at a cold start (a VIEW intent, a share, the widget) comes before the
+        // stored settings are read, and the native video switch would read as its default, off
+        // (review of round 2, life-8): it waits for the stored settings (a few ms; the opening
+        // placeholder already shows) and decides by the stored switch.
+        if (!viewModel.preferencesLoaded.value && NativeVideoRule.videoIdOf(url) != null) {
+            activity.lifecycleScope.launch {
+                val stored = viewModel.storedPreferences()
+                if (!destroyed) openNow(url, autoStart, seekIfShown, then, nativeOn = stored.nativeVideoExperiment)
+            }
+            return
+        }
+        openNow(url, autoStart, seekIfShown, then, nativeOn = viewModel.preferences.value.nativeVideoExperiment)
+    }
+
+    /** [open], with the native video switch as stored ([nativeOn]). */
+    private fun openNow(url: String, autoStart: Boolean, seekIfShown: Boolean, then: com.example.ui.MusicQueueAdd?, nativeOn: Boolean) {
         // The native player's video opened again (a Continue card, a link with a time, a tap on
         // its card): it shows and plays, from the time asked for if any.
         if (native.active && !MusicPageOpen.isPage(url) && RequestFilter.hostOf(url) != "music.youtube.com" &&
@@ -368,10 +397,14 @@ class BrowserController(
             return
         }
         // Anything else: the native player lets its video go, and this one may be its next. A
-        // video handed to the page's player before is the user's again (guard and watch end).
-        endHandover()
+        // video handed to the page's player before is the user's again (guard and watch end),
+        // unless it is that video opened again (a History row, a card) while the page still brings
+        // it to the point: its guard and watch go on (review of round 2, life-7), as in [load]. A
+        // time asked for (a Continue card, a timed link) is the user's, and ends them.
+        val openedId = extractYouTubeVideoId(url)
+        if (!handedOver(openedId) || (seekIfShown && ResumeRule.hasStartTime(url))) endHandover()
         stopNative()
-        decideNative(url)
+        decideNative(url, nativeOn)
         openFallback.cancel()
         queueAfterLoad = null
         autoStartVideo = if (autoStart) extractYouTubeVideoId(url) else null
@@ -471,9 +504,8 @@ class BrowserController(
      * names it when its player response arrives (in-page open: the config call goes first; a load
      * reads it at document start).
      */
-    private fun decideNative(url: String) {
-        val prefs = viewModel.preferences.value
-        if (!prefs.nativeVideoExperiment) return
+    private fun decideNative(url: String, on: Boolean) {
+        if (!on) return
         val id = NativeVideoRule.videoIdOf(url)
         val now = System.currentTimeMillis()
         val reason = when {
@@ -505,16 +537,30 @@ class BrowserController(
     private fun stopNative() {
         if (!native.active && _nativeVideo.value == null) return
         val id = native.videoId
-        val atSec = (native.positionMs() / 1000L).toInt()
+        // 0 for a video that ended (or was at its end): the page must not jump it to its end
+        // should it come back (review of round 2, page-4).
+        val atSec = native.letGoSec()
         native.stop()
         _nativeVideo.value = null
         nativePageState = null
         lastNativeReport = null
         pushConfig()
         // The page keeps that video's stripped response: should it show the video again (Back, its
-        // history), its own player reloads it there, at this point (shield.js reviveStripped).
-        if (id != null) runPageCommand("nativeLetGo(${JSONObject.quote(id)}, $atSec)")
+        // history), its own player reloads it there, at this point (shield.js reviveStripped, only
+        // once the page has left it and come back). With the open's own `t=` (-1: none): an
+        // address still naming that time is the app's resume point, not a time of the user's
+        // (shield.js noteNativeKept; review of round 2, life-2).
+        val openT = ResumeRule.startSec(nativeUrl) ?: -1
+        if (id != null) runPageCommand("nativeLetGo(${JSONObject.quote(id)}, $atSec, $openT)")
     }
+
+    /** A Short in the player page that goes to the Shorts tab, the page then put back ([reportPage]). */
+    private fun shortPutBack(url: String): Boolean =
+        ShortsTab.shortId(url) != null && !viewModel.preferences.value.hideShorts
+
+    /** [id] was handed to the page's player and is still looked after (guard, watch or waiting for the network). */
+    private fun handedOver(id: String?): Boolean =
+        id != null && (id == nativeHandover.holding || id == handoverWatch?.videoId || id == nativeHandoverWaiting?.videoId)
 
     /**
      * The native player gave up: the page's own player plays the video from [positionSec] (the
@@ -525,55 +571,68 @@ class BrowserController(
      * page could not load the video either: it is handed over once the network is back
      * ([nativeHandoverWaiting]; the native player itself waits for the network on network errors,
      * NativeNetworkRule). Then the page's player is looked at until it plays there ([watchHandover]).
+     * [play] false (the native video was paused, or its mini-player closed): the page's player
+     * takes it paused, and the notification is not held "playing" (review of round 2, life-1).
+     * The point is the native player's own ([NativePlaybackRule.handoverSec]; 0 is a point too).
      */
-    private fun nativeFellBack(videoId: String, positionSec: Int, cause: String) {
+    private fun nativeFellBack(videoId: String, positionSec: Int, cause: String, play: Boolean) {
         nativeMemory.noteFallback(videoId, cause, System.currentTimeMillis())
-        val at = if (positionSec > 0) positionSec else ResumeRule.startSec(nativeUrl) ?: 0
+        val at = positionSec.coerceAtLeast(0)
         _nativeVideo.value = null
         nativePageState = null
         lastNativeReport = null
         if (destroyed) return
         nativeHandover.begin(videoId, at, SystemClock.elapsedRealtime())
-        viewModel.holdForPlayerSwitch()
+        if (play) viewModel.holdForPlayerSwitch()
         pushConfig()
         if (!viewModel.networkOnline.value) {
             android.util.Log.i("StreamShield", "Native video: $videoId to the page's player ($cause) once the network is back")
-            nativeHandoverWaiting = Triple(videoId, at, cause)
+            nativeHandoverWaiting = HandoverWaiting(videoId, at, cause, play, System.currentTimeMillis())
             return
         }
-        handToPage(videoId, at, cause)
+        handToPage(videoId, at, cause, play)
     }
 
-    /** The page's player takes [videoId] at [at] (shield.js `nativeFallback`), then is looked at. */
-    private fun handToPage(videoId: String, at: Int, cause: String) {
+    /**
+     * The page's player takes [videoId] at [at] (shield.js `nativeFallback`; [play] false: it stays
+     * paused there), then is looked at.
+     */
+    private fun handToPage(videoId: String, at: Int, cause: String, play: Boolean) {
         nativeHandoverWaiting = null
         if (destroyed) return
         webView.evaluateJavascript(
             "window.__streamShield && window.__streamShield.nativeFallback ? " +
-                "window.__streamShield.nativeFallback(${JSONObject.quote(videoId)}, $at) : 'no'"
+                "window.__streamShield.nativeFallback(${JSONObject.quote(videoId)}, $at, $play) : 'no'"
         ) { result ->
             val answer = result?.trim('"')
-            android.util.Log.i("StreamShield", "Native video: $videoId to the page's player ($cause): $answer")
+            android.util.Log.i("StreamShield", "Native video: $videoId to the page's player ($cause${if (play) "" else ", paused"}): $answer")
             if (destroyed) return@evaluateJavascript
             when (answer) {
-                "ok", "later" -> watchHandover(videoId, at)
+                "ok", "later" -> watchHandover(videoId, at, play)
                 // No player to ask on a page that still shows this video: load it there, at that point.
+                // (Watched first: the load keeps the guard and the paused start of a video watched.)
                 "no" -> if (extractYouTubeVideoId(webView.url.orEmpty()) == videoId) {
-                    load(NativeVideoRule.watchUrl(videoId, at))
-                    watchHandover(videoId, at)
+                    watchHandover(videoId, at, play)
+                    loadHandedOver(videoId, at, play)
                 }
             }
         }
     }
 
+    /** Loads the page of a video handed over at [at]; [play] false: the new page keeps it paused (config.nativePaused). */
+    private fun loadHandedOver(videoId: String, at: Int, play: Boolean) {
+        _nativePaused.value = if (play) "" else videoId
+        load(NativeVideoRule.watchUrl(videoId, at))
+    }
+
     /** The network is back: a handover that waited for it goes to the page now. */
     private fun onNetworkBackForNative() {
         native.onNetworkBack()
-        val (id, at, cause) = nativeHandoverWaiting ?: return
+        val w = nativeHandoverWaiting ?: return
         // The guard's first hold starts again with the page's load, and so does the notification's.
-        nativeHandover.begin(id, at, SystemClock.elapsedRealtime())
-        viewModel.holdForPlayerSwitch()
-        handToPage(id, at, cause)
+        nativeHandover.begin(w.videoId, w.atSec, SystemClock.elapsedRealtime())
+        if (w.play) viewModel.holdForPlayerSwitch()
+        handToPage(w.videoId, w.atSec, w.cause, w.play)
     }
 
     /**
@@ -581,9 +640,9 @@ class BrowserController(
      * ([NativeHandoverWatch]): one that went to YouTube's error, or never got its media, is loaded
      * again at that point (`&t=`); one playing well before it is sought there.
      */
-    private fun watchHandover(videoId: String, atSec: Int) {
+    private fun watchHandover(videoId: String, atSec: Int, play: Boolean) {
         mainHandler.removeCallbacks(handoverCheck)
-        handoverWatch = HandoverWatch(videoId, atSec, SystemClock.elapsedRealtime())
+        handoverWatch = HandoverWatch(videoId, atSec, SystemClock.elapsedRealtime(), play)
         mainHandler.postDelayed(handoverCheck, NativeHandoverWatch.CHECK_MS)
     }
 
@@ -592,7 +651,14 @@ class BrowserController(
         nativeHandover.clear()
         nativeHandoverWaiting = null
         handoverWatch = null
+        _nativePaused.value = ""
         mainHandler.removeCallbacks(handoverCheck)
+    }
+
+    /** The handover watch is over: a page loaded from now on is the user's again (no paused start). */
+    private fun handoverWatchEnded() {
+        handoverWatch = null
+        _nativePaused.value = ""
     }
 
     private fun checkHandover() {
@@ -612,14 +678,14 @@ class BrowserController(
                 online = viewModel.networkOnline.value, sought = w.sought, reloaded = w.reloaded
             )
             when (action) {
-                NativeHandoverWatch.Action.DONE -> handoverWatch = null
+                NativeHandoverWatch.Action.DONE -> handoverWatchEnded()
                 NativeHandoverWatch.Action.USER -> {
                     android.util.Log.i("StreamShield", "Native video: ${w.videoId} sought by the user on the page's player")
                     if (nativeHandover.holding == w.videoId) nativeHandover.clear()
-                    handoverWatch = null
+                    handoverWatchEnded()
                 }
                 NativeHandoverWatch.Action.STOP -> {
-                    handoverWatch = null
+                    handoverWatchEnded()
                     if (page == NativeHandoverWatch.Page.GONE && nativeHandover.holding == w.videoId) nativeHandover.clear()
                 }
                 NativeHandoverWatch.Action.SEEK -> {
@@ -631,9 +697,11 @@ class BrowserController(
                     w.reloaded = true
                     android.util.Log.i("StreamShield", "Native video: ${w.videoId} the page's player has no video ($page after ${since / 1000} s), loaded again at ${w.atSec}s")
                     nativeHandover.begin(w.videoId, w.atSec, SystemClock.elapsedRealtime())
-                    viewModel.holdForPlayerSwitch()
+                    // Paused when handed over: the new page keeps it paused, and the notification
+                    // is not held "playing" (review of round 2, life-1).
+                    if (w.play) viewModel.holdForPlayerSwitch()
                     viewModel.onReopening(w.videoId)
-                    load(NativeVideoRule.watchUrl(w.videoId, w.atSec))
+                    loadHandedOver(w.videoId, w.atSec, w.play)
                 }
                 NativeHandoverWatch.Action.WAIT -> Unit
             }
@@ -755,7 +823,19 @@ class BrowserController(
     private fun routeReport(state: WebVideoState): WebVideoState? {
         val id = native.videoId ?: run {
             val point = nativeHandover.pointSec
-            return when (nativeHandover.judge(state.videoId, state.positionSec, SystemClock.elapsedRealtime())) {
+            val verdict = nativeHandover.judge(state.videoId, state.positionSec, SystemClock.elapsedRealtime())
+            // A handover waiting for the network: the page (stripped, offline) has nothing to play,
+            // so its reports say "not playing" and the notification would leave the foreground
+            // after the first hold. Until it is handed over, the video reads as the native one
+            // did, playing (if wanted) and waiting for data at the point (review of round 2, life-4).
+            nativeHandoverWaiting?.takeIf { it.videoId == state.videoId }?.let { w ->
+                if (verdict == com.example.nativeplayer.NativeHandover.Verdict.DROP) return null
+                return state.copy(
+                    positionSec = w.atSec, isPlaying = w.play, ended = false, stallAt = if (w.play) w.since else 0L,
+                    anchorMs = -1L, anchorRate = 0f
+                )
+            }
+            return when (verdict) {
                 com.example.nativeplayer.NativeHandover.Verdict.PASS -> state
                 com.example.nativeplayer.NativeHandover.Verdict.DROP -> null
                 com.example.nativeplayer.NativeHandover.Verdict.RAISE -> state.copy(positionSec = point)
@@ -768,7 +848,9 @@ class BrowserController(
             lastNativeReport = report
             return report
         }
-        if (nativePageSeen && state.isPlaying) {
+        // (Not a Short the app hands to the Shorts tab, after which the page is put back on the
+        // native video: reportPage; review of round 2, life-3.)
+        if (nativePageSeen && state.isPlaying && !shortPutBack(state.url)) {
             stopNative()
             return state
         }
@@ -1205,9 +1287,26 @@ class BrowserController(
 
     // While the native player has the video, the app's play / pause / seek go to it (the page's
     // player has no streams then); next goes to the page, whose next video replaces it.
-    fun play() = if (native.active) native.play() else runPageCommand("play()")
+    fun play() = if (native.active) native.play() else {
+        handoverWanted(true)
+        runPageCommand("play()")
+    }
 
-    fun pause() = if (native.active) native.pause() else runPageCommand("pause()")
+    fun pause() = if (native.active) native.pause() else {
+        handoverWanted(false)
+        runPageCommand("pause()")
+    }
+
+    /**
+     * The user's play or pause of a video handed over from the native player (null: a toggle): a
+     * handover still waiting for the network, and the watch's reload, follow it; a play also ends
+     * the paused start of a page loaded from now on (config.nativePaused).
+     */
+    private fun handoverWanted(play: Boolean?) {
+        nativeHandoverWaiting?.let { w -> w.play = play ?: !w.play }
+        handoverWatch?.let { w -> w.play = play ?: !w.play }
+        if (play != false) _nativePaused.value = ""
+    }
 
     /** Ask: the page loads the video's captions and reports them (onAskTranscript). */
     fun askTranscript(videoId: String) = runPageCommand("askTranscript(${JSONObject.quote(videoId)})")
@@ -1224,7 +1323,10 @@ class BrowserController(
         runPageCommand("seekTo(${String.format(java.util.Locale.ROOT, "%.3f", ms.coerceAtLeast(0L) / 1000.0)})")
     }
 
-    fun togglePlay() = if (native.active) native.toggle() else runPageCommand("togglePlay()")
+    fun togglePlay() = if (native.active) native.toggle() else {
+        handoverWanted(null)
+        runPageCommand("togglePlay()")
+    }
 
     /**
      * Next / previous track, through the page's own queue, autoplay or playlist. While the native
@@ -1436,10 +1538,11 @@ class BrowserController(
                 combine(
                     viewModel.pagePreferences, viewModel.isInPipMode, viewModel.appVisible, viewModel.playerPullMode, viewModel.playerPageCovered
                 ) { prefs, pip, visible, pull, covered ->
-                    { hold: Boolean, endHold: String, queued: Boolean, quality: String, full: Boolean, nativeVideo: String ->
+                    { hold: Boolean, endHold: String, queued: Boolean, quality: String, full: Boolean, nativeIds: Pair<String, String> ->
                         AdBlockShieldEngine.configJson(
                             prefs, pip, appVisible = visible, pull = pull, pageShown = !covered, hold = hold,
-                            appQueue = queued, quality = quality, pageFull = full, endHold = endHold, nativeVideo = nativeVideo
+                            appQueue = queued, quality = quality, pageFull = full, endHold = endHold,
+                            nativeVideo = nativeIds.first, nativePaused = nativeIds.second
                         )
                     }
                 },
@@ -1447,16 +1550,19 @@ class BrowserController(
                 // And the song at whose end the app's player takes over (BackgroundSongsRule): the
                 // page stays on it when it ends. The source changes first at the switch, so the page
                 // is held before it lets go of the end.
-                // And the video the native player has (the experiment): the page strips its streams.
-                combine(viewModel.playbackSource, viewModel.pageEndHold, _nativeVideo) { source, endHold, nativeId -> Triple(source, endHold, nativeId) },
+                // And the video the native player has (the experiment): the page strips its streams;
+                // and one it gave up while paused that is loaded again: the page keeps it paused.
+                combine(viewModel.playbackSource, viewModel.pageEndHold, combine(_nativeVideo, _nativePaused) { v, p -> v.orEmpty() to p }) { source, endHold, nativeIds ->
+                    Triple(source, endHold, nativeIds)
+                },
                 // Videos queued in the app: the page leaves the next video to the app.
                 viewModel.playQueue.map { it.isNotEmpty() }.distinctUntilChanged(),
                 // The quality chosen for the network in use (Wi-Fi / mobile data): re-sent when either changes.
                 viewModel.pageQuality,
                 // Shown full size (not the floating card or under the mini-player): chips on the video.
                 viewModel.playerPageFull
-            ) { json, (source, endHold, nativeId), queued, quality, full ->
-                json(source == PlaybackSource.OFFLINE, endHold, queued, quality, full, nativeId.orEmpty())
+            ) { json, (source, endHold, nativeIds), queued, quality, full ->
+                json(source == PlaybackSource.OFFLINE, endHold, queued, quality, full, nativeIds)
             }
                 .distinctUntilChanged().collect { pushConfig(it) }
         }
@@ -1476,6 +1582,13 @@ class BrowserController(
         activity.lifecycleScope.launch {
             combine(viewModel.appVisible, viewModel.isInPipMode) { visible, pip -> visible || pip }
                 .distinctUntilChanged().collect { native.setPictureWanted(it) }
+        }
+        // Its controls only while they can be seen: the app in front, the player full size (not
+        // minimized, the floating card or under the tabs), not PiP. Else they go, and their tick
+        // with them (review of round 2, life-5).
+        activity.lifecycleScope.launch {
+            combine(viewModel.appVisible, viewModel.playerPageFull, viewModel.isInPipMode) { visible, full, pip -> visible && full && !pip }
+                .distinctUntilChanged().collect { native.setControlsSeen(it) }
         }
         // SponsorBlock's parts for the native video (the app looks them up for every video): Skip
         // mode only, the modes read live (NativeSponsorRule).
@@ -1570,7 +1683,8 @@ class BrowserController(
             appQueue = viewModel.playQueue.value.isNotEmpty(),
             quality = viewModel.pageQuality.value,
             pageFull = viewModel.playerPageFull.value,
-            nativeVideo = _nativeVideo.value.orEmpty()
+            nativeVideo = _nativeVideo.value.orEmpty(),
+            nativePaused = _nativePaused.value
         )
 
     private fun pushConfig(json: String = currentConfigJson()) {
@@ -1616,13 +1730,6 @@ class BrowserController(
 
     private fun reportPage(view: WebView?, url: String?, loading: Boolean) {
         if (view == null || url == null || url == "about:blank") return
-        // The native player's video: the page shows its address; another video's: the page moved
-        // on (a video tapped in it, its next one) and the native player lets go.
-        native.videoId?.let { id ->
-            val shown = extractYouTubeVideoId(url)
-            if (shown == id) nativePageSeen = true
-            else if (shown != null && nativePageSeen) stopNative()
-        }
         val previous = lastPageUrl
         lastPageUrl = url
         if (url != previous && isYouTubeVideoPage(previous) && isYouTubeBrowsePage(url)) {
@@ -1642,6 +1749,16 @@ class BrowserController(
             viewModel.openVideoUrl(url)
             mainHandler.post { if (!destroyed && webView.canGoBack()) webView.goBack() }
             return
+        }
+        // The native player's video: the page shows its address; another video's: the page moved
+        // on (a video tapped in it, its next one) and the native player lets go. Not for the two
+        // addresses above, which are put back (review of round 2, life-3: a Short reached by a
+        // route the page script missed let the native video go, and the page, put back on it,
+        // played it behind the Shorts tab).
+        native.videoId?.let { id ->
+            val shown = extractYouTubeVideoId(url)
+            if (shown == id) nativePageSeen = true
+            else if (shown != null && nativePageSeen) stopNative()
         }
         // Back in the page's history: the pages after this one are still there (a new address,
         // also one pushed by the page, drops them). A search page reached so is not recorded again.
