@@ -1990,8 +1990,11 @@ installs on a phone over USB.
     com.example.nativeplayer.TEST_FALLBACK` (`--es cause <word>`) makes the native video fall back
     now (`NativeTestFallback`; the video then stays on the page for a day, until the process
     ends). Unit tests stand in for the extraction with `NativeVideoPlayer.extractionForTests`
-    (null: it fails; `TestStreams`: those streams are prepared, read through the test's OkHttp
-    client; NativePlayerTest), and FreshAppSingletons resets it and `NativeVideoStats`.
+    (null: it fails; `TestStreams`: those streams are prepared with the test's OkHttp client;
+    NativePlayerTest) and `preparedForTests` (the media source goes to the test: no ExoPlayer in
+    unit tests; with one, a later test's process ended with exit value 10, an uncaught
+    "connection pool has been closed" in another test's progress write), and FreshAppSingletons
+    resets both and `NativeVideoStats`.
   - **Not in Stage 0**: native full screen, the floating card, captions, adaptive or Auto quality
     (a fixed height; no step-down on a slow network, where the page adapts), a lower quality while
     only the sound plays (the picture is off instead), the For you topics the page reports while

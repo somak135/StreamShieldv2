@@ -687,7 +687,10 @@ class NativeVideoPlayer(
     private fun prepare(plan: NativePlan, renew: () -> List<String>, client: okhttp3.OkHttpClient) {
         val id = videoId ?: return
         val gen = generation
-        val p = player()
+        // Unit tests: no ExoPlayer (one made under Robolectric outlived its test and broke later
+        // tests); the media source goes to the test instead.
+        val testSink = preparedForTests
+        val p = if (testSink == null) player() else null
         // The open's addresses, renewed when YouTube serves them only for the first minute
         // (NativeStreamAddresses): the data sources read them from here. The check ahead renews
         // only once the video has played a while (the tick: NativePlaybackRule.renewAheadNow).
@@ -704,13 +707,17 @@ class NativeVideoPlayer(
             factory.createMediaSource(MediaItem.fromUri(plan.video.url)),
             factory.createMediaSource(MediaItem.fromUri(plan.audio.url))
         )
-        p.setPlaybackSpeed(host.speed())
-        // The open's time, or a time asked for while the streams came (a Continue card, a link with
-        // a time opened again; seekTo before there was media).
-        p.setMediaSource(source, pendingStartMs)
-        p.prepare()
-        p.playWhenReady = wantPlay
-        scheduleTick()
+        if (p != null) {
+            p.setPlaybackSpeed(host.speed())
+            // The open's time, or a time asked for while the streams came (a Continue card, a link
+            // with a time opened again; seekTo before there was media).
+            p.setMediaSource(source, pendingStartMs)
+            p.prepare()
+            p.playWhenReady = wantPlay
+            scheduleTick()
+        } else {
+            testSink?.invoke(source)
+        }
         host.onNativeChanged()
         // One small request past the first minute finds limited addresses while the start plays
         // (the player's first requests stay inside that minute) and renews them once it has played
@@ -949,6 +956,14 @@ class NativeVideoPlayer(
          */
         @Volatile
         var extractionForTests: ((videoId: String) -> TestStreams?)? = null
+
+        /**
+         * Unit tests only (FreshAppSingletons resets it): when set, [prepare] makes no ExoPlayer and
+         * hands the media source here (the open's addresses, check ahead and renewals run as in the
+         * app). Null in the app.
+         */
+        @Volatile
+        var preparedForTests: ((source: androidx.media3.exoplayer.source.MediaSource) -> Unit)? = null
 
         /**
          * The streams' media sources: read through [ChunkedStreamDataSource] from [book]'s current

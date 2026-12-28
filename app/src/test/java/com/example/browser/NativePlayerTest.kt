@@ -59,6 +59,8 @@ class NativePlayerTest {
         AnsweringWebView.answers.clear()
         // Extraction never finishes on its own: the video stays native ("extracting").
         NativeVideoPlayer.extractionForTests = { release.await(60, TimeUnit.SECONDS); null }
+        // Prepared streams go to the test, not to an ExoPlayer (none is made in unit tests).
+        NativeVideoPlayer.preparedForTests = { preparedSources += it }
     }
 
     @After
@@ -426,6 +428,9 @@ class NativePlayerTest {
 
     // ---- prepared streams: the 403 fix's wiring into the player (review tests-3, data-3/4/5) ----
 
+    /** The media sources prepare() made (NativeVideoPlayer.preparedForTests). */
+    private val preparedSources = java.util.Collections.synchronizedList(ArrayList<androidx.media3.exoplayer.source.MediaSource>())
+
     /** The player's own requests wait here (nothing is served, nothing plays). */
     private val served = CountDownLatch(1)
     private val checks = java.util.concurrent.atomic.AtomicInteger()
@@ -466,6 +471,8 @@ class NativePlayerTest {
         try {
             c.open(url)
             val book = prepared(c)
+            assertEquals("the picture and the sound, merged", 1, preparedSources.size)
+            assertTrue(preparedSources[0] is androidx.media3.exoplayer.source.MergingMediaSource)
             settle({ checks.get() >= 1 }, maxMs = 5_000)
             assertEquals("the check ahead ran", 1, checks.get())
             Thread.sleep(300)

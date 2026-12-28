@@ -39,6 +39,7 @@ class FreshAppSingletons : TestEnvironmentLifecyclePlugin {
             SongCover.resetForTest()
             // The native video experiment's extraction stand-in and the test fallback's handler.
             com.example.nativeplayer.NativeVideoPlayer.extractionForTests = null
+            com.example.nativeplayer.NativeVideoPlayer.preparedForTests = null
             com.example.nativeplayer.NativeTestFallback.handler = null
             // Diagnostics' native counts ("N played, M fell back"), which the native tests' fallbacks raise.
             com.example.nativeplayer.NativeVideoStats.resetForTests()
