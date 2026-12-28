@@ -148,9 +148,13 @@ object NativeCaptionRule {
 }
 
 /**
- * One open's caption track ([NativeCaptionRule.pick]) and its text, fetched once (at most two
- * tries a second apart) the first time it is needed: when captions show at the start, or later
- * when the CC button turns them on. Nothing is fetched for a video whose captions are off.
+ * One open's caption track ([NativeCaptionRule.pick]) and its text, fetched once (at most
+ * [TRIES] tries [RETRY_MS] apart, each at most [CALL_TIMEOUT_MS]) the first time it is needed:
+ * when captions show at the start, or later when the CC button turns them on. Nothing is fetched
+ * for a video whose captions are off. Playback does not wait for it (Media3's
+ * CompositeSequenceableLoader counts only the picture's and sound's buffers when there are any);
+ * the short limits only keep a failed fetch from taking long to hand the video to the page. A
+ * caption answer takes 0.16-0.29 s (measured 28 Dec 2026).
  */
 class NativeCaptionSource(
     val track: NativeCaptionRule.Track,
@@ -204,7 +208,9 @@ class NativeCaptionSource(
     private fun get(url: String): String {
         // As Flow (GoogleVideoRequestPolicy.captionHeaders): no browser headers on a caption address.
         val request = Request.Builder().url(url).header("Accept", "*/*").build()
-        client.newCall(request).execute().use { response ->
+        val call = client.newCall(request)
+        call.timeout().timeout(CALL_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+        call.execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             return response.body?.string().orEmpty()
         }
@@ -216,7 +222,8 @@ class NativeCaptionSource(
 
     companion object {
         const val TRIES = 2
-        const val RETRY_MS = 1_000L
+        const val RETRY_MS = 500L
+        const val CALL_TIMEOUT_MS = 3_500L
     }
 }
 

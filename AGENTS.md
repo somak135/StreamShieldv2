@@ -2262,7 +2262,9 @@ installs on a phone over USB.
     data source, load errors end the track, never the video; `CaptionRenderers` enables Media3
     1.6's legacy text decoding for it, as Flow does): `MergingMediaPeriod` loads only enabled
     periods, so the caption file is fetched only while the text track is selected (one request, at
-    most two tries a second apart, kept for the open). Shown when the video opens if YouTube's CC
+    most two tries 0.5 s apart, each cut at 3.5 s, kept for the open; playback never waits for it:
+    Media3's `CompositeSequenceableLoader` counts only the picture's and sound's buffers).
+    Shown when the video opens if YouTube's CC
     choice (`PageCaptions`: the last m.youtube report's `cc`, kept in SharedPreferences
     `native_video`, YouTube Music's reports never clear it) or Android's caption setting
     (`CaptioningManager`) says so (`NativeCaptionRule.shownAtOpen`). Styled by Android's caption

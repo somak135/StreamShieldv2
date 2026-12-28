@@ -597,7 +597,6 @@ class BrowserController(
         musicPageOpenNumber++
         endHandover()
         val number = ++takeOverNumber
-        viewModel.onOpenedInPage(id, navigated = false)
         val asked = if (seekIfShown) ResumeRule.startSec(url) else null
         evaluateAfterWake(
             "window.__streamShield && window.__streamShield.nativeTakeOver ? window.__streamShield.nativeTakeOver(${JSONObject.quote(id)}) : ''"
@@ -607,6 +606,7 @@ class BrowserController(
             val word = answer?.optString("s").orEmpty()
             if (word != "ok") {
                 android.util.Log.i("StreamShield", "Native video: $id stays on the page's player (take-over: ${word.ifEmpty { "no answer" }})")
+                viewModel.onOpenedInPage(id, navigated = false)
                 asked?.let { sec -> runPageCommand("seekWhenReady(${JSONObject.quote(id)}, $sec)") }
                 runPageCommand("play()")
                 then?.let { sendMusicQueueAdd(it) }
@@ -617,6 +617,9 @@ class BrowserController(
             val startMs = asked?.let { it * 1000L }
                 ?: NativePlaybackRule.letGoSec(pageMs, lengthMs, answer.optBoolean("e")).let { if (it == 0) 0L else pageMs }
             android.util.Log.i("StreamShield", "Native video: $id taken over from the page's player at ${startMs / 1000}s")
+            // A new start (timed in Diagnostics): the opening placeholder stays until the native
+            // player's first frame, as for any native open.
+            viewModel.onOpenedInPage(id, navigated = true)
             startNative(url, id, startMs)
         }
     }
