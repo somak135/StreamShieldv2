@@ -8701,6 +8701,69 @@ console.log('Native video experiment (config.nativeVideo)');
     await context.close();
 }
 {
+    // 28 Dec 2026 (the owner: no detour through another video): the app's player takes over the
+    // very video this page's own player has (nativeTakeOver). Its time is answered, the video
+    // paused, the player told to load it again, and that response loses its streams although no
+    // config names it yet (a config sent before the app's own must not let it play here too).
+    const { context, page } = await openWatchPage({});
+    const take = await page.evaluate(async () => {
+        const s = window.__streamShield;
+        window.__loads = [];
+        const p = document.getElementById('movie_player');
+        p.loadVideoById = function (a) { window.__loads.push(a); };
+        const v = document.querySelector('video');
+        v.muted = true;
+        await v.play().catch(() => {});
+        await new Promise((r) => setTimeout(r, 1200));
+        const before = v.currentTime;
+        const other = JSON.parse(s.nativeTakeOver('otherVid001'));
+        const answer = JSON.parse(s.nativeTakeOver('abc123def45'));
+        const paused = v.paused;
+        s.setConfig({ nativeVideo: '' });
+        const resp = JSON.parse(JSON.stringify({ responseContext: {}, playabilityStatus: { status: 'OK' },
+            streamingData: { adaptiveFormats: [{ itag: 248 }] }, videoDetails: { videoId: 'abc123def45', lengthSeconds: '300' } }));
+        const otherResp = JSON.parse(JSON.stringify({ responseContext: {}, playabilityStatus: { status: 'OK' },
+            streamingData: { adaptiveFormats: [{ itag: 248 }] }, videoDetails: { videoId: 'otherVid002', lengthSeconds: '300' } }));
+        const take = s.internals.nativeStrip().take;
+        const loads = window.__loads.slice();
+        // Handed back at once (the experiment switched off): the response that brings the
+        // streams back is not stripped by the take-over's mark.
+        const fell = s.nativeFallback('abc123def45', 1, true);
+        const back = JSON.parse(JSON.stringify({ responseContext: {}, playabilityStatus: { status: 'OK' },
+            streamingData: { adaptiveFormats: [{ itag: 248 }] }, videoDetails: { videoId: 'abc123def45', lengthSeconds: '300' } }));
+        return { before, other: other.s, answer, paused, loads, stripped: !resp.streamingData, otherKept: !!otherResp.streamingData,
+            take, fell, backKept: !!back.streamingData, takeAfter: s.internals.nativeStrip().take.id };
+    });
+    check("native take-over: another video shown answers 'gone'", take.other === 'gone', take);
+    check("native take-over: the page's time answered, its video paused and loaded again from there",
+        take.answer.s === 'ok' && take.answer.t > 0.3 && Math.abs(take.answer.t - take.before) < 1 && take.paused &&
+        take.loads.length === 1 && take.loads[0].videoId === 'abc123def45' && take.loads[0].startSeconds === Math.floor(take.answer.t), take);
+    check('native take-over: its next response loses its streams before the config names it; others keep theirs',
+        take.stripped && take.otherKept && take.take.id === 'abc123def45' && take.take.count === 1, take);
+    check("native take-over: handed back, the page's next response keeps its streams",
+        take.fell === 'ok' && take.backKept && take.takeAfter === '', take);
+
+    // The native CC button's choice is saved as YouTube's own, and the page's reports say so.
+    const cc = await page.evaluate(async () => {
+        const s = window.__streamShield;
+        const on = s.setCaptionsChosen(true);
+        const savedOn = JSON.parse(localStorage.getItem('yt-player-caption-persistence')).data;
+        window.__bridgeLog.length = 0;
+        const v = document.querySelector('video');
+        await v.play().catch(() => {});
+        await new Promise((r) => setTimeout(r, 300));
+        v.pause();
+        await new Promise((r) => setTimeout(r, 200));
+        const reported = window.__bridgeLog.filter((e) => e[0] === 'state').map((e) => e[1].cc);
+        s.setCaptionsChosen(false);
+        const savedOff = JSON.parse(localStorage.getItem('yt-player-caption-persistence')).data;
+        return { on, savedOn, savedOff, reported };
+    });
+    check("native CC button: saved in YouTube's own key, and reported as chosen",
+        cc.on === 'ok' && cc.savedOn === 'true' && cc.savedOff === 'false' && cc.reported.length > 0 && cc.reported.every((x) => x === true), cc);
+    await context.close();
+}
+{
     // Upright full screen is not the page's while the app's player shows the video: its own player
     // has no streams (its full screen would show YouTube's error over the native picture).
     const { context, page } = await openWatchPage({ pull: 'minimize', nativePull: true, nativeVideo: 'abc123def45' }, undefined, '', { hasTouch: true });

@@ -2031,12 +2031,10 @@ installs on a phone over USB.
   "1 Short left to the page"), not as a fallback: a Short that played natively ended in the
   page's next() going to its `/shorts/` page, which failed to load, final check of 28 Dec 2026),
   YouTube Music, a `list=` mix or playlist,
-  videos in the app's queue, captions wanted, a video the page already shows, downloads playing, a
-  video that fell back in the last day, or anything for 2 h after a bot check). Captions wanted
-  (`PageCaptions`) = YouTube's own choice from the last m.youtube report (`cc`, which only
-  m.youtube reports carry, so YouTube Music's never clear it; kept in SharedPreferences
-  `native_video` for the first video after a cold start) or Android's caption setting
-  (`CaptioningManager`). Then `config.nativeVideo` names it before the page is asked, and
+  videos in the app's queue, a video the page already shows that it does not hand over (see
+  "Switching players" below), downloads playing, a
+  video that fell back in the last day, or anything for 2 h after a bot check; captions wanted no
+  longer keep a video on the page since 28 Dec 2026, see "Captions" below). Then `config.nativeVideo` names it before the page is asked, and
   shield.js `stripForNative` deletes that video's `streamingData` and ad entries from its player
   response (never a live one); the page keeps title, Subscribe, the Like row, description,
   comments and related videos. Measured on the live site (Playwright, Pixel 7 profile): no
@@ -2057,7 +2055,7 @@ installs on a phone over USB.
   below). A time asked for before the streams came (a Continue card, a timed link
   opened again) is kept for the start. Its view (`NativeVideoFrame` in `playerHost`, above the
   WebView: the top 16:9, the whole page in PiP) has minimal controls (tap: play/pause, time, seek
-  bar; hidden after 3 s while playing, and whenever they cannot be seen: app hidden, player not
+  bar, the CC button when the video has captions; hidden after 3 s while playing, and whenever they cannot be seen: app hidden, player not
   full size, PiP, `setControlsSeen`; paused, they stayed up with their 500 ms tick, also in the
   background). There is no third `PlaybackSource`: `routeReport` lays the
   native playing, position, anchor, first frame and size over the page's report of that video
@@ -2224,7 +2222,81 @@ installs on a phone over USB.
     NativePlayerTest) and `preparedForTests` (the media source goes to the test, which checks it:
     no ExoPlayer is made in unit tests, where nothing can play), and FreshAppSingletons resets
     both and `NativeVideoStats`.
-  - **Not in Stage 0**: native full screen, the floating card, captions, adaptive or Auto quality
+  - **Flow first** (the owner, 28 Dec 2026: "for issues with native player, a good starting point
+    is always to find out what flow does"). Flow (github.com/Flow-Tube/Flow, GPL-3.0, a YouTube
+    client with a native ExoPlayer player; studied at commit 5939851, never run) is the reference
+    for native player behaviour. Small adapted pieces are credited in their file headers
+    (`NativeTapSeek`, `NativeCaptions.kt`, `CaptionRenderers`); the README credit is the owner's call.
+  - **Double tap** (`NativeTapSeek`, pure; the owner: "i cannot double tap on it to skip forward
+    or backward"). As the YouTube app and Flow: the video's width in thirds; a double tap on the
+    left third goes back 10 s, on the right forward, and each further tap on that side within
+    800 ms of the last (Flow's window) adds 10 s from where the seek began (`targetMs`, kept inside
+    the video); the ripple (`NativeSeekRipple`: the side's arc, arrows, "10 seconds" / "20
+    seconds", a circle from the finger; spoken by TalkBack) goes 800 ms after the last tap. A
+    single tap shows or hides the controls at the finger's lift, never after the double-tap wait
+    (Flow's default "instant" reveal): the second tap of a double tap then hides what the first
+    showed. A centre double tap is one tap (Flow plays/pauses there; the owner's brief: nothing
+    special). Only while the controls can be seen (`setControlsSeen`: full size, app shown, not
+    PiP); minimized taps are plain clicks. Not in full screen: the page's full screen is refused
+    while native, so the native player is never there. The frame's touch listener reads taps
+    (`onVideoTouch`: no movement past the touch slop, within the long-press time) and clicks for a
+    single tap, so TalkBack's click still toggles the controls.
+  - **Captions** (`NativeCaptions.kt`; the owner: "yt's subtitles are wanted in native player
+    too"). Source, measured 28 Dec 2026: the caption list of the same NewPipe answer the streams
+    came from (`StreamInfo.subtitles`, read from the VISIONOS player response: no extra request)
+    and the track's signed `timedtext` address fetched as it is with `fmt=vtt`, no Origin /
+    Referer, no PO token (as Flow's `CaptionTrackResolver` / `captionHeaders`). The `pot` that left
+    the page's own caption address empty (see "Ask about this video") is the web player's alone:
+    from the PC, IOS caption addresses gave real cues for dQw4w9WgXcQ (hand-made 4.0 KB, automatic
+    14.8 KB), aircAruvnKk (hand-made 27.3 KB) and IHZwWFHWa-w (automatic json3 320 KB) in
+    0.16-0.29 s, and VISIONOS's for dQw4w9WgXcQ the same (its next player requests from the PC got
+    the bot check). Test builds' `TEST_SWEEP` logs per video "captions N tracks (M auto), <lang>
+    (hand-made|auto): K cues, X KB in Y ms" or the failure. Track (`NativeCaptionRule.pick`): the
+    original sound's language (the chosen audio stream's `audioLocale`, `AudioCandidate.language`,
+    else the automatic track's language), its hand-made track, else its automatic one; never a
+    dub's transcript (`variant=timing-optimized`) or a translation (`tlang=`); else a hand-made one
+    in the phone's language, else the first hand-made one. Text (`cleanVtt`): header lines, cue
+    settings (`align:start position:0%` put automatic captions at the left edge), word times and
+    `<c>` tags and YouTube's 10 ms in-between cues go; an empty answer is no captions. Played as a
+    text track merged with the streams (`SingleSampleMediaSource` over `NativeCaptionSource`'s
+    data source, load errors end the track, never the video; `CaptionRenderers` enables Media3
+    1.6's legacy text decoding for it, as Flow does): `MergingMediaPeriod` loads only enabled
+    periods, so the caption file is fetched only while the text track is selected (one request, at
+    most two tries a second apart, kept for the open). Shown when the video opens if YouTube's CC
+    choice (`PageCaptions`: the last m.youtube report's `cc`, kept in SharedPreferences
+    `native_video`, YouTube Music's reports never clear it) or Android's caption setting
+    (`CaptioningManager`) says so (`NativeCaptionRule.shownAtOpen`). Styled by Android's caption
+    settings (`SubtitleView.setUserDefaultStyle` / `setUserDefaultTextSize`), lifted above the
+    controls' bottom bar while it shows. The CC button (top right, "CC" filled when on, outlined
+    when off) toggles them and saves the choice as YouTube's (`PageCaptions.choose`, and shield.js
+    `setCaptionsChosen` writes `yt-player-caption-persistence` in YouTube's shape; the page's
+    reports saying otherwise are ignored for 8 s, its old value). With Android's captions on,
+    turning them off with CC lasts for that video only. If captions are to show and YouTube gives
+    no text for the track (an empty answer or an error after the two tries, online), the video
+    goes to the page's player (cause "captions", `NativeFallbackRule.CAPTIONS`, a fallback like
+    any other), whose player shows YouTube's own. A video with no tracks plays natively without
+    captions (YouTube's player would have none either); no CC button then. Not done: YouTube's
+    caption language menu, translations, the sticky caption language, srv3 styling and positions.
+  - **Switching players** (the owner: "hopefully i would not have to do this home -> new vid ->
+    history -> old vid"). (a) With the experiment on, an app open (History, Home, a Continue card,
+    a link: `BrowserController.open`, never an in-page tap) of the very video the page's own player
+    has (`pageCanHandOver`: a loaded m.youtube watch page showing it, not live in the app's state,
+    `nativeReason` null) asks shield.js `nativeTakeOver(id)`: the page answers its time (the
+    player's `getCurrentTime`, else the element's), length and ended, pauses its video, marks the
+    video for stripping (`nativeTake`, 5 s, so a config sent before the app's own cannot let the
+    reload keep its streams) and has its player `loadVideoById` it again, stripped as any native
+    video. The native player then starts there (`startNative`), at the time asked for instead
+    with `seekIfShown` (a Continue card), from 0:00 for a video at its end
+    (`NativePlaybackRule.letGoSec`). 'gone' / 'live' / 'no' / no answer: it plays on the page as
+    before ("already on the page"). (b) Turning the experiment off while a native video plays
+    hands it to the page's player at once (`native.forceFallback(SWITCHED_OFF)`, the usual
+    handover with its guard and watch, playing or paused as it was), not counted and not
+    remembered as a fallback, so switched on again the video may go native again; only a change
+    from on to off acts (a cold start's defaults read "off" first). Opened again with the
+    experiment off, the page plays it ('same'). (c) Turning the experiment on while the page's
+    player plays a video changes nothing until the next open (the owner's brief allowed it; that
+    open, of the same video too, then takes it over as in (a)).
+  - **Not in Stage 0**: native full screen, the floating card, adaptive or Auto quality
     (a fixed height; no step-down on a slow network, where the page adapts), a lower quality while
     only the sound plays (the picture is off instead), the For you topics the page reports while
     it plays (`reportTopics` needs its own `playing`: natively played videos add none), autoplay

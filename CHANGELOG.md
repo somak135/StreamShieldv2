@@ -41,9 +41,13 @@ Every change to `main` is also published as the
 - **Native video player (experiment).** Off by default: **Settings** → **Diagnostics** →
   **Native video player (experiment)**. With it on, ordinary videos the app opens play in the
   app's own player over YouTube's page, which uses less power. Videos played this way are not
-  counted as YouTube views. It falls back to YouTube's own player for live streams, Shorts,
-  videos with captions on, and whenever something goes wrong. It is an experiment and may not
-  work on every video.
+  counted as YouTube views. Double tap the left or right side of the video to skip back or
+  forward 10 seconds (tap more to skip further). YouTube's captions show in it too, with a **CC**
+  button, when you chose captions on YouTube or in Android's caption settings. Opening the video
+  that is already playing on YouTube's player moves it to the app's player where it was, and
+  turning the experiment off hands a playing video back to YouTube's player at the same point.
+  It falls back to YouTube's own player for live streams, Shorts, and whenever something goes
+  wrong. It is an experiment and may not work on every video.
 
 ## 1.1.1 (27 December 2026)
 

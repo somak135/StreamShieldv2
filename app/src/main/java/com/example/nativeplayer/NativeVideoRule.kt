@@ -23,13 +23,14 @@ package com.example.nativeplayer
  *   final checks of 28 Dec 2026). YouTube Music songs and the downloads player;
  * - a mix or playlist (`list=`: the page knows the next item, the native player does not yet);
  * - videos waiting in the app's play queue (the queue's end-of-video handling reads the page);
- * - captions wanted (YouTube's own choice or Android's caption setting, PageCaptions: the native
- *   player has none yet);
  * - a video that fell back to the page in the last day ([FALLBACK_MEMORY_MS]: it would flap);
  * - every video for a while after YouTube's bot check stopped the extraction ([WALL_PAUSE_MS]:
  *   more requests from the same address could bring the check onto the page too).
  * Live streams are known only after the extraction (NewPipe's stream type) and fall back then;
- * the page also never strips a stream it sees is live (shield.js `stripForNative`).
+ * the page also never strips a stream it sees is live (shield.js `stripForNative`). Captions no
+ * longer keep a video on the page (28 Dec 2026): the native player shows YouTube's own caption
+ * track ([NativeCaptionRule]); a video whose track gives no text while captions are wanted goes
+ * to the page then ([NativeFallbackRule.CAPTIONS]).
  *
  * Pure (no Android state), so it is tested on the JVM. The reasons are short words for
  * Diagnostics and logcat; null means the video may play natively.
@@ -43,8 +44,7 @@ object NativeVideoRule {
 
     /**
      * Why [url] stays on the page's player (null: it may go native). [on]: the experiment's
-     * switch; [queued]: videos wait in the app's play queue; [captionsOn]: the page's last report
-     * said YouTube's captions are chosen; [lastFallbackAt]: when this video last fell back (ms,
+     * switch; [queued]: videos wait in the app's play queue; [lastFallbackAt]: when this video last fell back (ms,
      * null: never); [wallUntil]: extraction paused after a bot check until then (ms); [knownShort]:
      * the app knows the video as a Short, whatever the address names.
      */
@@ -52,7 +52,6 @@ object NativeVideoRule {
         on: Boolean,
         url: String,
         queued: Boolean,
-        captionsOn: Boolean,
         lastFallbackAt: Long?,
         wallUntil: Long,
         now: Long,
@@ -69,7 +68,6 @@ object NativeVideoRule {
         if (knownShort) return "Short"
         if (!paramOf(url, "list").isNullOrBlank()) return "playlist or mix"
         if (queued) return "queue"
-        if (captionsOn) return "captions on"
         if (lastFallbackAt != null && now - lastFallbackAt in 0 until FALLBACK_MEMORY_MS) return "fell back today"
         if (now < wallUntil) return "bot check"
         return null
@@ -171,6 +169,9 @@ object NativeFallbackRule {
 
     /** The check ahead found the addresses still limited to the first minute after its renewals (NativeStreamAddresses). */
     const val LIMITED = "limited addresses"
+
+    /** Captions were to show and YouTube gave none for the video's track (NativeCaptionSource): the page shows its own. */
+    const val CAPTIONS = "captions"
 
     /** The cause of a failed extraction, from the exception's simple class name. */
     fun extractionCause(exceptionName: String): String = when {

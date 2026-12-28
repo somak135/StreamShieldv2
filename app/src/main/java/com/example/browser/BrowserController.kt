@@ -51,6 +51,7 @@ import com.example.engine.RequestFilter
 import com.example.engine.SponsorEvent
 import com.example.nativeplayer.NativeFallbackMemory
 import com.example.nativeplayer.NativeHandoverWatch
+import com.example.nativeplayer.NativePlaybackRule
 import com.example.nativeplayer.NativeVideoPlayer
 import com.example.nativeplayer.NativeVideoRule
 import com.example.nativeplayer.ShortsAddressCheck
@@ -258,6 +259,13 @@ class BrowserController(
         override fun onlineForMs() =
             if (viewModel.networkOnline.value) SystemClock.elapsedRealtime() - viewModel.networkChangedAt else 0L
         override fun speed() = viewModel.preferences.value.playbackSpeed
+        override fun captionsWanted() = com.example.nativeplayer.NativeCaptionRule.shownAtOpen(pageCaptions.pageOn, pageCaptions.systemOn())
+        override fun onCaptionsChosen(on: Boolean) {
+            // Saved as YouTube's own choice: in the app (the next open) and in the page's key, so
+            // the page's player (a fallback, the experiment off) and its next report agree.
+            pageCaptions.choose(on)
+            runPageCommand("setCaptionsChosen($on)")
+        }
     })
 
     init {
@@ -423,6 +431,14 @@ class BrowserController(
         val openedId = extractYouTubeVideoId(url)
         if (!handedOver(openedId) || (seekIfShown && ResumeRule.hasStartTime(url))) endHandover() else handoverWanted(true)
         stopNative()
+        // The very video the page's own player has, opened again from the app (History, Home, a
+        // Continue card, a link) with the experiment on: the native player takes it over where
+        // the page has it (the owner, 28 Dec 2026: no detour through another video). In-page taps
+        // never come here.
+        if (nativeOn && openedId != null && pageCanHandOver(url, openedId)) {
+            takeOverFromPage(url, openedId, seekIfShown, then)
+            return
+        }
         decideNative(url, nativeOn)
         openFallback.cancel()
         queueAfterLoad = null
@@ -526,25 +542,87 @@ class BrowserController(
     private fun decideNative(url: String, on: Boolean) {
         if (!on) return
         val id = NativeVideoRule.videoIdOf(url)
-        val now = System.currentTimeMillis()
-        val reason = when {
-            // The page has it already (with its streams): it goes on there, or two would play.
-            id != null && extractYouTubeVideoId(webView.url.orEmpty()) == id -> "already on the page"
-            viewModel.playbackSource.value != PlaybackSource.WEB -> "downloads playing"
-            else -> NativeVideoRule.webReason(
-                on = true, url = url, queued = viewModel.playQueue.value.isNotEmpty(), captionsOn = pageCaptions.wanted(),
-                lastFallbackAt = id?.let { nativeMemory.lastFallbackAt(it) }, wallUntil = nativeMemory.wallUntil, now = now,
-                // In memory: the Shorts tab, the feeds, and YouTube's /shorts/ answers this process
-                // (ShortsAddressCheck), so a Short found once is never started natively again.
-                knownShort = id != null && (viewModel.knownShortNow(id) || ShortsAddressCheck.shared.cached(id) == true)
-            )
-        }
+        // The page has it already (with its streams) and could not hand it over ([pageCanHandOver]):
+        // it goes on there, or two would play.
+        val reason = nativeReason(url, id)
+            ?: if (id != null && extractYouTubeVideoId(webView.url.orEmpty()) == id) "already on the page" else null
         if (reason != null || id == null) {
             if (reason != "not a video page" && reason != "YouTube Music") {
                 android.util.Log.i("StreamShield", "Native video: ${id ?: "-"} stays on the page ($reason)")
             }
             return
         }
+        startNative(url, id, (ResumeRule.startSec(url) ?: 0) * 1000L)
+    }
+
+    /** Why [url] (video [id]) stays on the page's player ([NativeVideoRule.webReason], downloads playing); null: it may go native. */
+    private fun nativeReason(url: String, id: String?): String? = when {
+        viewModel.playbackSource.value != PlaybackSource.WEB -> "downloads playing"
+        else -> NativeVideoRule.webReason(
+            on = true, url = url, queued = viewModel.playQueue.value.isNotEmpty(),
+            lastFallbackAt = id?.let { nativeMemory.lastFallbackAt(it) }, wallUntil = nativeMemory.wallUntil, now = System.currentTimeMillis(),
+            // In memory: the Shorts tab, the feeds, and YouTube's /shorts/ answers this process
+            // (ShortsAddressCheck), so a Short found once is never started natively again.
+            knownShort = id != null && (viewModel.knownShortNow(id) || ShortsAddressCheck.shared.cached(id) == true)
+        )
+    }
+
+    /**
+     * The page's own player has [id] now (a loaded m.youtube page showing it, not live as far as
+     * the app knows) and the native player may take it ([nativeReason]).
+     */
+    private fun pageCanHandOver(url: String, id: String): Boolean {
+        val current = webView.url.orEmpty()
+        if (extractYouTubeVideoId(current) != id || RequestFilter.hostOf(current) != "m.youtube.com") return false
+        if (pageThemeStale || webView.progress < 100 || !isYouTubeVideoPage(url)) return false
+        val shown = viewModel.videoState.value
+        if (shown.videoId == id && shown.isLive) return false
+        return nativeReason(url, id) == null
+    }
+
+    /** Counts take-overs: an answer for an older one (the app opened something else meanwhile) is dropped. */
+    private var takeOverNumber = 0
+
+    /**
+     * Moves [id] from the page's own player to the native one: the page pauses it, reports its
+     * time and has its player load it again without streams (shield.js `nativeTakeOver`; the
+     * response is stripped as for any native video), and the native player starts there (at the
+     * time asked for instead when [seekIfShown]; from 0:00 for a video at its end). Should the
+     * page not hand it over (another video, live, no player), it plays on the page as before.
+     */
+    private fun takeOverFromPage(url: String, id: String, seekIfShown: Boolean, then: com.example.ui.MusicQueueAdd?) {
+        openFallback.cancel()
+        queueAfterLoad = null
+        autoStartVideo = null
+        musicPageOpenNumber++
+        endHandover()
+        val number = ++takeOverNumber
+        viewModel.onOpenedInPage(id, navigated = false)
+        val asked = if (seekIfShown) ResumeRule.startSec(url) else null
+        evaluateAfterWake(
+            "window.__streamShield && window.__streamShield.nativeTakeOver ? window.__streamShield.nativeTakeOver(${JSONObject.quote(id)}) : ''"
+        ) { result ->
+            if (destroyed || number != takeOverNumber) return@evaluateAfterWake
+            val answer = try { JSONObject(jsString(result)) } catch (_: Exception) { null }
+            val word = answer?.optString("s").orEmpty()
+            if (word != "ok") {
+                android.util.Log.i("StreamShield", "Native video: $id stays on the page's player (take-over: ${word.ifEmpty { "no answer" }})")
+                asked?.let { sec -> runPageCommand("seekWhenReady(${JSONObject.quote(id)}, $sec)") }
+                runPageCommand("play()")
+                then?.let { sendMusicQueueAdd(it) }
+                return@evaluateAfterWake
+            }
+            val pageMs = (answer!!.optDouble("t", 0.0) * 1000.0).toLong().coerceAtLeast(0L)
+            val lengthMs = (answer.optDouble("d", 0.0) * 1000.0).toLong().coerceAtLeast(0L)
+            val startMs = asked?.let { it * 1000L }
+                ?: NativePlaybackRule.letGoSec(pageMs, lengthMs, answer.optBoolean("e")).let { if (it == 0) 0L else pageMs }
+            android.util.Log.i("StreamShield", "Native video: $id taken over from the page's player at ${startMs / 1000}s")
+            startNative(url, id, startMs)
+        }
+    }
+
+    /** The native player takes [id] ([url]) from [startMs]; the page is told to strip it first. */
+    private fun startNative(url: String, id: String, startMs: Long) {
         nativeUrl = url
         nativePageSeen = false
         nativeHandover.clear()
@@ -552,7 +630,7 @@ class BrowserController(
         lastNativeReport = null
         _nativeVideo.value = id
         pushConfig()
-        native.start(id, (ResumeRule.startSec(url) ?: 0) * 1000L)
+        native.start(id, startMs)
         // A Short the library knows (opened as /watch?v=): the page's player takes it, as for
         // Shorts known in memory (NativeVideoRule). Asked after the start, not before: the page
         // must be told at once whether it strips the video. (The extraction's own answer,
@@ -608,7 +686,8 @@ class BrowserController(
      * The point is the native player's own ([NativePlaybackRule.handoverSec]; 0 is a point too).
      */
     private fun nativeFellBack(videoId: String, positionSec: Int, cause: String, play: Boolean) {
-        nativeMemory.noteFallback(videoId, cause, System.currentTimeMillis())
+        // Switched off is not a failure: the video may go native again once switched back on.
+        if (cause != NativeVideoPlayer.SWITCHED_OFF) nativeMemory.noteFallback(videoId, cause, System.currentTimeMillis())
         val at = positionSec.coerceAtLeast(0)
         _nativeVideo.value = null
         nativePageState = null
@@ -1642,6 +1721,16 @@ class BrowserController(
         }
         activity.lifecycleScope.launch {
             viewModel.isInPipMode.collect { native.setFill(it) }
+        }
+        // The experiment switched off while a video plays natively: the page's own player takes it
+        // at once, at the same point and play state (not a fallback: nothing remembered or counted).
+        // Only a change from on to off acts (a cold start's defaults read "off" first).
+        activity.lifecycleScope.launch {
+            var wasOn: Boolean? = null
+            viewModel.preferences.map { it.nativeVideoExperiment }.distinctUntilChanged().collect { on ->
+                if (wasOn == true && !on && native.active) native.forceFallback(NativeVideoPlayer.SWITCHED_OFF)
+                wasOn = on
+            }
         }
         // Out of sight (not PiP): the native player turns its picture off (sound only), as the page
         // drops to its lowest quality.

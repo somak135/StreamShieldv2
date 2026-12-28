@@ -828,6 +828,7 @@
     // none). Should this page leave it and show it again, reviveStripped plays it from there.
     function nativeLetGo(id, startSec, openT) {
         id = String(id || '');
+        if (nativeTake.id === id) nativeTake.id = '';
         if (!id || !nativeStrip.ids[id]) return 'no';
         nativeStrip.letGo[id] = Math.max(0, Number(startSec) || 0);
         var t = Number(openT);
@@ -878,9 +879,67 @@
         return 'ok';
     }
 
+    // The app's native player takes over the video this page's own player has (the app opened
+    // that very video again from its lists; the owner's request of 28 Dec 2026): its time is
+    // answered, the page's video paused, and its player loads it again, whose response is then
+    // stripped as for any native video. Until the app's config names it (sent right after the
+    // answer; at most NATIVE_TAKE_MS) nativeTake.id marks it for stripForNative, so a config sent
+    // meanwhile cannot let that response keep its streams (two sounds). JSON: s 'ok' (t: its time,
+    // s; d: its length, s; e: ended), 'gone' (another video shown), 'live' or 'no' (no player).
+    var nativeTake = { id: '', until: 0, count: 0 };
+    var NATIVE_TAKE_MS = 5000;
+    function nativeTakeOver(id) {
+        id = String(id || '');
+        var out = { s: 'no', t: 0, d: 0, e: false };
+        if (!id || isMusicSite() || currentVideoId() !== id) {
+            out.s = 'gone';
+            return JSON.stringify(out);
+        }
+        var d = detailsFor(id);
+        if (d && d.isLive) {
+            out.s = 'live';
+            return JSON.stringify(out);
+        }
+        var player = hookedPlayer || findPlayer();
+        if (!player || typeof player.loadVideoById !== 'function') return JSON.stringify(out);
+        var v = findVideo();
+        var media = !!v && !adActive && holdsVideo(v, id);
+        var t = 0;
+        // The player's own time (the video's, also during an ad), else the element's.
+        try { if (typeof player.getCurrentTime === 'function') t = Number(player.getCurrentTime()) || 0; } catch (e) {}
+        if (!t && media) t = v.currentTime || 0;
+        out.t = Math.max(0, t);
+        out.d = media && isFinite(v.duration) ? v.duration : Number(d && d.lengthSeconds) || 0;
+        out.e = media && !!v.ended;
+        nativeTake = { id: id, until: Date.now() + NATIVE_TAKE_MS, count: nativeTake.count + 1 };
+        config.nativeVideo = id;
+        if (v && !v.paused) pauseVideo(v);
+        try {
+            player.loadVideoById({ videoId: id, startSeconds: Math.floor(out.t) });
+        } catch (e) {
+            nativeTake.id = '';
+            config.nativeVideo = '';
+            out.s = 'no';
+            return JSON.stringify(out);
+        }
+        out.s = 'ok';
+        return JSON.stringify(out);
+    }
+
+    // The take-over's mark for [id] still holds (see nativeTakeOver).
+    function takingOver(id) {
+        if (!nativeTake.id) return false;
+        if (Date.now() > nativeTake.until) {
+            nativeTake.id = '';
+            return false;
+        }
+        return nativeTake.id === id;
+    }
+
     function stripForNative(pr, vd) {
         var id = String(vd.videoId || '');
-        if (!config.nativeVideo || id !== config.nativeVideo || vd.isLive) return false;
+        if (!(config.nativeVideo && id === config.nativeVideo) && !takingOver(id)) return false;
+        if (vd.isLive) return false;
         if (!pr.streamingData && !pr.adSlots && !pr.playerAds) return false;
         delete pr.streamingData;
         delete pr.adSlots;
@@ -911,6 +970,8 @@
         id = String(id || '');
         if (!id) return 'no';
         if (config.nativeVideo === id) config.nativeVideo = '';
+        // A take-over's mark must not strip the response that brings its streams back.
+        if (nativeTake.id === id) nativeTake.id = '';
         var at = Math.max(0, Number(startSec) || 0);
         var paused = play === false;
         if (!nativeStrip.ids[id]) {
@@ -1044,9 +1105,27 @@
 
     // YouTube's captions are chosen in its player (its own key, which section 4's
     // captionsOffUnlessChosen keeps 'false' until the CC button turns them on): reported as `cc`,
-    // and the app then leaves videos to the page's player (the native one has no captions yet).
+    // and the app's native player then shows YouTube's captions too (its CC button saves its own
+    // choice here: setCaptionsChosen).
     var captionsChosenAt = 0;
     var captionsChosenValue = false;
+
+    // The app's native CC button chose captions [on]: saved in YouTube's own key, in YouTube's
+    // shape (as captionsOffUnlessChosen), so this page's player follows it and its next report
+    // (`cc`) agrees with the app. 'ok', or 'no' where nothing could be saved.
+    function setCaptionsChosen(on) {
+        if (!isMobileYouTube) return 'no';
+        try {
+            var now = Date.now();
+            localStorage.setItem('yt-player-caption-persistence',
+                JSON.stringify({ data: on ? 'true' : 'false', expiration: now + 3122064000000, creation: now }));
+        } catch (e) {
+            return 'no';
+        }
+        captionsChosenValue = !!on;
+        captionsChosenAt = Date.now();
+        return 'ok';
+    }
     function captionsChosen() {
         var now = Date.now();
         if (now - captionsChosenAt < 5000) return captionsChosenValue;
@@ -1129,7 +1208,7 @@
         // original-audio filter below, which then has nothing to do).
         // A video stripped before whose fresh response keeps its streams (after the app let it go).
         if (vd && isPlayerRole() && !isMusicSite()) try {
-            if (!(config.nativeVideo && stripForNative(pr, vd))) noteNativeKept(pr, vd);
+            if (!((config.nativeVideo || nativeTake.id) && stripForNative(pr, vd))) noteNativeKept(pr, vd);
         } catch (e) {}
         if (config.originalAudio) try {
             // The player response first: a wrapper can hold both, and the title needs it.
@@ -9446,6 +9525,7 @@
             hush: { on: !!resumeHush, guard: !!resumeGuard, pulledBack: nativeStrip.pulledBack, userSought: nativeStrip.userSought },
             hand: { id: nativeHand.id, at: nativeHand.at, userSeek: nativeHand.userSeek },
             hold: { id: nativeHold.id, held: nativeHold.held, userPaused: userPaused },
+            take: { id: nativeTake.id, count: nativeTake.count },
             seek: pendingSeek ? { id: pendingSeek.id, pos: pendingSeek.pos, applied: !!pendingSeek.applied } : null };
     };
 
@@ -9540,6 +9620,15 @@
         // [play] false: the app's video was paused (or closed), and stays paused here.
         nativeFallback: function (id, startSec, play) {
             return nativeFallback(id, startSec, play);
+        },
+        // The app's player takes over the video this page's player has (JSON: s, t, d, e; see
+        // nativeTakeOver): it is paused here and loaded again without its streams.
+        nativeTakeOver: function (id) {
+            return nativeTakeOver(id);
+        },
+        // The app's native CC button: captions on or off, saved as YouTube's own choice.
+        setCaptionsChosen: function (on) {
+            return setCaptionsChosen(!!on);
         },
         // The app's player drew the video's first frame (the page's own player has no picture):
         // what waits for the first frame here (the Ask ✦'s entrance) goes on.

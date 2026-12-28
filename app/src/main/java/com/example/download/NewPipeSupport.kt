@@ -107,7 +107,8 @@ object NewPipeSupport {
                 bitrate = if (a.bitrate > 0) a.bitrate else a.averageBitrate * 1000,
                 codec = a.codec.orEmpty().lowercase(),
                 container = container,
-                original = type == null || type == AudioTrackType.ORIGINAL
+                original = type == null || type == AudioTrackType.ORIGINAL,
+                language = a.audioLocale?.language.orEmpty()
             )
         }
 

@@ -77,8 +77,8 @@ looked up once more with YouTube (the song's video id only, no account), a few a
 you are online. With **Play saved songs in the background**
 on, the saved songs play from the phone. If you turn on the experimental **Native video
 player** (**Settings** → **Diagnostics**), the app asks YouTube for the video's streams the same
-way and plays them itself, so YouTube does not count those videos as views. Nothing new goes to
-anyone but YouTube.
+way and plays them itself, so YouTube does not count those videos as views; when captions are on
+it also fetches that video's caption file from YouTube. Nothing new goes to anyone but YouTube.
 
 ## Services that are on by default
 

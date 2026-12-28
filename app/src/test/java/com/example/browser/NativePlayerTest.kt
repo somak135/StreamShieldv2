@@ -36,9 +36,10 @@ import java.util.concurrent.TimeUnit
  * has a video (here still "extracting": a stand-in holds NewPipe's extraction, no request leaves),
  * toggles go by the wanted state, the page's full screen is refused, Next opens the video the
  * page's watch-next response named, a forced fallback hands over at the time asked for, and the
- * page's reports of that video are held until its player has caught up. Captions chosen on
- * m.youtube keep videos on the page, also after YouTube Music's reports. The page's answers come
- * from [AnsweringWebView].
+ * page's reports of that video are held until its player has caught up. Captions show natively
+ * (YouTube's choice, also after YouTube Music's reports; the CC button), double taps seek, the
+ * page's own video is taken over by an app open and handed back when the experiment is switched
+ * off. The page's answers come from [AnsweringWebView].
  * (Short test names: Robolectric names its temp folder after them, and Windows paths stop at 260.)
  */
 @RunWith(RobolectricTestRunner::class)
@@ -622,8 +623,13 @@ class NativePlayerTest {
         assertEquals("https://m.youtube.com/watch?v=nextVid0001&list=RDx&index=6", vm.webPageUrl.value)
     }
 
+    /**
+     * YouTube's CC choice is kept (also after YouTube Music's reports, which carry none) and no
+     * longer keeps a video on the page's player (28 Dec 2026): the native player shows the
+     * captions itself.
+     */
     @Test
-    fun `captions kept after songs`() {
+    fun `captions chosen, still native`() {
         val (_, c) = newController()
         report(c, state("otherVid001", 10, true).put("cc", true))
         assertTrue(PageCaptions(harness.app).pageOn)
@@ -632,11 +638,7 @@ class NativePlayerTest {
         assertTrue(PageCaptions(harness.app).pageOn)
         c.open(url)
         settle(maxMs = 100)
-        assertNull("captions on: the page's player", c.nativeVideo.value)
-        report(c, state("otherVid001", 10, true).put("cc", false))
-        c.open("https://m.youtube.com/watch?v=nativeVid02")
-        settle(maxMs = 100)
-        assertEquals("nativeVid02", c.nativeVideo.value)
+        assertEquals("captions on: the native player has it", "nativeVid01", c.nativeVideo.value)
     }
 
     @Test
@@ -671,17 +673,251 @@ class NativePlayerTest {
         assertTrue(nativeConfigs().toString(), nativeConfigs().isEmpty())
     }
 
+    /**
+     * The page holds the video with its streams and does not hand it over (another video shown,
+     * live, no player; here no answer): it plays on there, as a second player would be a second sound.
+     */
     @Test
     fun `already on the page`() {
         val (_, c) = newController()
-        // The page holds the video with its streams: a second player would be a second sound.
         c.load("https://m.youtube.com/watch?v=nativeVid01")
         settle(maxMs = 50)
         c.open(url)
         settle(maxMs = 100)
+        assertTrue("asked to hand it over", scripts().any { "nativeTakeOver(\"nativeVid01\")" in it })
         assertNull(c.nativeVideo.value)
         assertFalse(player(c).active)
         assertTrue(nativeConfigs().toString(), nativeConfigs().isEmpty())
+        assertTrue("it plays on the page", scripts().any { it.endsWith("window.__streamShield.play();") })
+    }
+
+    /**
+     * The owner (28 Dec 2026): "hopefully i would not have to do this home -> new vid -> history
+     * -> old vid". The video the page's own player has, opened again from the app, moves to the
+     * native player where the page had it.
+     */
+    @Test
+    fun `page video taken over`() {
+        val (_, c) = newController()
+        c.load("https://m.youtube.com/watch?v=nativeVid01")
+        settle(maxMs = 50)
+        AnsweringWebView.answers["nativeTakeOver("] = { JSONObject.quote("{\"s\":\"ok\",\"t\":42.6,\"d\":300,\"e\":false}") }
+        // A History row: the app's own resume point (t=30s) does not move it; the page's time does.
+        c.open(url)
+        settle({ c.nativeVideo.value != null }, maxMs = 2_000)
+        assertEquals("nativeVid01", c.nativeVideo.value)
+        assertTrue(player(c).active)
+        assertEquals(42_600L, player(c).positionMs())
+        assertTrue(nativeConfigs().toString(), nativeConfigs().isNotEmpty())
+        // A Continue card (a time asked for): there instead.
+        c.load("https://m.youtube.com/watch?v=nativeVid02")
+        settle(maxMs = 50)
+        c.open("https://m.youtube.com/watch?v=nativeVid02&t=90s", seekIfShown = true)
+        settle({ c.nativeVideo.value == "nativeVid02" }, maxMs = 2_000)
+        assertEquals(90_000L, player(c).positionMs())
+        // A video at its end starts again from 0:00.
+        AnsweringWebView.answers["nativeTakeOver("] = { JSONObject.quote("{\"s\":\"ok\",\"t\":299,\"d\":300,\"e\":true}") }
+        c.load("https://m.youtube.com/watch?v=nativeVid03")
+        settle(maxMs = 50)
+        c.open("https://m.youtube.com/watch?v=nativeVid03")
+        settle({ c.nativeVideo.value == "nativeVid03" }, maxMs = 2_000)
+        assertEquals(0L, player(c).positionMs())
+    }
+
+    /** A live stream the page plays (its report says so) is never taken over (the native player falls back on live). */
+    @Test
+    fun `live page video kept`() {
+        val (_, c) = newController()
+        c.load("https://m.youtube.com/watch?v=nativeVid01")
+        settle(maxMs = 50)
+        report(c, state("nativeVid01", 100, true).put("live", true).put("isLive", true))
+        AnsweringWebView.answers["nativeTakeOver("] = { JSONObject.quote("{\"s\":\"ok\",\"t\":42,\"d\":0,\"e\":false}") }
+        c.open(url)
+        settle(maxMs = 200)
+        assertNull(c.nativeVideo.value)
+    }
+
+    /**
+     * The owner (28 Dec 2026): switching the experiment off while a native video plays hands it to
+     * the page's player at once, at the same point and play state; not a fallback, so switched on
+     * again the video goes native again.
+     */
+    @Test
+    fun `switched off, to the page`() {
+        val (vm, c) = newController()
+        setOnline(vm, true)
+        AnsweringWebView.answers["nativeFallback("] = { "\"ok\"" }
+        c.open(url)
+        settle(maxMs = 100)
+        c.seekTo(75)
+        assertEquals("nativeVid01", c.nativeVideo.value)
+        vm.toggleNativeVideoExperiment(false)
+        settle({ c.nativeVideo.value == null }, maxMs = 2_000)
+        assertNull(c.nativeVideo.value)
+        assertTrue(scripts().toString(), scripts().any { "nativeFallback(\"nativeVid01\", 75, true)" in it })
+        assertTrue("not a fallback", com.example.nativeplayer.NativeVideoStats.stats.value.fellBack.isEmpty())
+        // Paused stays paused: a paused native video goes over paused.
+        vm.toggleNativeVideoExperiment(true)
+        settle({ vm.preferences.value.nativeVideoExperiment })
+        c.open("https://m.youtube.com/watch?v=nativeVid02")
+        settle(maxMs = 100)
+        assertEquals("native again", "nativeVid02", c.nativeVideo.value)
+        c.pause()
+        vm.toggleNativeVideoExperiment(false)
+        settle({ c.nativeVideo.value == null }, maxMs = 2_000)
+        assertTrue(scripts().toString(), scripts().any { "nativeFallback(\"nativeVid02\", 0, false)" in it })
+        // Not remembered as fallen back: switched on, nativeVid01 goes native again.
+        vm.toggleNativeVideoExperiment(true)
+        settle({ vm.preferences.value.nativeVideoExperiment })
+        c.webView.loadUrl("about:blank")
+        c.open(url)
+        settle(maxMs = 100)
+        assertEquals("nativeVid01", c.nativeVideo.value)
+    }
+
+    // ---- double taps on the video (NativeTapSeek) ----
+
+    @Test
+    fun `double tap seeks ten seconds`() {
+        val (vm, c) = newController()
+        vm.expandPlayer()
+        c.open(url)
+        settle(maxMs = 100)
+        val p = player(c)
+        p.view.measure(View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(506, View.MeasureSpec.EXACTLY))
+        p.view.layout(0, 0, 900, 506)
+        val t0 = android.os.SystemClock.uptimeMillis()
+        // A single tap: the controls at once.
+        p.onTap(p.view, 450f, 250f, t0)
+        assertTrue(p.controlsShown)
+        // A double tap on the right: forward 10 s from 0:30, the controls the first tap showed go.
+        p.onTap(p.view, 800f, 250f, t0 + 2_000L)
+        assertFalse(p.controlsShown)
+        p.onTap(p.view, 805f, 250f, t0 + 2_200L)
+        assertFalse(p.controlsShown)
+        assertEquals(40_000L, p.positionMs())
+        assertEquals("10 seconds", p.rippleText)
+        // More taps on that side add up.
+        p.onTap(p.view, 805f, 250f, t0 + 2_700L)
+        assertEquals(50_000L, p.positionMs())
+        assertEquals("20 seconds", p.rippleText)
+        // Back on the left, after the ripple is gone.
+        p.onTap(p.view, 50f, 250f, t0 + 5_000L)
+        p.onTap(p.view, 60f, 250f, t0 + 5_200L)
+        assertEquals(40_000L, p.positionMs())
+        // A centre double tap is one tap: the controls stay as its first tap set them.
+        p.onTap(p.view, 450f, 250f, t0 + 9_000L)
+        assertTrue(p.controlsShown)
+        p.onTap(p.view, 450f, 250f, t0 + 9_200L)
+        assertTrue(p.controlsShown)
+        assertEquals(40_000L, p.positionMs())
+        // Minimized: taps never seek.
+        vm.collapsePlayer()
+        settle(maxMs = 100)
+        p.onTap(p.view, 800f, 250f, t0 + 12_000L)
+        p.onTap(p.view, 800f, 250f, t0 + 12_200L)
+        assertEquals(40_000L, p.positionMs())
+    }
+
+    // ---- captions (NativeCaptionRule / NativeCaptionSource) ----
+
+    private val captionRequests = java.util.concurrent.atomic.AtomicInteger()
+
+    /** The stream stand-in, and YouTube's caption address answering [vtt] (an empty answer: none). */
+    private fun captionClient(vtt: String) = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+        val request = chain.request()
+        if (request.url.encodedPath == "/api/timedtext") {
+            captionRequests.incrementAndGet()
+            return@addInterceptor okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK")
+                .body(vtt.toResponseBody(null)).build()
+        }
+        streamClient.newCall(request).execute()
+    }.build()
+
+    private fun captionStreams(vtt: String): NativeVideoPlayer.TestStreams {
+        val base = streams { emptyList() }
+        return NativeVideoPlayer.TestStreams(
+            base.videos, base.audios, base.renew, captionClient(vtt),
+            captions = listOf(
+                com.example.nativeplayer.NativeCaptionRule.Track("de", false, "https://www.youtube.com/api/timedtext?v=nativeVid01&lang=de&fmt=ttml"),
+                com.example.nativeplayer.NativeCaptionRule.Track("en", true, "https://www.youtube.com/api/timedtext?v=nativeVid01&lang=en&kind=asr&fmt=ttml")
+            )
+        )
+    }
+
+    private val vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nHello\n"
+
+    @Test
+    fun `captions shown natively`() {
+        NativeVideoPlayer.extractionForTests = { captionStreams(vtt) }
+        val (vm, c) = newController()
+        setOnline(vm, true)
+        report(c, state("otherVid001", 10, true).put("cc", true))
+        try {
+            c.open(url)
+            prepared(c)
+            val p = player(c)
+            assertEquals("the original sound's track (automatic English)", "en", p.captionTrack?.language)
+            assertTrue(p.captionsShownNow)
+            settle({ captionRequests.get() >= 1 }, maxMs = 5_000)
+            settle(maxMs = 300)
+            assertEquals("one request, still native", "nativeVid01", c.nativeVideo.value)
+            assertTrue(com.example.nativeplayer.NativeVideoStats.stats.value.fellBack.isEmpty())
+            // The CC button: off, saved as YouTube's choice (here and in the page's key).
+            p.toggleCaptions()
+            assertFalse(p.captionsShownNow)
+            assertFalse(PageCaptions(harness.app).pageOn)
+            assertTrue(scripts().any { "setCaptionsChosen(false)" in it })
+            // The page's report saying otherwise just after is its old value, not a new choice.
+            report(c, state("nativeVid01", 10, true).put("cc", true))
+            assertFalse(PageCaptions(harness.app).pageOn)
+            p.toggleCaptions()
+            assertTrue(p.captionsShownNow)
+            assertTrue(PageCaptions(harness.app).pageOn)
+            assertTrue(scripts().any { "setCaptionsChosen(true)" in it })
+        } finally {
+            served.countDown()
+            c.destroy()
+        }
+    }
+
+    @Test
+    fun `captions off, nothing fetched`() {
+        NativeVideoPlayer.extractionForTests = { captionStreams(vtt) }
+        val (vm, c) = newController()
+        setOnline(vm, true)
+        try {
+            c.open(url)
+            prepared(c)
+            val p = player(c)
+            assertNotNull("the CC button has a track", p.captionTrack)
+            assertFalse(p.captionsShownNow)
+            Thread.sleep(300)
+            assertEquals(0, captionRequests.get())
+        } finally {
+            served.countDown()
+            c.destroy()
+        }
+    }
+
+    /** No text from YouTube's caption address while captions are wanted: the page's player shows its own. */
+    @Test
+    fun `captions empty, to the page`() {
+        NativeVideoPlayer.extractionForTests = { captionStreams("") }
+        val (vm, c) = newController()
+        setOnline(vm, true)
+        AnsweringWebView.answers["nativeFallback("] = { "\"ok\"" }
+        report(c, state("otherVid001", 10, true).put("cc", true))
+        try {
+            c.open(url)
+            settle({ c.nativeVideo.value == null }, maxMs = 8_000)
+            assertNull(c.nativeVideo.value)
+            assertEquals(mapOf(com.example.nativeplayer.NativeFallbackRule.CAPTIONS to 1), com.example.nativeplayer.NativeVideoStats.stats.value.fellBack)
+            assertEquals("two tries", 2, captionRequests.get())
+        } finally {
+            served.countDown()
+            c.destroy()
+        }
     }
 
     @Test

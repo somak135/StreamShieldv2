@@ -66,7 +66,9 @@ data class AudioCandidate(
     val codec: String,
     val container: Container,
     /** The original language track (not a dubbed or descriptive one). */
-    val original: Boolean
+    val original: Boolean,
+    /** The track's language ("en"; blank when YouTube names none, as for a video with one sound track). */
+    val language: String = ""
 )
 
 /** What to download for one file: a video stream and/or an audio stream, and the result format. */

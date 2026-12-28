@@ -280,9 +280,14 @@ app ever stops unexpectedly, the report stays on the phone until you copy it you
 
 The last row of **Settings** → **Diagnostics** is off by default. With it on, ordinary videos
 the app opens play in the app's own player over YouTube's page, which uses less power. Videos
-played this way are not counted as YouTube views. Live streams, Shorts and videos with captions
-on stay on YouTube's player, and so does any video where the app's player fails. It is an
-experiment and may not work on every video.
+played this way are not counted as YouTube views. In it, a double tap on the left or right side
+skips back or forward 10 seconds (each further tap on that side adds 10), and YouTube's captions
+show, styled by Android's caption settings, when captions are chosen on YouTube or in Android;
+the **CC** button turns them on or off and remembers the choice as YouTube's does. Opening the
+video YouTube's player already has (from History, Home or a link) moves it to the app's player
+at the same point; turning the experiment off hands a playing video back to YouTube's player at
+the same point. Live streams and Shorts stay on YouTube's player, and so does any video where
+the app's player fails. It is an experiment and may not work on every video.
 
 ## Limitations
 

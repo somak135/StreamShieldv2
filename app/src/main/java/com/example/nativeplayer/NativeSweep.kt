@@ -22,7 +22,9 @@ import org.schabi.newpipe.extractor.stream.DeliveryMethod
  * runs the extraction the native player uses and logs (tag StreamShield, "Native sweep: ...")
  * whether it worked (else the exception's type), the picture streams (height/codec/fps), the sound
  * streams' itags, which streams the native player would pick on Wi-Fi and on mobile data with
- * Auto, and how long the extraction took. Never a title.
+ * Auto, how long the extraction took, and the caption track the native player would show with
+ * what its address gave (cues, size and time, or the failure; one caption request per video).
+ * Never a title.
  *
  *     adb shell "am broadcast -a com.example.nativeplayer.TEST_SWEEP --es ids 'id1,id2,id3'"
  *
@@ -91,13 +93,33 @@ object NativeSweep {
                 ok++
                 "ok in ${ms} ms, ${info.streamType.name.lowercase()}, ${NativeFormats.describe(videos, audios)}, " +
                     "audio itags [$audioItags], other deliveries $notProgressive, hls ${!info.hlsUrl.isNullOrBlank()}, " +
-                    "chosen Wi-Fi ${pick(NativeFormats.AUTO_WIFI_HEIGHT)} | mobile ${pick(NativeFormats.AUTO_MOBILE_HEIGHT)}"
+                    "chosen Wi-Fi ${pick(NativeFormats.AUTO_WIFI_HEIGHT)} | mobile ${pick(NativeFormats.AUTO_MOBILE_HEIGHT)}, " +
+                    captionsLine(id, info, audios)
             } catch (e: Exception) {
                 "failed in ${SystemClock.elapsedRealtime() - t0} ms (${e.javaClass.simpleName})"
             }
             Log.i(TAG, "Native sweep $id: $line")
         }
         Log.i(TAG, "Native sweep: done, $ok of ${ids.size} extracted")
+    }
+
+    /**
+     * The captions the native player would show (NativeCaptionRule) and what their address gave:
+     * "captions 31 tracks, en (hand-made): 61 cues, 4 KB in 160 ms", or the failure.
+     */
+    private fun captionsLine(
+        id: String,
+        info: org.schabi.newpipe.extractor.stream.StreamInfo,
+        audios: List<com.example.download.AudioCandidate>
+    ): String {
+        val tracks = NativeVideoPlayer.captionTracksOf(info)
+        val original = audios.firstOrNull { it.original && it.language.isNotBlank() }?.language.orEmpty()
+        val track = NativeCaptionRule.pick(tracks, original, java.util.Locale.getDefault().language)
+            ?: return "captions ${tracks.size} tracks, none picked"
+        val src = NativeCaptionSource(track, NativeVideoPlayer.streamClient, id)
+        runCatching { src.fetch() }
+        return "captions ${tracks.size} tracks (${tracks.count { it.auto }} auto), ${track.language} " +
+            "(${if (track.auto) "auto" else "hand-made"}): ${src.outcome}"
     }
 
     private val ID = Regex("^[A-Za-z0-9_-]{11}$")

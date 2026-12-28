@@ -12,12 +12,14 @@ import android.view.accessibility.CaptioningManager
 import androidx.core.content.ContextCompat
 
 /**
- * Whether captions are wanted, for the native video experiment's rule (the native player of Stage
- * 0 has none, so such videos stay on the page's player; review of Stage 0, finding 5):
+ * Whether captions show when the native video player opens a video ([NativeCaptionRule.shownAtOpen];
+ * until 28 Dec 2026 such videos stayed on the page's player):
  * - YouTube's own choice on m.youtube.com (the `cc` field of the player page's state reports,
- *   which only m.youtube pages send; YouTube Music's reports leave it out). The last value is
- *   kept in SharedPreferences `native_video`, so the first video after a cold start (the player
- *   page is still empty then) follows it too;
+ *   which only m.youtube pages send; YouTube Music's reports leave it out), and the native CC
+ *   button's ([choose]: saved here and in the page's own key, shield.js `setCaptionsChosen`, so
+ *   the page's player and later videos follow it, as YouTube's CC button remembers). The last
+ *   value is kept in SharedPreferences `native_video`, so the first video after a cold start (the
+ *   player page is still empty then) follows it too;
  * - Android's own caption setting (Accessibility → Caption preferences, [CaptioningManager]).
  * [report] may be called from the bridge thread.
  */
@@ -28,9 +30,25 @@ class PageCaptions(private val context: Context) {
     var pageOn: Boolean = prefs.getBoolean(KEY, false)
         private set
 
-    /** The page's `cc` (only m.youtube reports carry it). */
-    fun report(on: Boolean) {
+    /** When the native CC button chose last (elapsed ms; 0: never). */
+    @Volatile
+    private var chosenAt = 0L
+
+    /**
+     * The page's `cc` (only m.youtube reports carry it). For [CHOICE_HOLD_MS] after the native CC
+     * button chose, a report saying otherwise is the page's old value (its report was on its way,
+     * or its 5 s cache), not a new choice.
+     */
+    fun report(on: Boolean, now: Long = android.os.SystemClock.elapsedRealtime()) {
         if (on == pageOn) return
+        if (chosenAt > 0L && now - chosenAt < CHOICE_HOLD_MS) return
+        pageOn = on
+        prefs.edit().putBoolean(KEY, on).apply()
+    }
+
+    /** The native CC button turned captions [on] (the page is told too: shield.js setCaptionsChosen). */
+    fun choose(on: Boolean, now: Long = android.os.SystemClock.elapsedRealtime()) {
+        chosenAt = now
         pageOn = on
         prefs.edit().putBoolean(KEY, on).apply()
     }
@@ -48,6 +66,9 @@ class PageCaptions(private val context: Context) {
     companion object {
         const val PREFS = "native_video"
         private const val KEY = "page_captions"
+
+        /** The page's reports against the CC button's choice are ignored this long after it (ms). */
+        const val CHOICE_HOLD_MS = 8_000L
     }
 }
 

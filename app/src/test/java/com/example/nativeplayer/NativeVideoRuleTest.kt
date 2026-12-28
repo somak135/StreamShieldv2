@@ -15,11 +15,10 @@ class NativeVideoRuleTest {
         url: String = watch,
         on: Boolean = true,
         queued: Boolean = false,
-        captions: Boolean = false,
         fellBackAt: Long? = null,
         wallUntil: Long = 0L,
         knownShort: Boolean = false
-    ) = NativeVideoRule.webReason(on, url, queued, captions, fellBackAt, wallUntil, now, knownShort)
+    ) = NativeVideoRule.webReason(on, url, queued, fellBackAt, wallUntil, now, knownShort)
 
     /** Final check of 28 Dec 2026, defect A: a Short opened as /watch?v= stays on the page when the app knows it. */
     @Test
@@ -62,11 +61,12 @@ class NativeVideoRuleTest {
     }
 
     @Test
-    fun mixesPlaylistsTheQueueAndCaptionsStay() {
+    fun mixesPlaylistsAndTheQueueStay() {
         assertEquals("playlist or mix", reason("$watch&list=RDdQw4w9WgXcQ&index=2"))
         assertNull(reason("$watch&list="))
         assertEquals("queue", reason(queued = true))
-        assertEquals("captions on", reason(captions = true))
+        // Captions wanted no longer keep a video on the page (28 Dec 2026): the native player shows
+        // YouTube's own track (NativeCaptionRule); the rule has no captions input at all now.
     }
 
     @Test

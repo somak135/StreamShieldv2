@@ -2,7 +2,10 @@ package com.example.nativeplayer
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaCodecList
 import android.os.Build
@@ -12,7 +15,9 @@ import android.os.SystemClock
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageButton
@@ -23,14 +28,20 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.text.TextOutput
+import androidx.media3.exoplayer.text.TextRenderer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.data.NetworkKind
@@ -51,8 +62,12 @@ import kotlin.math.abs
  * streams with NewPipe Extractor (the pinned commit the downloads use), picks them
  * ([NativeFormats]) and plays them in its own ExoPlayer on a SurfaceView ([view]), which the
  * player page lays over the page's video area (the top 16:9; the whole page in PiP). Minimal
- * controls of its own: a tap shows play/pause and a seek bar with the time, hidden again after
- * [CONTROLS_HIDE_MS] while it plays, and whenever they cannot be seen ([setControlsSeen]).
+ * controls of its own: a tap shows play/pause, a seek bar with the time and the CC button (when
+ * the video has captions), hidden again after [CONTROLS_HIDE_MS] while it plays, and whenever
+ * they cannot be seen ([setControlsSeen]). A double tap on the left or right third goes back or
+ * forward 10 s ([NativeTapSeek]); YouTube's captions show from the video's own caption track
+ * ([NativeCaptionRule], [NativeCaptionSource]) when YouTube's CC choice or Android's caption
+ * setting says so, styled by Android's caption settings.
  *
  * It reports nothing to the view model itself: BrowserController lays its playback fields over
  * the page's reports ([fields]), so the notification, lock screen, mini-player, history and PiP
@@ -107,6 +122,12 @@ class NativeVideoPlayer(
 
         /** The playback speed set in the app, read live. */
         fun speed(): Float
+
+        /** Captions show when a video opens (YouTube's CC choice or Android's caption setting; read at each open). */
+        fun captionsWanted(): Boolean
+
+        /** The native CC button turned captions [on]: saved as YouTube's own choice. */
+        fun onCaptionsChosen(on: Boolean)
     }
 
     /** The details NewPipe gave (used until the page's own report arrives). */
@@ -193,6 +214,13 @@ class NativeVideoPlayer(
     private var preparedAtMs = 0L
     /** This open's part in Diagnostics' "N played" ([NativeOpenCount]). */
     private val openCount = NativeOpenCount()
+    /** The open's caption track and its text (null: the video has none fitting, or the streams are not here yet). */
+    private var captions: NativeCaptionSource? = null
+    /** Captions show for this open ([Host.captionsWanted] at the start, then the CC button). */
+    private var captionsShown = false
+    /** Double taps on the video ([NativeTapSeek]) and where a seek of them began (ms). */
+    private val tapSeek = NativeTapSeek(ViewConfiguration.getDoubleTapTimeout().toLong())
+    private var seekBaseMs = 0L
 
     val active: Boolean get() = videoId != null
 
@@ -216,14 +244,29 @@ class NativeVideoPlayer(
     }
 
     private val controls = NativeControls(context)
+    private val ripple = NativeSeekRipple(context)
 
     init {
         view.addView(playerView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        view.addView(ripple, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         view.addView(controls, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        // Android's caption style and size (Settings > Accessibility > Captions), also when its
+        // captions are off: YouTube's own CC choice can show them.
+        playerView.subtitleView?.apply {
+            setUserDefaultStyle()
+            setUserDefaultTextSize()
+        }
+        // A tap (also TalkBack's) shows or hides the controls; taps are read by [onVideoTouch],
+        // which clicks for a single tap at once and seeks for a double tap on the sides.
         view.setOnClickListener { if (controls.visibility == View.VISIBLE) hideControls() else showControls() }
-        view.contentDescription = "Video. Tap for controls"
+        view.setOnTouchListener { v, e -> onVideoTouch(v, e) }
+        view.contentDescription = "Video. Tap for controls, double tap the sides to skip 10 seconds"
         controls.playPause.setOnClickListener {
             toggle()
+            showControls()
+        }
+        controls.cc.setOnClickListener {
+            toggleCaptions()
             showControls()
         }
         controls.seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -262,7 +305,11 @@ class NativeVideoPlayer(
     /** The player is seen full size or not (BrowserController: app visible, page full, not PiP). */
     fun setControlsSeen(seen: Boolean) {
         controlsSeen = seen
-        if (!seen) hideControls()
+        if (!seen) {
+            hideControls()
+            tapSeek.reset()
+            ripple.hide()
+        }
     }
 
     /** The controls are up now, and their tick runs (tests). */
@@ -271,6 +318,7 @@ class NativeVideoPlayer(
     private fun showControls() {
         if (!controlsSeen) return
         controls.visibility = View.VISIBLE
+        placeCaptions()
         updateControls()
         handler.removeCallbacks(controlsTick)
         handler.postDelayed(controlsTick, 500L)
@@ -280,11 +328,125 @@ class NativeVideoPlayer(
 
     private fun hideControls() {
         controls.visibility = View.GONE
+        placeCaptions()
         handler.removeCallbacks(controlsTick)
         handler.removeCallbacks(hideControlsRunnable)
     }
 
+    /** Captions sit above the controls' bottom bar while it shows, else where Media3 puts them. */
+    private fun placeCaptions() {
+        val sub = playerView.subtitleView ?: return
+        val h = view.height
+        val up = controls.visibility == View.VISIBLE && h > 0
+        sub.setBottomPaddingFraction(if (up) ((controls.bottomBarPx + controls.gapPx).toFloat() / h).coerceIn(CAPTIONS_LOW, 0.5f) else CAPTIONS_LOW)
+    }
+
+    // ---- taps on the video: controls at once, double taps on the sides seek (NativeTapSeek) ----
+
+    private var downX = 0f
+    private var downY = 0f
+    private var downAt = 0L
+    private var tapMoved = false
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun onVideoTouch(v: View, e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = e.x
+                downY = e.y
+                downAt = e.eventTime
+                tapMoved = false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val slop = ViewConfiguration.get(v.context).scaledTouchSlop
+                if (abs(e.x - downX) > slop || abs(e.y - downY) > slop) tapMoved = true
+            }
+            MotionEvent.ACTION_UP -> {
+                if (!tapMoved && e.eventTime - downAt <= ViewConfiguration.getLongPressTimeout()) onTap(v, e.x, e.y, e.eventTime)
+            }
+            MotionEvent.ACTION_CANCEL -> tapMoved = true
+        }
+        return true
+    }
+
+    /** A tap at [x], [y] lifted at [now] (uptime ms): the controls at once, or a seek ([NativeTapSeek]). */
+    internal fun onTap(v: View, x: Float, y: Float, now: Long) {
+        // Minimized, the floating card, PiP or hidden: a tap is only a tap (no seeking there).
+        if (!controlsSeen) {
+            v.performClick()
+            return
+        }
+        when (val action = tapSeek.tap(x, v.width.toFloat(), now)) {
+            NativeTapSeek.Action.Toggle -> v.performClick()
+            NativeTapSeek.Action.Ignore -> Unit
+            is NativeTapSeek.Action.Seek -> {
+                if (!active) return
+                if (action.started) seekBaseMs = positionMs()
+                hideControls()
+                val target = NativeTapSeek.targetMs(seekBaseMs, action.forward, action.steps, durationMs())
+                seekTo(target)
+                ripple.show(action.forward, NativeTapSeek.label(action.steps), x, y)
+                handler.removeCallbacks(rippleOff)
+                handler.postDelayed(rippleOff, NativeTapSeek.CONTINUE_MS)
+                host.onNativeChanged()
+            }
+        }
+    }
+
+    private val rippleOff = Runnable { ripple.hide() }
+
+    /** The seek ripple shows now, and its words (tests). */
+    internal val rippleText: String? get() = ripple.text.takeIf { ripple.visibility == View.VISIBLE }
+
+    // ---- captions (NativeCaptionRule / NativeCaptionSource) ----
+
+    /** The CC button: captions on or off for this video, saved as YouTube's own choice. */
+    internal fun toggleCaptions() {
+        val src = captions ?: return
+        captionsShown = !captionsShown
+        playerOrNull?.let { applyCaptions(it) }
+        controls.setCaptions(available = true, on = captionsShown)
+        Log.i(TAG, "Native video: $videoId captions ${if (captionsShown) "on" else "off"} (CC button, ${src.track.language})")
+        host.onCaptionsChosen(captionsShown)
+        if (captionsShown) checkCaptions()
+    }
+
+    private fun applyCaptions(p: ExoPlayer) {
+        val params = p.trackSelectionParameters
+        val off = !(captionsShown && captions != null)
+        if (params.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT) == off) return
+        p.trackSelectionParameters = params.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, off).build()
+    }
+
+    /**
+     * Captions are to show: their text is fetched now (the player's text track reads the same
+     * fetch). If YouTube gives none (an empty answer, a refusal), the video goes to the page's
+     * player, which shows YouTube's captions itself (cause [NativeFallbackRule.CAPTIONS]);
+     * offline, nothing changes (the video waits for the network anyway).
+     */
+    private fun checkCaptions() {
+        val src = captions ?: return
+        val id = videoId ?: return
+        val gen = generation
+        scope.launch(Dispatchers.IO) {
+            val ok = runCatching { src.fetch() }.isSuccess
+            if (ok) return@launch
+            handler.post {
+                if (gen == generation && videoId == id && captions === src && captionsShown && host.online()) {
+                    fallBack(id, NativeFallbackRule.CAPTIONS)
+                }
+            }
+        }
+    }
+
+    /** Captions show now (tests). */
+    val captionsShownNow: Boolean get() = captionsShown && captions != null
+
+    /** The open's caption track (tests, Diagnostics). */
+    val captionTrack: NativeCaptionRule.Track? get() = captions?.track
+
     private fun updateControls() {
+        controls.setCaptions(available = captions != null, on = captionsShown)
         val p = playerOrNull
         // The button shows what a tap does: pause while playing is wanted.
         controls.setPlaying(NativePlaybackRule.togglePauses(wantPlay, p?.playbackState == Player.STATE_ENDED))
@@ -302,7 +464,7 @@ class NativeVideoPlayer(
 
     // ---- the player ----
 
-    private fun player(): ExoPlayer = playerOrNull ?: ExoPlayer.Builder(context)
+    private fun player(): ExoPlayer = playerOrNull ?: ExoPlayer.Builder(context, CaptionRenderers(context))
         .setAudioAttributes(
             AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
             /* handleAudioFocus = */ true
@@ -322,6 +484,7 @@ class NativeVideoPlayer(
             playerView.player = p
             p.addListener(listener)
             applyPicture(p)
+            applyCaptions(p)
         }
 
     private val listener = object : Player.Listener {
@@ -633,6 +796,10 @@ class NativeVideoPlayer(
         wantPlay = true
         pendingStartMs = startMs.coerceAtLeast(0L)
         openCount.reset()
+        // Read at each open: YouTube's CC choice (the page's, or the CC button's) or Android's.
+        captionsShown = host.captionsWanted()
+        tapSeek.reset()
+        ripple.hide()
         // Opened while hidden (autoplay with the screen off): the picture is off from the start.
         if (!pictureWanted) openCount.pictureOff()
         view.visibility = View.VISIBLE
@@ -662,7 +829,8 @@ class NativeVideoPlayer(
                         val t = standIn(id) ?: throw java.io.IOException("test extraction")
                         return@runCatching Extraction(
                             false, Meta("T", "C", "", t.durationSec, 0L), t.videos, t.audios, HwDecoders(vp9 = true, av1 = false), t.renew, t.client,
-                            short = ShortsAddressRule.isShort(t.short, t.videos, t.durationSec) { shortsAnswerForTests?.invoke(id) }
+                            short = ShortsAddressRule.isShort(t.short, t.videos, t.durationSec) { shortsAnswerForTests?.invoke(id) },
+                            captions = t.captions
                         )
                     }
                     val info = NewPipeSupport.streamInfo(id)
@@ -685,7 +853,9 @@ class NativeVideoPlayer(
                         // (ShortsAddressCheck), before anything is prepared.
                         short = !live && ShortsAddressRule.isShort(info.isShortFormContent, videos, meta.lengthSec) {
                             ShortsAddressCheck.shared.ask(id)
-                        }
+                        },
+                        // YouTube's caption tracks, from the same player answer (no extra request).
+                        captions = captionTracksOf(info)
                     )
                 }
             }
@@ -714,7 +884,10 @@ class NativeVideoPlayer(
                 is NativeFormats.FormatChoice.None -> fallBack(id, choice.reason)
                 is NativeFormats.FormatChoice.Plan -> {
                     plan = choice.plan
-                    Log.i(TAG, "Native video: $id streams in ${seconds(extractMs)}, ${choice.plan.label} (asked ${target}p)")
+                    val track = NativeCaptionRule.pick(x.captions, choice.plan.audio.language, java.util.Locale.getDefault().language)
+                    captions = track?.let { NativeCaptionSource(it, x.client, id) }
+                    Log.i(TAG, "Native video: $id streams in ${seconds(extractMs)}, ${choice.plan.label} (asked ${target}p)" +
+                        ", captions " + (track?.let { "${it.language}${if (it.auto) " auto" else ""}${if (captionsShown) " shown" else " off"}" } ?: "none (${x.captions.size} tracks)"))
                     NativeNetLog.note("$id picture ${NativeNetLog.describe(choice.plan.video.url)}")
                     NativeNetLog.note("$id sound ${NativeNetLog.describe(choice.plan.audio.url)}")
                     prepare(choice.plan, x.renew, x.client)
@@ -744,7 +917,9 @@ class NativeVideoPlayer(
         /** Reads the streams (NewPipe's client in the app). */
         val client: okhttp3.OkHttpClient,
         /** NewPipe's `isShortFormContent`: a Short, whatever the address (NativeVideoRule). */
-        val short: Boolean = false
+        val short: Boolean = false,
+        /** YouTube's caption tracks ([NativeCaptionRule.pick] chooses). */
+        val captions: List<NativeCaptionRule.Track> = emptyList()
     )
 
     private fun prepare(plan: NativePlan, renew: () -> List<String>, client: okhttp3.OkHttpClient) {
@@ -767,13 +942,20 @@ class NativeVideoPlayer(
         preparedAtMs = pendingStartMs
         if (NativePlaybackRule.renewAheadAtOnce(preparedAtMs)) book.allowRenewalsAhead()
         val factory = sourceFactory(client, book)
-        val source = MergingMediaSource(
-            /* adjustPeriodTimeOffsets = */ true,
-            /* clipDurations = */ true,
+        val parts = arrayListOf<MediaSource>(
             factory.createMediaSource(MediaItem.fromUri(plan.video.url)),
             factory.createMediaSource(MediaItem.fromUri(plan.audio.url))
         )
+        // YouTube's captions as a text track: read (one request) only while it is selected, so a
+        // video whose captions are off fetches nothing; a failed read never stops the video.
+        captions?.let { parts += captionMediaSource(it) }
+        val source = MergingMediaSource(
+            /* adjustPeriodTimeOffsets = */ true,
+            /* clipDurations = */ true,
+            *parts.toTypedArray()
+        )
         if (p != null) {
+            applyCaptions(p)
             p.setPlaybackSpeed(host.speed())
             // The open's time, or a time asked for while the streams came (a Continue card, a link
             // with a time opened again; seekTo before there was media).
@@ -785,6 +967,7 @@ class NativeVideoPlayer(
             testSink?.invoke(source)
         }
         host.onNativeChanged()
+        if (captionsShown) checkCaptions()
         // One small request past the first minute finds limited addresses while the start plays
         // (the player's first requests stay inside that minute) and renews them once it has played
         // a while. Its answer is acted on: still limited after the renewals it may make, or
@@ -815,7 +998,9 @@ class NativeVideoPlayer(
         /** NewPipe's isShortFormContent; the /shorts/ question is asked as in the app ([shortsAnswerForTests]). */
         val short: Boolean = false,
         /** The video's length (s). */
-        val durationSec: Int = 300
+        val durationSec: Int = 300,
+        /** YouTube's caption tracks (fetched with [client]). */
+        val captions: List<NativeCaptionRule.Track> = emptyList()
     )
 
     /** The open's addresses now (tests). */
@@ -841,6 +1026,10 @@ class NativeVideoPlayer(
             val line = "stays on the page (Short)$after"
             Log.i(TAG, "Native video: $id $line, at ${position}s" + if (play) "" else ", paused")
             NativeVideoStats.shortToPage(line)
+        } else if (cause == SWITCHED_OFF) {
+            // The experiment was switched off while it played: the page's player goes on with it
+            // at once, at this point and play state; nothing failed, nothing counted.
+            Log.i(TAG, "Native video: $id to the page's player (switched off)$after, at ${position}s" + if (play) "" else ", paused")
         } else {
             val line = "fell back: $cause" + (plan?.let { " (${it.label})" } ?: "") + after
             Log.i(TAG, "Native video: $id $line, at ${position}s" + if (play) "" else ", paused")
@@ -860,8 +1049,8 @@ class NativeVideoPlayer(
     }
 
     /**
-     * Test builds' forced fallback (NativeTestFallback), and a Short the library knows ([SHORT]):
-     * false when no video is native now.
+     * Test builds' forced fallback (NativeTestFallback), a Short the library knows ([SHORT]) and
+     * the experiment switched off ([SWITCHED_OFF]): false when no video is native now.
      */
     fun forceFallback(cause: String): Boolean {
         val id = videoId ?: return false
@@ -882,6 +1071,9 @@ class NativeVideoPlayer(
         netRetries = 0
         netExtraction = false
         hideControls()
+        handler.removeCallbacks(rippleOff)
+        ripple.hide()
+        tapSeek.reset()
         playerOrNull?.let { p ->
             p.stop()
             p.clearMediaItems()
@@ -889,6 +1081,7 @@ class NativeVideoPlayer(
         videoId = null
         meta = null
         plan = null
+        captions = null
         addresses?.close()
         addresses = null
         extractMs = -1L
@@ -1064,6 +1257,40 @@ class NativeVideoPlayer(
         /** The hand-over cause of a Short found after the start: it stays on the page, not a fallback. */
         const val SHORT = "Short"
 
+        /** The hand-over cause when the experiment is switched off while a video plays: not a fallback. */
+        const val SWITCHED_OFF = "switched off"
+
+        /** Where Media3 puts captions with no controls up (its own default, a share of the height). */
+        private const val CAPTIONS_LOW = 0.08f
+
+        /** YouTube's caption tracks in NewPipe's answer (its default list, TTML addresses; [NativeCaptionRule.vttUrl] asks for WebVTT). */
+        fun captionTracksOf(info: org.schabi.newpipe.extractor.stream.StreamInfo): List<NativeCaptionRule.Track> =
+            info.subtitles.orEmpty().mapNotNull { s ->
+                if (!s.isUrl || s.content.isNullOrBlank()) null
+                else NativeCaptionRule.Track(s.languageTag.orEmpty(), s.isAutoGenerated, s.content)
+            }
+
+        /**
+         * The caption track as a text source (WebVTT, [NativeCaptionSource]'s cleaned text). Its
+         * load errors end the track instead of the video (Flow's MediaLoader does the same).
+         */
+        // SingleSampleMediaSource is deprecated in Media3 1.6 for parsing in the extractor, which
+        // would read the captions at prepare whether shown or not; this one reads them only while
+        // the text track is selected (MergingMediaPeriod loads enabled periods only).
+        @Suppress("DEPRECATION")
+        internal fun captionMediaSource(src: NativeCaptionSource): MediaSource {
+            val config = MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(NativeCaptionRule.vttUrl(src.track.url)))
+                .setMimeType(MimeTypes.TEXT_VTT)
+                .setLanguage(src.track.language)
+                .setLabel(if (src.track.auto) "${src.track.language} (auto)" else src.track.language)
+                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                .setRoleFlags(C.ROLE_FLAG_SUBTITLE)
+                .build()
+            return androidx.media3.exoplayer.source.SingleSampleMediaSource.Factory(src.dataSourceFactory())
+                .setTreatLoadErrorsAsEndOfStream(true)
+                .createMediaSource(config, C.TIME_UNSET)
+        }
+
         /**
          * Unit tests only (FreshAppSingletons resets it): YouTube's answer to the `/shorts/`
          * question for an [extractionForTests] video ([ShortsAddressCheck.ask]: true, false, null).
@@ -1189,13 +1416,139 @@ class NativeVideoFrame(context: Context) : FrameLayout(context) {
 }
 
 /**
+ * Media3's renderers with the text renderer reading WebVTT samples as they come (its "legacy"
+ * decoding; Media3 1.6 parses subtitles in the extractor otherwise, which a single-sample source
+ * does not have). As Flow's CustomRenderersFactory (github.com/Flow-Tube/Flow, GPL-3.0).
+ */
+@OptIn(UnstableApi::class)
+internal class CaptionRenderers(context: Context) : DefaultRenderersFactory(context) {
+    override fun buildTextRenderers(
+        context: Context,
+        output: TextOutput,
+        outputLooper: Looper,
+        extensionRendererMode: Int,
+        out: ArrayList<Renderer>
+    ) {
+        @Suppress("DEPRECATION")
+        out.add(TextRenderer(output, outputLooper).apply { experimentalSetLegacyDecodingEnabled(true) })
+    }
+}
+
+/**
+ * The double tap's ripple on the native video ([NativeTapSeek]), as the YouTube app draws it: the
+ * side tapped lit by a soft arc, three arrows and the seconds ("10 seconds", "20 seconds"...),
+ * and a circle spreading from the finger. Shown while the taps go on, gone [NativeTapSeek.CONTINUE_MS]
+ * after the last one. Plain drawing, no layout; takes no touches.
+ */
+class NativeSeekRipple(context: Context) : View(context) {
+    private fun dp(v: Float): Float = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
+
+    private val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x33FFFFFF }
+    private val circlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textAlign = Paint.Align.CENTER
+        textSize = dp(12f)
+        setShadowLayer(dp(2f), 0f, 0f, Color.BLACK)
+    }
+    private val arrowPaint = Paint(textPaint).apply {
+        textSize = dp(16f)
+        isFakeBoldText = true
+    }
+    private val oval = RectF()
+    private var forward = true
+    private var tapX = 0f
+    private var tapY = 0f
+    private var tapAt = 0L
+
+    /** The words shown ("10 seconds"; tests). */
+    var text: String = ""
+        private set
+
+    init {
+        visibility = View.GONE
+        isClickable = false
+        isFocusable = false
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    fun show(forward: Boolean, label: String, x: Float, y: Float) {
+        val sideChanged = visibility != View.VISIBLE || this.forward != forward
+        this.forward = forward
+        text = label
+        tapX = x
+        tapY = y
+        tapAt = SystemClock.uptimeMillis()
+        animate().cancel()
+        if (sideChanged) alpha = 0f
+        visibility = View.VISIBLE
+        animate().alpha(1f).setDuration(if (sideChanged) 100L else 0L).start()
+        // Spoken by TalkBack as the seek happens.
+        @Suppress("DEPRECATION")
+        announceForAccessibility(if (forward) "Forward $label" else "Back $label")
+        invalidate()
+    }
+
+    fun hide() {
+        if (visibility != View.VISIBLE) return
+        animate().cancel()
+        animate().alpha(0f).setDuration(200L).withEndAction { visibility = View.GONE }.start()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        val side = w * 0.4f
+        // The lit side: an ellipse reaching past the edge, so its inner edge is a soft arc.
+        if (forward) oval.set(w - side, -h * 0.25f, w + side * 0.75f, h * 1.25f)
+        else oval.set(-side * 0.75f, -h * 0.25f, side, h * 1.25f)
+        canvas.drawOval(oval, arcPaint)
+        // The circle from the finger, spreading and fading over 400 ms.
+        val t = ((SystemClock.uptimeMillis() - tapAt) / 400f).coerceIn(0f, 1f)
+        if (t < 1f) {
+            circlePaint.alpha = ((1f - t) * 0x40).toInt()
+            canvas.drawCircle(tapX, tapY, dp(24f) + dp(56f) * t, circlePaint)
+            postInvalidateOnAnimation()
+        }
+        val cx = if (forward) w - side / 2f + side * 0.1f else side / 2f - side * 0.1f
+        val cy = h / 2f
+        canvas.drawText(if (forward) "\u203A\u203A\u203A" else "\u2039\u2039\u2039", cx, cy - dp(4f), arrowPaint)
+        canvas.drawText(text, cx, cy + dp(14f), textPaint)
+    }
+}
+
+/**
  * The native player's minimal controls (Stage 0): play/pause in the middle, the time and a seek
  * bar along the bottom (inside the strip the pull-down leaves to the seek bar,
- * PlayerDragLayout), on a light shade. Plain views, white on the video.
+ * PlayerDragLayout), and the CC button at the top right when the video has captions, on a light
+ * shade. Plain views, white on the video.
  */
 class NativeControls(context: Context) : FrameLayout(context) {
     private fun dp(v: Float): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics).toInt()
+
+    /** The bottom bar's height and the gap kept above it for captions (px). */
+    val bottomBarPx: Int get() = dp(24f)
+    val gapPx: Int get() = dp(8f)
+
+    /**
+     * Captions on or off, as YouTube's CC button: "CC" in a white box when on, outlined when off
+     * (monochrome: the state is the fill, not a colour).
+     */
+    val cc = TextView(context).apply {
+        text = "CC"
+        textSize = 12f
+        typeface = android.graphics.Typeface.DEFAULT_BOLD
+        gravity = Gravity.CENTER
+        visibility = View.GONE
+        // A 48 dp touch target around the small box.
+        val pad = dp(12f)
+        setPadding(pad, pad, pad, pad)
+    }
+    private val ccBox = GradientDrawable().apply {
+        cornerRadius = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 3f, resources.displayMetrics)
+    }
 
     val playPause = ImageButton(context).apply {
         background = GradientDrawable().apply {
@@ -1233,7 +1586,23 @@ class NativeControls(context: Context) : FrameLayout(context) {
             addView(seekBar, LinearLayout.LayoutParams(0, dp(24f), 1f))
         }
         addView(bottom, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(24f), Gravity.BOTTOM))
+        addView(cc, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
         setPlaying(false)
+        setCaptions(available = false, on = false)
+    }
+
+    /** The CC button: shown when the video has captions ([available]), filled when they show ([on]). */
+    fun setCaptions(available: Boolean, on: Boolean) {
+        cc.visibility = if (available) View.VISIBLE else View.GONE
+        if (!available) return
+        ccBox.setColor(if (on) Color.WHITE else Color.TRANSPARENT)
+        ccBox.setStroke(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 1.5f, resources.displayMetrics).toInt(), Color.WHITE)
+        cc.setTextColor(if (on) Color.BLACK else Color.WHITE)
+        // The box is drawn around the text only, inside the padding of the touch target.
+        val inset = dp(9f)
+        cc.background = android.graphics.drawable.InsetDrawable(ccBox, inset)
+        cc.contentDescription = if (on) "Captions on. Turn off" else "Captions off. Turn on"
+        cc.isSelected = on
     }
 
     fun setPlaying(playing: Boolean) {
