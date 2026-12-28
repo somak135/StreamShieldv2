@@ -31,12 +31,15 @@ class StreamShieldApplication : Application() {
         // Test builds only (debug, or -PwebviewDebug=true): one upload alert check on request
         // over adb, and YouTube's feeds "down" on request, for as long as the process lives
         // (UploadAlertWorker.TEST_ACTION, FeedTestSwitch), the Music Recap's test plays
-        // (RecapTestSeed) and the native video experiment's quality sweep (NativeSweep).
+        // (RecapTestSeed) and the native video experiment's quality sweep and forced fallback
+        // (NativeSweep, NativeTestFallback).
         if (BuildConfig.DEBUG || BuildConfig.WEBVIEW_DEBUG) {
             UploadAlertWorker.registerTestTrigger(this)
             RecapTestSeed.register(this)
             // The native video experiment's quality sweep (com.example.nativeplayer.TEST_SWEEP).
             com.example.nativeplayer.NativeSweep.register(this)
+            // ... and its forced fallback (com.example.nativeplayer.TEST_FALLBACK).
+            com.example.nativeplayer.NativeTestFallback.register(this)
         }
     }
 }

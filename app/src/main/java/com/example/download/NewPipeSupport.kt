@@ -85,7 +85,9 @@ object NewPipeSupport {
                 codec = s.codec.orEmpty().lowercase(),
                 bitrate = s.bitrate,
                 container = container,
-                videoOnly = s.isVideoOnly()
+                videoOnly = s.isVideoOnly(),
+                width = s.width.coerceAtLeast(0),
+                labelHeight = heightFromResolution(s.getResolution().orEmpty())
             )
         }
     }

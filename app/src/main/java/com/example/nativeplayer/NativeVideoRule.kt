@@ -15,7 +15,8 @@ package com.example.nativeplayer
  * - Shorts (the Shorts tab and `/shorts/` pages), YouTube Music songs and the downloads player;
  * - a mix or playlist (`list=`: the page knows the next item, the native player does not yet);
  * - videos waiting in the app's play queue (the queue's end-of-video handling reads the page);
- * - captions turned on in YouTube's player (the native player has none yet);
+ * - captions wanted (YouTube's own choice or Android's caption setting, PageCaptions: the native
+ *   player has none yet);
  * - a video that fell back to the page in the last day ([FALLBACK_MEMORY_MS]: it would flap);
  * - every video for a while after YouTube's bot check stopped the extraction ([WALL_PAUSE_MS]:
  *   more requests from the same address could bring the check onto the page too).
@@ -107,10 +108,29 @@ object NativeFallbackRule {
      * True when playback has waited for data since [waitingSince] (ms; 0: not waiting) for
      * longer than [STALL_MS] while the phone has a network: the native path is not getting the
      * video (a refused or cut stream), so the page tries. Offline the wait goes on: the page could
-     * not do better, and ExoPlayer goes on by itself when the connection is back.
+     * not do better, and ExoPlayer goes on by itself when the connection is back. [onlineForMs]:
+     * how long the network has been up; the wait counts only from then (a wait that began offline
+     * gave up the moment the network came back, before ExoPlayer could fetch anything; the 4702
+     * test, 27 Dec 2026).
      */
-    fun stalled(waitingSince: Long, now: Long, online: Boolean): Boolean =
-        waitingSince > 0L && online && now - waitingSince > STALL_MS
+    fun stalled(waitingSince: Long, now: Long, online: Boolean, onlineForMs: Long = Long.MAX_VALUE): Boolean =
+        waitingSince > 0L && online && now - waitingSince > STALL_MS && onlineForMs > STALL_MS
+
+    /**
+     * The stall watchdog's clock after the player's events ([stalled]'s `waitingSince`; ms since
+     * 1970, 0: not waiting). [waiting]: buffering with playing wanted; [held]: held for the
+     * network (the player idle after its error, still counted as waiting); [playing]: the player
+     * plays. A player that plays waits for nothing, whatever else is still marked: after a wait
+     * held for the network, the event that says "plays again" came in the same batch as the one
+     * that ends the hold, and a check made before the hold ended kept the old clock, so the
+     * watchdog fell back ~8 s into the resumed video (4704 re-test, 27 Dec 2026).
+     */
+    fun waitingClock(waitingSince: Long, now: Long, waiting: Boolean, held: Boolean, playing: Boolean): Long = when {
+        playing -> 0L
+        waiting -> if (waitingSince == 0L) now else waitingSince
+        held -> waitingSince
+        else -> 0L
+    }
 
     /** The cause of a player error for Diagnostics ("HTTP 403", "decoder", "network", ...). */
     fun errorCause(kind: ErrorKind, httpStatus: Int = 0): String = when (kind) {
@@ -121,9 +141,15 @@ object NativeFallbackRule {
         ErrorKind.OTHER -> "player error"
     }
 
+    /** YouTube's bot check stopped an extraction or a renewal (pauses native extractions: NativeFallbackMemory). */
+    const val BOT_CHECK = "bot check"
+
+    /** The check ahead found the addresses still limited to the first minute after its renewals (NativeStreamAddresses). */
+    const val LIMITED = "limited addresses"
+
     /** The cause of a failed extraction, from the exception's simple class name. */
     fun extractionCause(exceptionName: String): String = when {
-        isWall(exceptionName) -> "bot check"
+        isWall(exceptionName) -> BOT_CHECK
         exceptionName.contains("AgeRestricted") -> "age restricted"
         exceptionName.isBlank() -> "extraction"
         else -> "extraction: $exceptionName"
@@ -149,6 +175,307 @@ class NativeFallbackMemory(private val maxVideos: Int = 200) {
         fellBack.remove(videoId)
         fellBack[videoId] = now
         while (fellBack.size > maxVideos) fellBack.remove(fellBack.keys.first())
-        if (cause == "bot check") wallUntil = now + NativeVideoRule.WALL_PAUSE_MS
+        if (cause == NativeFallbackRule.BOT_CHECK) wallUntil = now + NativeVideoRule.WALL_PAUSE_MS
     }
+}
+
+/**
+ * How the native player's state reads to the rest of the app (review of Stage 0, 27 Dec 2026).
+ * Pure: the player's states are Media3's `Player.STATE_*` numbers. Tested on the JVM.
+ */
+object NativePlaybackRule {
+    /**
+     * "Playing" as the page reports it (`!video.paused`): asked to play and playing or waiting
+     * for data. ExoPlayer's own `isPlaying` is false while it buffers; reported as the page's
+     * "playing", every rebuffer (and the start after each seek) read as a pause, and the
+     * notification service left the foreground, which Android 12+ does not let it re-enter with
+     * the screen off. The waiting shows instead as `anchorRate` 0 and `stallAt`.
+     *
+     * [extracting]: the streams are still being fetched (no media yet): playing if it is wanted,
+     * as the page's own player reports a video it is loading. [suppressed]: playback is held by
+     * the system (another app's call has the sound), where the page's video would be paused too.
+     */
+    fun reportsPlaying(extracting: Boolean, wantPlay: Boolean, playWhenReady: Boolean, state: Int, suppressed: Boolean): Boolean {
+        if (extracting) return wantPlay
+        return playWhenReady && !suppressed && (state == STATE_READY || state == STATE_BUFFERING)
+    }
+
+    /**
+     * A play/pause toggle (the overlay's button, the mini-player, the notification, PiP) pauses
+     * when playing is wanted, never judged by "is playing now": while buffering or extracting that
+     * is false and the tap played instead, so the user could not pause. An ended video plays again.
+     */
+    fun togglePauses(wantPlay: Boolean, ended: Boolean): Boolean = wantPlay && !ended
+
+    /** The position tick (reports and the stall watchdog) runs only while playback is wanted. */
+    fun tickDue(playWhenReady: Boolean, state: Int): Boolean =
+        playWhenReady && (state == STATE_READY || state == STATE_BUFFERING)
+
+    /**
+     * Where the page's player takes over after a fallback (seconds): the native position when the
+     * native player had this video's streams ([prepared]; 0 too: the user restarted it), else the
+     * time the start was asked for ([openStartSec]: the open's own, or a seek made since, 0
+     * included; the player may still hold nothing, or another video's last position). Review of
+     * round 2 (life-10): a 0 the user chose was replaced by the open's `t=`.
+     */
+    fun handoverSec(prepared: Boolean, positionMs: Long, openStartSec: Int): Int =
+        if (prepared) (positionMs / 1000L).toInt().coerceAtLeast(0) else openStartSec.coerceAtLeast(0)
+
+    /**
+     * Where the page should continue a video the native player let go without a fallback
+     * (shield.js `nativeLetGo`, for Back): the position, but 0 for a video that ended or was
+     * within [com.example.data.ResumeRule.END_MARGIN_SEC] of its end (review of round 2, page-4:
+     * the page jumped such a video to its end whenever it came back, and its autoplay moved on at
+     * once). [durationMs] 0: not known.
+     */
+    fun letGoSec(positionMs: Long, durationMs: Long, ended: Boolean): Int {
+        if (ended) return 0
+        val sec = (positionMs / 1000L).toInt().coerceAtLeast(0)
+        val length = (durationMs / 1000L).toInt()
+        if (length > 0 && sec >= length - com.example.data.ResumeRule.END_MARGIN_SEC) return 0
+        return sec
+    }
+
+    /**
+     * The check ahead may renew limited addresses ([NativeStreamAddresses.checkAhead]) once the
+     * video has played [RENEW_AHEAD_AFTER_MS] past where its streams started ([startMs]): each
+     * renewal is a whole extraction (about four requests), and an open left within seconds never
+     * reaches the limited minute (review finding data-5; it renewed at once, whether or not the
+     * video would play). With the player's 40 s read ahead its loader crosses the minute at about
+     * 0:20, which leaves 15 s for up to three renewals 3 s apart; a refusal of the player's own
+     * request meanwhile renews at once and lets the check ahead renew too
+     * ([NativeStreamAddresses.renew]).
+     *
+     * Streams that start past the first minute (a resume from History or Continue, a link with a
+     * time) may renew ahead at once ([renewAheadAtOnce]): a limited extraction cannot play a second
+     * there, so waiting for play would leave only the player's own [NativeStreamAddresses.PLAYER_RENEWALS]
+     * (verifier of the round 2 fixes, P1: fallbacks of such opens rose from about 1.6 % to 4 %).
+     */
+    fun renewAheadNow(everPlayed: Boolean, positionMs: Long, startMs: Long): Boolean =
+        renewAheadAtOnce(startMs) || (everPlayed && positionMs - startMs >= RENEW_AHEAD_AFTER_MS)
+
+    /** Streams starting at [startMs] (ms of the video) are past the limited first minute: see [renewAheadNow]. */
+    fun renewAheadAtOnce(startMs: Long): Boolean = startMs >= NativeAddressRule.TRIAL_S * 1_000L
+
+    /** See [renewAheadNow] (ms of the video). */
+    const val RENEW_AHEAD_AFTER_MS = 5_000L
+
+    // Media3's Player.STATE_* (kept here so the rule stays free of Media3 for the JVM tests).
+    const val STATE_IDLE = 1
+    const val STATE_BUFFERING = 2
+    const val STATE_READY = 3
+    const val STATE_ENDED = 4
+}
+
+/**
+ * The page's reports right after a fallback (review of Stage 0, finding 7; no time limit since the
+ * 4702 test, 27 Dec 2026, where a page that played from 0:02 overwrote History's 3:07 with 0:50).
+ * Until the page's player has the video at the handover point (loadVideoById, up to ~13 s with a
+ * pre-roll scheduled, longer on a bad connection), its reports of that video can say "position 0,
+ * not playing": history, Continue, the recommendation log, the play log and the interruption flags
+ * would then take a rewind or a second start. So:
+ * - for the first [HOLD_MS] those reports are dropped ([Verdict.DROP]); the notification stays
+ *   "playing" meanwhile (StreamShieldViewModel.holdForPlayerSwitch);
+ * - after that they go to the app with the position raised to the handover point
+ *   ([Verdict.RAISE]): the app follows the page's playing state, but a lower position never
+ *   overwrites the stored one, however long the page takes;
+ * - it ends when the page reports a position at or past the point (in the page's 10 s steps
+ *   while playing), when the user seeks (the page's player touched and sought, or the app's own
+ *   seek: [clear]), or when another video is opened or handed over.
+ * Main thread only.
+ */
+class NativeHandover {
+    /** What happens to one of the page's reports. */
+    enum class Verdict { PASS, DROP, RAISE }
+
+    private var videoId: String? = null
+    private var atSec = 0
+    private var since = 0L
+
+    /** Held now (for tests and Diagnostics). */
+    val holding: String? get() = videoId
+
+    /** The handover point of the video held (seconds; 0: none). */
+    val pointSec: Int get() = if (videoId != null) atSec else 0
+
+    /** [id] was handed to the page's player at [atSec] (nothing is held for a start at 0). */
+    fun begin(id: String, atSec: Int, now: Long) {
+        if (atSec <= 0) {
+            clear()
+            return
+        }
+        videoId = id
+        this.atSec = atSec
+        since = now
+    }
+
+    /** Over: reached, the user sought, or another video. */
+    fun clear() {
+        videoId = null
+        atSec = 0
+        since = 0L
+    }
+
+    /** What to do with the page's report of [reportedId] at [positionSec] (RAISE: pass it at [pointSec]). */
+    fun judge(reportedId: String, positionSec: Int, now: Long): Verdict {
+        val held = videoId ?: return Verdict.PASS
+        if (reportedId != held) return Verdict.PASS
+        // The page reports positions in 10 s steps while playing (floor), exactly while paused.
+        if (positionSec >= atSec / 10 * 10) {
+            clear()
+            return Verdict.PASS
+        }
+        return if (now - since < HOLD_MS) Verdict.DROP else Verdict.RAISE
+    }
+
+    /** Whether the page's report goes to the app at all (false: dropped). */
+    fun passes(reportedId: String, positionSec: Int, now: Long): Boolean = judge(reportedId, positionSec, now) != Verdict.DROP
+
+    companion object {
+        /** The page's reports of the video are dropped this long after a fallback, then raised (ms). */
+        const val HOLD_MS = 20_000L
+    }
+}
+
+/**
+ * A network error of the native player (no answer, a connection cut or not made; not an HTTP
+ * status such as 403, where an answer came and the page's own client may get the video). Found in
+ * the 4702 test (27 Dec 2026): with no connection the player gave up after ~17 s and handed the
+ * video to the page's player, which loaded it offline and was left on YouTube's "An error
+ * occurred", or played it from the start once the network came back. Now the native player keeps
+ * the video and waits: offline, until the network is back (NetworkMonitor); online, it tries
+ * again [RETRIES] times after [retryDelayMs] (2, 4 and 8 s: just after a connection comes back,
+ * names and connections may still fail). Offline longer than [WAIT_MAX_MS] (as an in-page open
+ * waits for the network: InPageOpenFallback, PageLoadRetry), the video goes to the page's player
+ * once the network is back, never while offline. A failed extraction waits for the network the
+ * same way. Pure; tested on the JVM.
+ */
+object NativeNetworkRule {
+    enum class Action { WAIT_FOR_NETWORK, RETRY, FALL_BACK }
+
+    /** Tries again while online after network errors, before the page's player takes over. */
+    const val RETRIES = 3
+
+    /** The first try again waits this long (ms), each next one twice as long. */
+    const val RETRY_BASE_MS = 2_000L
+
+    /** Offline longer than this, the page's player takes over once the network is back (ms). */
+    const val WAIT_MAX_MS = 5 * 60_000L
+
+    /** After a player error ([networkKind]: a network error, not an HTTP status or a decoder). */
+    fun afterError(networkKind: Boolean, online: Boolean, retries: Int): Action = when {
+        !networkKind -> Action.FALL_BACK
+        !online -> Action.WAIT_FOR_NETWORK
+        retries < RETRIES -> Action.RETRY
+        else -> Action.FALL_BACK
+    }
+
+    /** After a failed or slow extraction: offline it waits for the network, online the page tries. */
+    fun afterExtractionFailed(online: Boolean): Action = if (online) Action.FALL_BACK else Action.WAIT_FOR_NETWORK
+
+    /** The wait before try number [retries] + 1 (ms). */
+    fun retryDelayMs(retries: Int): Long = RETRY_BASE_MS shl retries.coerceIn(0, 4)
+
+    /** The network is back after [offlineMs] of waiting: try again, or hand over after a long wait. */
+    fun onNetworkBack(offlineMs: Long): Action = if (offlineMs > WAIT_MAX_MS) Action.FALL_BACK else Action.RETRY
+}
+
+/**
+ * After a fallback, the app looks at the page's player until it plays the video at the handover
+ * point (BrowserController's handover watch; 4702 test, 27 Dec 2026: after a handover just as the
+ * network came back, m.youtube's player was left on "An error occurred" for good: no media, state
+ * -1, no player response; loadVideoById did not take on a page whose address had `&t=`). The page
+ * answers what its player does ([Page], shield.js `nativeHandoverState`); then:
+ * - another video shown: the watch ends;
+ * - the user touched the player and sought: the user's position wins (the report guard ends);
+ * - the video at or past the point (within [NEAR_S]): done;
+ * - after [WATCH_MAX_MS]: the watch ends (the report guard stays);
+ * - the video playing or paused well before the point: sought there, once;
+ * - offline: it waits (nothing is reloaded without a network);
+ * - no media (an error, nothing loaded) after [STUCK_AFTER_MS], or still loading after
+ *   [LOADING_MAX_MS]: the page is loaded again at the point (`&t=`, as InPageOpenFallback does),
+ *   once.
+ * Pure; tested on the JVM.
+ */
+object NativeHandoverWatch {
+    enum class Action { WAIT, DONE, USER, SEEK, RELOAD, STOP }
+
+    /** What the page's player does with the video handed over. */
+    enum class Page { PLAYING, PAUSED, LOADING, STUCK, GONE }
+
+    /** Looked at this often (ms). */
+    const val CHECK_MS = 3_000L
+
+    /** No media this long after the handover: the page is loaded again (ms). */
+    const val STUCK_AFTER_MS = 8_000L
+
+    /** Still loading this long (a stripped pre-roll's backoff alone takes ~13 s): loaded again (ms). */
+    const val LOADING_MAX_MS = 25_000L
+
+    /** The watch ends after this long (ms). */
+    const val WATCH_MAX_MS = 120_000L
+
+    /** Within this of the point counts as there (s; the page's reports come in 10 s steps). */
+    const val NEAR_S = 10
+
+    fun decide(
+        page: Page, positionSec: Int, pointSec: Int, userSought: Boolean, sinceMs: Long,
+        online: Boolean, sought: Boolean, reloaded: Boolean
+    ): Action = when {
+        page == Page.GONE -> Action.STOP
+        userSought -> Action.USER
+        (page == Page.PLAYING || page == Page.PAUSED) && positionSec >= pointSec - NEAR_S -> Action.DONE
+        sinceMs >= WATCH_MAX_MS -> Action.STOP
+        page == Page.PLAYING || page == Page.PAUSED -> if (sought) Action.WAIT else Action.SEEK
+        !online || reloaded -> Action.WAIT
+        page == Page.STUCK && sinceMs >= STUCK_AFTER_MS -> Action.RELOAD
+        page == Page.LOADING && sinceMs >= LOADING_MAX_MS -> Action.RELOAD
+        else -> Action.WAIT
+    }
+
+    /** The page's word ('playing', 'paused', 'loading', 'stuck', 'gone'); anything else: loading. */
+    fun pageOf(word: String): Page = when (word) {
+        "playing" -> Page.PLAYING
+        "paused" -> Page.PAUSED
+        "stuck" -> Page.STUCK
+        "gone" -> Page.GONE
+        else -> Page.LOADING
+    }
+}
+
+/**
+ * The app's SponsorBlock segments in the native player (review of Stage 0, finding 10): only the
+ * automatic skips. Segments whose category is set to Skip and whose action is "skip" are jumped
+ * over; Button, mute, the highlight mark, the chips and Undo are the page's and not done natively
+ * yet. Pure; tested on the JVM.
+ */
+object NativeSponsorRule {
+    /** One part to jump over, in ms. */
+    data class Skip(val startMs: Long, val endMs: Long, val category: String)
+
+    /** A skip that lands this close to the end of the part does nothing (ms; as the page's). */
+    const val MIN_SKIP_MS = 1_000L
+
+    /**
+     * The parts of [segments] (start s, end s, category, action) that are skipped automatically
+     * with SponsorBlock [enabled] and each category's [modes] ("skip" / "button" / ...): action
+     * "skip" and mode "skip" only, at least a second long.
+     */
+    fun skips(segments: List<Segment>, enabled: Boolean, modes: Map<String, String>): List<Skip> {
+        if (!enabled) return emptyList()
+        return segments.filter { it.action == "skip" && modes[it.category] == "skip" && it.end - it.start >= 1.0 }
+            .map { Skip((it.start * 1000).toLong(), (it.end * 1000).toLong(), it.category) }
+            .sortedBy { it.startMs }
+    }
+
+    /** Where to jump from [positionMs] (null: not inside a part to skip). */
+    fun target(positionMs: Long, skips: List<Skip>): Skip? =
+        skips.firstOrNull { positionMs >= it.startMs && positionMs < it.endMs - MIN_SKIP_MS }
+
+    /** The next part's start after [positionMs] (null: none left). */
+    fun nextStart(positionMs: Long, skips: List<Skip>): Long? =
+        skips.firstOrNull { it.startMs > positionMs }?.startMs
+
+    /** A segment as SponsorBlockClient gives it (seconds). */
+    data class Segment(val start: Double, val end: Double, val category: String, val action: String)
 }

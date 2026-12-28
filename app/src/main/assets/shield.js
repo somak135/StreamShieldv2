@@ -76,8 +76,9 @@
     // the Dislike button, and on video pages YouTube's own like count by Like (section 9).
     // nativeVideo: the video the app plays in its own player (the native video experiment): the
     // page keeps that video's player response without its streams (stripForNative), so its own
-    // player neither plays nor downloads it; '' when none.
-    var config = { adBlock: true, bgPlay: true, speed: 1.0, pip: false, sponsorSkip: true, autoplay: true, role: 'player', appVisible: true, pull: 'off', hold: false, ask: false, hideShorts: false, originalAudio: false, appQueue: false, quality: 'auto', lyrics: false, returnDislike: false, endHold: '', nativeVideo: '' };
+    // player neither plays nor downloads it; '' when none. nativePaused: a video the app's player
+    // gave up while paused, loaded again by the app: kept paused here (holdHandoverPaused).
+    var config = { adBlock: true, bgPlay: true, speed: 1.0, pip: false, sponsorSkip: true, autoplay: true, role: 'player', appVisible: true, pull: 'off', hold: false, ask: false, hideShorts: false, originalAudio: false, appQueue: false, quality: 'auto', lyrics: false, returnDislike: false, endHold: '', nativeVideo: '', nativePaused: '' };
     try {
         if (bridge && bridge.getConfig) {
             var initial = JSON.parse(String(bridge.getConfig()));
@@ -665,8 +666,129 @@
     // streams). If the app's player cannot play after all, it clears config.nativeVideo and calls
     // nativeFallback, which has the page's player load the video again, with its streams, at the
     // same point (loadVideoById fetches the player response again).
-    var nativeStrip = { count: 0, fallbacks: 0, last: '', ids: Object.create(null) };
+    // ids: stripped here (id -> when); letGo: let go by the app (id -> the point, s); away: the
+    // address has named another video since it was let go; openT: the t= of the app's own open of
+    // it (-1: none); back: the video the page's history (popstate) has just gone back to.
+    var nativeStrip = { count: 0, fallbacks: 0, revived: 0, resumed: 0, last: '', ids: Object.create(null), letGo: Object.create(null),
+        away: Object.create(null), openT: Object.create(null), back: '' };
     var NATIVE_STRIPS_KEPT = 8;
+
+    function forgetNativeMarks(id) {
+        delete nativeStrip.ids[id];
+        delete nativeStrip.letGo[id];
+        delete nativeStrip.away[id];
+        delete nativeStrip.openT[id];
+        if (nativeStrip.back === id) nativeStrip.back = '';
+    }
+
+    // The address changed (pushState / replaceState; [pop]: the page's history, Back): a video let
+    // go is "away" once another video is shown, and one shown again by popstate after that is
+    // "back". Only such a video is revived or continued at its let-go point (review of round 2,
+    // page-1 and page-4): while the app replaces the page the old one still shows the video, and
+    // the page's own taps and autoplay start a video as YouTube does.
+    function noteNativeAddress(pop) {
+        var cur = currentVideoId();
+        for (var id in nativeStrip.letGo) {
+            if (id !== cur) nativeStrip.away[id] = true;
+        }
+        nativeStrip.back = pop && cur && (cur in nativeStrip.letGo) && nativeStrip.away[cur] ? cur : '';
+    }
+
+    // The app's own player shows the video this page shows (its player has no streams for it).
+    function nativeShown() {
+        return !!config.nativeVideo && config.nativeVideo === currentVideoId();
+    }
+
+    // A response of a video stripped here before that now keeps its streams (YouTube fetched it
+    // again after the app let it go): this page's player has it whole, nothing to revive. But it
+    // starts it from 0:00 (Back to a video played natively, then left for one tapped in the page:
+    // the 4702 test, 27 Dec 2026), so a video the app let go continues where the app left it, as
+    // a video tapped in the page does (pendingSeek once its media has loaded). Only when the page
+    // went back to it (popstate: noteNativeAddress); a tap on it in the page, its autoplay or an
+    // open by the app start it as they would have. Not when the address names a time of its own:
+    // a t= other than the app's own open's (openT; the app's resume point stays in the address
+    // after an in-page open, review of round 2, life-2).
+    function noteNativeKept(pr, vd) {
+        var id = String(vd.videoId || '');
+        if (!id || !nativeStrip.ids[id] || config.nativeVideo === id || !pr.streamingData) return;
+        var at = nativeStrip.letGo[id] || 0;
+        var back = nativeStrip.back === id && currentVideoId() === id;
+        var openT = id in nativeStrip.openT ? nativeStrip.openT[id] : -1;
+        forgetNativeMarks(id);
+        if (at <= 0 || !back) return;
+        var own = ownStartSeconds();
+        if (own >= 0 && own !== openT) return;
+        var now = Date.now();
+        pendingSeek = { id: id, pos: at, until: now + RESUME_WAIT_MS, since: now, afterLoad: true };
+        nativeStrip.resumed++;
+        applyPendingSeek();
+    }
+
+    // The address's own start time (t= / start=, linkStartSeconds), -1 when it names none.
+    function ownStartSeconds() {
+        var raw = null;
+        try {
+            var u = new URL(location.href);
+            raw = u.searchParams.get('t');
+            if (raw == null) raw = u.searchParams.get('start');
+        } catch (e) {}
+        return raw == null ? -1 : linkStartSeconds(raw);
+    }
+
+    // The app's player let the video go without a fallback (another video opened, one tapped in
+    // this page) at startSec (0 for an ended video); openT: the t= the app opened it with (-1:
+    // none). Should this page leave it and show it again, reviveStripped plays it from there.
+    function nativeLetGo(id, startSec, openT) {
+        id = String(id || '');
+        if (!id || !nativeStrip.ids[id]) return 'no';
+        nativeStrip.letGo[id] = Math.max(0, Number(startSec) || 0);
+        var t = Number(openT);
+        nativeStrip.openT[id] = isFinite(t) && t >= 0 ? Math.floor(t) : -1;
+        // Already away when the page moved on by itself; still shown when the app opens another
+        // video (in this page or by loading another).
+        if (currentVideoId() !== id) nativeStrip.away[id] = true;
+        else delete nativeStrip.away[id];
+        return 'ok';
+    }
+
+    // A video the app played natively and let go keeps its stripped response in YouTube's page
+    // cache: shown again by Back or the page's own history (no new player response comes), this
+    // page's player would show its error and play nothing. After NATIVE_REVIVE_WAIT_MS on it
+    // without a fresh response (which keeps its streams: noteNativeKept), the player loads it
+    // again, with its streams, where the app left it. Runs on the heartbeat (player page). Only a
+    // video the app let go (nativeLetGo; one it gave up is the app's to hand over: nativeFallback,
+    // also while that waits for the network, page-3) that the page left and came back to (away):
+    // while the app loads another page, the old one, still on the video, is left alone (page-1).
+    var NATIVE_REVIVE_WAIT_MS = 1200;
+    var nativeRevive = { id: '', since: 0, last: '' };
+    function reviveStripped() {
+        var id = currentVideoId();
+        if (!id || isMusicSite() || !nativeStrip.ids[id] || config.nativeVideo === id ||
+            !(id in nativeStrip.letGo) || !nativeStrip.away[id]) {
+            nativeRevive.id = '';
+            return '';
+        }
+        var now = Date.now();
+        if (nativeRevive.id !== id) {
+            nativeRevive.id = id;
+            nativeRevive.since = now;
+            return 'waiting';
+        }
+        if (now - nativeRevive.since < NATIVE_REVIVE_WAIT_MS) return 'waiting';
+        var player = hookedPlayer || findPlayer();
+        if (!player || typeof player.loadVideoById !== 'function') return 'no player';
+        var at = nativeStrip.letGo[id] || 0;
+        forgetNativeMarks(id);
+        nativeRevive.id = '';
+        try {
+            player.loadVideoById({ videoId: id, startSeconds: at });
+        } catch (e) {
+            return 'failed';
+        }
+        nativeStrip.revived++;
+        nativeRevive.last = id;
+        return 'ok';
+    }
 
     function stripForNative(pr, vd) {
         var id = String(vd.videoId || '');
@@ -676,10 +798,12 @@
         delete pr.adSlots;
         delete pr.playerAds;
         delete pr.adPlacements;
-        if (!nativeStrip.ids[id]) {
-            var kept = Object.keys(nativeStrip.ids);
-            if (kept.length >= NATIVE_STRIPS_KEPT) delete nativeStrip.ids[kept[0]];
-        }
+        // Native again: its old marks go, and it moves to the end, so the least recently stripped
+        // is the one forgotten (review of round 2, page-5: a video stripped again kept its first
+        // place and could be forgotten while it was the newest).
+        forgetNativeMarks(id);
+        var kept = Object.keys(nativeStrip.ids);
+        if (kept.length >= NATIVE_STRIPS_KEPT) forgetNativeMarks(kept[0]);
         nativeStrip.ids[id] = Date.now();
         nativeStrip.count++;
         nativeStrip.last = id;
@@ -689,23 +813,145 @@
     // The app's player gave the video up: the page's own player plays it from startSec.
     // 'ok': loading; 'later': this page never stripped it (its response still comes, whole);
     // 'gone': the page shows another video now; 'no': no player to ask (the app loads the page).
-    function nativeFallback(id, startSec) {
+    // The page's player then starts at startSec even if YouTube's own start goes elsewhere
+    // (pendingSeek; a handover once played from 0:02 instead of 3:07), and the app looks at it
+    // (nativeHandoverState) until it plays there. [play] false (the app's video was paused, or its
+    // mini-player closed): it stays paused here (review of round 2, life-1 / page-2:
+    // loadVideoById starts playback by itself): userPaused, and YouTube's own start is paused
+    // (holdHandoverPaused) until the user plays.
+    function nativeFallback(id, startSec, play) {
         id = String(id || '');
         if (!id) return 'no';
         if (config.nativeVideo === id) config.nativeVideo = '';
-        if (!nativeStrip.ids[id]) return 'later';
+        var at = Math.max(0, Number(startSec) || 0);
+        var paused = play === false;
+        if (!nativeStrip.ids[id]) {
+            if (currentVideoId() === id) {
+                handoverStarts(id, at);
+                if (paused) keepHandoverPaused(id);
+            }
+            return 'later';
+        }
         if (currentVideoId() !== id) return 'gone';
         var player = hookedPlayer || findPlayer();
         if (!player || typeof player.loadVideoById !== 'function') return 'no';
-        delete nativeStrip.ids[id];
-        userPaused = false;
+        forgetNativeMarks(id);
+        if (paused) keepHandoverPaused(id);
+        else userPaused = false;
         try {
-            player.loadVideoById({ videoId: id, startSeconds: Math.max(0, Number(startSec) || 0) });
+            player.loadVideoById({ videoId: id, startSeconds: at });
         } catch (e) {
             return 'no';
         }
+        handoverStarts(id, at);
         nativeStrip.fallbacks++;
         return 'ok';
+    }
+
+    // A video handed over paused: YouTube starts it by itself (loadVideoById; a page the app
+    // loaded again, config.nativePaused), and each such start is paused again here until the user
+    // plays it (the app's play() clears userPaused; a trusted touch on the page just before its
+    // play is the user's own), another video shows, or NATIVE_HOLD_PAUSED_MS have passed.
+    var NATIVE_HOLD_PAUSED_MS = 120000;
+    var nativeHold = { id: '', until: 0, held: 0, applied: '' };
+    function keepHandoverPaused(id) {
+        userPaused = true;
+        nativeHold.id = id;
+        nativeHold.until = Date.now() + NATIVE_HOLD_PAUSED_MS;
+    }
+
+    function holdHandoverPaused(e) {
+        var v = e && e.target;
+        if (!nativeHold.id || !v || v.tagName !== 'VIDEO') return;
+        var now = Date.now();
+        if (now > nativeHold.until || currentVideoId() !== nativeHold.id) {
+            nativeHold.id = '';
+            return;
+        }
+        if (now - lastPointerAt < 1500) {
+            // The user's own play on the page's player.
+            nativeHold.id = '';
+            userPaused = false;
+            return;
+        }
+        nativeHold.held++;
+        userPaused = true;
+        pauseVideo(v);
+        // The video's own 'playing' listener (after this one) clears userPaused: set again.
+        setTimeout(function () { if (nativeHold.id) userPaused = true; }, 0);
+    }
+
+    // The app's own play (its play button, notification, mini-player): the hold is over.
+    function endHandoverPaused() {
+        nativeHold.id = '';
+    }
+
+    // config.nativePaused: a page the app loads again for a video handed over paused (applied once
+    // per value, at document start or when the app sends a new one).
+    function applyNativePaused() {
+        var id = String(config.nativePaused || '');
+        if (id === nativeHold.applied) return;
+        nativeHold.applied = id;
+        if (id) keepHandoverPaused(id);
+    }
+    // (First applied at document start once userPaused exists: section 4.)
+    // Media events do not bubble: caught on their way down (the player's <video> may come later).
+    document.addEventListener('play', holdHandoverPaused, true);
+    document.addEventListener('playing', holdHandoverPaused, true);
+
+    // A handover to this page's player: the user's own seeks on it are told apart from YouTube's
+    // start (a trusted touch on the player shortly before: nativeHand.touchAt), and the point is
+    // sought once the video's media has loaded.
+    var nativeHand = { id: '', at: 0, since: 0, touchAt: 0, userSeek: false };
+    var NATIVE_TOUCH_SEEK_MS = 3000;
+    var NATIVE_HANDOVER_SEEK_MS = 30000;
+    function handoverStarts(id, at) {
+        var now = Date.now();
+        nativeHand = { id: id, at: at, since: now, touchAt: 0, userSeek: false };
+        if (at > 0) pendingSeek = { id: id, pos: at, until: now + NATIVE_HANDOVER_SEEK_MS, since: now, afterLoad: true };
+    }
+
+    // A seek of the video playing: the user's when the player was touched just before.
+    function noteHandoverSeek() {
+        if (!nativeHand.id || nativeHand.userSeek || nativeHand.id !== currentVideoId()) return;
+        if (nativeHand.touchAt && Date.now() - nativeHand.touchAt <= NATIVE_TOUCH_SEEK_MS) nativeHand.userSeek = true;
+    }
+
+    // What this page's player does with the video handed over (the app's watch,
+    // NativeHandoverWatch), as JSON: s 'playing' / 'paused' (its media is there; t: its time),
+    // 'loading', 'stuck' (YouTube's error shown, no player response, or still the stripped one) or
+    // 'gone' (another video shown); us: the user sought it since the handover.
+    function nativeHandoverState(id) {
+        id = String(id || '');
+        var out = { s: 'loading', t: 0, us: false };
+        if (!id || isMusicSite() || currentVideoId() !== id) {
+            out.s = 'gone';
+            return JSON.stringify(out);
+        }
+        out.us = nativeHand.id === id && nativeHand.userSeek;
+        var v = findVideo();
+        var player = hookedPlayer || findPlayer();
+        var pr = null;
+        var st = -2;
+        try { if (player && typeof player.getPlayerResponse === 'function') pr = player.getPlayerResponse(); } catch (e) {}
+        try { if (player && typeof player.getPlayerState === 'function') st = Number(player.getPlayerState()); } catch (e) {}
+        var media = !!v && v.readyState >= 1 && isFinite(v.duration) && v.duration > 0 && !adActive &&
+            (holdsVideo(v, id) || (nativeHand.id === id && lastLoadAt >= nativeHand.since));
+        // (Kept paused here on purpose, holdHandoverPaused: paused, even if YouTube never started it.)
+        var unstarted = (st === -1 || st === 5) && nativeHold.id !== id;
+        if (media && !(v.paused && unstarted)) {
+            out.s = v.paused ? 'paused' : 'playing';
+            out.t = Math.floor(v.currentTime || 0);
+        } else if (!media && (playerErrorShown() || !pr || (pr && !pr.streamingData && !adActive))) {
+            out.s = 'stuck';
+        }
+        return JSON.stringify(out);
+    }
+
+    // YouTube's error over the player (the stripped video's own, or a load that failed).
+    function playerErrorShown() {
+        var el = document.querySelector('.player-error-overlay, .ytp-error, ytm-player-error-message-renderer');
+        return !!el && el.getClientRects().length > 0;
     }
 
     // YouTube's captions are chosen in its player (its own key, which section 4's
@@ -793,7 +1039,10 @@
         var vd = pr && pr.videoDetails;
         // The app plays this video in its own player: no streams for the page's (before the
         // original-audio filter below, which then has nothing to do).
-        if (vd && config.nativeVideo && isPlayerRole() && !isMusicSite()) try { stripForNative(pr, vd); } catch (e) {}
+        // A video stripped before whose fresh response keeps its streams (after the app let it go).
+        if (vd && isPlayerRole() && !isMusicSite()) try {
+            if (!(config.nativeVideo && stripForNative(pr, vd))) noteNativeKept(pr, vd);
+        } catch (e) {}
         if (config.originalAudio) try {
             // The player response first: a wrapper can hold both, and the title needs it.
             if (pr) keepOriginalAudio(pr);
@@ -2345,6 +2594,7 @@
                         try { markWatchPage(); } catch (e) {}
                         try { markShortsPage(); } catch (e) {}
                         try { onUrlChanged(); } catch (e) {}
+                        try { noteNativeAddress(false); } catch (e) {}
                     }
                     return result;
                 };
@@ -2354,6 +2604,7 @@
             try { markWatchPage(); } catch (e) {}
             try { markShortsPage(); } catch (e) {}
             try { onUrlChanged(); } catch (e) {}
+            try { noteNativeAddress(true); } catch (e) {}
         });
     })();
 
@@ -3518,6 +3769,9 @@
     var settingRate = false;
     var lastLoadAt = 0;
     var userPaused = false;      // pause requested by the user through the app (notification, PiP button)
+    // A page the app loaded for a video the native player gave up while paused starts paused
+    // (config.nativePaused, holdHandoverPaused).
+    applyNativePaused();
     // When the video began waiting for data (0: it is not). Reported, so the app can play a
     // downloaded song when this lasts (no connection).
     var stallSince = 0;
@@ -4325,8 +4579,14 @@
     window.addEventListener('touchstart', function (e) {
         var t = e.target;
         holdTouch = !!(t && t.closest && t.closest('#movie_player, #player-container-id'));
+        // A seek soon after is the user's (a handover's guard ends: noteHandoverSeek).
+        if (holdTouch && e.isTrusted) nativeHand.touchAt = Date.now();
     }, { capture: true, passive: true });
-    window.addEventListener('touchend', function () { holdTouch = false; }, { capture: true, passive: true });
+    window.addEventListener('touchend', function (e) {
+        // The end of a drag along the seek bar counts too (the seek comes after it).
+        if (holdTouch && e.isTrusted) nativeHand.touchAt = Date.now();
+        holdTouch = false;
+    }, { capture: true, passive: true });
     window.addEventListener('touchcancel', function () {
         if (!holdTouch) return;
         holdTouch = false;
@@ -5703,10 +5963,11 @@
             qLowMs: quality.lastLow.ms,
             qLowAt: quality.lastLow.at,
             // YouTube Music's audio format: "itag|codec|kbps" ('' elsewhere or not known yet).
-            aud: musicAudioFormat(),
-            // Captions chosen in YouTube's player (the app then keeps videos on this player).
-            cc: isMobileYouTube ? captionsChosen() : false
+            aud: musicAudioFormat()
         };
+        // Captions chosen in YouTube's player (the app then keeps videos on this player): only
+        // m.youtube says (YouTube Music's reports leave it out, so a song never clears it).
+        if (isMobileYouTube) state.cc = captionsChosen();
         if (playing && d && isPlayerRole()) reportTopics(d);
         var json = JSON.stringify(state);
         if (!force && json === lastStateJson) return;
@@ -5764,6 +6025,8 @@
             reportState();
         });
         video.addEventListener('durationchange', function () { if (adActive) fastForwardAd(); });
+        // The user's seek on a video handed over from the app's player (nativeHandoverState).
+        video.addEventListener('seeking', noteHandoverSeek);
         video.addEventListener('playing', function () {
             userPaused = false;
             stallSince = 0;
@@ -6545,6 +6808,8 @@
             // Held: YouTube Music's queue stays put also on a page loaded while held, or whose
             // queue store came after the switch (returns at once once guarded).
             if (config.hold || config.endHold) try { guardMusicQueue(); } catch (e) {}
+            // A video the app played natively and let go, shown again without its streams.
+            try { reviveStripped(); } catch (e) {}
             applyPendingSeek();
             if (lastAdvanceAt) resumeAfterAdvance(hookedVideo);
             startIfPending();
@@ -6651,6 +6916,9 @@
     var FULLSCREEN_PULL = 60;
     function enterUprightFullscreen() {
         if (document.fullscreenElement || document.webkitFullscreenElement) return;
+        // The app's own player shows this video: this page's player has no streams, so its full
+        // screen would show only its error over the native picture (the app refuses it too).
+        if (nativeShown()) return;
         report('onUprightFullscreen', '');
         var button = document.querySelector('button.fullscreen-icon');
         if (button) { button.click(); return; }
@@ -6684,7 +6952,7 @@
             document.documentElement.classList.contains('ss-watch');
         // The app takes such a swipe itself when the page agrees for this touch (a video page at
         // its top, no YouTube panel or dialog under the finger: pullStartsAt).
-        if (belowVideo && config.nativePull) report('onUprightCandidate', '');
+        if (belowVideo && config.nativePull && !nativeShown()) report('onUprightCandidate', '');
         pull = { mode: mode, kind: belowVideo ? 'fullscreen' : mode, x0: t.clientX, y0: t.clientY, startY: 0, active: false,
             distance: 0, lastY: t.clientY, lastT: Date.now(), vy: 0 };
     }, { capture: true, passive: true });
@@ -9075,7 +9343,13 @@
 
     // The native video experiment: what the page stripped (stripForNative) and handed back.
     internals.nativeStrip = function () {
-        return { count: nativeStrip.count, fallbacks: nativeStrip.fallbacks, last: nativeStrip.last, ids: Object.keys(nativeStrip.ids) };
+        return { count: nativeStrip.count, fallbacks: nativeStrip.fallbacks, revived: nativeStrip.revived, resumed: nativeStrip.resumed,
+            last: nativeStrip.last, ids: Object.keys(nativeStrip.ids), letGo: Object.assign({}, nativeStrip.letGo),
+            away: Object.keys(nativeStrip.away), openT: Object.assign({}, nativeStrip.openT), back: nativeStrip.back,
+            revive: { waiting: nativeRevive.id, last: nativeRevive.last },
+            hand: { id: nativeHand.id, at: nativeHand.at, userSeek: nativeHand.userSeek },
+            hold: { id: nativeHold.id, held: nativeHold.held, userPaused: userPaused },
+            seek: pendingSeek ? { id: pendingSeek.id, pos: pendingSeek.pos, applied: !!pendingSeek.applied } : null };
     };
 
     window.__streamShield = {
@@ -9108,6 +9382,8 @@
             // Downloaded songs took over: whatever still plays here stops (the app pauses too), and
             // YouTube Music stays on its song (holdPage).
             if (config.hold && !wasHold) holdPage();
+            // A video the native player gave up while paused, loaded again: kept paused.
+            try { applyNativePaused(); } catch (e) {}
             // The app takes over at a song's end (or no longer does): see noteEndHold.
             if ((config.endHold || '') !== wasEndHold) try { noteEndHold(wasEndHold); } catch (e) {}
             applyStyles();
@@ -9164,8 +9440,9 @@
             return undoSponsor(id);
         },
         // The native video experiment: the app's player gave the video up (see stripForNative).
-        nativeFallback: function (id, startSec) {
-            return nativeFallback(id, startSec);
+        // [play] false: the app's video was paused (or closed), and stays paused here.
+        nativeFallback: function (id, startSec, play) {
+            return nativeFallback(id, startSec, play);
         },
         // The app's player drew the video's first frame (the page's own player has no picture):
         // what waits for the first frame here (the Ask ✦'s entrance) goes on.
@@ -9175,11 +9452,32 @@
             noteFirstFrame(id);
             return 'ok';
         },
+        // The app's player let the video go without a fallback, at startSec (reviveStripped);
+        // openT: the t= the app opened it with (-1: none; noteNativeKept).
+        nativeLetGo: function (id, startSec, openT) {
+            return nativeLetGo(id, startSec, openT);
+        },
+        // What this page's player does with a video handed over from the app's (JSON; the app's
+        // handover watch): playing / paused / loading / stuck / gone, its time, a user's seek.
+        nativeHandoverState: function (id) {
+            return nativeHandoverState(id);
+        },
+        // The video after [id] that the watch-next response named, as an address ('' when none):
+        // the app opens it after a native video's end ([auto]: Autoplay rules, as the page's own
+        // end-of-video advance: a mix's or playlist's next item always, a suggestion only with
+        // Autoplay on) or on Next. The page's own player, without streams, does not move on.
+        nextAfter: function (id, auto) {
+            var info = nextByVideo[String(id || '')];
+            if (!info) return '';
+            if (auto && !config.autoplay && !info.inPlaylist) return '';
+            return nextVideoUrl(info);
+        },
         play: function () {
             // The app sends this only when the page is its player again.
             var wasHold = !!config.hold;
             config.hold = false;
             userPaused = false;
+            endHandoverPaused();
             // The Shorts tab: applied once the page is shown and YouTube has the video (section 17).
             if (isShortsRole()) return playShortWhenShown();
             resumeOrReload(findVideo(), wasHold);
@@ -9199,6 +9497,7 @@
                 var wasHold = !!config.hold;
                 config.hold = false;
                 userPaused = false;
+                endHandoverPaused();
                 resumeOrReload(v, wasHold);
             } else {
                 userPaused = true;

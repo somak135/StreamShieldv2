@@ -3,6 +3,7 @@ package com.example.testing
 import com.example.data.LegacyPlaylistKinds
 import com.example.data.PreferencesStore
 import com.example.data.StreamShieldDatabase
+import com.example.diagnostics.CrashReports
 import com.example.lyrics.LyricsService
 import com.example.recommend.ChannelAvatars
 import com.example.service.SongCover
@@ -22,6 +23,14 @@ import org.robolectric.pluginapi.TestEnvironmentLifecyclePlugin
  * the next test and that task was lost. The shared DataStore then kept its lock for good, and the
  * next test to write a preference (ContinueVmTest.setUp, PagePushTest, ...) waited forever with
  * every thread idle. `PendingPrefsWriteTest` shows it.
+ *
+ * It also gives the test process a handler for exceptions nobody caught ([TestUncaughtHandler]),
+ * before the app's crash handler (`CrashReports`, installed by each Application) is put in front
+ * of it. That handler hands a crash on to the handler before it, and with none (the test JVM has
+ * none; Android always has one) it ends the process with exit value 10, which ended the whole
+ * unit-test run ("Gradle Test Executor 1 finished with non-zero exit value 10"; December 2026,
+ * a ViewModel's progress write on `Dispatchers.IO` that outlived its test and met the database
+ * this class had closed for the next one). `UncaughtInTestsTest` checks it.
  */
 class FreshAppSingletons : TestEnvironmentLifecyclePlugin {
 
@@ -29,6 +38,7 @@ class FreshAppSingletons : TestEnvironmentLifecyclePlugin {
 
     companion object {
         fun resetAll() {
+            keepTestProcessOnUncaught()
             PreferencesStore.resetForTests()
             closeDatabase()
             setStatic(SyncEngine::class.java, "instance", null)
@@ -37,6 +47,24 @@ class FreshAppSingletons : TestEnvironmentLifecyclePlugin {
             LegacyPlaylistKinds.resetForTests()
             // The lock screen and widget cover (one per process), its loads and listeners.
             SongCover.resetForTest()
+            // The native video experiment's extraction stand-in and the test fallback's handler.
+            com.example.nativeplayer.NativeVideoPlayer.extractionForTests = null
+            com.example.nativeplayer.NativeVideoPlayer.preparedForTests = null
+            com.example.nativeplayer.NativeTestFallback.handler = null
+            // Diagnostics' native counts ("N played, M fell back"), which the native tests' fallbacks raise.
+            com.example.nativeplayer.NativeVideoStats.resetForTests()
+        }
+
+        /**
+         * Puts [TestUncaughtHandler] behind the app's crash handler: as the process's handler when
+         * there is none, and in place of an app crash handler with nothing behind it (whose crash
+         * would end the test process). A handler a test set itself is left alone.
+         */
+        private fun keepTestProcessOnUncaught() {
+            val current = Thread.getDefaultUncaughtExceptionHandler()
+            if (current == null || (current is CrashReports.Handler && current.previous == null)) {
+                Thread.setDefaultUncaughtExceptionHandler(TestUncaughtHandler)
+            }
         }
 
         /** Closes the previous test's database (on a helper thread: a lost transaction must not block this one). */
@@ -55,5 +83,23 @@ class FreshAppSingletons : TestEnvironmentLifecyclePlugin {
         private fun setStatic(owner: Class<*>, name: String, value: Any?) {
             owner.getDeclaredField(name).apply { isAccessible = true }.set(null, value)
         }
+    }
+}
+
+/**
+ * The test process's handler for exceptions no code caught (see [FreshAppSingletons]): prints
+ * them as the JVM itself would and lets the run go on. Such an exception is usually work a test
+ * started that outlived it (the next test's fresh singletons closed what it used); the test that
+ * is running then is not failed for it.
+ */
+object TestUncaughtHandler : Thread.UncaughtExceptionHandler {
+    /** The last exception passed here (for UncaughtInTestsTest). */
+    @Volatile
+    var lastSeen: Throwable? = null
+
+    override fun uncaughtException(thread: Thread, error: Throwable) {
+        lastSeen = error
+        System.err.println("Uncaught exception in thread \"${thread.name}\" (work that outlived its test?); the test run goes on:")
+        error.printStackTrace()
     }
 }

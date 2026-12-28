@@ -615,6 +615,13 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     val pagePreferences: Flow<ShieldPreferencesState> = preferences.distinctUntilChanged { a, b -> a.sameExceptCounts(b) }
 
     /**
+     * The stored preferences, read from the store itself: for what must decide by a stored setting
+     * before [preferencesLoaded] (a link opened at a cold start), and just after it, when
+     * [preferences] may still hold the defaults (AGENTS "preferencesLoaded").
+     */
+    suspend fun storedPreferences(): ShieldPreferencesState = prefsRepo.preferencesFlow.first()
+
+    /**
      * Music Recap (recap/): its screen over the Music tab, the card in a month's first days and the
      * picture to share. Reads this phone's music plays only when asked; nothing in the background.
      */
@@ -1440,6 +1447,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     /** Android has a working internet connection (the default network, validated). */
     val networkOnline: StateFlow<Boolean> get() = network.online
+
+    /** When [networkOnline] last changed (elapsed realtime; the native player's stall watchdog). */
+    val networkChangedAt: Long get() = network.changedAt
     private val upNext = UpNextCache(application, viewModelScope)
     val upNextStats: StateFlow<UpNextCache.Stats> = upNext.stats
 
@@ -2844,6 +2854,17 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     private var playerSwitchUntil = 0L
 
+    /**
+     * The native video player's video ended (or Next was pressed), and the watch-next response
+     * named [url] as the next one (BrowserController.advanceFromNative): opened as a queued video
+     * opens (inside the loaded page, the player where it is, timed), from its start, as YouTube's
+     * autoplay does. The page's own player had no streams, so its autoplay could not move on.
+     */
+    fun openNextAfterNative(url: String) {
+        val target = startOpening(url, expand = false, resume = false)
+        _queueOpenRequests.tryEmit(target)
+    }
+
     /** The last Ask answers' timings (Settings → Diagnostics). */
     val askTrace: StateFlow<List<String>> get() = askController.trace
 
@@ -3060,9 +3081,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
      * The app's side of opening [url] (a video page or YouTube Music) in the player page: the
      * player expands, the opening placeholder shows and the start is timed. Returns the address
      * for the player page (with the resume point). [expand] false: a queued video, which plays
-     * where the player is (full size or minimized); [known]: its title and channel.
+     * where the player is (full size or minimized); [known]: its title and channel. [resume]
+     * false: the address as it is (the next video after a native one starts at 0:00, as autoplay
+     * does: only a tapped video resumes).
      */
-    private fun startOpening(url: String, expand: Boolean = true, known: Pair<String, String>? = null): String {
+    private fun startOpening(url: String, expand: Boolean = true, known: Pair<String, String>? = null, resume: Boolean = true): String {
         switchToWebPlayback()
         // Another open after a tap back from downloaded songs: its reports are shown at once.
         endReturning()
@@ -3070,7 +3093,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         if (expand) _showSettings.value = false
         _botCheck.value = null
         val id = extractYouTubeVideoId(url)
-        val target = withResume(url)
+        val target = if (resume) withResume(url) else url
         if (id != null && isYouTubeVideoPage(url)) {
             openBefore = lastOpen
             lastOpen = OpenRequest(id, android.os.SystemClock.elapsedRealtime())

@@ -52,14 +52,24 @@ import kotlin.math.abs
  * ([NativeFormats]) and plays them in its own ExoPlayer on a SurfaceView ([view]), which the
  * player page lays over the page's video area (the top 16:9; the whole page in PiP). Minimal
  * controls of its own: a tap shows play/pause and a seek bar with the time, hidden again after
- * [CONTROLS_HIDE_MS] while it plays.
+ * [CONTROLS_HIDE_MS] while it plays, and whenever they cannot be seen ([setControlsSeen]).
  *
  * It reports nothing to the view model itself: BrowserController lays its playback fields over
  * the page's reports ([fields]), so the notification, lock screen, mini-player, history and PiP
  * work as for the page's player, and routes the app's play / pause / seek here while it is
  * active. When it cannot play (extraction failed, a live stream, no fitting streams, a player
  * error, or waiting for data over [NativeFallbackRule.STALL_MS] with the network up), it stops
- * and tells [host], which hands the video to the page's player at the same point.
+ * and tells [host], which hands the video to the page's player at the same point, playing only if
+ * playing was wanted (a paused video stays paused there). A network error (or an extraction that
+ * failed offline) is not such a case: the video stays and waits for the network, or tries again a
+ * few times while online ([NativeNetworkRule]); a page with no network could not play it either.
+ * A video paused (or closed) while it waits is neither fetched again nor handed over when the
+ * network is back: the user's play tries then.
+ *
+ * It reports "playing" as the page does (asked to play, playing or waiting for data:
+ * [NativePlaybackRule]); toggles go by the wanted state. While the app is out of sight (not PiP)
+ * the video track is off ([setPictureWanted]), and SponsorBlock's Skip-mode parts are jumped over
+ * ([setSponsorSkips]); a time asked for before the streams came is kept for the start.
  *
  * Main thread only.
  */
@@ -74,8 +84,11 @@ class NativeVideoPlayer(
         /** Something a state report carries changed (playing, position, first frame, size...). */
         fun onNativeChanged()
 
-        /** The native player gave up on [videoId] at [positionSec]: the page's player takes over. */
-        fun onNativeFallback(videoId: String, positionSec: Int, cause: String)
+        /**
+         * The native player gave up on [videoId] at [positionSec]: the page's player takes over,
+         * playing only if [play] (playing was wanted: a paused or closed video stays paused there).
+         */
+        fun onNativeFallback(videoId: String, positionSec: Int, cause: String, play: Boolean)
 
         /** The video played to its end. */
         fun onNativeEnded(videoId: String)
@@ -86,8 +99,11 @@ class NativeVideoPlayer(
         /** Read when the streams are picked. */
         fun quality(): Triple<VideoQuality, VideoQuality, NetworkKind>
 
-        /** The phone has a working network now (the stall watchdog). */
+        /** The phone has a working network now (the stall watchdog, the wait for the network). */
         fun online(): Boolean
+
+        /** How long the network has been up (ms; 0 while offline): the stall watchdog counts from then. */
+        fun onlineForMs(): Long
 
         /** The playback speed set in the app, read live. */
         fun speed(): Float
@@ -132,17 +148,51 @@ class NativeVideoPlayer(
     private var openedAt = 0L
     private var extractMs = -1L
     private var plan: NativePlan? = null
+    /** The open's stream addresses and their renewal (set when the streams are prepared). */
+    private var addresses: NativeStreamAddresses? = null
     private var frameShown = false
     private var everPlayed = false
     private var userPaused = false
-    /** Asked to play before the streams were ready (false: a pause came first). */
+    /**
+     * Playing is wanted (kept in step with ExoPlayer's playWhenReady once it has the video, and
+     * before that the open's or the user's last word): toggles decide by it ([NativePlaybackRule]).
+     */
     private var wantPlay = true
+    /** Where to start once the streams are ready (the open's time, or a seek asked for meanwhile; ms). */
+    private var pendingStartMs = 0L
+    /** The picture is wanted (the app is seen, or in PiP); off, the video track is disabled. */
+    private var pictureWanted = true
+    /** SponsorBlock's parts to skip for [videoId] (NativeSponsorRule), and whose they are. */
+    private var sponsorSkips: List<NativeSponsorRule.Skip> = emptyList()
+    private var sponsorFor = ""
     /** Waiting for data since (ms since 1970; 0: not waiting). */
     private var waitingSince = 0L
     private var anchorMs = -1L
     private var anchorAt = 0L
     private var anchorRate = 0f
     private var endReported = false
+    /**
+     * Held after a network error or an extraction that failed offline ([NativeNetworkRule];
+     * elapsed realtime; 0: not held): the video stays here, reported as waiting, instead of going
+     * to a page that has no network either.
+     */
+    private var netHeldSince = 0L
+    /** Held until the network is back ([onNetworkBack]); else a try again is due ([netRetry]). */
+    private var netOffline = false
+    /** Tries again while online since it last played ([NativeNetworkRule.RETRIES]). */
+    private var netRetries = 0
+    /** What failed was the extraction: the streams are fetched again. */
+    private var netExtraction = false
+    private val netRetry = Runnable { retryNow() }
+    /**
+     * Address renewals a player request waited for that the stall watchdog has seen: such a renewal
+     * is progress, its wait starts again ([NativeStreamAddresses.renewedForPlayer]).
+     */
+    private var renewedSeen = 0
+    /** Where playback started when the streams were prepared (ms): the check ahead renews from a few seconds past it. */
+    private var preparedAtMs = 0L
+    /** This open's part in Diagnostics' "N played" ([NativeOpenCount]). */
+    private val openCount = NativeOpenCount()
 
     val active: Boolean get() = videoId != null
 
@@ -173,7 +223,7 @@ class NativeVideoPlayer(
         view.setOnClickListener { if (controls.visibility == View.VISIBLE) hideControls() else showControls() }
         view.contentDescription = "Video. Tap for controls"
         controls.playPause.setOnClickListener {
-            if (playerOrNull?.isPlaying == true || (playerOrNull == null && wantPlay)) pause(user = true) else play()
+            toggle()
             showControls()
         }
         controls.seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -195,19 +245,37 @@ class NativeVideoPlayer(
     private val hideControlsRunnable = Runnable { hideControls() }
     private val controlsTick = object : Runnable {
         override fun run() {
-            if (controls.visibility != View.VISIBLE) return
+            if (controls.visibility != View.VISIBLE || !controlsSeen) return
             updateControls()
             handler.postDelayed(this, 500L)
         }
     }
 
+    /**
+     * The controls can be seen: the app in front, the player full size, not PiP
+     * ([setControlsSeen]). While paused they stay up (as YouTube's), and their 500 ms tick with
+     * them, so out of sight they go (review of round 2, life-5: a paused video left with its
+     * controls up woke the main thread twice a second, also with the app hidden).
+     */
+    private var controlsSeen = true
+
+    /** The player is seen full size or not (BrowserController: app visible, page full, not PiP). */
+    fun setControlsSeen(seen: Boolean) {
+        controlsSeen = seen
+        if (!seen) hideControls()
+    }
+
+    /** The controls are up now, and their tick runs (tests). */
+    val controlsShown: Boolean get() = controls.visibility == View.VISIBLE
+
     private fun showControls() {
+        if (!controlsSeen) return
         controls.visibility = View.VISIBLE
         updateControls()
         handler.removeCallbacks(controlsTick)
         handler.postDelayed(controlsTick, 500L)
         handler.removeCallbacks(hideControlsRunnable)
-        if (playerOrNull?.isPlaying == true) handler.postDelayed(hideControlsRunnable, CONTROLS_HIDE_MS)
+        if (reportsPlaying()) handler.postDelayed(hideControlsRunnable, CONTROLS_HIDE_MS)
     }
 
     private fun hideControls() {
@@ -218,8 +286,8 @@ class NativeVideoPlayer(
 
     private fun updateControls() {
         val p = playerOrNull
-        val playing = p?.isPlaying == true || (p?.playWhenReady == true && p.playbackState == Player.STATE_BUFFERING)
-        controls.setPlaying(playing)
+        // The button shows what a tap does: pause while playing is wanted.
+        controls.setPlaying(NativePlaybackRule.togglePauses(wantPlay, p?.playbackState == Player.STATE_ENDED))
         val duration = durationMs()
         val position = p?.currentPosition ?: 0L
         controls.seekBar.max = (duration / 1000L).toInt().coerceAtLeast(0)
@@ -253,17 +321,39 @@ class NativeVideoPlayer(
             playerOrNull = p
             playerView.player = p
             p.addListener(listener)
+            applyPicture(p)
         }
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             if (events.containsAny(*ANCHOR_EVENTS)) takeAnchor()
-            if (events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) || events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED)) {
-                val waiting = player.playbackState == Player.STATE_BUFFERING && player.playWhenReady
-                if (waiting && waitingSince == 0L) waitingSince = System.currentTimeMillis()
-                if (!waiting) waitingSince = 0L
+            if (events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_IS_PLAYING_CHANGED)) {
+                // Held for the network (the player idle after its error): still waiting; playing
+                // again ends the wait whether or not the hold is cleared yet (below).
+                updateWaitingClock(player)
             }
-            if (events.contains(Player.EVENT_IS_PLAYING_CHANGED) && player.isPlaying) everPlayed = true
+            if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) && plan != null) {
+                // Kept in step: Media3 itself pauses on headphones unplugged or a lost audio focus.
+                wantPlay = player.playWhenReady
+            }
+            if (events.containsAny(Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED)) scheduleTick()
+            if (events.containsAny(*ANCHOR_EVENTS)) scheduleSponsorCheck()
+            if (events.contains(Player.EVENT_IS_PLAYING_CHANGED) && player.isPlaying) {
+                // Counted as played at its first playing, with the picture off as well (life-9).
+                if (!everPlayed) videoId?.let { id ->
+                    val renewed = addresses?.renewed ?: 0
+                    val line = "${plan?.label ?: "?"} · streams ${seconds(extractMs)} · playing ${seconds(SystemClock.elapsedRealtime() - openedAt)}" +
+                        if (renewed > 0) " · addresses renewed" else ""
+                    Log.i(TAG, "Native video: $id playing, $line")
+                    openCount.playing(line)
+                }
+                everPlayed = true
+                // Playing again after a network error: the wait is over, and so are its tries.
+                if (netHeldSince != 0L) Log.i(TAG, "Native video: $videoId plays again after ${seconds(SystemClock.elapsedRealtime() - netHeldSince)} without data")
+                netHeldSince = 0L
+                netOffline = false
+                netRetries = 0
+            }
             if (events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) && player.playbackState == Player.STATE_ENDED && !endReported) {
                 endReported = true
                 videoId?.let { id -> handler.post { if (videoId == id) host.onNativeEnded(id) } }
@@ -278,17 +368,123 @@ class NativeVideoPlayer(
             if (frameShown) return
             frameShown = true
             val frameMs = SystemClock.elapsedRealtime() - openedAt
-            val line = "${plan?.label ?: "?"} · streams ${seconds(extractMs)} · first frame ${seconds(frameMs)}"
-            Log.i(TAG, "Native video: $id first frame, $line")
-            NativeVideoStats.played(line)
+            Log.i(TAG, "Native video: $id first frame after ${seconds(frameMs)}")
+            openCount.firstFrame(frameMs)
             host.onNativeFirstFrame(id)
             host.onNativeChanged()
         }
 
         override fun onPlayerError(error: PlaybackException) {
             val id = videoId ?: return
-            fallBack(id, errorCause(error))
+            // A renewal YouTube's bot check stopped: no tries again, and the cause pauses all
+            // native extractions for a while (NativeFallbackMemory), as at the open.
+            if (addresses?.botCheck == true) {
+                fallBack(id, NativeFallbackRule.BOT_CHECK)
+                return
+            }
+            val cause = errorCause(error)
+            when (NativeNetworkRule.afterError(cause == NETWORK_CAUSE, host.online(), netRetries)) {
+                NativeNetworkRule.Action.WAIT_FOR_NETWORK -> holdForNetwork(id, cause, extraction = false)
+                NativeNetworkRule.Action.RETRY -> retryLater(id, cause)
+                NativeNetworkRule.Action.FALL_BACK -> fallBack(id, cause)
+            }
         }
+    }
+
+    // ---- network errors (NativeNetworkRule): the video waits here instead of going to the page ----
+
+    /** Offline: the video stays, reported as waiting, until the network is back ([onNetworkBack]). */
+    private fun holdForNetwork(id: String, cause: String, extraction: Boolean) {
+        handler.removeCallbacks(netRetry)
+        if (netHeldSince == 0L) netHeldSince = SystemClock.elapsedRealtime()
+        netOffline = true
+        netExtraction = extraction
+        if (waitingSince == 0L) waitingSince = System.currentTimeMillis()
+        Log.i(TAG, "Native video: $id waits for the network ($cause)")
+        host.onNativeChanged()
+    }
+
+    /** Online: tries again after [NativeNetworkRule.retryDelayMs]. */
+    private fun retryLater(id: String, cause: String) {
+        handler.removeCallbacks(netRetry)
+        if (netHeldSince == 0L) netHeldSince = SystemClock.elapsedRealtime()
+        netOffline = false
+        val delay = NativeNetworkRule.retryDelayMs(netRetries)
+        netRetries++
+        if (waitingSince == 0L) waitingSince = System.currentTimeMillis()
+        Log.i(TAG, "Native video: $id tries again in ${seconds(delay)} ($cause, try $netRetries of ${NativeNetworkRule.RETRIES})")
+        handler.postDelayed(netRetry, delay)
+        host.onNativeChanged()
+    }
+
+    /** The try again: the streams fetched again, or the player prepared again where it was. */
+    private fun retryNow() {
+        val id = videoId ?: return
+        if (netHeldSince == 0L) return
+        handler.removeCallbacks(netRetry)
+        // Gone offline meanwhile: waits for the network instead.
+        if (!host.online()) {
+            netOffline = true
+            return
+        }
+        netOffline = false
+        // Paused or closed meanwhile (review of round 2, life-6): nothing is fetched or buffered
+        // for a video nobody plays; the user's play tries then ([play]).
+        if (!wantPlay) {
+            Log.i(TAG, "Native video: $id waits for play to try again")
+            return
+        }
+        // The stall watchdog counts from this try.
+        waitingSince = System.currentTimeMillis()
+        if (netExtraction) {
+            netExtraction = false
+            extract(id)
+            return
+        }
+        val p = playerOrNull ?: return
+        if (plan == null) return
+        // Media3 keeps the position after an error: prepare goes on from there.
+        endReported = false
+        p.prepare()
+        p.playWhenReady = wantPlay
+        scheduleTick()
+        host.onNativeChanged()
+    }
+
+    /**
+     * The network is back (BrowserController, NetworkMonitor): a video held for it tries again, or
+     * after a long wait ([NativeNetworkRule.WAIT_MAX_MS]) goes to the page's player, now that the
+     * page can load it. A video paused or closed meanwhile stays held, neither prepared nor
+     * handed over: the user's play tries again then (review of round 2, life-6 and life-1).
+     */
+    fun onNetworkBack() {
+        val id = videoId ?: return
+        if (netHeldSince == 0L || !netOffline) return
+        val offlineMs = SystemClock.elapsedRealtime() - netHeldSince
+        if (!wantPlay) {
+            netOffline = false
+            Log.i(TAG, "Native video: $id network back after ${seconds(offlineMs)}, paused: waits for play")
+            host.onNativeChanged()
+            return
+        }
+        when (NativeNetworkRule.onNetworkBack(offlineMs)) {
+            NativeNetworkRule.Action.FALL_BACK -> {
+                Log.i(TAG, "Native video: $id network back after ${seconds(offlineMs)}, to the page's player")
+                fallBack(id, NETWORK_CAUSE)
+            }
+            else -> {
+                Log.i(TAG, "Native video: $id network back after ${seconds(offlineMs)}, tries again")
+                netRetries = 0
+                retryNow()
+            }
+        }
+    }
+
+    /** Held for the network now (tests, Diagnostics): "offline", "retry" or null. */
+    val networkWait: String? get() = when {
+        netHeldSince == 0L -> null
+        netOffline -> "offline"
+        else -> "retry"
     }
 
     private fun takeAnchor() {
@@ -302,19 +498,127 @@ class NativeVideoPlayer(
         anchorRate = rate
     }
 
-    /** Position reports while it plays (the page's own come in 10 s steps; this does the same). */
+    /**
+     * Position reports while it plays (the page's own come in 10 s steps; this does the same) and
+     * the stall watchdog. Runs only while playback is wanted ([NativePlaybackRule.tickDue]): a
+     * paused video, also with the app hidden, wakes nothing (the player's own events report a seek
+     * or a resume).
+     */
     private val tick = object : Runnable {
         override fun run() {
             val p = playerOrNull ?: return
             val id = videoId ?: return
-            if (NativeFallbackRule.stalled(waitingSince, System.currentTimeMillis(), host.online())) {
+            val book = addresses
+            val renewed = book?.renewedForPlayer ?: 0
+            if (renewed != renewedSeen) {
+                // Fresh addresses for a request the player waited on (NativeStreamAddresses; not the
+                // check ahead's own renewals): the wait for data counts from now.
+                renewedSeen = renewed
+                if (waitingSince > 0L) waitingSince = System.currentTimeMillis()
+            }
+            updateWaitingClock(p)
+            // The check ahead renews only once the video has played a while (an open left within
+            // seconds never reaches the limited minute, and a renewal is a whole extraction).
+            if (book != null && !book.renewalsAheadAllowed &&
+                NativePlaybackRule.renewAheadNow(everPlayed, p.currentPosition, preparedAtMs)
+            ) {
+                book.allowRenewalsAhead()
+            }
+            if (NativeFallbackRule.stalled(waitingSince, System.currentTimeMillis(), host.online(), host.onlineForMs())) {
                 fallBack(id, if (everPlayed) "stall" else "slow start")
                 return
             }
             host.onNativeChanged()
-            if (p.playWhenReady || p.playbackState == Player.STATE_BUFFERING) handler.postDelayed(this, 1_000L)
-            else handler.postDelayed(this, 5_000L)
+            if (NativePlaybackRule.tickDue(p.playWhenReady, p.playbackState)) handler.postDelayed(this, 1_000L)
         }
+    }
+
+    /** The stall watchdog's clock from the player's state now ([NativeFallbackRule.waitingClock]). */
+    private fun updateWaitingClock(p: Player) {
+        waitingSince = NativeFallbackRule.waitingClock(
+            waitingSince, System.currentTimeMillis(),
+            waiting = p.playbackState == Player.STATE_BUFFERING && p.playWhenReady,
+            held = netHeldSince != 0L,
+            playing = p.isPlaying
+        )
+    }
+
+    private fun scheduleTick() {
+        handler.removeCallbacks(tick)
+        val p = playerOrNull ?: return
+        if (active && plan != null && NativePlaybackRule.tickDue(p.playWhenReady, p.playbackState)) handler.postDelayed(tick, 1_000L)
+    }
+
+    // ---- SponsorBlock's automatic skips (NativeSponsorRule) ----
+
+    private val sponsorCheck = Runnable { checkSponsor() }
+
+    /** The app's segments for [id] (Skip-mode "skip" parts only; empty: none or SponsorBlock off). */
+    fun setSponsorSkips(id: String, skips: List<NativeSponsorRule.Skip>) {
+        sponsorFor = id
+        sponsorSkips = skips
+        scheduleSponsorCheck()
+    }
+
+    private fun scheduleSponsorCheck() {
+        handler.removeCallbacks(sponsorCheck)
+        val p = playerOrNull ?: return
+        if (!active || plan == null || sponsorFor != videoId || sponsorSkips.isEmpty()) return
+        if (!p.playWhenReady || p.playbackState != Player.STATE_READY) return
+        val pos = p.currentPosition
+        if (NativeSponsorRule.target(pos, sponsorSkips) != null) {
+            handler.post(sponsorCheck)
+            return
+        }
+        val next = NativeSponsorRule.nextStart(pos, sponsorSkips) ?: return
+        val speed = p.playbackParameters.speed.coerceAtLeast(0.1f)
+        handler.postDelayed(sponsorCheck, ((next - pos) / speed).toLong().coerceAtLeast(0L) + 20L)
+    }
+
+    private fun checkSponsor() {
+        val p = playerOrNull ?: return
+        val id = videoId ?: return
+        if (sponsorFor != id || plan == null) return
+        val skip = NativeSponsorRule.target(p.currentPosition, sponsorSkips)
+        if (skip != null) {
+            Log.i(TAG, "Native video: $id skipped ${skip.category} ${skip.startMs / 1000}-${skip.endMs / 1000} s")
+            p.seekTo(skip.endMs)
+            return   // the seek's discontinuity schedules the next check
+        }
+        scheduleSponsorCheck()
+    }
+
+    // ---- the picture while the app is hidden ----
+
+    private val pictureOff = Runnable {
+        pictureWanted = false
+        openCount.pictureOff()
+        playerOrNull?.let { applyPicture(it) }
+    }
+
+    /**
+     * The picture is seen ([wanted]: the app in front, or in PiP) or not. Not seen for
+     * [PICTURE_OFF_DELAY_MS] (a move into PiP passes through "hidden" for a moment), the video
+     * track is turned off: only the sound is fetched and decoded, as the page drops to its lowest
+     * quality while only the sound plays. Seen again, the track comes back at once (a short wait for
+     * data, from the position playing).
+     */
+    fun setPictureWanted(wanted: Boolean) {
+        handler.removeCallbacks(pictureOff)
+        if (!wanted) {
+            if (pictureWanted) handler.postDelayed(pictureOff, PICTURE_OFF_DELAY_MS)
+            return
+        }
+        if (pictureWanted) return
+        pictureWanted = true
+        playerOrNull?.let { applyPicture(it) }
+    }
+
+    private fun applyPicture(p: ExoPlayer) {
+        val params = p.trackSelectionParameters
+        if (params.disabledTrackTypes.contains(C.TRACK_TYPE_VIDEO) == !pictureWanted) return
+        p.trackSelectionParameters = params.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, !pictureWanted).build()
+        videoId?.let { Log.i(TAG, "Native video: $it picture ${if (pictureWanted) "on" else "off (sound only while hidden)"}") }
     }
 
     /**
@@ -323,25 +627,57 @@ class NativeVideoPlayer(
      */
     fun start(id: String, startMs: Long) {
         stop()
-        val gen = ++generation
+        ++generation
         videoId = id
         openedAt = SystemClock.elapsedRealtime()
         wantPlay = true
+        pendingStartMs = startMs.coerceAtLeast(0L)
+        openCount.reset()
+        // Opened while hidden (autoplay with the screen off): the picture is off from the start.
+        if (!pictureWanted) openCount.pictureOff()
         view.visibility = View.VISIBLE
         hideControls()
+        extract(id)
+    }
+
+    /**
+     * Fetches [id]'s streams and prepares them (at the start, and again once the network is back
+     * after an extraction that failed offline: [NativeNetworkRule.afterExtractionFailed]).
+     */
+    private fun extract(id: String) {
+        val gen = generation
+        job?.cancel()
         job = scope.launch {
             val t0 = SystemClock.elapsedRealtime()
             // Not waited for forever: the page shows no picture meanwhile. (Outside this scope:
-            // NewPipe's blocking calls do not stop for a cancel, and the wait must.)
+            // NewPipe's blocking calls do not stop for a cancel, and the wait must.) The decoder
+            // list is read here too, off the main thread (MediaCodecList can take a while).
             val extraction = CoroutineScope(Dispatchers.IO).async {
                 runCatching {
+                    val hw = hardwareDecoders(context)
+                    // Tests: no request to YouTube; the stand-in waits as long as the test wants,
+                    // then the extraction fails (null) or gives its streams (the test lets the open
+                    // go meanwhile, or plays its stand-in streams).
+                    extractionForTests?.let { standIn ->
+                        val t = standIn(id) ?: throw java.io.IOException("test extraction")
+                        return@runCatching Extraction(
+                            false, Meta("T", "C", "", 300, 0L), t.videos, t.audios, HwDecoders(vp9 = true, av1 = false), t.renew, t.client
+                        )
+                    }
                     val info = NewPipeSupport.streamInfo(id)
                     val live = info.streamType == StreamType.LIVE_STREAM || info.streamType == StreamType.AUDIO_LIVE_STREAM
                     val meta = Meta(
                         info.name.orEmpty(), info.uploaderName.orEmpty(), NewPipeSupport.channelIdFromUrl(info.uploaderUrl),
                         info.duration.toInt().coerceAtLeast(0), info.viewCount.coerceAtLeast(0L)
                     )
-                    Triple(live, meta, NewPipeSupport.videoCandidates(info) to NewPipeSupport.audioCandidates(info))
+                    Extraction(
+                        live, meta, NewPipeSupport.videoCandidates(info), NewPipeSupport.audioCandidates(info), hw,
+                        renew = {
+                            val fresh = NewPipeSupport.streamInfo(id)
+                            NewPipeSupport.videoCandidates(fresh).map { it.url } + NewPipeSupport.audioCandidates(fresh).map { it.url }
+                        },
+                        client = streamClient
+                    )
                 }
             }
             val result = withTimeoutOrNull(EXTRACT_TIMEOUT_MS) { extraction.await() }
@@ -349,59 +685,158 @@ class NativeVideoPlayer(
             extractMs = SystemClock.elapsedRealtime() - t0
             if (result == null) {
                 Log.i(TAG, "Native video: $id extraction took over ${seconds(EXTRACT_TIMEOUT_MS)}")
-                fallBack(id, "slow extraction")
+                extractionFailed(id, "slow extraction")
                 return@launch
             }
-            val (live, m, streams) = result.getOrElse { e ->
+            val x = result.getOrElse { e ->
                 val cause = NativeFallbackRule.extractionCause(e.javaClass.simpleName)
                 Log.i(TAG, "Native video: $id extraction failed after ${seconds(extractMs)} (${e.javaClass.simpleName})")
-                fallBack(id, cause)
+                extractionFailed(id, cause)
                 return@launch
             }
-            meta = m
-            if (live) {
+            meta = x.meta
+            if (x.live) {
                 fallBack(id, "live")
                 return@launch
             }
             val (wifi, mobile, kind) = host.quality()
             val target = NativeFormats.targetHeight(wifi, mobile, kind)
-            when (val choice = NativeFormats.choose(streams.first, streams.second, target, hardwareDecoders(context))) {
+            when (val choice = NativeFormats.choose(x.videos, x.audios, target, x.hw)) {
                 is NativeFormats.FormatChoice.None -> fallBack(id, choice.reason)
                 is NativeFormats.FormatChoice.Plan -> {
                     plan = choice.plan
                     Log.i(TAG, "Native video: $id streams in ${seconds(extractMs)}, ${choice.plan.label} (asked ${target}p)")
-                    prepare(choice.plan, startMs)
+                    NativeNetLog.note("$id picture ${NativeNetLog.describe(choice.plan.video.url)}")
+                    NativeNetLog.note("$id sound ${NativeNetLog.describe(choice.plan.audio.url)}")
+                    prepare(choice.plan, x.renew, x.client)
                 }
             }
         }
     }
 
-    private fun prepare(plan: NativePlan, startMs: Long) {
-        val p = player()
-        val factory = ProgressiveMediaSource.Factory(ChunkedStreamDataSource.Factory(streamClient))
+    /** Offline, the streams are fetched again once the network is back; online, the page's player takes over. */
+    private fun extractionFailed(id: String, cause: String) {
+        if (NativeNetworkRule.afterExtractionFailed(host.online()) == NativeNetworkRule.Action.WAIT_FOR_NETWORK) {
+            holdForNetwork(id, cause, extraction = true)
+        } else {
+            fallBack(id, cause)
+        }
+    }
+
+    /** What an extraction gave (off the main thread). */
+    private class Extraction(
+        val live: Boolean,
+        val meta: Meta,
+        val videos: List<com.example.download.VideoCandidate>,
+        val audios: List<com.example.download.AudioCandidate>,
+        val hw: HwDecoders,
+        /** Blocking: a fresh extraction's addresses (NativeStreamAddresses' renewals). */
+        val renew: () -> List<String>,
+        /** Reads the streams (NewPipe's client in the app). */
+        val client: okhttp3.OkHttpClient
+    )
+
+    private fun prepare(plan: NativePlan, renew: () -> List<String>, client: okhttp3.OkHttpClient) {
+        val id = videoId ?: return
+        val gen = generation
+        // Unit tests: no ExoPlayer (nothing can play under Robolectric); the media source goes to
+        // the test instead, which checks it.
+        val testSink = preparedForTests
+        val p = if (testSink == null) player() else null
+        // The open's addresses, renewed when YouTube serves them only for the first minute
+        // (NativeStreamAddresses): the data sources read them from here. The check ahead renews
+        // only once the video has played a while (the tick: NativePlaybackRule.renewAheadNow).
+        val book = NativeStreamAddresses(
+            id, listOf(plan.video.url, plan.audio.url), extract = renew, waitToRenewAhead = true, online = { host.online() }
+        )
+        // A second prepare of one open (streams fetched again) lets the first book's renewals go.
+        addresses?.close()
+        renewedSeen = 0
+        addresses = book
+        preparedAtMs = pendingStartMs
+        if (NativePlaybackRule.renewAheadAtOnce(preparedAtMs)) book.allowRenewalsAhead()
+        val factory = sourceFactory(client, book)
         val source = MergingMediaSource(
             /* adjustPeriodTimeOffsets = */ true,
             /* clipDurations = */ true,
             factory.createMediaSource(MediaItem.fromUri(plan.video.url)),
             factory.createMediaSource(MediaItem.fromUri(plan.audio.url))
         )
-        p.setPlaybackSpeed(host.speed())
-        p.setMediaSource(source, startMs.coerceAtLeast(0L))
-        p.prepare()
-        p.playWhenReady = wantPlay
-        handler.removeCallbacks(tick)
-        handler.postDelayed(tick, 1_000L)
+        if (p != null) {
+            p.setPlaybackSpeed(host.speed())
+            // The open's time, or a time asked for while the streams came (a Continue card, a link
+            // with a time opened again; seekTo before there was media).
+            p.setMediaSource(source, pendingStartMs)
+            p.prepare()
+            p.playWhenReady = wantPlay
+            scheduleTick()
+        } else {
+            testSink?.invoke(source)
+        }
         host.onNativeChanged()
+        // One small request past the first minute finds limited addresses while the start plays
+        // (the player's first requests stay inside that minute) and renews them once it has played
+        // a while. Its answer is acted on: still limited after the renewals it may make, or
+        // stopped by YouTube's bot check, the page's player takes the video now, near its start,
+        // rather than at the minute (the player's own renewals would be spent by then).
+        scope.launch(Dispatchers.IO) {
+            val ahead = book.checkAhead(client, plan.audio.url)
+            handler.post { onCheckedAhead(id, gen, book, ahead) }
+        }
     }
+
+    /** The check ahead's answer ([NativeStreamAddresses.Ahead]), on the main thread. */
+    private fun onCheckedAhead(id: String, gen: Int, book: NativeStreamAddresses, ahead: NativeStreamAddresses.Ahead) {
+        if (gen != generation || videoId != id || addresses !== book) return
+        when (ahead) {
+            NativeStreamAddresses.Ahead.LIMITED -> fallBack(id, NativeFallbackRule.LIMITED)
+            NativeStreamAddresses.Ahead.BOT_CHECK -> fallBack(id, NativeFallbackRule.BOT_CHECK)
+            else -> Unit
+        }
+    }
+
+    /** What [extractionForTests] gives: streams (chosen as usual), the renewals' stand-in and the client reading them. */
+    class TestStreams(
+        val videos: List<com.example.download.VideoCandidate>,
+        val audios: List<com.example.download.AudioCandidate>,
+        val renew: () -> List<String>,
+        val client: okhttp3.OkHttpClient
+    )
+
+    /** The open's addresses now (tests). */
+    internal val addressesForTests: NativeStreamAddresses? get() = addresses
 
     private fun fallBack(id: String, cause: String) {
         if (videoId != id) return
-        val position = ((playerOrNull?.currentPosition ?: 0L) / 1000L).toInt()
+        // Only the position of this video's own media: before its streams the player holds nothing
+        // (or the last video's end), so the open's time (or a time asked for since) is the point.
+        val position = NativePlaybackRule.handoverSec(
+            prepared = plan != null, positionMs = playerOrNull?.currentPosition ?: 0L, openStartSec = (pendingStartMs / 1000L).toInt()
+        )
+        // Playing wanted, or not: a paused (or closed) video stays paused on the page's player
+        // (review of round 2, life-1: loadVideoById started it there by itself).
+        val play = wantPlay
         val line = "fell back: $cause" + (plan?.let { " (${it.label})" } ?: "") + " after ${seconds(SystemClock.elapsedRealtime() - openedAt)}"
-        Log.i(TAG, "Native video: $id $line, at ${position}s")
+        Log.i(TAG, "Native video: $id $line, at ${position}s" + if (play) "" else ", paused")
         NativeVideoStats.fellBack(cause, line)
         stop()
-        host.onNativeFallback(id, position, cause)
+        host.onNativeFallback(id, position, cause, play)
+    }
+
+    /**
+     * Where the page should continue this video if it shows it again after the native player let
+     * it go without a fallback ([NativePlaybackRule.letGoSec]: 0 for an ended video).
+     */
+    fun letGoSec(): Int {
+        val ended = plan != null && playerOrNull?.playbackState == Player.STATE_ENDED
+        return NativePlaybackRule.letGoSec(positionMs(), durationMs(), ended)
+    }
+
+    /** Test builds' forced fallback (NativeTestFallback): false when no video is native now. */
+    fun forceFallback(cause: String): Boolean {
+        val id = videoId ?: return false
+        fallBack(id, cause)
+        return true
     }
 
     /** Lets the video go (the page's player or another video takes over). */
@@ -410,6 +845,12 @@ class NativeVideoPlayer(
         job?.cancel()
         job = null
         handler.removeCallbacks(tick)
+        handler.removeCallbacks(sponsorCheck)
+        handler.removeCallbacks(netRetry)
+        netHeldSince = 0L
+        netOffline = false
+        netRetries = 0
+        netExtraction = false
         hideControls()
         playerOrNull?.let { p ->
             p.stop()
@@ -418,6 +859,8 @@ class NativeVideoPlayer(
         videoId = null
         meta = null
         plan = null
+        addresses?.close()
+        addresses = null
         extractMs = -1L
         frameShown = false
         everPlayed = false
@@ -427,21 +870,43 @@ class NativeVideoPlayer(
         anchorAt = 0L
         anchorRate = 0f
         endReported = false
+        renewedSeen = 0
+        preparedAtMs = 0L
+        pendingStartMs = 0L
         view.visibility = View.GONE
     }
+
+    /** Playing is wanted now (the app's toggles and the autoplay after the end read it). */
+    val wantsPlay: Boolean get() = active && wantPlay
+
+    /** The position now (ms; the time asked for while the streams are still coming). */
+    fun positionMs(): Long = if (plan != null) playerOrNull?.currentPosition ?: 0L else pendingStartMs
 
     fun play() {
         if (!active) return
         userPaused = false
         wantPlay = true
+        // Waiting to try again after a network error, online: the user's play tries now.
+        if (netHeldSince != 0L && !netOffline && host.online()) {
+            retryNow()
+            return
+        }
+        // Held, and offline again since the network came back while it was paused (verifier of the
+        // round 2 fixes, M1): it waits for the network, so its return tries ([onNetworkBack]).
+        if (netHeldSince != 0L && !host.online() && !netOffline) {
+            netOffline = true
+            host.onNativeChanged()
+        }
         val p = playerOrNull ?: return
+        if (plan == null) return   // still extracting: prepare starts it
         if (p.playbackState == Player.STATE_ENDED) {
             endReported = false
             p.seekTo(0L)
         }
         p.play()
-        handler.removeCallbacks(tick)
-        handler.postDelayed(tick, 1_000L)
+        scheduleTick()
+        if (controls.visibility == View.VISIBLE) updateControls()
+        host.onNativeChanged()
     }
 
     /** [user]: the user's own pause (it stays paused; the page's reports say so). */
@@ -449,25 +914,35 @@ class NativeVideoPlayer(
         if (!active) return
         if (user) userPaused = true
         wantPlay = false
-        playerOrNull?.pause()
+        if (plan != null) playerOrNull?.pause()
+        if (controls.visibility == View.VISIBLE) updateControls()
+        host.onNativeChanged()
     }
 
+    /** Play/pause by the wanted state ([NativePlaybackRule.togglePauses]), never by "is playing now". */
     fun toggle() {
-        val p = playerOrNull
-        if (p?.isPlaying == true || (p == null && wantPlay)) pause() else play()
+        if (!active) return
+        val ended = plan != null && playerOrNull?.playbackState == Player.STATE_ENDED
+        if (NativePlaybackRule.togglePauses(wantPlay, ended)) pause() else play()
     }
 
     fun seekTo(ms: Long) {
-        val p = playerOrNull ?: return
         if (!active) return
+        val target = ms.coerceAtLeast(0L)
+        // No media yet (still extracting): kept for prepare, or the time asked for was lost.
+        if (plan == null) {
+            pendingStartMs = target
+            return
+        }
+        val p = playerOrNull ?: return
         endReported = false
-        p.seekTo(ms.coerceAtLeast(0L))
+        p.seekTo(target)
     }
 
     /** "Previous": back to the start past its first seconds; false: the page's own previous. */
     fun restartIfPlayedOn(): Boolean {
         val p = playerOrNull ?: return false
-        if (!active || p.currentPosition <= 5_000L) return false
+        if (!active || plan == null || p.currentPosition <= 5_000L) return false
         seekTo(0L)
         return true
     }
@@ -484,13 +959,29 @@ class NativeVideoPlayer(
         if (fill) hideControls()
     }
 
-    fun fields(): Fields {
+    /** "Playing" as the page reports it ([NativePlaybackRule.reportsPlaying]). */
+    private fun reportsPlaying(): Boolean {
         val p = playerOrNull
+        if (!active) return false
+        // Still extracting, or held for the network after an error (the player idle): as the page's
+        // own player waiting for data, "playing" when wanted (the notification stays in the foreground).
+        if (plan == null || p == null || netHeldSince != 0L) {
+            return NativePlaybackRule.reportsPlaying(true, wantPlay, false, NativePlaybackRule.STATE_IDLE, false)
+        }
+        return NativePlaybackRule.reportsPlaying(
+            extracting = false, wantPlay = wantPlay, playWhenReady = p.playWhenReady, state = p.playbackState,
+            suppressed = p.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
+        )
+    }
+
+    fun fields(): Fields {
+        val prepared = plan != null
+        val p = playerOrNull?.takeIf { prepared }
         val ready = p != null && p.playbackState != Player.STATE_IDLE
         val duration = durationMs()
         val ended = p?.playbackState == Player.STATE_ENDED
-        val position = p?.currentPosition ?: 0L
-        val playing = p?.isPlaying == true
+        val position = p?.currentPosition ?: pendingStartMs
+        val playing = reportsPlaying()
         val size = p?.videoSize
         return Fields(
             isPlaying = playing,
@@ -520,11 +1011,41 @@ class NativeVideoPlayer(
     companion object {
         private const val TAG = "StreamShield"
 
+        /** A player error's cause when it is a network error ([NativeFallbackRule.errorCause]). */
+        private val NETWORK_CAUSE = NativeFallbackRule.errorCause(NativeFallbackRule.ErrorKind.NETWORK)
+
         /** The extraction gives up after this long (ms): the page's player takes over. */
         const val EXTRACT_TIMEOUT_MS = 12_000L
 
         /** The controls hide this long after the last touch while the video plays (ms). */
         const val CONTROLS_HIDE_MS = 3_000L
+
+        /** The picture is turned off this long after the app went out of sight (not into PiP; ms). */
+        const val PICTURE_OFF_DELAY_MS = 3_000L
+
+        /**
+         * Unit tests only (FreshAppSingletons resets it): stands in for NewPipe's extraction, on
+         * the IO thread; when it returns null, the extraction fails, else its [TestStreams] are
+         * played (no request to YouTube; the client is the test's). Null in the app.
+         */
+        @Volatile
+        var extractionForTests: ((videoId: String) -> TestStreams?)? = null
+
+        /**
+         * Unit tests only (FreshAppSingletons resets it): when set, [prepare] makes no ExoPlayer and
+         * hands the media source here (the open's addresses, check ahead and renewals run as in the
+         * app). Null in the app.
+         */
+        @Volatile
+        var preparedForTests: ((source: androidx.media3.exoplayer.source.MediaSource) -> Unit)? = null
+
+        /**
+         * The streams' media sources: read through [ChunkedStreamDataSource] from [book]'s current
+         * addresses, without Media3's retries of a refused address ([NativeLoadErrorPolicy]).
+         */
+        internal fun sourceFactory(client: okhttp3.OkHttpClient, book: NativeStreamAddresses): ProgressiveMediaSource.Factory =
+            ProgressiveMediaSource.Factory(ChunkedStreamDataSource.Factory(client, book))
+                .setLoadErrorHandlingPolicy(NativeLoadErrorPolicy())
 
         /** Stream requests: NewPipe's client (its data counted in Diagnostics), shorter read waits. */
         val streamClient by lazy {
@@ -534,19 +1055,42 @@ class NativeVideoPlayer(
         @Volatile
         private var hw: HwDecoders? = null
 
-        /** Which of VP9 and AV1 the phone decodes in hardware (read once). */
+        /**
+         * Which of VP9 and AV1 the phone decodes in hardware, and which sizes and frame rates each
+         * codec's decoders take (read once; off the main thread: MediaCodecList can be slow).
+         */
         fun hardwareDecoders(context: Context): HwDecoders {
             hw?.let { return it }
             val found = try {
-                val infos = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { !it.isEncoder && isHardware(it) }
-                fun has(type: String) = infos.any { info -> info.supportedTypes.any { it.equals(type, ignoreCase = true) } }
-                HwDecoders(vp9 = has("video/x-vnd.on2.vp9"), av1 = has("video/av01"))
+                val decoders = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { !it.isEncoder }
+                // Per family: each decoder's capabilities and whether it is hardware.
+                val byFamily = FAMILY_TYPES.mapValues { (_, type) ->
+                    decoders.mapNotNull { info ->
+                        val t = info.supportedTypes.firstOrNull { it.equals(type, ignoreCase = true) } ?: return@mapNotNull null
+                        val caps = try { info.getCapabilitiesForType(t).videoCapabilities } catch (_: Exception) { null }
+                        Triple(isHardware(info), caps, info.name)
+                    }
+                }
+                fun has(family: String) = byFamily[family].orEmpty().any { it.first }
+                HwDecoders(vp9 = has("vp9"), av1 = has("av1")) { family, hardware, width, height, fps ->
+                    val list = byFamily[family].orEmpty().filter { !hardware || it.first }
+                    // The stream's own size (NativeFormats.frameSize; upright videos are taller than
+                    // wide), tried both ways round: decoders state their limits for landscape.
+                    val rate = fps.coerceAtLeast(1).toDouble()
+                    list.any { (_, caps, _) ->
+                        caps == null || runCatching {
+                            caps.areSizeAndRateSupported(width, height, rate) || caps.areSizeAndRateSupported(height, width, rate)
+                        }.getOrDefault(true)
+                    }
+                }
             } catch (_: Exception) {
                 HwDecoders(vp9 = false, av1 = false)
             }
             hw = found
             return found
         }
+
+        private val FAMILY_TYPES = mapOf("vp9" to "video/x-vnd.on2.vp9", "avc" to "video/avc", "av1" to "video/av01")
 
         private fun isHardware(info: android.media.MediaCodecInfo): Boolean {
             if (Build.VERSION.SDK_INT >= 29) return info.isHardwareAccelerated && !info.isSoftwareOnly

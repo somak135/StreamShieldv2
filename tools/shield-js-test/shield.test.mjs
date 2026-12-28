@@ -8651,8 +8651,436 @@ console.log('Native video experiment (config.nativeVideo)');
 
     const frame = await page.evaluate(() => ({ other: window.__streamShield.nativeFrame('nativeVid01') }));
     check("native video: the app's first frame is taken only for the video shown", frame.other === 'no', frame);
-    const playing = await page.evaluate(() => { const v = document.querySelector('video'); return !!v && typeof v.play === 'function'; });
-    check("native video: the page's play() is left alone (never refused on m.youtube)", playing);
+    // Review of round 2, page-6: the shown video's first frame is taken (once), and the page's
+    // next report says the frame is shown (the Ask ✦'s entrance waits for it).
+    const shownFrame = await page.evaluate(async () => {
+        const s = window.__streamShield;
+        const ok = s.nativeFrame('abc123def45');
+        const again = s.nativeFrame('abc123def45');
+        window.__bridgeLog.length = 0;
+        const v = document.querySelector('video');
+        v.muted = true;
+        await v.play().catch(() => {});
+        await new Promise((res) => setTimeout(res, 400));
+        v.pause();
+        await new Promise((res) => setTimeout(res, 200));
+        const states = window.__bridgeLog.filter((e) => e[0] === 'state').map((e) => e[1]);
+        return { ok, again, frames: states.map((x) => x.frame), ids: states.map((x) => x.videoId) };
+    });
+    check("native video: the shown video's first frame is taken once, and reported",
+        shownFrame.ok === 'ok' && shownFrame.again === 'no' && shownFrame.frames.length > 0 && shownFrame.frames.every((f) => f === true), shownFrame);
+    // No player API to ask: 'no' (the app then loads the page at the point).
+    const noPlayer = await page.evaluate(() => {
+        const s = window.__streamShield;
+        s.setConfig({ nativeVideo: 'abc123def45' });
+        JSON.parse(JSON.stringify({ responseContext: {}, playabilityStatus: { status: 'OK' }, streamingData: { adaptiveFormats: [{ itag: 248 }] },
+            videoDetails: { videoId: 'abc123def45', lengthSeconds: '300' } }));    // (not the clip's length: no earlier seek applies to it)
+        s.setConfig({ nativeVideo: '' });
+        const p = document.getElementById('movie_player');
+        const load = p.loadVideoById;
+        p.loadVideoById = undefined;
+        const answer = s.nativeFallback('abc123def45', 15, true);
+        p.loadVideoById = load;
+        return { answer, ids: s.internals.nativeStrip().ids };
+    });
+    check("native video fallback: no player to ask answers 'no' and keeps the mark", noPlayer.answer === 'no' && noPlayer.ids.includes('abc123def45'), noPlayer);
+    // The page's play() is never refused for the native video (refusing it on m.youtube once came
+    // with a ~30 s black start screen): a play() call plays.
+    await page.evaluate(() => window.__streamShield.setConfig({ nativeVideo: 'abc123def45' }));
+    const played = await page.evaluate(async () => {
+        const v = document.querySelector('video');
+        if (!v) return { video: false };
+        v.muted = true;
+        v.pause();
+        const answer = await v.play().then(() => 'played', (e) => 'refused: ' + e.name);
+        await new Promise((r) => setTimeout(r, 200));
+        return { video: true, answer, paused: v.paused };
+    });
+    check("native video: the page's play() is left alone (never refused on m.youtube)",
+        played.video && played.answer === 'played' && played.paused === false, played);
+    await context.close();
+}
+{
+    // Upright full screen is not the page's while the app's player shows the video: its own player
+    // has no streams (its full screen would show YouTube's error over the native picture).
+    const { context, page } = await openWatchPage({ pull: 'minimize', nativePull: true, nativeVideo: 'abc123def45' }, undefined, '', { hasTouch: true });
+    await page.evaluate(() => {
+        const b = document.createElement('button');
+        b.className = 'icon-button fullscreen-icon';
+        b.addEventListener('click', () => window.__bridgeLog.push(['fullscreenClick']));
+        document.body.appendChild(b);
+    });
+    const log = () => page.evaluate(() => {
+        const l = window.__bridgeLog.map((e) => e[0]).filter((k) => k === 'upright' || k === 'uprightCandidate' || k === 'fullscreenClick');
+        window.__bridgeLog.length = 0;
+        return l;
+    });
+    await log();
+    await drag(page, '.slim-video-information-title', 0, 200, 8, true);
+    await sleep(100);
+    let l = await log();
+    check('native video: a swipe below it neither offers the app upright full screen nor goes full screen itself', l.length === 0, l);
+    const armed = await page.evaluate(() => window.__streamShield.armUprightFullscreen());
+    const box = await page.evaluate(() => { const r = document.querySelector('video').getBoundingClientRect(); return { x: r.left + 20, y: r.top + 20 }; });
+    await page.touchscreen.tap(box.x, box.y);
+    await sleep(400);
+    l = await log();
+    check("native video: an armed tap does not press the page's full-screen button either", !l.includes('fullscreenClick') && !l.includes('upright'), [armed, l]);
+    await page.evaluate(() => document.fullscreenElement && document.exitFullscreen());
+    await page.evaluate(() => window.__streamShield.setConfig({ nativeVideo: '' }));
+    await drag(page, '.slim-video-information-title', 0, 200, 8, true);
+    await sleep(100);
+    l = await log();
+    check('native video let go: the swipe below the video is offered to the app again', l.includes('uprightCandidate'), l);
+    await context.close();
+}
+{
+    // A video the app played natively and let go (another one tapped in the page), shown again by
+    // Back without a fresh player response: the page's player loads it, where the app left it.
+    const { context, page } = await openWatchPage({ nativeVideo: 'abc123def45' });
+    const before = await page.evaluate(() => window.__streamShield.internals.nativeStrip());
+    await page.evaluate(() => {
+        window.__loads = [];
+        document.getElementById('movie_player').loadVideoById = function (a) { window.__loads.push(a); };
+    });
+    // While the app still has it: nothing is revived.
+    await sleep(3200);
+    const kept = await page.evaluate(() => window.__loads.length);
+    check('native video: no revive while the app plays it', before.ids.includes('abc123def45') && kept === 0, [before, kept]);
+    const letGo = await page.evaluate(() => {
+        window.__streamShield.setConfig({ nativeVideo: '' });
+        return { ok: window.__streamShield.nativeLetGo('abc123def45', 75, -1), unknown: window.__streamShield.nativeLetGo('neverSeen01', 5, -1) };
+    });
+    // Let go while this page still shows it (the app loads another page, which takes a while to
+    // come): the old page never starts it (review of round 2, page-1).
+    await sleep(3200);
+    const stillHere = await page.evaluate(() => ({ loads: window.__loads.length, strip: window.__streamShield.internals.nativeStrip() }));
+    check('native video let go while still shown (the app loading another page): not revived',
+        stillHere.loads === 0 && stillHere.strip.ids.includes('abc123def45') && !stillHere.strip.away.includes('abc123def45'), stillHere);
+    // The page moves on (a video tapped in it) and comes back by Back.
+    await page.evaluate(() => history.pushState({}, '', '/watch?v=otherVid009'));
+    await page.evaluate(() => new Promise((res) => { window.addEventListener('popstate', res, { once: true }); history.back(); }));
+    await page.waitForFunction(() => window.__loads.length > 0, null, { timeout: 6000 }).catch(() => {});
+    const revived = await page.evaluate(() => ({ loads: window.__loads, strip: window.__streamShield.internals.nativeStrip() }));
+    check('native video let go and shown again: its player loads it with its streams where the app left it',
+        letGo.ok === 'ok' && letGo.unknown === 'no' && revived.loads.length === 1 && revived.loads[0].videoId === 'abc123def45' &&
+        revived.loads[0].startSeconds === 75 && revived.strip.revived === 1 && !revived.strip.ids.includes('abc123def45'), [letGo, revived]);
+    await sleep(3200);
+    const once = await page.evaluate(() => window.__loads.length);
+    check('native video revive: once only', once === 1, once);
+
+    // The app's player gave it up (a fallback): the strip is cleared but no let-go point is sent,
+    // and the app hands it over itself, also once the network is back (nativeFallback). Not
+    // revived meanwhile, even after leaving and coming back (review of round 2, page-3).
+    await page.evaluate(() => {
+        const s = window.__streamShield;
+        s.setConfig({ nativeVideo: 'abc123def45' });
+        JSON.parse(JSON.stringify({ responseContext: {}, playabilityStatus: { status: 'OK' }, streamingData: { adaptiveFormats: [{ itag: 248 }] },
+            videoDetails: { videoId: 'abc123def45', lengthSeconds: '30' } }));
+        s.setConfig({ nativeVideo: '' });
+        history.pushState({}, '', '/watch?v=otherVid009');
+    });
+    await page.evaluate(() => new Promise((res) => { window.addEventListener('popstate', res, { once: true }); history.back(); }));
+    await sleep(3200);
+    const fellBack = await page.evaluate(() => ({ loads: window.__loads.length, strip: window.__streamShield.internals.nativeStrip() }));
+    check('native video given up (waiting for its handover): never revived by the page',
+        fellBack.loads === 1 && fellBack.strip.ids.includes('abc123def45'), fellBack);
+
+    // A fresh response that keeps its streams (YouTube fetched it again) needs no revive.
+    const fresh = await page.evaluate(() => {
+        window.__streamShield.setConfig({ nativeVideo: 'otherVid001' });
+        JSON.parse(JSON.stringify({ responseContext: {}, playabilityStatus: { status: 'OK' }, streamingData: { adaptiveFormats: [{ itag: 248 }] },
+            videoDetails: { videoId: 'otherVid001', lengthSeconds: '60' } }));
+        const stripped = window.__streamShield.internals.nativeStrip().ids.includes('otherVid001');
+        window.__streamShield.setConfig({ nativeVideo: '' });
+        const r = JSON.parse(JSON.stringify({ responseContext: {}, playabilityStatus: { status: 'OK' }, streamingData: { adaptiveFormats: [{ itag: 248 }] },
+            videoDetails: { videoId: 'otherVid001', lengthSeconds: '60' } }));
+        return { stripped, kept: !!r.streamingData, ids: window.__streamShield.internals.nativeStrip().ids };
+    });
+    check('native video: a later response with its streams clears the mark (nothing to revive)',
+        fresh.stripped && fresh.kept && !fresh.ids.includes('otherVid001'), fresh);
+    await context.close();
+}
+{
+    // Back to a video the app played natively and let go (another one tapped in the page), when
+    // YouTube fetches its player response again, with its streams: its player would start it from
+    // 0:00 (the 4702 test: 9bZkp7q19f0 from 0:04, not ~20 s); it continues where the app left it.
+    const { context, page } = await openWatchPage({ nativeVideo: 'abc123def45' });
+    const r = await page.evaluate(async () => {
+        const s = window.__streamShield;
+        s.setConfig({ nativeVideo: '' });
+        const letGo = s.nativeLetGo('abc123def45', 12, -1);
+        // Another video tapped in the page, then Back (popstate) to this one.
+        history.pushState({}, '', '/watch?v=otherVid009');
+        await new Promise((res) => { window.addEventListener('popstate', res, { once: true }); history.back(); });
+        JSON.parse(JSON.stringify({ responseContext: {}, playabilityStatus: { status: 'OK' }, streamingData: { adaptiveFormats: [{ itag: 248 }] },
+            videoDetails: { videoId: 'abc123def45', lengthSeconds: '30' } }));
+        const strip = s.internals.nativeStrip();
+        // YouTube's player loads the video again and starts it from its start (the seek made at
+        // once landed on the media it held, the same clip here): checked again when it plays.
+        const v = document.querySelector('video');
+        v.muted = true;
+        v.load();
+        await new Promise((res) => v.addEventListener('loadedmetadata', res, { once: true }));
+        await v.play().catch(() => {});
+        await new Promise((res) => setTimeout(res, 400));
+        return { letGo, strip, at: v.currentTime, after: s.internals.nativeStrip() };
+    });
+    check('native video let go, its fresh response on Back: the page continues where the app left it',
+        r.letGo === 'ok' && r.strip.resumed === 1 && r.strip.seek && r.strip.seek.id === 'abc123def45' && r.strip.seek.pos === 12 &&
+        !r.strip.ids.includes('abc123def45') && Math.abs(r.at - 12) < 1.5, r);
+    check('native video let go: not revived as well (one load)', r.after.revived === 0, r.after);
+    // Never let go (no point): a fresh response sets no seek.
+    const none = await page.evaluate(() => {
+        const s = window.__streamShield;
+        s.setConfig({ nativeVideo: 'otherVid002' });
+        JSON.parse(JSON.stringify({ responseContext: {}, playabilityStatus: { status: 'OK' }, streamingData: { adaptiveFormats: [{ itag: 248 }] },
+            videoDetails: { videoId: 'otherVid002', lengthSeconds: '60' } }));
+        s.setConfig({ nativeVideo: '' });
+        JSON.parse(JSON.stringify({ responseContext: {}, playabilityStatus: { status: 'OK' }, streamingData: { adaptiveFormats: [{ itag: 248 }] },
+            videoDetails: { videoId: 'otherVid002', lengthSeconds: '60' } }));
+        return s.internals.nativeStrip();
+    });
+    check('native video: a fresh response of a video never let go seeks nothing', none.resumed === 1 && !none.ids.includes('otherVid002'), none);
+
+    // Review of round 2: the let-go point applies only on the way back (page-4), and an address's
+    // t= counts as the user's only when it is not the app's own open's (life-2); the strips are
+    // forgotten by last use (page-5).
+    const cases = await page.evaluate(async () => {
+        const s = window.__streamShield;
+        const strip = (id) => {
+            s.setConfig({ nativeVideo: id });
+            JSON.parse(JSON.stringify({ responseContext: {}, playabilityStatus: { status: 'OK' }, streamingData: { adaptiveFormats: [{ itag: 248 }] },
+                videoDetails: { videoId: id, lengthSeconds: '600' } }));
+            s.setConfig({ nativeVideo: '' });
+        };
+        const fresh = (id) => JSON.parse(JSON.stringify({ responseContext: {}, playabilityStatus: { status: 'OK' },
+            streamingData: { adaptiveFormats: [{ itag: 248 }] }, videoDetails: { videoId: id, lengthSeconds: '600' } }));
+        const back = () => new Promise((res) => { window.addEventListener('popstate', res, { once: true }); history.back(); });
+        const out = {};
+        // A video let go, then tapped again in the page (pushState, not Back): YouTube's own start.
+        history.replaceState({}, '', '/watch?v=tapVideo001');
+        strip('tapVideo001');
+        s.nativeLetGo('tapVideo001', 90, -1);
+        history.pushState({}, '', '/watch?v=otherVid009');
+        history.pushState({}, '', '/watch?v=tapVideo001');
+        let before = s.internals.nativeStrip().resumed;
+        fresh('tapVideo001');
+        out.tap = { resumed: s.internals.nativeStrip().resumed - before, ids: s.internals.nativeStrip().ids };
+        // Opened by the app with its resume point (&t=30s), let go at 1:30, Back to it: the
+        // address still has the app's t=30s, so the let-go point wins.
+        history.pushState({}, '', '/watch?v=resumeVid01&t=30s');
+        strip('resumeVid01');
+        s.nativeLetGo('resumeVid01', 90, 30);
+        history.pushState({}, '', '/watch?v=otherVid009');
+        await back();
+        before = s.internals.nativeStrip().resumed;
+        fresh('resumeVid01');
+        const st = s.internals.nativeStrip();
+        out.own = { resumed: st.resumed - before, seek: st.seek };
+        // The same, but the address names another time (a comment's timestamp): that time wins.
+        history.pushState({}, '', '/watch?v=stampVid001&t=10s');
+        strip('stampVid001');
+        s.nativeLetGo('stampVid001', 90, 30);
+        history.pushState({}, '', '/watch?v=otherVid009');
+        await back();
+        before = s.internals.nativeStrip().resumed;
+        fresh('stampVid001');
+        out.stamp = { resumed: s.internals.nativeStrip().resumed - before };
+        // Eight kept: the one stripped again is the newest, the oldest of the rest goes.
+        ['lruVideo001', 'lruVideo002', 'lruVideo003', 'lruVideo004', 'lruVideo005', 'lruVideo006', 'lruVideo007', 'lruVideo008'].forEach(strip);
+        strip('lruVideo001');
+        strip('lruVideo009');
+        out.lru = s.internals.nativeStrip().ids;
+        return out;
+    });
+    check('native video let go, then tapped in the page (not Back): YouTube starts it, no jump to the let-go point',
+        cases.tap.resumed === 0 && !cases.tap.ids.includes('tapVideo001'), cases.tap);
+    check("native video let go, Back to it with the app's own t= in the address: continues at the let-go point",
+        cases.own.resumed === 1 && cases.own.seek && cases.own.seek.id === 'resumeVid01' && cases.own.seek.pos === 90, cases.own);
+    check('native video let go, Back to an address naming another time: that time wins', cases.stamp.resumed === 0, cases.stamp);
+    check('native video strips: the one stripped again is kept, the least recently stripped is forgotten',
+        cases.lru.includes('lruVideo001') && !cases.lru.includes('lruVideo002') && cases.lru.includes('lruVideo009') && cases.lru.length === 8, cases.lru);
+    await context.close();
+}
+{
+    // Review of round 2, life-1 / page-2: a fallback of a paused video (nativeFallback's third
+    // argument false) has the page's player load it but keeps it paused: YouTube's own start is
+    // paused again, until the user plays (the app's play, or a touch on the page just before).
+    const { context, page } = await openWatchPage({ nativeVideo: 'abc123def45' });
+    const r = await page.evaluate(async () => {
+        const s = window.__streamShield;
+        window.__loads = [];
+        const p = document.getElementById('movie_player');
+        p.loadVideoById = function (a) { window.__loads.push(a); document.querySelector('video').play().catch(() => {}); };
+        s.setConfig({ nativeVideo: '' });
+        const v = document.querySelector('video');
+        v.muted = true;
+        const answer = s.nativeFallback('abc123def45', 20, false);
+        await new Promise((res) => setTimeout(res, 400));
+        const held = { answer, loads: window.__loads.length, paused: v.paused, hold: s.internals.nativeStrip().hold };
+        // YouTube starts it again by itself: paused again.
+        await v.play().catch(() => {});
+        await new Promise((res) => setTimeout(res, 300));
+        held.again = v.paused;
+        // The app's play: it plays.
+        s.play();
+        await new Promise((res) => setTimeout(res, 400));
+        held.played = !v.paused;
+        held.after = s.internals.nativeStrip().hold;
+        return held;
+    });
+    check('native handover while paused: the page loads it, and keeps it paused (YouTube started it)',
+        r.answer === 'ok' && r.loads === 1 && r.paused && r.hold.id === 'abc123def45' && r.hold.held >= 1 && r.hold.userPaused, r);
+    check('native handover while paused: started again by YouTube, paused again', r.again === true, r);
+    check("native handover while paused: the app's play plays it", r.played && r.after.id === '', r);
+    // The page's own play button, touched by the user: theirs.
+    await page.evaluate(() => {
+        const s = window.__streamShield;
+        const v = document.querySelector('video');
+        v.pause();
+        s.nativeFallback('abc123def45', 0, false);    // never stripped now: 'later', held all the same
+    });
+    const box = await page.evaluate(() => { const b = document.querySelector('video').getBoundingClientRect(); return { x: b.left + 30, y: b.top + 30 }; });
+    await page.mouse.click(box.x, box.y);
+    const touched = await page.evaluate(async () => {
+        const v = document.querySelector('video');
+        await v.play().catch(() => {});
+        await new Promise((res) => setTimeout(res, 300));
+        return { playing: !v.paused, hold: window.__streamShield.internals.nativeStrip().hold };
+    });
+    check("native handover while paused: a play right after the user's touch on the page is theirs",
+        touched.playing && touched.hold.id === '', touched);
+    // A playing handover is not held.
+    const playing = await page.evaluate(() => {
+        const s = window.__streamShield;
+        s.setConfig({ nativeVideo: 'abc123def45' });
+        JSON.parse(JSON.stringify({ responseContext: {}, playabilityStatus: { status: 'OK' }, streamingData: { adaptiveFormats: [{ itag: 248 }] },
+            videoDetails: { videoId: 'abc123def45', lengthSeconds: '30' } }));
+        s.setConfig({ nativeVideo: '' });
+        return { answer: s.nativeFallback('abc123def45', 0, true), hold: s.internals.nativeStrip().hold };
+    });
+    check('native handover while playing: not held', playing.answer === 'ok' && playing.hold.id === '' && !playing.hold.userPaused, playing);
+    await context.close();
+}
+{
+    // A page the app loads again for a video handed over paused (config.nativePaused, the watch's
+    // reload or no player to ask): YouTube's start is paused at once, and the app's handover
+    // watch reads it 'paused' (not still loading), even if YouTube's player says unstarted.
+    const { context, page } = await openWatchPage({ nativePaused: 'abc123def45' });
+    const r = await page.evaluate(async () => {
+        const s = window.__streamShield;
+        const v = document.querySelector('video');
+        v.muted = true;
+        await v.play().catch(() => {});
+        await new Promise((res) => setTimeout(res, 300));
+        const p = document.getElementById('movie_player');
+        p.getPlayerState = function () { return -1; };
+        p.getPlayerResponse = function () { return { streamingData: {}, videoDetails: { videoId: 'abc123def45' } }; };
+        // Its player response (the length of the media held), as YouTube's arrives.
+        JSON.parse(JSON.stringify({ responseContext: {}, playabilityStatus: { status: 'OK' }, streamingData: { adaptiveFormats: [{ itag: 248 }] },
+            videoDetails: { videoId: 'abc123def45', lengthSeconds: String(Math.round(v.duration)) } }));
+        return { paused: v.paused, hold: s.internals.nativeStrip().hold, state: JSON.parse(s.nativeHandoverState('abc123def45')) };
+    });
+    check('native handover reloaded while paused: the new page keeps it paused', r.paused && r.hold.id === 'abc123def45' && r.hold.held >= 1, r);
+    check("native handover reloaded while paused: the app's watch reads it paused", r.state.s === 'paused', r.state);
+    await context.close();
+}
+{
+    // A fallback: the page's player is sought to the handover point once its media loads, and the
+    // app's watch reads what it does (nativeHandoverState): stuck without media or response
+    // (YouTube's "An error occurred"), playing at its time, gone for another video, and whether
+    // the user sought it (a touch on the player just before the seek).
+    const { context, page } = await openWatchPage({ nativeVideo: 'abc123def45' }, undefined, '', { hasTouch: true });
+    const st = (id) => page.evaluate((x) => JSON.parse(window.__streamShield.nativeHandoverState(x)), id);
+    await page.evaluate(() => {
+        window.__loads = [];
+        const p = document.getElementById('movie_player');
+        p.loadVideoById = function (a) { window.__loads.push(a); };
+        p.getPlayerResponse = function () { return window.__pr; };
+        p.getPlayerState = function () { return window.__st; };
+        window.__pr = null;
+        window.__st = -1;
+        const v = document.querySelector('video');
+        v.removeAttribute('src');
+        v.load();
+        window.__streamShield.setConfig({ nativeVideo: '' });
+    });
+    const answer = await page.evaluate(() => window.__streamShield.nativeFallback('abc123def45', 20));
+    const stuck = await st('abc123def45');
+    const gone = await st('otherVid001');
+    check("native handover: the page's player without media or response reads stuck; another video gone",
+        answer === 'ok' && stuck.s === 'stuck' && gone.s === 'gone', { answer, stuck, gone });
+    // Its response with streams came, its media not yet: loading (page-6).
+    const loading = await page.evaluate(() => {
+        window.__pr = { streamingData: {}, videoDetails: { videoId: 'abc123def45' } };
+        const out = JSON.parse(window.__streamShield.nativeHandoverState('abc123def45'));
+        window.__pr = null;
+        return out;
+    });
+    check('native handover: a response with streams and no media yet reads loading', loading.s === 'loading', loading);
+    // Its media comes (YouTube's own start at 0:00): sought to 0:20 once loaded.
+    await page.evaluate(async () => {
+        window.__pr = { streamingData: {}, videoDetails: { videoId: 'abc123def45' } };
+        const v = document.querySelector('video');
+        v.src = '/clip.webm';
+        v.muted = true;
+        await new Promise((res) => v.addEventListener('loadedmetadata', res, { once: true }));
+        await new Promise((res) => setTimeout(res, 200));
+        window.__st = 1;
+        await v.play().catch(() => {});
+        await new Promise((res) => setTimeout(res, 300));
+    });
+    const playing = await st('abc123def45');
+    check('native handover: the page plays it at the handover point, not from 0:00, no seek of the user',
+        playing.s === 'playing' && playing.t >= 19 && playing.t <= 23 && playing.us === false, playing);
+    const pausedNow = await page.evaluate(() => {
+        window.__st = 2;
+        document.querySelector('video').pause();
+        return JSON.parse(window.__streamShield.nativeHandoverState('abc123def45'));
+    });
+    check('native handover: paused there reads paused, with its time (page-6)', pausedNow.s === 'paused' && pausedNow.t >= 19, pausedNow);
+    await page.evaluate(() => document.querySelector('video').play().catch(() => {}));
+    // The user taps the player and seeks: the guard is the user's to end.
+    const box = await page.evaluate(() => { const r = document.querySelector('video').getBoundingClientRect(); return { x: r.left + 10, y: r.top + 10 }; });
+    await page.touchscreen.tap(box.x, box.y);
+    await page.evaluate(() => { document.querySelector('video').currentTime = 5; });
+    await sleep(200);
+    const sought = await st('abc123def45');
+    check("native handover: a seek right after a touch on the player is the user's", sought.us === true, sought);
+    await context.close();
+}
+{
+    // After a native video's end (or on Next) the app opens the video the watch-next response named.
+    const { context, page } = await openWatchPage();
+    const next = await page.evaluate(() => {
+        JSON.parse(JSON.stringify({ responseContext: {}, currentVideoEndpoint: { watchEndpoint: { videoId: 'abc123def45' } },
+            contents: { singleColumnWatchNextResults: { autoplay: { autoplay: { sets: [{ autoplayVideo: { watchEndpoint: { videoId: 'autoNext001' } } }] } } } } }));
+        JSON.parse(JSON.stringify({ responseContext: {}, currentVideoEndpoint: { watchEndpoint: { videoId: 'mixVideo001', playlistId: 'RDmix', index: 4 } },
+            contents: { singleColumnWatchNextResults: { playlist: { playlist: { contents: [
+                { playlistPanelVideoRenderer: { videoId: 'mixVideo001', navigationEndpoint: { watchEndpoint: { videoId: 'mixVideo001', playlistId: 'RDmix', index: 4 } } } },
+                { playlistPanelVideoRenderer: { videoId: 'mixVideo002', navigationEndpoint: { watchEndpoint: { videoId: 'mixVideo002', playlistId: 'RDmix', index: 5 } } } }
+            ] } } } } }));
+        const s = window.__streamShield;
+        const r = { auto: s.nextAfter('abc123def45', true), mix: s.nextAfter('mixVideo001', true), none: s.nextAfter('unknownVid1', true) };
+        s.setConfig({ autoplay: false });
+        r.autoOff = s.nextAfter('abc123def45', true);
+        r.userNext = s.nextAfter('abc123def45', false);
+        r.mixOff = s.nextAfter('mixVideo001', true);
+        return r;
+    });
+    check('native video end: the suggestion YouTube named, with Autoplay on', /\/watch\?v=autoNext001$/.test(next.auto) && next.none === '', next);
+    check('native video end: a mix keeps its list and place (index counts from 1)', /\/watch\?v=mixVideo002&list=RDmix&index=6$/.test(next.mix), next);
+    check('native video end: Autoplay off stops after a suggestion, not in a mix; Next still moves on',
+        next.autoOff === '' && /v=mixVideo002/.test(next.mixOff) && /v=autoNext001$/.test(next.userNext), next);
+    await context.close();
+}
+{
+    // YouTube Music's reports carry no captions choice (they must not clear m.youtube's).
+    const { context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45');
+    await page.waitForFunction(() => window.__bridgeLog.some((e) => e[0] === 'state'));
+    const state = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'state').pop()[1]);
+    check('captions: YouTube Music reports leave cc out', !('cc' in state), Object.keys(state).length);
     await context.close();
 }
 {
