@@ -1,0 +1,20 @@
+{
+ "playabilityStatus": {"status": "OK"},
+ "streamingData": {
+  "adaptiveFormats": [
+   {"itag": 243, "mimeType": "video/webm; codecs=\"vp9\"", "bitrate": 500000},
+   {"itag": 140, "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 130000, "loudnessDb": 1.7600002},
+   {"itag": 251, "mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 140000, "loudnessDb": 1.7600002}
+  ]
+ },
+ "playerConfig": {
+  "audioConfig": {
+   "loudnessDb": 1.7600002,
+   "perceptualLoudnessDb": -5.24,
+   "enablePerFormatLoudness": true,
+   "trackAbsoluteLoudnessLkfs": -5.24,
+   "loudnessTargetLkfs": -7
+  }
+ },
+ "videoDetails": {"videoId": "YJVmu6yttiw"}
+}

@@ -1827,10 +1827,9 @@ installs on a phone over USB.
   plays); for user downloads see "Song audio" below. SponsorBlock's "Non-music part" set to Skip is
   skipped in the app's player (hashed lookups per song while armed and for songs added, only
   while online, with the page's own category list so SponsorBlockClient's cached answer serves
-  the page too; `offlineSkips`, player messages at each part's start). Volume levelling is not
-  done: YouTube's `loudnessDb` is only in a song's own player response (NewPipe's streams do not
-  carry it), so saved songs can sound louder than the page's. Diagnostics: "Background saved
-  songs: N played, last switch HH:mm (why back)", plus when another player took the sound in
+  the page too; `offlineSkips`, player messages at each part's start). Saved songs play at YouTube
+  Music's levelled volume (see "Volume levelling of saved songs" below). Diagnostics: "Background
+  saved songs: N played, last switch HH:mm (why back)", plus when another player took the sound in
   this mode (not the stand-in's "Downloads stopped");
   logcat `Background saved songs: switched after <id> / back to YouTube Music (<why>)` (and "armed"
   in test builds); shield.js `internals.endHold()`. Not yet checked on a phone: the gap at the
@@ -1881,6 +1880,29 @@ installs on a phone over USB.
   kbps" / "AAC · N kbps". The YouTube Music page itself plays Opus 251 on Wi-Fi (shield.js
   `musicAudioFormat`: `getVideoStats().afmt` plus the format's codec and `averageBitrate`; state
   `aud`, Diagnostics "Music audio: Opus 251, ~139 kbps"), so its formats are not filtered.
+- **Volume levelling of saved songs** (27 Dec 2026, owner-approved; `offline/SongLoudness.kt`).
+  YouTube Music's page plays a song at `video.volume = min(1, 10^(-loudnessDb/20))` (never louder);
+  checked in the app's WebView over CDP: loudnessDb 1.76 played at 0.8166 ("100%/82%" in Stats for
+  nerds), -3.46 at 1. The app's player now does the same for up-next cache songs (origin
+  `UP_NEXT`); the user's own downloads stay at 1. `loudnessDb` depends on the client asking: it is
+  `trackAbsoluteLoudnessLkfs - loudnessTargetLkfs`, the target -7 for YouTube Music's WEB_REMIX and
+  -14 for the iOS clients (the same song: 1.76 on the page, 8.76 from IOS). So the absolute
+  loudness is kept (per audio itag, else the video's `audioConfig`; `perceptualLoudnessDb` equals
+  it) and compared with `MUSIC_TARGET_LKFS` (-7). Source, cheapest first: NewPipe Extractor does
+  not expose it (no `loudness` anywhere in the pinned jar), but its player answers pass through
+  `OkHttpExtractorDownloader`, which hands each `/youtubei/v1/player` answer to
+  `SongLoudness.Capture` (parsed only for a song the cache is saving: `watch` before
+  `streamInfo`, `take` after; 0 extra bytes). Only if that found nothing, one IOS `/player` request
+  of our own after the song is saved (`fetchOwn`, ~33 KB gzipped, ~139 KB raw; on this PC IOS
+  answers while VISIONOS, ANDROID_VR and TVHTML5 get the bot check and signed-out WEB / WEB_REMIX
+  "The page needs to be reloaded"); never per play. The value lives in the cache's in-memory
+  `Entry.loudnessDb` (gone with the cache). `OfflinePlayerController` puts it in each MediaItem's
+  tag and sets `player.volume` after `setMediaItems` and at every item change, so a song's first
+  moment can still play at the previous one's volume. Logcat (no titles): at saving `Volume: <id>
+  loudness X dB (NewPipe's answer|own request) -> volume Y` or `unknown (...) -> volume 1`, and
+  when the player applies it `Volume: <id> loudness X dB -> volume Y`. Not checked: whether
+  NewPipe's VISIONOS answer carries the loudness fields (bot-checked from this PC; if not, every
+  saved song costs the IOS request).
 - **Downloads.** Stream URLs expire and some need the client's user agent; `RangeFetcher` and
   `OfflineDownloader` handle that. Do not reintroduce placeholder or sample-video fallbacks.
 - **Library sync** (`sync/`, Settings → Sync, December 2026). [sync/SPEC.md](sync/SPEC.md) is the
