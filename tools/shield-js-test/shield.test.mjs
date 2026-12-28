@@ -8515,6 +8515,41 @@ console.log("The notification's position anchor with ad blocking off");
     const now = await page.evaluate(() => Math.round(document.querySelector('video').currentTime * 1000));
     check('anchor (ad blocking off): the class going away moves it on', after.anchorRate === 1 &&
         Math.abs(after.anchorMs + (Date.now() - after.anchorAt) - now) < 500, { after, now });
+    check('ad (ad blocking off): an ad that plays is playing, not the ad flag', during.playing === true && during.ad === false, during);
+    await context.close();
+}
+
+console.log('An ad being skipped counts for the playback service (`ad`), not as the video playing');
+{
+    const { context, page } = await openWatchPage({ speed: 1.0 });
+    const state = () => page.evaluate(() => { window.__streamShield.reportState(); return window.__bridgeLog.filter((e) => e[0] === 'state').pop()[1]; });
+    await page.evaluate(() => document.querySelector('video').play());
+    await sleep(400);
+    const before = await state();
+    check('ad flag: a video playing is playing, no ad', before.playing === true && before.ad === false, before);
+    // An ad that loads slowly: no length yet, so the fast-forward cannot jump to its end.
+    await page.evaluate(() => {
+        const v = document.querySelector('video');
+        Object.defineProperty(v, 'duration', { get: () => NaN, configurable: true });
+        document.getElementById('movie_player').classList.add('ad-showing');
+    });
+    await sleep(300);
+    const during = await state();
+    check('ad flag: during the ad the video is not playing, the ad is', during.playing === false && during.ad === true, during);
+    await page.evaluate(() => document.querySelector('video').pause());
+    await sleep(200);
+    const pausedAd = await state();
+    check('ad flag: a paused ad is not playing either', pausedAd.playing === false && pausedAd.ad === false, pausedAd);
+    await page.evaluate(() => {
+        const v = document.querySelector('video');
+        delete v.duration;
+        document.getElementById('movie_player').classList.remove('ad-showing');
+        v.currentTime = 1;
+        v.play();
+    });
+    await sleep(500);
+    const after = await state();
+    check('ad flag: after the ad the video plays again, no ad', after.playing === true && after.ad === false, after);
     await context.close();
 }
 

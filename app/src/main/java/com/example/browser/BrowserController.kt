@@ -2049,6 +2049,7 @@ class BrowserController(
                     channel = o.optString("channel"),
                     durationSec = o.optInt("duration"),
                     isPlaying = o.optBoolean("playing"),
+                    adPlaying = o.optBoolean("ad"),
                     videoWidth = o.optInt("width"),
                     videoHeight = o.optInt("height"),
                     loadMs = o.optInt("loadMs", -1),

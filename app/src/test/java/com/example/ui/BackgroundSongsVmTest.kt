@@ -263,6 +263,68 @@ class BackgroundSongsVmTest {
     }
 
     @Test
+    fun `a pause on the way back reaches the service at once`() {
+        val vm = newViewModel()
+        vm.save(1)
+        val item = switched(vm).single()
+        vm.offline(item, 0, playing = true)
+        vm.offline(item, 200, playing = false, ended = true)
+        assertEquals(PlaybackSource.WEB, vm.playbackSource.value)
+        serviceUpdates()
+        // A pause from inside the app (the sleep timer, "Still watching?") while the way back's
+        // hold says "playing" and the page has not reported since: the service is told "paused"
+        // now, not at the page's next report (the notification, foreground and wake lock stayed).
+        com.example.service.PlaybackCommands.send(com.example.service.PlaybackCommand.PAUSE)
+        settle(maxMs = 50)
+        assertEquals(listOf(false), serviceUpdates())
+        // Another pause sends nothing more (the same signature).
+        com.example.service.PlaybackCommands.send(com.example.service.PlaybackCommand.PAUSE)
+        settle(maxMs = 50)
+        assertEquals(emptyList<Boolean>(), serviceUpdates())
+    }
+
+    @Test
+    fun `Stop does not start the service again`() {
+        val vm = newViewModel()
+        vm.save(1)
+        val item = switched(vm).single()
+        vm.offline(item, 0, playing = true)
+        serviceUpdates()
+        // The page (here the app's player) has not reported the stop yet: still "playing".
+        com.example.service.PlaybackCommands.send(com.example.service.PlaybackCommand.STOP)
+        settle(maxMs = 50)
+        assertEquals(emptyList<Boolean>(), serviceUpdates())
+    }
+
+    @Test
+    fun `a half-saved next song survives the moment after the switch`() {
+        val vm = newViewModel()
+        vm.save(1, 2)
+        val items = switched(vm)
+        // The app's player has not reported yet.
+        assertEquals("", vm.videoState.value.videoId)
+        vm.setOnline(true)
+        // The next song is being saved (a running fetch).
+        val fetching = kotlinx.coroutines.Job()
+        UpNextCache::class.java.getDeclaredField("worker").apply { isAccessible = true }.set(vm.upNext(), fetching)
+        try {
+            // A queue report (or the 15 s tick) in that moment: before, "not playing" stopped it.
+            vm.queue()
+            assertTrue(fetching.isActive)
+            // Playing: the running fetch finishes (no new one before the song played 30 s).
+            vm.offline(items[0], 0, playing = true)
+            vm.queue()
+            assertTrue(fetching.isActive)
+            // The user's pause: it stops, as before.
+            vm.offline(items[0], 5, playing = false)
+            vm.queue()
+            assertFalse(fetching.isActive)
+        } finally {
+            fetching.cancel()
+        }
+    }
+
+    @Test
     fun `a seek in the app's player keeps the notification playing`() {
         val vm = newViewModel()
         vm.save(1, 2)
@@ -278,7 +340,10 @@ class BackgroundSongsVmTest {
             isPlaying = false, ended = false, anchorMs = 199_700L, anchorAt = System.currentTimeMillis(), playRequested = true))
         settle(maxMs = 50)
         vm.offline(items[0], 199, playing = true)
-        assertTrue(serviceUpdates().all { it })
+        // Not empty: the seek's report (its new anchor) is sent, and as "playing".
+        val told = serviceUpdates()
+        assertTrue(told.isNotEmpty())
+        assertTrue(told.toString(), told.all { it })
         // The user's pause is a pause.
         vm.onOfflineState(WebVideoState.ofDownload(items[0], durationSec = 200, positionSec = 150,
             isPlaying = false, ended = false, playRequested = false))

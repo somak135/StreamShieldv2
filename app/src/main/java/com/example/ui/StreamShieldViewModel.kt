@@ -1688,6 +1688,13 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                     endReturning()
                     fallbackStartingUntil = 0L
                     playerSwitchUntil = 0L
+                    // The service follows at once: a pause from inside the app (the sleep timer,
+                    // "Still watching?") during a hold while hidden left the notification, the
+                    // foreground and the wake lock "playing" until the page's next report. A pause
+                    // from the notification has updated the service itself; this sends the same
+                    // (deduplicated by the signature). Not for STOP: the page may still report
+                    // playing, and an update would start the service the user just stopped.
+                    if (command != PlaybackCommand.STOP) syncBackgroundService(_videoState.value)
                 }
                 if (command == PlaybackCommand.STOP) {
                     bgSessionActive = false
@@ -2375,7 +2382,10 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         // buffering (SponsorBlock skipping a song's last seconds): reported "paused", the service
         // left the foreground and, hidden, could not return; Android 17 then muted the app and cut
         // its network, so the way back to YouTube Music never loaded (found 27 Dec 2026).
-        val playing = state.isPlaying || state.playRequested || holding || switching
+        // An ad being skipped counts too (WebVideoState.adPlaying): an ad that lasted over 3 s took
+        // a hidden app out of the foreground for good. Only here and in what follows the service
+        // (the widget): history, play logs, autoplay and the queue keep isPlaying, the video itself.
+        val playing = state.isPlaying || state.adPlaying || state.playRequested || holding || switching
         // Nothing to show until something actually plays; after that keep the controls updated.
         if (!playing && !bgSessionActive) return
         // The player response's length (the media element's during an ad is the ad's); none for
@@ -2537,7 +2547,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             endAutoplayGap(GapEnd.PLAYING)
             return false
         }
-        if (gap == Gap.NONE && servicePlaying && reachedEnd(state) &&
+        // Not during an ad (WebVideoState.adPlaying): the reported length is then the ad's and the
+        // position the video's, so a mid-roll "reached the end" and started a gap that timed out.
+        if (gap == Gap.NONE && servicePlaying && !state.adPlaying && reachedEnd(state) &&
             _playbackSource.value == PlaybackSource.WEB &&
             (!_appVisible.value || _isInPipMode.value)
         ) {
@@ -4566,11 +4578,18 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     /** The up-next cache in step with the queue from the song the app's player plays. */
     private fun refreshBackgroundUpNext() {
         val state = _videoState.value
-        val current = state.videoId.ifBlank { lastMusicId }
+        // Just after the switch the app's player has not reported yet (the state is blank, under
+        // a second): "not playing" then stopped the next song's half-saved file. Nothing is
+        // decided until it reports; the next refresh (its first song, a queue report, the 15 s
+        // tick) does it.
+        if (state.videoId.isBlank()) return
+        val current = state.videoId
         val queue = fallbackQueue
         val at = queue.indexOfFirst { it.videoId == current }
-        if (current.isBlank() || at < 0) return
-        val allowed = preferences.value.upNextCacheEnabled && network.online.value && state.isPlaying
+        if (at < 0) return
+        // Meaning to play counts (a seek's moment of buffering, as for the playback service).
+        val allowed = preferences.value.upNextCacheEnabled && network.online.value &&
+            (state.isPlaying || state.playRequested)
         val download = allowed && UpNextRule.listenedEnough(listenClock.heardMs(current, System.currentTimeMillis()))
         val downloaded = offlineItems.value.filter { it.isDone }.mapTo(HashSet()) { it.videoId }
         upNext.update(

@@ -1,11 +1,14 @@
 package com.example.service
 
 import android.app.Application
+import android.app.Notification
+import android.app.NotificationManager
 import android.content.Intent
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -171,7 +174,44 @@ class ServiceForegroundTest {
             val restart = update(playing = false).putExtra(BackgroundPlaybackService.EXTRA_FOREGROUND, true)
             service.onStartCommand(restart, 0, 3)
             pass(10)
-            assertFalse(before === shadowOf(service).lastForegroundNotification)
+            val paid = shadowOf(service).lastForegroundNotification
+            assertFalse(before === paid)
+            // Once: later paused updates (each draws a new notification) do not call it again,
+            // nor does another control while the service is in the foreground (nothing owed).
+            service.onStartCommand(update(playing = false, title = "Another song"), 0, 4)
+            pass(10)
+            service.onStartCommand(update(playing = false, title = "A third song")
+                .putExtra(BackgroundPlaybackService.EXTRA_FOREGROUND, true), 0, 5)
+            pass(10)
+            assertSame(paid, shadowOf(service).lastForegroundNotification)
+            // Still paused: it leaves the foreground again after the grace, and asks no more.
+            pass(BackgroundPlaybackService.LEAVE_FOREGROUND_AFTER_MS + 100)
+            assertTrue(shadowOf(service).isForegroundStopped)
+            service.onStartCommand(update(playing = false, title = "A fourth song"), 0, 6)
+            pass(10)
+            assertSame(paid, shadowOf(service).lastForegroundNotification)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun `leaving the foreground shows the paused notification again`() {
+        val controller = Robolectric.buildService(BackgroundPlaybackService::class.java).create()
+        val service = controller.get()
+        try {
+            service.onStartCommand(update(playing = true), 0, 1)
+            service.onStartCommand(update(playing = false, title = "Paused song"), 0, 2)
+            val manager = service.getSystemService(NotificationManager::class.java)
+            // Whatever the system did with the foreground one (here: gone).
+            manager.cancel(BackgroundPlaybackService.NOTIFICATION_ID)
+            assertNull(shadowOf(manager).getNotification(BackgroundPlaybackService.NOTIFICATION_ID))
+            pass(BackgroundPlaybackService.LEAVE_FOREGROUND_AFTER_MS + 100)
+            assertTrue(shadowOf(service).isForegroundStopped)
+            // Posted again: the service's last (paused) notification, so the controls stay.
+            val last = BackgroundPlaybackService::class.java.getDeclaredField("lastNotification")
+                .apply { isAccessible = true }.get(service) as Notification
+            assertSame(last, shadowOf(manager).getNotification(BackgroundPlaybackService.NOTIFICATION_ID))
         } finally {
             controller.destroy()
         }

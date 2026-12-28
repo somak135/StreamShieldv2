@@ -5611,6 +5611,12 @@
         if (isBrowsePage()) return;
         var video = hookedVideo;
         var playing = !!(video && !video.paused && !video.ended && !adActive);
+        // An ad being skipped that plays (or loads to play): `playing` is about the video itself
+        // (history, play logs, autoplay), but the app's playback service must stay "playing"
+        // through it, or a hidden app left the foreground and Android 12+ did not let it back
+        // (Android 17 then muted the app and cut its network). With ad blocking off adActive stays
+        // false, and an ad already counts as playing.
+        var adPlaying = !!(video && adActive && !video.paused && !video.ended);
         var videoId = reportedVideoId(video);
         var d = detailsFor(videoId);
         // The player response names title and channel; the page is read only as a fallback.
@@ -5647,6 +5653,7 @@
             ended: !!(video && video.ended),
             duration: video && isFinite(video.duration) ? Math.round(video.duration) : 0,
             playing: playing,
+            ad: adPlaying,
             frame: !!videoId && frameShownFor === videoId,
             width: video ? video.videoWidth : 0,
             height: video ? video.videoHeight : 0,

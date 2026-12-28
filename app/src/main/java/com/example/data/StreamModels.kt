@@ -121,12 +121,22 @@ data class WebVideoState(
      * though [isPlaying] may be false for a moment: a seek (SponsorBlock's skip of a song's last
      * seconds, the notification's seek bar), data still coming, a call holding the sound. The
      * playback service stays "playing", and so in the foreground, through these, as it does for
-     * the page, whose [isPlaying] (not paused) counts a seek as playing: from the background
+     * the page, whose [isPlaying] (not paused) counts a seek as playing (and [adPlaying] an ad
+     * being skipped): from the background
      * Android 12+ does not let it back into the foreground, and Android 17 then mutes the app and
      * cuts its network (found 27 Dec 2026). Downloads and the native video player (experiment)
      * only; the page's own reports leave it false.
      */
-    val playRequested: Boolean = false
+    val playRequested: Boolean = false,
+    /**
+     * The page plays (or loads to play) an ad that ad blocking is skipping (shield.js `ad`).
+     * [isPlaying] is false then: it is about the video itself (history, progress, play logs,
+     * autoplay, the queue). The playback service counts the ad as playing, so a hidden app stays
+     * in the foreground through it (Android 12+ does not let it back from the background; Android
+     * 17 then mutes the app and cuts its network). With ad blocking off, an ad that plays is
+     * [isPlaying] already. Set by the page's reports only.
+     */
+    val adPlaying: Boolean = false
 ) {
     /**
      * Best known duration: the player response's length, else the media element's. 0 for a

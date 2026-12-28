@@ -139,8 +139,13 @@ class BackgroundSongsRuleTest {
     @Test
     fun `the notification plays on the way back until the stand-in had its chance`() {
         // The stand-in starts once the page had RETURN_START_MS and was not playing for
-        // FallbackRule.START_TIMEOUT_MS; the notification's "playing" must outlast that, or the
-        // service leaves the foreground just before the stand-in plays (refused, then muted).
+        // FallbackRule.START_TIMEOUT_MS. Both count from the same moment (continueOnPage sets
+        // notPlayingSince when it starts the way back), so the stand-in comes at about
+        // max(RETURN_START_MS, START_TIMEOUT_MS after the page's last "not playing" reset), not
+        // at their sum. The bound below is stricter than needed and kept as a margin for the
+        // stand-in's own switch (it reads the history first, STAND_IN_START_MS). The
+        // notification's "playing" must outlast the stand-in's start, or the service leaves the
+        // foreground just before the stand-in plays (refused, then muted).
         assertTrue(BackgroundSongsRule.RETURN_HOLD_MS >= BackgroundSongsRule.RETURN_START_MS + FallbackRule.START_TIMEOUT_MS)
         assertTrue(BackgroundSongsRule.RETURN_HOLD_MS > BackgroundSongsRule.RETURN_START_MS)
     }
