@@ -17,8 +17,9 @@ class NativeVideoRuleTest {
         queued: Boolean = false,
         fellBackAt: Long? = null,
         wallUntil: Long = 0L,
-        knownShort: Boolean = false
-    ) = NativeVideoRule.webReason(on, url, queued, fellBackAt, wallUntil, now, knownShort)
+        knownShort: Boolean = false,
+        captionsRefused: Boolean = false
+    ) = NativeVideoRule.webReason(on, url, queued, fellBackAt, wallUntil, now, knownShort, captionsRefused)
 
     /** Final check of 28 Dec 2026, defect A: a Short opened as /watch?v= stays on the page when the app knows it. */
     @Test
@@ -66,7 +67,19 @@ class NativeVideoRuleTest {
         assertNull(reason("$watch&list="))
         assertEquals("queue", reason(queued = true))
         // Captions wanted no longer keep a video on the page (28 Dec 2026): the native player shows
-        // YouTube's own track (NativeCaptionRule); the rule has no captions input at all now.
+        // YouTube's own track (NativeCaptionRule). Only while YouTube refuses caption requests
+        // (NativeCaptionLimit) does a video wanting them stay.
+        assertEquals("captions refused", reason(captionsRefused = true))
+    }
+
+    @Test
+    fun aCaptionRefusalLastsHalfAnHour() {
+        NativeCaptionLimit.resetForTests()
+        assertFalse(NativeCaptionLimit.active(now))
+        NativeCaptionLimit.refused(now)
+        assertTrue(NativeCaptionLimit.active(now + NativeCaptionLimit.REFUSED_MS - 1))
+        assertFalse(NativeCaptionLimit.active(now + NativeCaptionLimit.REFUSED_MS))
+        NativeCaptionLimit.resetForTests()
     }
 
     @Test

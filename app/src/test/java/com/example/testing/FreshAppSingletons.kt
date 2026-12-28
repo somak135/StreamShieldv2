@@ -56,6 +56,7 @@ class FreshAppSingletons : TestEnvironmentLifecyclePlugin {
             com.example.nativeplayer.NativeTestFallback.handler = null
             // Diagnostics' native counts ("N played, M fell back"), which the native tests' fallbacks raise.
             com.example.nativeplayer.NativeVideoStats.resetForTests()
+            com.example.nativeplayer.NativeCaptionLimit.resetForTests()
         }
 
         /**

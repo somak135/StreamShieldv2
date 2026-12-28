@@ -181,7 +181,13 @@ class NativeCaptionSource(
         synchronized(lock) {
             text?.let { return it }
             var last: IOException? = null
-            repeat(TRIES) { attempt ->
+            for (attempt in 0 until TRIES) {
+                // Refused a moment ago (this video or another): nothing more is asked.
+                if (NativeCaptionLimit.active(System.currentTimeMillis())) {
+                    if (last !is Refused) outcome = "HTTP 429 (refused a moment ago, not asked)"
+                    last = Refused()
+                    break
+                }
                 if (attempt > 0) Thread.sleep(RETRY_MS)
                 try {
                     val t0 = android.os.SystemClock.elapsedRealtime()
@@ -211,10 +217,19 @@ class NativeCaptionSource(
         val call = client.newCall(request)
         call.timeout().timeout(CALL_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
         call.execute().use { response ->
+            if (response.code == 429) {
+                // Google's "Sorry..." page for the whole address: no second try (Flow found it
+                // hardens as tries go on), and no native captions for a while (NativeCaptionLimit).
+                NativeCaptionLimit.refused(System.currentTimeMillis())
+                throw Refused()
+            }
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             return response.body?.string().orEmpty()
         }
     }
+
+    /** YouTube refused caption requests from this address (HTTP 429). */
+    private class Refused : IOException("HTTP 429")
 
     /** Media3 reads the text through this (the fetch runs on its loader thread, when the text track is selected). */
     @OptIn(UnstableApi::class)
@@ -224,6 +239,33 @@ class NativeCaptionSource(
         const val TRIES = 2
         const val RETRY_MS = 500L
         const val CALL_TIMEOUT_MS = 3_500L
+    }
+}
+
+/**
+ * YouTube's caption address refused this phone's address (HTTP 429 with Google's "Sorry..." page;
+ * seen on 28 Dec 2026 from the PC and the emulator behind it after about 20 caption requests in
+ * ten minutes, also for addresses that had answered minutes before). For [REFUSED_MS] after one,
+ * a video opened with captions wanted stays on the page's player (whose own player shows them,
+ * NativeVideoRule `captionsRefused`) instead of starting natively and handing over a few seconds
+ * later, and nothing more is asked. In memory only.
+ */
+object NativeCaptionLimit {
+    /** How long a refusal keeps captioned videos on the page's player (ms). */
+    const val REFUSED_MS = 30 * 60_000L
+
+    @Volatile
+    private var until = 0L
+
+    fun refused(now: Long) {
+        until = now + REFUSED_MS
+    }
+
+    /** Caption requests are refused now. */
+    fun active(now: Long): Boolean = now < until
+
+    fun resetForTests() {
+        until = 0L
     }
 }
 

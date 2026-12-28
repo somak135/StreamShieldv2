@@ -823,21 +823,21 @@ class NativePlayerTest {
 
     private val captionRequests = java.util.concurrent.atomic.AtomicInteger()
 
-    /** The stream stand-in, and YouTube's caption address answering [vtt] (an empty answer: none). */
-    private fun captionClient(vtt: String) = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+    /** The stream stand-in, and YouTube's caption address answering [vtt] (an empty answer: none) with [code]. */
+    private fun captionClient(vtt: String, code: Int = 200) = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
         val request = chain.request()
         if (request.url.encodedPath == "/api/timedtext") {
             captionRequests.incrementAndGet()
-            return@addInterceptor okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK")
+            return@addInterceptor okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1).code(code).message("x")
                 .body(vtt.toResponseBody(null)).build()
         }
         streamClient.newCall(request).execute()
     }.build()
 
-    private fun captionStreams(vtt: String): NativeVideoPlayer.TestStreams {
+    private fun captionStreams(vtt: String, code: Int = 200): NativeVideoPlayer.TestStreams {
         val base = streams { emptyList() }
         return NativeVideoPlayer.TestStreams(
-            base.videos, base.audios, base.renew, captionClient(vtt),
+            base.videos, base.audios, base.renew, captionClient(vtt, code),
             captions = listOf(
                 com.example.nativeplayer.NativeCaptionRule.Track("de", false, "https://www.youtube.com/api/timedtext?v=nativeVid01&lang=de&fmt=ttml"),
                 com.example.nativeplayer.NativeCaptionRule.Track("en", true, "https://www.youtube.com/api/timedtext?v=nativeVid01&lang=en&kind=asr&fmt=ttml")
@@ -914,6 +914,41 @@ class NativePlayerTest {
             assertNull(c.nativeVideo.value)
             assertEquals(mapOf(com.example.nativeplayer.NativeFallbackRule.CAPTIONS to 1), com.example.nativeplayer.NativeVideoStats.stats.value.fellBack)
             assertEquals("two tries", 2, captionRequests.get())
+        } finally {
+            served.countDown()
+            c.destroy()
+        }
+    }
+
+    /**
+     * Seen on the emulator (28 Dec 2026): YouTube's caption address answered 429 with Google's
+     * "Sorry..." page. Asked once, handed to the page; for a while after, videos wanting captions
+     * start on the page's player, and videos without captions still go native.
+     */
+    @Test
+    fun `captions refused, page for a while`() {
+        NativeVideoPlayer.extractionForTests = { captionStreams("<html>Sorry...</html>", code = 429) }
+        val (vm, c) = newController()
+        setOnline(vm, true)
+        AnsweringWebView.answers["nativeFallback("] = { "\"ok\"" }
+        report(c, state("otherVid001", 10, true).put("cc", true))
+        try {
+            c.open(url)
+            settle({ c.nativeVideo.value == null }, maxMs = 8_000)
+            assertEquals(mapOf(com.example.nativeplayer.NativeFallbackRule.CAPTIONS to 1), com.example.nativeplayer.NativeVideoStats.stats.value.fellBack)
+            assertEquals("asked once", 1, captionRequests.get())
+            assertTrue(com.example.nativeplayer.NativeCaptionLimit.active(System.currentTimeMillis()))
+            c.webView.loadUrl("about:blank")
+            c.open("https://m.youtube.com/watch?v=nativeVid02")
+            settle(maxMs = 200)
+            assertNull("captions wanted: the page's player from the start", c.nativeVideo.value)
+            // Captions not wanted: native as usual.
+            report(c, state("otherVid001", 10, true).put("cc", false))
+            c.webView.loadUrl("about:blank")
+            c.open("https://m.youtube.com/watch?v=nativeVid03")
+            settle(maxMs = 200)
+            assertEquals("nativeVid03", c.nativeVideo.value)
+            assertEquals("nothing more asked", 1, captionRequests.get())
         } finally {
             served.countDown()
             c.destroy()

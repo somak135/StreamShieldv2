@@ -2276,7 +2276,14 @@ installs on a phone over USB.
     turning them off with CC lasts for that video only. If captions are to show and YouTube gives
     no text for the track (an empty answer or an error after the two tries, online), the video
     goes to the page's player (cause "captions", `NativeFallbackRule.CAPTIONS`, a fallback like
-    any other), whose player shows YouTube's own. A video with no tracks plays natively without
+    any other), whose player shows YouTube's own. **HTTP 429**: after about 20 caption requests in
+    ten minutes from the PC and the emulator behind it (the sweeps, 28 Dec 2026) YouTube answered
+    every caption address, also ones that had worked minutes before, with 429 and Google's
+    "Sorry..." page. A 429 is not tried again (Flow found the interstitial hardens with tries), and
+    for 30 min (`NativeCaptionLimit`, in memory) a video opened with captions wanted stays on the
+    page's player from the start (`webReason` "captions refused") instead of starting natively and
+    handing over seconds later; videos without captions still go native. Whether the page's own
+    player gets its captions while the address is refused was not checked. A video with no tracks plays natively without
     captions (YouTube's player would have none either); no CC button then. Not done: YouTube's
     caption language menu, translations, the sticky caption language, srv3 styling and positions.
   - **Switching players** (the owner: "hopefully i would not have to do this home -> new vid ->

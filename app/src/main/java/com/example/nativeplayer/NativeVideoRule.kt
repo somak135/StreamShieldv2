@@ -30,7 +30,9 @@ package com.example.nativeplayer
  * the page also never strips a stream it sees is live (shield.js `stripForNative`). Captions no
  * longer keep a video on the page (28 Dec 2026): the native player shows YouTube's own caption
  * track ([NativeCaptionRule]); a video whose track gives no text while captions are wanted goes
- * to the page then ([NativeFallbackRule.CAPTIONS]).
+ * to the page then ([NativeFallbackRule.CAPTIONS]), and while YouTube refuses this phone's caption
+ * requests ([NativeCaptionLimit], 30 min after an HTTP 429) a video opened with captions wanted
+ * stays on the page's player from the start.
  *
  * Pure (no Android state), so it is tested on the JVM. The reasons are short words for
  * Diagnostics and logcat; null means the video may play natively.
@@ -46,7 +48,8 @@ object NativeVideoRule {
      * Why [url] stays on the page's player (null: it may go native). [on]: the experiment's
      * switch; [queued]: videos wait in the app's play queue; [lastFallbackAt]: when this video last fell back (ms,
      * null: never); [wallUntil]: extraction paused after a bot check until then (ms); [knownShort]:
-     * the app knows the video as a Short, whatever the address names.
+     * the app knows the video as a Short, whatever the address names; [captionsRefused]: captions
+     * are wanted and YouTube refuses this phone's caption requests now ([NativeCaptionLimit]).
      */
     fun webReason(
         on: Boolean,
@@ -55,7 +58,8 @@ object NativeVideoRule {
         lastFallbackAt: Long?,
         wallUntil: Long,
         now: Long,
-        knownShort: Boolean = false
+        knownShort: Boolean = false,
+        captionsRefused: Boolean = false
     ): String? {
         if (!on) return "off"
         val host = hostOf(url)
@@ -68,6 +72,7 @@ object NativeVideoRule {
         if (knownShort) return "Short"
         if (!paramOf(url, "list").isNullOrBlank()) return "playlist or mix"
         if (queued) return "queue"
+        if (captionsRefused) return "captions refused"
         if (lastFallbackAt != null && now - lastFallbackAt in 0 until FALLBACK_MEMORY_MS) return "fell back today"
         if (now < wallUntil) return "bot check"
         return null

@@ -563,7 +563,11 @@ class BrowserController(
             lastFallbackAt = id?.let { nativeMemory.lastFallbackAt(it) }, wallUntil = nativeMemory.wallUntil, now = System.currentTimeMillis(),
             // In memory: the Shorts tab, the feeds, and YouTube's /shorts/ answers this process
             // (ShortsAddressCheck), so a Short found once is never started natively again.
-            knownShort = id != null && (viewModel.knownShortNow(id) || ShortsAddressCheck.shared.cached(id) == true)
+            knownShort = id != null && (viewModel.knownShortNow(id) || ShortsAddressCheck.shared.cached(id) == true),
+            // YouTube refuses caption requests from here now: a video wanting captions starts on
+            // the page, which shows them, rather than natively and handed over seconds later.
+            captionsRefused = com.example.nativeplayer.NativeCaptionLimit.active(System.currentTimeMillis()) &&
+                com.example.nativeplayer.NativeCaptionRule.shownAtOpen(pageCaptions.pageOn, pageCaptions.systemOn())
         )
     }
 
