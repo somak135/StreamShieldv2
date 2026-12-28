@@ -175,11 +175,38 @@ class NativeCaptionSource(
     var failed: Boolean = false
         private set
 
-    /** The cleaned WebVTT (blocking; throws IOException when YouTube gave none). */
-    fun fetch(): ByteArray {
+    /**
+     * The last failure was YouTube's answer (an empty answer, no cues, an HTTP error status, 429):
+     * this open asks no more. A failure without an answer (no network) may be asked again after
+     * [NETWORK_HOLD_MS] ([recoverable]).
+     */
+    @Volatile
+    private var answered = false
+    @Volatile
+    private var failedAt = 0L
+
+    /** The last failure was an HTTP status refusing the address itself (403, 404, 410: a signed address expired). */
+    @Volatile
+    var addressRefused: Boolean = false
+        private set
+
+    /** It failed without an answer from YouTube (no network): asking again may give the text. */
+    val recoverable: Boolean get() = failed && !answered
+
+    /**
+     * The cleaned WebVTT (blocking; throws IOException when YouTube gave none). A failure is
+     * remembered for the open (review of the native polish, finding 2: the CC check and Media3's
+     * text track both asked, so a failed fetch made twice the requests): after an answer that
+     * gave no captions, nothing more is asked; after no answer, not again for [NETWORK_HOLD_MS]
+     * unless [again] (the CC check with the network up: the user turned captions on).
+     */
+    fun fetch(again: Boolean = false): ByteArray {
         text?.let { return it }
         synchronized(lock) {
             text?.let { return it }
+            if (failed && (answered || (!again && android.os.SystemClock.elapsedRealtime() - failedAt < NETWORK_HOLD_MS))) {
+                throw IOException("$outcome (failed before, not asked again)")
+            }
             var last: IOException? = null
             for (attempt in 0 until TRIES) {
                 // Refused a moment ago (this video or another): nothing more is asked.
@@ -192,20 +219,27 @@ class NativeCaptionSource(
                 try {
                     val t0 = android.os.SystemClock.elapsedRealtime()
                     val raw = get(NativeCaptionRule.vttUrl(track.url))
-                    val cleaned = NativeCaptionRule.cleanVtt(raw) ?: throw IOException(if (raw.isBlank()) "empty answer" else "no cues")
+                    val cleaned = NativeCaptionRule.cleanVtt(raw) ?: throw Answered(if (raw.isBlank()) "empty answer" else "no cues")
                     val bytes = cleaned.toByteArray(Charsets.UTF_8)
                     val cues = cleaned.split("-->").size - 1
                     outcome = "$cues cues, ${raw.length / 1024} KB in ${android.os.SystemClock.elapsedRealtime() - t0} ms"
                     android.util.Log.i("StreamShield", "Native video: $videoId captions ${track.language}${if (track.auto) " (auto)" else ""}: $outcome")
                     failed = false
+                    answered = false
+                    addressRefused = false
                     text = bytes
                     return bytes
                 } catch (e: IOException) {
                     last = e
                     outcome = e.message ?: e.javaClass.simpleName
+                    // An address YouTube refuses stays refused: no second try.
+                    if (e is Answered && e.code in REFUSED_ADDRESS) break
                 }
             }
             failed = true
+            answered = last is Answered
+            addressRefused = (last as? Answered)?.code in REFUSED_ADDRESS
+            failedAt = android.os.SystemClock.elapsedRealtime()
             android.util.Log.i("StreamShield", "Native video: $videoId captions ${track.language} failed ($outcome)")
             throw last ?: IOException("captions")
         }
@@ -223,13 +257,16 @@ class NativeCaptionSource(
                 NativeCaptionLimit.refused(System.currentTimeMillis())
                 throw Refused()
             }
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+            if (!response.isSuccessful) throw Answered("HTTP ${response.code}", response.code)
             return response.body?.string().orEmpty()
         }
     }
 
+    /** YouTube answered, with no captions ([code]: the HTTP status, 0 for an answer without cues). */
+    private open class Answered(message: String, val code: Int = 0) : IOException(message)
+
     /** YouTube refused caption requests from this address (HTTP 429). */
-    private class Refused : IOException("HTTP 429")
+    private class Refused : Answered("HTTP 429", 429)
 
     /** Media3 reads the text through this (the fetch runs on its loader thread, when the text track is selected). */
     @OptIn(UnstableApi::class)
@@ -239,6 +276,11 @@ class NativeCaptionSource(
         const val TRIES = 2
         const val RETRY_MS = 500L
         const val CALL_TIMEOUT_MS = 3_500L
+
+        /** A fetch that got no answer (no network) is not asked again for this long (ms). */
+        const val NETWORK_HOLD_MS = 15_000L
+
+        private val REFUSED_ADDRESS = setOf(403, 404, 410)
     }
 }
 

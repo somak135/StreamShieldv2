@@ -900,6 +900,14 @@
             out.s = 'live';
             return JSON.stringify(out);
         }
+        // Asked again for the video being taken over (the app dropped the first answer: a second
+        // tap on the same row came first): the first answer's time, not the player's, which is
+        // now reloading the video without streams (review of the native polish, finding 3).
+        if (takingOver(id) && nativeTake.out) {
+            nativeTake.until = Date.now() + NATIVE_TAKE_MS;
+            config.nativeVideo = id;
+            return JSON.stringify(nativeTake.out);
+        }
         var player = hookedPlayer || findPlayer();
         if (!player || typeof player.loadVideoById !== 'function') return JSON.stringify(out);
         var v = findVideo();
@@ -923,6 +931,7 @@
             return JSON.stringify(out);
         }
         out.s = 'ok';
+        nativeTake.out = out;
         return JSON.stringify(out);
     }
 

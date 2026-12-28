@@ -96,4 +96,21 @@ class NativeTapSeekTest {
         s.reset()
         assertEquals(Action.Toggle, s.tap(800f, w, 1_100L))
     }
+
+    /** The next tap of a double tap is the video's, also where its first tap showed a control (finding 1). */
+    @Test
+    fun theNextTapIsClaimed() {
+        val s = NativeTapSeek()
+        assertFalse("nothing tapped yet", s.claims(450f, w, 1_000L))
+        s.tap(450f, w, 1_000L)
+        assertTrue("a centre double tap's second tap", s.claims(455f, w, 1_200L))
+        assertFalse("another zone: a control there gets it", s.claims(850f, w, 1_200L))
+        assertFalse("too late for a double tap", s.claims(455f, w, 1_000L + NativeTapSeek.DOUBLE_TAP_MS + 1))
+        val r = NativeTapSeek()
+        r.tap(800f, w, 1_000L)
+        r.tap(805f, w, 1_200L)
+        assertTrue("more taps while the ripple shows", r.claims(810f, w, 1_900L))
+        assertFalse("not on the other side", r.claims(50f, w, 1_900L))
+        assertFalse("the ripple gone", r.claims(810f, w, 1_200L + NativeTapSeek.CONTINUE_MS + 1))
+    }
 }

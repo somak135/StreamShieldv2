@@ -27,6 +27,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import kotlinx.coroutines.launch
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -819,6 +820,124 @@ class NativePlayerTest {
         assertEquals(40_000L, p.positionMs())
     }
 
+    /** A tap as the finger makes it: down and up [ms] apart, through the view tree from the frame. */
+    private fun touch(p: NativeVideoPlayer, x: Float, y: Float, at: Long, ms: Long = 60L) {
+        val down = android.view.MotionEvent.obtain(at, at, android.view.MotionEvent.ACTION_DOWN, x, y, 0)
+        val up = android.view.MotionEvent.obtain(at, at + ms, android.view.MotionEvent.ACTION_UP, x, y, 0)
+        p.view.dispatchTouchEvent(down)
+        p.view.dispatchTouchEvent(up)
+        down.recycle()
+        up.recycle()
+        settle(maxMs = 20)
+    }
+
+    /**
+     * Review of the native polish, finding 1: the second tap of a double tap lands where the first
+     * one just showed a control (play/pause in the middle, the seek bar along the bottom). It is the
+     * video's: a centre double tap is one tap, a right double tap at the bottom seeks 10 s.
+     */
+    @Test
+    fun `double tap over the controls`() {
+        val (vm, c) = newController()
+        vm.expandPlayer()
+        c.open(url)
+        settle(maxMs = 100)
+        val p = player(c)
+        p.view.measure(View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(506, View.MeasureSpec.EXACTLY))
+        p.view.layout(0, 0, 900, 506)
+        val t0 = android.os.SystemClock.uptimeMillis()
+        // Right, at the bottom: the first tap shows the controls (the seek bar under the finger),
+        // the second is the video's and seeks 10 s from 0:30; the seek bar would have jumped to 0:00.
+        touch(p, 820f, 497f, t0)
+        assertTrue(p.controlsShown)
+        touch(p, 822f, 498f, t0 + 200L)
+        assertEquals(40_000L, p.positionMs())
+        assertEquals("10 seconds", p.rippleText)
+        assertFalse(p.controlsShown)
+        // Centre: the first tap shows the controls, the second (over play/pause) is one tap.
+        touch(p, 450f, 253f, t0 + 3_000L)
+        assertTrue(p.controlsShown)
+        touch(p, 452f, 255f, t0 + 3_200L)
+        assertTrue(p.controlsShown)
+        assertTrue("not paused", p.wantsPlay)
+        assertEquals(40_000L, p.positionMs())
+        // A long touch shows or hides the controls (and is no first tap).
+        val shown = p.controlsShown
+        touch(p, 600f, 100f, t0 + 6_000L, ms = android.view.ViewConfiguration.getLongPressTimeout() + 100L)
+        assertEquals(!shown, p.controlsShown)
+    }
+
+    /** Review of the native polish, finding 3: a take-over's answer after a newer open is dropped. */
+    @Test
+    fun `late take-over answer dropped`() {
+        val (_, c) = newController()
+        c.load("https://m.youtube.com/watch?v=nativeVid01")
+        settle(maxMs = 50)
+        AnsweringWebView.answers["nativeTakeOver("] = { JSONObject.quote("{\"s\":\"ok\",\"t\":42.6,\"d\":300,\"e\":false}") }
+        // Two taps on the same History row before the page answers: one take-over, at the page's time.
+        c.open(url)
+        c.open(url)
+        settle({ c.nativeVideo.value != null }, maxMs = 2_000)
+        settle(maxMs = 100)
+        assertEquals("nativeVid01", c.nativeVideo.value)
+        assertEquals(42_600L, player(c).positionMs())
+        // A take-over, then another video before its answer: the other video only.
+        c.load("https://m.youtube.com/watch?v=nativeVid02")
+        settle(maxMs = 50)
+        c.open("https://m.youtube.com/watch?v=nativeVid02")
+        c.open("https://m.youtube.com/watch?v=nativeVid03")
+        settle({ c.nativeVideo.value == "nativeVid03" }, maxMs = 2_000)
+        settle(maxMs = 200)
+        assertEquals("nativeVid03", c.nativeVideo.value)
+        assertEquals("nativeVid03", player(c).videoId)
+    }
+
+    /** The page's report sent while it is asked to hand its video over (the bridge's onState, not yet run). */
+    private fun sendState(c: BrowserController, state: JSONObject) {
+        val bridge = shadowOf(c.webView).getJavascriptInterface("StreamShieldBridge")
+        bridge.javaClass.getDeclaredMethod("onState", String::class.java).apply { isAccessible = true }.invoke(bridge, state.toString())
+    }
+
+    /**
+     * Review of the native polish, finding 4: the page's report of the video being taken over (its
+     * player reloading it without streams, at 0:00) is not the video's; and a video still being
+     * brought to a hand-over's point is not taken over (its page time is not the video's yet).
+     */
+    @Test
+    fun `take-over writes no rewind`() {
+        val (vm, c) = newController()
+        setOnline(vm, true)
+        c.load("https://m.youtube.com/watch?v=nativeVid01")
+        settle(maxMs = 50)
+        report(c, state("nativeVid01", 120, true))
+        val seen = java.util.Collections.synchronizedList(ArrayList<Int>())
+        val watch = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate).launch {
+            vm.videoState.collect { if (it.videoId == "nativeVid01") seen += it.positionSec }
+        }
+        AnsweringWebView.answers["nativeTakeOver("] = {
+            sendState(c, state("nativeVid01", 0, false))
+            JSONObject.quote("{\"s\":\"ok\",\"t\":120,\"d\":300,\"e\":false}")
+        }
+        c.open(url)
+        settle({ c.nativeVideo.value != null }, maxMs = 2_000)
+        settle(maxMs = 100)
+        watch.cancel()
+        assertEquals("nativeVid01", c.nativeVideo.value)
+        assertFalse("no rewind to 0:00: $seen", seen.contains(0))
+        // Switched off at 2:00 (handed to the page), on again and opened at once: it stays on the
+        // page's player, which is still being brought there.
+        AnsweringWebView.answers["nativeFallback("] = { "\"ok\"" }
+        vm.toggleNativeVideoExperiment(false)
+        settle({ c.nativeVideo.value == null }, maxMs = 2_000)
+        vm.toggleNativeVideoExperiment(true)
+        settle({ vm.preferences.value.nativeVideoExperiment })
+        val before = scripts().count { "nativeTakeOver(" in it }
+        c.open(url)
+        settle(maxMs = 200)
+        assertEquals("not taken over", before, scripts().count { "nativeTakeOver(" in it })
+        assertNull(c.nativeVideo.value)
+    }
+
     // ---- captions (NativeCaptionRule / NativeCaptionSource) ----
 
     private val captionRequests = java.util.concurrent.atomic.AtomicInteger()
@@ -949,6 +1068,77 @@ class NativePlayerTest {
             settle(maxMs = 200)
             assertEquals("nativeVid03", c.nativeVideo.value)
             assertEquals("nothing more asked", 1, captionRequests.get())
+        } finally {
+            served.countDown()
+            c.destroy()
+        }
+    }
+
+    /**
+     * Review of the native polish, finding 2: a failed caption fetch is remembered for the open, so
+     * the CC check and Media3's text track (and its retries) do not ask YouTube again; an address
+     * refused outright (403) gets no second try, and only a late one counts as expired.
+     */
+    @Test
+    fun `caption failure asked once`() {
+        val track = com.example.nativeplayer.NativeCaptionRule.Track("en", true, "https://www.youtube.com/api/timedtext?v=nativeVid01&lang=en&kind=asr&fmt=ttml")
+        val empty = com.example.nativeplayer.NativeCaptionSource(track, captionClient(""), "nativeVid01")
+        assertTrue(runCatching { empty.fetch() }.isFailure)
+        assertEquals("two tries", 2, captionRequests.get())
+        assertTrue(runCatching { empty.fetch() }.isFailure)
+        assertTrue(runCatching { empty.fetch(again = true) }.isFailure)
+        assertEquals("an answer without captions: nothing asked again", 2, captionRequests.get())
+        assertFalse(empty.recoverable)
+        captionRequests.set(0)
+        val refused = com.example.nativeplayer.NativeCaptionSource(track, captionClient("", code = 403), "nativeVid01")
+        assertTrue(runCatching { refused.fetch() }.isFailure)
+        assertEquals("a refused address: one try", 1, captionRequests.get())
+        assertTrue(refused.addressRefused)
+        assertFalse(com.example.nativeplayer.NativeFallbackRule.remembered(com.example.nativeplayer.NativeFallbackRule.CAPTIONS_EXPIRED))
+        assertTrue(com.example.nativeplayer.NativeFallbackRule.remembered(com.example.nativeplayer.NativeFallbackRule.CAPTIONS))
+        // No answer at all (offline): asked again only after a while, or when the CC check asks.
+        captionRequests.set(0)
+        val offline = com.example.nativeplayer.NativeCaptionSource(
+            track, okhttp3.OkHttpClient.Builder().addInterceptor { captionRequests.incrementAndGet(); throw java.io.IOException("offline") }.build(), "nativeVid01"
+        )
+        assertTrue(runCatching { offline.fetch() }.isFailure)
+        assertEquals(2, captionRequests.get())
+        assertTrue(offline.recoverable)
+        assertTrue(runCatching { offline.fetch() }.isFailure)
+        assertEquals("held", 2, captionRequests.get())
+        assertTrue(runCatching { offline.fetch(again = true) }.isFailure)
+        assertEquals("asked again", 4, captionRequests.get())
+    }
+
+    /**
+     * Review of the native polish, finding 8: captions wanted and the video has some, but none the
+     * native player would show (here only a dub's transcript): the page's player takes it at once.
+     */
+    @Test
+    fun `no fitting caption track, to the page`() {
+        NativeVideoPlayer.extractionForTests = {
+            val base = streams { emptyList() }
+            NativeVideoPlayer.TestStreams(
+                base.videos, base.audios, base.renew, captionClient(vtt),
+                captions = listOf(
+                    com.example.nativeplayer.NativeCaptionRule.Track("ar", true, "https://www.youtube.com/api/timedtext?v=nativeVid01&lang=ar&kind=asr&variant=timing-optimized&fmt=ttml")
+                )
+            )
+        }
+        val (vm, c) = newController()
+        setOnline(vm, true)
+        AnsweringWebView.answers["nativeFallback("] = { "\"ok\"" }
+        report(c, state("otherVid001", 10, true).put("cc", true))
+        try {
+            c.open(url)
+            settle({ c.nativeVideo.value == null }, maxMs = 8_000)
+            assertNull(c.nativeVideo.value)
+            assertEquals(
+                mapOf(com.example.nativeplayer.NativeFallbackRule.CAPTIONS_NO_TRACK to 1),
+                com.example.nativeplayer.NativeVideoStats.stats.value.fellBack
+            )
+            assertEquals("nothing fetched", 0, captionRequests.get())
+            assertTrue(preparedSources.isEmpty())
         } finally {
             served.countDown()
             c.destroy()

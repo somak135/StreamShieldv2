@@ -178,6 +178,20 @@ object NativeFallbackRule {
     /** Captions were to show and YouTube gave none for the video's track (NativeCaptionSource): the page shows its own. */
     const val CAPTIONS = "captions"
 
+    /**
+     * Captions were to show and YouTube refused the caption address itself (403/404/410: its
+     * signature expired, CC turned on hours into the video): the page shows its own, and the video
+     * is not remembered as fallen back (its next open has fresh addresses; review of the native
+     * polish, finding 7).
+     */
+    const val CAPTIONS_EXPIRED = "captions address expired"
+
+    /** Captions are wanted but none of the video's tracks fits ([NativeCaptionRule.pick]): the page shows YouTube's own choice. */
+    const val CAPTIONS_NO_TRACK = "no fitting caption track"
+
+    /** A fallback with [cause] is remembered for the day ([NativeFallbackMemory]): not a switch-off, nor an expired caption address. */
+    fun remembered(cause: String): Boolean = cause != NativeVideoPlayer.SWITCHED_OFF && cause != CAPTIONS_EXPIRED
+
     /** The cause of a failed extraction, from the exception's simple class name. */
     fun extractionCause(exceptionName: String): String = when {
         isWall(exceptionName) -> BOT_CHECK

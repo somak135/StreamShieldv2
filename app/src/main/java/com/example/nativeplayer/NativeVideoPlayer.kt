@@ -260,7 +260,11 @@ class NativeVideoPlayer(
         // which clicks for a single tap at once and seeks for a double tap on the sides.
         view.setOnClickListener { if (controls.visibility == View.VISIBLE) hideControls() else showControls() }
         view.setOnTouchListener { v, e -> onVideoTouch(v, e) }
-        view.contentDescription = "Video. Tap for controls, double tap the sides to skip 10 seconds"
+        // The next tap of a double tap goes to the video, not to the control its first tap showed.
+        view.takesTouch = { e -> controlsSeen && tapSeek.claims(e.x, view.width.toFloat(), e.eventTime) }
+        // TalkBack's own double tap activates (shows or hides the controls); the side double taps
+        // are touch gestures only.
+        view.contentDescription = "Video. Shows or hides the controls"
         controls.playPause.setOnClickListener {
             toggle()
             showControls()
@@ -362,7 +366,16 @@ class NativeVideoPlayer(
                 if (abs(e.x - downX) > slop || abs(e.y - downY) > slop) tapMoved = true
             }
             MotionEvent.ACTION_UP -> {
-                if (!tapMoved && e.eventTime - downAt <= ViewConfiguration.getLongPressTimeout()) onTap(v, e.x, e.y, e.eventTime)
+                if (!tapMoved) {
+                    if (e.eventTime - downAt <= ViewConfiguration.getLongPressTimeout()) {
+                        onTap(v, e.x, e.y, e.eventTime)
+                    } else {
+                        // A long touch shows or hides the controls (as before the double taps),
+                        // and is never part of a double tap.
+                        tapSeek.reset()
+                        v.performClick()
+                    }
+                }
             }
             MotionEvent.ACTION_CANCEL -> tapMoved = true
         }
@@ -422,21 +435,59 @@ class NativeVideoPlayer(
      * Captions are to show: their text is fetched now (the player's text track reads the same
      * fetch). If YouTube gives none (an empty answer, a refusal), the video goes to the page's
      * player, which shows YouTube's captions itself (cause [NativeFallbackRule.CAPTIONS]);
-     * offline, nothing changes (the video waits for the network anyway).
+     * offline, nothing changes (the video waits for the network anyway). An address YouTube
+     * refuses (403/404/410: a signed address that expired, CC turned on hours into a video) hands
+     * over with its own cause, which is not remembered for the day ([NativeFallbackRule.CAPTIONS_EXPIRED]).
+     * Text that comes after a fetch that got no answer (offline then, online now) is given to a
+     * new text track at the position playing: Media3 ended the old one at its error, so it would
+     * never show in this open (review of the native polish, finding 5).
      */
     private fun checkCaptions() {
         val src = captions ?: return
         val id = videoId ?: return
         val gen = generation
+        // After a fetch that got no answer, asked again now (the CC button, the network back).
+        val again = src.recoverable && host.online()
         scope.launch(Dispatchers.IO) {
-            val ok = runCatching { src.fetch() }.isSuccess
-            if (ok) return@launch
+            val ok = runCatching { src.fetch(again) }.isSuccess
             handler.post {
-                if (gen == generation && videoId == id && captions === src && captionsShown && host.online()) {
-                    fallBack(id, NativeFallbackRule.CAPTIONS)
+                if (gen != generation || videoId != id || captions !== src) return@post
+                if (ok) {
+                    if (again) reloadForCaptions(src)
+                    return@post
+                }
+                if (captionsShown && host.online()) {
+                    // Refused well into the open: its signed address expired (a fresh open gets a new one).
+                    val expired = src.addressRefused && SystemClock.elapsedRealtime() - openedAt > CAPTION_ADDRESS_FRESH_MS
+                    fallBack(id, if (expired) NativeFallbackRule.CAPTIONS_EXPIRED else NativeFallbackRule.CAPTIONS)
                 }
             }
         }
+    }
+
+    /** The client the open's streams are read with ([prepare]), for [reloadForCaptions]. */
+    private var preparedClient: okhttp3.OkHttpClient? = null
+
+    /**
+     * The same streams and addresses with a new caption track, at the position playing (a short
+     * wait for data): the old track ended at its fetch's error.
+     */
+    private fun reloadForCaptions(src: NativeCaptionSource) {
+        val p = playerOrNull ?: return
+        val streams = plan ?: return
+        val book = addresses ?: return
+        val client = preparedClient ?: return
+        val factory = sourceFactory(client, book)
+        val source = MergingMediaSource(
+            /* adjustPeriodTimeOffsets = */ true,
+            /* clipDurations = */ true,
+            factory.createMediaSource(MediaItem.fromUri(streams.video.url)),
+            factory.createMediaSource(MediaItem.fromUri(streams.audio.url)),
+            captionMediaSource(src)
+        )
+        Log.i(TAG, "Native video: $videoId captions came after a failed fetch: text track added at ${p.currentPosition / 1000}s")
+        p.setMediaSource(source, p.currentPosition)
+        p.prepare()
     }
 
     /** Captions show now (tests). */
@@ -883,8 +934,17 @@ class NativeVideoPlayer(
             when (val choice = NativeFormats.choose(x.videos, x.audios, target, x.hw)) {
                 is NativeFormats.FormatChoice.None -> fallBack(id, choice.reason)
                 is NativeFormats.FormatChoice.Plan -> {
-                    plan = choice.plan
                     val track = NativeCaptionRule.pick(x.captions, choice.plan.audio.language, java.util.Locale.getDefault().language)
+                    // Captions wanted, the video has some, but none the native player would show
+                    // (only a dub's or another language's automatic track): the page's player shows
+                    // YouTube's own choice, as before the native captions (review of the native
+                    // polish, finding 8). Before anything is prepared, so it starts there at once.
+                    if (track == null && captionsShown && x.captions.isNotEmpty()) {
+                        Log.i(TAG, "Native video: $id captions wanted, none of ${x.captions.size} tracks fits")
+                        fallBack(id, NativeFallbackRule.CAPTIONS_NO_TRACK)
+                        return@launch
+                    }
+                    plan = choice.plan
                     captions = track?.let { NativeCaptionSource(it, x.client, id) }
                     Log.i(TAG, "Native video: $id streams in ${seconds(extractMs)}, ${choice.plan.label} (asked ${target}p)" +
                         ", captions " + (track?.let { "${it.language}${if (it.auto) " auto" else ""}${if (captionsShown) " shown" else " off"}" } ?: "none (${x.captions.size} tracks)"))
@@ -939,6 +999,7 @@ class NativeVideoPlayer(
         addresses?.close()
         renewedSeen = 0
         addresses = book
+        preparedClient = client
         preparedAtMs = pendingStartMs
         if (NativePlaybackRule.renewAheadAtOnce(preparedAtMs)) book.allowRenewalsAhead()
         val factory = sourceFactory(client, book)
@@ -1082,6 +1143,7 @@ class NativeVideoPlayer(
         meta = null
         plan = null
         captions = null
+        preparedClient = null
         addresses?.close()
         addresses = null
         extractMs = -1L
@@ -1257,6 +1319,9 @@ class NativeVideoPlayer(
         /** The hand-over cause of a Short found after the start: it stays on the page, not a fallback. */
         const val SHORT = "Short"
 
+        /** A caption address refused later than this into an open counts as expired (ms; NativeFallbackRule.CAPTIONS_EXPIRED). */
+        const val CAPTION_ADDRESS_FRESH_MS = 30 * 60_000L
+
         /** The hand-over cause when the experiment is switched off while a video plays: not a fallback. */
         const val SWITCHED_OFF = "switched off"
 
@@ -1272,7 +1337,10 @@ class NativeVideoPlayer(
 
         /**
          * The caption track as a text source (WebVTT, [NativeCaptionSource]'s cleaned text). Its
-         * load errors end the track instead of the video (Flow's MediaLoader does the same).
+         * load errors end the track instead of the video (Flow's MediaLoader does the same), at
+         * once: [NativeCaptionSource.fetch] has made its own tries, and Media3's retries (at least
+         * three, each calling it again) only asked YouTube more ([CAPTION_ERRORS]; review of the
+         * native polish, finding 2).
          */
         // SingleSampleMediaSource is deprecated in Media3 1.6 for parsing in the extractor, which
         // would read the captions at prepare whether shown or not; this one reads them only while
@@ -1288,7 +1356,13 @@ class NativeVideoPlayer(
                 .build()
             return androidx.media3.exoplayer.source.SingleSampleMediaSource.Factory(src.dataSourceFactory())
                 .setTreatLoadErrorsAsEndOfStream(true)
+                .setLoadErrorHandlingPolicy(CAPTION_ERRORS)
                 .createMediaSource(config, C.TIME_UNSET)
+        }
+
+        /** The caption track's load errors: never retried by Media3 (the track ends, the video plays on). */
+        internal val CAPTION_ERRORS = object : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy() {
+            override fun getRetryDelayMsFor(loadErrorInfo: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo): Long = C.TIME_UNSET
         }
 
         /**
@@ -1403,6 +1477,17 @@ class NativeVideoPlayer(
  */
 class NativeVideoFrame(context: Context) : FrameLayout(context) {
     var fill = false
+
+    /**
+     * Asked at each touch's down: true, the frame itself takes the touch instead of the control
+     * under it (the next tap of a double tap, [NativeTapSeek.claims]).
+     */
+    var takesTouch: ((MotionEvent) -> Boolean)? = null
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN && takesTouch?.invoke(ev) == true) return true
+        return super.onInterceptTouchEvent(ev)
+    }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)

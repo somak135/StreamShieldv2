@@ -8718,6 +8718,8 @@ console.log('Native video experiment (config.nativeVideo)');
         const before = v.currentTime;
         const other = JSON.parse(s.nativeTakeOver('otherVid001'));
         const answer = JSON.parse(s.nativeTakeOver('abc123def45'));
+        // Asked again before the app acted (a second tap on the same row): the same answer, no reload.
+        const again = JSON.parse(s.nativeTakeOver('abc123def45'));
         const paused = v.paused;
         s.setConfig({ nativeVideo: '' });
         const resp = JSON.parse(JSON.stringify({ responseContext: {}, playabilityStatus: { status: 'OK' },
@@ -8731,13 +8733,15 @@ console.log('Native video experiment (config.nativeVideo)');
         const fell = s.nativeFallback('abc123def45', 1, true);
         const back = JSON.parse(JSON.stringify({ responseContext: {}, playabilityStatus: { status: 'OK' },
             streamingData: { adaptiveFormats: [{ itag: 248 }] }, videoDetails: { videoId: 'abc123def45', lengthSeconds: '300' } }));
-        return { before, other: other.s, answer, paused, loads, stripped: !resp.streamingData, otherKept: !!otherResp.streamingData,
+        return { before, other: other.s, answer, again, paused, loads, stripped: !resp.streamingData, otherKept: !!otherResp.streamingData,
             take, fell, backKept: !!back.streamingData, takeAfter: s.internals.nativeStrip().take.id };
     });
     check("native take-over: another video shown answers 'gone'", take.other === 'gone', take);
     check("native take-over: the page's time answered, its video paused and loaded again from there",
         take.answer.s === 'ok' && take.answer.t > 0.3 && Math.abs(take.answer.t - take.before) < 1 && take.paused &&
         take.loads.length === 1 && take.loads[0].videoId === 'abc123def45' && take.loads[0].startSeconds === Math.floor(take.answer.t), take);
+    check('native take-over: asked again while it is under way, the first answer and no second load',
+        take.again.s === 'ok' && take.again.t === take.answer.t && take.loads.length === 1, take);
     check('native take-over: its next response loses its streams before the config names it; others keep theirs',
         take.stripped && take.otherKept && take.take.id === 'abc123def45' && take.take.count === 1, take);
     check("native take-over: handed back, the page's next response keeps its streams",

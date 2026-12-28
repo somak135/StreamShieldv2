@@ -2244,12 +2244,19 @@ installs on a phone over USB.
     seconds", a circle from the finger; spoken by TalkBack) goes 800 ms after the last tap. A
     single tap shows or hides the controls at the finger's lift, never after the double-tap wait
     (Flow's default "instant" reveal): the second tap of a double tap then hides what the first
-    showed. A centre double tap is one tap (Flow plays/pauses there; the owner's brief: nothing
-    special). Only while the controls can be seen (`setControlsSeen`: full size, app shown, not
-    PiP); minimized taps are plain clicks. Not in full screen: the page's full screen is refused
-    while native, so the native player is never there. The frame's touch listener reads taps
-    (`onVideoTouch`: no movement past the touch slop, within the long-press time) and clicks for a
-    single tap, so TalkBack's click still toggles the controls.
+    showed. A centre double tap is one tap: its second tap does nothing (Flow plays/pauses there;
+    the owner's brief: nothing special). The second tap lands where the first one just showed a
+    control (play/pause in the middle, CC at the top right, the seek bar along the bottom), so
+    while it may come (`NativeTapSeek.claims`: within the double-tap time of the last tap in the
+    same zone, or on the seeking side while its ripple shows) the frame takes the touch at its down
+    (`NativeVideoFrame.takesTouch`, `onInterceptTouchEvent`; review of the native polish, finding
+    1; `double tap over the controls` dispatches MotionEvents through the view tree). Only while
+    the controls can be seen (`setControlsSeen`: full size, app shown, not PiP); minimized taps are
+    plain clicks. Not in full screen: the page's full screen is refused while native, so the native
+    player is never there. The frame's touch listener reads taps (`onVideoTouch`: no movement past
+    the touch slop) and clicks for a single tap, so TalkBack's click still toggles the controls
+    (its description says only that: TalkBack's own double tap activates); a touch held past the
+    long-press time shows or hides the controls too and is never part of a double tap.
   - **Captions** (`NativeCaptions.kt`; the owner: "yt's subtitles are wanted in native player
     too"). Source, measured 28 Dec 2026: the caption list of the same NewPipe answer the streams
     came from (`StreamInfo.subtitles`, read from the VISIONOS player response: no extra request)
@@ -2270,9 +2277,16 @@ installs on a phone over USB.
     text track merged with the streams (`SingleSampleMediaSource` over `NativeCaptionSource`'s
     data source, load errors end the track, never the video; `CaptionRenderers` enables Media3
     1.6's legacy text decoding for it, as Flow does): `MergingMediaPeriod` loads only enabled
-    periods, so the caption file is fetched only while the text track is selected (one request, at
-    most two tries 0.5 s apart, each cut at 3.5 s, kept for the open; playback never waits for it:
-    Media3's `CompositeSequenceableLoader` counts only the picture's and sound's buffers).
+    periods, so the caption file is fetched only while the text track is selected (at most two
+    tries 0.5 s apart, each cut at 3.5 s, one try for a 403/404/410 or 429; the text is kept for
+    the open, and so is a failure: the CC check and the text track share one fetch, Media3 does not
+    retry the text track (`CAPTION_ERRORS`), and after an answer without captions nothing more is
+    asked in that open, after no answer (offline) not for 15 s, `NETWORK_HOLD_MS`, unless the CC
+    check asks with the network up; review of the native polish, finding 2; playback never waits
+    for it: Media3's `CompositeSequenceableLoader` counts only the picture's and sound's buffers).
+    Media3 ends the text track at its error; text that arrives later (offline at first, CC turned
+    on with the network back) is given to a new text track over the same streams and addresses at
+    the position playing (`reloadForCaptions`, a short wait for data; finding 5).
     Shown when the video opens if YouTube's CC
     choice (`PageCaptions`: the last m.youtube report's `cc`, kept in SharedPreferences
     `native_video`, YouTube Music's reports never clear it) or Android's caption setting
@@ -2285,13 +2299,23 @@ installs on a phone over USB.
     turning them off with CC lasts for that video only. If captions are to show and YouTube gives
     no text for the track (an empty answer or an error after the two tries, online), the video
     goes to the page's player (cause "captions", `NativeFallbackRule.CAPTIONS`, a fallback like
-    any other), whose player shows YouTube's own. **HTTP 429**: after about 20 caption requests in
+    any other, remembered for the day as every fallback is), whose player shows YouTube's own. A
+    caption address refused (403/404/410) more than 30 min into the open
+    (`CAPTION_ADDRESS_FRESH_MS`: its signature expired, CC turned on hours later) hands over as
+    "captions address expired" (`NativeFallbackRule.CAPTIONS_EXPIRED`), not remembered
+    (`NativeFallbackRule.remembered`; finding 7): its next open gets fresh addresses. Captions
+    wanted, the video has tracks but none `pick` takes (a dub's transcript, a translation, another
+    language's automatic track only): the page's player takes it before anything is prepared
+    (`CAPTIONS_NO_TRACK`, "no fitting caption track"; finding 8, the owner's principle: the page is
+    the fallback). **HTTP 429**: after about 20 caption requests in
     ten minutes from the PC and the emulator behind it (the sweeps, 28 Dec 2026) YouTube answered
     every caption address, also ones that had worked minutes before, with 429 and Google's
     "Sorry..." page. A 429 is not tried again (Flow found the interstitial hardens with tries), and
     for 30 min (`NativeCaptionLimit`, in memory) a video opened with captions wanted stays on the
     page's player from the start (`webReason` "captions refused") instead of starting natively and
-    handing over seconds later; videos without captions still go native. Whether the page's own
+    handing over seconds later; videos without captions still go native. The video handed over by
+    the 429 itself is also remembered for the day like any fallback (`nativeMemory`), so it stays
+    on the page's player for that day even after the 30 min. Whether the page's own
     player gets its captions while the address is refused was not checked. A video with no tracks plays natively without
     captions (YouTube's player would have none either); no CC button then. Not done: YouTube's
     caption language menu, translations, the sticky caption language, srv3 styling and positions.
@@ -2304,9 +2328,18 @@ installs on a phone over USB.
     video for stripping (`nativeTake`, 5 s, so a config sent before the app's own cannot let the
     reload keep its streams) and has its player `loadVideoById` it again, stripped as any native
     video. The native player then starts there (`startNative`), at the time asked for instead
-    with `seekIfShown` (a Continue card), from 0:00 for a video at its end
-    (`NativePlaybackRule.letGoSec`). 'gone' / 'live' / 'no' / no answer: it plays on the page as
-    before ("already on the page"). (b) Turning the experiment off while a native video plays
+    with `seekIfShown` (a Continue card), from 0:00 for a video at its end or within 10 s of it
+    (`NativePlaybackRule.letGoSec` gives 0 there). 'gone' / 'live' / 'no' / no answer: it plays on
+    the page as before ("already on the page"). Review of the native polish (findings 3, 4): every
+    open, load and let-go of the native video ends a take-over still waiting for its answer
+    (`endTakeOver`: its answer is dropped, and the page is sent the app's config again, as it had
+    named the video native); asked again for the video it is taking over (a second tap on the same
+    History row), shield.js answers the first answer's time without loading it again
+    (`nativeTake.out`); the page's reports of that video while the answer is awaited (its player
+    reloading it at 0:00) are dropped (`takeOverId`, at most 5 s), so History and the play log take
+    no rewind; and a video still being brought to a hand-over's point (`handedOver`: switched off
+    at 5:00, on again and reopened at once) is not taken over (the page's time is not the video's
+    yet): it plays on there. (b) Turning the experiment off while a native video plays
     hands it to the page's player at once (`native.forceFallback(SWITCHED_OFF)`, the usual
     handover with its guard and watch, playing or paused as it was), not counted and not
     remembered as a fallback, so switched on again the video may go native again; only a change

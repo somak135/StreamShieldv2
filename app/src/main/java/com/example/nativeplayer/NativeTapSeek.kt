@@ -5,9 +5,10 @@ package com.example.nativeplayer
  * backward"), as in the YouTube app: a double tap on the left third goes back [STEP_S] seconds, on
  * the right third forward; more taps on the same side while its ripple shows ([CONTINUE_MS] after
  * the last one) add [STEP_S] each ("20 seconds", "30 seconds"...). A double tap in the middle is
- * one tap. A single tap shows or hides the controls at once, never after the double-tap wait:
- * the second tap of a double tap then hides what the first one showed (YouTube's double tap plays
- * over a clear picture).
+ * one tap: its second tap does nothing. A single tap shows or hides the controls at once, never
+ * after the double-tap wait: the second tap of a double tap on a side then hides what the first one
+ * showed (YouTube's double tap plays over a clear picture). While a second tap may come
+ * ([claims]), the video takes the touch even where the first tap showed a control.
  *
  * Adapted from Flow (github.com/Flow-Tube/Flow, GPL-3.0, commit 5939851:
  * ui/components/videoplayer/gesture/DoubleTapSeekZones.kt, PlayerTapPolicy.kt and the seek
@@ -73,6 +74,20 @@ class NativeTapSeek(private val doubleTapMs: Long = DOUBLE_TAP_MS) {
 
     /** A seek's ripple is showing on that side now. */
     fun seeking(now: Long): Boolean = seekZone != null && now <= seekUntil
+
+    /**
+     * A touch going down in [zone] at [now] may be the next tap of a double tap or of a seek going
+     * on: the video takes it, not a control the first tap just showed (play/pause in the middle,
+     * CC at the top right, the seek bar along the bottom; review of the native polish, finding 1).
+     * Asked at the touch's down, which comes before its lift: within [doubleTapMs] of the last lift.
+     */
+    fun claims(zone: Zone, now: Long): Boolean {
+        val side = seekZone
+        if (side != null && now <= seekUntil && zone == side) return true
+        return lastTapAt > 0L && now - lastTapAt <= doubleTapMs && zone == lastZone
+    }
+
+    fun claims(x: Float, width: Float, now: Long): Boolean = claims(zoneOf(x, width), now)
 
     /** Forgets everything (another video, the controls out of sight). */
     fun reset() {

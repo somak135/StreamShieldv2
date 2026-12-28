@@ -348,6 +348,7 @@ class BrowserController(
     /** Loads [url] as a new visit from the app (a search, a video, a channel, a shared link). */
     fun load(url: String) {
         wakePage()
+        endTakeOver()
         // Another page than the native player's video: it lets its video go.
         if (native.active && extractYouTubeVideoId(url) != native.videoId) stopNative()
         // Another video than one just handed to the page's player: its guard and watch end.
@@ -410,6 +411,8 @@ class BrowserController(
     private fun openNow(url: String, autoStart: Boolean, seekIfShown: Boolean, then: com.example.ui.MusicQueueAdd?, nativeOn: Boolean) {
         // Whatever it opens plays: a page resting after a long pause is woken first (PageRestRule).
         wakePage()
+        // A take-over still waiting for the page's answer is dropped: this open is newer.
+        endTakeOver()
         // The native player's video opened again (a Continue card, a link with a time, a tap on
         // its card): it shows and plays, from the time asked for if any.
         if (native.active && !MusicPageOpen.isPage(url) && RequestFilter.hostOf(url) != "music.youtube.com" &&
@@ -435,7 +438,10 @@ class BrowserController(
         // Continue card, a link) with the experiment on: the native player takes it over where
         // the page has it (the owner, 28 Dec 2026: no detour through another video). In-page taps
         // never come here.
-        if (nativeOn && openedId != null && pageCanHandOver(url, openedId)) {
+        // Not while the page's player is still being brought to a hand-over's point (handedOver):
+        // its time there is not the video's yet (review of the native polish, finding 4); it plays
+        // on there, and the hand-over goes on.
+        if (nativeOn && openedId != null && !handedOver(openedId) && pageCanHandOver(url, openedId)) {
             takeOverFromPage(url, openedId, seekIfShown, then)
             return
         }
@@ -584,8 +590,31 @@ class BrowserController(
         return nativeReason(url, id) == null
     }
 
-    /** Counts take-overs: an answer for an older one (the app opened something else meanwhile) is dropped. */
+    /**
+     * Counts take-overs: an answer for an older one is dropped. Every open, load and let-go of the
+     * native video ends the one waiting ([endTakeOver]; review of the native polish, finding 3: a
+     * late answer started the native player beside a newer video).
+     */
     private var takeOverNumber = 0
+
+    /**
+     * The video a take-over is moving, until the page's answer: the page reloads it without
+     * streams, and its reports of it (at 0:00, paused) must not reach History or the play log
+     * before the native player has it (review of the native polish, finding 4).
+     */
+    private var takeOverId: String? = null
+    private var takeOverUntil = 0L
+
+    /** A take-over waiting for the page's answer is dropped (a newer open, load or let-go). */
+    private fun endTakeOver() {
+        takeOverNumber++
+        if (takeOverId != null) {
+            takeOverId = null
+            // The page named it as native (nativeTakeOver): it is told the app's own config again,
+            // after that call (the page's commands keep their order).
+            pushConfig()
+        }
+    }
 
     /**
      * Moves [id] from the page's own player to the native one: the page pauses it, reports its
@@ -601,11 +630,14 @@ class BrowserController(
         musicPageOpenNumber++
         endHandover()
         val number = ++takeOverNumber
+        takeOverId = id
+        takeOverUntil = SystemClock.elapsedRealtime() + TAKE_OVER_REPORTS_MS
         val asked = if (seekIfShown) ResumeRule.startSec(url) else null
         evaluateAfterWake(
             "window.__streamShield && window.__streamShield.nativeTakeOver ? window.__streamShield.nativeTakeOver(${JSONObject.quote(id)}) : ''"
         ) { result ->
             if (destroyed || number != takeOverNumber) return@evaluateAfterWake
+            takeOverId = null
             val answer = try { JSONObject(jsString(result)) } catch (_: Exception) { null }
             val word = answer?.optString("s").orEmpty()
             if (word != "ok") {
@@ -652,6 +684,7 @@ class BrowserController(
 
     /** The native player lets its video go (another video, a song, a page that moved on). */
     private fun stopNative() {
+        endTakeOver()
         if (!native.active && _nativeVideo.value == null) return
         val id = native.videoId
         // 0 for a video that ended (or was at its end): the page must not jump it to its end
@@ -693,8 +726,10 @@ class BrowserController(
      * The point is the native player's own ([NativePlaybackRule.handoverSec]; 0 is a point too).
      */
     private fun nativeFellBack(videoId: String, positionSec: Int, cause: String, play: Boolean) {
-        // Switched off is not a failure: the video may go native again once switched back on.
-        if (cause != NativeVideoPlayer.SWITCHED_OFF) nativeMemory.noteFallback(videoId, cause, System.currentTimeMillis())
+        // Switched off is not a failure: the video may go native again once switched back on; nor
+        // is an expired caption address (NativeFallbackRule.remembered). Every other cause, a 429
+        // from the caption address included, keeps the video on the page for the day.
+        if (com.example.nativeplayer.NativeFallbackRule.remembered(cause)) nativeMemory.noteFallback(videoId, cause, System.currentTimeMillis())
         val at = positionSec.coerceAtLeast(0)
         _nativeVideo.value = null
         nativePageState = null
@@ -957,6 +992,10 @@ class BrowserController(
      */
     private fun routeReport(state: WebVideoState): WebVideoState? {
         val id = native.videoId ?: run {
+            // A take-over waiting for the page's answer: the page's reports of that video (its
+            // player reloading it without streams, at 0:00) are not the video's (finding 4).
+            val moving = takeOverId
+            if (moving != null && state.videoId == moving && SystemClock.elapsedRealtime() < takeOverUntil) return null
             val point = nativeHandover.pointSec
             val verdict = nativeHandover.judge(state.videoId, state.positionSec, SystemClock.elapsedRealtime())
             // A handover waiting for the network: the page (stripped, offline) has nothing to play,
@@ -2529,6 +2568,9 @@ class BrowserController(
 
         /** [open]: an in-page open whose address has not changed by then is loaded instead. */
         private const val IN_PAGE_FALLBACK_MS = 1_500L
+
+        /** A take-over's page reports of its video are dropped at most this long while its answer is awaited (ms). */
+        private const val TAKE_OVER_REPORTS_MS = 5_000L
 
         /**
          * The native video ended: if the page has not moved on by itself within this long, the app
