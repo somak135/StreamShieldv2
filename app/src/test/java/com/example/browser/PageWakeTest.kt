@@ -229,20 +229,22 @@ class PageWakeTest {
         val (vm, controller) = hiddenPair()
         setOnline(vm, true)
         val fellBack = BrowserController::class.java.getDeclaredMethod(
-            "nativeFellBack", String::class.java, Int::class.javaPrimitiveType, String::class.java, Boolean::class.javaPrimitiveType
+            "nativeFellBack", String::class.java, Int::class.javaPrimitiveType, String::class.java, Boolean::class.javaPrimitiveType,
+            Long::class.javaPrimitiveType
         ).apply { isAccessible = true }
         val advance = BrowserController::class.java.getDeclaredMethod(
             "advanceFromNative", String::class.java, Boolean::class.javaPrimitiveType
         ).apply { isAccessible = true }
 
         resting(vm, controller)
-        fellBack.invoke(controller, "wakeVideo01", 40, "test", false)
+        // (-1: today's hand-over, not a make-before-break switch.)
+        fellBack.invoke(controller, "wakeVideo01", 40, "test", false, -1L)
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200))
         assertWokenThen("nativeFallback(")
 
         // Offline: the hand-over waits for the network, which comes back after the page rested again.
         setOnline(vm, false)
-        fellBack.invoke(controller, "wakeVideo01", 40, "test", false)
+        fellBack.invoke(controller, "wakeVideo01", 40, "test", false, -1L)
         resting(vm, controller)
         setOnline(vm, true)
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200))

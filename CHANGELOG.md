@@ -53,9 +53,15 @@ Every change to `main` is also published as the
   It falls back to YouTube's own player for live streams, Shorts, and whenever something goes
   wrong. That hand-over is smoother now: the video's last picture stays on screen until YouTube's
   player shows its own, instead of an error message and black; a video whose streams do not come
-  within 6 seconds goes to YouTube's player sooner (it waited up to 12); and when YouTube refuses
-  the app's player twice within half an hour, videos start on YouTube's player for the next half
-  hour instead of breaking a few seconds in. It is an experiment and may not work on every video.
+  within 6 seconds goes to YouTube's player sooner (it waited up to 12; the first video after the
+  app starts gets 10 seconds); and when YouTube refuses the app's player twice within half an
+  hour, videos start on YouTube's player for the next half hour instead of breaking a few seconds
+  in. When YouTube stops the app's player while it still has some of the video loaded, the app's
+  player now keeps playing while YouTube's player gets ready, and the switch happens at the same
+  moment of the video, without the silence of a few seconds it had (up to 5 seconds on videos
+  with an ad planned at the start). When the hand-over came because of captions, or captions were
+  on in the app's player, YouTube's player shows captions for that video. It is an experiment and
+  may not work on every video.
 
 ## 1.1.1 (27 December 2026)
 

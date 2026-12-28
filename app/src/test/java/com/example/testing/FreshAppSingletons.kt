@@ -51,6 +51,9 @@ class FreshAppSingletons : TestEnvironmentLifecyclePlugin {
             com.example.nativeplayer.NativeVideoPlayer.extractionForTests = null
             com.example.nativeplayer.NativeVideoPlayer.preparedForTests = null
             com.example.nativeplayer.NativeVideoPlayer.shortsAnswerForTests = null
+            com.example.nativeplayer.NativeVideoPlayer.prepareInputsForTests = null
+            com.example.nativeplayer.NativeVideoPlayer.extractedOnce = false
+            com.example.nativeplayer.NativeTestFallback.prepareHandler = null
             // YouTube's /shorts/ answers kept for the process (none asked in tests, but kept clean).
             com.example.nativeplayer.ShortsAddressCheck.shared.clearForTests()
             com.example.nativeplayer.NativeTestFallback.handler = null

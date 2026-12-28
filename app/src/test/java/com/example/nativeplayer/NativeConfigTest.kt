@@ -31,6 +31,15 @@ class NativeConfigTest {
         }
     }
 
+    /** Make-before-break: only the player page is told which video it prepares (its streams kept). */
+    @Test
+    fun onlyThePlayerPagePrepares() {
+        val prefs = ShieldPreferencesState()
+        assertEquals("abcdefghijk", JSONObject(AdBlockShieldEngine.configJson(prefs, inPip = false, nativePrepare = "abcdefghijk")).getString("nativePrepare"))
+        assertEquals("", JSONObject(AdBlockShieldEngine.configJson(prefs, inPip = false)).getString("nativePrepare"))
+        assertEquals("", JSONObject(AdBlockShieldEngine.configJson(prefs, inPip = false, role = "shorts", nativePrepare = "abcdefghijk")).getString("nativePrepare"))
+    }
+
     /** A paused handover loaded again (review of round 2, life-1): only the player page keeps it paused. */
     @Test
     fun onlyThePlayerPageKeepsAHandoverPaused() {

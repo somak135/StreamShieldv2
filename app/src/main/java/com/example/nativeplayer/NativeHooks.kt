@@ -83,6 +83,10 @@ class PageCaptions(private val context: Context) {
  * "test"). With `--ez exact true` the cause goes as given, without "test: ", so the causes the
  * 30-minute pause counts ("HTTP 403", "limited addresses") can be tried on a device:
  * `adb shell "am broadcast -a com.example.nativeplayer.TEST_FALLBACK --es cause 'HTTP 403' --ez exact true"`.
+ * With `--ez prepare true` it is a make-before-break hand-over ([NativeSwitchRule]): the native
+ * video plays on while the page's player loads it paused a little ahead, then the switch (when
+ * the video has played and has media buffered; else today's hand-over):
+ * `adb shell "am broadcast -a com.example.nativeplayer.TEST_FALLBACK --es cause 'HTTP 403' --ez exact true --ez prepare true"`.
  * Logs "Native video: test fallback ..." (tag StreamShield). The video is then kept on the
  * page's player for a day, as after any fallback (a new process forgets that). Only senders
  * holding DUMP (adb's shell; apps cannot get it) reach it.
@@ -95,6 +99,10 @@ object NativeTestFallback {
     @Volatile
     var handler: ((cause: String) -> Boolean)? = null
 
+    /** The same for `--ez prepare true`: a make-before-break hand-over (BrowserController sets it). Main thread. */
+    @Volatile
+    var prepareHandler: ((cause: String) -> Boolean)? = null
+
     fun register(context: Context) {
         val app = context.applicationContext
         val main = Handler(Looper.getMainLooper())
@@ -102,9 +110,11 @@ object NativeTestFallback {
             override fun onReceive(c: Context?, intent: Intent?) {
                 val cause = intent?.getStringExtra("cause")?.trim()?.take(40)?.ifBlank { null } ?: "test"
                 val exact = intent?.getBooleanExtra("exact", false) == true
+                val prepare = intent?.getBooleanExtra("prepare", false) == true
                 main.post {
-                    val done = handler?.invoke(if (exact) cause else "test: $cause") ?: false
-                    Log.i(TAG, "Native video: test fallback ($cause) " + if (done) "sent" else "ignored: no native video playing")
+                    val sent = if (exact) cause else "test: $cause"
+                    val done = (if (prepare) prepareHandler else handler)?.invoke(sent) ?: false
+                    Log.i(TAG, "Native video: test fallback ($cause${if (prepare) ", prepared" else ""}) " + if (done) "sent" else "ignored: no native video playing")
                 }
             }
         }

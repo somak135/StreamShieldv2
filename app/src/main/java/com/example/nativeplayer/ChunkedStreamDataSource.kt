@@ -139,6 +139,8 @@ class ChunkedStreamDataSource(
                     userAgent = if (userAgent == NewPipeSupport.USER_AGENT) NewPipeSupport.visionOsUserAgent() else NewPipeSupport.USER_AGENT
                     continue
                 }
+                // Refused for good: told now, while the buffer still plays (the page prepares).
+                addresses?.refusedForGood(code)
                 throw HttpDataSource.InvalidResponseCodeException(code, message, null, headers, spec, ByteArray(0))
             }
             if (code == 416 && end < 0) {

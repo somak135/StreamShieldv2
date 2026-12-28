@@ -9302,6 +9302,176 @@ console.log('Native video experiment (config.nativeVideo)');
     await context.close();
 }
 {
+    // Make-before-break (the app's NativeSwitchRule; the fallback audit of 28 Dec 2026, A): the
+    // app's player plays on while this page's player prepares the video paused and muted a little
+    // ahead (nativePrepare), then one switch (nativeSwitch) plays it here with sound.
+    const fresh = (id, len, extra = {}) => ({ responseContext: {}, playabilityStatus: { status: 'OK' },
+        streamingData: { adaptiveFormats: [{ itag: 248, mimeType: 'video/webm; codecs="vp9"' }] },
+        videoDetails: { videoId: id, title: 'Prepared', author: 'A', channelId: 'UCsomeone0000000000000AA', lengthSeconds: String(len) }, ...extra });
+    const { context, page } = await openWatchPage({ nativeVideo: 'abc123def45' });
+    // The predicted hold-back after a scheduled pre-roll, from the response stripped at the open.
+    const waits = await page.evaluate(() => {
+        const f = (id) => ({ responseContext: {}, playabilityStatus: { status: 'OK' }, streamingData: { adaptiveFormats: [{ itag: 248 }] },
+            videoDetails: { videoId: id, lengthSeconds: '300' } });
+        const s = window.__streamShield;
+        const strip = (id, extra) => {
+            s.setConfig({ nativeVideo: id });
+            JSON.parse(JSON.stringify(Object.assign(f(id), extra)));
+        };
+        strip('placement01', { adPlacements: [{ adPlacementRenderer: { config: { adPlacementConfig: { kind: 'AD_PLACEMENT_KIND_START' } },
+            renderer: { instreamVideoAdRenderer: { skipOffsetMilliseconds: 5000 } } } },
+        { adPlacementRenderer: { config: { adPlacementConfig: { kind: 'AD_PLACEMENT_KIND_END' } } } }] });
+        strip('slotsNoSkip', { adSlots: [{ adSlotRenderer: { fulfillmentContent: { fulfilledLayout: { playerBytesAdLayoutRenderer: {} } } } }] });
+        strip('longSkip001', { adPlacements: [{ adPlacementRenderer: { config: { adPlacementConfig: { kind: 'AD_PLACEMENT_KIND_START' } },
+            renderer: { instreamVideoAdRenderer: { skipOffsetMilliseconds: 30000 } } } }] });
+        strip('noAds000001', {});
+        s.setConfig({ nativeVideo: 'abc123def45' });
+        return { placement: s.nativePrerollWait('placement01'), slots: s.nativePrerollWait('slotsNoSkip'), long: s.nativePrerollWait('longSkip001'),
+            none: s.nativePrerollWait('noAds000001'), unknown: s.nativePrerollWait('neverSeen01') };
+    });
+    check('make-before-break: the pre-roll wait is 0.8 x the START skip offset (Flow\'s PrerollWait), at most 8 s, 0 without one',
+        waits.placement === 4000 && waits.slots === 4000 && waits.long === 8000 && waits.none === 0 && waits.unknown === 0, waits);
+
+    const prepared = await page.evaluate(async (base) => {
+        const f = (id, len) => Object.assign(JSON.parse(JSON.stringify(base)), { videoDetails: Object.assign({}, base.videoDetails, { videoId: id, lengthSeconds: String(len) }) });
+        const s = window.__streamShield;
+        const v = document.querySelector('video');
+        const p = document.getElementById('movie_player');
+        window.__loads = [];
+        // YouTube's loadVideoById starts the video by itself.
+        p.loadVideoById = function (a) { window.__loads.push(a); v.play().catch(() => {}); };
+        v.muted = false;
+        const len = Math.round(v.duration);
+        s.setConfig({ nativePrepare: 'abc123def45' });
+        const answer = s.nativePrepare('abc123def45', 2);
+        const gone = s.nativePrepare('otherVid001', 2);
+        // Its fresh response arrives while the app's config still names it native: streams kept.
+        const r = JSON.parse(JSON.stringify(f('abc123def45', len)));
+        await new Promise((res) => setTimeout(res, 500));
+        // Section 4's unmute leaves it silent.
+        v.dispatchEvent(new Event('volumechange'));
+        // The app looks every 0.5 s: the first look also seeks it to the point.
+        JSON.parse(s.nativePrepareState('abc123def45'));
+        await new Promise((res) => setTimeout(res, 500));
+        const state = JSON.parse(s.nativePrepareState('abc123def45'));
+        return { answer, gone, loads: window.__loads, kept: !!r.streamingData, paused: v.paused, muted: v.muted, at: v.currentTime,
+            state, prep: s.internals.nativeStrip().prep, hold: s.internals.nativeStrip().hold };
+    }, fresh('abc123def45', 0));
+    check('make-before-break: nativePrepare loads it at the point; another video shown is "gone"',
+        prepared.answer === 'ok' && prepared.gone === 'gone' && prepared.loads.length === 1 && prepared.loads[0].videoId === 'abc123def45' &&
+        prepared.loads[0].startSeconds === 2, prepared);
+    check("make-before-break: the prepared video's fresh response keeps its streams", prepared.kept, prepared);
+    check('make-before-break: YouTube\'s own start is paused and the sound is off until the switch',
+        prepared.paused && prepared.muted && prepared.prep.id === 'abc123def45' && prepared.prep.muted && prepared.hold.id === 'abc123def45', prepared);
+    check('make-before-break: nativePrepareState says ready at the point', prepared.state.s === 'ready' && Math.abs(prepared.state.t - 2) < 0.5 && prepared.state.rs >= 3, prepared.state);
+    // A tap on the page around it does not let YouTube's start through (the app's player plays it).
+    const box = await page.evaluate(() => { const b = document.querySelector('video').getBoundingClientRect(); return { x: b.left + 30, y: b.top + 30 }; });
+    await page.mouse.click(box.x, box.y);
+    const strict = await page.evaluate(async () => {
+        const v = document.querySelector('video');
+        await v.play().catch(() => {});
+        await new Promise((res) => setTimeout(res, 300));
+        return { paused: v.paused, muted: v.muted };
+    });
+    check('make-before-break: held strictly while it prepares (a touch on the page is not its play)', strict.paused && strict.muted, strict);
+
+    // The switch: plays from the app's position, with sound, nothing loaded again.
+    const switched = await page.evaluate(async () => {
+        const s = window.__streamShield;
+        const v = document.querySelector('video');
+        window.__bridgeLog.length = 0;
+        const answer = s.nativeSwitch('abc123def45', 2.6, true);
+        await new Promise((res) => setTimeout(res, 500));
+        return { answer, loads: window.__loads.length, playing: !v.paused, muted: v.muted, at: v.currentTime,
+            prep: s.internals.nativeStrip().prep, hold: s.internals.nativeStrip().hold, cfg: s.getConfig().nativeVideo };
+    });
+    check('make-before-break: the switch plays it from the app\'s position with sound, no second load',
+        switched.answer === 'ok' && switched.loads === 1 && switched.playing && !switched.muted && switched.at >= 2.5 &&
+        switched.prep.id === '' && switched.prep.switched === 1 && switched.hold.id === '' && switched.cfg === '', switched);
+
+    // Paused at the switch: stays paused (and muted no longer), the hold keeps YouTube's starts paused.
+    const pausedSwitch = await page.evaluate(async () => {
+        const s = window.__streamShield;
+        const v = document.querySelector('video');
+        // (Past the 1.5 s in which a play after a touch on the page counts as the user's.)
+        await new Promise((res) => setTimeout(res, 1600));
+        v.pause();
+        s.setConfig({ nativeVideo: 'abc123def45' });
+        s.nativePrepare('abc123def45', 1);
+        await new Promise((res) => setTimeout(res, 300));
+        const answer = s.nativeSwitch('abc123def45', 1, false);
+        await v.play().catch(() => {});
+        await new Promise((res) => setTimeout(res, 300));
+        return { answer, paused: v.paused, muted: v.muted, hold: s.internals.nativeStrip().hold };
+    });
+    check('make-before-break: a paused switch stays paused', pausedSwitch.answer === 'ok' && pausedSwitch.paused && !pausedSwitch.muted &&
+        pausedSwitch.hold.id === 'abc123def45', pausedSwitch);
+
+    // Cancelled (the app opened another video): it stays paused here, the sound as it was.
+    const cancelled = await page.evaluate(async () => {
+        const s = window.__streamShield;
+        const v = document.querySelector('video');
+        v.pause();
+        v.muted = false;
+        s.nativePrepare('abc123def45', 1);
+        await new Promise((res) => setTimeout(res, 200));
+        const wasMuted = v.muted;
+        const answer = s.nativePrepareCancel('abc123def45');
+        const again = s.nativePrepareCancel('abc123def45');
+        return { wasMuted, answer, again, muted: v.muted, paused: v.paused, prep: s.internals.nativeStrip().prep };
+    });
+    check('make-before-break: a cancel leaves it paused, its sound as before', cancelled.wasMuted && cancelled.answer === 'ok' &&
+        cancelled.again === 'no' && !cancelled.muted && cancelled.paused && cancelled.prep.cancelled === 1 && cancelled.prep.id === '', cancelled);
+
+    // The old hand-over while it is prepared (the app gave up deciding): nothing loaded again.
+    const viaFallback = await page.evaluate(async () => {
+        const s = window.__streamShield;
+        window.__loads = [];
+        s.nativePrepare('abc123def45', 1);
+        const before = window.__loads.length;
+        const answer = s.nativeFallback('abc123def45', 1, true);
+        await new Promise((res) => setTimeout(res, 300));
+        return { before, after: window.__loads.length, answer, playing: !document.querySelector('video').paused };
+    });
+    check('make-before-break: nativeFallback of a prepared video switches, no second load',
+        viaFallback.answer === 'ok' && viaFallback.before === 1 && viaFallback.after === 1 && viaFallback.playing, viaFallback);
+    await context.close();
+}
+{
+    // Captions for a video handed over from the app's player: selected in the page's player for
+    // that video (loadModule + setOption, as found live), YouTube's saved choice put back.
+    const { context, page } = await openWatchPage();
+    const r = await page.evaluate(async () => {
+        const s = window.__streamShield;
+        const p = document.getElementById('movie_player');
+        const calls = [];
+        let shown = {};
+        p.getPlayerResponse = () => ({ videoDetails: { videoId: 'abc123def45' }, captions: { playerCaptionsTracklistRenderer: {
+            captionTracks: [{ languageCode: 'de' }, { languageCode: 'en', kind: 'asr' }, { languageCode: 'en' }] } } });
+        p.loadModule = (m) => calls.push('load ' + m);
+        p.getOption = (m, k) => shown;
+        p.setOption = (m, k, v) => {
+            calls.push(m + ' ' + k + ' ' + JSON.stringify(v));
+            // YouTube saves the choice when a track is selected.
+            localStorage.setItem('yt-player-caption-persistence', JSON.stringify({ data: 'true', expiration: Date.now() + 1e10, creation: Date.now() }));
+            shown = { languageCode: v.languageCode, kind: v.kind };
+        };
+        const before = localStorage.getItem('yt-player-caption-persistence');
+        const answer = s.showCaptionsFor('abc123def45');
+        await new Promise((res) => setTimeout(res, 800));
+        const info = s.internals.nativeStrip().captions;
+        const after = localStorage.getItem('yt-player-caption-persistence');
+        const other = s.showCaptionsFor('otherVid001');
+        await new Promise((res) => setTimeout(res, 100));
+        return { answer, calls, before, after, info, other: s.internals.nativeStrip().captions };
+    });
+    check("captions handed over: the page's player selects the original language's hand-made track",
+        r.answer === 'waiting' && r.calls.includes('load captions') && r.calls.includes('captions track {"languageCode":"en","kind":""}') && r.info.how === 'on', r);
+    check("captions handed over: YouTube's saved choice for later videos is put back", r.after === r.before && JSON.parse(r.after).data === 'false', r);
+    check('captions handed over: another video shown gives up', r.other.how === 'gave up', r.other);
+    await context.close();
+}
+{
     // YouTube Music's reports carry no captions choice (they must not clear m.youtube's).
     const { context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45');
     await page.waitForFunction(() => window.__bridgeLog.some((e) => e[0] === 'state'));

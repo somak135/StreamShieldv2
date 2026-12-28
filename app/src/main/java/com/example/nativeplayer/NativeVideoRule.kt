@@ -179,6 +179,17 @@ object NativeFallbackRule {
         ErrorKind.OTHER -> "player error"
     }
 
+    /**
+     * The first extraction of a process waits this long (ms): NewPipe starts cold there and
+     * fetches YouTube's player script, and a cold process on slow mobile data could pass the 6 s
+     * of later ones ([NativeVideoPlayer.EXTRACT_TIMEOUT_MS]; reviewer finding 4 of release-final).
+     */
+    const val FIRST_EXTRACT_TIMEOUT_MS = 10_000L
+
+    /** How long an extraction may take before the page's player takes over ([firstInProcess]: none has succeeded yet). */
+    fun extractTimeoutMs(firstInProcess: Boolean): Long =
+        if (firstInProcess) FIRST_EXTRACT_TIMEOUT_MS else NativeVideoPlayer.EXTRACT_TIMEOUT_MS
+
     /** YouTube's bot check stopped an extraction or a renewal (pauses native extractions: NativeFallbackMemory). */
     const val BOT_CHECK = "bot check"
 
@@ -198,6 +209,9 @@ object NativeFallbackRule {
 
     /** Captions are wanted but none of the video's tracks fits ([NativeCaptionRule.pick]): the page shows YouTube's own choice. */
     const val CAPTIONS_NO_TRACK = "no fitting caption track"
+
+    /** The hand-over came for captions: the page's player shows them for that video (BrowserController.showCaptionsOnPage). */
+    fun isCaptions(cause: String): Boolean = cause == CAPTIONS || cause == CAPTIONS_EXPIRED || cause == CAPTIONS_NO_TRACK
 
     /** A fallback with [cause] is remembered for the day ([NativeFallbackMemory]): not a switch-off, nor an expired caption address. */
     fun remembered(cause: String): Boolean = cause != NativeVideoPlayer.SWITCHED_OFF && cause != CAPTIONS_EXPIRED

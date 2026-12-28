@@ -1,0 +1,124 @@
+package com.example.nativeplayer
+
+import com.example.nativeplayer.NativeSwitchRule.Action
+import com.example.nativeplayer.NativeSwitchRule.Page
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Make-before-break: which breaks prepare the page, where it waits, and when the switch happens. */
+class NativeSwitchRuleTest {
+
+    @Test
+    fun breaksWithMediaLeftPrepare() {
+        for (cause in listOf("HTTP 403", "HTTP 410", NativeFallbackRule.LIMITED, NativeFallbackRule.BOT_CHECK,
+            NativeFallbackRule.CAPTIONS, NativeFallbackRule.CAPTIONS_EXPIRED, NativeVideoPlayer.SWITCHED_OFF)) {
+            assertTrue(cause, NativeSwitchRule.prepares(cause))
+        }
+        // No buffer left, a broken decoder, the open itself, a Short, a test: today's hand-over.
+        for (cause in listOf("stall", "slow start", "decoder", "network", "HTTP 404", "slow extraction", "live",
+            NativeFallbackRule.CAPTIONS_NO_TRACK, NativeVideoPlayer.SHORT, "test: unit", "extraction: X")) {
+            assertFalse(cause, NativeSwitchRule.prepares(cause))
+        }
+    }
+
+    @Test
+    fun onlyAPlayingVideoWithItsStreamsPrepares() {
+        assertTrue(NativeSwitchRule.eligible(prepared = true, everPlayed = true, wantPlay = true, ended = false, held = false))
+        assertFalse("still extracting", NativeSwitchRule.eligible(false, true, true, false, false))
+        assertFalse("never played", NativeSwitchRule.eligible(true, false, true, false, false))
+        assertFalse("paused: nothing to bridge", NativeSwitchRule.eligible(true, true, false, false, false))
+        assertFalse("ended", NativeSwitchRule.eligible(true, true, true, true, false))
+        assertFalse("held for the network", NativeSwitchRule.eligible(true, true, true, false, true))
+    }
+
+    @Test
+    fun leadFollowsThePrerollWait() {
+        assertEquals(2_000L, NativeSwitchRule.leadMs(0L))
+        assertEquals(2_000L, NativeSwitchRule.leadMs(-1L))
+        // A short skip offset: never under the plain lead.
+        assertEquals(2_000L, NativeSwitchRule.leadMs(400L))
+        // m.youtube's usual ~4 s backoff (0.8 x a 5 s skip offset) plus the answer and first data.
+        assertEquals(5_500L, NativeSwitchRule.leadMs(4_000L))
+        assertEquals(8_000L, NativeSwitchRule.leadMs(8_000L))
+        assertEquals(8_000L, NativeSwitchRule.leadMs(60_000L))
+    }
+
+    @Test
+    fun targetStaysInsideTheNativeBuffer() {
+        // Plenty buffered: position + lead.
+        assertEquals(62_000L, NativeSwitchRule.targetMs(60_000L, 90_000L, 0L))
+        assertEquals(65_500L, NativeSwitchRule.targetMs(60_000L, 90_000L, 4_000L))
+        // Never past the buffer's end (less a margin).
+        assertEquals(62_500L, NativeSwitchRule.targetMs(60_000L, 63_000L, 4_000L))
+        // Too little buffered to bridge anything: today's hand-over.
+        assertNull(NativeSwitchRule.targetMs(60_000L, 61_000L, 0L))
+        assertNull(NativeSwitchRule.targetMs(60_000L, 59_000L, 0L))
+        // Just enough: at least the position itself.
+        assertEquals(61_000L, NativeSwitchRule.targetMs(60_000L, 61_500L, 0L))
+    }
+
+    @Test
+    fun switchesOnceTheNativePositionReachesTheReadyPage() {
+        // The page loads: wait.
+        assertEquals(Action.WAIT, NativeSwitchRule.decide(Page.LOADING, 60_000L, 62_000L, 1_000L, false, false, false).action)
+        assertEquals(Action.WAIT, NativeSwitchRule.decide(Page.STUCK, 61_000L, 62_000L, 5_000L, false, false, false).action)
+        // Ready, the native position still before the point: wait until it gets there.
+        val early = NativeSwitchRule.decide(Page.READY, 61_800L, 62_000L, 1_800L, false, false, false)
+        assertEquals(Action.WAIT, early.action)
+        assertEquals(200L, early.nextCheckMs)
+        assertEquals(250L, NativeSwitchRule.decide(Page.READY, 61_500L, 62_000L, 1_500L, false, false, false, speed = 2f).nextCheckMs)
+        assertEquals(NativeSwitchRule.CHECK_MS, NativeSwitchRule.decide(Page.READY, 50_000L, 62_000L, 1_000L, false, false, false).nextCheckMs)
+        // At the point (within a check's slack), or past it (a pre-roll's wait): switch.
+        assertEquals(Action.SWITCH, NativeSwitchRule.decide(Page.READY, 61_950L, 62_000L, 2_000L, false, false, false).action)
+        assertEquals(Action.SWITCH, NativeSwitchRule.decide(Page.READY, 66_000L, 62_000L, 6_000L, false, false, false).action)
+    }
+
+    @Test
+    fun switchesAtOnceWhenWaitingIsWorse() {
+        // The native buffer ran out (the player's error), ready or not: no second load, switch now.
+        assertEquals(Action.SWITCH_NOW, NativeSwitchRule.decide(Page.LOADING, 61_000L, 62_000L, 3_000L, false, drained = true, userActed = false).action)
+        // The user paused, played or sought: switch now, in that state.
+        assertEquals(Action.SWITCH_NOW, NativeSwitchRule.decide(Page.LOADING, 61_000L, 62_000L, 1_000L, false, false, userActed = true).action)
+        // The native player waits for data while the page is ready.
+        assertEquals(Action.SWITCH_NOW, NativeSwitchRule.decide(Page.READY, 61_000L, 62_000L, 1_000L, nativeWaiting = true, drained = false, userActed = false).action)
+        // ... but not while the page is not ready either (the watchdog or the cap decides).
+        assertEquals(Action.WAIT, NativeSwitchRule.decide(Page.LOADING, 61_000L, 62_000L, 1_000L, nativeWaiting = true, drained = false, userActed = false).action)
+        // The cap.
+        assertEquals(Action.SWITCH_NOW, NativeSwitchRule.decide(Page.LOADING, 70_000L, 62_000L, NativeSwitchRule.CAP_MS, false, false, false).action)
+    }
+
+    @Test
+    fun anotherVideoOnThePageAbandons() {
+        assertEquals(Action.ABANDON, NativeSwitchRule.decide(Page.GONE, 61_000L, 62_000L, 1_000L, false, drained = true, userActed = true).action)
+        assertEquals(Page.READY, NativeSwitchRule.pageOf("ready"))
+        assertEquals(Page.GONE, NativeSwitchRule.pageOf("gone"))
+        assertEquals(Page.STUCK, NativeSwitchRule.pageOf("stuck"))
+        assertEquals(Page.LOADING, NativeSwitchRule.pageOf(""))
+    }
+
+    @Test
+    fun pageSeeksOnlyWhenOffTheNativePosition() {
+        assertFalse(NativeSwitchRule.pageSeeks(62_000L, 62_100L))
+        assertFalse(NativeSwitchRule.pageSeeks(62_300L, 62_000L))
+        assertTrue(NativeSwitchRule.pageSeeks(62_000L, 66_000L))
+        assertTrue(NativeSwitchRule.pageSeeks(62_000L, 61_000L))
+    }
+
+    @Test
+    fun theFirstExtractionOfAProcessWaitsLonger() {
+        assertEquals(10_000L, NativeFallbackRule.extractTimeoutMs(firstInProcess = true))
+        assertEquals(NativeVideoPlayer.EXTRACT_TIMEOUT_MS, NativeFallbackRule.extractTimeoutMs(firstInProcess = false))
+        assertEquals(6_000L, NativeVideoPlayer.EXTRACT_TIMEOUT_MS)
+    }
+
+    @Test
+    fun captionCausesShowCaptionsOnThePage() {
+        assertTrue(NativeFallbackRule.isCaptions(NativeFallbackRule.CAPTIONS))
+        assertTrue(NativeFallbackRule.isCaptions(NativeFallbackRule.CAPTIONS_EXPIRED))
+        assertTrue(NativeFallbackRule.isCaptions(NativeFallbackRule.CAPTIONS_NO_TRACK))
+        assertFalse(NativeFallbackRule.isCaptions("HTTP 403"))
+    }
+}

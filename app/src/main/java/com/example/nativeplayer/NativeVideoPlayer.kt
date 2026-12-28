@@ -106,8 +106,24 @@ class NativeVideoPlayer(
         /**
          * The native player gave up on [videoId] at [positionSec]: the page's player takes over,
          * playing only if [play] (playing was wanted: a paused or closed video stays paused there).
+         * [switchAtMs] >= 0: the page's player prepared the video already ([onNativePrepare]): it
+         * plays on from there (to the millisecond) without loading anything again.
          */
-        fun onNativeFallback(videoId: String, positionSec: Int, cause: String, play: Boolean)
+        fun onNativeFallback(videoId: String, positionSec: Int, cause: String, play: Boolean, switchAtMs: Long = -1L)
+
+        /**
+         * Make-before-break ([NativeSwitchRule]): [videoId] breaks for [cause] with media left to
+         * play, so the native player plays on while the page's player loads it paused and muted a
+         * little ahead. True when the page was asked (the host then decides the switch and calls
+         * [switchOut], or [abandonPrepare] / [cancelPrepare]); false: today's hand-over at once.
+         */
+        fun onNativePrepare(videoId: String, cause: String): Boolean = false
+
+        /**
+         * While the page prepares: the switch should happen now ([why]: the user paused, played
+         * or sought; the native buffer ran out; a stall).
+         */
+        fun onNativeSwitchNow(videoId: String, why: String) {}
 
         /** The video played to its end. */
         fun onNativeEnded(videoId: String)
@@ -225,6 +241,13 @@ class NativeVideoPlayer(
     /** Double taps on the video ([NativeTapSeek]) and where a seek of them began (ms). */
     private val tapSeek = NativeTapSeek(ViewConfiguration.getDoubleTapTimeout().toLong())
     private var seekBaseMs = 0L
+
+    /**
+     * The cause of a break the page's player is preparing for while this one plays on
+     * ([NativeSwitchRule], [Host.onNativePrepare]); null: none.
+     */
+    var preparing: String? = null
+        private set
 
     val active: Boolean get() = videoId != null
 
@@ -542,6 +565,13 @@ class NativeVideoPlayer(
         p.prepare()
     }
 
+    /**
+     * Captions showed natively when the video was last handed over ([handOverNow], read by the host
+     * in [Host.onNativeFallback]): the page's player shows them for that video too.
+     */
+    var captionsWereShown = false
+        private set
+
     /** Captions show now (tests). */
     val captionsShownNow: Boolean get() = captionsShown && captions != null
 
@@ -600,7 +630,11 @@ class NativeVideoPlayer(
             }
             if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) && plan != null) {
                 // Kept in step: Media3 itself pauses on headphones unplugged or a lost audio focus.
+                val was = wantPlay
                 wantPlay = player.playWhenReady
+                // Paused while the page prepares (Media3's own pause too): the switch happens now,
+                // in that state (paused stays paused).
+                if (was != wantPlay) notifyPrepareUserAction("pause")
             }
             if (events.containsAny(Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED)) scheduleTick()
             if (events.containsAny(*ANCHOR_EVENTS)) scheduleSponsorCheck()
@@ -642,6 +676,21 @@ class NativeVideoPlayer(
 
         override fun onPlayerError(error: PlaybackException) {
             val id = videoId ?: return
+            // The page prepares the video already (make-before-break): the native buffer ran out
+            // (Media3 reports a refused load only then) or something else failed. The page is
+            // loading or ready: switch to it now, nothing is loaded again.
+            if (preparing != null) {
+                val why = errorCause(error)
+                Log.i(TAG, "Native video: $id $why while the page prepares")
+                if (why == NETWORK_CAUSE && !host.online()) {
+                    // Offline: the page could not play it either; the video waits for the network
+                    // here as usual (the host sees the preparing gone and tells the page).
+                    cancelPrepare("offline")
+                } else {
+                    host.onNativeSwitchNow(id, "the native buffer ran out ($why)")
+                    return
+                }
+            }
             // A renewal YouTube's bot check stopped: no tries again, and the cause pauses all
             // native extractions for a while (NativeFallbackMemory), as at the open.
             if (addresses?.botCheck == true) {
@@ -790,6 +839,8 @@ class NativeVideoPlayer(
             ) {
                 book.allowRenewalsAhead()
             }
+            // (While the page prepares, a stall switches to it at once: fallBack → onNativeSwitchNow;
+            // the host also switches earlier when this one waits for data and the page is ready.)
             if (NativeFallbackRule.stalled(waitingSince, System.currentTimeMillis(), host.online(), host.onlineForMs())) {
                 fallBack(id, if (everPlayed) "stall" else "slow start")
                 return
@@ -963,11 +1014,15 @@ class NativeVideoPlayer(
                     )
                 }
             }
-            val result = withTimeoutOrNull(EXTRACT_TIMEOUT_MS) { extraction.await() }
+            // The first extraction of the process gets longer (NewPipe cold, YouTube's player
+            // script still to fetch; reviewer finding 4 of release-final), later ones EXTRACT_TIMEOUT_MS.
+            val limit = NativeFallbackRule.extractTimeoutMs(firstInProcess = !extractedOnce)
+            val result = withTimeoutOrNull(limit) { extraction.await() }
+            if (result?.isSuccess == true) extractedOnce = true
             if (gen != generation || videoId != id) return@launch
             extractMs = SystemClock.elapsedRealtime() - t0
             if (result == null) {
-                Log.i(TAG, "Native video: $id extraction took over ${seconds(EXTRACT_TIMEOUT_MS)}")
+                Log.i(TAG, "Native video: $id extraction took over ${seconds(limit)}")
                 extractionFailed(id, "slow extraction")
                 return@launch
             }
@@ -1048,6 +1103,18 @@ class NativeVideoPlayer(
         val book = NativeStreamAddresses(
             id, listOf(plan.video.url, plan.audio.url), extract = renew, waitToRenewAhead = true, online = { host.online() }
         )
+        // A request refused for good (no renewal left): the page prepares now, while the buffer
+        // plays (make-before-break); Media3 would report it only once the buffer ran out.
+        book.onRefusedForGood = { code ->
+            handler.post {
+                if (gen == generation && videoId == id && addresses === book && preparing == null && !stillPending) {
+                    val cause = if (book.botCheck) NativeFallbackRule.BOT_CHECK else NativeFallbackRule.errorCause(NativeFallbackRule.ErrorKind.HTTP, code)
+                    // Only a prepare; otherwise the buffer plays out and the player's error hands
+                    // over as before.
+                    if (NativeSwitchRule.prepares(cause)) tryPrepare(id, cause)
+                }
+            }
+        }
         // A second prepare of one open (streams fetched again) lets the first book's renewals go.
         addresses?.close()
         renewedSeen = 0
@@ -1120,10 +1187,103 @@ class NativeVideoPlayer(
     /** The open's addresses now (tests). */
     internal val addressesForTests: NativeStreamAddresses? get() = addresses
 
-    private fun fallBack(id: String, cause: String) {
+    private fun fallBack(id: String, cause: String, prepare: Boolean = NativeSwitchRule.prepares(cause)) {
         if (videoId != id) return
         // A still is being copied for this fallback: it goes on once that is done.
         if (stillPending) return
+        // The page prepares the video already: another break of the same kind changes nothing;
+        // one that ends playback here (a stall, a player error) switches now (no second load).
+        if (preparing != null) {
+            if (!NativeSwitchRule.prepares(cause)) host.onNativeSwitchNow(id, cause)
+            return
+        }
+        // Media left to play (make-before-break, NativeSwitchRule): this player plays on while the
+        // page's player loads the video paused and muted a little ahead; the host switches once.
+        if (prepare && tryPrepare(id, cause)) return
+        handOverNow(id, cause, switchAtMs = -1L)
+    }
+
+    /** What the host's switch decision reads ([NativeSwitchRule]): the position, the buffer's end, waiting for data. */
+    data class PrepareInputs(val positionMs: Long, val bufferedMs: Long, val waiting: Boolean, val wantPlay: Boolean, val speed: Float)
+
+    /** Now (null: no prepared player; tests: [prepareInputsForTests]). */
+    fun prepareInputs(): PrepareInputs? {
+        prepareInputsForTests?.let { return it() }
+        val p = playerOrNull ?: return null
+        if (plan == null) return null
+        return PrepareInputs(
+            p.currentPosition, p.bufferedPosition,
+            waiting = p.playbackState == Player.STATE_BUFFERING || p.playbackState == Player.STATE_IDLE,
+            wantPlay = wantPlay, speed = p.playbackParameters.speed
+        )
+    }
+
+    /** The page may prepare [id] while this player plays on ([NativeSwitchRule.eligible] and the host agrees). */
+    private fun tryPrepare(id: String, cause: String): Boolean {
+        val p = playerOrNull
+        val testInputs = prepareInputsForTests
+        val ok = if (testInputs != null) testInputs() != null else NativeSwitchRule.eligible(
+            prepared = plan != null && p != null, everPlayed = everPlayed, wantPlay = wantPlay,
+            ended = p?.playbackState == Player.STATE_ENDED, held = netHeldSince != 0L
+        ) && p != null && p.bufferedPosition - p.currentPosition >= NativeSwitchRule.MIN_AHEAD_MS
+        if (!ok || !host.onNativePrepare(id, cause)) return false
+        preparing = cause
+        val line = "fell back: $cause" + (plan?.let { " (${it.label})" } ?: "") +
+            " after ${seconds(SystemClock.elapsedRealtime() - openedAt)}, the page prepares while this plays on"
+        Log.i(TAG, "Native video: $id $line, at ${positionMs() / 1000}s")
+        if (cause != SWITCHED_OFF) NativeVideoStats.fellBack(cause, line)
+        return true
+    }
+
+    /**
+     * The host's switch: the page's player has the video prepared ([preparing]); this player
+     * stops (the still of its last frame over the page when [pageFrame] is false and the picture
+     * is seen) and the host has the page play on from the position to the millisecond. False: not
+     * preparing (nothing done).
+     */
+    fun switchOut(pageFrame: Boolean): Boolean {
+        val id = videoId ?: return false
+        val cause = preparing ?: return false
+        preparing = null
+        handOverNow(id, cause, switchAtMs = 0L, withStill = !pageFrame, counted = true)
+        return true
+    }
+
+    /**
+     * The page could not prepare (it answered otherwise, too little buffered by then): today's
+     * hand-over now, the page's player loading the video at the position.
+     */
+    fun abandonPrepare(why: String) {
+        val id = videoId ?: return
+        val cause = preparing ?: return
+        preparing = null
+        Log.i(TAG, "Native video: $id the page could not prepare ($why): handed over now")
+        handOverNow(id, cause, switchAtMs = -1L, counted = true)
+    }
+
+    /** The page shows another video: nothing to switch to, this player plays on (its next break hands over again). */
+    fun cancelPrepare(why: String) {
+        val id = videoId ?: return
+        if (preparing == null) return
+        preparing = null
+        Log.i(TAG, "Native video: $id preparing ends ($why), plays on")
+    }
+
+    /** The user (or Media3: a lost audio focus) paused, played or sought while the page prepares. */
+    private fun notifyPrepareUserAction(what: String) {
+        val id = videoId ?: return
+        if (preparing == null) return
+        handler.post { if (videoId == id && preparing != null) host.onNativeSwitchNow(id, "the user's $what") }
+    }
+
+    /**
+     * The hand-over itself: logged and counted (unless the page prepared it, counted at its
+     * start), the still copied, this player stopped, the host told. [switchAtMs] >= 0: the page
+     * prepared the video, the host switches at the position read here (ms; the value passed is
+     * only a marker). [counted]: logged and counted at the preparing's start already.
+     */
+    private fun handOverNow(id: String, cause: String, switchAtMs: Long, withStill: Boolean = true, counted: Boolean = false) {
+        val prepared = switchAtMs >= 0L
         // Only the position of this video's own media: before its streams the player holds nothing
         // (or the last video's end), so the open's time (or a time asked for since) is the point.
         // (No player with streams: unit tests prepare none, preparedForTests; the asked time then.)
@@ -1133,12 +1293,14 @@ class NativeVideoPlayer(
                 prepared = plan != null && player != null, positionMs = player?.currentPosition ?: 0L, openStartSec = (pendingStartMs / 1000L).toInt()
             )
         }
-        val position = point()
+        val position = if (prepared) ((prepareInputs()?.positionMs ?: positionMs()) / 1000L).toInt() else point()
         // Playing wanted, or not: a paused (or closed) video stays paused on the page's player
         // (review of round 2, life-1: loadVideoById started it there by itself).
         val play = wantPlay
         val after = " after ${seconds(SystemClock.elapsedRealtime() - openedAt)}"
-        if (cause == SHORT) {
+        if (counted) {
+            Log.i(TAG, "Native video: $id " + (if (prepared) "switches to the page's player" else "to the page's player") + "$after, at ${position}s" + if (play) "" else ", paused")
+        } else if (cause == SHORT) {
             // A Short found after the start (the library, NewPipe or YouTube's /shorts/ answer):
             // it belongs on the page, nothing failed, so it is not counted as a fallback (final
             // review of 28 Dec 2026, finding 5). The hand-over itself is the same.
@@ -1160,13 +1322,17 @@ class NativeVideoPlayer(
                 // Read again: the video went on playing while the still was copied (up to
                 // STILL_COPY_MAX_MS), and a pause tapped meanwhile must reach the page (review of
                 // release-final, finding 2).
-                val at = point()
+                // The prepared page plays on from here, to the millisecond.
+                val switchMs = if (prepared) (prepareInputs()?.positionMs ?: positionMs()).coerceAtLeast(0L) else -1L
+                val at = if (prepared) (switchMs / 1000L).toInt() else point()
                 val playNow = wantPlay
                 if (at != position || playNow != play) {
                     Log.i(TAG, "Native video: $id handed over at ${at}s" + if (playNow) "" else ", paused")
                 }
+                // Captions showed here: the page's player shows them too (read by the host now).
+                captionsWereShown = captionsShown && captions != null
                 stop()
-                host.onNativeFallback(id, at, cause, playNow)
+                host.onNativeFallback(id, at, cause, playNow, switchMs)
             } else {
                 // Let go meanwhile (another video): nothing to cover.
                 clearStill()
@@ -1174,7 +1340,7 @@ class NativeVideoPlayer(
         }
         // The last frame stays over the page while its player takes over: copied first, while the
         // surface still holds it (the player's stop and the view going away release it).
-        if (cause == SHORT || !takeStill(id, handOver)) handOver()
+        if (cause == SHORT || !withStill || !takeStill(id, handOver)) handOver()
     }
 
     /**
@@ -1249,9 +1415,9 @@ class NativeVideoPlayer(
      * Test builds' forced fallback (NativeTestFallback), a Short the library knows ([SHORT]) and
      * the experiment switched off ([SWITCHED_OFF]): false when no video is native now.
      */
-    fun forceFallback(cause: String): Boolean {
+    fun forceFallback(cause: String, prepare: Boolean = NativeSwitchRule.prepares(cause)): Boolean {
         val id = videoId ?: return false
-        fallBack(id, cause)
+        fallBack(id, cause, prepare)
         return true
     }
 
@@ -1259,6 +1425,7 @@ class NativeVideoPlayer(
     fun stop() {
         generation++
         stillPending = false
+        preparing = null
         job?.cancel()
         job = null
         handler.removeCallbacks(tick)
@@ -1307,6 +1474,7 @@ class NativeVideoPlayer(
     fun play() {
         if (!active) return
         userPaused = false
+        if (!wantPlay) notifyPrepareUserAction("play")
         wantPlay = true
         // Waiting to try again after a network error, online: the user's play tries now.
         if (netHeldSince != 0L && !netOffline && host.online()) {
@@ -1335,6 +1503,7 @@ class NativeVideoPlayer(
     fun pause(user: Boolean = true) {
         if (!active) return
         if (user) userPaused = true
+        if (wantPlay) notifyPrepareUserAction("pause")
         wantPlay = false
         if (plan != null) playerOrNull?.pause()
         if (controls.visibility == View.VISIBLE) updateControls()
@@ -1351,6 +1520,8 @@ class NativeVideoPlayer(
     fun seekTo(ms: Long) {
         if (!active) return
         val target = ms.coerceAtLeast(0L)
+        // Sought while the page prepares: the switch happens now, at the new place.
+        notifyPrepareUserAction("seek")
         // No media yet (still extracting): kept for prepare, or the time asked for was lost.
         if (plan == null) {
             pendingStartMs = target
@@ -1447,6 +1618,13 @@ class NativeVideoPlayer(
          */
         const val EXTRACT_TIMEOUT_MS = 6_000L
 
+        /**
+         * An extraction has succeeded in this process: later ones get [EXTRACT_TIMEOUT_MS], the
+         * first the longer [NativeFallbackRule.FIRST_EXTRACT_TIMEOUT_MS] (FreshAppSingletons resets it).
+         */
+        @Volatile
+        var extractedOnce = false
+
         /** A still not copied within this long is given up: the fallback goes on without it (ms). */
         const val STILL_COPY_MAX_MS = 300L
 
@@ -1525,6 +1703,14 @@ class NativeVideoPlayer(
          * hands the media source here (the open's addresses, check ahead and renewals run as in the
          * app). Null in the app.
          */
+        /**
+         * Unit tests only (FreshAppSingletons resets it): stands in for the prepared player's
+         * position, buffer and waiting ([prepareInputs]; null from it: not eligible), so the host's
+         * make-before-break can be tested without an ExoPlayer.
+         */
+        @Volatile
+        var prepareInputsForTests: (() -> PrepareInputs?)? = null
+
         @Volatile
         var preparedForTests: ((source: androidx.media3.exoplayer.source.MediaSource) -> Unit)? = null
 
