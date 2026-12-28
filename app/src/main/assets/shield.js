@@ -4997,7 +4997,9 @@
     // average bitrate from the player response. Checked over CDP on the emulator on Wi-Fi (27 Dec
     // 2026): Opus 251 (~138 kbps on that song), also with the picture lowered to 144p, so the app
     // does not change YouTube Music's audio formats. Read at most every 10 s (and while not yet
-    // known), not on every state report.
+    // known), not on every state report. A read that fails for the same song (no afmt while the
+    // player reloads, its docid a moment behind) keeps the last value read for it: only another
+    // song clears it (the state report would flip to '' and back, an extra report each time).
     var MUSIC_AUDIO_EVERY_MS = 10000;
     var musicAudio = { id: '', at: 0, value: '' };
 
@@ -5007,15 +5009,17 @@
         if (!id) return '';
         var now = Date.now();
         if (id === musicAudio.id && musicAudio.value && now - musicAudio.at < MUSIC_AUDIO_EVERY_MS) return musicAudio.value;
-        musicAudio.id = id;
+        if (id !== musicAudio.id) {
+            musicAudio.id = id;
+            musicAudio.value = '';
+        }
         musicAudio.at = now;
-        musicAudio.value = '';
         var p = hookedPlayer || findPlayer();
         try {
             var stats = p && typeof p.getVideoStats === 'function' ? p.getVideoStats() : null;
-            if (stats && stats.docid && String(stats.docid) !== id) return '';
+            if (stats && stats.docid && String(stats.docid) !== id) return musicAudio.value;
             var itag = stats && stats.afmt ? String(stats.afmt) : '';
-            if (!itag) return '';
+            if (!itag) return musicAudio.value;
             var codec = '', kbps = 0;
             var pr = typeof p.getPlayerResponse === 'function' ? p.getPlayerResponse() : null;
             var formats = (pr && pr.streamingData && pr.streamingData.adaptiveFormats) || [];
@@ -5685,8 +5689,9 @@
             stallAt: stallSince,
             up: userPaused,
             // Video quality (Diagnostics): what this page asked for ('' left to YouTube), whether
-            // that is the lowest while only the sound plays, YouTube's quality now ('' where the
-            // app leaves quality alone: YouTube Music, Shorts) and waits after a switch.
+            // that is the lowest while only the sound plays, YouTube's quality now (also YouTube
+            // Music's while its player holds a song, musicQualityPage; '' where the app leaves
+            // quality alone: the Shorts tab, pages without a video) and waits after a switch.
             qAsk: quality.asked,
             qLow: quality.low,
             qNow: qualityPage() ? qualityNow(hookedPlayer || findPlayer()) : '',

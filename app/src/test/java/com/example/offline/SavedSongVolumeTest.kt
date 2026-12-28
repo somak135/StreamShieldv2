@@ -92,8 +92,10 @@ class SavedSongVolumeTest {
         cache.putForTests(song(0), files[0], loudnessDb = 6.0)
         cache.putForTests(song(1), files[1])
         val items = (0..1).map { assertNotNull(cache.item(ids[it])); cache.item(ids[it])!! }
-        // A download of the user's own (not a saved song), with no levelling.
-        val own = items[0].copy(id = "own-1", videoId = ids[2], origin = com.example.data.OfflineOrigin.MANUAL.name, location = files[2].absolutePath)
+        // A download of the user's own of song 0, which the cache also holds (levelled at 6 dB):
+        // only the origin keeps it at volume 1.
+        val own = items[0].copy(id = "own-1", origin = com.example.data.OfflineOrigin.MANUAL.name, location = files[2].absolutePath)
+        assertNotNull(cache.levelling(own.videoId))
 
         activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val player = OfflinePlayerController(activity!!.get(), vm).also { controller = it }.player
@@ -111,7 +113,7 @@ class SavedSongVolumeTest {
         settle({ player.volume == SongLoudness.volumeFor(3.0) }, maxMs = 2_000)
         assertEquals(SongLoudness.volumeFor(3.0), player.volume, 0.0001f)
 
-        // The user's own download plays at 1.
+        // The user's own download plays at 1, though the cache holds the same song levelled.
         player.seekTo(2, 0L)
         settle({ player.volume == 1f }, maxMs = 2_000)
         assertEquals(1f, player.volume, 0.0001f)

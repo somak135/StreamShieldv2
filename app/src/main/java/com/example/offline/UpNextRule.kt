@@ -9,7 +9,9 @@ import com.example.data.NetworkKind
  *   counted), so skipping through songs saves nothing;
  * - [UpNextCache.WINDOW] (4) songs ahead on Wi-Fi, [MOBILE_AHEAD] (3) on mobile data (the owner:
  *   "keep the count 3"). Songs already saved further ahead stay (a move from Wi-Fi to mobile data
- *   deletes nothing it already fetched); only fetching stops at 3.
+ *   deletes nothing it already fetched); only fetching stops at 3. A 4th song still being fetched
+ *   at the move stops, and its bytes are kept: its fetch goes on from them later (back on Wi-Fi,
+ *   or once it is 3 ahead), so nothing fetched is fetched twice.
  */
 object UpNextRule {
     const val LISTEN_FIRST_MS = 30_000L

@@ -69,6 +69,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -1529,11 +1530,17 @@ private fun DiagnosticsCard(
     nativeVideoLine: String? = null,
     nativeVideoLast: String = ""
 ) {
+    // Read once each time the page shows, off the main thread: TrafficStats asks Android's network
+    // stats service (a binder call on Android 12 and later), and this card recomposes at every
+    // change of its numbers (the saved songs' while they are fetched, the video's state).
+    val dataUsage by produceState<String?>(null) {
+        value = withContext(Dispatchers.IO) { com.example.diagnostics.DataUsage.line() }
+    }
     val items = diagnosticItems(
         lastStart, pipStats, tapFixes, autoplay, upNext, fallback, recStats, askTrace, recentBlocked, sync, crashes,
         botChecks = botChecks, quality = qualityLine, sponsor = sponsor, subscriptions = subscriptions,
         lyrics = lyricsLine, backgroundSongs = backgroundSongsLine, musicAudio = musicAudioLine,
-        dataUsage = com.example.diagnostics.DataUsage.line(),
+        dataUsage = dataUsage,
         nativeVideo = nativeVideoLine, nativeVideoLast = nativeVideoLast
     )
     val clipboard = LocalClipboardManager.current

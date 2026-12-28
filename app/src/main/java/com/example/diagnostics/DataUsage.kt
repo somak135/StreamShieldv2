@@ -21,7 +21,8 @@ import java.util.concurrent.atomic.AtomicLong
  *   smart downloads, the songs "Keep next songs ready" saves, download thumbnails), counted as the
  *   bytes are read, so a stopped or failed download counts what it fetched. Response headers are
  *   not counted here (they fall into "pages and the rest"; a few hundred bytes per request).
- * - The line is read when Diagnostics is drawn; it does not tick while the page stays open.
+ * - The line is read once each time Diagnostics shows, off the main thread (TrafficStats asks
+ *   Android's network stats service); it does not tick while the page stays open.
  * - Pages and the rest: everything else the app's process received since it started
  *   (TrafficStats for the app's uid, less the app downloads): mostly the YouTube and YouTube Music
  *   pages (WebView fetches in the app's process), plus the app's smaller requests (lists, feeds,
@@ -90,7 +91,12 @@ object DataUsage {
         return if (mb < 10) String.format(Locale.US, "%.1f MB", mb) else String.format(Locale.US, "%.0f MB", mb)
     }
 
-    private fun uidRx(): Long = try {
+    /** Reads the app's received bytes from Android (tests put their own to see where it is read). */
+    @Volatile internal var uidRxReader: () -> Long = ::readUidRx
+
+    private fun uidRx(): Long = uidRxReader()
+
+    private fun readUidRx(): Long = try {
         TrafficStats.getUidRxBytes(Process.myUid()).let { if (it == TrafficStats.UNSUPPORTED.toLong()) -1L else it }
     } catch (_: Exception) {
         -1L

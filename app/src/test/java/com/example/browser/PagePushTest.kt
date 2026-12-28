@@ -5,17 +5,23 @@ import com.example.ui.settle
 import org.junit.Rule
 import android.webkit.ValueCallback
 import android.webkit.WebView
+import com.example.data.ShieldPreferencesState
 import com.example.data.WebVideoState
+import com.example.engine.AdBlockShieldEngine
 import com.example.engine.ReturnDislikeClient
 import com.example.ui.AppTab
+import com.example.ui.PlaybackSource
 import com.example.ui.StreamShieldViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import org.json.JSONObject
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -91,6 +97,65 @@ class PagePushTest {
         assertNotNull("count looked up", vm.playerDislikes.value)
         settle({ ScriptLogWebView.scripts.contains(call) }, maxMs = 2_000)
         assertTrue(ScriptLogWebView.scripts.filter { "setDislikes" in it }.toString(), ScriptLogWebView.scripts.contains(call))
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> StreamShieldViewModel.flow(name: String): MutableStateFlow<T> =
+        StreamShieldViewModel::class.java.getDeclaredField(name).apply { isAccessible = true }.get(this) as MutableStateFlow<T>
+
+    /** Every config pushed to the player page so far (setConfig calls), oldest first. */
+    private fun pushedConfigs(): List<JSONObject> = synchronized(ScriptLogWebView.scripts) {
+        ScriptLogWebView.scripts.filter { "setConfig(" in it }
+            .map { JSONObject(it.substringAfter("setConfig(").removeSuffix(";").removeSuffix(")")) }
+    }
+
+    /**
+     * "Play saved songs in the background": the song at whose end the app's player takes over
+     * reaches the page (`endHold`), and at the switch the page is held (`hold`) with the end hold
+     * let go, in one config or with the hold first, never the end let go before the hold.
+     */
+    @Test
+    fun `end hold reaches the page`() {
+        val (vm, _) = harness.newViewModelAndController()
+        vm.flow<String>("_pageEndHold").value = "songAAAAAA1"
+        settle({ pushedConfigs().any { it.optString("endHold") == "songAAAAAA1" } }, maxMs = 1_000)
+        val armed = pushedConfigs().last()
+        assertEquals(armed.toString(), "songAAAAAA1", armed.getString("endHold"))
+        assertFalse(armed.getBoolean("hold"))
+
+        // The switch: the source first, then the end hold let go (as startBackgroundSongs does).
+        val before = pushedConfigs().size
+        vm.flow<PlaybackSource>("_playbackSource").value = PlaybackSource.OFFLINE
+        vm.flow<String>("_pageEndHold").value = ""
+        settle({ pushedConfigs().lastOrNull()?.optString("endHold") == "" }, maxMs = 1_000)
+        val after = pushedConfigs().drop(before)
+        assertTrue(after.toString(), after.isNotEmpty())
+        assertTrue(after.toString(), after.all { it.getBoolean("hold") })
+        assertEquals("", after.last().getString("endHold"))
+    }
+
+    /** The page woken before the last saved song ends is kept running though it has no web media. */
+    @Test
+    fun `page wake keeps the page alive`() {
+        val (vm, controller) = harness.newViewModelAndController()
+        assertTrue(vm.preferences.value.backgroundPlayEnabled)
+        settle(maxMs = 100)
+        assertFalse("nothing loaded: left to Chromium", controller.webView.keepAlive)
+        vm.flow<Boolean>("_playerPageWake").value = true
+        settle({ controller.webView.keepAlive }, maxMs = 1_000)
+        assertTrue(controller.webView.keepAlive)
+        vm.flow<Boolean>("_playerPageWake").value = false
+        settle({ !controller.webView.keepAlive }, maxMs = 1_000)
+        assertFalse(controller.webView.keepAlive)
+    }
+
+    @Test
+    fun `only the player page gets the end hold`() {
+        val prefs = ShieldPreferencesState()
+        assertEquals("songAAAAAA1", JSONObject(AdBlockShieldEngine.configJson(prefs, inPip = false, endHold = "songAAAAAA1")).getString("endHold"))
+        for (role in listOf("browse", "shorts")) {
+            assertEquals(role, "", JSONObject(AdBlockShieldEngine.configJson(prefs, inPip = false, role = role, endHold = "songAAAAAA1")).getString("endHold"))
+        }
     }
 }
 
