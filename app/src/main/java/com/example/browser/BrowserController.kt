@@ -215,9 +215,13 @@ class BrowserController(
     /**
      * A handover waiting for the network: [play] whether playing was wanted (a paused or closed
      * video stays paused on the page), [since] when it began to wait (ms since 1970: reported as
-     * the video's wait for data, [routeReport]).
+     * the video's wait for data, [routeReport]); [shown] the last state the app was given for it
+     * (a pause or play while it waits is shown at once from it: the stripped offline page may send
+     * no report of its own, [handoverWanted]).
      */
-    private class HandoverWaiting(val videoId: String, val atSec: Int, val cause: String, var play: Boolean, val since: Long)
+    private class HandoverWaiting(val videoId: String, val atSec: Int, val cause: String, var play: Boolean, val since: Long) {
+        var shown: WebVideoState? = null
+    }
     /**
      * A video the native player gave up while paused that the app loads in the page again
      * (config.nativePaused; the 'no' answer and the watch's reload): the new page keeps it paused
@@ -401,8 +405,10 @@ class BrowserController(
         // unless it is that video opened again (a History row, a card) while the page still brings
         // it to the point: its guard and watch go on (review of round 2, life-7), as in [load]. A
         // time asked for (a Continue card, a timed link) is the user's, and ends them.
+        // Kept, the open is the user's play (verifier of the round 2 fixes, M3): a paused handover
+        // is not loaded paused for it, nor handed over paused once the network is back.
         val openedId = extractYouTubeVideoId(url)
-        if (!handedOver(openedId) || (seekIfShown && ResumeRule.hasStartTime(url))) endHandover()
+        if (!handedOver(openedId) || (seekIfShown && ResumeRule.hasStartTime(url))) endHandover() else handoverWanted(true)
         stopNative()
         decideNative(url, nativeOn)
         openFallback.cancel()
@@ -646,6 +652,12 @@ class BrowserController(
         mainHandler.postDelayed(handoverCheck, NativeHandoverWatch.CHECK_MS)
     }
 
+    /** [state] of a handover waiting for the network as the app shows it: playing (if wanted) and waiting at the point. */
+    private fun waitingState(w: HandoverWaiting, state: WebVideoState): WebVideoState = state.copy(
+        positionSec = w.atSec, isPlaying = w.play, ended = false, stallAt = if (w.play) w.since else 0L,
+        anchorMs = -1L, anchorRate = 0f
+    )
+
     /** A handover is over for the app (another video opened, the user sought): guard and watch end. */
     private fun endHandover() {
         nativeHandover.clear()
@@ -830,10 +842,7 @@ class BrowserController(
             // did, playing (if wanted) and waiting for data at the point (review of round 2, life-4).
             nativeHandoverWaiting?.takeIf { it.videoId == state.videoId }?.let { w ->
                 if (verdict == com.example.nativeplayer.NativeHandover.Verdict.DROP) return null
-                return state.copy(
-                    positionSec = w.atSec, isPlaying = w.play, ended = false, stallAt = if (w.play) w.since else 0L,
-                    anchorMs = -1L, anchorRate = 0f
-                )
+                return waitingState(w, state).also { w.shown = it }
             }
             return when (verdict) {
                 com.example.nativeplayer.NativeHandover.Verdict.PASS -> state
@@ -1303,7 +1312,11 @@ class BrowserController(
      * the paused start of a page loaded from now on (config.nativePaused).
      */
     private fun handoverWanted(play: Boolean?) {
-        nativeHandoverWaiting?.let { w -> w.play = play ?: !w.play }
+        nativeHandoverWaiting?.let { w ->
+            w.play = play ?: !w.play
+            // Shown at once (verifier of the round 2 fixes, M2): the page may not report again.
+            w.shown?.let { viewModel.onVideoState(waitingState(w, it).also { s -> w.shown = s }) }
+        }
         handoverWatch?.let { w -> w.play = play ?: !w.play }
         if (play != false) _nativePaused.value = ""
     }

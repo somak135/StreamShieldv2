@@ -740,12 +740,15 @@ class NativeVideoPlayer(
         // The open's addresses, renewed when YouTube serves them only for the first minute
         // (NativeStreamAddresses): the data sources read them from here. The check ahead renews
         // only once the video has played a while (the tick: NativePlaybackRule.renewAheadNow).
-        val book = NativeStreamAddresses(id, listOf(plan.video.url, plan.audio.url), extract = renew, waitToRenewAhead = true)
+        val book = NativeStreamAddresses(
+            id, listOf(plan.video.url, plan.audio.url), extract = renew, waitToRenewAhead = true, online = { host.online() }
+        )
         // A second prepare of one open (streams fetched again) lets the first book's renewals go.
         addresses?.close()
         renewedSeen = 0
         addresses = book
         preparedAtMs = pendingStartMs
+        if (NativePlaybackRule.renewAheadAtOnce(preparedAtMs)) book.allowRenewalsAhead()
         val factory = sourceFactory(client, book)
         val source = MergingMediaSource(
             /* adjustPeriodTimeOffsets = */ true,
@@ -881,6 +884,12 @@ class NativeVideoPlayer(
         if (netHeldSince != 0L && !netOffline && host.online()) {
             retryNow()
             return
+        }
+        // Held, and offline again since the network came back while it was paused (verifier of the
+        // round 2 fixes, M1): it waits for the network, so its return tries ([onNetworkBack]).
+        if (netHeldSince != 0L && !host.online() && !netOffline) {
+            netOffline = true
+            host.onNativeChanged()
         }
         val p = playerOrNull ?: return
         if (plan == null) return   // still extracting: prepare starts it

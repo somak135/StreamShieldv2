@@ -243,10 +243,19 @@ object NativePlaybackRule {
      * reaches the limited minute (review finding data-5; it renewed at once, whether or not the
      * video would play). With the player's 40 s read ahead its loader crosses the minute at about
      * 0:20, which leaves 15 s for up to three renewals 3 s apart; a refusal of the player's own
-     * request meanwhile renews at once (and a start past the minute renews there).
+     * request meanwhile renews at once and lets the check ahead renew too
+     * ([NativeStreamAddresses.renew]).
+     *
+     * Streams that start past the first minute (a resume from History or Continue, a link with a
+     * time) may renew ahead at once ([renewAheadAtOnce]): a limited extraction cannot play a second
+     * there, so waiting for play would leave only the player's own [NativeStreamAddresses.PLAYER_RENEWALS]
+     * (verifier of the round 2 fixes, P1: fallbacks of such opens rose from about 1.6 % to 4 %).
      */
     fun renewAheadNow(everPlayed: Boolean, positionMs: Long, startMs: Long): Boolean =
-        everPlayed && positionMs - startMs >= RENEW_AHEAD_AFTER_MS
+        renewAheadAtOnce(startMs) || (everPlayed && positionMs - startMs >= RENEW_AHEAD_AFTER_MS)
+
+    /** Streams starting at [startMs] (ms of the video) are past the limited first minute: see [renewAheadNow]. */
+    fun renewAheadAtOnce(startMs: Long): Boolean = startMs >= NativeAddressRule.TRIAL_S * 1_000L
 
     /** See [renewAheadNow] (ms of the video). */
     const val RENEW_AHEAD_AFTER_MS = 5_000L

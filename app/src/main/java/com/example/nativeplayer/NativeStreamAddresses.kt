@@ -55,9 +55,18 @@ class NativeStreamAddresses(
     private val runner: java.util.concurrent.Executor = RUNNER,
     /**
      * The check ahead renews only once [allowRenewalsAhead] is called (the player: once the video
-     * has played a few seconds, [NativeVideoPlayer]); false: at once (tests).
+     * has played a few seconds, or at once for streams starting past the first minute,
+     * NativePlaybackRule.renewAheadNow) or the player's own request was refused ([renew]); false:
+     * at once (tests).
      */
-    waitToRenewAhead: Boolean = false
+    waitToRenewAhead: Boolean = false,
+    /**
+     * Android reports a working network (any thread). A renewal whose extraction failed while it
+     * does not counts as no network whatever the error's type (NewPipe may wrap a network failure).
+     */
+    private val online: () -> Boolean = { true },
+    /** How long a request waits for a renewal (ms; [RENEW_WAIT_S], shorter in tests). */
+    private val renewWaitMs: Long = RENEW_WAIT_S * 1_000L
 ) {
     /** What a renewal after a refusal gave ([renew]). */
     sealed class Renewed {
@@ -66,11 +75,17 @@ class NativeStreamAddresses(
 
         /**
          * None: no renewals left, the open ended, the fresh extraction lacks the same file, or the
-         * wait ended (a thread interrupted: Media3 cancels a load that way; or [RENEW_WAIT_S]).
+         * wait ended by a thread interrupted (Media3 cancels a load that way).
          */
         object None : Renewed()
 
-        /** The extraction got no answer ([error]): a network matter; not counted against the budget. */
+        /**
+         * The extraction got no answer ([error]: an IOException, or any failure while offline): a
+         * network matter, not counted against the budget. Also a renewal still running after
+         * [RENEW_WAIT_S] (a network still settling hangs connects; verifier of the round 2 fixes,
+         * P4): the request ends as a network error, which the player tries again once the renewal
+         * is in, rather than reading the refused address with the other user agent and falling back.
+         */
         data class NoNetwork(val error: IOException) : Renewed()
 
         /** YouTube's bot check stopped the extraction: no more renewals for this open. */
@@ -178,6 +193,9 @@ class NativeStreamAddresses(
             val now = current[key]
             if (now != null && now != refused) return Renewed.Address(now)
             val running = renewing
+            // The player's own request was refused: the video is at the limited part now, so the
+            // check ahead may renew too (it waits for play otherwise: NativePlaybackRule.renewAheadNow).
+            if (forPlayer) aheadAllowed.countDown()
             if (running != null) {
                 if (forPlayer) running.playerWaits = true
                 r = running
@@ -191,7 +209,7 @@ class NativeStreamAddresses(
             }
         }
         try {
-            if (!r.done.await(RENEW_WAIT_S, TimeUnit.SECONDS)) return Renewed.None
+            if (!r.done.await(renewWaitMs, TimeUnit.MILLISECONDS)) return Renewed.NoNetwork(IOException("renewal took over $renewWaitMs ms"))
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             return Renewed.None
@@ -213,9 +231,9 @@ class NativeStreamAddresses(
                         botCheck = true
                         r.outcome = Renewed.BotCheck
                     }
-                    e is IOException -> {
+                    e is IOException || !online() -> {
                         // No answer: the network, not the addresses. Not counted.
-                        r.outcome = Renewed.NoNetwork(e)
+                        r.outcome = Renewed.NoNetwork(e as? IOException ?: IOException(e))
                         synchronized(lock) {
                             renewals = (renewals - 1).coerceAtLeast(0)
                             if (r.forPlayer) playerRenewals = (playerRenewals - 1).coerceAtLeast(0)

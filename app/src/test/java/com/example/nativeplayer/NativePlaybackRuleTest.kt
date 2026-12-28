@@ -132,6 +132,11 @@ class NativePlaybackRuleTest {
         // From where the streams started (a resume at 0:40).
         assertFalse(NativePlaybackRule.renewAheadNow(true, 42_000L, 40_000L))
         assertTrue(NativePlaybackRule.renewAheadNow(true, 45_000L, 40_000L))
+        // Verifier P1: streams starting past the first minute renew ahead at once, played or not.
+        assertTrue(NativePlaybackRule.renewAheadNow(false, 150_000L, 150_000L))
+        assertTrue(NativePlaybackRule.renewAheadAtOnce(60_000L))
+        assertFalse(NativePlaybackRule.renewAheadAtOnce(59_999L))
+        assertFalse(NativePlaybackRule.renewAheadNow(false, 59_000L, 59_000L))
     }
 
     @Test

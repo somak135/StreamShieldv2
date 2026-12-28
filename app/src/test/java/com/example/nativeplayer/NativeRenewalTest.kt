@@ -364,6 +364,44 @@ class NativeRenewalTest {
         assertEquals(address(251, "fresh"), book.renewAfterRefusal(audio))
     }
 
+    /**
+     * Verifier of the round 2 fixes, P4 (data-2 partly): an extraction failing offline with an
+     * error that is not an IOException, and a renewal slower than the wait, end as network errors
+     * (not "HTTP 403" after the other user agent), and the failure offline is not counted.
+     */
+    @Test
+    fun aSlowOrOfflineRenewalIsANetworkError() {
+        val audio = address(251, "limited")
+        val offline = java.util.concurrent.atomic.AtomicBoolean(true)
+        val book = NativeStreamAddresses("abcdefghijk", listOf(audio), extract = {
+            if (offline.get()) throw IllegalStateException("wrapped network failure")
+            listOf(address(251, "fresh"))
+        }, online = { !offline.get() })
+        repeat(NativeStreamAddresses.MAX_RENEWALS + 1) {
+            assertTrue(book.renew(audio) is NativeStreamAddresses.Renewed.NoNetwork)
+        }
+        offline.set(false)
+        assertEquals("not counted", address(251, "fresh"), book.renewAfterRefusal(audio))
+        // Slower than the wait: the read ends as a network error, one refused request (no other agent).
+        val gate = CountDownLatch(1)
+        val slow = NativeStreamAddresses("abcdefghijk", listOf(audio), extract = {
+            gate.await(20, TimeUnit.SECONDS)
+            listOf(address(251, "fresh"))
+        }, renewWaitMs = 200L)
+        seen.clear()
+        try {
+            readAll(ChunkedStreamDataSource(client, slow), audio, from = 3_000_000L)
+            fail("read while the renewal runs")
+        } catch (e: HttpDataSource.InvalidResponseCodeException) {
+            fail("ended as HTTP ${e.responseCode}, not as a network error")
+        } catch (e: HttpDataSource.HttpDataSourceException) {
+            assertEquals(androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, e.reason)
+        } finally {
+            gate.countDown()
+        }
+        assertEquals(1, seen.size)
+    }
+
     private class ReCaptchaException : Exception("confirm you're not a bot")
 
     /**
@@ -425,6 +463,23 @@ class NativeRenewalTest {
         t2.join(5_000)
         assertEquals(NativeStreamAddresses.Ahead.UNKNOWN, ahead)
         assertEquals(1, extractions.get())
+    }
+
+    /**
+     * Verifier P1: the player's own refusal lets the check ahead renew too (the video is at the
+     * limited part; an open past the minute never plays a second to allow it otherwise).
+     */
+    @Test
+    fun aRefusalOfThePlayersRequestLetsTheCheckAheadRenew() {
+        val audio = address(251, "limited")
+        val book = NativeStreamAddresses("abcdefghijk", listOf(audio), extract = { emptyList() }, waitToRenewAhead = true)
+        assertTrue(!book.renewalsAheadAllowed)
+        book.renew(audio)
+        assertTrue("allowed after the player's refusal", book.renewalsAheadAllowed)
+        // The check ahead's own refusal does not.
+        val other = NativeStreamAddresses("abcdefghijk", listOf(audio), extract = { emptyList() }, waitToRenewAhead = true)
+        other.renew(audio, forPlayer = false)
+        assertTrue(!other.renewalsAheadAllowed)
     }
 
     /** Review data-4: the check ahead says when the addresses stay limited (the player hands the video over then). */

@@ -2000,17 +2000,20 @@ installs on a phone over USB.
     1 KB request at 90 s (`checkAhead`, on IO after `prepare`) finds a limited extraction and,
     once the video has played 5 s past its start (`NativePlaybackRule.renewAheadNow`, from the
     tick; a renewal is a whole NewPipe extraction, about four requests, and an open left within
-    seconds never reaches the minute), renews both streams with one fresh extraction (matched by
+    seconds never reaches the minute; streams starting past the first minute, a resume or a
+    link with a time, at once, as a limited extraction cannot play a second there), renews both streams with one fresh extraction (matched by
     itag and `clen`, the same file), 3 s between renewals, at most 4. Its answer is acted on:
     still limited after those (or no fresh extraction with the same file) hands the video to the
     page at once (cause "limited addresses"). A refusal of the player's own request renews at
-    once (it waits, at most 2 such renewals; the renewal runs on its own thread, as Media3 cancels
+    once and lets the check ahead renew too (it waits, at most 2 such renewals; the renewal runs on its own thread, as Media3 cancels
     a load by interrupting it; the refused answer is closed before the wait, and a load cancelled
     meanwhile asks nothing more). The budget starts again once an address was served past the
     minute and 5 s (`served`): later refusals (another network, to which the addresses are bound;
     an address past its expiry) get their own renewals. A renewal whose extraction got no answer
-    (IOException) is not counted and ends the read as a network error, which the player holds for
-    the network (`NativeNetworkRule`). YouTube's bot check stopping a renewal ends the open's
+    (IOException, or any failure while Android reports no network) is not counted and ends the
+    read as a network error, which the player holds for the network (`NativeNetworkRule`); so
+    does a read whose renewal is still running after 15 s (it is tried again, from the renewed
+    address, instead of falling back as "HTTP 403"). YouTube's bot check stopping a renewal ends the open's
     renewals and falls back as "bot check" (the 2-hour pause of native opens); no request is
     repeated against it. Only renewals a player request waited for restart the stall watchdog's
     clock (`renewedForPlayer`; the check ahead's own do nothing for a stream it waits on). What
