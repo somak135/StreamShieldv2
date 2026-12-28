@@ -114,12 +114,24 @@ class NativePlaybackRuleTest {
         assertEquals(NativeHandover.Verdict.PASS, h.judge("nativeVid01", 30, 11 * 60_000L))
     }
 
+    /** The guard's clear() (the user's seek on the page reaches it through BrowserController: NativePlayerTest "page seek ends guard"). */
     @Test
-    fun handoverEndsWhenTheUserSeeks() {
+    fun handoverEndsWhenCleared() {
         val h = NativeHandover()
         h.begin("nativeVid01", 300, now = 0L)
         h.clear()
         assertEquals(NativeHandover.Verdict.PASS, h.judge("nativeVid01", 40, NativeHandover.HOLD_MS + 1))
+    }
+
+    /** Review data-5: the check ahead renews only once the video has played a few seconds past its start. */
+    @Test
+    fun renewalsAheadWaitForAFewSecondsOfPlay() {
+        assertFalse("never played", NativePlaybackRule.renewAheadNow(false, 30_000L, 0L))
+        assertFalse(NativePlaybackRule.renewAheadNow(true, NativePlaybackRule.RENEW_AHEAD_AFTER_MS - 1, 0L))
+        assertTrue(NativePlaybackRule.renewAheadNow(true, NativePlaybackRule.RENEW_AHEAD_AFTER_MS, 0L))
+        // From where the streams started (a resume at 0:40).
+        assertFalse(NativePlaybackRule.renewAheadNow(true, 42_000L, 40_000L))
+        assertTrue(NativePlaybackRule.renewAheadNow(true, 45_000L, 40_000L))
     }
 
     @Test

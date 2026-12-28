@@ -41,8 +41,24 @@ data class VideoCandidate(
     val bitrate: Int,
     val container: Container,
     /** False for the few streams that already contain sound ("progressive", e.g. 360p MP4). */
-    val videoOnly: Boolean
-)
+    val videoOnly: Boolean,
+    /** The picture's width (0 if unknown). [height] is YouTube's format height: the long side of an upright video. */
+    val width: Int = 0,
+    /** The number in YouTube's quality label ("1080p60" -> 1080; 0 if unknown): the shorter side's class. */
+    val labelHeight: Int = 0
+) {
+    /**
+     * The quality step ("1080p" of an upright 1080x1920 stream, whose [height] is 1920): YouTube's
+     * label, else the shorter side, else [height]. The native player picks by it (NativeFormats);
+     * the downloads still go by [height].
+     */
+    val quality: Int
+        get() = when {
+            labelHeight > 0 -> labelHeight
+            width > 0 -> minOf(width, height)
+            else -> height
+        }
+}
 
 data class AudioCandidate(
     val url: String,
