@@ -476,6 +476,9 @@ class NativeVideoPlayer(
                 is NativeFormats.FormatChoice.Plan -> {
                     plan = choice.plan
                     Log.i(TAG, "Native video: $id streams in ${seconds(extractMs)}, ${choice.plan.label} (asked ${target}p)")
+                    NativeNetLog.note("$id picture ${NativeNetLog.describe(choice.plan.video.url)}")
+                    NativeNetLog.note("$id sound ${NativeNetLog.describe(choice.plan.audio.url)}")
+                    NativeNetLog.note("$id sound params ${NativeNetLog.params(choice.plan.audio.url)}")
                     prepare(choice.plan)
                 }
             }
@@ -520,6 +523,11 @@ class NativeVideoPlayer(
         val line = "fell back: $cause" + (plan?.let { " (${it.label})" } ?: "") + " after ${seconds(SystemClock.elapsedRealtime() - openedAt)}"
         Log.i(TAG, "Native video: $id $line, at ${position}s")
         NativeVideoStats.fellBack(cause, line)
+        val refused = plan
+        if (NativeNetLog.enabled && refused != null && cause.startsWith("HTTP 4")) {
+            fun itag(u: String) = u.substringAfter("itag=", "").substringBefore('&')
+            NativeProbe.freshExtraction(streamClient, id, refused.video.url, listOf(itag(refused.video.url), itag(refused.audio.url)))
+        }
         stop()
         host.onNativeFallback(id, position, cause)
     }

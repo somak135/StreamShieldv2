@@ -83,12 +83,22 @@ class ChunkedStreamDataSource(private val client: OkHttpClient) : BaseDataSource
                 .header("Accept", "*/*")
                 .header("Range", "bytes=$position-$last")
                 .build()
+            val t0 = android.os.SystemClock.elapsedRealtime()
             val r = try {
                 client.newCall(request).execute()
             } catch (e: IOException) {
+                NativeNetLog.request(url, "$position-$last", userAgent, -1, android.os.SystemClock.elapsedRealtime() - t0, e.javaClass.simpleName)
                 throw HttpDataSource.HttpDataSourceException.createForIOException(e, spec, type)
             }
             val code = r.code
+            if (NativeNetLog.enabled) {
+                val refused = code >= 400
+                NativeNetLog.request(
+                    url, "$position-$last", userAgent, code, android.os.SystemClock.elapsedRealtime() - t0,
+                    headers = if (refused) NativeNetLog.headers(r.headers) else ""
+                )
+                if (refused && triedOtherAgent) NativeProbe.after(client, url, position, last)
+            }
             if (code == 403 && !triedOtherAgent) {
                 // The other user agent once (as RangeFetcher does for downloads).
                 r.close()
@@ -161,6 +171,7 @@ class ChunkedStreamDataSource(private val client: OkHttpClient) : BaseDataSource
             }
             position += n
             if (chunkLeft != Long.MAX_VALUE) chunkLeft -= n
+            if (NativeNetLog.enabled) NativeNetLog.bytes(url, n)
             bytesTransferred(n)
             return n
         }
