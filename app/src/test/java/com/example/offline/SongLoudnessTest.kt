@@ -87,11 +87,15 @@ class SongLoudnessTest {
         val path = "/youtubei/v1/player"
         val ios = sample("ios_player_OPf0YbXqDm0.json")
         val sent = """{"context":{},"videoId":"OPf0YbXqDm0"}""".toByteArray()
-        // Nothing watched: nothing kept.
+        // Nothing watched: nothing kept (taken before watch(), which would forget it).
         SongLoudness.Capture.onPlayerAnswer(path, sent, ios)
+        assertNull(SongLoudness.Capture.take("OPf0YbXqDm0"))
         SongLoudness.Capture.watch("OPf0YbXqDm0")
-        // Another request, another video, another path: ignored.
-        SongLoudness.Capture.onPlayerAnswer("/youtubei/v1/next", sent, ios)
+        // Another path: ignored. Its answer (YouTube Music's own for this id) has other loudness,
+        // which would show in the reading below if it were read.
+        val otherAnswer = sample("web_remix_player_YJVmu6yttiw.json").replace("YJVmu6yttiw", "OPf0YbXqDm0")
+        SongLoudness.Capture.onPlayerAnswer("/youtubei/v1/next", sent, otherAnswer)
+        // Another request, another video: ignored.
         SongLoudness.Capture.onPlayerAnswer(path, """{"videoId":"YJVmu6yttiw"}""".toByteArray(), sample("web_remix_player_YJVmu6yttiw.json"))
         // NewPipe's two answers: the first with loudness, the second an error.
         SongLoudness.Capture.onPlayerAnswer(path, sent, ios)

@@ -84,6 +84,8 @@ class SettingsScreenTest {
     private var askLanguage: String? = null
     private val qualityCalls = mutableListOf<Pair<Boolean, VideoQuality>>()
     private var context: Context? = null
+    /** The Diagnostics quality line shown ([show]); a test changes it to recompose the page. */
+    private var quality: androidx.compose.runtime.MutableState<String?>? = null
 
     private fun show(
         preferences: ShieldPreferencesState = ShieldPreferencesState(),
@@ -94,6 +96,8 @@ class SettingsScreenTest {
     ) {
         compose.setContent {
             context = LocalContext.current
+            val shownQuality = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(qualityLine) }
+            quality = shownQuality
             MaterialTheme {
                 SettingsScreen(
                     preferences = preferences,
@@ -131,7 +135,7 @@ class SettingsScreenTest {
                     importStatus = importStatus,
                     onExportNewPipe = { calls += "exportNewPipe" to true },
                     onSetAskLanguage = { askLanguage = it },
-                    qualityLine = qualityLine,
+                    qualityLine = shownQuality.value,
                     onSetVideoQuality = { wifi, q -> qualityCalls += wifi to q },
                     hiddenChannels = 2,
                     recStats = RecStats(shown = 116, opened = 1, dislikes = DislikeCounts(3, 1)) to RecStats(shown = 40, opened = 2),
@@ -413,6 +417,34 @@ class SettingsScreenTest {
         compose.onNodeWithTag("video_quality_mobile_144p").performClick()
         assertEquals(listOf(true to VideoQuality.P720, false to VideoQuality.P144), qualityCalls)
         compose.onNodeWithTag("video_quality_sheet").assertExists()
+    }
+
+    /**
+     * "Data this session" asks Android (TrafficStats, a binder call) off the main thread and once
+     * per showing, not at every recomposition of the Diagnostics card.
+     */
+    @Test
+    fun `Data this session is read once, off the main thread`() {
+        val reads = java.util.Collections.synchronizedList(ArrayList<Boolean>())
+        val reader = com.example.diagnostics.DataUsage.uidRxReader
+        com.example.diagnostics.DataUsage.uidRxReader = {
+            reads += android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+            50L * 1024 * 1024
+        }
+        try {
+            show(qualityLine = "asked 480p", page = SettingsPage.DIAGNOSTICS)
+            compose.waitUntil(timeoutMillis = 5_000) { reads.isNotEmpty() }
+            // The card recomposes as its numbers change.
+            listOf("asked 360p", "asked 240p", "asked 144p").forEach { line -> compose.runOnIdle { quality!!.value = line } }
+            compose.waitForIdle()
+            compose.onNodeWithTag("diagnostics_copy").performClick()
+            val text = copiedDiagnostics()
+            assertTrue(text, text.contains("\nPlayback quality: asked 144p"))
+            assertTrue(text, text.contains("\nData this session: app downloads "))
+            assertEquals("one read, not on the main thread", listOf(false), reads.toList())
+        } finally {
+            com.example.diagnostics.DataUsage.uidRxReader = reader
+        }
     }
 
     @Test

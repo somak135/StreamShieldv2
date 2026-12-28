@@ -7481,6 +7481,9 @@ const QUALITY_MOCK = `
     state = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'state').pop()[1]);
     check("YouTube Music, seen: the app's chosen quality is not applied", (await calls(page)).length === 0 && (await stored(page)) === null,
         { calls: await calls(page), stored: await stored(page) });
+    // Its own quality is reported all the same (Diagnostics' Playback quality line): its player
+    // holds the song (musicQualityPage).
+    check("YouTube Music: its own quality is reported (Diagnostics)", state.qNow === 'hd720', state.qNow);
     await playWithShortTimes(page);
     await page.evaluate(() => window.__streamShield.setConfig({ appVisible: false }));
     check('YouTube Music, hidden: not switched at once', (await calls(page)).length === 0, await calls(page));
@@ -7489,7 +7492,7 @@ const QUALITY_MOCK = `
     check('YouTube Music, only the sound for a while: the lowest, without a reload', (await calls(page)).join() === 'auto|tiny', await calls(page));
     await page.evaluate(() => window.__streamShield.reportState());
     state = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'state').pop()[1]);
-    check('YouTube Music: reported as the lowest while only the sound plays', state.qLow === true && state.qAsk === 'tiny', state);
+    check('YouTube Music: reported as the lowest while only the sound plays', state.qLow === true && state.qAsk === 'tiny' && state.qNow === 'tiny', state);
     const ytmPlace = await page.evaluate(() => [location.href, document.querySelector('video').paused]);
     check('YouTube Music: the song plays on where it was (queue and autoplay untouched)',
         ytmPlace[0] === 'https://music.youtube.com/watch?v=abc123def45' && ytmPlace[1] === false, ytmPlace);
@@ -7600,6 +7603,16 @@ const QUALITY_MOCK = `
     check('music audio: reported in the state', state.aud === '251|opus|138', state.aud);
     aud = await page.evaluate(() => { window.__afmt = '140'; return window.__streamShield.internals.musicAudio(); });
     check('music audio: AAC 140 named as such', aud === '140|mp4a|130', aud);
+    // A read that fails for the same song (the player reloading has no afmt, or its docid is a
+    // moment behind) keeps the last value; the state does not flip to '' and back.
+    aud = await page.evaluate(() => { window.__afmt = ''; return window.__streamShield.internals.musicAudio(); });
+    check('music audio: a failed read keeps the last value', aud === '140|mp4a|130', aud);
+    await page.evaluate(() => window.__streamShield.reportState());
+    state = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'state').pop()[1]);
+    check('music audio: ...also in the state', state.aud === '140|mp4a|130', state.aud);
+    // Another song: not known until its own read.
+    aud = await page.evaluate(() => { history.pushState({}, '', '/watch?v=nextsong123'); window.__afmt = '251'; return window.__streamShield.internals.musicAudio(); });
+    check('music audio: another song clears it until read', aud === '', aud);
     await context.close();
     ({ context, page } = await openWatchPage({}, undefined, QUALITY_MOCK + `
         HTMLDivElement.prototype.getVideoStats = function () { return { docid: 'abc123def45', afmt: '251' }; };`));

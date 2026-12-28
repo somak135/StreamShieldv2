@@ -17,8 +17,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /** A song of YouTube Music's queue (from the page). */
 data class QueueSong(
@@ -44,8 +46,49 @@ data class QueueSong(
  * [MIN_FREE_BYTES] are free. While downloaded songs play instead of YouTube Music ([frozen])
  * nothing is deleted or fetched. When it fetches, and how many ahead (3 on mobile data, the
  * owner's "music data saver"), is [UpNextRule]'s; the caller passes it as `download` and `ahead`.
+ * A song that can never be saved (longer than [MAX_SONG_SEC], by the queue's own length or
+ * YouTube's; unavailable, private, age-restricted: [lastsForSession]) is not looked up again while
+ * this cache lives; other failures are tried again after [RETRY_AFTER_MS].
  */
-class UpNextCache(private val context: Context, private val scope: CoroutineScope) {
+class UpNextCache internal constructor(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val source: SongSource
+) {
+    constructor(context: Context, scope: CoroutineScope) : this(context, scope, NewPipeSongSource)
+
+    /**
+     * Where saved songs come from: NewPipe's lookup, a ranged download and the loudness request
+     * ([NewPipeSongSource]; tests use their own).
+     */
+    internal interface SongSource {
+        /** The song's length (s), YouTube's title and channel, and the audio to save (null: none). Throws when it fails. */
+        fun lookup(videoId: String): Found
+
+        /**
+         * Downloads [url] into [part]; throws CancellationException once [stop] is true, and
+         * [ExpiredUrlException] when the address has expired.
+         */
+        fun download(url: String, part: File, stop: () -> Boolean)
+
+        /** The song's loudness from a request of our own (null: not known). */
+        fun loudness(videoId: String): SongLoudness.Reading?
+
+        data class Found(val durationSec: Long, val title: String?, val channel: String?, val plan: com.example.download.DownloadPlan?)
+    }
+
+    internal object NewPipeSongSource : SongSource {
+        override fun lookup(videoId: String): SongSource.Found {
+            val info = NewPipeSupport.streamInfo(videoId)
+            return SongSource.Found(info.duration, info.name, info.uploaderName, StreamChoice.cachePlan(NewPipeSupport.audioCandidates(info)))
+        }
+
+        override fun download(url: String, part: File, stop: () -> Boolean) {
+            RangeFetcher.fetch(url, part, stop) { _, _ -> }
+        }
+
+        override fun loudness(videoId: String): SongLoudness.Reading? = SongLoudness.fetchOwn(NewPipeSupport.http, videoId)
+    }
 
     /**
      * A cached song; [queueNamed]: YouTube Music's queue gave both its title and artist ([named]);
@@ -68,6 +111,10 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
     private val entries = ConcurrentHashMap<String, Entry>()
     /** Songs that could not be fetched, and when (tried again after [RETRY_AFTER_MS]). */
     private val failures = ConcurrentHashMap<String, Long>()
+    /** Songs that can never be saved ([lastsForSession]): not looked up again while this cache lives. */
+    private val never: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /** Numbers each fetch's temporary file ([partName]). */
+    private val partSeq = AtomicLong()
     private val _stats = MutableStateFlow(Stats())
     val stats: StateFlow<Stats> = _stats.asStateFlow()
 
@@ -90,6 +137,9 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
     private var failed = 0
 
     fun has(videoId: String): Boolean = entries[videoId]?.file?.exists() == true
+
+    /** [videoId] can never be saved (it is not looked up again while this cache lives). */
+    internal fun neverSaved(videoId: String): Boolean = videoId in never
 
     /**
      * The saved [videoId]'s loudness above YouTube Music's target and the volume the app's player
@@ -141,7 +191,8 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
      * played before (newest first). [download]: fetching is allowed now (setting on, online,
      * music playing, the song played 30 s: [UpNextRule]); [ahead]: how many of the next songs are
      * fetched ([UpNextRule.ahead]: fewer on mobile data; songs saved up to [WINDOW] ahead are kept
-     * all the same); [finishRunning]: with [download] false, a song being fetched that is still
+     * all the same, and a song past [ahead] still being fetched stops with its bytes kept
+     * ([keptName]; its next fetch goes on from them); [finishRunning]: with [download] false, a song being fetched that is still
      * wanted is finished, but no other starts (the 30 s wait at each new song must not throw away
      * the next song's half-fetched file); [alreadyDownloaded]: an own or smart download exists.
      */
@@ -160,6 +211,7 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
         skip = alreadyDownloaded
         keep = (listOf(current) + next.map { it.videoId } + recent.take(RECENT)).toSet()
         evict { it !in keep }
+        dropKeptBytes()
         startNew = download
         when {
             download -> start()
@@ -191,10 +243,7 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
         job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
             while (isActive) {
                 val song = synchronized(startLock) {
-                    val next = if (!startNew) null else window.firstOrNull { s ->
-                        !has(s.videoId) && !skip(s.videoId) &&
-                            (failures[s.videoId]?.let { System.currentTimeMillis() - it > RETRY_AFTER_MS } ?: true)
-                    }
+                    val next = if (!startNew) null else pick(window, System.currentTimeMillis(), ::has, skip, failures, never)
                     if (next == null && worker === job) workerLeaving = true
                     next
                 } ?: break
@@ -220,31 +269,44 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
         val id = song.videoId
         val stop = { !active() || frozen || window.none { it.videoId == id } }
         var temp: File? = null
+        // Where this song's bytes are kept if the fetch stops on a move to mobile data ([keptName]).
+        var kept: File? = null
         // Its loudness comes with NewPipe's own player answer (SongLoudness.Capture).
         var reading: SongLoudness.Reading? = null
         SongLoudness.Capture.watch(id)
         return try {
-            var info = NewPipeSupport.streamInfo(id)
+            var found = source.lookup(id)
             reading = SongLoudness.Capture.take(id)
-            if (info.duration > MAX_SONG_SEC) return false
-            var plan = StreamChoice.cachePlan(NewPipeSupport.audioCandidates(info)) ?: return false
-            val estimate = plan.estimatedBytes(info.duration)
+            if (found.durationSec > MAX_SONG_SEC) {
+                never.add(id)
+                return false
+            }
+            var plan = found.plan ?: return false
+            val estimate = plan.estimatedBytes(found.durationSec)
             if (!makeRoom(estimate)) return false
             val ext = OfflineStorage.extension(plan.container, audioOnly = true)
-            val part = File(dir.apply { mkdirs() }, "$id.part").also { temp = it }
+            kept = File(dir, keptName(id, SongLoudness.itagOf(plan.audio?.url)))
+            // A file of this fetch's own: a worker stopped a moment ago may still be inside its
+            // download of the same song, and its clean-up deletes only its own file (with one
+            // name for both, it deleted this one's, and the finished song could not be renamed).
+            val part = File(dir.apply { mkdirs() }, partName(id, partSeq.incrementAndGet())).also { temp = it }
             part.delete()
+            // The bytes of a fetch of this song that stopped on a move to mobile data: it goes on
+            // from them (RangeFetcher resumes from what the file holds).
+            kept?.renameTo(part)
             var attempt = 0
             while (true) {
                 try {
-                    RangeFetcher.fetch(plan.audio!!.url, part, stop) { _, _ -> }
+                    source.download(plan.audio!!.url, part, stop)
                     break
                 } catch (e: ExpiredUrlException) {
                     if (++attempt > 1) throw e
                     SongLoudness.Capture.watch(id)
-                    info = NewPipeSupport.streamInfo(id)
+                    found = source.lookup(id)
                     reading = SongLoudness.Capture.take(id) ?: reading
-                    plan = StreamChoice.cachePlan(NewPipeSupport.audioCandidates(info)) ?: return false
                     part.delete()
+                    plan = found.plan ?: return false
+                    kept = File(dir, keptName(id, SongLoudness.itagOf(plan.audio?.url)))
                 }
             }
             val target = File(dir, "$id.$ext")
@@ -253,8 +315,8 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
                 return false
             }
             val now = System.currentTimeMillis()
-            val durationSec = if (info.duration > 0) info.duration.toInt() else song.durationSec
-            val (named, queueNamed) = named(song, info.name, info.uploaderName)
+            val durationSec = if (found.durationSec > 0) found.durationSec.toInt() else song.durationSec
+            val (named, queueNamed) = named(song, found.title, found.channel)
             val itag = SongLoudness.itagOf(plan.audio?.url)
             entries[id] = Entry(
                 named.copy(durationSec = durationSec),
@@ -272,10 +334,20 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
             learnLoudness(id, target, reading, itag)
             true
         } catch (e: kotlinx.coroutines.CancellationException) {
-            temp?.delete()
+            // Stopped only because the song left the fetch window while it is still kept (a move
+            // from Wi-Fi to mobile data: 3 ahead instead of 4): its bytes stay for its next fetch,
+            // which goes on from them, so no byte is fetched twice. Any other stop deletes them.
+            val part = temp
+            val keptFile = kept
+            if (part != null && keptFile != null && active() && !frozen && id in keep && part.exists()) {
+                if (!part.renameTo(keptFile)) part.delete()
+            } else {
+                part?.delete()
+            }
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             temp?.delete()
+            if (lastsForSession(e)) never.add(id)
             failed++
             publish()
             false
@@ -293,7 +365,7 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
     private fun learnLoudness(id: String, file: File, reading: SongLoudness.Reading?, itag: Int?) {
         var db = reading?.loudnessDb(itag)
         if (reading == null) {
-            db = SongLoudness.fetchOwn(NewPipeSupport.http, id)?.loudnessDb(itag)
+            db = source.loudness(id)?.loudnessDb(itag)
             if (db != null) entries.computeIfPresent(id) { _, e -> if (e.file == file) e.copy(loudnessDb = db) else e }
         }
         try {
@@ -319,6 +391,14 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
     internal fun putForTests(song: QueueSong, file: File, mimeType: String = "audio/webm", loudnessDb: Double? = null) {
         entries[song.videoId] = Entry(song, file, file.length(), mimeType, System.currentTimeMillis(), queueNamed = true, loudnessDb = loudnessDb)
         publish()
+    }
+
+    /** Kept bytes ([keptName]) of songs no longer kept are deleted. */
+    private fun dropKeptBytes() {
+        try {
+            dir.listFiles { f -> f.name.endsWith(KEPT_SUFFIX) && f.name.substringBefore('.') !in keep }?.forEach { it.delete() }
+        } catch (_: Exception) {
+        }
     }
 
     private fun evict(drop: (String) -> Boolean) {
@@ -348,6 +428,41 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
         private const val DIR = "upnext"
 
         fun dirOf(context: Context): File = File(context.cacheDir, DIR)
+
+        /** A fetch's temporary file name: [id] and the fetch's own number [n]. */
+        internal fun partName(id: String, n: Long): String = "$id.$n.part"
+
+        /**
+         * Where a fetch of [id] stopped on a move to mobile data keeps its bytes: by audio format
+         * ([itag]), so only a fetch of the same format goes on from them.
+         */
+        internal fun keptName(id: String, itag: Int?): String = "$id.${itag ?: 0}$KEPT_SUFFIX"
+        private const val KEPT_SUFFIX = ".kept"
+
+        /**
+         * The song to fetch next in [window]: not saved ([saved]) or downloaded ([skip]), not one
+         * that can never be saved ([never], or longer than [MAX_SONG_SEC] by the queue's own
+         * length: no lookup is needed to know), and not one that failed in the last
+         * [RETRY_AFTER_MS] ([failures], at [now]).
+         */
+        internal fun pick(
+            window: List<QueueSong>,
+            now: Long,
+            saved: (String) -> Boolean,
+            skip: (String) -> Boolean,
+            failures: Map<String, Long>,
+            never: Set<String>
+        ): QueueSong? = window.firstOrNull { s ->
+            s.videoId !in never && s.durationSec <= MAX_SONG_SEC && !saved(s.videoId) && !skip(s.videoId) &&
+                (failures[s.videoId]?.let { now - it > RETRY_AFTER_MS } ?: true)
+        }
+
+        /**
+         * A failed lookup that will fail the same way all session: YouTube says the song is not
+         * available (removed, private, age-restricted, blocked in the country, paid). A bot check,
+         * a network error or an answer NewPipe could not read may pass, so they are tried again.
+         */
+        internal fun lastsForSession(e: Throwable): Boolean = e is ContentNotAvailableException
 
         /**
          * [song] as it is cached, its blank title or artist filled from YouTube's ([youTubeTitle],

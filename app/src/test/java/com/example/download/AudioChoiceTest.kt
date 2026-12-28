@@ -13,9 +13,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /** Which audio songs are saved in (the owner's "free audio quality", 27 Dec 2026). */
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class AudioChoiceTest {
 
     private val aac = AudioCandidate("https://x/aac?itag=140", 130_000, "mp4a.40.2", Container.MP4, original = true)

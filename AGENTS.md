@@ -1863,11 +1863,18 @@ installs on a phone over USB.
 - **Music data saver** (27 Dec 2026, the owner's idea 2; `offline/UpNextRule.kt`). "Keep next songs
   ready" saves 4 songs ahead on Wi-Fi and 3 on mobile data (`UpNextRule.ahead(NetworkMonitor.kind)`,
   the owner: "keep the count 3"; a move to mobile data deletes nothing already saved, it only stops
-  fetching at 3), and only once the song playing has played 30 s (`ListenClock`, fed by the page's
+  fetching at 3; a 4th song being fetched at the move stops and keeps its bytes, `UpNextCache.keptName`,
+  and its next fetch goes on from them, so nothing is fetched twice), and only once the song playing has played 30 s (`ListenClock`, fed by the page's
   and the app player's state reports; pauses not counted; `upNextListenTick` starts the cache at
   the 30 s mark instead of the next refresh). At a new song the fetch running for a song still
   wanted finishes (`finishRunning`), no other starts. Both refresh paths (page, and idea 1's
-  background songs) use it. Checked on Test_Phone_B: nothing fetched for 30 s, 3 ahead on mobile
+  background songs) use it. Each fetch writes a temporary file of its own (`partName`, numbered): a
+  worker stopped (offline, a pause) and a new one started at once could both be on one song, and the
+  old one's clean-up deleted the new one's file. A song that can never be saved (longer than 20
+  minutes by the queue's own `dur`, no lookup needed; YouTube says unavailable, private,
+  age-restricted: NewPipe's `ContentNotAvailableException`, `lastsForSession`) is not looked up again
+  while the ViewModel lives; other failures (bot check, network) after 10 minutes as before. The
+  network parts are `UpNextCache.SongSource` (tests use their own, `UpNextCacheTest`). Checked on Test_Phone_B: nothing fetched for 30 s, 3 ahead on mobile
   data, the 4th fetched at once when Wi-Fi came back. shield.js: the sound-only lowest quality now
   also applies on YouTube Music's player page while a song is in its player (`musicQualityPage`,
   `qualityVideoId` = `playingVideoId()`); the app's chosen quality is never applied there
@@ -1885,7 +1892,9 @@ installs on a phone over USB.
   (`diagnostics/DataUsage.kt`: an OkHttp network interceptor counting body bytes as read, also of
   a body that failed half way, on `NewPipeSupport.http`, which carries
   downloads, saved songs, smart downloads, NewPipe lookups and the light InnerTube requests;
-  the rest is `TrafficStats.getUidRxBytes` since process start less that).
+  the rest is `TrafficStats.getUidRxBytes` since process start less that; read once each time
+  Diagnostics shows, off the main thread, `produceState` in `DiagnosticsCard`: TrafficStats is a
+  binder call and the card recomposes at every change of its numbers).
 - **Song audio: Opus** (27 Dec 2026, the owner's "free audio quality"; `AudioChoice` and
   `StreamChoice.audioPlan(audios, choice)` are the one place). YouTube's best audio without an
   account is Opus itag 251 (WebM, ~130-160 kbps VBR); 256 kbps AAC is Premium only (no 320).
