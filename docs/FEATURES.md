@@ -248,8 +248,9 @@ wrong: [SYNC.md](SYNC.md).
 
 ### Updates
 
-A newer release shows on the You tab, and **Update** downloads it in your browser; open the file
-and tap **Install**, and your library stays. With
+A newer release shows on the You tab. **Update** downloads it, and Android asks you to confirm
+the update; your library stays. If that cannot finish, **Download in browser instead** gets the
+same file through your browser. With
 **Settings** → **About & updates** → **Test builds** on, every change arrives as soon as it is
 made. More in [INSTALL.md](INSTALL.md#updating).
 

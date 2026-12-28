@@ -126,6 +126,7 @@ import com.example.ui.components.SettingFullDivider
 import com.example.ui.components.SettingNote
 import com.example.ui.components.SettingRow
 import com.example.ui.components.SettingRowSpec
+import com.example.ui.components.RowLink
 import com.example.ui.components.SettingSwitchRow
 import com.example.ui.components.SettingTextAction
 import com.example.ui.components.SettingValueRow
@@ -308,6 +309,8 @@ fun SettingsScreen(
     onToggleNightlyUpdates: (Boolean) -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
     onStartUpdate: () -> Unit = {},
+    /** "Download in browser instead" when the in-app update could not finish. */
+    onUpdateInBrowser: () -> Unit = {},
     /** "Dismiss" on the release notice shown in About & updates ([updateState]'s notice). */
     onDismissNotice: (String) -> Unit = {},
     /** Crash reports kept on this phone and Android's records of crashes (Diagnostics). */
@@ -376,7 +379,7 @@ fun SettingsScreen(
                 ) {
                     when (shown) {
                         null -> {
-                            if (updateState.available) {
+                            if (updateState.available || updateState.busy) {
                                 item(key = "update_line") { UpdateLine(updateState, onStartUpdate) }
                             }
                             SETTINGS_GROUPS.forEachIndexed { i, group ->
@@ -612,6 +615,7 @@ fun SettingsScreen(
                                 onToggleNightly = onToggleNightlyUpdates,
                                 onCheckNow = onCheckForUpdates,
                                 onUpdate = onStartUpdate,
+                                onBrowser = onUpdateInBrowser,
                                 onDismissNotice = onDismissNotice
                             )
                         }
@@ -852,6 +856,8 @@ private fun aboutStatus(state: com.example.update.UpdateUiState): String {
     return when {
         !looks -> "built outside GitHub"
         state.officialKey == false -> "signed with another key"
+        state.progress >= 0f -> "downloading the update"
+        state.installing -> "Android asks to confirm the update"
         state.available -> "version ${state.latest?.versionCode} is available"
         state.checkFailed -> "couldn't check just now"
         state.aheadOfRelease -> "newer than the latest release"
@@ -863,8 +869,8 @@ private fun aboutStatus(state: com.example.update.UpdateUiState): String {
 
 /**
  * The slim line above the top list while an update is offered: "Version N is available" and
- * Update (as the You tab's card); once Update has opened the download in the browser, what to do
- * next ([com.example.update.AppUpdater.BROWSER_HINT]).
+ * Update (as the You tab's card); while it downloads or Android asks to confirm, how far it got;
+ * when it stopped, why (About & updates and the You tab's card offer the browser then).
  */
 @Composable
 private fun UpdateLine(state: com.example.update.UpdateUiState, onUpdate: () -> Unit) {
@@ -883,19 +889,27 @@ private fun UpdateLine(state: com.example.update.UpdateUiState, onUpdate: () -> 
             modifier = Modifier.size(20.dp)
         )
         Spacer(modifier = Modifier.width(12.dp))
+        val failed = state.error.isNotEmpty() && !state.busy
         Text(
             when {
-                state.error.isNotEmpty() -> state.error
+                state.busy -> appUpdateStatus(state)
+                failed -> state.error
                 state.sentLatest -> com.example.update.AppUpdater.BROWSER_HINT
                 else -> "Version ${state.latest?.versionCode} is available"
             },
             style = MaterialTheme.typography.bodyMedium,
-            color = if (state.error.isNotEmpty()) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified,
+            color = if (failed) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
-        SettingTextAction(text = "Update", onClick = onUpdate, modifier = Modifier.testTag("settings_update_line_action"))
+        if (!state.busy) {
+            SettingTextAction(
+                text = if (failed) "Try again" else "Update",
+                onClick = onUpdate,
+                modifier = Modifier.testTag("settings_update_line_action")
+            )
+        }
     }
 }
 
@@ -1825,10 +1839,14 @@ internal fun appUpdateStatus(state: com.example.update.UpdateUiState, now: Long 
     return when {
         !looks -> "Built outside GitHub: no updates from here"
         state.officialKey == false -> "Signed with another key: updates come from where this copy came from"
+        state.progress >= 0f -> "Downloading the update… ${(state.progress * 100).toInt()}%"
+        state.installing -> com.example.update.AppUpdater.CONFIRM_HINT
+        state.needsPermission -> "Allow FTATube to install apps in Android's settings, then come back"
         state.checking -> "Checking…"
         state.officialKey == null && state.checkFailed -> "Couldn't tell which key signed this copy; tries again later"
         state.officialKey == null && com.example.update.UpdateRule.isNewer(state.latest, state.installedCode) -> "Checking…"
-        // Update could not open a browser, or opened the download in it: what to do next.
+        // The in-app update stopped (why; the card offers Try again and the browser), or the
+        // browser got the download: what to do next.
         state.available && state.error.isNotEmpty() -> state.error
         state.available && state.sentLatest -> com.example.update.AppUpdater.BROWSER_HINT
         state.available -> "Version ${state.latest?.versionCode} is available"
@@ -1846,7 +1864,9 @@ internal fun appUpdateStatus(state: com.example.update.UpdateUiState, now: Long 
 /**
  * About & updates: this version with its commit, "Check for updates" (once a day, from
  * GitHub), "Test builds" (every push instead of numbered releases) and Check now / Update, and a
- * note from StreamShield when there is one (also on the You tab). Builds made elsewhere than
+ * note from StreamShield when there is one (also on the You tab). Update downloads the build here
+ * and Android asks to confirm it; when that cannot finish, the version row says why and offers
+ * "Download in browser instead" (update/UpdateFallbackRule.kt). Builds made elsewhere than
  * GitHub (versionCode 1) do not look for updates, and a copy signed with another key is not
  * offered GitHub's (it updates from where it came from).
  */
@@ -1859,21 +1879,36 @@ private fun AppUpdateCard(
     onToggleNightly: (Boolean) -> Unit,
     onCheckNow: () -> Unit,
     onUpdate: () -> Unit,
+    onBrowser: () -> Unit = {},
     onDismissNotice: (String) -> Unit
 ) {
     val looks = com.example.update.UpdateRule.looksForUpdates(state.installedCode)
     val otherKey = looks && state.officialKey == false
     SettingsSectionCard(title = null) {
         val status = appUpdateStatus(state)
+        val failed = state.available && state.error.isNotEmpty() && !state.busy
         SettingRow(
             icon = Icons.Default.SystemUpdate,
             title = state.versionTitle,
             subtitle = status,
             modifier = Modifier.testTag("setting_app_version"),
-            trailing = if (looks && !otherKey) {
+            below = {
+                if (state.offerBrowser || (state.available && state.sentLatest && !state.busy)) {
+                    RowLink(
+                        text = com.example.update.AppUpdater.BROWSER_ACTION,
+                        onClick = onBrowser,
+                        modifier = Modifier.testTag("setting_update_browser")
+                    )
+                }
+            },
+            trailing = if (looks && !otherKey && !state.busy) {
                 {
                     SettingTextAction(
-                        text = if (state.available) "Update" else "Check now",
+                        text = when {
+                            failed -> "Try again"
+                            state.available -> "Update"
+                            else -> "Check now"
+                        },
                         onClick = if (state.available) onUpdate else onCheckNow,
                         modifier = Modifier.testTag("setting_update_action")
                     )

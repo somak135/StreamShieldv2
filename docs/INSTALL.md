@@ -35,21 +35,27 @@ time, and the app updates to those unless Test builds is on.
 ## Updating
 
 Once a day the app looks for a newer version, and the You tab then shows **Update available**.
-Tap **Update**: your browser downloads the new version. Open the download (from the browser's
-message or its downloads) and tap **Install**. Android installs it over the app you have, and
-your library stays. If Android asks, allow your browser to install apps, as for the first
-install.
+Tap **Update**: the app downloads the new version and checks it, then Android asks you to
+confirm (**Do you want to update this app?** on Android 12 and newer). Tap **Update** or
+**Install** there. Android installs it over the app you have, and your
+library stays. The first time, Android first asks you to allow FTATube to install apps: turn on
+**Allow from this source** and come back; the update goes on by itself.
 
-Until December 2026 the app downloaded and installed updates itself. Google Play Protect then
-started to call it a harmful app, a false alarm that it raises for apps that may install other
-apps. FTATube no longer asks for that, so updates go through your browser like the first install.
+Android asks every time; FTATube never installs an update without you. Until December 2026 it
+did on Android 12 and newer, and Google Play Protect then started to block new versions as a
+"harmful app", a false alarm it raises for apps that update themselves without asking.
 
 Google Play Protect may still step in with **App scan recommended**, as it does for any app
 that is not from the Play Store. Choose **Scan app**, then **Install** once it says the app
 looks safe.
 
-You can also update by hand: download the file from the link above again and open it. That is
-all **Update** does for you.
+If the update cannot finish in the app (you did not allow installs, you cancelled, Android or
+Google Play Protect stopped it, or the download failed), the card says why and offers **Try
+again** and **Download in browser instead**. The browser downloads the same file: open the
+download (from the browser's message or its downloads) and tap **Install**. If Android asks,
+allow your browser to install apps, as for the first install.
+
+You can also update by hand: download the file from the link above again and open it.
 
 The daily check can be turned off in **Settings** → **About & updates** → **Check for
 updates**. **Check now** on the same page still works when it is off.

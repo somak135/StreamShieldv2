@@ -137,11 +137,13 @@ jobs:
           mkdir -p dist
           cp app/build/outputs/apk/fast/app-fast.apk dist/StreamShield.apk
 
-      # Google Play Protect blocked test build 58 as a "Harmful app" (December 2026). Small apps
-      # that install their own updates had the same block lifted by dropping the install
-      # permissions, so FTATube holds none: Update opens the APK in the phone's browser and
-      # Android's own installer installs it (update/AppUpdater.kt). A build that asks for one again
-      # (a library's manifest can add it too) stops here and is not published.
+      # Google Play Protect blocked new builds as a "Harmful app" (28 Dec 2026, AGENTS.md "In-app
+      # updates"): what it judges harmful is an app that may install apps (REQUEST_INSTALL_PACKAGES,
+      # which the in-app update needs) AND installs its update without asking the user
+      # (UPDATE_PACKAGES_WITHOUT_USER_ACTION with setRequireUserAction(USER_ACTION_NOT_REQUIRED)).
+      # Without the silent install the same app scanned safe. So Android must always ask: a build
+      # that holds that permission (a library's manifest can add it too) or whose code asks for
+      # the silent install stops here and is not published.
       - name: Check the permissions
         run: |
           aapt2=""
@@ -159,9 +161,20 @@ jobs:
             echo "::error::aapt2 listed no permissions for the APK."
             exit 1
           fi
-          bad=$(printf '%s\n' "$perms" | grep -oE "android\.permission\.(REQUEST_INSTALL_PACKAGES|UPDATE_PACKAGES_WITHOUT_USER_ACTION|REQUEST_DELETE_PACKAGES)" | sort -u | tr '\n' ' ')
+          bad=$(printf '%s\n' "$perms" | grep -oE "android\.permission\.(UPDATE_PACKAGES_WITHOUT_USER_ACTION|REQUEST_DELETE_PACKAGES)" | sort -u | tr '\n' ' ')
           if [ -n "$bad" ]; then
-            echo "::error::The APK asks for $bad. Google Play Protect blocks such builds as harmful; updates go through the browser (update/AppUpdater.kt). Nothing is published."
+            echo "::error::The APK asks for $bad. With the install permission, Google Play Protect blocks such builds as harmful; Android must always ask before the update (update/AppUpdater.kt). Nothing is published."
+            exit 1
+          fi
+          # The silent install in code (comments left out: KDoc and // lines, and the rest of a
+          # line after //).
+          silent=$(grep -rnE --include='*.kt' --include='*.java' 'USER_ACTION_NOT_REQUIRED|setRequireUserAction' app/src/main \
+            | awk '{ code = $0; sub(/^[^:]*:[0-9]+:/, "", code); sub(/\/\/.*/, "", code);
+                     if (code ~ /^[[:space:]]*(\*|\/\*)/) next;
+                     if (code ~ /USER_ACTION_NOT_REQUIRED|setRequireUserAction/) print $0 }')
+          if [ -n "$silent" ]; then
+            printf '%s\n' "$silent"
+            echo "::error::The code asks Android to install the update without the user (USER_ACTION_NOT_REQUIRED). Google Play Protect blocks such builds as harmful. Nothing is published."
             exit 1
           fi
 
@@ -209,8 +222,8 @@ jobs:
           fi
 
       # For the app's update check: the build number (= versionCode), the commit and its first
-      # line, and the APK's size and SHA-256 (the app reads the number; the browser downloads the
-      # APK itself, and Android's installer checks its key).
+      # line, and the APK's size and SHA-256, which the app checks before handing it to Android's
+      # installer ("Download in browser instead" leaves the key check to Android).
       - name: Describe the build
         run: |
           jq -n --argjson versionCode ${{ github.run_number }} \
@@ -300,7 +313,7 @@ jobs:
       # versionCode is its run number, so a tag on an older commit (an earlier build "that was
       # tested", a hotfix branch) would get a higher code than newer test builds: phones on
       # releases running a newer test build would be offered older code, which Update would
-      # send them to install, and an older database version wipes the library (Room's
+      # install once they confirm, and an older database version wipes the library (Room's
       # destructive fallback also covers downgrades). The "latest" pre-release is made with
       # --target "$GITHUB_SHA", so its targetCommitish is the commit it was built from. None (a
       # new fork, or the seconds it is replaced): nothing to compare.

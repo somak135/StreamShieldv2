@@ -561,9 +561,13 @@ Import from Google Takeout, NewPipe, Tubular, PipePipe, LibreTube and FreeTube.
 - `UpdateRule.kt`: when the app looks for a newer build (once a day, only builds from GitHub,
   versionCode > 1), whether it offers one, and the `version.json` the "Build APK" workflow
   publishes on the "latest" release (pure Kotlin).
-- `AppUpdater.kt`: the check, and Update, which opens the channel's APK in the phone's browser
-  (Android's own installer installs it; the app holds no install permission, see AGENTS.md
-  "Updates through the browser"); `PackageReplacedReceiver` ("FTATube updated"). Shown by the You tab's card (`UpdateCard` in `LibraryScreen`) and Settings → About & updates.
+- `AppUpdater.kt`: the check, and Update, which downloads the channel's APK, checks it and hands it
+  to Android's installer, which always asks to confirm (`UpdateInstallReceiver` shows Android's
+  confirmation and reports failures; no silent install, see AGENTS.md "In-app updates");
+  `PackageReplacedReceiver` ("FTATube updated"). Shown by the You tab's card (`UpdateCard` in
+  `LibraryScreen`) and Settings → About & updates.
+- `UpdateFallbackRule.kt`: what the card says and offers when the in-app update stops (Try again,
+  "Download in browser instead"; pure Kotlin).
 
 ### `widget/` (home-screen music widget)
 Songs only (YouTube Music and downloaded songs), RemoteViews, updated only on change.

@@ -949,8 +949,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         sync.onAppVisible(visible)
         // A "Continue" card from what is here already (a sync on show looks again if it brings more).
         if (visible) lookForContinueOffer("app shown")
-        // A release notice past its last day goes.
-        if (visible) updater.onAppShown()
+        // Back from Android's "Install unknown apps" page: the update goes on (or offers the
+        // browser); a release notice past its last day goes.
+        if (visible) updater.onAppShown() else updater.onAppHidden()
         // A video opened in the first seconds otherwise waits ~0.5-1 s for the connection
         // (BrowserController.preconnect); the player page ignores this once it holds a page.
         if (visible) _preconnectRequests.tryEmit(Unit)
@@ -5315,7 +5316,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     }
 
     // -------------------------------------------------------------------------------------------
-    // App updates (update/AppUpdater.kt): GitHub's newest build, downloaded by the phone's browser.
+    // App updates (update/AppUpdater.kt): GitHub's newest build, downloaded here and installed by
+    // Android's installer, which asks to confirm; the browser when the app cannot finish.
     // -------------------------------------------------------------------------------------------
 
     private val updater = com.example.update.AppUpdater(getApplication(), viewModelScope)
@@ -5339,8 +5341,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    /** The You tab's card or Settings: opens the newer build's download in the phone's browser. */
+    /** The You tab's card or Settings: download the newer build and hand it to Android's installer. */
     fun startUpdate() = updater.update()
+
+    /** "Download in browser instead": the in-app update could not finish, the browser downloads it. */
+    fun updateInBrowser() = updater.useBrowser()
 
     /** "Later": the card goes until an even newer build comes. */
     fun updateLater() = updater.later()

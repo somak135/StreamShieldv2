@@ -533,6 +533,7 @@ class SettingsScreenTest {
     fun `the App card shows the version, Check now, and Update when there is one`() {
         var checks = 0
         var updates = 0
+        var browser = 0
         val newer = com.example.update.UpdateRule.parse(
             """{"versionCode":42,"builtAt":"2026-12-23T03:21:22Z","notes":"x","size":10,"sha256":"${"ab".repeat(32)}"}"""
         )
@@ -553,7 +554,8 @@ class SettingsScreenTest {
                     updateState = state,
                     startPage = SettingsPage.ABOUT,
                     onCheckForUpdates = { checks++ },
-                    onStartUpdate = { updates++ }
+                    onStartUpdate = { updates++ },
+                    onUpdateInBrowser = { browser++ }
                 )
             }
         }
@@ -567,10 +569,31 @@ class SettingsScreenTest {
         compose.onNodeWithText("Version 42 is available").assertExists()
         compose.onNodeWithTag("setting_update_action").performClick()
         assertEquals(1, updates)
-        // Handed to the browser: what to do next, and Update opens the download again.
-        state = state.copy(sentToBrowser = 42)
+        compose.onAllNodesWithTag("setting_update_browser").assertCountEquals(0)
+        // Downloading, then Android asks: no buttons meanwhile.
+        state = state.copy(progress = 0.5f)
+        compose.waitForIdle()
+        compose.onNodeWithText("Downloading the update… 50%").assertExists()
+        compose.onAllNodesWithTag("setting_update_action").assertCountEquals(0)
+        state = state.copy(progress = -1f, installing = true)
+        compose.waitForIdle()
+        compose.onNodeWithText(com.example.update.AppUpdater.CONFIRM_HINT).assertExists()
+        // Cancelled in Android's confirmation: why, Try again, and the browser.
+        state = state.copy(
+            installing = false, problem = com.example.update.UpdateProblem.CANCELLED,
+            error = com.example.update.UpdateFallbackRule.CANCELLED
+        )
+        compose.waitForIdle()
+        compose.onNodeWithText(com.example.update.UpdateFallbackRule.CANCELLED).assertExists()
+        compose.onNodeWithText("Try again").assertExists()
+        compose.onNodeWithTag("setting_update_browser").performClick()
+        assertEquals(1, browser)
+        // Handed to the browser: what to do next; it can be opened again, and Update tries here.
+        state = state.copy(problem = com.example.update.UpdateProblem.NONE, error = "", sentToBrowser = 42)
         compose.waitForIdle()
         compose.onNodeWithText(com.example.update.AppUpdater.BROWSER_HINT).assertExists()
+        compose.onNodeWithTag("setting_update_browser").performClick()
+        assertEquals(2, browser)
         compose.onNodeWithTag("setting_update_action").performClick()
         assertEquals(2, updates)
         scrollTo("setting_update_checks")
