@@ -49,6 +49,8 @@ setting is.
 - Background play with lock-screen controls, picture-in-picture, and a floating mini-player:
   pull a video down and it keeps playing in a corner while you browse.
 - Download any video in the quality you pick, or only its sound.
+- An experimental setting, off by default, plays ordinary videos in the app's own player to use
+  less power. Videos played that way are not counted as YouTube views.
 - A play queue, speeds of 0.25× to 3×, a sleep timer, and one video quality for Wi-Fi and
   another for mobile data.
 - Shorts are hidden unless you want them, in which case they get a tab of their own. You can
@@ -76,6 +78,9 @@ refused, and the app tries another free model first. Ask is off until you add a 
 - Liked songs and your own music playlists, played in YouTube Music's queue.
 - Smart downloads keep about 1 GB of your music on the phone and refresh it daily on Wi-Fi while charging.
   When the connection drops mid-song, downloaded songs take over.
+- Saved songs and music downloads use Opus, the best sound YouTube gives for free (about 130 to
+  160 kbps). The next songs are saved as you listen, and an optional setting plays them with the
+  screen off, which uses less battery and data.
 - Songs show their cover on the lock screen player and in the notification.
 - A home-screen widget with the cover and previous, play and next.
 - Music Recap: your month or year in minutes, top songs and top artists, counted on the phone.
