@@ -250,6 +250,8 @@ class OfflinePlayerController(
             viewModel.preferences.collect { prefs ->
                 player.setPlaybackSpeed(prefs.playbackSpeed)
                 player.repeatMode = Player.REPEAT_MODE_OFF
+                // "Volume levelling" turned on or off: the song playing changes at once.
+                applyVolume()
             }
         }
     }
@@ -423,8 +425,10 @@ class OfflinePlayerController(
     /**
      * The song playing gets its own volume ([Levelling], else 1): set when the list changes and
      * at each move to another song. Media3 applies it to the audio output at once, so the first
-     * moment of a song may still play at the previous song's volume. A song saved for later plays
-     * as loud as YouTube Music's page would play it; a download of the user's own plays at 1. The
+     * moment of a song may still play at the previous song's volume, and when "Volume levelling" is
+     * turned on or off (the preferences collector). A song saved for later and a downloaded song
+     * (DownloadLoudness) play as loud as YouTube Music's page would play them; videos, songs whose
+     * loudness is not known and everything with the setting off play at 1. The
      * loudness is looked up here, not when the song joined the list: the cache's own request for
      * it ends after the song is already playable (and often already on the list).
      */
@@ -446,7 +450,7 @@ class OfflinePlayerController(
         }
     }
 
-    /** A saved song's loudness above YouTube Music's target and the volume it plays at. */
+    /** A saved or downloaded song's loudness above YouTube Music's target and the volume it plays at. */
     private data class Levelling(val videoId: String, val loudnessDb: Double, val volume: Float)
 
     private fun publish() {

@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.ShieldPreferencesState
@@ -234,6 +235,9 @@ class LyricsUiTest {
         compose.onNodeWithTag("setting_synced_lyrics_switch").assertIsOn()
         compose.onNodeWithTag("setting_synced_lyrics_switch").performClick()
         assertEquals(listOf(false), calls)
+        // The page grew (Volume levelling, 28 Dec 2026): the row sits at the bottom edge with its
+        // link below it, so the link itself is scrolled into view.
+        compose.onNodeWithTag("setting_synced_lyrics_switch_learn_more").performScrollTo()
         compose.onNodeWithTag("setting_synced_lyrics_switch_learn_more").performClick()
         compose.onNodeWithText(LYRICS_INFO_TEXT).assertIsDisplayed()
         assertTrue(LYRICS_INFO_TEXT.contains("LRCLIB") && LYRICS_INFO_TEXT.contains("not in backups or sync"))

@@ -73,4 +73,21 @@ class SmartRuleTest {
         assertTrue("y10" in plan.remove)
         assertTrue(ids.size <= 5)
     }
+
+    @Test
+    fun `sizes are counted as the Opus that smart downloads save`() {
+        // 18 400 bytes a second (about 147 kbps), 15 % over AAC's 16 000.
+        assertEquals(18_400L, SmartRule.BYTES_PER_SEC)
+        assertEquals(200 * 18_400L, SmartRule.estimatedBytes(200))
+        // Unknown length: 4 minutes.
+        assertEquals(240 * 18_400L, SmartRule.estimatedBytes(0))
+        // A 1 GB budget holds 243 four-minute songs (279 when counted as AAC).
+        assertEquals(243, SmartDownloads.estimatedSongs(1024))
+        assertEquals(59, SmartDownloads.estimatedSongs(250))
+        assertEquals(0, SmartDownloads.estimatedSongs(0))
+        // The budget fits exactly as many songs as the sizes say.
+        val your = (1..10).map { RankedSong(song("y$it"), 10.0 - it, SmartSection.YOUR_MUSIC) }
+        val plan = SmartRule.plan(your, emptyList(), 6 * 200 * 18_400L, emptySet())
+        assertEquals(6, plan.download.size)
+    }
 }

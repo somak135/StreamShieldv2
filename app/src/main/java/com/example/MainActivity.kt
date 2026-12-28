@@ -2024,6 +2024,7 @@ fun StreamShieldApp(
                     onSetSmartSize = viewModel::setSmartSize,
                     onToggleUpNextCache = viewModel::toggleUpNextCache,
                     onToggleBackgroundSavedSongs = viewModel::toggleBackgroundSavedSongs,
+                    onToggleVolumeLevelling = viewModel::toggleVolumeLevelling,
                     sleepLabel = sleepLabel,
                     onOpenSleepTimer = viewModel::openSleepSheet,
                     onSetStillWatching = viewModel::setStillWatchingMinutes,

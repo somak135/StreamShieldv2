@@ -145,12 +145,21 @@ lyrics**.
 
 ### Smart downloads and songs kept ready
 
-Smart downloads keep a mix of your music ready offline (1 GB by default), updated daily on
-Wi-Fi while charging. The next songs are also saved as you listen: 4 ahead on Wi-Fi and 3 on
-mobile data, once a song has played for 30 seconds (it can be turned off). They are saved as
-Opus, the best sound YouTube gives for free, and play as loud as YouTube Music's page would play
-them. When the connection drops in the Music tab, downloaded songs take over. Both are in
-**Settings** → **Music & downloads**: Smart downloads and Keep next songs ready.
+Smart downloads keep a mix of your music ready offline (1 GB by default, about 243 songs),
+updated daily on Wi-Fi while charging. The next songs are also saved as you listen: 4 ahead on
+Wi-Fi and 3 on mobile data, once a song has played for 30 seconds (it can be turned off). They
+are saved as Opus, the best sound YouTube gives for free. When the connection drops in the Music
+tab, downloaded songs take over. Both are in **Settings** → **Music & downloads**: Smart
+downloads and Keep next songs ready.
+
+### Volume levelling
+
+Songs kept ready and the songs you downloaded play as loud as YouTube Music's page would play
+them: a song mastered louder than YouTube Music's level is made quieter, and none is made louder.
+So the volume does not jump from song to song, or when the app switches between its own player
+and YouTube Music. Songs you downloaded before learn their volume once, a few at a time while you
+are online. Videos are not changed. On by default: **Settings** → **Music & downloads** →
+**Volume levelling**.
 
 ### Play saved songs in the background (optional)
 

@@ -175,6 +175,12 @@ data class ShieldPreferencesState(
      */
     val backgroundSavedSongs: Boolean = false,
     /**
+     * "Volume levelling": songs the app's own player plays (saved for later, and the user's own
+     * downloaded songs) play as loud as YouTube Music's page would play them (offline/SongLoudness,
+     * offline/DownloadLoudness). On by default; off, they play at volume 1. Read live by the player.
+     */
+    val volumeLevelling: Boolean = true,
+    /**
      * "Still watching?" after this many minutes without a touch while something plays; 0 = off.
      * One of [SleepRule.STILL_WATCHING_CHOICES], or another time (at least 15) from a backup.
      */
@@ -299,6 +305,7 @@ class UserPreferencesRepository(private val context: Context) {
         val SMART_SIZE_MB = intPreferencesKey("smart_size_mb")
         val UP_NEXT_CACHE = booleanPreferencesKey("up_next_cache")
         val BACKGROUND_SAVED_SONGS = booleanPreferencesKey("background_saved_songs")
+        val VOLUME_LEVELLING = booleanPreferencesKey("volume_levelling")
         val STILL_WATCHING_MIN = intPreferencesKey("still_watching_min")
         /** The remembered download qualities, removed 24 Dec 2026: every download asks (the owner's choice). */
         val REMOVED_DOWNLOAD_VIDEO_QUALITY = intPreferencesKey("download_video_quality")
@@ -371,6 +378,7 @@ class UserPreferencesRepository(private val context: Context) {
             smartSizeMb = prefs[Keys.SMART_SIZE_MB] ?: 1024,
             upNextCacheEnabled = prefs[Keys.UP_NEXT_CACHE] ?: true,
             backgroundSavedSongs = prefs[Keys.BACKGROUND_SAVED_SONGS] ?: false,
+            volumeLevelling = prefs[Keys.VOLUME_LEVELLING] ?: true,
             stillWatchingMinutes = SleepRule.clampStillWatching(
                 prefs[Keys.STILL_WATCHING_MIN] ?: SleepRule.STILL_WATCHING_DEFAULT_MIN
             ),
@@ -473,6 +481,7 @@ class UserPreferencesRepository(private val context: Context) {
         .put("smartSizeMb", p.smartSizeMb)
         .put("upNextCacheEnabled", p.upNextCacheEnabled)
         .put("backgroundSavedSongs", p.backgroundSavedSongs)
+        .put("volumeLevelling", p.volumeLevelling)
         .put("stillWatchingMinutes", p.stillWatchingMinutes)
         .put("starredChannels", JSONArray(p.starredChannels.sorted()))
         .put("blockedChannels", JSONArray(ContentFilter.channelsToJson(p.blockedChannels)))
@@ -517,6 +526,7 @@ class UserPreferencesRepository(private val context: Context) {
             json.optString("syncServerUrl").trim().takeIf { it.isNotEmpty() }?.let { prefs[Keys.SYNC_SERVER_URL] = it }
             bool("upNextCacheEnabled", Keys.UP_NEXT_CACHE)
             bool("backgroundSavedSongs", Keys.BACKGROUND_SAVED_SONGS)
+            bool("volumeLevelling", Keys.VOLUME_LEVELLING)
             // A value edited by hand, or one not offered there, becomes Auto.
             if (json.has("qualityWifi")) prefs[Keys.QUALITY_WIFI] = VideoQuality.ofWifi(json.optString("qualityWifi")).key
             if (json.has("qualityMobile")) prefs[Keys.QUALITY_MOBILE] = VideoQuality.ofMobile(json.optString("qualityMobile")).key
@@ -686,6 +696,10 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setBackgroundSavedSongs(enabled: Boolean) {
         context.dataStore.edit { it[Keys.BACKGROUND_SAVED_SONGS] = enabled }
+    }
+
+    suspend fun setVolumeLevelling(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.VOLUME_LEVELLING] = enabled }
     }
 
     suspend fun setSmartSize(mb: Int) {

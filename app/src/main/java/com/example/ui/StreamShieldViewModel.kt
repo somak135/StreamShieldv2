@@ -1463,14 +1463,76 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     private val upNext = UpNextCache(application, viewModelScope)
     val upNextStats: StateFlow<UpNextCache.Stats> = upNext.stats
 
+    /** The kept loudness of the user's downloaded songs (volume levelling; DownloadLoudness). */
+    private val downloadLoudness = com.example.offline.DownloadLoudness(application)
+
     /**
      * Volume levelling of a song the app's player plays (loudness above YouTube Music's target,
-     * volume): only songs saved for later ([UpNextCache], as YouTube Music's page would play them);
-     * null (volume 1) for the user's own downloads and songs whose loudness is not known. Any
-     * thread (the offline player asks while building its list off the main thread).
+     * volume), as YouTube Music's page would play it: songs saved for later ([UpNextCache]) and
+     * the user's own downloaded songs (DownloadLoudness.levels: manual and smart downloads of
+     * songs, never videos). Null (volume 1) with "Volume levelling" off (read live), for videos
+     * and for songs whose loudness is not known. Any thread (the offline player asks while
+     * building its list off the main thread).
      */
-    fun savedSongLevelling(item: OfflineItemEntity): Pair<Double, Float>? =
-        if (item.origin == UpNextCache.ORIGIN) upNext.levelling(item.videoId) else null
+    fun savedSongLevelling(item: OfflineItemEntity): Pair<Double, Float>? = when {
+        !preferences.value.volumeLevelling -> null
+        item.origin == UpNextCache.ORIGIN -> upNext.levelling(item.videoId)
+        else -> downloadLoudness.levelling(item)
+    }
+
+    /** When the last loudness backfill of downloaded songs started (elapsed realtime; 0: never). */
+    private var loudnessBackfillAt = 0L
+    private var loudnessBackfill: Job? = null
+
+    init {
+        // Downloaded songs without a kept loudness (made before it was kept, or whose lookup
+        // failed) are looked up a few at a time while online and levelling is on: a minute after
+        // start, then at most once an hour when the connection comes (back) or the setting is
+        // turned on, and an hour after a run that took its limit. Never per play; nothing is asked
+        // while all are known.
+        viewModelScope.launch {
+            delay(com.example.offline.DownloadLoudness.BACKFILL_FIRST_DELAY_MS)
+            combine(network.online, preferences.map { it.volumeLevelling }.distinctUntilChanged()) { online, on -> online && on }
+                .distinctUntilChanged()
+                .collect { go -> if (go) backfillDownloadLoudness() }
+        }
+    }
+
+    private fun backfillDownloadLoudness() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (loudnessBackfill?.isActive == true) return
+        if (loudnessBackfillAt > 0L && now - loudnessBackfillAt < com.example.offline.DownloadLoudness.BACKFILL_EVERY_MS) return
+        loudnessBackfillAt = now
+        loudnessBackfill = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val items = offlineDao.allItems()
+                downloadLoudness.prune(items.mapTo(HashSet()) { it.id })
+                val max = if (network.kind.value == NetworkKind.WIFI) com.example.offline.DownloadLoudness.BACKFILL_WIFI
+                else com.example.offline.DownloadLoudness.BACKFILL_MOBILE
+                val run = downloadLoudness.backfill(
+                    items, max, com.example.offline.DownloadLoudness.BACKFILL_GAP_MS,
+                    online = { network.online.value && preferences.value.volumeLevelling },
+                    now = { System.currentTimeMillis() },
+                    lookup = { id -> com.example.offline.SongLoudness.fetchOwn(NewPipeSupport.http, id) }
+                )
+                if (run.asked > 0) {
+                    Log.i("StreamShield", "Volume: download loudness looked up for ${run.asked} songs, ${run.found} found" +
+                        if (run.stoppedOffline) " (stopped: offline)" else "")
+                }
+                // More songs than one run takes: the next run an hour later, if still online.
+                if (run.asked >= max && !run.stoppedOffline) {
+                    viewModelScope.launch(Dispatchers.Main) {
+                        delay(com.example.offline.DownloadLoudness.BACKFILL_EVERY_MS)
+                        if (network.online.value && preferences.value.volumeLevelling) backfillDownloadLoudness()
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("StreamShield", "Volume: download loudness lookup failed: ${e.javaClass.simpleName}")
+            }
+        }
+    }
     @Volatile
     private var upcoming: Upcoming? = null
 
@@ -5242,6 +5304,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch { prefsRepo.setBackgroundSavedSongs(enabled) }
     }
 
+    /** "Volume levelling" (saved songs and downloaded songs); the app's player applies it at once. */
+    fun toggleVolumeLevelling(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setVolumeLevelling(enabled) }
+    }
+
     /** The language Ask writes in (Settings → Ask → Language). */
     fun setAskLanguage(name: String) {
         viewModelScope.launch { prefsRepo.setAskLanguage(name) }
@@ -6281,6 +6348,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             if (!item.isSmart) DownloadWorker.cancel(app, item.id)
             OfflineDownloader.deleteFiles(app, item)
             offlineDao.deleteItem(item.id)
+            downloadLoudness.forget(item.id)
             if (offlineDao.allItems().none { it.videoId == item.videoId }) {
                 OfflineStorage.deleteThumbnail(app, item.videoId)
                 // Lyrics kept with the download go with it.

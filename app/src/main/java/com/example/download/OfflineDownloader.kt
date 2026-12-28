@@ -5,6 +5,8 @@ import com.example.data.OfflineDao
 import com.example.data.OfflineItemEntity
 import com.example.data.OfflineOrigin
 import com.example.data.OfflineStatus
+import com.example.offline.DownloadLoudness
+import com.example.offline.SongLoudness
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
@@ -48,8 +50,21 @@ class OfflineDownloader(
         // Its own writes go only to a row still of the kind it is fetched as (OfflineDao.updateProgress).
         dao.updateStatusOf(itemId, item.origin, OfflineStatus.DOWNLOADING.name, "")
         val tempBase = tempBaseFor(context, item)
+        // A song learns its loudness from NewPipe's own player answer (no extra request), for
+        // volume levelling (DownloadLoudness); other downloads read nothing from it.
+        val levelled = DownloadLoudness.levels(item)
+        var reading: SongLoudness.Reading? = null
+        fun lookUp(): StreamInfo {
+            if (!levelled) return NewPipeSupport.streamInfo(item.videoId)
+            SongLoudness.Capture.watch(item.videoId)
+            try {
+                return NewPipeSupport.streamInfo(item.videoId)
+            } finally {
+                SongLoudness.Capture.take(item.videoId)?.let { reading = it }
+            }
+        }
         try {
-            var info = NewPipeSupport.streamInfo(item.videoId)
+            var info = lookUp()
             val duration = info.duration
             if (songLengthRange != null && duration > 0 && duration.toInt() !in songLengthRange) {
                 dao.deleteItemOf(itemId, item.origin)
@@ -91,7 +106,7 @@ class OfflineDownloader(
                         } catch (e: ExpiredUrlException) {
                             attempt++
                             if (attempt > 2) throw e
-                            info = NewPipeSupport.streamInfo(item.videoId)
+                            info = lookUp()
                             plan = choosePlan(info, item) ?: throw IOException("No downloadable stream for this video")
                         }
                     }
@@ -164,6 +179,7 @@ class OfflineDownloader(
             ) ?: return dropSaved(location, tempBase, deleted = dao.getItem(itemId) == null)
             onProgress(savedTitle, 1f)
             cleanTemp(tempBase)
+            if (levelled) keepLoudness(item, reading, SongLoudness.itagOf(plan.audio?.url))
             // A song's lyrics are kept with it, for playing without a connection ("Synced lyrics" on).
             if (item.isMusic) {
                 keepLyrics(com.example.lyrics.LyricsSong(item.videoId, savedTitle, savedChannel, seconds))
@@ -201,6 +217,42 @@ class OfflineDownloader(
                 }
             }
         } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * Keeps a downloaded song's loudness for volume levelling (DownloadLoudness): from NewPipe's
+     * answer ([reading]) for the saved format [itag], else one request of our own, only while
+     * "Volume levelling" is on (the backfill asks later if it is turned on). Never fails the
+     * download, which is saved already; a stop meanwhile only skips it (the backfill asks later).
+     * Logcat: the video id and the value, never a title.
+     */
+    private suspend fun keepLoudness(item: OfflineItemEntity, reading: SongLoudness.Reading?, itag: Int?) {
+        try {
+            val store = DownloadLoudness(context)
+            var lkfs = reading?.absoluteLkfs(itag)
+            var from = "NewPipe's answer"
+            if (lkfs == null) {
+                val prefs = com.example.data.UserPreferencesRepository(context).preferencesFlow.first()
+                if (!prefs.volumeLevelling) return
+                lkfs = SongLoudness.fetchOwn(NewPipeSupport.http, item.videoId)?.absoluteLkfs(itag)
+                from = "own request"
+            }
+            if (lkfs == null) {
+                store.missed(item.id, System.currentTimeMillis())
+            } else {
+                store.keep(item.id, lkfs)
+            }
+            try {
+                val text = if (lkfs == null) "unknown ($from) -> volume 1" else {
+                    val db = lkfs - SongLoudness.MUSIC_TARGET_LKFS
+                    "%.2f dB (%s) -> volume %.3f".format(java.util.Locale.ROOT, db, from, SongLoudness.volumeFor(db))
+                }
+                android.util.Log.i("StreamShield", "Volume: download ${item.videoId} loudness $text")
+            } catch (_: Throwable) {
+            }
+        } catch (_: Exception) {
+            // Cancellation included: the download is saved, and must not go back to the queue.
         }
     }
 

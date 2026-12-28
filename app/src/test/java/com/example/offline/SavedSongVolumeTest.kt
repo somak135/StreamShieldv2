@@ -118,4 +118,49 @@ class SavedSongVolumeTest {
         settle({ player.volume == 1f }, maxMs = 2_000)
         assertEquals(1f, player.volume, 0.0001f)
     }
+
+    @Test
+    fun `own downloaded songs are levelled, videos never, the switch acts at once`() {
+        val vm = viewModels.make(app)
+        settle({ vm.preferencesLoaded.value })
+        vm.setOffline()
+        val cache = vm.upNext()
+        val files = (0..2).map { file(it) }
+        cache.putForTests(song(0), files[0], loudnessDb = 6.0)
+        val saved = cache.item(ids[0])!!
+        // A downloaded song of the user's own, 4 dB above YouTube Music's target, and a video
+        // download with a value (none is ever kept for one): only the song is levelled.
+        val own = saved.copy(
+            id = com.example.data.OfflineItemEntity.idFor(ids[1], true), videoId = ids[1],
+            origin = com.example.data.OfflineOrigin.MANUAL.name, location = files[1].absolutePath, mimeType = "audio/ogg"
+        )
+        val video = own.copy(id = com.example.data.OfflineItemEntity.idFor(ids[2], false), videoId = ids[2], audioOnly = false, location = files[2].absolutePath)
+        val store = DownloadLoudness(app)
+        store.keep(own.id, SongLoudness.MUSIC_TARGET_LKFS + 4.0)
+        store.keep(video.id, SongLoudness.MUSIC_TARGET_LKFS + 8.0)
+
+        activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val player = OfflinePlayerController(activity!!.get(), vm).also { controller = it }.player
+        settle(maxMs = 100)
+        vm.requestPlay(OfflinePlayRequest(listOf(saved, own, video), 1, play = false))
+        settle({ player.mediaItemCount == 3 })
+        assertEquals(SongLoudness.volumeFor(4.0), player.volume, 0.0001f)
+        player.seekTo(2, 0L)
+        settle({ player.volume == 1f }, maxMs = 2_000)
+        assertEquals(1f, player.volume, 0.0001f)
+        player.seekTo(1, 0L)
+        settle({ player.volume == SongLoudness.volumeFor(4.0) }, maxMs = 2_000)
+
+        // Off: the song playing goes to 1 at once, and so does a saved song.
+        vm.toggleVolumeLevelling(false)
+        settle({ player.volume == 1f }, maxMs = 2_000)
+        assertEquals(1f, player.volume, 0.0001f)
+        player.seekTo(0, 0L)
+        settle(maxMs = 200)
+        assertEquals(1f, player.volume, 0.0001f)
+        // On again: at once too.
+        vm.toggleVolumeLevelling(true)
+        settle({ player.volume == SongLoudness.volumeFor(6.0) }, maxMs = 2_000)
+        assertEquals(SongLoudness.volumeFor(6.0), player.volume, 0.0001f)
+    }
 }

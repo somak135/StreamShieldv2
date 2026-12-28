@@ -10,8 +10,9 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.pow
 
 /**
- * Volume levelling for songs saved for later ([UpNextCache]) and played by the app's own player
- * (the owner's request, 27 Dec 2026). YouTube Music's page plays a song louder than its target
+ * Volume levelling for songs saved for later ([UpNextCache]) and the user's own downloaded songs
+ * ([DownloadLoudness], 28 Dec 2026), played by the app's own player (the owner's request, 27 Dec
+ * 2026; "Volume levelling" in Settings, on by default). YouTube Music's page plays a song louder than its target
  * quieter, and never louder than it is: `video.volume = min(1, 10^(-loudnessDb / 20))`, with
  * `loudnessDb` from its player answer (`playerConfig.audioConfig`). Checked in the app's WebView on
  * the emulator, 27 Dec 2026: a song with loudnessDb 1.76 played at volume 0.8166 ("100%/82%" in
@@ -27,7 +28,7 @@ import kotlin.math.pow
  * Where it comes from, cheapest first: NewPipe's own player answer when the song is saved
  * ([Capture], read in [com.example.download.OkHttpExtractorDownloader]: no extra request), else
  * one small player request of our own ([fetchOwn], only then). Never per play. A song without a
- * value plays at volume 1, as do the user's own downloads.
+ * value, a video and everything with the setting off play at volume 1.
  */
 object SongLoudness {
     /** YouTube Music's loudness target (its web player's `loudnessTargetLkfs`, December 2026). */

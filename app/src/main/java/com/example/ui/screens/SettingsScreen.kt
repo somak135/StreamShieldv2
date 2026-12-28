@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AvTimer
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.BatterySaver
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Bedtime
@@ -262,6 +263,8 @@ fun SettingsScreen(
     onRefreshSmart: () -> Unit,
     onToggleUpNextCache: (Boolean) -> Unit = {},
     onToggleBackgroundSavedSongs: (Boolean) -> Unit = {},
+    /** "Volume levelling" of saved and downloaded songs (`preferences.volumeLevelling`). */
+    onToggleVolumeLevelling: (Boolean) -> Unit = {},
     /** Sleep protection: the sleep timer ("23 min" / "end" while it runs) and "Still watching?". */
     sleepLabel: String = "",
     onOpenSleepTimer: () -> Unit = {},
@@ -536,6 +539,7 @@ fun SettingsScreen(
                                 onRefreshSmart = onRefreshSmart,
                                 onToggleUpNextCache = onToggleUpNextCache,
                                 onToggleBackgroundSavedSongs = onToggleBackgroundSavedSongs,
+                                onToggleVolumeLevelling = onToggleVolumeLevelling,
                                 onToggleSyncedLyrics = onToggleSyncedLyrics,
                                 onLyricsInfo = { showLyricsInfo = true }
                             )
@@ -1172,8 +1176,8 @@ internal const val UPLOAD_ALERTS_BLOCKED_TEXT =
     "Turn on notifications for FTATube in Android settings to get alerts for new uploads."
 
 /**
- * Music & downloads: smart download size and refresh, the up-next cache and synced lyrics (the
- * three music features, in three places until December 2026). The Downloads screen's gear opens
+ * Music & downloads: smart download size and refresh, the up-next cache, volume levelling and
+ * synced lyrics (the music features, in three places until December 2026). The Downloads screen's gear opens
  * this page.
  */
 @Composable
@@ -1183,11 +1187,13 @@ private fun DownloadsCard(
     onRefreshSmart: () -> Unit,
     onToggleUpNextCache: (Boolean) -> Unit,
     onToggleBackgroundSavedSongs: (Boolean) -> Unit,
+    onToggleVolumeLevelling: (Boolean) -> Unit,
     onToggleSyncedLyrics: (Boolean) -> Unit,
     onLyricsInfo: () -> Unit
 ) {
     var upNextInfo by rememberSaveable { mutableStateOf(false) }
     var backgroundSongsInfo by rememberSaveable { mutableStateOf(false) }
+    var levellingInfo by rememberSaveable { mutableStateOf(false) }
     SettingsSectionCard(title = null) {
         SettingRow(
             icon = Icons.Default.AutoAwesome,
@@ -1254,6 +1260,16 @@ private fun DownloadsCard(
         )
         SettingDivider()
         SettingSwitchRow(
+            icon = Icons.Default.GraphicEq,
+            title = "Volume levelling",
+            subtitle = "Saved and downloaded songs play as loud as on YouTube Music",
+            checked = preferences.volumeLevelling,
+            onCheckedChange = onToggleVolumeLevelling,
+            testTag = "setting_volume_levelling_switch",
+            learnMore = { levellingInfo = true }
+        )
+        SettingDivider()
+        SettingSwitchRow(
             icon = Icons.Default.Lyrics,
             title = "Synced lyrics",
             subtitle = "A Lyrics button on songs; lines follow the music",
@@ -1273,6 +1289,9 @@ private fun DownloadsCard(
             onDismiss = { backgroundSongsInfo = false }
         )
     }
+    if (levellingInfo) {
+        InfoDialog(title = "Volume levelling", text = volumeLevellingInfoText(), onDismiss = { levellingInfo = false })
+    }
 }
 
 /** "Learn more" for playing saved songs in the background. */
@@ -1281,6 +1300,13 @@ internal fun backgroundSongsInfoText(): String =
         "that are already saved play in the app's own player, in the same order, instead of YouTube Music's " +
         "web page. The page rests meanwhile, which uses less battery and data. When a song is not saved yet, " +
         "or when you open the app, YouTube Music takes over again after the song that plays."
+
+/** "Learn more" for volume levelling (offline/SongLoudness, offline/DownloadLoudness). */
+internal fun volumeLevellingInfoText(): String =
+    "Songs that play in the app's own player, your downloaded songs and the songs kept ready, play as loud as " +
+        "YouTube Music's page would play them: a song mastered louder than YouTube Music's level is made quieter, " +
+        "and none is made louder. So the volume does not jump from song to song, or when the app switches between " +
+        "its own player and YouTube Music. Videos are not changed. Off, every file plays at its own volume."
 
 /** "Learn more" for the up-next cache, from its own limits. */
 internal fun upNextInfoText(): String =

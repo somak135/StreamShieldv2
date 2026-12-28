@@ -27,7 +27,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Smart downloads (music only): the daily refresh that applies [SmartRule], deletes songs that
- * dropped out and downloads new ones (inside the app, M4A audio).
+ * dropped out and downloads new ones (inside the app, Opus audio in WebM; AAC for a song without
+ * Opus).
  */
 object SmartDownloads {
     private const val PERIODIC_WORK = "smart_downloads"

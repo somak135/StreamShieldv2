@@ -23,8 +23,14 @@ Every change to `main` is also published as the
   gives for free, Opus at about 130 to 160 kbps, instead of AAC at 128 kbps. The download sheet
   offers **Best quality (Opus)** or **Most compatible (AAC)**. Downloads you made before keep
   their format.
-- **Saved songs are as loud as YouTube Music's page would play them**, so the volume does not
-  jump when the app switches between its own player and the page.
+- **Saved songs and your downloaded songs are as loud as YouTube Music's page would play them**,
+  so the volume does not jump from song to song, or when the app switches between its own player
+  and the page. Songs you downloaded before learn their volume once, a few at a time while you are
+  online. Videos are not changed. On by default: **Settings** → **Music & downloads** →
+  **Volume levelling**.
+- **Smart downloads count songs at their real size.** They are saved as Opus, about 15 % bigger
+  than the AAC they used to be, and the space you choose now allows for that, so 1 GB is about
+  243 songs instead of 279.
 - **Background music no longer cut off on Android 17.** When the app switched to saved songs, the
   music could stop or go silent. It now carries on.
 - **Less power used by parts of the page you cannot see.** Spinners that are off screen and the

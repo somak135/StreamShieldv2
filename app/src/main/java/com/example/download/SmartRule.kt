@@ -52,6 +52,11 @@ data class SmartPlan(
  * ranked by how many of them list a song, weighted by their scores, +1 for artists the user
  * already listens to; at most 5 per artist). Space one section cannot use goes to the other.
  *
+ * Sizes: a song counts as its length (4 minutes when unknown) x 18 400 bytes a second, the Opus
+ * audio smart downloads save (YouTube's itag 251, about 147 kbps, about 15 % more than the AAC at
+ * 128 kbps, 16 000 bytes a second, they saved before 27 Dec 2026). Agreed with the owner on
+ * 28 Dec 2026, so the budget and Settings' "about N songs" follow what is saved.
+ *
  * Anti-churn: a song already downloaded stays while it ranks within 1.2 x the number of songs
  * picked in its section.
  */
@@ -61,8 +66,12 @@ object SmartRule {
     const val MAX_SONG_SEC = 600
     val SONG_LENGTH = MIN_SONG_SEC..MAX_SONG_SEC
 
-    /** AAC 128 kbps = 16 000 bytes per second (about 1 MB per minute). */
-    const val BYTES_PER_SEC = 16_000L
+    /**
+     * Opus at about 147 kbps = 18 400 bytes per second (about 1.1 MB per minute), what smart
+     * downloads save (StreamChoice.audioPlan with AudioChoice.OPUS; YouTube's itag 251 measured
+     * 139 to 148 kbps on songs, 27 Dec 2026). It was AAC's 16 000 until 28 Dec 2026.
+     */
+    const val BYTES_PER_SEC = 18_400L
     const val DEFAULT_SONG_SEC = 240
 
     const val YOUR_MUSIC_SHARE = 0.5

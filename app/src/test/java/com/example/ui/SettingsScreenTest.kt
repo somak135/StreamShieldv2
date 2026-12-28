@@ -53,6 +53,7 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.recStatsLines
 import com.example.ui.screens.upNextInfoText
 import com.example.ui.screens.backgroundSongsInfoText
+import com.example.ui.screens.volumeLevellingInfoText
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -127,6 +128,7 @@ class SettingsScreenTest {
                     onRefreshSmart = {},
                     onToggleUpNextCache = { calls += "upNext" to it },
                     onToggleBackgroundSavedSongs = { calls += "bgSongs" to it },
+                    onToggleVolumeLevelling = { calls += "levelling" to it },
                     onExportBackup = {},
                     onToggleAutoBackup = {},
                     onChooseBackupFolder = {},
@@ -282,6 +284,34 @@ class SettingsScreenTest {
         compose.onNodeWithTag("setting_background_saved_songs_switch_learn_more").performClick()
         compose.onNodeWithText(backgroundSongsInfoText()).assertIsDisplayed()
         compose.onNodeWithText("OK").performClick()
+    }
+
+    @Test
+    fun `volume levelling is on by default, under background songs, with Learn more`() {
+        assertTrue(ShieldPreferencesState().volumeLevelling)
+        show(page = SettingsPage.MUSIC_DOWNLOADS)
+        scrollTo("setting_volume_levelling_switch")
+        compose.onNodeWithTag("setting_volume_levelling_switch").assertIsOn().performClick()
+        assertEquals(listOf("levelling" to false), calls)
+        val above = compose.onNodeWithTag("setting_background_saved_songs_switch").getUnclippedBoundsInRoot().top
+        val rowTop = compose.onNodeWithTag("setting_volume_levelling_switch").getUnclippedBoundsInRoot().top
+        assertTrue(rowTop > above)
+        compose.onNodeWithTag("setting_volume_levelling_switch_learn_more").performClick()
+        assertTrue(calls.size == 1)
+        val text = volumeLevellingInfoText()
+        assertTrue(text.contains("downloaded songs"))
+        assertTrue(text.contains("Videos are not changed"))
+        compose.onNodeWithText(text).assertIsDisplayed()
+        compose.onNodeWithText("OK").performClick()
+        compose.onNodeWithText(text).assertDoesNotExist()
+    }
+
+    @Test
+    fun `volume levelling shows off when turned off`() {
+        show(preferences = ShieldPreferencesState(volumeLevelling = false), page = SettingsPage.MUSIC_DOWNLOADS)
+        scrollTo("setting_volume_levelling_switch")
+        compose.onNodeWithTag("setting_volume_levelling_switch").assertIsOff().performClick()
+        assertEquals(listOf("levelling" to true), calls)
     }
 
     @Test

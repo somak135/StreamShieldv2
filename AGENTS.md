@@ -1937,7 +1937,7 @@ installs on a phone over USB.
   skipped in the app's player (hashed lookups per song while armed and for songs added, only
   while online, with the page's own category list so SponsorBlockClient's cached answer serves
   the page too; `offlineSkips`, player messages at each part's start). Saved songs play at YouTube
-  Music's levelled volume (see "Volume levelling of saved songs" below). Diagnostics: "Background
+  Music's levelled volume (see "Volume levelling of saved and downloaded songs" below). Diagnostics: "Background
   saved songs: N played, last switch HH:mm (why back)", plus when another player took the sound in
   this mode (not the stand-in's "Downloads stopped");
   logcat `Background saved songs: switched after <id> / back to YouTube Music (<why>)` (and "armed"
@@ -1992,8 +1992,10 @@ installs on a phone over USB.
 - **Song audio: Opus** (27 Dec 2026, the owner's "free audio quality"; `AudioChoice` and
   `StreamChoice.audioPlan(audios, choice)` are the one place). YouTube's best audio without an
   account is Opus itag 251 (WebM, ~130-160 kbps VBR); 256 kbps AAC is Premium only (no 320).
-  Saved copies (`cachePlan`) and smart downloads take Opus (falling back to AAC 140); the download
-  sheet offers "Best quality (Opus, about 160 kbps)" (default from Android 10) and "Most compatible
+  Saved copies (`cachePlan`) and smart downloads take Opus (falling back to AAC 140). Smart
+  downloads' budget counts songs as that Opus (`SmartRule.BYTES_PER_SEC` 18 400, about 147 kbps,
+  15 % over AAC's 16 000; the owner agreed on 28 Dec 2026, so the reviewed rule's KDoc says so):
+  1 GB is "≈ 243 songs" (279 before). The download sheet offers "Best quality (Opus, about 160 kbps)" (default from Android 10) and "Most compatible
   (AAC, 128 kbps)" (default on Android 9 and older); no song quality in Settings (an earlier owner
   decision). The choice is kept in an audio row's `targetHeight` (0 AAC, as every older row; 1
   Opus; no schema change). A manual Opus song is remuxed into Ogg Opus (`Container.OGG`, `.opus`,
@@ -2229,11 +2231,12 @@ installs on a phone over USB.
     inside mixes (mixes never go native), YouTube's playback reports (views do not count), and the
     page stays kept alive behind the native player. Not gated by Android version (PiP on a
     SurfaceView before Android 14 is to be checked on an Android 13 emulator).
-- **Volume levelling of saved songs** (27 Dec 2026, owner-approved; `offline/SongLoudness.kt`).
+- **Volume levelling of saved and downloaded songs** (27 Dec 2026, owner-approved;
+  `offline/SongLoudness.kt`; downloads and the switch 28 Dec 2026, the owner's "yes to all").
   YouTube Music's page plays a song at `video.volume = min(1, 10^(-loudnessDb/20))` (never louder);
   checked in the app's WebView over CDP: loudnessDb 1.76 played at 0.8166 ("100%/82%" in Stats for
   nerds), -3.46 at 1. The app's player now does the same for up-next cache songs (origin
-  `UP_NEXT`); the user's own downloads stay at 1. `loudnessDb` depends on the client asking: it is
+  `UP_NEXT`) and for the user's own downloaded songs (below). `loudnessDb` depends on the client asking: it is
   `trackAbsoluteLoudnessLkfs - loudnessTargetLkfs`, the target -7 for YouTube Music's WEB_REMIX and
   -14 for the iOS clients (the same song: 1.76 on the page, 8.76 from IOS). So the absolute
   loudness is kept (per audio itag, else the video's `audioConfig`; `perceptualLoudnessDb` equals
@@ -2255,6 +2258,29 @@ installs on a phone over USB.
   when the player applies it `Volume: <id> loudness X dB -> volume Y`. Not checked: whether
   NewPipe's VISIONOS answer carries the loudness fields (bot-checked from this PC; if not, every
   saved song costs the IOS request).
+  - **Downloaded songs** (`offline/DownloadLoudness.kt`). Levelled: audio-only downloads marked as
+    music, manual or smart (`DownloadLoudness.levels`); videos (also music videos with their
+    picture) and audio of other videos never. Each download keeps its song's absolute loudness of
+    the saved format (one float per download id in SharedPreferences `song_loudness`; no Room
+    column, so no migration; left in Android's backup with the database it describes): kept when
+    the download finishes (`OfflineDownloader.keepLoudness`: `SongLoudness.Capture` around each
+    `streamInfo` of a song download, itag from the saved stream's address; else one `fetchOwn`,
+    only while levelling is on; never fails the download, a cancellation there is swallowed so a
+    saved file never goes back to the queue). Songs downloaded before, and lookups that found
+    nothing, are looked up by `DownloadLoudness.backfill` from the ViewModel: a minute after start,
+    then at most once an hour when the connection comes (back) or the setting turns on, and an hour
+    after a run that took its limit; at most 30
+    songs a run on Wi-Fi and 10 on mobile data (~33 KB each), 2 s apart, newest downloads first;
+    the format is read from the file type (`itagOf`: .m4a 140, .webm/.opus/.ogg 251). A failure
+    while still online marks the song (asked again after a week, `RETRY_MS`); a failure that went
+    with the connection ends the run and marks nothing. Each run first drops values of downloads
+    that are gone (`prune`); deleting a download also drops its own. Logcat: `Volume: download <id>
+    loudness ...` at download, one `Volume: download loudness looked up for N songs, M found` line
+    per run; never titles.
+  - **The switch** (Settings → Music & downloads → Volume levelling, `volumeLevelling`, on by
+    default, in backups). `StreamShieldViewModel.savedSongLevelling` reads it live and answers
+    null (volume 1) when off; `OfflinePlayerController`'s preferences collector calls
+    `applyVolume()`, so turning it off or on changes the song playing at once.
 - **Downloads.** Stream URLs expire and some need the client's user agent; `RangeFetcher` and
   `OfflineDownloader` handle that. Do not reintroduce placeholder or sample-video fallbacks.
 - **Library sync** (`sync/`, Settings → Sync, December 2026). [sync/SPEC.md](sync/SPEC.md) is the
