@@ -111,6 +111,22 @@ class NativeFormatsTest {
     }
 
     @Test
+    fun aDecoderThatCannotTakeTheSizeOrRateIsPassedOver() {
+        // The hardware VP9 decoder takes 1080p only up to 30 fps (a phone found by the review):
+        // 1080p60 VP9 counts as software, and H.264 at 1080p30 comes first.
+        val hw30 = HwDecoders(vp9 = true, av1 = false) { family, hardware, height, fps ->
+            !(family == "vp9" && hardware && height >= 1080 && fps > 30)
+        }
+        val p = plan(listOf(v(1080, "vp9", fps = 60), v(1080, "avc1.640028", fps = 30)), 1080, hw30)
+        assertEquals("h264", NativeFormats.codecName(p.video.codec))
+        // At 1080p30 the hardware VP9 decoder is fine again.
+        assertEquals("vp9", NativeFormats.codecName(plan(listOf(v(1080, "vp9"), v(1080, "avc1.640028")), 1080, hw30).video.codec))
+        // No decoder at all for a size: that stream is not played; a lower one is.
+        val no1080 = HwDecoders(vp9 = true, av1 = false) { _, _, height, _ -> height < 1080 }
+        assertEquals(720, plan(listOf(v(1080, "vp9"), v(1080, "avc1.640028"), v(720, "vp9")), 1080, no1080).video.height)
+    }
+
+    @Test
     fun labelAndDescription() {
         assertEquals("1080p60 vp9 + opus 135 kbps", plan(ladder, 1080).label)
         val d = NativeFormats.describe(listOf(v(720, "vp9"), v(360, "avc1.42001E", videoOnly = false)), listOf(a("opus", 135_000, original = false)))

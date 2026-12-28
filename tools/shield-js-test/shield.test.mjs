@@ -8514,8 +8514,128 @@ console.log('Native video experiment (config.nativeVideo)');
 
     const frame = await page.evaluate(() => ({ other: window.__streamShield.nativeFrame('nativeVid01') }));
     check("native video: the app's first frame is taken only for the video shown", frame.other === 'no', frame);
-    const playing = await page.evaluate(() => { const v = document.querySelector('video'); return !!v && typeof v.play === 'function'; });
-    check("native video: the page's play() is left alone (never refused on m.youtube)", playing);
+    // The page's play() is never refused for the native video (refusing it on m.youtube once came
+    // with a ~30 s black start screen): a play() call plays.
+    await page.evaluate(() => window.__streamShield.setConfig({ nativeVideo: 'abc123def45' }));
+    const played = await page.evaluate(async () => {
+        const v = document.querySelector('video');
+        if (!v) return { video: false };
+        v.muted = true;
+        v.pause();
+        const answer = await v.play().then(() => 'played', (e) => 'refused: ' + e.name);
+        await new Promise((r) => setTimeout(r, 200));
+        return { video: true, answer, paused: v.paused };
+    });
+    check("native video: the page's play() is left alone (never refused on m.youtube)",
+        played.video && played.answer === 'played' && played.paused === false, played);
+    await context.close();
+}
+{
+    // Upright full screen is not the page's while the app's player shows the video: its own player
+    // has no streams (its full screen would show YouTube's error over the native picture).
+    const { context, page } = await openWatchPage({ pull: 'minimize', nativePull: true, nativeVideo: 'abc123def45' }, undefined, '', { hasTouch: true });
+    await page.evaluate(() => {
+        const b = document.createElement('button');
+        b.className = 'icon-button fullscreen-icon';
+        b.addEventListener('click', () => window.__bridgeLog.push(['fullscreenClick']));
+        document.body.appendChild(b);
+    });
+    const log = () => page.evaluate(() => {
+        const l = window.__bridgeLog.map((e) => e[0]).filter((k) => k === 'upright' || k === 'uprightCandidate' || k === 'fullscreenClick');
+        window.__bridgeLog.length = 0;
+        return l;
+    });
+    await log();
+    await drag(page, '.slim-video-information-title', 0, 200, 8, true);
+    await sleep(100);
+    let l = await log();
+    check('native video: a swipe below it neither offers the app upright full screen nor goes full screen itself', l.length === 0, l);
+    const armed = await page.evaluate(() => window.__streamShield.armUprightFullscreen());
+    const box = await page.evaluate(() => { const r = document.querySelector('video').getBoundingClientRect(); return { x: r.left + 20, y: r.top + 20 }; });
+    await page.touchscreen.tap(box.x, box.y);
+    await sleep(400);
+    l = await log();
+    check("native video: an armed tap does not press the page's full-screen button either", !l.includes('fullscreenClick') && !l.includes('upright'), [armed, l]);
+    await page.evaluate(() => document.fullscreenElement && document.exitFullscreen());
+    await page.evaluate(() => window.__streamShield.setConfig({ nativeVideo: '' }));
+    await drag(page, '.slim-video-information-title', 0, 200, 8, true);
+    await sleep(100);
+    l = await log();
+    check('native video let go: the swipe below the video is offered to the app again', l.includes('uprightCandidate'), l);
+    await context.close();
+}
+{
+    // A video the app played natively and let go (another one tapped in the page), shown again by
+    // Back without a fresh player response: the page's player loads it, where the app left it.
+    const { context, page } = await openWatchPage({ nativeVideo: 'abc123def45' });
+    const before = await page.evaluate(() => window.__streamShield.internals.nativeStrip());
+    await page.evaluate(() => {
+        window.__loads = [];
+        document.getElementById('movie_player').loadVideoById = function (a) { window.__loads.push(a); };
+    });
+    // While the app still has it: nothing is revived.
+    await sleep(3200);
+    const kept = await page.evaluate(() => window.__loads.length);
+    check('native video: no revive while the app plays it', before.ids.includes('abc123def45') && kept === 0, [before, kept]);
+    const letGo = await page.evaluate(() => {
+        window.__streamShield.setConfig({ nativeVideo: '' });
+        return { ok: window.__streamShield.nativeLetGo('abc123def45', 75), unknown: window.__streamShield.nativeLetGo('neverSeen01', 5) };
+    });
+    await page.waitForFunction(() => window.__loads.length > 0, null, { timeout: 6000 }).catch(() => {});
+    const revived = await page.evaluate(() => ({ loads: window.__loads, strip: window.__streamShield.internals.nativeStrip() }));
+    check('native video let go and shown again: its player loads it with its streams where the app left it',
+        letGo.ok === 'ok' && letGo.unknown === 'no' && revived.loads.length === 1 && revived.loads[0].videoId === 'abc123def45' &&
+        revived.loads[0].startSeconds === 75 && revived.strip.revived === 1 && !revived.strip.ids.includes('abc123def45'), [letGo, revived]);
+    await sleep(3200);
+    const once = await page.evaluate(() => window.__loads.length);
+    check('native video revive: once only', once === 1, once);
+
+    // A fresh response that keeps its streams (YouTube fetched it again) needs no revive.
+    const fresh = await page.evaluate(() => {
+        window.__streamShield.setConfig({ nativeVideo: 'otherVid001' });
+        JSON.parse(JSON.stringify({ responseContext: {}, playabilityStatus: { status: 'OK' }, streamingData: { adaptiveFormats: [{ itag: 248 }] },
+            videoDetails: { videoId: 'otherVid001', lengthSeconds: '60' } }));
+        const stripped = window.__streamShield.internals.nativeStrip().ids.includes('otherVid001');
+        window.__streamShield.setConfig({ nativeVideo: '' });
+        const r = JSON.parse(JSON.stringify({ responseContext: {}, playabilityStatus: { status: 'OK' }, streamingData: { adaptiveFormats: [{ itag: 248 }] },
+            videoDetails: { videoId: 'otherVid001', lengthSeconds: '60' } }));
+        return { stripped, kept: !!r.streamingData, ids: window.__streamShield.internals.nativeStrip().ids };
+    });
+    check('native video: a later response with its streams clears the mark (nothing to revive)',
+        fresh.stripped && fresh.kept && !fresh.ids.includes('otherVid001'), fresh);
+    await context.close();
+}
+{
+    // After a native video's end (or on Next) the app opens the video the watch-next response named.
+    const { context, page } = await openWatchPage();
+    const next = await page.evaluate(() => {
+        JSON.parse(JSON.stringify({ responseContext: {}, currentVideoEndpoint: { watchEndpoint: { videoId: 'abc123def45' } },
+            contents: { singleColumnWatchNextResults: { autoplay: { autoplay: { sets: [{ autoplayVideo: { watchEndpoint: { videoId: 'autoNext001' } } }] } } } } }));
+        JSON.parse(JSON.stringify({ responseContext: {}, currentVideoEndpoint: { watchEndpoint: { videoId: 'mixVideo001', playlistId: 'RDmix', index: 4 } },
+            contents: { singleColumnWatchNextResults: { playlist: { playlist: { contents: [
+                { playlistPanelVideoRenderer: { videoId: 'mixVideo001', navigationEndpoint: { watchEndpoint: { videoId: 'mixVideo001', playlistId: 'RDmix', index: 4 } } } },
+                { playlistPanelVideoRenderer: { videoId: 'mixVideo002', navigationEndpoint: { watchEndpoint: { videoId: 'mixVideo002', playlistId: 'RDmix', index: 5 } } } }
+            ] } } } } }));
+        const s = window.__streamShield;
+        const r = { auto: s.nextAfter('abc123def45', true), mix: s.nextAfter('mixVideo001', true), none: s.nextAfter('unknownVid1', true) };
+        s.setConfig({ autoplay: false });
+        r.autoOff = s.nextAfter('abc123def45', true);
+        r.userNext = s.nextAfter('abc123def45', false);
+        r.mixOff = s.nextAfter('mixVideo001', true);
+        return r;
+    });
+    check('native video end: the suggestion YouTube named, with Autoplay on', /\/watch\?v=autoNext001$/.test(next.auto) && next.none === '', next);
+    check('native video end: a mix keeps its list and place (index counts from 1)', /\/watch\?v=mixVideo002&list=RDmix&index=6$/.test(next.mix), next);
+    check('native video end: Autoplay off stops after a suggestion, not in a mix; Next still moves on',
+        next.autoOff === '' && /v=mixVideo002/.test(next.mixOff) && /v=autoNext001$/.test(next.userNext), next);
+    await context.close();
+}
+{
+    // YouTube Music's reports carry no captions choice (they must not clear m.youtube's).
+    const { context, page } = await openWatchPage({}, 'https://music.youtube.com/watch?v=abc123def45');
+    await page.waitForFunction(() => window.__bridgeLog.some((e) => e[0] === 'state'));
+    const state = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'state').pop()[1]);
+    check('captions: YouTube Music reports leave cc out', !('cc' in state), Object.keys(state).length);
     await context.close();
 }
 {

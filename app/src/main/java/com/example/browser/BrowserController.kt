@@ -198,9 +198,15 @@ class BrowserController(
     /** The page's last report about the native video (title, channel, the page's own numbers). */
     private var nativePageState: WebVideoState? = null
     private var lastNativeReport: WebVideoState? = null
-    /** YouTube's captions are chosen in the page's player (its last report): videos stay there. */
-    @Volatile
-    private var pageCaptionsOn = false
+    /**
+     * Captions wanted (YouTube's choice from m.youtube's last report, kept across starts, or
+     * Android's caption setting): videos stay on the page's player, which has them.
+     */
+    private val pageCaptions = com.example.nativeplayer.PageCaptions(activity.applicationContext)
+    /** The page's reports of a video just handed over, held until its player has caught up. */
+    private val nativeHandover = com.example.nativeplayer.NativeHandover()
+    /** Test builds' forced fallback (NativeTestFallback, over adb): the native video gives up now. */
+    private val nativeTestFallback: (String) -> Boolean = { cause -> !destroyed && native.forceFallback(cause) }
     private val native: NativeVideoPlayer = NativeVideoPlayer(activity, activity.lifecycleScope, object : NativeVideoPlayer.Host {
         override fun onNativeChanged() = publishNative()
         override fun onNativeFallback(videoId: String, positionSec: Int, cause: String) = nativeFellBack(videoId, positionSec, cause)
@@ -222,6 +228,8 @@ class BrowserController(
             native.view,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
+        // Test builds only (the receiver is registered there): a forced fallback over adb.
+        com.example.nativeplayer.NativeTestFallback.handler = nativeTestFallback
         playerHost.dragEnabled = {
             !destroyed && fullscreenView == null && !viewModel.isInPipMode.value &&
                 viewModel.playerPullMode.value == "minimize"
@@ -453,7 +461,7 @@ class BrowserController(
             id != null && extractYouTubeVideoId(webView.url.orEmpty()) == id -> "already on the page"
             viewModel.playbackSource.value != PlaybackSource.WEB -> "downloads playing"
             else -> NativeVideoRule.webReason(
-                on = true, url = url, queued = viewModel.playQueue.value.isNotEmpty(), captionsOn = pageCaptionsOn,
+                on = true, url = url, queued = viewModel.playQueue.value.isNotEmpty(), captionsOn = pageCaptions.wanted(),
                 lastFallbackAt = id?.let { nativeMemory.lastFallbackAt(it) }, wallUntil = nativeMemory.wallUntil, now = now
             )
         }
@@ -465,6 +473,7 @@ class BrowserController(
         }
         nativeUrl = url
         nativePageSeen = false
+        nativeHandover.clear()
         nativePageState = null
         lastNativeReport = null
         _nativeVideo.value = id
@@ -475,17 +484,24 @@ class BrowserController(
     /** The native player lets its video go (another video, a song, a page that moved on). */
     private fun stopNative() {
         if (!native.active && _nativeVideo.value == null) return
+        val id = native.videoId
+        val atSec = (native.positionMs() / 1000L).toInt()
         native.stop()
         _nativeVideo.value = null
         nativePageState = null
         lastNativeReport = null
         pushConfig()
+        // The page keeps that video's stripped response: should it show the video again (Back, its
+        // history), its own player reloads it there, at this point (shield.js reviveStripped).
+        if (id != null) runPageCommand("nativeLetGo(${JSONObject.quote(id)}, $atSec)")
     }
 
     /**
      * The native player gave up: the page's own player plays the video from [positionSec] (the
      * open's start time when nothing played). The strip goes first, so the response the page then
-     * fetches keeps its streams; the notification stays "playing" through the switch.
+     * fetches keeps its streams; the notification stays "playing" through the switch, and the
+     * page's reports of the video are held back until its player has reached that point
+     * ([NativeHandover]: else history and the play log could take a rewind to 0).
      */
     private fun nativeFellBack(videoId: String, positionSec: Int, cause: String) {
         nativeMemory.noteFallback(videoId, cause, System.currentTimeMillis())
@@ -494,6 +510,7 @@ class BrowserController(
         nativePageState = null
         lastNativeReport = null
         if (destroyed) return
+        nativeHandover.begin(videoId, at, SystemClock.elapsedRealtime())
         viewModel.holdForPlayerSwitch()
         pushConfig()
         webView.evaluateJavascript(
@@ -509,17 +526,68 @@ class BrowserController(
         }
     }
 
-    /** The native video ended: with Autoplay on (and nothing queued) the page opens its next one. */
+    /**
+     * The native video ended. The page's player has no streams, so neither its autoplay nor its
+     * own end-of-video advance (shield.js scheduleAutoAdvance) runs. With nothing queued (the
+     * app's queue opens its next video itself), if the page has not moved on within
+     * [NATIVE_AUTOPLAY_DELAY_MS], the app opens the next video the watch-next response named
+     * ([advanceFromNative]), also with the screen off.
+     */
     private fun nativeEnded(videoId: String) {
         publishNative()
-        if (!viewModel.preferences.value.autoplayEnabled || viewModel.playQueue.value.isNotEmpty()) return
+        if (viewModel.playQueue.value.isNotEmpty()) return
         mainHandler.postDelayed({
             // Not if paused meanwhile (the sleep timer's end of video), replayed or let go.
             if (destroyed || native.videoId != videoId) return@postDelayed
             val f = native.fields()
-            if (!f.ended || f.userPaused) return@postDelayed
-            runPageCommand("next()")
+            if (!f.ended || f.userPaused || viewModel.playQueue.value.isNotEmpty()) return@postDelayed
+            advanceFromNative(videoId, auto = true)
         }, NATIVE_AUTOPLAY_DELAY_MS)
+    }
+
+    /**
+     * The next video after the native one ([auto]: its end with Autoplay; else the user's Next):
+     * the one the watch-next response named (shield.js `nextAfter`, the same choice as its
+     * end-of-video advance: a mix's or playlist's next item keeps the list and its position, a
+     * suggestion only with Autoplay on), opened as the app opens a queued video (inside the
+     * loaded page, the player where it is, from its start; it may go native again). Without one,
+     * the page's own next().
+     */
+    private fun advanceFromNative(videoId: String, auto: Boolean) {
+        if (destroyed) return
+        webView.evaluateJavascript(
+            "window.__streamShield && window.__streamShield.nextAfter ? " +
+                "window.__streamShield.nextAfter(${JSONObject.quote(videoId)}, $auto) : ''"
+        ) { result ->
+            if (destroyed) return@evaluateJavascript
+            // Moved on, paused or replayed while the page answered.
+            if (auto && (native.videoId != videoId || !native.fields().ended || native.fields().userPaused)) return@evaluateJavascript
+            val url = jsString(result)
+            android.util.Log.i("StreamShield", "Native video: $videoId ${if (auto) "ended" else "next"}: " +
+                if (url.isNotBlank()) "opens ${extractYouTubeVideoId(url) ?: "?"}" else "no next video named, the page's next()")
+            when {
+                url.isNotBlank() -> viewModel.openNextAfterNative(url)
+                !auto || viewModel.preferences.value.autoplayEnabled -> runPageCommand("next()")
+            }
+        }
+    }
+
+    /**
+     * SponsorBlock's parts of the video playing to the native player: the automatic skips of the
+     * app's own lookup (the page's chips, Button mode, mutes, marks and Undo are not done there).
+     */
+    private fun pushNativeSponsor(segments: com.example.ui.SponsorSegments?, enabled: Boolean, modes: Map<String, com.example.engine.SponsorMode>) {
+        if (segments == null) return
+        val skips = com.example.nativeplayer.NativeSponsorRule.skips(
+            parseSponsorJson(segments.json), enabled, modes.mapValues { it.value.key }
+        )
+        native.setSponsorSkips(segments.videoId, skips)
+    }
+
+    /** A string evaluateJavascript answered (JSON-encoded: "\u0026" for &), or "". */
+    private fun jsString(result: String?): String {
+        if (result.isNullOrBlank() || result == "null") return ""
+        return try { org.json.JSONArray("[$result]").optString(0, "") } catch (_: Exception) { "" }
     }
 
     /** The native player's playing, position and picture over the page's report of its video. */
@@ -566,9 +634,11 @@ class BrowserController(
      * native playing and position; a report about another video is the page's old video before
      * it moved to the native one (dropped), unless the page plays another one after having shown
      * the native video (the user moved on inside the page: the native player stops). Null: drop.
+     * Right after a fallback, the page's reports of that video are held until its player reached
+     * the handover point ([NativeHandover]).
      */
     private fun routeReport(state: WebVideoState): WebVideoState? {
-        val id = native.videoId ?: return state
+        val id = native.videoId ?: return state.takeIf { nativeHandover.passes(it.videoId, it.positionSec, SystemClock.elapsedRealtime()) }
         if (state.videoId == id) {
             nativePageSeen = true
             nativePageState = state
@@ -1029,8 +1099,15 @@ class BrowserController(
 
     fun togglePlay() = if (native.active) native.toggle() else runPageCommand("togglePlay()")
 
-    /** Next / previous track, through the page's own queue, autoplay or playlist. */
-    fun next() = runPageCommand("next()")
+    /**
+     * Next / previous track, through the page's own queue, autoplay or playlist. While the native
+     * player has the video, the next one the watch-next response named (the page's own player,
+     * without streams, may not move on: [advanceFromNative]).
+     */
+    fun next() {
+        val id = native.videoId
+        if (id != null) advanceFromNative(id, auto = false) else runPageCommand("next()")
+    }
 
     fun previous() {
         // Past its first seconds the native video restarts, as the page's previous does.
@@ -1143,6 +1220,7 @@ class BrowserController(
         if (destroyed) return
         destroyed = true
         native.release()
+        if (com.example.nativeplayer.NativeTestFallback.handler === nativeTestFallback) com.example.nativeplayer.NativeTestFallback.handler = null
         hideFullscreenView()
         webView.keepAlive = false
         (webView.parent as? ViewGroup)?.removeView(webView)
@@ -1263,6 +1341,18 @@ class BrowserController(
         }
         activity.lifecycleScope.launch {
             viewModel.isInPipMode.collect { native.setFill(it) }
+        }
+        // Out of sight (not PiP): the native player turns its picture off (sound only), as the page
+        // drops to its lowest quality.
+        activity.lifecycleScope.launch {
+            combine(viewModel.appVisible, viewModel.isInPipMode) { visible, pip -> visible || pip }
+                .distinctUntilChanged().collect { native.setPictureWanted(it) }
+        }
+        // SponsorBlock's parts for the native video (the app looks them up for every video): Skip
+        // mode only, the modes read live (NativeSponsorRule).
+        activity.lifecycleScope.launch {
+            combine(viewModel.sponsorSegments, viewModel.preferences.map { it.sponsorSkipEnabled to it.sponsorModes }.distinctUntilChanged()) { s, p -> s to p }
+                .collect { (segments, p) -> pushNativeSponsor(segments, p.first, p.second) }
         }
         activity.lifecycleScope.launch {
             viewModel.playbackSource.collect { source -> if (source != PlaybackSource.WEB) native.pause(user = false) }
@@ -1444,7 +1534,9 @@ class BrowserController(
             val o = try { JSONObject(json ?: return) } catch (_: Exception) { return }
             val state = parseState(o) ?: return
             val pagePip = o.optBoolean("cfgPip")
-            pageCaptionsOn = o.optBoolean("cc")
+            // Captions chosen in YouTube's player: only m.youtube reports carry it (YouTube Music's leave
+            // it out, and must not clear it); the last value is kept for the next start.
+            if (o.has("cc")) pageCaptions.report(o.optBoolean("cc"))
             mainHandler.post {
                 // The page's copy of the PiP flag must match the app's (a lost config update
                 // would leave YouTube's own pause refused): send the config again if not.
@@ -1831,6 +1923,14 @@ class BrowserController(
 
         override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
             if (view == null) return
+            // The native player shows the video: the page's full screen would show its own empty
+            // player (no streams) over the native picture, with the sound behind it. Refused (the
+            // page leaves full screen); full screen for the native player is Stage 1.
+            if (native.active) {
+                android.util.Log.i("StreamShield", "Native video: ${native.videoId} page full screen refused")
+                callback?.onCustomViewHidden()
+                return
+            }
             if (fullscreenView != null) {
                 callback?.onCustomViewHidden()
                 return
@@ -1947,8 +2047,25 @@ class BrowserController(
         /** [open]: an in-page open whose address has not changed by then is loaded instead. */
         private const val IN_PAGE_FALLBACK_MS = 1_500L
 
-        /** The native video ended: the page's next video after this long (as the page's own autoplay waits a moment). */
-        private const val NATIVE_AUTOPLAY_DELAY_MS = 1_500L
+        /**
+         * The native video ended: if the page has not moved on by itself within this long, the app
+         * opens the next video (as the page's own end-of-video advance waits a moment).
+         */
+        const val NATIVE_AUTOPLAY_DELAY_MS = 3_000L
+
+        /**
+         * SponsorBlock's segments as the page gets them (`[{"s":start,"e":end,"c":category,"a":action}]`,
+         * SponsorBlockClient.segmentsToJson) for the native player's skips; unreadable: none.
+         */
+        fun parseSponsorJson(json: String): List<com.example.nativeplayer.NativeSponsorRule.Segment> = try {
+            val array = org.json.JSONArray(json)
+            (0 until array.length()).mapNotNull { i ->
+                val o = array.optJSONObject(i) ?: return@mapNotNull null
+                com.example.nativeplayer.NativeSponsorRule.Segment(o.optDouble("s", 0.0), o.optDouble("e", 0.0), o.optString("c"), o.optString("a"))
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
 
         /** [musicQueueAdd]: a Play next held for a loading page is dropped after this long. */
         private const val HELD_QUEUE_ADD_MS = 60_000L

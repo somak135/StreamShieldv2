@@ -6,8 +6,20 @@ import com.example.download.AudioCandidate
 import com.example.download.Container
 import com.example.download.VideoCandidate
 
-/** Which video codecs the phone decodes in hardware (MediaCodecList; [NativeVideoPlayer.hardwareDecoders]). */
-data class HwDecoders(val vp9: Boolean, val av1: Boolean)
+/**
+ * Which video codecs the phone decodes in hardware (MediaCodecList; [NativeVideoPlayer.hardwareDecoders]),
+ * and [fits]: whether a decoder of a codec family ("vp9", "avc", "av1"; [hardware] only, or any)
+ * takes a picture of that height and frame rate (MediaCodecInfo.VideoCapabilities
+ * isSizeAndRateSupported, either way round). A 1080p60 stream on a hardware decoder made for 30
+ * fps would otherwise fail in the player ("decoder") and fall back. Unknown: assumed to fit.
+ */
+class HwDecoders(
+    val vp9: Boolean,
+    val av1: Boolean,
+    val fits: (family: String, hardware: Boolean, height: Int, fps: Int) -> Boolean = { _, _, _, _ -> true }
+) {
+    override fun toString(): String = "HwDecoders(vp9=$vp9, av1=$av1)"
+}
 
 /** The streams the native player plays: a picture-only stream and a sound-only one, merged. */
 data class NativePlan(val video: VideoCandidate, val audio: AudioCandidate) {
@@ -84,13 +96,22 @@ object NativeFormats {
                 .thenByDescending { it.bitrate }
         ).firstOrNull()
 
-    /** Lower is better; null: not played natively (HDR, 10-bit, software AV1, unknown codec). */
+    /**
+     * Lower is better; null: not played natively (HDR, 10-bit, software AV1, unknown codec, or no
+     * decoder that takes its size and frame rate). A VP9 stream the hardware decoder cannot take
+     * at its size and rate counts as software VP9.
+     */
     fun rank(v: VideoCandidate, hw: HwDecoders): Int? {
         val c = v.codec
         return when {
-            c.startsWith("vp9") || c.startsWith("vp09") -> if (isTenBitVp9(c)) null else if (hw.vp9) 0 else 3
-            c.startsWith("avc") -> if (v.container == Container.MP4) 1 else null
-            c.startsWith("av01") -> if (hw.av1 && !isTenBitAv1(c)) 2 else null
+            c.startsWith("vp9") || c.startsWith("vp09") -> when {
+                isTenBitVp9(c) -> null
+                hw.vp9 && hw.fits("vp9", true, v.height, v.fps) -> 0
+                hw.fits("vp9", false, v.height, v.fps) -> 3
+                else -> null
+            }
+            c.startsWith("avc") -> if (v.container == Container.MP4 && hw.fits("avc", false, v.height, v.fps)) 1 else null
+            c.startsWith("av01") -> if (hw.av1 && !isTenBitAv1(c) && hw.fits("av1", true, v.height, v.fps)) 2 else null
             else -> null
         }
     }

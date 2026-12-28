@@ -1842,48 +1842,97 @@ installs on a phone over USB.
   `musicAudioFormat`: `getVideoStats().afmt` plus the format's codec and `averageBitrate`; state
   `aud`, Diagnostics "Music audio: Opus 251, ~139 kbps"), so its formats are not filtered.
 - **Native video player experiment, Stage 0** (`nativeplayer/`, 27 Dec 2026, the owner's go-ahead
-  for "its first stage"; design study: proposal, critique, ftatube-fit). Settings → Diagnostics →
-  last row, "Native video player (experiment)", off by default; stored like upload alerts (this
+  for "its first stage"; design study: proposal, critique, ftatube-fit; the owner accepted that
+  videos played natively are not counted as YouTube views). Settings → Diagnostics → last row,
+  "Native video player (experiment)", off by default; stored like upload alerts (this
   installation's id, `native_video_device`: not in backup files, not synced), read at each open.
   On, `BrowserController.open` asks `NativeVideoRule` whether the video may go native (an
   m.youtube / www.youtube watch address; not a Short, YouTube Music, a `list=` mix or playlist,
-  videos in the app's queue, captions chosen in YouTube's player (the page's `cc` report), a video
-  the page already shows, downloads playing, a video that fell back in the last day, or anything
-  for 2 h after a bot check). Then `config.nativeVideo` names it before the page is asked, and
+  videos in the app's queue, captions wanted, a video the page already shows, downloads playing, a
+  video that fell back in the last day, or anything for 2 h after a bot check). Captions wanted
+  (`PageCaptions`) = YouTube's own choice from the last m.youtube report (`cc`, which only
+  m.youtube reports carry, so YouTube Music's never clear it; kept in SharedPreferences
+  `native_video` for the first video after a cold start) or Android's caption setting
+  (`CaptioningManager`). Then `config.nativeVideo` names it before the page is asked, and
   shield.js `stripForNative` deletes that video's `streamingData` and ad entries from its player
   response (never a live one); the page keeps title, Subscribe, the Like row, description,
   comments and related videos. Measured on the live site (Playwright, Pixel 7 profile): no
   `videoplayback` request, and YouTube's own "An error occurred" overlay inside the page's top
   16:9 player box, which the native SurfaceView covers; nothing re-fetched in a loop. The page's
   `play()` is never refused (AGENTS "Feed previews"). `NativeVideoPlayer` extracts with NewPipe
-  (the pinned commit; 12 s limit), picks streams with `NativeFormats` (the quality rule's height,
-  Auto = 1080p on Wi-Fi / 480p on mobile data as a fixed height; VP9 with a hardware decoder, then
-  H.264, AV1 only in hardware, never HDR / 10-bit; original Opus sound; a video with only a muxed
-  stream or under 480p goes to the page) and plays a `MergingMediaSource` of two progressive
-  sources read in 1 MiB ranges (`ChunkedStreamDataSource`, visionOS user agent for visionOS
-  addresses). Its view (`NativeVideoFrame` in `playerHost`, above the WebView: the top 16:9, the
-  whole page in PiP) has minimal controls (tap: play/pause, time, seek bar; hidden after 3 s while
-  playing). There is no third `PlaybackSource`: `routeReport` lays the native playing, position,
-  anchor, first frame and size over the page's report of that video (`mergeNative`; the page's old
-  video's reports are dropped until it shows the native one), so notification, lock screen,
-  mini-player, history and PiP follow it, and `play` / `pause` / `togglePlay` / `seekTo` /
-  `previous` go to it while it is active (`next` goes to the page, whose next video replaces it).
-  The floating card is off for it (`canFloat`; a SurfaceView does not follow the scaled page).
-  **Fallback** (`NativeFallbackRule`): extraction error or timeout, live, no fitting streams, a
-  player error (HTTP 403/410, decoder) or waiting for data over 8 s with the network up: the strip
-  is cleared first (`pushConfig`), then shield.js `nativeFallback(id, sec)` has the page's player
-  `loadVideoById` at that point ('later' when the page never stripped it: its response comes
-  whole; 'no' loads `watch?v=&t=`), and `holdForPlayerSwitch` keeps the notification "playing" up
-  to 20 s. Live: 0.3 s to playing for Big Buck Bunny, 12.8 s for a video with a scheduled pre-roll
-  (the SABR backoff). Diagnostics: "Native video: N played, M fell back (causes)" and the last
-  open (`NativeVideoStats`); logcat `Native video: <id> ...` (formats, streams and first-frame
-  times, cause; never a title). Test builds: `adb shell "am broadcast -a
-  com.example.nativeplayer.TEST_SWEEP --es ids 'id1,id2'"` (DUMP; `--ei pause_ms`) logs per id
-  `Native sweep <id>: ...` (ok/exception type, heights/codecs/fps, audio itags, picks for Wi-Fi and
-  mobile data, extraction ms). Not in Stage 0: native full screen (the page's own has no picture;
-  upright full screen is off over it), the floating card, SponsorBlock skips, captions, sound only
-  while hidden, adaptive quality, autoplay inside mixes, YouTube's playback reports (views do not
-  count), and the page stays kept alive behind the native player.
+  (the pinned commit; 12 s limit; the decoder list is read on the IO thread too), picks streams
+  with `NativeFormats` (the quality rule's height, Auto = 1080p on Wi-Fi / 480p on mobile data as
+  a fixed height; VP9 with a hardware decoder, then H.264, AV1 only in hardware, never HDR /
+  10-bit; a decoder must take the stream's size and frame rate, `isSizeAndRateSupported`, or a
+  VP9 stream counts as software and others are passed over; original Opus sound; a video with only
+  a muxed stream or under 480p goes to the page) and plays a `MergingMediaSource` of two
+  progressive sources read in 1 MiB ranges (`ChunkedStreamDataSource`, visionOS user agent for
+  visionOS addresses). A time asked for before the streams came (a Continue card, a timed link
+  opened again) is kept for the start. Its view (`NativeVideoFrame` in `playerHost`, above the
+  WebView: the top 16:9, the whole page in PiP) has minimal controls (tap: play/pause, time, seek
+  bar; hidden after 3 s while playing). There is no third `PlaybackSource`: `routeReport` lays the
+  native playing, position, anchor, first frame and size over the page's report of that video
+  (`mergeNative`; the page's old video's reports are dropped until it shows the native one), so
+  notification, lock screen, mini-player, history and PiP follow it, and `play` / `pause` /
+  `togglePlay` / `seekTo` / `previous` go to it while it is active.
+  - **"Playing" is the page's meaning** (`NativePlaybackRule.reportsPlaying`): asked to play and
+    playing or waiting for data (also while extracting), not ExoPlayer's `isPlaying` (false while
+    buffering: every rebuffer read as a pause and the notification service left the foreground,
+    which Android 12+ does not let it re-enter with the screen off). Waiting shows as `anchorRate`
+    0 and `stallAt`. Toggles (overlay, mini-player, notification, PiP) go by the wanted state
+    (`wantPlay`, kept in step with `playWhenReady`), never by "is playing now" (a pause while
+    buffering or extracting played instead). The position tick runs only while playback is wanted.
+  - **Hidden** (not PiP) for 3 s: the video track is disabled (sound only, nothing of the picture
+    fetched or decoded); shown again, it comes back at once from the position playing (a short
+    wait for data).
+  - **SponsorBlock**: the app's own lookup (hashed, as for the page) drives automatic skips of
+    Skip-mode "skip" parts (`NativeSponsorRule`; modes read live). Not done natively: Button mode
+    chips, mutes, the highlight mark, the Undo chip or banner, and the skip-from-0 Previous rule.
+  - **Its end and Next**: the page's player has no streams, so neither its autoplay nor its
+    end-of-video advance runs. 3 s after a native video ended (nothing queued, not paused), and on
+    Next, the app asks shield.js `nextAfter(id, auto)` for the video the watch-next response named
+    (as `scheduleAutoAdvance` picks it: a mix's or playlist's next item keeps list and index, a
+    suggestion only with Autoplay on; Next ignores Autoplay) and opens it as a queued video opens
+    (`openNextAfterNative`: in-page, where the player is, from 0:00, timed; it may go native
+    again), also with the screen off (the autoplay gap keeps the service). None named: the page's
+    own `next()`.
+  - **Page full screen is refused** while native: the page's upright pull and armed tap do nothing
+    (`nativeShown()`), `onUprightCandidate` is not sent, and `onShowCustomView` answers
+    `onCustomViewHidden` (the page's full screen would show only its error over the native
+    picture, with the sound behind it). The floating card is off for it (`canFloat`; a
+    SurfaceView does not follow the scaled page).
+  - **Shown again by Back.** A video the app let go without a fallback (another one tapped in the
+    page or opened by the app; `nativeLetGo(id, sec)` tells the page where) keeps its stripped
+    response in YouTube's cache; shown again by Back or the page's history with no fresh response
+    (a fresh one with streams clears the mark, `noteNativeKept`), shield.js `reviveStripped` has
+    its player `loadVideoById` it there after 1.2 s (heartbeat; once).
+  - **Fallback** (`NativeFallbackRule`): extraction error or timeout, live, no fitting streams, a
+    player error (HTTP 403/410, decoder) or waiting for data over 8 s with the network up: the
+    strip is cleared first (`pushConfig`), then shield.js `nativeFallback(id, sec)` has the page's
+    player `loadVideoById` at that point ('later' when the page never stripped it: its response
+    comes whole; 'no' loads `watch?v=&t=`), and `holdForPlayerSwitch` keeps the notification
+    "playing" up to 20 s. The handover point is the native position only when the native player
+    had this video's streams, else the open's (or a later asked) time (`handoverSec`); until the
+    page reports a position at or past it (10 s steps while playing), at most 20 s, its reports of
+    that video are dropped (`NativeHandover`), so history and the play log never take a rewind to
+    0. Live: 0.3 s to playing for Big Buck Bunny, 12.8 s for a video with a scheduled pre-roll
+    (probably the SABR backoff after a stripped pre-roll, see "Slow video starts"; not checked).
+  - Diagnostics: "Native video: N played, M fell back (causes)" and the last open
+    (`NativeVideoStats`); logcat `Native video: <id> ...` (formats, streams and first-frame times,
+    cause, picture on/off, skips, the next video; never a title). Test builds (DUMP): `adb shell
+    "am broadcast -a com.example.nativeplayer.TEST_SWEEP --es ids 'id1,id2'"` (`--ei pause_ms`)
+    logs per id `Native sweep <id>: ...` (ok/exception type, heights/codecs/fps, audio itags,
+    picks for Wi-Fi and mobile data, extraction ms); `adb shell am broadcast -a
+    com.example.nativeplayer.TEST_FALLBACK` (`--es cause <word>`) makes the native video fall back
+    now (`NativeTestFallback`; the video then stays on the page for a day, until the process
+    ends). Unit tests stand in for the extraction with `NativeVideoPlayer.extractionForTests`.
+  - **Not in Stage 0**: native full screen, the floating card, captions, adaptive or Auto quality
+    (a fixed height; no step-down on a slow network, where the page adapts), a lower quality while
+    only the sound plays (the picture is off instead), the For you topics the page reports while
+    it plays (`reportTopics` needs its own `playing`: natively played videos add none), autoplay
+    inside mixes (mixes never go native), YouTube's playback reports (views do not count), and the
+    page stays kept alive behind the native player. Not gated by Android version (PiP on a
+    SurfaceView before Android 14 is to be checked on an Android 13 emulator).
 - **Volume levelling of saved songs** (27 Dec 2026, owner-approved; `offline/SongLoudness.kt`).
   YouTube Music's page plays a song at `video.volume = min(1, 10^(-loudnessDb/20))` (never louder);
   checked in the app's WebView over CDP: loudnessDb 1.76 played at 0.8166 ("100%/82%" in Stats for

@@ -1,0 +1,124 @@
+package com.example.nativeplayer
+
+import com.example.nativeplayer.NativePlaybackRule.STATE_BUFFERING
+import com.example.nativeplayer.NativePlaybackRule.STATE_ENDED
+import com.example.nativeplayer.NativePlaybackRule.STATE_IDLE
+import com.example.nativeplayer.NativePlaybackRule.STATE_READY
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The native player's state as the app reads it (review of Stage 0): "playing" as the page reports
+ * it, toggles by the wanted state, the tick only while wanted, the handover point and the page's
+ * reports held after a fallback, and SponsorBlock's automatic skips.
+ */
+class NativePlaybackRuleTest {
+
+    @Test
+    fun bufferingCountsAsPlaying() {
+        // As the page's !video.paused: waiting for data while asked to play is "playing" (the
+        // notification service stays in the foreground through every rebuffer).
+        assertTrue(NativePlaybackRule.reportsPlaying(false, true, true, STATE_BUFFERING, false))
+        assertTrue(NativePlaybackRule.reportsPlaying(false, true, true, STATE_READY, false))
+        assertFalse(NativePlaybackRule.reportsPlaying(false, false, false, STATE_READY, false))
+        assertFalse(NativePlaybackRule.reportsPlaying(false, false, false, STATE_BUFFERING, false))
+        assertFalse("ended", NativePlaybackRule.reportsPlaying(false, true, true, STATE_ENDED, false))
+        assertFalse("nothing loaded", NativePlaybackRule.reportsPlaying(false, true, true, STATE_IDLE, false))
+        assertFalse("a call has the sound", NativePlaybackRule.reportsPlaying(false, true, true, STATE_READY, true))
+    }
+
+    @Test
+    fun extractingIsPlayingWhenWanted() {
+        assertTrue(NativePlaybackRule.reportsPlaying(true, true, false, STATE_IDLE, false))
+        assertFalse(NativePlaybackRule.reportsPlaying(true, false, false, STATE_IDLE, false))
+    }
+
+    @Test
+    fun toggleGoesByTheWantedState() {
+        // Wanted (playing, buffering or still extracting): a tap pauses.
+        assertTrue(NativePlaybackRule.togglePauses(wantPlay = true, ended = false))
+        // Paused: plays. Ended (playWhenReady still true): plays again from the start.
+        assertFalse(NativePlaybackRule.togglePauses(wantPlay = false, ended = false))
+        assertFalse(NativePlaybackRule.togglePauses(wantPlay = true, ended = true))
+    }
+
+    @Test
+    fun tickOnlyWhileWanted() {
+        assertTrue(NativePlaybackRule.tickDue(true, STATE_READY))
+        assertTrue(NativePlaybackRule.tickDue(true, STATE_BUFFERING))
+        assertFalse("paused", NativePlaybackRule.tickDue(false, STATE_READY))
+        assertFalse("ended", NativePlaybackRule.tickDue(true, STATE_ENDED))
+        assertFalse("idle", NativePlaybackRule.tickDue(true, STATE_IDLE))
+    }
+
+    @Test
+    fun handoverPointIsThisVideosOwn() {
+        assertEquals(83, NativePlaybackRule.handoverSec(prepared = true, positionMs = 83_400L, openStartSec = 10))
+        // Before its streams the player holds nothing (or the last video's end): the open's time.
+        assertEquals(10, NativePlaybackRule.handoverSec(prepared = false, positionMs = 412_000L, openStartSec = 10))
+        assertEquals(10, NativePlaybackRule.handoverSec(prepared = true, positionMs = 0L, openStartSec = 10))
+        assertEquals(0, NativePlaybackRule.handoverSec(prepared = false, positionMs = 0L, openStartSec = -5))
+    }
+
+    @Test
+    fun handoverHoldsThePagesRewindToZero() {
+        val h = NativeHandover()
+        h.begin("nativeVid01", 83, now = 1_000L)
+        assertFalse("position 0 before the page's player seeks", h.passes("nativeVid01", 0, 2_000L))
+        assertTrue("another video's report passes", h.passes("otherVid001", 0, 2_000L))
+        assertEquals("nativeVid01", h.holding)
+        // Playing reports come in 10 s steps (80 for 83 s).
+        assertTrue(h.passes("nativeVid01", 80, 5_000L))
+        assertNull("caught up: over", h.holding)
+        assertTrue(h.passes("nativeVid01", 0, 5_100L))
+    }
+
+    @Test
+    fun handoverEndsAfterItsLimit() {
+        val h = NativeHandover()
+        h.begin("nativeVid01", 300, now = 0L)
+        assertFalse(h.passes("nativeVid01", 0, NativeHandover.HOLD_MS - 1))
+        assertTrue(h.passes("nativeVid01", 0, NativeHandover.HOLD_MS))
+        assertNull(h.holding)
+    }
+
+    @Test
+    fun handoverAtTheStartHoldsNothing() {
+        val h = NativeHandover()
+        h.begin("nativeVid01", 0, now = 0L)
+        assertNull(h.holding)
+        assertTrue(h.passes("nativeVid01", 0, 1L))
+    }
+
+    private val segments = listOf(
+        NativeSponsorRule.Segment(30.0, 60.5, "sponsor", "skip"),
+        NativeSponsorRule.Segment(10.0, 12.0, "intro", "skip"),
+        NativeSponsorRule.Segment(100.0, 110.0, "selfpromo", "mute"),
+        NativeSponsorRule.Segment(200.0, 200.0, "poi_highlight", "poi"),
+        NativeSponsorRule.Segment(300.0, 300.5, "sponsor", "skip")
+    )
+    private val modes = mapOf("sponsor" to "skip", "intro" to "button", "selfpromo" to "skip", "poi_highlight" to "mark")
+
+    @Test
+    fun onlySkipModeSkipActionsAreSkipped() {
+        val skips = NativeSponsorRule.skips(segments, enabled = true, modes = modes)
+        // Button mode (intro), a mute part, the highlight and a part under a second are left.
+        assertEquals(listOf(NativeSponsorRule.Skip(30_000L, 60_500L, "sponsor")), skips)
+        assertTrue("SponsorBlock off", NativeSponsorRule.skips(segments, enabled = false, modes = modes).isEmpty())
+    }
+
+    @Test
+    fun skipTargetAndNextStart() {
+        val skips = NativeSponsorRule.skips(segments, true, modes + ("intro" to "skip"))
+        assertEquals(10_000L, NativeSponsorRule.nextStart(0L, skips))
+        assertEquals("intro", NativeSponsorRule.target(10_000L, skips)?.category)
+        assertNull("before", NativeSponsorRule.target(9_999L, skips))
+        assertEquals(60_500L, NativeSponsorRule.target(45_000L, skips)?.endMs)
+        // Within a second of the part's end: not worth a seek.
+        assertNull(NativeSponsorRule.target(59_600L, skips))
+        assertNull(NativeSponsorRule.nextStart(61_000L, skips))
+    }
+}

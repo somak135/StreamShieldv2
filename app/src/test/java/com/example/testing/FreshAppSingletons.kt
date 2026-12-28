@@ -37,6 +37,9 @@ class FreshAppSingletons : TestEnvironmentLifecyclePlugin {
             LegacyPlaylistKinds.resetForTests()
             // The lock screen and widget cover (one per process), its loads and listeners.
             SongCover.resetForTest()
+            // The native video experiment's extraction stand-in and the test fallback's handler.
+            com.example.nativeplayer.NativeVideoPlayer.extractionForTests = null
+            com.example.nativeplayer.NativeTestFallback.handler = null
         }
 
         /** Closes the previous test's database (on a helper thread: a lost transaction must not block this one). */

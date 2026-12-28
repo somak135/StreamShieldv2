@@ -15,7 +15,8 @@ package com.example.nativeplayer
  * - Shorts (the Shorts tab and `/shorts/` pages), YouTube Music songs and the downloads player;
  * - a mix or playlist (`list=`: the page knows the next item, the native player does not yet);
  * - videos waiting in the app's play queue (the queue's end-of-video handling reads the page);
- * - captions turned on in YouTube's player (the native player has none yet);
+ * - captions wanted (YouTube's own choice or Android's caption setting, PageCaptions: the native
+ *   player has none yet);
  * - a video that fell back to the page in the last day ([FALLBACK_MEMORY_MS]: it would flap);
  * - every video for a while after YouTube's bot check stopped the extraction ([WALL_PAUSE_MS]:
  *   more requests from the same address could bring the check onto the page too).
@@ -151,4 +152,146 @@ class NativeFallbackMemory(private val maxVideos: Int = 200) {
         while (fellBack.size > maxVideos) fellBack.remove(fellBack.keys.first())
         if (cause == "bot check") wallUntil = now + NativeVideoRule.WALL_PAUSE_MS
     }
+}
+
+/**
+ * How the native player's state reads to the rest of the app (review of Stage 0, 27 Dec 2026).
+ * Pure: the player's states are Media3's `Player.STATE_*` numbers. Tested on the JVM.
+ */
+object NativePlaybackRule {
+    /**
+     * "Playing" as the page reports it (`!video.paused`): asked to play and playing or waiting
+     * for data. ExoPlayer's own `isPlaying` is false while it buffers; reported as the page's
+     * "playing", every rebuffer (and the start after each seek) read as a pause, and the
+     * notification service left the foreground, which Android 12+ does not let it re-enter with
+     * the screen off. The waiting shows instead as `anchorRate` 0 and `stallAt`.
+     *
+     * [extracting]: the streams are still being fetched (no media yet): playing if it is wanted,
+     * as the page's own player reports a video it is loading. [suppressed]: playback is held by
+     * the system (another app's call has the sound), where the page's video would be paused too.
+     */
+    fun reportsPlaying(extracting: Boolean, wantPlay: Boolean, playWhenReady: Boolean, state: Int, suppressed: Boolean): Boolean {
+        if (extracting) return wantPlay
+        return playWhenReady && !suppressed && (state == STATE_READY || state == STATE_BUFFERING)
+    }
+
+    /**
+     * A play/pause toggle (the overlay's button, the mini-player, the notification, PiP) pauses
+     * when playing is wanted, never judged by "is playing now": while buffering or extracting that
+     * is false and the tap played instead, so the user could not pause. An ended video plays again.
+     */
+    fun togglePauses(wantPlay: Boolean, ended: Boolean): Boolean = wantPlay && !ended
+
+    /** The position tick (reports and the stall watchdog) runs only while playback is wanted. */
+    fun tickDue(playWhenReady: Boolean, state: Int): Boolean =
+        playWhenReady && (state == STATE_READY || state == STATE_BUFFERING)
+
+    /**
+     * Where the page's player takes over after a fallback (seconds): the native position when the
+     * native player had this video's streams ([prepared]), else the open's own start time (the
+     * player may still hold nothing, or another video's last position).
+     */
+    fun handoverSec(prepared: Boolean, positionMs: Long, openStartSec: Int): Int {
+        val native = (positionMs / 1000L).toInt()
+        return if (prepared && native > 0) native else openStartSec.coerceAtLeast(0)
+    }
+
+    // Media3's Player.STATE_* (kept here so the rule stays free of Media3 for the JVM tests).
+    const val STATE_IDLE = 1
+    const val STATE_BUFFERING = 2
+    const val STATE_READY = 3
+    const val STATE_ENDED = 4
+}
+
+/**
+ * The page's reports right after a fallback (review of Stage 0, finding 7). Until the page's
+ * player has loaded the video at the handover point (loadVideoById, up to ~13 s with a pre-roll
+ * scheduled), its reports of that video can say "position 0, not playing": history, the play log
+ * and the interruption flags would then take a rewind to 0 or a second start. So those reports are
+ * dropped until the page reports a position at or past the handover point (in the page's 10 s
+ * steps while playing), at most [HOLD_MS]; the notification stays "playing" meanwhile
+ * (StreamShieldViewModel.holdForPlayerSwitch). Main thread only.
+ */
+class NativeHandover {
+    private var videoId: String? = null
+    private var atSec = 0
+    private var until = 0L
+
+    /** Held now (for tests and Diagnostics). */
+    val holding: String? get() = videoId
+
+    /** [id] was handed to the page's player at [atSec] (nothing is held for a start at 0). */
+    fun begin(id: String, atSec: Int, now: Long) {
+        if (atSec <= 0) {
+            clear()
+            return
+        }
+        videoId = id
+        this.atSec = atSec
+        until = now + HOLD_MS
+    }
+
+    fun clear() {
+        videoId = null
+        atSec = 0
+        until = 0L
+    }
+
+    /** Whether the page's report of [reportedId] at [positionSec] goes to the app (false: dropped). */
+    fun passes(reportedId: String, positionSec: Int, now: Long): Boolean {
+        val held = videoId ?: return true
+        if (now >= until) {
+            clear()
+            return true
+        }
+        if (reportedId != held) return true
+        // The page reports positions in 10 s steps while playing (floor), exactly while paused.
+        if (positionSec >= atSec / 10 * 10) {
+            clear()
+            return true
+        }
+        return false
+    }
+
+    companion object {
+        /** The longest the page's reports are held back after a fallback (ms). */
+        const val HOLD_MS = 20_000L
+    }
+}
+
+/**
+ * The app's SponsorBlock segments in the native player (review of Stage 0, finding 10): only the
+ * automatic skips. Segments whose category is set to Skip and whose action is "skip" are jumped
+ * over; Button, mute, the highlight mark, the chips and Undo are the page's and not done natively
+ * yet. Pure; tested on the JVM.
+ */
+object NativeSponsorRule {
+    /** One part to jump over, in ms. */
+    data class Skip(val startMs: Long, val endMs: Long, val category: String)
+
+    /** A skip that lands this close to the end of the part does nothing (ms; as the page's). */
+    const val MIN_SKIP_MS = 1_000L
+
+    /**
+     * The parts of [segments] (start s, end s, category, action) that are skipped automatically
+     * with SponsorBlock [enabled] and each category's [modes] ("skip" / "button" / ...): action
+     * "skip" and mode "skip" only, at least a second long.
+     */
+    fun skips(segments: List<Segment>, enabled: Boolean, modes: Map<String, String>): List<Skip> {
+        if (!enabled) return emptyList()
+        return segments.filter { it.action == "skip" && modes[it.category] == "skip" && it.end - it.start >= 1.0 }
+            .map { Skip((it.start * 1000).toLong(), (it.end * 1000).toLong(), it.category) }
+            .sortedBy { it.startMs }
+    }
+
+    /** Where to jump from [positionMs] (null: not inside a part to skip). */
+    fun target(positionMs: Long, skips: List<Skip>): Skip? =
+        skips.firstOrNull { positionMs >= it.startMs && positionMs < it.endMs - MIN_SKIP_MS }
+
+    /** The next part's start after [positionMs] (null: none left). */
+    fun nextStart(positionMs: Long, skips: List<Skip>): Long? =
+        skips.firstOrNull { it.startMs > positionMs }?.startMs
+
+    /** A segment as SponsorBlockClient gives it (seconds). */
+    data class Segment(val start: Double, val end: Double, val category: String, val action: String)
 }

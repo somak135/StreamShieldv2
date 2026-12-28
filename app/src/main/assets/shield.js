@@ -664,8 +664,67 @@
     // streams). If the app's player cannot play after all, it clears config.nativeVideo and calls
     // nativeFallback, which has the page's player load the video again, with its streams, at the
     // same point (loadVideoById fetches the player response again).
-    var nativeStrip = { count: 0, fallbacks: 0, last: '', ids: Object.create(null) };
+    var nativeStrip = { count: 0, fallbacks: 0, revived: 0, last: '', ids: Object.create(null), letGo: Object.create(null) };
     var NATIVE_STRIPS_KEPT = 8;
+
+    // The app's own player shows the video this page shows (its player has no streams for it).
+    function nativeShown() {
+        return !!config.nativeVideo && config.nativeVideo === currentVideoId();
+    }
+
+    // A response of a video stripped here before that now keeps its streams (YouTube fetched it
+    // again after the app let it go): this page's player has it whole, nothing to revive.
+    function noteNativeKept(pr, vd) {
+        var id = String(vd.videoId || '');
+        if (!id || !nativeStrip.ids[id] || config.nativeVideo === id || !pr.streamingData) return;
+        delete nativeStrip.ids[id];
+        delete nativeStrip.letGo[id];
+    }
+
+    // The app's player let the video go without a fallback (another video opened, one tapped in
+    // this page) at startSec: should this page show it again, reviveStripped plays it from there.
+    function nativeLetGo(id, startSec) {
+        id = String(id || '');
+        if (!id || !nativeStrip.ids[id]) return 'no';
+        nativeStrip.letGo[id] = Math.max(0, Number(startSec) || 0);
+        return 'ok';
+    }
+
+    // A video the app played natively and let go keeps its stripped response in YouTube's page
+    // cache: shown again by Back or the page's own history (no new player response comes), this
+    // page's player would show its error and play nothing. After NATIVE_REVIVE_WAIT_MS on it
+    // without a fresh response (which keeps its streams: noteNativeKept), the player loads it
+    // again, with its streams, where the app left it. Runs on the heartbeat (player page).
+    var NATIVE_REVIVE_WAIT_MS = 1200;
+    var nativeRevive = { id: '', since: 0, last: '' };
+    function reviveStripped() {
+        var id = currentVideoId();
+        if (!id || isMusicSite() || !nativeStrip.ids[id] || config.nativeVideo === id) {
+            nativeRevive.id = '';
+            return '';
+        }
+        var now = Date.now();
+        if (nativeRevive.id !== id) {
+            nativeRevive.id = id;
+            nativeRevive.since = now;
+            return 'waiting';
+        }
+        if (now - nativeRevive.since < NATIVE_REVIVE_WAIT_MS) return 'waiting';
+        var player = hookedPlayer || findPlayer();
+        if (!player || typeof player.loadVideoById !== 'function') return 'no player';
+        var at = nativeStrip.letGo[id] || 0;
+        delete nativeStrip.ids[id];
+        delete nativeStrip.letGo[id];
+        nativeRevive.id = '';
+        try {
+            player.loadVideoById({ videoId: id, startSeconds: at });
+        } catch (e) {
+            return 'failed';
+        }
+        nativeStrip.revived++;
+        nativeRevive.last = id;
+        return 'ok';
+    }
 
     function stripForNative(pr, vd) {
         var id = String(vd.videoId || '');
@@ -677,7 +736,7 @@
         delete pr.adPlacements;
         if (!nativeStrip.ids[id]) {
             var kept = Object.keys(nativeStrip.ids);
-            if (kept.length >= NATIVE_STRIPS_KEPT) delete nativeStrip.ids[kept[0]];
+            if (kept.length >= NATIVE_STRIPS_KEPT) { delete nativeStrip.ids[kept[0]]; delete nativeStrip.letGo[kept[0]]; }
         }
         nativeStrip.ids[id] = Date.now();
         nativeStrip.count++;
@@ -697,6 +756,7 @@
         var player = hookedPlayer || findPlayer();
         if (!player || typeof player.loadVideoById !== 'function') return 'no';
         delete nativeStrip.ids[id];
+        delete nativeStrip.letGo[id];
         userPaused = false;
         try {
             player.loadVideoById({ videoId: id, startSeconds: Math.max(0, Number(startSec) || 0) });
@@ -792,7 +852,10 @@
         var vd = pr && pr.videoDetails;
         // The app plays this video in its own player: no streams for the page's (before the
         // original-audio filter below, which then has nothing to do).
-        if (vd && config.nativeVideo && isPlayerRole() && !isMusicSite()) try { stripForNative(pr, vd); } catch (e) {}
+        // A video stripped before whose fresh response keeps its streams (after the app let it go).
+        if (vd && isPlayerRole() && !isMusicSite()) try {
+            if (!(config.nativeVideo && stripForNative(pr, vd))) noteNativeKept(pr, vd);
+        } catch (e) {}
         if (config.originalAudio) try {
             // The player response first: a wrapper can hold both, and the title needs it.
             if (pr) keepOriginalAudio(pr);
@@ -5652,10 +5715,11 @@
             qLowMs: quality.lastLow.ms,
             qLowAt: quality.lastLow.at,
             // YouTube Music's audio format: "itag|codec|kbps" ('' elsewhere or not known yet).
-            aud: musicAudioFormat(),
-            // Captions chosen in YouTube's player (the app then keeps videos on this player).
-            cc: isMobileYouTube ? captionsChosen() : false
+            aud: musicAudioFormat()
         };
+        // Captions chosen in YouTube's player (the app then keeps videos on this player): only
+        // m.youtube says (YouTube Music's reports leave it out, so a song never clears it).
+        if (isMobileYouTube) state.cc = captionsChosen();
         if (playing && d && isPlayerRole()) reportTopics(d);
         var json = JSON.stringify(state);
         if (!force && json === lastStateJson) return;
@@ -6494,6 +6558,8 @@
             // Held: YouTube Music's queue stays put also on a page loaded while held, or whose
             // queue store came after the switch (returns at once once guarded).
             if (config.hold || config.endHold) try { guardMusicQueue(); } catch (e) {}
+            // A video the app played natively and let go, shown again without its streams.
+            try { reviveStripped(); } catch (e) {}
             applyPendingSeek();
             if (lastAdvanceAt) resumeAfterAdvance(hookedVideo);
             startIfPending();
@@ -6600,6 +6666,9 @@
     var FULLSCREEN_PULL = 60;
     function enterUprightFullscreen() {
         if (document.fullscreenElement || document.webkitFullscreenElement) return;
+        // The app's own player shows this video: this page's player has no streams, so its full
+        // screen would show only its error over the native picture (the app refuses it too).
+        if (nativeShown()) return;
         report('onUprightFullscreen', '');
         var button = document.querySelector('button.fullscreen-icon');
         if (button) { button.click(); return; }
@@ -6633,7 +6702,7 @@
             document.documentElement.classList.contains('ss-watch');
         // The app takes such a swipe itself when the page agrees for this touch (a video page at
         // its top, no YouTube panel or dialog under the finger: pullStartsAt).
-        if (belowVideo && config.nativePull) report('onUprightCandidate', '');
+        if (belowVideo && config.nativePull && !nativeShown()) report('onUprightCandidate', '');
         pull = { mode: mode, kind: belowVideo ? 'fullscreen' : mode, x0: t.clientX, y0: t.clientY, startY: 0, active: false,
             distance: 0, lastY: t.clientY, lastT: Date.now(), vy: 0 };
     }, { capture: true, passive: true });
@@ -9024,7 +9093,8 @@
 
     // The native video experiment: what the page stripped (stripForNative) and handed back.
     internals.nativeStrip = function () {
-        return { count: nativeStrip.count, fallbacks: nativeStrip.fallbacks, last: nativeStrip.last, ids: Object.keys(nativeStrip.ids) };
+        return { count: nativeStrip.count, fallbacks: nativeStrip.fallbacks, revived: nativeStrip.revived, last: nativeStrip.last,
+            ids: Object.keys(nativeStrip.ids), letGo: Object.assign({}, nativeStrip.letGo), revive: { waiting: nativeRevive.id, last: nativeRevive.last } };
     };
 
     window.__streamShield = {
@@ -9123,6 +9193,20 @@
             if (!id || currentVideoId() !== id || frameShownFor === id) return 'no';
             noteFirstFrame(id);
             return 'ok';
+        },
+        // The app's player let the video go without a fallback, at startSec (reviveStripped).
+        nativeLetGo: function (id, startSec) {
+            return nativeLetGo(id, startSec);
+        },
+        // The video after [id] that the watch-next response named, as an address ('' when none):
+        // the app opens it after a native video's end ([auto]: Autoplay rules, as the page's own
+        // end-of-video advance: a mix's or playlist's next item always, a suggestion only with
+        // Autoplay on) or on Next. The page's own player, without streams, does not move on.
+        nextAfter: function (id, auto) {
+            var info = nextByVideo[String(id || '')];
+            if (!info) return '';
+            if (auto && !config.autoplay && !info.inPlaylist) return '';
+            return nextVideoUrl(info);
         },
         play: function () {
             // The app sends this only when the page is its player again.
