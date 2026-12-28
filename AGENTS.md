@@ -341,8 +341,12 @@ installs on a phone over USB.
   auto; contain-intrinsic-size: auto 32px` skips it until it nears the screen, and the lists still
   load more); YouTube's "cinematic" glow on video pages (`.player-cinematics`,
   `ytm-cinematic-container-renderer`) copies a frame every ~12 s and cross-fades for 5 s at twice
-  the video's frame rate, behind the cream and black page backgrounds (hidden under
-  `html.ss-watch`; screenshots with and without it identical in both themes); YouTube Music
+  the video's frame rate (hidden under `html.ss-watch`). Its container was the only black behind
+  the video, so `#player-container-id` gets `background-color: #000` on video pages; without it
+  the light theme's cream showed beside 4:3 and upright videos and, about 1 px high, under 16:9
+  ones (YouTube rounds the `<video>` a little short of the box, while the app's `VideoPlaceholder`
+  matches the box). A headless desktop check had shown no difference: it has neither the app's
+  cream nor that rounding. YouTube Music
   without a song keeps its hidden player page's Up next spinner turning (`player-ui-state`
   INACTIVE). Before adding an animation of the app's own, make sure it ends; to look for new ones,
   list `document.getAnimations()` with `playState === 'running'` and an infinite
@@ -1956,9 +1960,12 @@ installs on a phone over USB.
   of our own after the song is saved (`fetchOwn`, ~33 KB gzipped, ~139 KB raw; on this PC IOS
   answers while VISIONOS, ANDROID_VR and TVHTML5 get the bot check and signed-out WEB / WEB_REMIX
   "The page needs to be reloaded"); never per play. The value lives in the cache's in-memory
-  `Entry.loudnessDb` (gone with the cache). `OfflinePlayerController` puts it in each MediaItem's
-  tag and sets `player.volume` after `setMediaItems` and at every item change, so a song's first
-  moment can still play at the previous one's volume. Logcat (no titles): at saving `Volume: <id>
+  `Entry.loudnessDb` (gone with the cache). `OfflinePlayerController.applyVolume` looks it up for
+  the song playing (`savedSongLevelling`) and sets `player.volume` after `setMediaItems` and at
+  every item change, so a song's first moment can still play at the previous one's volume. Looked
+  up then, not frozen into the MediaItem when the song joins the list: the own request ends after
+  the song is already playable, often already appended to the background list
+  (`SavedSongVolumeTest`). Logcat (no titles): at saving `Volume: <id>
   loudness X dB (NewPipe's answer|own request) -> volume Y` or `unknown (...) -> volume 1`, and
   when the player applies it `Volume: <id> loudness X dB -> volume Y`. Not checked: whether
   NewPipe's VISIONOS answer carries the loudness fields (bot-checked from this PC; if not, every

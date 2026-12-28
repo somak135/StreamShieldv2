@@ -413,25 +413,25 @@ class OfflinePlayerController(
             .setArtist(item.channelName)
             .apply { if (artwork != null) setArtworkData(artwork, MediaMetadata.PICTURE_TYPE_FRONT_COVER) }
             .build()
-        // A song saved for later plays as loud as YouTube Music's page would play it (its
-        // loudness was learned when it was saved); a download of the user's own plays at 1.
-        val levelling = viewModel.savedSongLevelling(item)?.let { (db, volume) -> Levelling(item.videoId, db, volume) }
         return MediaItem.Builder()
             .setMediaId(item.id)
             .setUri(OfflineStorage.playableUri(item.location))
             .setMediaMetadata(metadata)
-            .setTag(levelling)
             .build()
     }
 
     /**
      * The song playing gets its own volume ([Levelling], else 1): set when the list changes and
      * at each move to another song. Media3 applies it to the audio output at once, so the first
-     * moment of a song may still play at the previous song's volume.
+     * moment of a song may still play at the previous song's volume. A song saved for later plays
+     * as loud as YouTube Music's page would play it; a download of the user's own plays at 1. The
+     * loudness is looked up here, not when the song joined the list: the cache's own request for
+     * it ends after the song is already playable (and often already on the list).
      */
     private fun applyVolume() {
         if (released) return
-        val levelling = player.currentMediaItem?.localConfiguration?.tag as? Levelling
+        val item = queue.getOrNull(player.currentMediaItemIndex)
+        val levelling = item?.let { song -> viewModel.savedSongLevelling(song)?.let { (db, volume) -> Levelling(song.videoId, db, volume) } }
         val volume = levelling?.volume ?: 1f
         if (player.volume == volume) return
         player.volume = volume

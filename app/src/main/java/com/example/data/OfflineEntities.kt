@@ -37,7 +37,7 @@ data class OfflineItemEntity(
      * Opus). Smart downloads always take Opus (OfflineDownloader.audioChoiceOf).
      */
     val targetHeight: Int,
-    /** What was actually saved, e.g. "720p" or "Audio · 128 kbps". */
+    /** What was actually saved, e.g. "720p", "AAC · 128 kbps" or "Opus · 148 kbps" (StreamChoice.audioLabel). */
     val qualityLabel: String,
     /** [OfflineOrigin] name. */
     val origin: String,

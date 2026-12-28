@@ -287,7 +287,8 @@ class UpNextCache(private val context: Context, private val scope: CoroutineScop
     /**
      * The saved song's loudness when NewPipe's answer had none ([reading] null): one player
      * request of our own, once per saved song, after the song is already playable (it plays at
-     * volume 1 until this ends; a failure leaves it so). Logs one line, never the title.
+     * volume 1 until this ends; a failure leaves it so; the player looks the value up each time a
+     * song starts, so a song already on its list takes it). Logs one line, never the title.
      */
     private fun learnLoudness(id: String, file: File, reading: SongLoudness.Reading?, itag: Int?) {
         var db = reading?.loudnessDb(itag)

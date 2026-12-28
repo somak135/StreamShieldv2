@@ -671,6 +671,7 @@ console.log('JSON pruning');
         const box = add('<div style="height: 6000px"></div><ytm-continuation-item-renderer id="contItem"><div class="spinner" style="width: 32px; height: 32px; animation: ss-test-spin 1s linear infinite"></div></ytm-continuation-item-renderer>'
             + '<div id="player-cinematics-container" class="player-cinematics"><canvas></canvas></div>'
             + '<ytm-cinematic-container-renderer id="cineRenderer"><canvas></canvas></ytm-cinematic-container-renderer>'
+            + '<div id="player-container-id"></div>'
             + '<ytmusic-app-layout id="ytmLayout" player-ui-state="INACTIVE"><ytmusic-player-page><div id="side-panel">'
             + '<tp-yt-paper-spinner-lite id="ytmSpinner" class="loading-spinner" active></tp-yt-paper-spinner-lite></div></ytmusic-player-page></ytmusic-app-layout>');
         const s = document.createElement('style');
@@ -684,6 +685,7 @@ console.log('JSON pruning');
             contSize: cont.containIntrinsicHeight || cont.containIntrinsicSize,
             watch: document.documentElement.classList.contains('ss-watch'),
             cineOnWatch: [display('player-cinematics-container'), display('cineRenderer')],
+            backdropOnWatch: getComputedStyle(document.getElementById('player-container-id')).backgroundColor,
             ytmInactive: display('ytmSpinner')
         };
         document.getElementById('ytmLayout').setAttribute('player-ui-state', 'PLAYER_PAGE_OPEN');
@@ -691,6 +693,7 @@ console.log('JSON pruning');
         history.pushState({}, '', '/results?search_query=test');
         await new Promise((r) => requestAnimationFrame(r));
         out.cineElsewhere = [display('player-cinematics-container'), display('cineRenderer')];
+        out.backdropElsewhere = getComputedStyle(document.getElementById('player-container-id')).backgroundColor;
         history.pushState({}, '', '/watch?v=abc123def45');
         await new Promise((r) => requestAnimationFrame(r));
         out.cineBack = display('cineRenderer');
@@ -702,6 +705,10 @@ console.log('JSON pruning');
     check('end-of-list spinner skipped while off screen (content-visibility: auto, 32 px)',
         quiet.contVisibility === 'auto' && /32px/.test(quiet.contSize), quiet);
     check('video page: cinematic glow not drawn', quiet.watch && quiet.cineOnWatch.every((d) => d === 'none'), quiet);
+    // The glow's container was the only black behind the video: the player keeps a black backdrop
+    // of its own, or the light theme's cream shows beside 4:3 videos and as a seam under 16:9 ones.
+    check('video page: the player container is black behind the video', quiet.backdropOnWatch === 'rgb(0, 0, 0)', quiet);
+    check('other pages: the player container left to YouTube', quiet.backdropElsewhere !== 'rgb(0, 0, 0)', quiet);
     check('other pages: cinematic glow left to YouTube', quiet.cineElsewhere.every((d) => d !== 'none'), quiet);
     check('back on a video page: cinematic glow gone again', quiet.cineBack === 'none', quiet);
     check('YouTube Music without a song: hidden player page spinner not drawn', quiet.ytmInactive === 'none', quiet);

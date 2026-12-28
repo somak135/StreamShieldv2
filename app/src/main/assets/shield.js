@@ -2585,15 +2585,19 @@
     //    and video pages). `auto` keeps its last drawn size while skipped (its margins are inside
     //    the box now: layout containment stops them collapsing out).
     //  - YouTube's "cinematic" glow on video pages copies a frame every ~12 s and cross-fades for
-    //    5 s, redrawing the window at twice the video's rate. It is drawn behind the page: the
-    //    cream and black backgrounds cover it (screenshots identical with and without it, in both
-    //    themes), and full screen already hides it (NATIVE_FEEL_CSS).
+    //    5 s, redrawing the window at twice the video's rate; full screen already hides it
+    //    (NATIVE_FEEL_CSS). Its container (#player-cinematics-container) is also the only black
+    //    behind the video (the player's own boxes are transparent): without it the light theme's
+    //    cream showed beside 4:3 and upright videos, and under a 16:9 one whose <video> YouTube
+    //    rounds ~1 px short of the box (a cream seam the app's placeholder does not have). So the
+    //    player container gets the black itself, the box the glow container covered.
     //  - YouTube Music without a song keeps its hidden player page's Up next spinner turning
     //    (`player-ui-state` INACTIVE, the page `visibility: hidden`) under its home, search,
     //    artist and Explore pages.
     var QUIET_CSS = [
         'ytm-continuation-item-renderer { content-visibility: auto; contain-intrinsic-size: auto 32px; }',
         'html.ss-watch .player-cinematics, html.ss-watch ytm-cinematic-container-renderer { display: none !important; }',
+        'html.ss-watch #player-container-id { background-color: #000 !important; }',
         'ytmusic-app-layout[player-ui-state="INACTIVE"] ytmusic-player-page tp-yt-paper-spinner-lite { display: none !important; }'
     ].join('\n');
 
