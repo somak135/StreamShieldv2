@@ -1176,7 +1176,18 @@ installs on a phone over USB.
   "Harmful app" (a Google Play emulator image gave build 58 the cloud verdict `response=3` and
   release 57 `0`, same manifest and signer otherwise), and several small GitHub apps that
   installed their own updates had the same block lifted by dropping the install permissions.
-  So the app holds no `REQUEST_INSTALL_PACKAGES`, `UPDATE_PACKAGES_WITHOUT_USER_ACTION` or
+  Measured on Google Play emulator images (Android 13 and 17, no account; 28 Dec 2026), each APK
+  a fresh file signed with the official key, installed from the Files app with "Scan app":
+  every build holding `REQUEST_INSTALL_PACKAGES` (57's code, 58's code, through the Files app or
+  the old in-app updater) got `JIT scan response: {"verdict":"POTENTIALLY_UNWANTED", ...
+  "threatType":"generic_malware"}` ("Harmful app blocked"); the same code without it got
+  `{"verdict":"SAFE"}` ("This app looks safe"), and so did this browser-update build.
+  `UPDATE_PACKAGES_WITHOUT_USER_ACTION` alone was SAFE. Release 57's own file passes only
+  because Google judged it before its classifier changed: verdicts are kept per file hash, so
+  every new build is judged afresh. Only a system-installer install with "Scan app" gives a
+  verdict for a file Google has not seen (`adb install` of a new file is allowed unscanned); the
+  logcat lines are Finsky's `VerifyApps: ... response=`, `overallScanResult` and `JIT scan
+  response`. So the app holds no `REQUEST_INSTALL_PACKAGES`, `UPDATE_PACKAGES_WITHOUT_USER_ACTION` or
   `REQUEST_DELETE_PACKAGES` and has no `PackageInstaller` code; the workflow's "Check the
   permissions" step (`aapt2 dump permissions` of the built APK) stops a build that asks for one
   again (a library's manifest can add one too), and `UpdateSafetyTest` checks the merged
