@@ -10,7 +10,7 @@ import com.example.download.VideoCandidate
  * Which video codecs the phone decodes in hardware (MediaCodecList; [NativeVideoPlayer.hardwareDecoders]),
  * and [fits]: whether a decoder of a codec family ("vp9", "avc", "av1"; [hardware] only, or any)
  * takes a picture of that height and frame rate (MediaCodecInfo.VideoCapabilities
- * isSizeAndRateSupported, either way round). A 1080p60 stream on a hardware decoder made for 30
+ * areSizeAndRateSupported, either way round). A 1080p60 stream on a hardware decoder made for 30
  * fps would otherwise fail in the player ("decoder") and fall back. Unknown: assumed to fit.
  */
 class HwDecoders(

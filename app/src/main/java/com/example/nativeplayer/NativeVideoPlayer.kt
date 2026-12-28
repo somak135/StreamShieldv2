@@ -726,7 +726,7 @@ class NativeVideoPlayer(
                     val rate = fps.coerceAtLeast(1).toDouble()
                     list.any { (_, caps, _) ->
                         caps == null || runCatching {
-                            caps.isSizeAndRateSupported(width, height, rate) || caps.isSizeAndRateSupported(height, width, rate)
+                            caps.areSizeAndRateSupported(width, height, rate) || caps.areSizeAndRateSupported(height, width, rate)
                         }.getOrDefault(true)
                     }
                 }

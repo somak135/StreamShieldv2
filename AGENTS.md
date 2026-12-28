@@ -1863,7 +1863,7 @@ installs on a phone over USB.
   (the pinned commit; 12 s limit; the decoder list is read on the IO thread too), picks streams
   with `NativeFormats` (the quality rule's height, Auto = 1080p on Wi-Fi / 480p on mobile data as
   a fixed height; VP9 with a hardware decoder, then H.264, AV1 only in hardware, never HDR /
-  10-bit; a decoder must take the stream's size and frame rate, `isSizeAndRateSupported`, or a
+  10-bit; a decoder must take the stream's size and frame rate, `areSizeAndRateSupported`, or a
   VP9 stream counts as software and others are passed over; original Opus sound; a video with only
   a muxed stream or under 480p goes to the page) and plays a `MergingMediaSource` of two
   progressive sources read in 1 MiB ranges (`ChunkedStreamDataSource`, visionOS user agent for
