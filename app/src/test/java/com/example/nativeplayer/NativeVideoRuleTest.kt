@@ -85,6 +85,24 @@ class NativeVideoRuleTest {
     }
 
     @Test
+    fun theWaitingClockRestartsWhenItPlays() {
+        val r = NativeFallbackRule
+        val held = now - 120_000L
+        // Buffering with playing wanted: the clock starts once and keeps its start.
+        assertEquals(now, r.waitingClock(0L, now, waiting = true, held = false, playing = false))
+        assertEquals(held, r.waitingClock(held, now, waiting = true, held = false, playing = false))
+        // Held for the network (the player idle after its error): still waiting.
+        assertEquals(held, r.waitingClock(held, now, waiting = false, held = true, playing = false))
+        // Ready or paused, not held: not waiting.
+        assertEquals(0L, r.waitingClock(held, now, waiting = false, held = false, playing = false))
+        // Plays again after a held wait, seen before the hold is cleared (4704 re-test: it fell
+        // back with "stall after 128.4 s" ~8 s into the resumed video).
+        val after = r.waitingClock(held, now, waiting = false, held = true, playing = true)
+        assertEquals(0L, after)
+        assertFalse(r.stalled(after, now + r.STALL_MS + 1, online = true, onlineForMs = r.STALL_MS + 1))
+    }
+
+    @Test
     fun networkErrorsWaitForTheNetwork() {
         val r = NativeNetworkRule
         // Offline: never to the page (it has no network either).

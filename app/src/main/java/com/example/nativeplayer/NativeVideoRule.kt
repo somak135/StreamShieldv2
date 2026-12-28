@@ -116,6 +116,22 @@ object NativeFallbackRule {
     fun stalled(waitingSince: Long, now: Long, online: Boolean, onlineForMs: Long = Long.MAX_VALUE): Boolean =
         waitingSince > 0L && online && now - waitingSince > STALL_MS && onlineForMs > STALL_MS
 
+    /**
+     * The stall watchdog's clock after the player's events ([stalled]'s `waitingSince`; ms since
+     * 1970, 0: not waiting). [waiting]: buffering with playing wanted; [held]: held for the
+     * network (the player idle after its error, still counted as waiting); [playing]: the player
+     * plays. A player that plays waits for nothing, whatever else is still marked: after a wait
+     * held for the network, the event that says "plays again" came in the same batch as the one
+     * that ends the hold, and a check made before the hold ended kept the old clock, so the
+     * watchdog fell back ~8 s into the resumed video (4704 re-test, 27 Dec 2026).
+     */
+    fun waitingClock(waitingSince: Long, now: Long, waiting: Boolean, held: Boolean, playing: Boolean): Long = when {
+        playing -> 0L
+        waiting -> if (waitingSince == 0L) now else waitingSince
+        held -> waitingSince
+        else -> 0L
+    }
+
     /** The cause of a player error for Diagnostics ("HTTP 403", "decoder", "network", ...). */
     fun errorCause(kind: ErrorKind, httpStatus: Int = 0): String = when (kind) {
         ErrorKind.HTTP -> if (httpStatus > 0) "HTTP $httpStatus" else "HTTP"

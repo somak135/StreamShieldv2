@@ -291,11 +291,10 @@ class NativeVideoPlayer(
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             if (events.containsAny(*ANCHOR_EVENTS)) takeAnchor()
-            if (events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) || events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED)) {
-                val waiting = player.playbackState == Player.STATE_BUFFERING && player.playWhenReady
-                if (waiting && waitingSince == 0L) waitingSince = System.currentTimeMillis()
-                // Held for the network (the player idle after its error): still waiting.
-                if (!waiting && netHeldSince == 0L) waitingSince = 0L
+            if (events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_IS_PLAYING_CHANGED)) {
+                // Held for the network (the player idle after its error): still waiting; playing
+                // again ends the wait whether or not the hold is cleared yet (below).
+                updateWaitingClock(player)
             }
             if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) && plan != null) {
                 // Kept in step: Media3 itself pauses on headphones unplugged or a lost audio focus.
@@ -455,6 +454,7 @@ class NativeVideoPlayer(
                 renewedSeen = renewed
                 if (waitingSince > 0L) waitingSince = System.currentTimeMillis()
             }
+            updateWaitingClock(p)
             if (NativeFallbackRule.stalled(waitingSince, System.currentTimeMillis(), host.online(), host.onlineForMs())) {
                 fallBack(id, if (everPlayed) "stall" else "slow start")
                 return
@@ -462,6 +462,16 @@ class NativeVideoPlayer(
             host.onNativeChanged()
             if (NativePlaybackRule.tickDue(p.playWhenReady, p.playbackState)) handler.postDelayed(this, 1_000L)
         }
+    }
+
+    /** The stall watchdog's clock from the player's state now ([NativeFallbackRule.waitingClock]). */
+    private fun updateWaitingClock(p: Player) {
+        waitingSince = NativeFallbackRule.waitingClock(
+            waitingSince, System.currentTimeMillis(),
+            waiting = p.playbackState == Player.STATE_BUFFERING && p.playWhenReady,
+            held = netHeldSince != 0L,
+            playing = p.isPlaying
+        )
     }
 
     private fun scheduleTick() {
