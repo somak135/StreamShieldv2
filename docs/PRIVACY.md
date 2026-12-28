@@ -108,7 +108,8 @@ and sync.
 Once a day while **Check for updates** is on (**Settings** → **About & updates**), and when you
 tap **Check now** there, the app asks this project's GitHub page whether a newer version
 exists: `github.com` and GitHub's file servers under `githubusercontent.com`, which its
-downloads come from. It downloads the new version when you tap **Update**.
+downloads come from. When you tap **Update**, your browser downloads the new version from there
+(the app hands it the address; the browser's own privacy rules apply to that download).
 
 The same check reads the notice file (`notice.json` on `raw.githubusercontent.com`), the same
 short file for everyone. In it the project warns when a change on YouTube's side has broken

@@ -376,7 +376,7 @@ fun SettingsScreen(
                 ) {
                     when (shown) {
                         null -> {
-                            if (updateState.available || updateState.busy) {
+                            if (updateState.available) {
                                 item(key = "update_line") { UpdateLine(updateState, onStartUpdate) }
                             }
                             SETTINGS_GROUPS.forEachIndexed { i, group ->
@@ -852,8 +852,6 @@ private fun aboutStatus(state: com.example.update.UpdateUiState): String {
     return when {
         !looks -> "built outside GitHub"
         state.officialKey == false -> "signed with another key"
-        state.progress >= 0f -> "downloading the update"
-        state.installing -> "installing the update"
         state.available -> "version ${state.latest?.versionCode} is available"
         state.checkFailed -> "couldn't check just now"
         state.aheadOfRelease -> "newer than the latest release"
@@ -865,7 +863,8 @@ private fun aboutStatus(state: com.example.update.UpdateUiState): String {
 
 /**
  * The slim line above the top list while an update is offered: "Version N is available" and
- * Update (as the You tab's card); while it downloads or installs, how far it got.
+ * Update (as the You tab's card); once Update has opened the download in the browser, what to do
+ * next ([com.example.update.AppUpdater.BROWSER_HINT]).
  */
 @Composable
 private fun UpdateLine(state: com.example.update.UpdateUiState, onUpdate: () -> Unit) {
@@ -885,15 +884,18 @@ private fun UpdateLine(state: com.example.update.UpdateUiState, onUpdate: () -> 
         )
         Spacer(modifier = Modifier.width(12.dp))
         Text(
-            if (state.busy) appUpdateStatus(state) else "Version ${state.latest?.versionCode} is available",
+            when {
+                state.error.isNotEmpty() -> state.error
+                state.sentLatest -> com.example.update.AppUpdater.BROWSER_HINT
+                else -> "Version ${state.latest?.versionCode} is available"
+            },
             style = MaterialTheme.typography.bodyMedium,
-            maxLines = 1,
+            color = if (state.error.isNotEmpty()) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
-        if (!state.busy) {
-            SettingTextAction(text = "Update", onClick = onUpdate, modifier = Modifier.testTag("settings_update_line_action"))
-        }
+        SettingTextAction(text = "Update", onClick = onUpdate, modifier = Modifier.testTag("settings_update_line_action"))
     }
 }
 
@@ -1823,11 +1825,12 @@ internal fun appUpdateStatus(state: com.example.update.UpdateUiState, now: Long 
     return when {
         !looks -> "Built outside GitHub: no updates from here"
         state.officialKey == false -> "Signed with another key: updates come from where this copy came from"
-        state.progress >= 0f -> "Downloading the update… ${(state.progress * 100).toInt()}%"
-        state.installing -> "Installing the update…"
         state.checking -> "Checking…"
         state.officialKey == null && state.checkFailed -> "Couldn't tell which key signed this copy; tries again later"
         state.officialKey == null && com.example.update.UpdateRule.isNewer(state.latest, state.installedCode) -> "Checking…"
+        // Update could not open a browser, or opened the download in it: what to do next.
+        state.available && state.error.isNotEmpty() -> state.error
+        state.available && state.sentLatest -> com.example.update.AppUpdater.BROWSER_HINT
         state.available -> "Version ${state.latest?.versionCode} is available"
         state.checkFailed -> "Couldn't reach GitHub just now; tries again later"
         // A test build after switching to releases: kept until a newer release, never replaced
@@ -1867,7 +1870,7 @@ private fun AppUpdateCard(
             title = state.versionTitle,
             subtitle = status,
             modifier = Modifier.testTag("setting_app_version"),
-            trailing = if (looks && !otherKey && !state.busy) {
+            trailing = if (looks && !otherKey) {
                 {
                     SettingTextAction(
                         text = if (state.available) "Update" else "Check now",

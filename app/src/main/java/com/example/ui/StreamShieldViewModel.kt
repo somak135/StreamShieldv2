@@ -949,7 +949,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         sync.onAppVisible(visible)
         // A "Continue" card from what is here already (a sync on show looks again if it brings more).
         if (visible) lookForContinueOffer("app shown")
-        // Back from Android's "Install unknown apps" page: the update goes on.
+        // A release notice past its last day goes.
         if (visible) updater.onAppShown()
         // A video opened in the first seconds otherwise waits ~0.5-1 s for the connection
         // (BrowserController.preconnect); the player page ignores this once it holds a page.
@@ -5315,7 +5315,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     }
 
     // -------------------------------------------------------------------------------------------
-    // App updates (update/AppUpdater.kt): GitHub's newest build, downloaded and installed here.
+    // App updates (update/AppUpdater.kt): GitHub's newest build, downloaded by the phone's browser.
     // -------------------------------------------------------------------------------------------
 
     private val updater = com.example.update.AppUpdater(getApplication(), viewModelScope)
@@ -5339,7 +5339,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    /** The You tab's card or Settings: download and install the newer build. */
+    /** The You tab's card or Settings: opens the newer build's download in the phone's browser. */
     fun startUpdate() = updater.update()
 
     /** "Later": the card goes until an even newer build comes. */

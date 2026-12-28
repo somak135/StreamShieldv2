@@ -567,6 +567,12 @@ class SettingsScreenTest {
         compose.onNodeWithText("Version 42 is available").assertExists()
         compose.onNodeWithTag("setting_update_action").performClick()
         assertEquals(1, updates)
+        // Handed to the browser: what to do next, and Update opens the download again.
+        state = state.copy(sentToBrowser = 42)
+        compose.waitForIdle()
+        compose.onNodeWithText(com.example.update.AppUpdater.BROWSER_HINT).assertExists()
+        compose.onNodeWithTag("setting_update_action").performClick()
+        assertEquals(2, updates)
         scrollTo("setting_update_checks")
         // Built outside GitHub (a PC build): nothing to check against.
         state = com.example.update.UpdateUiState(installedCode = 1)

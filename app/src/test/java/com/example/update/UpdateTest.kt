@@ -211,9 +211,23 @@ class UpdateTest {
     }
 
     @Test
-    fun `while downloading the card shows how far, without buttons`() {
-        showYouTab(UpdateUiState(installedCode = 40, officialKey = true, latest = UpdateRule.parse(json(42)), progress = 0.42f))
-        compose.onNodeWithText("Downloading… 42%").assertIsDisplayed()
-        compose.onAllNodesWithTag("update_now").assertCountEquals(0)
+    fun `after Update the card says to open the download, and Update opens it again`() {
+        var updates = 0
+        showYouTab(UpdateUiState(installedCode = 40, officialKey = true, latest = UpdateRule.parse(json(42)), sentToBrowser = 42), { updates++ })
+        compose.onNodeWithText(AppUpdater.BROWSER_HINT).assertIsDisplayed()
+        compose.onNodeWithTag("update_now").performClick()
+        assertEquals(1, updates)
+    }
+
+    @Test
+    fun `the hint is for the build sent, and a missing browser is said`() {
+        val newer = UpdateRule.parse(json(43))
+        // A newer build came after the browser got 42: its own notes, not the hint.
+        val state = UpdateUiState(installedCode = 40, officialKey = true, latest = newer, sentToBrowser = 42)
+        assertFalse(state.sentLatest)
+        assertTrue(state.copy(sentToBrowser = 43).sentLatest)
+        showYouTab(state.copy(error = AppUpdater.NO_BROWSER))
+        compose.onNodeWithText(AppUpdater.NO_BROWSER).assertIsDisplayed()
+        compose.onNodeWithText("Try again").assertIsDisplayed()
     }
 }

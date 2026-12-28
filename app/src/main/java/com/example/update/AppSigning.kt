@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
-import java.io.File
 import java.security.MessageDigest
 
 /**
@@ -14,8 +13,8 @@ import java.security.MessageDigest
  * ("CN=Android Debug"); [OFFICIAL_CERT_SHA256] is the SHA-256 of its certificate. It is public
  * (every APK carries the certificate), not a secret. The app offers updates only when this copy
  * is signed with it (a copy signed with another key gets its updates from wherever it came
- * from), and installs a downloaded update only when the APK is signed with it too, on top of
- * the published size and SHA-256 (Android itself also refuses an update with another key).
+ * from). The update itself is downloaded by the browser and installed by Android's installer,
+ * which refuses an APK signed with another key over this app.
  */
 object AppSigning {
     /** SHA-256 of the official signing certificate, lowercase hex without colons. */
@@ -54,36 +53,9 @@ object AppSigning {
     }
 
     /**
-     * Whether a downloaded APK is StreamShield (this package) signed with the official key.
-     * Anything Android cannot read as an APK is not.
-     */
-    fun apkIsOfficial(context: Context, apk: File, expected: String = OFFICIAL_CERT_SHA256): Boolean = try {
-        val info = context.packageManager.getPackageArchiveInfo(apk.absolutePath, archiveFlags())
-        info != null && info.packageName == context.packageName &&
-            signers(info)?.let { isOfficial(it, expected) } == true
-    } catch (_: Exception) {
-        false
-    }
-
-    /**
-     * What to ask [PackageManager.getPackageArchiveInfo] for. GET_SIGNATURES always, also on
-     * Android 9+: Android 9, 10 and the first Android 13 release read an archive's certificates
-     * only when that flag is set (AOSP's getPackageArchiveInfo), so GET_SIGNING_CERTIFICATES alone
-     * left `signingInfo` null there and every genuine update was refused. Android 11, 12, 13 QPR3
-     * and later honour either flag; asking for both is what works everywhere.
-     */
-    @Suppress("DEPRECATION")
-    internal fun archiveFlags(sdk: Int = Build.VERSION.SDK_INT): Int =
-        if (sdk >= Build.VERSION_CODES.P) {
-            PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
-        } else {
-            PackageManager.GET_SIGNATURES
-        }
-
-    /**
      * The certificates the package is signed with now (not past ones of a key rotation). Falls
-     * back to the old `signatures` when Android gave no `signingInfo` (see [archiveFlags]); the
-     * two agree here, StreamShield's key has never been rotated.
+     * back to the old `signatures` when Android gave no `signingInfo`; the two agree here,
+     * StreamShield's key has never been rotated.
      */
     internal fun signers(info: PackageInfo?): List<ByteArray>? {
         info ?: return null

@@ -37,7 +37,8 @@ enum class UpdateChannel(val key: String) {
 
 /**
  * When the app looks for an update and whether it offers one (owner's request, December 2026:
- * an Update button that downloads and installs, instead of the GitHub page every time).
+ * an Update button instead of the GitHub page every time; since 28 Dec 2026 it opens the APK's
+ * download in the phone's browser, see [AppUpdater]).
  *
  * - Only builds from GitHub look: they carry the workflow run number as their versionCode, which
  *   grows with every build; builds made elsewhere (a PC, AI Studio) are versionCode 1 and would
@@ -72,7 +73,7 @@ object UpdateRule {
     const val NEW_ISSUE_URL = "$REPO/issues/new/choose"
 
     const val CHECK_EVERY_MS = 24 * 60 * 60 * 1000L
-    /** A downloaded APK larger than this is not ours (the app is about 4-5 MB). */
+    /** A `version.json` naming an APK larger than this is not ours (the app is about 4-5 MB). */
     const val MAX_APK_BYTES = 64L * 1024 * 1024
 
     /**
@@ -97,7 +98,7 @@ object UpdateRule {
         else -> VERSION_URL
     }
 
-    /** Where [channel]'s APK is (see [versionUrl]). */
+    /** Where [channel]'s APK is (see [versionUrl]); Update opens it in the phone's browser. */
     fun apkUrl(channel: UpdateChannel, base: String = TEST_BASE_URL): String = when {
         base.isNotEmpty() -> "$base/${channel.key}/StreamShield.apk"
         channel == UpdateChannel.STABLE -> STABLE_APK_URL

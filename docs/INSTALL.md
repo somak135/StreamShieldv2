@@ -35,19 +35,21 @@ time, and the app updates to those unless Test builds is on.
 ## Updating
 
 Once a day the app looks for a newer version, and the You tab then shows **Update available**.
-Tap **Update**: it downloads the new version and installs it over the app you have, keeping
-your library. The app closes for a moment while it updates.
+Tap **Update**: your browser downloads the new version. Open the download (from the browser's
+message or its downloads) and tap **Install**. Android installs it over the app you have, and
+your library stays. If Android asks, allow your browser to install apps, as for the first
+install.
 
-The first time, Android asks you to allow FTATube to install apps (a switch in Android's
-settings). After that, Android itself does not ask again. On Android 11 and older it asks you
-to confirm each update.
+Until December 2026 the app downloaded and installed updates itself. Google Play Protect then
+started to call it a harmful app, a false alarm that it raises for apps that may install other
+apps. FTATube no longer asks for that, so updates go through your browser like the first install.
 
 Google Play Protect may still step in with **App scan recommended**, as it does for any app
 that is not from the Play Store. Choose **Scan app**, then **Install** once it says the app
 looks safe.
 
-You can also update by hand: download the file from the link above again and open it. Versions
-installed before in-app updates existed (December 2026) need that once.
+You can also update by hand: download the file from the link above again and open it. That is
+all **Update** does for you.
 
 The daily check can be turned off in **Settings** → **About & updates** → **Check for
 updates**. **Check now** on the same page still works when it is off.

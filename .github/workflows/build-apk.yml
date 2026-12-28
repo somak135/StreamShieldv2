@@ -137,6 +137,34 @@ jobs:
           mkdir -p dist
           cp app/build/outputs/apk/fast/app-fast.apk dist/StreamShield.apk
 
+      # Google Play Protect blocked test build 58 as a "Harmful app" (December 2026). Small apps
+      # that install their own updates had the same block lifted by dropping the install
+      # permissions, so FTATube holds none: Update opens the APK in the phone's browser and
+      # Android's own installer installs it (update/AppUpdater.kt). A build that asks for one again
+      # (a library's manifest can add it too) stops here and is not published.
+      - name: Check the permissions
+        run: |
+          aapt2=""
+          for v in $(ls "$ANDROID_HOME/build-tools" | sort -Vr); do
+            if [ -x "$ANDROID_HOME/build-tools/$v/aapt2" ]; then aapt2="$ANDROID_HOME/build-tools/$v/aapt2"; echo "aapt2 of build-tools $v"; break; fi
+          done
+          if [ -z "$aapt2" ]; then
+            echo "::error::No aapt2 in any installed build-tools."
+            exit 1
+          fi
+          perms=$("$aapt2" dump permissions dist/StreamShield.apk)
+          printf '%s\n' "$perms"
+          # A listing without INTERNET means aapt2 read nothing, not that all is well.
+          if ! printf '%s\n' "$perms" | grep -q "android\.permission\.INTERNET"; then
+            echo "::error::aapt2 listed no permissions for the APK."
+            exit 1
+          fi
+          bad=$(printf '%s\n' "$perms" | grep -oE "android\.permission\.(REQUEST_INSTALL_PACKAGES|UPDATE_PACKAGES_WITHOUT_USER_ACTION|REQUEST_DELETE_PACKAGES)" | sort -u | tr '\n' ' ')
+          if [ -n "$bad" ]; then
+            echo "::error::The APK asks for $bad. Google Play Protect blocks such builds as harmful; updates go through the browser (update/AppUpdater.kt). Nothing is published."
+            exit 1
+          fi
+
       # The release notes give the signing certificate's SHA-256; this reads it from the APK
       # itself rather than trusting the constant. In this repository (not for pull requests,
       # which from other forks get no secrets) another key stops the run: without the stored key
@@ -181,7 +209,8 @@ jobs:
           fi
 
       # For the app's update check: the build number (= versionCode), the commit and its first
-      # line, and the APK's size and SHA-256, which the app checks before installing.
+      # line, and the APK's size and SHA-256 (the app reads the number; the browser downloads the
+      # APK itself, and Android's installer checks its key).
       - name: Describe the build
         run: |
           jq -n --argjson versionCode ${{ github.run_number }} \
@@ -270,8 +299,8 @@ jobs:
       # A version tag must hold the newest test build (tag the tip of main). Every build's
       # versionCode is its run number, so a tag on an older commit (an earlier build "that was
       # tested", a hotfix branch) would get a higher code than newer test builds: phones on
-      # releases running a newer test build would be offered older code, which Android 12+
-      # installs without asking, and an older database version wipes the library (Room's
+      # releases running a newer test build would be offered older code, which Update would
+      # send them to install, and an older database version wipes the library (Room's
       # destructive fallback also covers downgrades). The "latest" pre-release is made with
       # --target "$GITHUB_SHA", so its targetCommitish is the commit it was built from. None (a
       # new fork, or the seconds it is replaced): nothing to compare.
