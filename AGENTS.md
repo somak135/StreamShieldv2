@@ -1935,10 +1935,11 @@ installs on a phone over USB.
     renews too (it waits, at most 2 such renewals; the renewal runs on its own thread, as Media3
     cancels a load by interrupting it), and a renewal restarts the stall watchdog's clock. What is
     still refused fails at once (`NativeLoadErrorPolicy`: no retries for 403/404/410) and falls
-    back. Build 4712: 88 of 88 opens played natively from 0:00 and 43 of 44 from 2:30 (the miss:
-    a 60 fps video that the emulator's software decoder could not start within the watchdog
-    after two renewals). Opens from 0:00 start as fast as unlimited ones; from past the minute a
-    limited extraction costs about 1.5 s (one renewal).
+    back. Build 4712 (emulator): 110 of 110 opens from 0:00 played natively, first frame median
+    2.3 s, the same for the 26 renewed ones; from 2:30, 64 of 66 (both misses one 60 fps video
+    whose software-decoded start ran into the watchdog after two renewals, before a renewal
+    restarted its clock; 22 of 22 after). From past the minute a limited extraction costs about
+    1.5-2 s per renewal (first frame median 5.6 s against 4.0 s).
   - Diagnostics: "Native video: N played, M fell back (causes)" and the last open
     (`NativeVideoStats`); logcat `Native video: <id> ...` (formats, streams and first-frame times,
     cause, picture on/off, skips, the next video; never a title). Test builds (DUMP): `adb shell
