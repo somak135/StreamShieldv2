@@ -1003,8 +1003,10 @@
         }
         handoverStarts(id, at);
         nativeStrip.fallbacks++;
-        // The first frame the app's player drew is not this player's: forgotten, so the page
-        // reports its own (the app holds the native picture's last frame until then).
+        // A first frame this page drew of the video earlier (before a take-over, or a stale one
+        // during an in-page open; only the page's own requestVideoFrameCallback sets it) is not
+        // the new player's: forgotten, so the next first-frame report is (the app holds the
+        // native picture's last frame until then).
         if (frameShownFor === id) {
             frameShownFor = '';
             reportState(true);

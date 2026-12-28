@@ -15,7 +15,8 @@ class NativeStillCoverTest {
         val c = NativeStillCover()
         c.show(id, 1_000L)
         assertFalse("answered 'ok': waits for the page", c.answer("ok"))
-        // The page still says "frame shown" from the native player's first frame: not its own.
+        // The page still says "frame shown" from a frame it drew of this video earlier (before a
+        // take-over): not its new player's.
         assertFalse(c.report(id, frame = true))
         assertFalse("the page forgot it", c.report(id, frame = false))
         assertFalse("another video's frame", c.report("otherVid001", frame = true))

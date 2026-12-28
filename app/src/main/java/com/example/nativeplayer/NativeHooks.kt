@@ -80,7 +80,10 @@ class PageCaptions(private val context: Context) {
  *     adb shell am broadcast -a com.example.nativeplayer.TEST_FALLBACK
  *
  * Optional `--es cause <word>` names the cause in Diagnostics and logcat ("test: <word>"; default
- * "test"). Logs "Native video: test fallback ..." (tag StreamShield). The video is then kept on the
+ * "test"). With `--ez exact true` the cause goes as given, without "test: ", so the causes the
+ * 30-minute pause counts ("HTTP 403", "limited addresses") can be tried on a device:
+ * `adb shell "am broadcast -a com.example.nativeplayer.TEST_FALLBACK --es cause 'HTTP 403' --ez exact true"`.
+ * Logs "Native video: test fallback ..." (tag StreamShield). The video is then kept on the
  * page's player for a day, as after any fallback (a new process forgets that). Only senders
  * holding DUMP (adb's shell; apps cannot get it) reach it.
  */
@@ -98,8 +101,9 @@ object NativeTestFallback {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context?, intent: Intent?) {
                 val cause = intent?.getStringExtra("cause")?.trim()?.take(40)?.ifBlank { null } ?: "test"
+                val exact = intent?.getBooleanExtra("exact", false) == true
                 main.post {
-                    val done = handler?.invoke("test: $cause") ?: false
+                    val done = handler?.invoke(if (exact) cause else "test: $cause") ?: false
                     Log.i(TAG, "Native video: test fallback ($cause) " + if (done) "sent" else "ignored: no native video playing")
                 }
             }

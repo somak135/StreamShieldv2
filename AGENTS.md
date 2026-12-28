@@ -2175,8 +2175,11 @@ installs on a phone over USB.
     `native.view` in `playerHost`, the same top 16:9; it never takes a touch: a touch's start
     takes it away and goes on to the page), only when a frame was drawn and is seen now (picture
     on, `controlsSeen`: app shown, full size, not PiP). shield.js `nativeFallback` ('ok') forgets
-    the first frame the native player reported (`frameShownFor`) and reports at once, so the
-    page's next first-frame report is its own; `NativeStillCover` (pure, its KDoc is the rule)
+    a first frame the page itself drew of that video earlier (`frameShownFor`, set only by the
+    page's own `requestVideoFrameCallback`: the page's video before a take-over, or a stale frame
+    during an in-page open; the native player never reports to the page) and reports at once, so
+    the page's next first-frame report is its new player's; otherwise its next ordinary report
+    (`loadedmetadata`, `playing`) already carries `frame` false; `NativeStillCover` (pure, its KDoc is the rule)
     takes the still away at that report (or at once for 'later': the page had its picture), for
     'gone' / no answer, another video opened or loaded (`dropStillUnlessFor`), PiP, a touch, or
     10 s (`MAX_MS`; not while the handover waits for the network, counted again from the
@@ -2259,7 +2262,7 @@ installs on a phone over USB.
     "am broadcast -a com.example.nativeplayer.TEST_SWEEP --es ids 'id1,id2'"` (`--ei pause_ms`)
     logs per id `Native sweep <id>: ...` (ok/exception type, heights/codecs/fps, audio itags,
     picks for Wi-Fi and mobile data, extraction ms); `adb shell am broadcast -a
-    com.example.nativeplayer.TEST_FALLBACK` (`--es cause <word>`) makes the native video fall back
+    com.example.nativeplayer.TEST_FALLBACK` (`--es cause <word>`; `--ez exact true` sends it without "test: ", so "HTTP 403" counts towards the 30-minute pause) makes the native video fall back
     now (`NativeTestFallback`; the video then stays on the page for a day, until the process
     ends). Unit tests stand in for the extraction with `NativeVideoPlayer.extractionForTests`
     (null: it fails; `TestStreams`: those streams are prepared with the test's OkHttp client;

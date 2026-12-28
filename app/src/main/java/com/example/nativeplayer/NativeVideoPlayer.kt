@@ -439,6 +439,30 @@ class NativeVideoPlayer(
     /** The seek ripple shows now, and its words (tests). */
     internal val rippleText: String? get() = ripple.text.takeIf { ripple.visibility == View.VISIBLE }
 
+    /** The visible control laid out at ([x], [y]) in [view]'s coordinates: "seek", "play" or null (tests). */
+    internal fun controlAt(x: Float, y: Float): String? {
+        if (controls.visibility != View.VISIBLE) return null
+        fun hit(v: View): Boolean {
+            if (v.width <= 0 || v.height <= 0) return false
+            var left = 0f
+            var top = 0f
+            var at: View? = v
+            while (at != null && at !== view) {
+                // (Not isShown: the frame is in no window in tests.)
+                if (at.visibility != View.VISIBLE) return false
+                left += at.left
+                top += at.top
+                at = at.parent as? View
+            }
+            return at === view && x >= left && x < left + v.width && y >= top && y < top + v.height
+        }
+        return when {
+            hit(controls.seekBar) -> "seek"
+            hit(controls.playPause) -> "play"
+            else -> null
+        }
+    }
+
     // ---- captions (NativeCaptionRule / NativeCaptionSource) ----
 
     /** The CC button: captions on or off for this video, saved as YouTube's own choice. */
@@ -1103,10 +1127,13 @@ class NativeVideoPlayer(
         // Only the position of this video's own media: before its streams the player holds nothing
         // (or the last video's end), so the open's time (or a time asked for since) is the point.
         // (No player with streams: unit tests prepare none, preparedForTests; the asked time then.)
-        val player = playerOrNull
-        val position = NativePlaybackRule.handoverSec(
-            prepared = plan != null && player != null, positionMs = player?.currentPosition ?: 0L, openStartSec = (pendingStartMs / 1000L).toInt()
-        )
+        fun point(): Int {
+            val player = playerOrNull
+            return NativePlaybackRule.handoverSec(
+                prepared = plan != null && player != null, positionMs = player?.currentPosition ?: 0L, openStartSec = (pendingStartMs / 1000L).toInt()
+            )
+        }
+        val position = point()
         // Playing wanted, or not: a paused (or closed) video stays paused on the page's player
         // (review of round 2, life-1: loadVideoById started it there by itself).
         val play = wantPlay
@@ -1130,8 +1157,16 @@ class NativeVideoPlayer(
         val gen = generation
         val handOver = {
             if (generation == gen && videoId == id) {
+                // Read again: the video went on playing while the still was copied (up to
+                // STILL_COPY_MAX_MS), and a pause tapped meanwhile must reach the page (review of
+                // release-final, finding 2).
+                val at = point()
+                val playNow = wantPlay
+                if (at != position || playNow != play) {
+                    Log.i(TAG, "Native video: $id handed over at ${at}s" + if (playNow) "" else ", paused")
+                }
                 stop()
-                host.onNativeFallback(id, position, cause, play)
+                host.onNativeFallback(id, at, cause, playNow)
             } else {
                 // Let go meanwhile (another video): nothing to cover.
                 clearStill()
@@ -1162,10 +1197,14 @@ class NativeVideoPlayer(
         }
         stillPending = true
         var done = false
-        val finish = { ok: Boolean ->
+        val finish = { copied: Boolean ->
             if (!done) {
                 done = true
                 stillPending = false
+                // PiP, the app hidden or the player minimized while the copy ran: the page's video
+                // area is no longer the one copied, and nothing would take the still away there
+                // (review of release-final, finding 3).
+                val ok = copied && pictureWanted && controlsSeen && !view.fill
                 if (ok) {
                     stillFor = id
                     stillImage.setImageBitmap(bitmap)

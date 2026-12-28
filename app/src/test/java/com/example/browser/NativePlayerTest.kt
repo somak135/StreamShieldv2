@@ -843,13 +843,21 @@ class NativePlayerTest {
         c.open(url)
         settle(maxMs = 100)
         val p = player(c)
-        p.view.measure(View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(506, View.MeasureSpec.EXACTLY))
-        p.view.layout(0, 0, 900, 506)
+        // The frame is in no window here, so no layout pass follows showControls(): it is laid
+        // out by hand after each first tap, or the controls stay 0x0 and the second tap never
+        // reaches them (review of release-final, finding 1).
+        fun layOut() {
+            p.view.measure(View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(506, View.MeasureSpec.EXACTLY))
+            p.view.layout(0, 0, 900, 506)
+        }
+        layOut()
         val t0 = android.os.SystemClock.uptimeMillis()
         // Right, at the bottom: the first tap shows the controls (the seek bar under the finger),
         // the second is the video's and seeks 10 s from 0:30; the seek bar would have jumped to 0:00.
         touch(p, 820f, 497f, t0)
         assertTrue(p.controlsShown)
+        layOut()
+        assertEquals("the seek bar under the finger", "seek", p.controlAt(822f, 498f))
         touch(p, 822f, 498f, t0 + 200L)
         assertEquals(40_000L, p.positionMs())
         assertEquals("10 seconds", p.rippleText)
@@ -857,6 +865,8 @@ class NativePlayerTest {
         // Centre: the first tap shows the controls, the second (over play/pause) is one tap.
         touch(p, 450f, 253f, t0 + 3_000L)
         assertTrue(p.controlsShown)
+        layOut()
+        assertEquals("play/pause under the finger", "play", p.controlAt(452f, 255f))
         touch(p, 452f, 255f, t0 + 3_200L)
         assertTrue(p.controlsShown)
         assertTrue("not paused", p.wantsPlay)
