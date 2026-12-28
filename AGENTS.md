@@ -1156,36 +1156,45 @@ installs on a phone over USB.
   `touchcancel` and YouTube stayed at 2x; the page then reported 2x as the user's speed and the
   app kept it for every video (found 2026-12-23). `shield.js` (`holdTouch`) does not adopt a rate
   change while a finger is on the player, and a cancelled touch there puts `config.speed` back.
-- **In-app updates** (`update/`, December 2026, owner's request: an Update button that downloads
-  and installs). The "Build APK" workflow publishes `version.json` next to StreamShield.apk on the
+- **Updates through the browser** (`update/`; December 2026, owner's request: an Update button
+  instead of the GitHub page; since 28 Dec 2026 it opens the download in the browser, the owner's
+  decision). The "Build APK" workflow publishes `version.json` next to StreamShield.apk on the
   "latest" pre-release and on each version tag's release (run number = versionCode, commit, its
   first line, APK size and SHA-256), and
   skips pushes that only change `*.md` / `docs/`, so a phone is never offered the same app.
   `UpdateRule` looks once a day (Settings → About & updates → Check for updates) and only in builds from
-  GitHub (versionCode > 1; PC and AI Studio builds are 1). `AppUpdater` downloads to
-  `cacheDir/update`, checks size and SHA-256, and installs through `PackageInstaller` with
-  `USER_ACTION_NOT_REQUIRED` (+ `UPDATE_PACKAGES_WITHOUT_USER_ACTION`): Android 12+ installs an
-  app's own update without asking, once "Install unknown apps" is allowed for it (asked the
-  first time; coming back from that page goes on, `onAppShown`). Android only installs it over
-  the app when it is signed with the same key. `UpdateInstallReceiver` shows Android's own
-  confirmation when it asks for one and reports failures to the card;
-  `PackageReplacedReceiver` posts "FTATube updated" after an update started from the app.
-  To test on the emulator, install a PC build made with `-PversionCode=<lower than GitHub's>`.
-  Tested on the emulator 2026-12-23 (39 → 41): no Android confirmation, but Google Play Protect
-  (Finsky, scan verdict 9) paused the session with "App scan recommended" (Scan app / Don't
-  install; "Install without scanning" under More details); after Scan app → "This app looks
-  safe" → Install, it installed, the app became its own installer of record, and Android
-  reopened the app by itself. A short note ("updated to version N") replaces the notification
-  when the app is up already (`uiStarted`).
+  GitHub (versionCode > 1; PC and AI Studio builds are 1). Update (`AppUpdater.update`) opens the
+  channel's APK address (`UpdateRule.apkUrl`) in the phone's default browser
+  (`AppUpdater.openInBrowser`: the default browser's package when Android names one, through the
+  manifest's `<queries>` for browsable https; else any browsable handler, so the GitHub app does
+  not take it), shows "Your browser downloads the update; open it and tap Install. Your library
+  stays." (a toast, the You tab's card and Settings while `sentToBrowser` is the offered build),
+  and the browser downloads it; Android's own installer installs it over the app, only when it is
+  this package signed with the same key (so the library stays). The browser, not FTATube, is the
+  app allowed to install apps. No browser: "No browser opened the download..." on the card.
+  **Why** (28 Dec 2026): Google Play Protect blocked test build 58 on the owner's phone as a
+  "Harmful app" (a Google Play emulator image gave build 58 the cloud verdict `response=3` and
+  release 57 `0`, same manifest and signer otherwise), and several small GitHub apps that
+  installed their own updates had the same block lifted by dropping the install permissions.
+  So the app holds no `REQUEST_INSTALL_PACKAGES`, `UPDATE_PACKAGES_WITHOUT_USER_ACTION` or
+  `REQUEST_DELETE_PACKAGES` and has no `PackageInstaller` code; the workflow's "Check the
+  permissions" step (`aapt2 dump permissions` of the built APK) stops a build that asks for one
+  again (a library's manifest can add one too), and `UpdateSafetyTest` checks the merged
+  manifest. Do not bring the in-app install back. Earlier builds installed through
+  `PackageInstaller` with `USER_ACTION_NOT_REQUIRED` and downloaded to `cacheDir/update`; the
+  updater deletes that folder at start. `PackageReplacedReceiver` (MY_PACKAGE_REPLACED, sent to the
+  app whatever installed it, no permission) posts "FTATube updated" within a day of Update; a short
+  note ("updated to version N") replaces the notification when the app is up already
+  (`uiStarted`). To test on the emulator, install a PC build made with
+  `-PversionCode=<lower than GitHub's>` (or `-PupdateBaseUrl`, see Update channels), tap Update,
+  and install the download from the browser.
 - **Updates only for the official key** (December 2026). `AppSigning.OFFICIAL_CERT_SHA256` is the
   SHA-256 of the shared signing certificate (public); the "Build APK" workflow's
   `SIGNING_CERT_SHA256` must be the same value (its "Check the signing key" step stops a build in
   this repository signed with anything else). An update is offered only when the installed copy
-  is officially signed (`officialKey == true`; null means "not known yet", so nothing is offered),
-  and the downloaded APK's signer is checked before installing. Read the downloaded file's
-  signers with `GET_SIGNING_CERTIFICATES | GET_SIGNATURES` (`archiveFlags`): Android 9, 10 and
-  the first Android 13 release read an archive's certificates only with `GET_SIGNATURES`, and
-  the other flag alone refused every genuine update there. The workflow's check reads the
+  is officially signed (`officialKey == true`; null means "not known yet", so nothing is offered).
+  The downloaded APK is no longer checked by the app (the browser downloads it); Android's
+  installer refuses one signed with another key over the app. The workflow's check reads the
   APK's digest with each installed build-tools (newest first) and Java 17/21/25: apksigner 37
   (on GitHub's runners since December 2026) prints "V2 Signer: certificate SHA-256 digest: …"
   instead of "Signer #1 certificate SHA-256 digest: …", which stopped build 48's run.
@@ -1201,12 +1210,12 @@ installs on a phone over USB.
   for newer *code* only because the publish job refuses a version tag that does not hold the
   newest test build ("Check that the tag holds the newest test build"): tag the tip of `main`, and
   push only the tag (the workflow creates the release; one made on GitHub's page first makes it
-  fail). The last build seen and "Later" are kept per channel; switching during a download stops
-  it and nothing is installed; a switch checks the new channel at once. Diagnostics' Copy and
+  fail). The last build seen and "Later" are kept per channel; a switch checks the new channel at
+  once (a download already in the browser is left to it). Diagnostics' Copy and
   crash reports carry an `Updates:` line. To test, `-PupdateBaseUrl=http://10.0.2.2:<port>`
   (debug or `-PwebviewDebug=true` builds only; published builds read GitHub) reads
-  `<base>/stable/…` and `<base>/nightly/…`; the in-app install needs Android's "Install unknown
-  apps" allowed for the app once.
+  `<base>/stable/…` and `<base>/nightly/…` (Update opens `<base>/<channel>/StreamShield.apk` in
+  the emulator's browser; the browser then needs "Install unknown apps" once).
 - **Crash reports stay on the phone** (`diagnostics/CrashReports.kt`). The handler is set in
   `StreamShieldApplication.attachBaseContext` (content providers and WorkManager start before
   `onCreate`), chains to the previous handler, and writes at most the last 3 reports to

@@ -248,7 +248,8 @@ wrong: [SYNC.md](SYNC.md).
 
 ### Updates
 
-A newer release shows on the You tab, and **Update** downloads and installs it. With
+A newer release shows on the You tab, and **Update** downloads it in your browser; open the file
+and tap **Install**, and your library stays. With
 **Settings** → **About & updates** → **Test builds** on, every change arrives as soon as it is
 made. More in [INSTALL.md](INSTALL.md#updating).
 

@@ -666,8 +666,8 @@ fun NameDialog(title: String, initial: String, confirmLabel: String, onConfirm: 
 
 /**
  * "Update available" at the top of the You tab: the newer build on GitHub, what changed (its
- * commit line), and Update / Later. While it downloads and installs, the card shows how far it is;
- * Android then closes the app to replace it (update/AppUpdater.kt).
+ * commit line), and Update / Later. Update opens the download in the phone's browser; the card
+ * then says to open it and tap Install (Android's installer replaces the app; update/AppUpdater.kt).
  */
 @Composable
 internal fun UpdateCard(state: com.example.update.UpdateUiState, onUpdate: () -> Unit, onLater: () -> Unit) {
@@ -700,39 +700,27 @@ internal fun UpdateCard(state: com.example.update.UpdateUiState, onUpdate: () ->
                 }
             }
             val note = when {
-                state.progress >= 0f -> "Downloading… ${(state.progress * 100).toInt()}%"
-                state.installing -> "Installing… FTATube closes and updates in a moment."
-                state.needsPermission -> "In Android's settings, allow FTATube to install apps, then come back."
                 state.error.isNotEmpty() -> state.error
+                state.sentLatest -> com.example.update.AppUpdater.BROWSER_HINT
                 else -> latest.notes
             }
             if (note.isNotBlank()) {
                 Text(
                     note,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (state.error.isNotEmpty() && !state.busy) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                    color = if (state.error.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(start = 38.dp, top = 8.dp, end = 8.dp).testTag("update_note")
                 )
             }
-            if (state.progress >= 0f) {
-                androidx.compose.material3.LinearProgressIndicator(
-                    progress = { state.progress },
-                    modifier = Modifier.fillMaxWidth().padding(start = 38.dp, top = 10.dp, end = 8.dp, bottom = 10.dp)
-                )
-            } else if (state.installing) {
-                androidx.compose.material3.LinearProgressIndicator(
-                    modifier = Modifier.fillMaxWidth().padding(start = 38.dp, top = 10.dp, end = 8.dp, bottom = 10.dp)
-                )
-            } else {
-                Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                    TextButton(onClick = onLater, modifier = Modifier.testTag("update_later")) {
-                        Text("Later", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    TextButton(onClick = onUpdate, modifier = Modifier.testTag("update_now")) {
-                        Text(if (state.error.isNotEmpty()) "Try again" else "Update", fontWeight = FontWeight.Bold, modifier = Modifier.flareTint())
-                    }
+            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                TextButton(onClick = onLater, modifier = Modifier.testTag("update_later")) {
+                    Text("Later", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                // After the browser got it, the same button opens the download again.
+                TextButton(onClick = onUpdate, modifier = Modifier.testTag("update_now")) {
+                    Text(if (state.error.isNotEmpty()) "Try again" else "Update", fontWeight = FontWeight.Bold, modifier = Modifier.flareTint())
                 }
             }
         }

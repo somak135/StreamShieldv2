@@ -8,6 +8,10 @@ Every change to `main` is also published as the
 
 ## Unreleased
 
+- **Updates now download through your browser.** Google Play Protect started to block test build
+  58 as a "harmful app", a false alarm it raises for apps that may install other apps. So FTATube
+  no longer asks for that: **Update** opens the new version in your browser; open the download
+  and tap **Install**, and your library stays. Updates are no longer installed with one tap.
 - **Play saved songs in the background (optional).** With the screen off, the next songs of
   YouTube Music's queue that **Keep next songs ready** has already saved play in the app's own
   player, in the same order, while YouTube Music's page rests. That uses less battery and data.
