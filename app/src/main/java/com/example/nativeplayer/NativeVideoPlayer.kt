@@ -137,6 +137,8 @@ class NativeVideoPlayer(
     private var openedAt = 0L
     private var extractMs = -1L
     private var plan: NativePlan? = null
+    /** The open's stream addresses and their renewal (set when the streams are prepared). */
+    private var addresses: NativeStreamAddresses? = null
     private var frameShown = false
     private var everPlayed = false
     private var userPaused = false
@@ -171,6 +173,8 @@ class NativeVideoPlayer(
     /** What failed was the extraction: the streams are fetched again. */
     private var netExtraction = false
     private val netRetry = Runnable { retryNow() }
+    /** Address renewals the stall watchdog has seen: a renewal is progress, its wait starts again. */
+    private var renewedSeen = 0
 
     val active: Boolean get() = videoId != null
 
@@ -321,7 +325,9 @@ class NativeVideoPlayer(
             if (frameShown) return
             frameShown = true
             val frameMs = SystemClock.elapsedRealtime() - openedAt
-            val line = "${plan?.label ?: "?"} · streams ${seconds(extractMs)} · first frame ${seconds(frameMs)}"
+            val renewed = addresses?.renewed ?: 0
+            val line = "${plan?.label ?: "?"} · streams ${seconds(extractMs)} · first frame ${seconds(frameMs)}" +
+                if (renewed > 0) " · addresses renewed" else ""
             Log.i(TAG, "Native video: $id first frame, $line")
             NativeVideoStats.played(line)
             host.onNativeFirstFrame(id)
@@ -443,6 +449,12 @@ class NativeVideoPlayer(
         override fun run() {
             val p = playerOrNull ?: return
             val id = videoId ?: return
+            val renewed = addresses?.renewed ?: 0
+            if (renewed != renewedSeen) {
+                // Fresh addresses came (NativeStreamAddresses): the wait for data counts from now.
+                renewedSeen = renewed
+                if (waitingSince > 0L) waitingSince = System.currentTimeMillis()
+            }
             if (NativeFallbackRule.stalled(waitingSince, System.currentTimeMillis(), host.online(), host.onlineForMs())) {
                 fallBack(id, if (everPlayed) "stall" else "slow start")
                 return
@@ -601,6 +613,8 @@ class NativeVideoPlayer(
                 is NativeFormats.FormatChoice.Plan -> {
                     plan = choice.plan
                     Log.i(TAG, "Native video: $id streams in ${seconds(extractMs)}, ${choice.plan.label} (asked ${target}p)")
+                    NativeNetLog.note("$id picture ${NativeNetLog.describe(choice.plan.video.url)}")
+                    NativeNetLog.note("$id sound ${NativeNetLog.describe(choice.plan.audio.url)}")
                     prepare(choice.plan)
                 }
             }
@@ -626,8 +640,20 @@ class NativeVideoPlayer(
     )
 
     private fun prepare(plan: NativePlan) {
+        val id = videoId ?: return
         val p = player()
-        val factory = ProgressiveMediaSource.Factory(ChunkedStreamDataSource.Factory(streamClient))
+        // The open's addresses, renewed when YouTube serves them only for the first minute
+        // (NativeStreamAddresses): the data sources read them from here.
+        val book = NativeStreamAddresses(id, listOf(plan.video.url, plan.audio.url), extract = {
+            val info = NewPipeSupport.streamInfo(id)
+            NewPipeSupport.videoCandidates(info).map { it.url } + NewPipeSupport.audioCandidates(info).map { it.url }
+        })
+        // A second prepare of one open (streams fetched again) lets the first book's renewals go.
+        addresses?.close()
+        renewedSeen = 0
+        addresses = book
+        val factory = ProgressiveMediaSource.Factory(ChunkedStreamDataSource.Factory(streamClient, book))
+            .setLoadErrorHandlingPolicy(NativeLoadErrorPolicy())
         val source = MergingMediaSource(
             /* adjustPeriodTimeOffsets = */ true,
             /* clipDurations = */ true,
@@ -642,6 +668,9 @@ class NativeVideoPlayer(
         p.playWhenReady = wantPlay
         scheduleTick()
         host.onNativeChanged()
+        // One small request past the first minute finds limited addresses while the start plays
+        // (the player's first requests stay inside that minute) and renews them meanwhile.
+        scope.launch(Dispatchers.IO) { book.checkAhead(streamClient, plan.audio.url) }
     }
 
     private fun fallBack(id: String, cause: String) {
@@ -685,6 +714,8 @@ class NativeVideoPlayer(
         videoId = null
         meta = null
         plan = null
+        addresses?.close()
+        addresses = null
         extractMs = -1L
         frameShown = false
         everPlayed = false
@@ -694,6 +725,7 @@ class NativeVideoPlayer(
         anchorAt = 0L
         anchorRate = 0f
         endReported = false
+        renewedSeen = 0
         pendingStartMs = 0L
         view.visibility = View.GONE
     }
