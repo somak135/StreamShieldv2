@@ -65,16 +65,6 @@ object NativeNetLog {
             " expire=${expire ?: "?"}min has=${flags.joinToString(",")}"
     }
 
-    /**
-     * Every parameter's name (sorted), with the values of the few that carry no signature, token
-     * or address: which experiments and which signed parameters an address has.
-     */
-    fun params(url: String): String {
-        val params = url.substringAfter('?', "").split('&').associate { it.substringBefore('=') to it.substringAfter('=', "") }
-        val shown = setOf("rqh", "fexp", "sparams", "lsparams", "vprv", "svpuc", "ctier", "pcm2", "txp", "source", "gir", "clen", "dur", "lmt")
-        return params.keys.sorted().joinToString("&") { k -> if (k in shown) "$k=${params[k].orEmpty().replace("%2C", ",").take(200)}" else k }
-    }
-
     /** The answer's headers worth reading on a refusal (no cookies). */
     fun headers(h: okhttp3.Headers): String =
         h.names().filter { !it.equals("set-cookie", true) && !it.equals("alt-svc", true) }

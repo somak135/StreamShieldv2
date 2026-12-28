@@ -1866,8 +1866,9 @@ installs on a phone over USB.
   10-bit; a decoder must take the stream's size and frame rate, `areSizeAndRateSupported`, or a
   VP9 stream counts as software and others are passed over; original Opus sound; a video with only
   a muxed stream or under 480p goes to the page) and plays a `MergingMediaSource` of two
-  progressive sources read in 1 MiB ranges (`ChunkedStreamDataSource`, visionOS user agent for
-  visionOS addresses). A time asked for before the streams came (a Continue card, a timed link
+  progressive sources read in ranges of about 30 s of the stream (`ChunkedStreamDataSource`,
+  visionOS user agent for visionOS addresses; see "Addresses served only for the first minute"
+  below). A time asked for before the streams came (a Continue card, a timed link
   opened again) is kept for the start. Its view (`NativeVideoFrame` in `playerHost`, above the
   WebView: the top 16:9, the whole page in PiP) has minimal controls (tap: play/pause, time, seek
   bar; hidden after 3 s while playing). There is no third `PlaybackSource`: `routeReport` lays the
@@ -1917,6 +1918,27 @@ installs on a phone over USB.
     that video are dropped (`NativeHandover`), so history and the play log never take a rewind to
     0. Live: 0.3 s to playing for Big Buck Bunny, 12.8 s for a video with a scheduled pre-roll
     (probably the SABR backoff after a stripped pre-roll, see "Slow video starts"; not checked).
+  - **Addresses served only for the first minute** (`NativeStreamAddresses`, found 27 Dec 2026
+    with the test builds' `Native net:` request lines, `NativeNetLog`; NewPipe's issue 13824).
+    About one extraction in four (19-32 % per round of 22 opens on the emulator) gives addresses
+    YouTube serves only up to about 60 s of media: a range ending before that is answered, any
+    range past it is refused with 403 for the picture and the sound alike, from either user
+    agent, as `&range=` or POST, at once and seconds later. This was the "HTTP 403 ... after
+    6-7 s" fallback (8 of 43 opens on build 4711): the sound's first 1 MiB request is 64 s of
+    Opus, and Media3 retried the refused address 4 times over 3 s. A fresh extraction of the
+    same video is usually served in full (8 of 8 made seconds later; made at once, about 2 in 5
+    were limited again, once four in a row). Now requests cover about 30 s of the stream
+    (`NativeAddressRule.requestBytes`, 256 KB to 1 MiB), so the start plays inside the minute; one
+    1 KB request at 90 s (`checkAhead`, on IO after `prepare`) finds a limited extraction and
+    renews both streams with one fresh extraction (matched by itag and `clen`, the same file)
+    while the start plays, 3 s between renewals, at most 4; a refusal of the player's own request
+    renews too (it waits, at most 2 such renewals; the renewal runs on its own thread, as Media3
+    cancels a load by interrupting it), and a renewal restarts the stall watchdog's clock. What is
+    still refused fails at once (`NativeLoadErrorPolicy`: no retries for 403/404/410) and falls
+    back. Build 4712: 88 of 88 opens played natively from 0:00 and 43 of 44 from 2:30 (the miss:
+    a 60 fps video that the emulator's software decoder could not start within the watchdog
+    after two renewals). Opens from 0:00 start as fast as unlimited ones; from past the minute a
+    limited extraction costs about 1.5 s (one renewal).
   - Diagnostics: "Native video: N played, M fell back (causes)" and the last open
     (`NativeVideoStats`); logcat `Native video: <id> ...` (formats, streams and first-frame times,
     cause, picture on/off, skips, the next video; never a title). Test builds (DUMP): `adb shell

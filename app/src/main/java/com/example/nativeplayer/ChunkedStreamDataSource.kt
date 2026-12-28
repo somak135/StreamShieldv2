@@ -17,21 +17,29 @@ import java.io.InputStream
 import kotlin.math.min
 
 /**
- * Reads a YouTube stream address for the native player in ranges of [CHUNK_BYTES], one request
- * after the other, as the app's downloads do (RangeFetcher: YouTube slows down or refuses large
- * single requests for these token-free addresses). A seek opens again at the new position.
+ * Reads a YouTube stream address for the native player in ranges of about 30 s of the stream
+ * ([NativeAddressRule.requestBytes], 256 KB to 1 MiB), one request after the other, as the app's
+ * downloads do (RangeFetcher: YouTube slows down or refuses large single requests for these
+ * token-free addresses). A seek opens again at the new position.
  *
- * Sends the client's own user agent for addresses of NewPipe's visionOS client (NewPipe's player
- * does), the desktop one otherwise, and tries the other one once on a 403. A refused address
- * (403, 410, ...) ends with Media3's InvalidResponseCodeException, which the player reports as a
- * bad HTTP status: the native player then hands the video to the page ([NativeFallbackRule]).
- * Data goes through NewPipeSupport's OkHttp client, so Diagnostics' "Data this session" counts it.
+ * The address comes from the open's [NativeStreamAddresses] ([addresses]): YouTube serves some
+ * extractions' addresses only for the first minute of the video, so a refused address (403, 410)
+ * is renewed there and the same range asked again from the fresh one. Without a renewal left
+ * (or without [addresses]) it tries the other user agent once (the client's own for addresses of
+ * NewPipe's visionOS client, which NewPipe's player sends, else the desktop one), then ends with
+ * Media3's InvalidResponseCodeException, which the player reports as a bad HTTP status at once
+ * ([NativeLoadErrorPolicy]): the native player then hands the video to the page
+ * ([NativeFallbackRule]). Data goes through NewPipeSupport's OkHttp client, so Diagnostics'
+ * "Data this session" counts it.
  */
 @OptIn(UnstableApi::class)
-class ChunkedStreamDataSource(private val client: OkHttpClient) : BaseDataSource(/* isNetwork = */ true) {
+class ChunkedStreamDataSource(
+    private val client: OkHttpClient,
+    private val addresses: NativeStreamAddresses? = null
+) : BaseDataSource(/* isNetwork = */ true) {
 
-    class Factory(private val client: OkHttpClient) : DataSource.Factory {
-        override fun createDataSource(): DataSource = ChunkedStreamDataSource(client)
+    class Factory(private val client: OkHttpClient, private val addresses: NativeStreamAddresses? = null) : DataSource.Factory {
+        override fun createDataSource(): DataSource = ChunkedStreamDataSource(client, addresses)
     }
 
     private var dataSpec: DataSpec? = null
@@ -39,6 +47,7 @@ class ChunkedStreamDataSource(private val client: OkHttpClient) : BaseDataSource
     private var url = ""
     private var userAgent = NewPipeSupport.USER_AGENT
     private var triedOtherAgent = false
+    private var requestBytes = NativeAddressRule.MAX_REQUEST_BYTES
     /** The next byte to read (from the file's start). */
     private var position = 0L
     /** One past the last byte to read; -1 while not known. */
@@ -51,9 +60,10 @@ class ChunkedStreamDataSource(private val client: OkHttpClient) : BaseDataSource
     override fun open(dataSpec: DataSpec): Long {
         this.dataSpec = dataSpec
         uri = dataSpec.uri
-        url = dataSpec.uri.toString()
+        url = addresses?.current(dataSpec.uri.toString()) ?: dataSpec.uri.toString()
         triedOtherAgent = false
-        userAgent = if (NewPipeSupport.isVisionOsUrl(url)) NewPipeSupport.visionOsUserAgent() else NewPipeSupport.USER_AGENT
+        userAgent = agentFor(url)
+        requestBytes = NativeAddressRule.requestBytes(url)
         transferInitializing(dataSpec)
         position = dataSpec.position
         val total = RangeFetcher.contentLengthFromUrl(url)
@@ -73,9 +83,12 @@ class ChunkedStreamDataSource(private val client: OkHttpClient) : BaseDataSource
         return if (end >= 0) end - position else C.LENGTH_UNSET.toLong()
     }
 
+    private fun agentFor(address: String): String =
+        if (NewPipeSupport.isVisionOsUrl(address)) NewPipeSupport.visionOsUserAgent() else NewPipeSupport.USER_AGENT
+
     private fun openChunk(spec: DataSpec, type: Int) {
         closeBody()
-        val last = if (end >= 0) min(position + CHUNK_BYTES, end) - 1 else position + CHUNK_BYTES - 1
+        val last = if (end >= 0) min(position + requestBytes, end) - 1 else position + requestBytes - 1
         while (true) {
             val request = okhttp3.Request.Builder()
                 .url(url)
@@ -92,19 +105,27 @@ class ChunkedStreamDataSource(private val client: OkHttpClient) : BaseDataSource
             }
             val code = r.code
             if (NativeNetLog.enabled) {
-                val refused = code >= 400
                 NativeNetLog.request(
                     url, "$position-$last", userAgent, code, android.os.SystemClock.elapsedRealtime() - t0,
-                    headers = if (refused) NativeNetLog.headers(r.headers) else ""
+                    headers = if (code >= 400) NativeNetLog.headers(r.headers) else ""
                 )
-                if (refused && triedOtherAgent) NativeProbe.after(client, url, position, last)
             }
-            if (code == 403 && !triedOtherAgent) {
-                // The other user agent once (as RangeFetcher does for downloads).
-                r.close()
-                triedOtherAgent = true
-                userAgent = if (userAgent == NewPipeSupport.USER_AGENT) NewPipeSupport.visionOsUserAgent() else NewPipeSupport.USER_AGENT
-                continue
+            if (NativeAddressRule.refused(code)) {
+                // A fresh address for this stream (the same file), or the other user agent once.
+                val fresh = addresses?.renewAfterRefusal(url)
+                if (fresh != null) {
+                    r.close()
+                    url = fresh
+                    userAgent = agentFor(fresh)
+                    triedOtherAgent = false
+                    continue
+                }
+                if (code == 403 && !triedOtherAgent) {
+                    r.close()
+                    triedOtherAgent = true
+                    userAgent = if (userAgent == NewPipeSupport.USER_AGENT) NewPipeSupport.visionOsUserAgent() else NewPipeSupport.USER_AGENT
+                    continue
+                }
             }
             if (code == 416 && end < 0) {
                 // Asked past the end of a file of unknown length: it ends here.
@@ -193,10 +214,5 @@ class ChunkedStreamDataSource(private val client: OkHttpClient) : BaseDataSource
         response?.close()
         body = null
         response = null
-    }
-
-    companion object {
-        /** One request's size: 1 MiB (RangeFetcher's downloads use 512 KB). */
-        const val CHUNK_BYTES = 1L shl 20
     }
 }
