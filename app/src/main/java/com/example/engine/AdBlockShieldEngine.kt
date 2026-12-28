@@ -78,7 +78,12 @@ object AdBlockShieldEngine {
          * ("Play saved songs in the background", BackgroundSongsRule): the page stays on it when
          * it ends. "" when none. Only the player page.
          */
-        endHold: String = ""
+        endHold: String = "",
+        /**
+         * The video the app's own player has (the native video experiment, nativeplayer/): the
+         * page strips its streams. "" when none. Only the player page.
+         */
+        nativeVideo: String = ""
     ): String {
         // Only the player page plays in the background, in PiP and with the app's speed; the
         // Shorts tab plays only while it is on screen, at YouTube's own speed.
@@ -106,6 +111,7 @@ object AdBlockShieldEngine {
             .put("autoplay", prefs.autoplayEnabled && !shorts)
             .put("hold", hold && player)
             .put("endHold", if (player) endHold else "")
+            .put("nativeVideo", if (player) nativeVideo else "")
             // "Ask about this video" on: the player page shows the ✦ button under videos.
             .put("ask", prefs.askEnabled && player)
             // "Synced lyrics" on: YouTube Music's page names each song's Lyrics tab (onLyricsInfo).

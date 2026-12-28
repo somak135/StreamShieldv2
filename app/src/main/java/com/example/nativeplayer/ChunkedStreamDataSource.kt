@@ -1,0 +1,191 @@
+package com.example.nativeplayer
+
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.BaseDataSource
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
+import com.example.download.NewPipeSupport
+import com.example.download.RangeFetcher
+import okhttp3.OkHttpClient
+import okhttp3.Response
+import java.io.IOException
+import java.io.InputStream
+import kotlin.math.min
+
+/**
+ * Reads a YouTube stream address for the native player in ranges of [CHUNK_BYTES], one request
+ * after the other, as the app's downloads do (RangeFetcher: YouTube slows down or refuses large
+ * single requests for these token-free addresses). A seek opens again at the new position.
+ *
+ * Sends the client's own user agent for addresses of NewPipe's visionOS client (NewPipe's player
+ * does), the desktop one otherwise, and tries the other one once on a 403. A refused address
+ * (403, 410, ...) ends with Media3's InvalidResponseCodeException, which the player reports as a
+ * bad HTTP status: the native player then hands the video to the page ([NativeFallbackRule]).
+ * Data goes through NewPipeSupport's OkHttp client, so Diagnostics' "Data this session" counts it.
+ */
+@OptIn(UnstableApi::class)
+class ChunkedStreamDataSource(private val client: OkHttpClient) : BaseDataSource(/* isNetwork = */ true) {
+
+    class Factory(private val client: OkHttpClient) : DataSource.Factory {
+        override fun createDataSource(): DataSource = ChunkedStreamDataSource(client)
+    }
+
+    private var dataSpec: DataSpec? = null
+    private var uri: Uri? = null
+    private var url = ""
+    private var userAgent = NewPipeSupport.USER_AGENT
+    private var triedOtherAgent = false
+    /** The next byte to read (from the file's start). */
+    private var position = 0L
+    /** One past the last byte to read; -1 while not known. */
+    private var end = -1L
+    private var body: InputStream? = null
+    private var response: Response? = null
+    private var chunkLeft = 0L
+    private var opened = false
+
+    override fun open(dataSpec: DataSpec): Long {
+        this.dataSpec = dataSpec
+        uri = dataSpec.uri
+        url = dataSpec.uri.toString()
+        triedOtherAgent = false
+        userAgent = if (NewPipeSupport.isVisionOsUrl(url)) NewPipeSupport.visionOsUserAgent() else NewPipeSupport.USER_AGENT
+        transferInitializing(dataSpec)
+        position = dataSpec.position
+        val total = RangeFetcher.contentLengthFromUrl(url)
+        end = when {
+            dataSpec.length != C.LENGTH_UNSET.toLong() -> position + dataSpec.length
+            total > 0 -> total
+            else -> -1L
+        }
+        if (end in 0..position) {
+            opened = true
+            transferStarted(dataSpec)
+            return 0L
+        }
+        openChunk(dataSpec, HttpDataSource.HttpDataSourceException.TYPE_OPEN)
+        opened = true
+        transferStarted(dataSpec)
+        return if (end >= 0) end - position else C.LENGTH_UNSET.toLong()
+    }
+
+    private fun openChunk(spec: DataSpec, type: Int) {
+        closeBody()
+        val last = if (end >= 0) min(position + CHUNK_BYTES, end) - 1 else position + CHUNK_BYTES - 1
+        while (true) {
+            val request = okhttp3.Request.Builder()
+                .url(url)
+                .header("User-Agent", userAgent)
+                .header("Accept", "*/*")
+                .header("Range", "bytes=$position-$last")
+                .build()
+            val r = try {
+                client.newCall(request).execute()
+            } catch (e: IOException) {
+                throw HttpDataSource.HttpDataSourceException.createForIOException(e, spec, type)
+            }
+            val code = r.code
+            if (code == 403 && !triedOtherAgent) {
+                // The other user agent once (as RangeFetcher does for downloads).
+                r.close()
+                triedOtherAgent = true
+                userAgent = if (userAgent == NewPipeSupport.USER_AGENT) NewPipeSupport.visionOsUserAgent() else NewPipeSupport.USER_AGENT
+                continue
+            }
+            if (code == 416 && end < 0) {
+                // Asked past the end of a file of unknown length: it ends here.
+                r.close()
+                end = position
+                chunkLeft = 0
+                return
+            }
+            // 200 only for a read from the start (the server sent the whole file).
+            if (code != 206 && !(code == 200 && position == 0L)) {
+                val headers = r.headers.toMultimap()
+                val message = r.message
+                r.close()
+                throw HttpDataSource.InvalidResponseCodeException(code, message, null, headers, spec, ByteArray(0))
+            }
+            val b = r.body ?: run {
+                r.close()
+                throw HttpDataSource.HttpDataSourceException("Empty response", spec, androidx.media3.common.PlaybackException.ERROR_CODE_IO_UNSPECIFIED, type)
+            }
+            if (end < 0) {
+                end = RangeFetcher.totalFromContentRange(r.header("Content-Range")) ?: if (code == 200 && b.contentLength() > 0) b.contentLength() else -1L
+            }
+            response = r
+            body = b.byteStream()
+            chunkLeft = if (code == 200) Long.MAX_VALUE else last - position + 1
+            return
+        }
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        val spec = dataSpec ?: return C.RESULT_END_OF_INPUT
+        var emptyAnswers = 0
+        while (true) {
+            if (end in 0..position) return C.RESULT_END_OF_INPUT
+            if (body == null || chunkLeft <= 0L) {
+                openChunk(spec, HttpDataSource.HttpDataSourceException.TYPE_READ)
+                if (end in 0..position) return C.RESULT_END_OF_INPUT
+            }
+            val stream = body ?: return C.RESULT_END_OF_INPUT
+            val want = min(length.toLong(), chunkLeft).toInt()
+            val n = try {
+                stream.read(buffer, offset, want)
+            } catch (e: IOException) {
+                throw HttpDataSource.HttpDataSourceException.createForIOException(e, spec, HttpDataSource.HttpDataSourceException.TYPE_READ)
+            }
+            if (n < 0) {
+                // The answer ended: a whole-file answer is complete; a range answer cut short reads
+                // on from where it stopped with the next request (not forever: a server that keeps
+                // answering with nothing is an error).
+                if (chunkLeft == Long.MAX_VALUE) {
+                    end = position
+                    return C.RESULT_END_OF_INPUT
+                }
+                closeBody()
+                chunkLeft = 0L
+                if (++emptyAnswers > 2) {
+                    throw HttpDataSource.HttpDataSourceException(
+                        "Empty answers", spec, androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                        HttpDataSource.HttpDataSourceException.TYPE_READ
+                    )
+                }
+                continue
+            }
+            position += n
+            if (chunkLeft != Long.MAX_VALUE) chunkLeft -= n
+            bytesTransferred(n)
+            return n
+        }
+    }
+
+    override fun getUri(): Uri? = uri
+
+    override fun close() {
+        closeBody()
+        if (opened) {
+            opened = false
+            transferEnded()
+        }
+        dataSpec = null
+    }
+
+    private fun closeBody() {
+        try { body?.close() } catch (_: IOException) {}
+        response?.close()
+        body = null
+        response = null
+    }
+
+    companion object {
+        /** One request's size: 1 MiB (RangeFetcher's downloads use 512 KB). */
+        const val CHUNK_BYTES = 1L shl 20
+    }
+}

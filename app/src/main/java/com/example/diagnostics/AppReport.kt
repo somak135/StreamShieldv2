@@ -162,7 +162,8 @@ object AppReport {
             VideoQuality.reportText(p.qualityWifi, p.qualityMobile),
             "theme $theme",
             "sync ${onOff(syncOn)}"
-        ).joinToString(" · ")
+        // The native video experiment, only while it is on (Diagnostics' last switch).
+        ).plus(if (p.nativeVideoExperiment) listOf("native video experiment on") else emptyList()).joinToString(" · ")
     }
 
     /** The header for Diagnostics' Copy: [header] and when it was copied. */

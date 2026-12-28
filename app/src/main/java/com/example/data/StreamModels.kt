@@ -123,7 +123,8 @@ data class WebVideoState(
      * playback service stays "playing", and so in the foreground, through these, as it does for
      * the page, whose [isPlaying] (not paused) counts a seek as playing: from the background
      * Android 12+ does not let it back into the foreground, and Android 17 then mutes the app and
-     * cuts its network (found 27 Dec 2026). Downloads only.
+     * cuts its network (found 27 Dec 2026). Downloads and the native video player (experiment)
+     * only; the page's own reports leave it false.
      */
     val playRequested: Boolean = false
 ) {

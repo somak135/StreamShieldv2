@@ -8538,6 +8538,84 @@ console.log('Captions only when the viewer turns them on');
 }
 
 // ---------------------------------------------------------------------------------------------
+console.log('Native video experiment (config.nativeVideo)');
+{
+    const nativeResponse = (id, extra = {}) => ({ responseContext: {}, playabilityStatus: { status: 'OK' },
+        streamingData: { adaptiveFormats: [{ itag: 248, mimeType: 'video/webm; codecs="vp9"' }], formats: [{ itag: 18 }] },
+        adSlots: [{ adSlotRenderer: {} }], playerAds: [{}],
+        captions: { playerCaptionsTracklistRenderer: { captionTracks: [{ languageCode: 'en' }] } },
+        microformat: { playerMicroformatRenderer: { likeCount: '12' } },
+        videoDetails: { videoId: id, title: 'Native test', author: 'Someone', channelId: 'UCsomeone0000000000000AA', lengthSeconds: '300', ...extra } });
+    // The page's initial response (abc123def45) is the app's video.
+    const { context, page } = await openWatchPage({ nativeVideo: 'abc123def45' });
+    const initial = await page.evaluate(() => ({ saw: !!window.ytInitialPlayerResponse.streamingData,
+        details: window.ytInitialPlayerResponse.videoDetails.videoId, strip: window.__streamShield.internals.nativeStrip() }));
+    check("native video: the page's initial player response loses its streams, keeps its details",
+        !initial.saw && initial.details === 'abc123def45' && initial.strip.count === 1 && initial.strip.ids.join() === 'abc123def45', initial);
+
+    await page.evaluate(() => window.__streamShield.setConfig({ nativeVideo: 'nativeVid01' }));
+    const parsed = await page.evaluate(({ a, b, live }) => {
+        const x = JSON.parse(JSON.stringify(a));
+        const y = JSON.parse(JSON.stringify(b));
+        const z = JSON.parse(JSON.stringify(live));
+        return { stripped: !x.streamingData && !x.adSlots && !x.playerAds, kept: !!(x.videoDetails && x.captions && x.microformat && x.playabilityStatus),
+            other: !!y.streamingData, live: !!z.streamingData };
+    }, { a: nativeResponse('nativeVid01'), b: nativeResponse('otherVid001'), live: nativeResponse('nativeVid01', { isLive: true }) });
+    check("native video: only that video's streams and ads go (details, captions, like count stay)", parsed.stripped && parsed.kept, parsed);
+    check('native video: other videos keep their streams', parsed.other, parsed);
+    check('native video: a stream that is live now keeps its streams', parsed.live, parsed);
+
+    await page.route(/\/youtubei\/v1\/player\?kind=native/, (route) => route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify(nativeResponse('nativeVid01')) }));
+    const fetched = await page.evaluate(async () => {
+        const data = await (await fetch('/youtubei/v1/player?kind=native', { method: 'POST' })).json();
+        return { streams: !!data.streamingData, id: data.videoDetails.videoId };
+    });
+    check('native video: a fetched player response loses its streams too', !fetched.streams && fetched.id === 'nativeVid01', fetched);
+
+    // The app's player gave up: the page's own player loads the video again, at that point.
+    await page.evaluate(() => {
+        window.__loads = [];
+        document.getElementById('movie_player').loadVideoById = function (a) { window.__loads.push(a); };
+        window.__streamShield.setConfig({ nativeVideo: '' });
+    });
+    const back = await page.evaluate(() => ({
+        gone: window.__streamShield.nativeFallback('nativeVid01', 10),
+        ok: window.__streamShield.nativeFallback('abc123def45', 42),
+        again: window.__streamShield.nativeFallback('abc123def45', 42),
+        never: window.__streamShield.nativeFallback('neverSeen01', 0),
+        loads: window.__loads,
+        strip: window.__streamShield.internals.nativeStrip()
+    }));
+    check("native video fallback: the page's player loads the video at the same point",
+        back.ok === 'ok' && back.loads.length === 1 && back.loads[0].videoId === 'abc123def45' && back.loads[0].startSeconds === 42, back);
+    check('native video fallback: once only; never stripped is "later", another video shown is "gone"',
+        back.again === 'later' && back.never === 'later' && back.gone === 'gone' && back.strip.fallbacks === 1, back);
+    const after = await page.evaluate((a) => !!JSON.parse(JSON.stringify(a)).streamingData, nativeResponse('abc123def45'));
+    check('native video fallback: its next player response keeps its streams', after);
+
+    const frame = await page.evaluate(() => ({ other: window.__streamShield.nativeFrame('nativeVid01') }));
+    check("native video: the app's first frame is taken only for the video shown", frame.other === 'no', frame);
+    const playing = await page.evaluate(() => { const v = document.querySelector('video'); return !!v && typeof v.play === 'function'; });
+    check("native video: the page's play() is left alone (never refused on m.youtube)", playing);
+    await context.close();
+}
+{
+    // Captions chosen in YouTube's player are reported (the app keeps such videos on the page).
+    let { context, page } = await openWatchPage({}, undefined,
+        "localStorage.setItem('ss-captions-reset', '1'); localStorage.setItem('yt-player-caption-persistence', JSON.stringify({ data: 'true', expiration: Date.now() + 1e10, creation: Date.now() }));");
+    await page.waitForFunction(() => window.__bridgeLog.some((e) => e[0] === 'state'));
+    let cc = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'state').pop()[1].cc);
+    check('captions chosen: the state says cc', cc === true, cc);
+    await context.close();
+    ({ context, page } = await openWatchPage());
+    await page.waitForFunction(() => window.__bridgeLog.some((e) => e[0] === 'state'));
+    cc = await page.evaluate(() => window.__bridgeLog.filter((e) => e[0] === 'state').pop()[1].cc);
+    check('captions not chosen: cc is false', cc === false, cc);
+    await context.close();
+}
+
+// ---------------------------------------------------------------------------------------------
 console.log('Idempotence');
 {
     const { context, page } = await openWatchPage();

@@ -111,6 +111,10 @@ class AppReportTest {
                 "speed 1.25x reset each video · quality Wi-Fi auto, mobile data 480p · theme dark · sync on",
             line
         )
+        assertTrue(
+            "the native video experiment is named only while on",
+            AppReport.settingsLine(p.copy(nativeVideoExperiment = true), syncOn = true).endsWith(" · sync on · native video experiment on")
+        )
         val header = AppReport.diagnosticsHeader(AppReport.info(context), line)
         assertFalse(header.contains("workers.dev"))
         assertTrue(header.lines().last().matches(Regex("Copied: \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}")))

@@ -47,6 +47,9 @@ import com.example.ui.ShortsTab
 import com.example.engine.AdBlockShieldEngine
 import com.example.engine.RequestFilter
 import com.example.engine.SponsorEvent
+import com.example.nativeplayer.NativeFallbackMemory
+import com.example.nativeplayer.NativeVideoPlayer
+import com.example.nativeplayer.NativeVideoRule
 import com.example.service.PlaybackCommand
 import com.example.service.PlaybackCommands
 import com.example.ui.StreamShieldViewModel
@@ -176,10 +179,47 @@ class BrowserController(
      */
     val playerHost = PlayerDragLayout(activity)
 
+    // ---- The native video player experiment (Stage 0, com.example.nativeplayer) ----
+    // Declared before `init`: init adds its view, and the collectors started there read these.
+    private val _nativeVideo = MutableStateFlow<String?>(null)
+
+    /**
+     * The video the app's own player has now (Settings → Diagnostics → "Native video player
+     * (experiment)"), null when the page's player plays. The page strips this video's streams
+     * (config.nativeVideo), and the native player's playing, position and first frame replace the
+     * page's in its reports ([routeReport]).
+     */
+    val nativeVideo: StateFlow<String?> = _nativeVideo.asStateFlow()
+    private val nativeMemory = NativeFallbackMemory()
+    /** The address the native video was opened with (its start time, the log). */
+    private var nativeUrl = ""
+    /** The page has shown the native video's address (only then does another one mean it moved on). */
+    private var nativePageSeen = false
+    /** The page's last report about the native video (title, channel, the page's own numbers). */
+    private var nativePageState: WebVideoState? = null
+    private var lastNativeReport: WebVideoState? = null
+    /** YouTube's captions are chosen in the page's player (its last report): videos stay there. */
+    @Volatile
+    private var pageCaptionsOn = false
+    private val native: NativeVideoPlayer = NativeVideoPlayer(activity, activity.lifecycleScope, object : NativeVideoPlayer.Host {
+        override fun onNativeChanged() = publishNative()
+        override fun onNativeFallback(videoId: String, positionSec: Int, cause: String) = nativeFellBack(videoId, positionSec, cause)
+        override fun onNativeEnded(videoId: String) = nativeEnded(videoId)
+        override fun onNativeFirstFrame(videoId: String) = runPageCommand("nativeFrame(${JSONObject.quote(videoId)})")
+        override fun quality() = viewModel.preferences.value.let { Triple(it.qualityWifi, it.qualityMobile, viewModel.networkKind.value) }
+        override fun online() = viewModel.networkOnline.value
+        override fun speed() = viewModel.preferences.value.playbackSpeed
+    })
+
     init {
         configureWebView()
         playerHost.addView(
             webView,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        // The native player's picture, over the page's video area (shown only while it plays).
+        playerHost.addView(
+            native.view,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
         playerHost.dragEnabled = {
@@ -191,7 +231,8 @@ class BrowserController(
             viewModel.onWebPullEnd(PullSource.PLAYER, "minimize", distance, velocity, cancelled)
         }
         // A swipe below the video: upright full screen (the page agrees per touch).
-        playerHost.uprightAllowed = { downTime -> uprightCandidateAt >= downTime && !upright.active }
+        // Not over the native player (the page's own full screen has no picture then).
+        playerHost.uprightAllowed = { downTime -> uprightCandidateAt >= downTime && !upright.active && !native.active }
         playerHost.onUprightStart = { upright.begin() }
         playerHost.onUprightDrag = { dy -> upright.drag(dy) }
         playerHost.onUprightRelease = { velocity, cancelled ->
@@ -247,6 +288,8 @@ class BrowserController(
 
     /** Loads [url] as a new visit from the app (a search, a video, a channel, a shared link). */
     fun load(url: String) {
+        // Another page than the native player's video: it lets its video go.
+        if (native.active && extractYouTubeVideoId(url) != native.videoId) stopNative()
         musicPageOpenNumber++
         sessionStartIndex = webView.copyBackForwardList().currentIndex + 1
         pageThemeStale = false
@@ -287,6 +330,20 @@ class BrowserController(
      */
     fun open(url: String, autoStart: Boolean = false, seekIfShown: Boolean = false, then: com.example.ui.MusicQueueAdd? = null) {
         if (destroyed) return
+        // The native player's video opened again (a Continue card, a link with a time, a tap on
+        // its card): it shows and plays, from the time asked for if any.
+        if (native.active && !MusicPageOpen.isPage(url) && RequestFilter.hostOf(url) != "music.youtube.com" &&
+            extractYouTubeVideoId(url) == native.videoId
+        ) {
+            openFallback.cancel()
+            viewModel.onOpenedInPage(native.videoId!!, navigated = false)
+            if (seekIfShown) ResumeRule.startSec(url)?.let { native.seekTo(it * 1000L) }
+            native.play()
+            return
+        }
+        // Anything else: the native player lets its video go, and this one may be its next.
+        stopNative()
+        decideNative(url)
         openFallback.cancel()
         queueAfterLoad = null
         autoStartVideo = if (autoStart) extractYouTubeVideoId(url) else null
@@ -374,6 +431,158 @@ class BrowserController(
                 }
             }
         }
+    }
+
+    // -------------------------------------------------------------------------------------------
+    // The native video player experiment (Stage 0)
+    // -------------------------------------------------------------------------------------------
+
+    /**
+     * [url] is being opened: if the experiment is on and the video qualifies ([NativeVideoRule]),
+     * the native player takes it. Decided before the page is asked, so the page's config already
+     * names it when its player response arrives (in-page open: the config call goes first; a load
+     * reads it at document start).
+     */
+    private fun decideNative(url: String) {
+        val prefs = viewModel.preferences.value
+        if (!prefs.nativeVideoExperiment) return
+        val id = NativeVideoRule.videoIdOf(url)
+        val now = System.currentTimeMillis()
+        val reason = when {
+            // The page has it already (with its streams): it goes on there, or two would play.
+            id != null && extractYouTubeVideoId(webView.url.orEmpty()) == id -> "already on the page"
+            viewModel.playbackSource.value != PlaybackSource.WEB -> "downloads playing"
+            else -> NativeVideoRule.webReason(
+                on = true, url = url, queued = viewModel.playQueue.value.isNotEmpty(), captionsOn = pageCaptionsOn,
+                lastFallbackAt = id?.let { nativeMemory.lastFallbackAt(it) }, wallUntil = nativeMemory.wallUntil, now = now
+            )
+        }
+        if (reason != null || id == null) {
+            if (reason != "not a video page" && reason != "YouTube Music") {
+                android.util.Log.i("StreamShield", "Native video: ${id ?: "-"} stays on the page ($reason)")
+            }
+            return
+        }
+        nativeUrl = url
+        nativePageSeen = false
+        nativePageState = null
+        lastNativeReport = null
+        _nativeVideo.value = id
+        pushConfig()
+        native.start(id, (ResumeRule.startSec(url) ?: 0) * 1000L)
+    }
+
+    /** The native player lets its video go (another video, a song, a page that moved on). */
+    private fun stopNative() {
+        if (!native.active && _nativeVideo.value == null) return
+        native.stop()
+        _nativeVideo.value = null
+        nativePageState = null
+        lastNativeReport = null
+        pushConfig()
+    }
+
+    /**
+     * The native player gave up: the page's own player plays the video from [positionSec] (the
+     * open's start time when nothing played). The strip goes first, so the response the page then
+     * fetches keeps its streams; the notification stays "playing" through the switch.
+     */
+    private fun nativeFellBack(videoId: String, positionSec: Int, cause: String) {
+        nativeMemory.noteFallback(videoId, cause, System.currentTimeMillis())
+        val at = if (positionSec > 0) positionSec else ResumeRule.startSec(nativeUrl) ?: 0
+        _nativeVideo.value = null
+        nativePageState = null
+        lastNativeReport = null
+        if (destroyed) return
+        viewModel.holdForPlayerSwitch()
+        pushConfig()
+        webView.evaluateJavascript(
+            "window.__streamShield && window.__streamShield.nativeFallback ? " +
+                "window.__streamShield.nativeFallback(${JSONObject.quote(videoId)}, $at) : 'no'"
+        ) { result ->
+            val answer = result?.trim('"')
+            android.util.Log.i("StreamShield", "Native video: $videoId to the page's player ($cause): $answer")
+            // No player to ask on a page that still shows this video: load it there, at that point.
+            if (!destroyed && answer == "no" && extractYouTubeVideoId(webView.url.orEmpty()) == videoId) {
+                load(NativeVideoRule.watchUrl(videoId, at))
+            }
+        }
+    }
+
+    /** The native video ended: with Autoplay on (and nothing queued) the page opens its next one. */
+    private fun nativeEnded(videoId: String) {
+        publishNative()
+        if (!viewModel.preferences.value.autoplayEnabled || viewModel.playQueue.value.isNotEmpty()) return
+        mainHandler.postDelayed({
+            // Not if paused meanwhile (the sleep timer's end of video), replayed or let go.
+            if (destroyed || native.videoId != videoId) return@postDelayed
+            val f = native.fields()
+            if (!f.ended || f.userPaused) return@postDelayed
+            runPageCommand("next()")
+        }, NATIVE_AUTOPLAY_DELAY_MS)
+    }
+
+    /** The native player's playing, position and picture over the page's report of its video. */
+    private fun mergeNative(s: WebVideoState): WebVideoState {
+        val f = native.fields()
+        return s.copy(
+            isPlaying = f.isPlaying,
+            positionSec = f.positionSec,
+            durationSec = if (f.durationSec > 0) f.durationSec else s.durationSec,
+            anchorMs = f.anchorMs,
+            anchorAt = f.anchorAt,
+            anchorRate = f.anchorRate,
+            ended = f.ended,
+            frameShown = f.frameShown,
+            stallAt = f.stallAt,
+            videoWidth = f.width,
+            videoHeight = f.height,
+            pageUserPaused = f.userPaused,
+            // A seek's buffering keeps the playback service "playing" (in the foreground).
+            playRequested = f.playRequested,
+            isLive = false,
+            // The page's quality numbers are about its own (empty) player.
+            qualityAsked = "",
+            qualityNow = "",
+            qualityLow = false
+        )
+    }
+
+    /** A state report for the native video (on its own events), from the page's last or NewPipe's details. */
+    private fun publishNative() {
+        val id = native.videoId ?: return
+        val base = nativePageState?.takeIf { it.videoId == id } ?: native.meta?.let { m ->
+            WebVideoState(
+                videoId = id, url = nativeUrl, title = m.title, channel = m.channel, channelId = m.channelId,
+                lengthSec = m.lengthSec, viewCount = m.views
+            )
+        } ?: return
+        val report = mergeNative(base)
+        if (report == lastNativeReport) return
+        lastNativeReport = report
+        viewModel.onVideoState(report)
+    }
+
+    /**
+     * The page's state report, while the native player is active: its own video's report gets the
+     * native playing and position; a report about another video is the page's old video before
+     * it moved to the native one (dropped), unless the page plays another one after having shown
+     * the native video (the user moved on inside the page: the native player stops). Null: drop.
+     */
+    private fun routeReport(state: WebVideoState): WebVideoState? {
+        val id = native.videoId ?: return state
+        if (state.videoId == id) {
+            nativePageSeen = true
+            nativePageState = state
+            val report = mergeNative(state)
+            lastNativeReport = report
+            return report
+        }
+        if (nativePageSeen && state.isPlaying) {
+            stopNative()
+            return state
+        }
+        return null
     }
 
     /**
@@ -804,25 +1013,32 @@ class BrowserController(
         if (_musicSwipe.value === swipe) _musicSwipe.value = null
     }
 
-    fun play() = runPageCommand("play()")
+    // While the native player has the video, the app's play / pause / seek go to it (the page's
+    // player has no streams then); next goes to the page, whose next video replaces it.
+    fun play() = if (native.active) native.play() else runPageCommand("play()")
 
-    fun pause() = runPageCommand("pause()")
+    fun pause() = if (native.active) native.pause() else runPageCommand("pause()")
 
     /** Ask: the page loads the video's captions and reports them (onAskTranscript). */
     fun askTranscript(videoId: String) = runPageCommand("askTranscript(${JSONObject.quote(videoId)})")
 
     /** Ask: a time in an answer was tapped. */
-    fun seekTo(seconds: Int) = runPageCommand("seekTo($seconds)")
+    fun seekTo(seconds: Int) = if (native.active) native.seekTo(seconds * 1000L) else runPageCommand("seekTo($seconds)")
 
     /** Lyrics: a line was tapped; to the millisecond, or a line at 12.4 s would replay the last one's end. */
-    fun seekToMs(ms: Long) = runPageCommand("seekTo(${String.format(java.util.Locale.ROOT, "%.3f", ms.coerceAtLeast(0L) / 1000.0)})")
+    fun seekToMs(ms: Long) = if (native.active) native.seekTo(ms) else
+        runPageCommand("seekTo(${String.format(java.util.Locale.ROOT, "%.3f", ms.coerceAtLeast(0L) / 1000.0)})")
 
-    fun togglePlay() = runPageCommand("togglePlay()")
+    fun togglePlay() = if (native.active) native.toggle() else runPageCommand("togglePlay()")
 
     /** Next / previous track, through the page's own queue, autoplay or playlist. */
     fun next() = runPageCommand("next()")
 
-    fun previous() = runPageCommand("previous()")
+    fun previous() {
+        // Past its first seconds the native video restarts, as the page's previous does.
+        if (native.restartIfPlayedOn()) return
+        runPageCommand("previous()")
+    }
 
     fun exitFullscreen() {
         val view = fullscreenView ?: return
@@ -928,6 +1144,7 @@ class BrowserController(
     fun destroy() {
         if (destroyed) return
         destroyed = true
+        native.release()
         hideFullscreenView()
         webView.keepAlive = false
         (webView.parent as? ViewGroup)?.removeView(webView)
@@ -1016,10 +1233,10 @@ class BrowserController(
                 combine(
                     viewModel.pagePreferences, viewModel.isInPipMode, viewModel.appVisible, viewModel.playerPullMode, viewModel.playerPageCovered
                 ) { prefs, pip, visible, pull, covered ->
-                    { hold: Boolean, endHold: String, queued: Boolean, quality: String, full: Boolean ->
+                    { hold: Boolean, endHold: String, queued: Boolean, quality: String, full: Boolean, nativeVideo: String ->
                         AdBlockShieldEngine.configJson(
                             prefs, pip, appVisible = visible, pull = pull, pageShown = !covered, hold = hold,
-                            appQueue = queued, quality = quality, pageFull = full, endHold = endHold
+                            appQueue = queued, quality = quality, pageFull = full, endHold = endHold, nativeVideo = nativeVideo
                         )
                     }
                 },
@@ -1027,18 +1244,32 @@ class BrowserController(
                 // And the song at whose end the app's player takes over (BackgroundSongsRule): the
                 // page stays on it when it ends. The source changes first at the switch, so the page
                 // is held before it lets go of the end.
-                combine(viewModel.playbackSource, viewModel.pageEndHold) { source, endHold -> source to endHold },
+                // And the video the native player has (the experiment): the page strips its streams.
+                combine(viewModel.playbackSource, viewModel.pageEndHold, _nativeVideo) { source, endHold, nativeId -> Triple(source, endHold, nativeId) },
                 // Videos queued in the app: the page leaves the next video to the app.
                 viewModel.playQueue.map { it.isNotEmpty() }.distinctUntilChanged(),
                 // The quality chosen for the network in use (Wi-Fi / mobile data): re-sent when either changes.
                 viewModel.pageQuality,
                 // Shown full size (not the floating card or under the mini-player): chips on the video.
                 viewModel.playerPageFull
-            ) { json, (source, endHold), queued, quality, full -> json(source == PlaybackSource.OFFLINE, endHold, queued, quality, full) }
+            ) { json, (source, endHold, nativeId), queued, quality, full ->
+                json(source == PlaybackSource.OFFLINE, endHold, queued, quality, full, nativeId.orEmpty())
+            }
                 .distinctUntilChanged().collect { pushConfig(it) }
         }
         activity.lifecycleScope.launch {
             viewModel.subscriptionsChanged.collect { runPageCommand("refreshSubscribeButtons()") }
+        }
+        // The native video player: the app's speed, the whole page in PiP, and paused when a
+        // download takes over (each collector in its own coroutine).
+        activity.lifecycleScope.launch {
+            viewModel.preferences.map { it.playbackSpeed }.distinctUntilChanged().collect { native.setSpeed(it) }
+        }
+        activity.lifecycleScope.launch {
+            viewModel.isInPipMode.collect { native.setFill(it) }
+        }
+        activity.lifecycleScope.launch {
+            viewModel.playbackSource.collect { source -> if (source != PlaybackSource.WEB) native.pause(user = false) }
         }
         activity.lifecycleScope.launch {
             // The page under the tabs (a song minimized, another tab) or shown again: YouTube
@@ -1121,7 +1352,8 @@ class BrowserController(
             hold = viewModel.playbackSource.value == PlaybackSource.OFFLINE,
             appQueue = viewModel.playQueue.value.isNotEmpty(),
             quality = viewModel.pageQuality.value,
-            pageFull = viewModel.playerPageFull.value
+            pageFull = viewModel.playerPageFull.value,
+            nativeVideo = _nativeVideo.value.orEmpty()
         )
 
     private fun pushConfig(json: String = currentConfigJson()) {
@@ -1167,6 +1399,13 @@ class BrowserController(
 
     private fun reportPage(view: WebView?, url: String?, loading: Boolean) {
         if (view == null || url == null || url == "about:blank") return
+        // The native player's video: the page shows its address; another video's: the page moved
+        // on (a video tapped in it, its next one) and the native player lets go.
+        native.videoId?.let { id ->
+            val shown = extractYouTubeVideoId(url)
+            if (shown == id) nativePageSeen = true
+            else if (shown != null && nativePageSeen) stopNative()
+        }
         val previous = lastPageUrl
         lastPageUrl = url
         if (url != previous && isYouTubeVideoPage(previous) && isYouTubeBrowsePage(url)) {
@@ -1209,11 +1448,13 @@ class BrowserController(
             val o = try { JSONObject(json ?: return) } catch (_: Exception) { return }
             val state = parseState(o) ?: return
             val pagePip = o.optBoolean("cfgPip")
+            pageCaptionsOn = o.optBoolean("cc")
             mainHandler.post {
                 // The page's copy of the PiP flag must match the app's (a lost config update
                 // would leave YouTube's own pause refused): send the config again if not.
                 if (pagePip != viewModel.isInPipMode.value) pushConfig()
-                viewModel.onVideoState(state)
+                // The native video experiment: its playing and position over the page's report.
+                viewModel.onVideoState(routeReport(state) ?: return@post)
             }
         }
 
@@ -1709,6 +1950,9 @@ class BrowserController(
 
         /** [open]: an in-page open whose address has not changed by then is loaded instead. */
         private const val IN_PAGE_FALLBACK_MS = 1_500L
+
+        /** The native video ended: the page's next video after this long (as the page's own autoplay waits a moment). */
+        private const val NATIVE_AUTOPLAY_DELAY_MS = 1_500L
 
         /** [musicQueueAdd]: a Play next held for a loading page is dropped after this long. */
         private const val HELD_QUEUE_ADD_MS = 60_000L
