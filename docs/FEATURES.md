@@ -59,8 +59,8 @@ and pauses if nobody answers. All three are in **Settings** → **Playback**.
 ### Video quality per network
 
 Choose one quality for Wi-Fi and one for mobile data in **Settings** → **Playback** →
-**Playback quality**. While only the sound plays, videos use the lowest quality to save data
-and battery.
+**Playback quality**. While only the sound plays, videos and YouTube Music use the lowest
+quality to save data and battery.
 
 ### Original audio and titles
 
@@ -69,8 +69,10 @@ translated ones. On by default: **Settings** → **Playback** → **Original aud
 
 ### Downloads
 
-Download any video in the quality you pick, or audio only, to play offline. On Android 10 and
-newer the files are saved in Movies/StreamShield and Music/StreamShield.
+Download any video in the quality you pick, or audio only, to play offline. For songs the
+download sheet offers **Best quality (Opus)**, about 130 to 160 kbps, or **Most compatible
+(AAC)**, 128 kbps. On Android 10 and newer the files are saved in Movies/StreamShield and
+Music/StreamShield.
 
 ### Shorts
 
@@ -144,9 +146,20 @@ lyrics**.
 ### Smart downloads and songs kept ready
 
 Smart downloads keep a mix of your music ready offline (1 GB by default), updated daily on
-Wi-Fi while charging. The next few songs are also saved as you listen (on mobile data too; it
-can be turned off). When the connection drops in the Music tab, downloaded songs take over.
-Both are in **Settings** → **Music & downloads**: Smart downloads and Keep next songs ready.
+Wi-Fi while charging. The next songs are also saved as you listen: 4 ahead on Wi-Fi and 3 on
+mobile data, once a song has played for 30 seconds (it can be turned off). They are saved as
+Opus, the best sound YouTube gives for free, and play as loud as YouTube Music's page would play
+them. When the connection drops in the Music tab, downloaded songs take over. Both are in
+**Settings** → **Music & downloads**: Smart downloads and Keep next songs ready.
+
+### Play saved songs in the background (optional)
+
+Off by default: **Settings** → **Music & downloads** → **Play saved songs in the background**
+(it needs Keep next songs ready). With the screen off, the next songs of YouTube Music's queue
+that are already saved play in the app's own player, in the same order, while YouTube Music's
+page rests. That uses less battery and data. When a song is not saved yet, the queue runs out,
+or you open the app, YouTube Music takes over again after the song that is playing.
+**Settings** → **Diagnostics** shows **Data this session** and **Music audio**.
 
 ### Music widget
 
@@ -242,11 +255,25 @@ When a page fails because the network dropped, the app shows its own "No connect
 once. The page tries again by itself for two minutes, and also loads when the connection comes
 back within five minutes. After that, tap Retry.
 
+### Low power when idle
+
+A video or song you paused and left for 2 minutes with the app hidden lets its page rest, and
+it wakes when you press Play. Spinners and glows you cannot see do not animate, and the app's
+own once-a-second timer runs only when something needs it.
+
 ### Diagnostics
 
 **Settings** → **Diagnostics** shows how the last video start went and other numbers, and
 **Copy diagnostics** copies them with the version, phone and Android for a bug report. If the
 app ever stops unexpectedly, the report stays on the phone until you copy it yourself.
+
+### Native video player (experiment)
+
+The last row of **Settings** → **Diagnostics** is off by default. With it on, ordinary videos
+the app opens play in the app's own player over YouTube's page, which uses less power. Videos
+played this way are not counted as YouTube views. Live streams, Shorts and videos with captions
+on stay on YouTube's player, and so does any video where the app's player fails. It is an
+experiment and may not work on every video.
 
 ## Limitations
 
@@ -301,7 +328,8 @@ refused by the app before they leave the phone.
 related videos, radios, searches and RSS feeds. The Music tab's home and Explore show YouTube
 Music's own pages. Downloads, smart downloads and some of those searches use
 [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor), and offline playback uses
-Media3 ExoPlayer. Ask sends the video's title, description and the captions YouTube's player
+Media3 ExoPlayer, which also plays saved songs with the screen off and, if you turn the
+experiment on, videos. Ask sends the video's title, description and the captions YouTube's player
 loads (or the video's link) to Google's Gemini with your key.
 
 The full design is in [ARCHITECTURE.md](../ARCHITECTURE.md). How builds are tested and

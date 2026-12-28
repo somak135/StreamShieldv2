@@ -71,7 +71,11 @@ at most 500 per import.
 ### Downloads
 
 YouTube, through NewPipe Extractor, for downloads, smart downloads and the next songs kept
-ready.
+ready, including the Opus or AAC audio you choose. With **Play saved songs in the background**
+on, the saved songs play from the phone. If you turn on the experimental **Native video
+player** (**Settings** → **Diagnostics**), the app asks YouTube for the video's streams the same
+way and plays them itself, so YouTube does not count those videos as views. Nothing new goes to
+anyone but YouTube.
 
 ## Services that are on by default
 

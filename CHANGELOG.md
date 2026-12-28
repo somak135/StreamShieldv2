@@ -6,6 +6,39 @@ Every change to `main` is also published as the
 1.0.0 and 1.0.1 were released by the original project:
 <https://github.com/streamshield-app/StreamShield/releases>.
 
+## Unreleased
+
+- **Play saved songs in the background (optional).** With the screen off, the next songs of
+  YouTube Music's queue that **Keep next songs ready** has already saved play in the app's own
+  player, in the same order, while YouTube Music's page rests. That uses less battery and data.
+  When a song is not saved yet, the queue runs out, or you open the app, YouTube Music takes over
+  again after the song that is playing. Off by default: **Settings** → **Music & downloads** →
+  **Play saved songs in the background**.
+- **Less data for music.** **Keep next songs ready** now saves 4 songs ahead on Wi-Fi and 3 on
+  mobile data, and only after a song has played for 30 seconds, so skipping through songs saves
+  nothing you will not hear. While only the sound plays, YouTube Music uses its lowest video
+  quality, as videos already did. **Settings** → **Diagnostics** shows **Data this session** and
+  **Music audio**.
+- **Better sound for saved songs and downloads.** The app now saves the best audio YouTube
+  gives for free, Opus at about 130 to 160 kbps, instead of AAC at 128 kbps. The download sheet
+  offers **Best quality (Opus)** or **Most compatible (AAC)**. Downloads you made before keep
+  their format.
+- **Saved songs are as loud as YouTube Music's page would play them**, so the volume does not
+  jump when the app switches between its own player and the page.
+- **Background music no longer cut off on Android 17.** When the app switched to saved songs, the
+  music could stop or go silent. It now carries on.
+- **Less power used by parts of the page you cannot see.** Spinners that are off screen and the
+  soft glow behind videos no longer animate.
+- **Lower drain while idle.** A video or song you paused and left for 2 minutes with the app
+  hidden now lets its page rest, and it wakes when you press Play. The app's own
+  once-a-second timer runs only when something needs it.
+- **Native video player (experiment).** Off by default: **Settings** → **Diagnostics** →
+  **Native video player (experiment)**. With it on, ordinary videos the app opens play in the
+  app's own player over YouTube's page, which uses less power. Videos played this way are not
+  counted as YouTube views. It falls back to YouTube's own player for live streams, Shorts,
+  videos with captions on, and whenever something goes wrong. It is an experiment and may not
+  work on every video.
+
 ## 1.1.1 (27 December 2026)
 
 - **Step-by-step guides.** The Sync, Ask and Backup & restore pages in Settings now start with a
