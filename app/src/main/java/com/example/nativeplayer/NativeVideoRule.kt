@@ -25,7 +25,13 @@ package com.example.nativeplayer
  * - videos waiting in the app's play queue (the queue's end-of-video handling reads the page);
  * - a video that fell back to the page in the last day ([FALLBACK_MEMORY_MS]: it would flap);
  * - every video for a while after YouTube's bot check stopped the extraction ([WALL_PAUSE_MS]:
- *   more requests from the same address could bring the check onto the page too).
+ *   more requests from the same address could bring the check onto the page too);
+ * - every video for [NativeFallbackMemory.GATE_MS] after [NativeFallbackMemory.GATE_AFTER]
+ *   fallbacks within that time because YouTube refused the streams (HTTP 403, or addresses still
+ *   limited to the first minute after their renewals): each further native open would most
+ *   likely break the same way a few seconds in, so the page's player plays them from the start.
+ *   As Flow's client gate (ClientGateTracker, 30 minutes, process-wide; github.com/Flow-Tube/Flow,
+ *   GPL-3.0); the fallback audit of 28 Dec 2026.
  * Live streams are known only after the extraction (NewPipe's stream type) and fall back then;
  * the page also never strips a stream it sees is live (shield.js `stripForNative`). Captions no
  * longer keep a video on the page (28 Dec 2026): the native player shows YouTube's own caption
@@ -49,7 +55,9 @@ object NativeVideoRule {
      * switch; [queued]: videos wait in the app's play queue; [lastFallbackAt]: when this video last fell back (ms,
      * null: never); [wallUntil]: extraction paused after a bot check until then (ms); [knownShort]:
      * the app knows the video as a Short, whatever the address names; [captionsRefused]: captions
-     * are wanted and YouTube refuses this phone's caption requests now ([NativeCaptionLimit]).
+     * are wanted and YouTube refuses this phone's caption requests now ([NativeCaptionLimit]);
+     * [gateUntil]: native opens paused after repeated stream refusals until then (ms,
+     * [NativeFallbackMemory.gateUntil]).
      */
     fun webReason(
         on: Boolean,
@@ -59,7 +67,8 @@ object NativeVideoRule {
         wallUntil: Long,
         now: Long,
         knownShort: Boolean = false,
-        captionsRefused: Boolean = false
+        captionsRefused: Boolean = false,
+        gateUntil: Long = 0L
     ): String? {
         if (!on) return "off"
         val host = hostOf(url)
@@ -75,6 +84,7 @@ object NativeVideoRule {
         if (captionsRefused) return "captions refused"
         if (lastFallbackAt != null && now - lastFallbackAt in 0 until FALLBACK_MEMORY_MS) return "fell back today"
         if (now < wallUntil) return "bot check"
+        if (now < gateUntil) return "streams refused"
         return null
     }
 
@@ -214,6 +224,13 @@ class NativeFallbackMemory(private val maxVideos: Int = 200) {
     var wallUntil = 0L
         private set
 
+    /** Native opens are paused until then after repeated stream refusals (ms; [NativeVideoRule.webReason]). */
+    var gateUntil = 0L
+        private set
+
+    /** When the recent fallbacks for refused streams happened (ms), the last [GATE_AFTER] at most. */
+    private val refusals = ArrayDeque<Long>()
+
     fun lastFallbackAt(videoId: String): Long? = fellBack[videoId]
 
     fun noteFallback(videoId: String, cause: String, now: Long) {
@@ -221,6 +238,25 @@ class NativeFallbackMemory(private val maxVideos: Int = 200) {
         fellBack[videoId] = now
         while (fellBack.size > maxVideos) fellBack.remove(fellBack.keys.first())
         if (cause == NativeFallbackRule.BOT_CHECK) wallUntil = now + NativeVideoRule.WALL_PAUSE_MS
+        if (refused(cause)) {
+            refusals.addLast(now)
+            while (refusals.size > GATE_AFTER) refusals.removeFirst()
+            if (refusals.size >= GATE_AFTER && now - refusals.first() in 0..GATE_MS) {
+                gateUntil = now + GATE_MS
+                refusals.clear()
+            }
+        }
+    }
+
+    companion object {
+        /** Stream refusals within [GATE_MS] that pause native opens. */
+        const val GATE_AFTER = 2
+
+        /** How long refusals count together, and how long native opens are then paused (ms). */
+        const val GATE_MS = 30 * 60_000L
+
+        /** YouTube refused the streams themselves (not the network, a decoder or a stall). */
+        fun refused(cause: String): Boolean = cause == NativeFallbackRule.LIMITED || cause == "HTTP 403"
     }
 }
 

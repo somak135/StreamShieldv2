@@ -217,6 +217,34 @@ class BrowserController(
     private val pageCaptions = com.example.nativeplayer.PageCaptions(activity.applicationContext)
     /** The page's reports of a video just handed over, held until its player has caught up. */
     private val nativeHandover = com.example.nativeplayer.NativeHandover()
+
+    /** When the native picture's last frame, held over the page after a fallback, goes ([NativeStillCover]). */
+    private val nativeStill = com.example.nativeplayer.NativeStillCover()
+    private val stillCheck = object : Runnable {
+        override fun run() {
+            if (nativeStill.videoId == null) return
+            if (nativeStill.due(SystemClock.elapsedRealtime(), waiting = nativeHandoverWaiting?.videoId == nativeStill.videoId)) {
+                dropStill("time is up")
+                return
+            }
+            mainHandler.postDelayed(this, 1_000L)
+        }
+    }
+
+    /** The still goes (the page drew its own picture, another video, a touch, PiP, its time is up). */
+    private fun dropStill(why: String) {
+        mainHandler.removeCallbacks(stillCheck)
+        if (nativeStill.videoId == null && native.stillFor == null) return
+        android.util.Log.i("StreamShield", "Native video: last frame goes ($why)")
+        nativeStill.clear()
+        native.clearStill()
+    }
+
+    /** [url] names another video than the still's: the still goes. */
+    private fun dropStillUnlessFor(url: String) {
+        val id = nativeStill.videoId ?: native.stillFor ?: return
+        if (extractYouTubeVideoId(url) != id) dropStill("another page")
+    }
     /**
      * A handover to the page's player waiting for the network (a fallback while offline: the page
      * could not load the video either): video id, point (s), cause. Handed over when it is back.
@@ -279,6 +307,12 @@ class BrowserController(
             native.view,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
+        // Its last frame after a fallback, over the page until the page's own picture is there.
+        playerHost.addView(
+            native.still,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        native.still.onTouched = { dropStill("touch") }
         // Test builds only (the receiver is registered there): a forced fallback over adb.
         com.example.nativeplayer.NativeTestFallback.handler = nativeTestFallback
         playerHost.dragEnabled = {
@@ -349,6 +383,7 @@ class BrowserController(
     fun load(url: String) {
         wakePage()
         endTakeOver()
+        dropStillUnlessFor(url)
         // Another page than the native player's video: it lets its video go.
         if (native.active && extractYouTubeVideoId(url) != native.videoId) stopNative()
         // Another video than one just handed to the page's player: its guard and watch end.
@@ -413,6 +448,7 @@ class BrowserController(
         wakePage()
         // A take-over still waiting for the page's answer is dropped: this open is newer.
         endTakeOver()
+        dropStillUnlessFor(url)
         // The native player's video opened again (a Continue card, a link with a time, a tap on
         // its card): it shows and plays, from the time asked for if any.
         if (native.active && !MusicPageOpen.isPage(url) && RequestFilter.hostOf(url) != "music.youtube.com" &&
@@ -567,6 +603,9 @@ class BrowserController(
         else -> NativeVideoRule.webReason(
             on = true, url = url, queued = viewModel.playQueue.value.isNotEmpty(),
             lastFallbackAt = id?.let { nativeMemory.lastFallbackAt(it) }, wallUntil = nativeMemory.wallUntil, now = System.currentTimeMillis(),
+            // YouTube refused this phone's native streams twice within 30 min: the page plays
+            // from the start for a while, instead of a break a few seconds into each video.
+            gateUntil = nativeMemory.gateUntil,
             // In memory: the Shorts tab, the feeds, and YouTube's /shorts/ answers this process
             // (ShortsAddressCheck), so a Short found once is never started natively again.
             knownShort = id != null && (viewModel.knownShortNow(id) || ShortsAddressCheck.shared.cached(id) == true),
@@ -729,12 +768,25 @@ class BrowserController(
         // Switched off is not a failure: the video may go native again once switched back on; nor
         // is an expired caption address (NativeFallbackRule.remembered). Every other cause, a 429
         // from the caption address included, keeps the video on the page for the day.
-        if (com.example.nativeplayer.NativeFallbackRule.remembered(cause)) nativeMemory.noteFallback(videoId, cause, System.currentTimeMillis())
+        if (com.example.nativeplayer.NativeFallbackRule.remembered(cause)) {
+            val gateBefore = nativeMemory.gateUntil
+            nativeMemory.noteFallback(videoId, cause, System.currentTimeMillis())
+            if (nativeMemory.gateUntil != gateBefore) {
+                android.util.Log.i("StreamShield", "Native video: streams refused again, videos start on the page's player for 30 min")
+                com.example.nativeplayer.NativeVideoStats.note("streams refused twice: the page's player for 30 min")
+            }
+        }
         val at = positionSec.coerceAtLeast(0)
         _nativeVideo.value = null
         nativePageState = null
         lastNativeReport = null
         if (destroyed) return
+        // The native picture's last frame stays over the page until its player draws its own.
+        if (native.stillFor == videoId) {
+            nativeStill.show(videoId, SystemClock.elapsedRealtime())
+            mainHandler.removeCallbacks(stillCheck)
+            mainHandler.postDelayed(stillCheck, 1_000L)
+        }
         nativeHandover.begin(videoId, at, SystemClock.elapsedRealtime())
         if (play) viewModel.holdForPlayerSwitch()
         // The page's player takes the video now (to play, or paused for a later Play): awake
@@ -765,6 +817,7 @@ class BrowserController(
             val answer = result?.trim('"')
             android.util.Log.i("StreamShield", "Native video: $videoId to the page's player ($cause${if (play) "" else ", paused"}): $answer")
             if (destroyed) return@evaluateAfterWake
+            if (nativeStill.videoId == videoId && nativeStill.answer(answer)) dropStill("the page answered $answer")
             when (answer) {
                 "ok", "later" -> watchHandover(videoId, at, play)
                 // No player to ask on a page that still shows this video: load it there, at that point.
@@ -787,8 +840,10 @@ class BrowserController(
     private fun onNetworkBackForNative() {
         native.onNetworkBack()
         val w = nativeHandoverWaiting ?: return
-        // The guard's first hold starts again with the page's load, and so does the notification's.
+        // The guard's first hold starts again with the page's load, and so do the notification's
+        // and the still's.
         nativeHandover.begin(w.videoId, w.atSec, SystemClock.elapsedRealtime())
+        if (nativeStill.videoId == w.videoId) nativeStill.restart(SystemClock.elapsedRealtime())
         if (w.play) viewModel.holdForPlayerSwitch()
         handToPage(w.videoId, w.atSec, w.cause, w.play)
     }
@@ -991,6 +1046,8 @@ class BrowserController(
      * handover point, then passed with the position raised to it ([NativeHandover]).
      */
     private fun routeReport(state: WebVideoState): WebVideoState? {
+        // The page's player drew its own first frame of the video handed over: the still goes.
+        if (nativeStill.report(state.videoId, state.frameShown)) dropStill("the page's first frame")
         val id = native.videoId ?: run {
             // A take-over waiting for the page's answer: the page's reports of that video (its
             // player reloading it without streams, at 0:00) are not the video's (finding 4).
@@ -1638,6 +1695,8 @@ class BrowserController(
     fun destroy() {
         if (destroyed) return
         destroyed = true
+        mainHandler.removeCallbacks(stillCheck)
+        nativeStill.clear()
         native.release()
         endHandover()
         if (com.example.nativeplayer.NativeTestFallback.handler === nativeTestFallback) com.example.nativeplayer.NativeTestFallback.handler = null
@@ -1766,7 +1825,10 @@ class BrowserController(
             viewModel.preferences.map { it.playbackSpeed }.distinctUntilChanged().collect { native.setSpeed(it) }
         }
         activity.lifecycleScope.launch {
-            viewModel.isInPipMode.collect { native.setFill(it) }
+            viewModel.isInPipMode.collect {
+                if (it) dropStill("PiP")
+                native.setFill(it)
+            }
         }
         // The experiment switched off while a video plays natively: the page's own player takes it
         // at once, at the same point and play state (not a fallback: nothing remembered or counted).

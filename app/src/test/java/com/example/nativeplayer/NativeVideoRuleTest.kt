@@ -217,4 +217,38 @@ class NativeVideoRuleTest {
         )
         assertEquals("1 played, 0 fell back", NativeVideoStats.line(NativeVideoStats.Stats(played = 1)))
     }
+
+    /** The fallback audit of 28 Dec 2026 (F1, as Flow's ClientGateTracker): two stream refusals within 30 min pause native opens 30 min. */
+    @Test
+    fun twoRefusalsPauseNativeOpens() {
+        val memory = NativeFallbackMemory()
+        val min = 60_000L
+        memory.noteFallback("aaaaaaaaaaa", "HTTP 403", now)
+        assertEquals("one refusal: no pause", 0L, memory.gateUntil)
+        memory.noteFallback("bbbbbbbbbbb", "stall", now + min)
+        memory.noteFallback("ccccccccccc", "network", now + 2 * min)
+        assertEquals("other causes do not count", 0L, memory.gateUntil)
+        memory.noteFallback("ddddddddddd", NativeFallbackRule.LIMITED, now + 29 * min)
+        assertEquals(now + 29 * min + NativeFallbackMemory.GATE_MS, memory.gateUntil)
+        val gate = memory.gateUntil
+        assertEquals("streams refused", NativeVideoRule.webReason(true, watch, false, null, 0L, now + 30 * min, gateUntil = gate))
+        assertNull(NativeVideoRule.webReason(true, watch, false, null, 0L, gate, gateUntil = gate))
+        // The bot check's pause and the day's memory still come first.
+        assertEquals("bot check", NativeVideoRule.webReason(true, watch, false, null, now + 3 * 60 * min, now + 30 * min, gateUntil = gate))
+    }
+
+    /** F1: refusals further apart than 30 min do not add up. */
+    @Test
+    fun refusalsFarApartDoNotPause() {
+        val memory = NativeFallbackMemory()
+        val min = 60_000L
+        memory.noteFallback("aaaaaaaaaaa", "HTTP 403", now)
+        memory.noteFallback("bbbbbbbbbbb", "HTTP 403", now + 31 * min)
+        assertEquals(0L, memory.gateUntil)
+        memory.noteFallback("ccccccccccc", "HTTP 403", now + 40 * min)
+        assertEquals("the last two count", now + 40 * min + NativeFallbackMemory.GATE_MS, memory.gateUntil)
+        assertFalse(NativeFallbackMemory.refused("HTTP 410"))
+        assertFalse(NativeFallbackMemory.refused(NativeFallbackRule.BOT_CHECK))
+        assertTrue(NativeFallbackMemory.refused(NativeFallbackRule.LIMITED))
+    }
 }

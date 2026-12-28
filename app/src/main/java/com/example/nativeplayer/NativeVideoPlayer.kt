@@ -2,6 +2,7 @@ package com.example.nativeplayer
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -16,11 +17,14 @@ import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.PixelCopy
+import android.view.SurfaceView
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
@@ -246,7 +250,31 @@ class NativeVideoPlayer(
     private val controls = NativeControls(context)
     private val ripple = NativeSeekRipple(context)
 
+    /**
+     * The native picture's last frame, held over the page's video area after a fallback until the
+     * page's own player draws its first frame there ([takeStill]; BrowserController's
+     * [NativeStillCover] decides when it goes). Without it the page's "An error occurred" of the
+     * stripped response, then black, showed for the 1.5-6 s the page's player needs (the fallback
+     * audit of 28 Dec 2026). Touches pass through to the page (and take the still away).
+     */
+    val still: NativeStillFrame = NativeStillFrame(context).apply {
+        visibility = View.GONE
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    private val stillImage = ImageView(context).apply {
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        setBackgroundColor(Color.BLACK)
+    }
+
+    /** The video the still shows (null: none). */
+    var stillFor: String? = null
+        private set
+
+    /** A still is being copied: the fallback goes on once it is ([takeStill]). */
+    private var stillPending = false
+
     init {
+        still.addView(stillImage, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         view.addView(playerView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         view.addView(ripple, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         view.addView(controls, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -841,6 +869,7 @@ class NativeVideoPlayer(
      */
     fun start(id: String, startMs: Long) {
         stop()
+        clearStill()
         ++generation
         videoId = id
         openedAt = SystemClock.elapsedRealtime()
@@ -1069,6 +1098,8 @@ class NativeVideoPlayer(
 
     private fun fallBack(id: String, cause: String) {
         if (videoId != id) return
+        // A still is being copied for this fallback: it goes on once that is done.
+        if (stillPending) return
         // Only the position of this video's own media: before its streams the player holds nothing
         // (or the last video's end), so the open's time (or a time asked for since) is the point.
         // (No player with streams: unit tests prepare none, preparedForTests; the asked time then.)
@@ -1096,8 +1127,74 @@ class NativeVideoPlayer(
             Log.i(TAG, "Native video: $id $line, at ${position}s" + if (play) "" else ", paused")
             NativeVideoStats.fellBack(cause, line)
         }
-        stop()
-        host.onNativeFallback(id, position, cause, play)
+        val gen = generation
+        val handOver = {
+            if (generation == gen && videoId == id) {
+                stop()
+                host.onNativeFallback(id, position, cause, play)
+            } else {
+                // Let go meanwhile (another video): nothing to cover.
+                clearStill()
+            }
+        }
+        // The last frame stays over the page while its player takes over: copied first, while the
+        // surface still holds it (the player's stop and the view going away release it).
+        if (cause == SHORT || !takeStill(id, handOver)) handOver()
+    }
+
+    /**
+     * Copies the picture on screen into [still] and shows it, then runs [then] (once: when the
+     * copy is done, or after [STILL_COPY_MAX_MS]). False (nothing done, [then] not run): no
+     * picture is seen now (not drawn yet, off while hidden, the player not full size, PiP) or the
+     * surface cannot be copied.
+     */
+    private fun takeStill(id: String, then: () -> Unit): Boolean {
+        clearStill()
+        if (!frameShown || !pictureWanted || !controlsSeen || view.fill || !view.isShown) return false
+        val surface = playerView.videoSurfaceView as? SurfaceView ?: return false
+        val w = surface.width
+        val h = surface.height
+        if (w <= 0 || h <= 0 || !surface.holder.surface.isValid) return false
+        val bitmap = try {
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        } catch (e: OutOfMemoryError) {
+            return false
+        }
+        stillPending = true
+        var done = false
+        val finish = { ok: Boolean ->
+            if (!done) {
+                done = true
+                stillPending = false
+                if (ok) {
+                    stillFor = id
+                    stillImage.setImageBitmap(bitmap)
+                    still.visibility = View.VISIBLE
+                } else {
+                    bitmap.recycle()
+                }
+                Log.i(TAG, "Native video: $id last frame " + if (ok) "held over the page" else "not copied")
+                then()
+            }
+        }
+        try {
+            PixelCopy.request(surface, bitmap, { result -> finish(result == PixelCopy.SUCCESS) }, handler)
+        } catch (e: IllegalArgumentException) {
+            stillPending = false
+            bitmap.recycle()
+            return false
+        }
+        handler.postDelayed({ finish(false) }, STILL_COPY_MAX_MS)
+        return true
+    }
+
+    /** Takes the still away (the page shows its own picture, another video, PiP, a touch). */
+    fun clearStill() {
+        if (stillFor == null && still.visibility == View.GONE) return
+        stillFor?.let { Log.i(TAG, "Native video: $it last frame removed") }
+        stillFor = null
+        still.visibility = View.GONE
+        stillImage.setImageDrawable(null)
     }
 
     /**
@@ -1122,6 +1219,7 @@ class NativeVideoPlayer(
     /** Lets the video go (the page's player or another video takes over). */
     fun stop() {
         generation++
+        stillPending = false
         job?.cancel()
         job = null
         handler.removeCallbacks(tick)
@@ -1238,6 +1336,8 @@ class NativeVideoPlayer(
 
     /** The whole page area (picture-in-picture) or the page's video area (the top 16:9). */
     fun setFill(fill: Boolean) {
+        // The still matches the page's video area only: PiP shows the page's own picture.
+        if (fill) clearStill()
         if (view.fill == fill) return
         view.fill = fill
         view.requestLayout()
@@ -1288,6 +1388,7 @@ class NativeVideoPlayer(
 
     fun release() {
         stop()
+        clearStill()
         playerView.player = null
         playerOrNull?.release()
         playerOrNull = null
@@ -1299,8 +1400,16 @@ class NativeVideoPlayer(
         /** A player error's cause when it is a network error ([NativeFallbackRule.errorCause]). */
         private val NETWORK_CAUSE = NativeFallbackRule.errorCause(NativeFallbackRule.ErrorKind.NETWORK)
 
-        /** The extraction gives up after this long (ms): the page's player takes over. */
-        const val EXTRACT_TIMEOUT_MS = 12_000L
+        /**
+         * The extraction gives up after this long (ms): the page's player takes over. Measured
+         * over 528 opens (emulator, 27-28 Dec 2026): streams in after 1.5 s (median), 2.4 s (99th
+         * percentile), 2.5 s at most; 12 s kept a blocked or stuck open waiting that long before
+         * the page was asked (the fallback audit of 28 Dec 2026).
+         */
+        const val EXTRACT_TIMEOUT_MS = 6_000L
+
+        /** A still not copied within this long is given up: the fallback goes on without it (ms). */
+        const val STILL_COPY_MAX_MS = 300L
 
         /** The controls hide this long after the last touch while the video plays (ms). */
         const val CONTROLS_HIDE_MS = 3_000L
@@ -1475,7 +1584,7 @@ class NativeVideoPlayer(
  * own video sits, shield.js WATCH_TOP_CSS), at most the page's height (sideways), or the whole
  * page area in picture-in-picture ([fill]).
  */
-class NativeVideoFrame(context: Context) : FrameLayout(context) {
+open class NativeVideoFrame(context: Context) : FrameLayout(context) {
     var fill = false
 
     /**
@@ -1497,6 +1606,20 @@ class NativeVideoFrame(context: Context) : FrameLayout(context) {
             MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY)
         )
+    }
+}
+
+/**
+ * The still of the last native frame over the page's video area ([NativeVideoPlayer.still]):
+ * sized as the native picture, never takes a touch (it goes to the page below), and a touch's
+ * start takes it away ([onTouched]).
+ */
+class NativeStillFrame(context: Context) : NativeVideoFrame(context) {
+    var onTouched: (() -> Unit)? = null
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) onTouched?.invoke()
+        return false
     }
 }
 

@@ -8684,6 +8684,26 @@ console.log('Native video experiment (config.nativeVideo)');
         return { answer, ids: s.internals.nativeStrip().ids };
     });
     check("native video fallback: no player to ask answers 'no' and keeps the mark", noPlayer.answer === 'no' && noPlayer.ids.includes('abc123def45'), noPlayer);
+    // The fallback audit of 28 Dec 2026 (C): the app holds the native picture's last frame over the
+    // page until the page's own player draws its first frame. So a fallback forgets the first frame
+    // the app's player drew (a report with frame false at once), and the page's next drawn frame is
+    // reported as its own.
+    const forgot = await page.evaluate(async () => {
+        const s = window.__streamShield;
+        window.__bridgeLog.length = 0;
+        const answer = s.nativeFallback('abc123def45', 15, true);
+        const first = window.__bridgeLog.filter((e) => e[0] === 'state').map((e) => e[1].frame);
+        const v = document.querySelector('video');
+        v.muted = true;
+        await v.play().catch(() => {});
+        await new Promise((res) => setTimeout(res, 400));
+        v.pause();
+        await new Promise((res) => setTimeout(res, 200));
+        const all = window.__bridgeLog.filter((e) => e[0] === 'state').map((e) => e[1].frame);
+        return { answer, first, last: all.length ? all[all.length - 1] : null };
+    });
+    check("native video fallback: the app's first frame is forgotten, the page's own is reported",
+        forgot.answer === 'ok' && forgot.first.length > 0 && forgot.first[0] === false && forgot.last === true, forgot);
     // The page's play() is never refused for the native video (refusing it on m.youtube once came
     // with a ~30 s black start screen): a play() call plays.
     await page.evaluate(() => window.__streamShield.setConfig({ nativeVideo: 'abc123def45' }));

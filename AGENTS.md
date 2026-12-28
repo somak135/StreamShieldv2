@@ -2053,7 +2053,10 @@ installs on a phone over USB.
   YouTube Music, a `list=` mix or playlist,
   videos in the app's queue, a video the page already shows that it does not hand over (see
   "Switching players" below), downloads playing, a
-  video that fell back in the last day, or anything for 2 h after a bot check; captions wanted no
+  video that fell back in the last day, or anything for 2 h after a bot check, or anything for 30 min
+  after YouTube refused the native streams twice within 30 min (`NativeFallbackMemory.gateUntil`,
+  causes "HTTP 403" and "limited addresses", `webReason` "streams refused", as Flow's
+  `ClientGateTracker`; logcat "streams refused again" and Diagnostics' last line say so); captions wanted no
   longer keep a video on the page since 28 Dec 2026, see "Captions" below). Then `config.nativeVideo` names it before the page is asked, and
   shield.js `stripForNative` deletes that video's `streamingData` and ad entries from its player
   response (never a live one); the page keeps title, Subscribe, the Like row, description,
@@ -2061,7 +2064,9 @@ installs on a phone over USB.
   `videoplayback` request, and YouTube's own "An error occurred" overlay inside the page's top
   16:9 player box, which the native SurfaceView covers; nothing re-fetched in a loop. The page's
   `play()` is never refused (AGENTS "Feed previews"). `NativeVideoPlayer` extracts with NewPipe
-  (the pinned commit; 12 s limit; the decoder list is read on the IO thread too), picks streams
+  (the pinned commit; 6 s limit, `EXTRACT_TIMEOUT_MS`: 528 opens measured streams in after
+  1.5 s median, 2.4 s at the 99th percentile; it was 12 s, which kept a stuck open waiting that
+  long before the page was asked, fallback audit of 28 Dec 2026; the decoder list is read on the IO thread too), picks streams
   with `NativeFormats` (the quality rule's height, Auto = 1080p on Wi-Fi / 480p on mobile data as
   a fixed height, compared with the stream's quality step, `VideoCandidate.quality`: YouTube's
   label, else the shorter side, because YouTube's format height is the long side of an upright
@@ -2159,6 +2164,25 @@ installs on a phone over USB.
     right after a trusted touch on the page, another video or 2 minutes; a page the app loads for
     it (the 'no' answer, the watch's reload) gets `config.nativePaused` and does the same from
     document start; the notification is not held "playing".
+  - **The last frame stays until the page's picture is there** (fallback audit of 28 Dec 2026,
+    item C; the owner's principle: "if youtube blocks the native player, app should fallback to
+    webview player as seamlessly as possible"). Before, the native picture went at the fallback and
+    the page's stripped player showed YouTube's "An error occurred", then black, for the 1.5-6 s
+    its player needed (a new `/player` answer, plus the SABR backoff when a pre-roll was
+    stripped). Now `NativeVideoPlayer.fallBack` first copies the picture on screen
+    (`PixelCopy` of the SurfaceView, before the player stops and the surface is released; at most
+    `STILL_COPY_MAX_MS`, 300 ms, then without it) into `still` (`NativeStillFrame`, over
+    `native.view` in `playerHost`, the same top 16:9; it never takes a touch: a touch's start
+    takes it away and goes on to the page), only when a frame was drawn and is seen now (picture
+    on, `controlsSeen`: app shown, full size, not PiP). shield.js `nativeFallback` ('ok') forgets
+    the first frame the native player reported (`frameShownFor`) and reports at once, so the
+    page's next first-frame report is its own; `NativeStillCover` (pure, its KDoc is the rule)
+    takes the still away at that report (or at once for 'later': the page had its picture), for
+    'gone' / no answer, another video opened or loaded (`dropStillUnlessFor`), PiP, a touch, or
+    10 s (`MAX_MS`; not while the handover waits for the network, counted again from the
+    handover). Logcat "last frame held over the page" / "last frame goes (why)". The sound gap is
+    unchanged (make-before-break, the page loading paused while the native player still plays, is
+    the next step: the audit's item A).
   - **No network is not a fallback** (`NativeNetworkRule`, 4702 test: a fallback while offline
     left m.youtube's player on "An error occurred" for good, or played from 0:02 instead of 3:07
     once the network was back). A network error (not an HTTP status) while `NetworkMonitor` is

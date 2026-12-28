@@ -288,7 +288,10 @@ the **CC** button turns them on or off and remembers the choice as YouTube's doe
 video YouTube's player already has (from History, Home or a link) moves it to the app's player
 at the same point; turning the experiment off hands a playing video back to YouTube's player at
 the same point. Live streams and Shorts stay on YouTube's player, and so does any video where
-the app's player fails. It is an experiment and may not work on every video.
+the app's player fails: it hands the video over at the same point, playing or paused as it was,
+and keeps the last picture on screen until YouTube's player shows its own. When YouTube refuses
+the app's player twice within half an hour, videos start on YouTube's player for the next half
+hour. It is an experiment and may not work on every video.
 
 ## Limitations
 

@@ -51,7 +51,11 @@ Every change to `main` is also published as the
   that is already playing on YouTube's player moves it to the app's player where it was, and
   turning the experiment off hands a playing video back to YouTube's player at the same point.
   It falls back to YouTube's own player for live streams, Shorts, and whenever something goes
-  wrong. It is an experiment and may not work on every video.
+  wrong. That hand-over is smoother now: the video's last picture stays on screen until YouTube's
+  player shows its own, instead of an error message and black; a video whose streams do not come
+  within 6 seconds goes to YouTube's player sooner (it waited up to 12); and when YouTube refuses
+  the app's player twice within half an hour, videos start on YouTube's player for the next half
+  hour instead of breaking a few seconds in. It is an experiment and may not work on every video.
 
 ## 1.1.1 (27 December 2026)
 
