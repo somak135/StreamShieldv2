@@ -687,8 +687,8 @@ class NativeVideoPlayer(
     private fun prepare(plan: NativePlan, renew: () -> List<String>, client: okhttp3.OkHttpClient) {
         val id = videoId ?: return
         val gen = generation
-        // Unit tests: no ExoPlayer (one made under Robolectric outlived its test and broke later
-        // tests); the media source goes to the test instead.
+        // Unit tests: no ExoPlayer (nothing can play under Robolectric); the media source goes to
+        // the test instead, which checks it.
         val testSink = preparedForTests
         val p = if (testSink == null) player() else null
         // The open's addresses, renewed when YouTube serves them only for the first minute

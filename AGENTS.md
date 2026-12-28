@@ -451,6 +451,16 @@ installs on a phone over USB.
   `HangGuard` (a rule in every test that builds a ViewModel or BrowserController; add it to new
   ones) fails a test after 2 minutes with a thread dump, and Gradle stops a test task after 30
   minutes. JUnit's own `Timeout` rule moves the test off Robolectric's main thread: do not use it.
+  **A run that ends with "Process 'Gradle Test Executor 1' finished with non-zero exit value 10"**
+  (found 28 Dec 2026): the app's crash handler (`CrashReports`, installed by every test's
+  Application) hands a crash on to the handler before it, and with none ends the process with
+  `exitProcess(10)`; Android always has one, the test JVM has none. Work a test left running (a
+  ViewModel's progress write on `Dispatchers.IO`, which clearing the ViewModel does not stop once
+  it is inside a query) met the database FreshAppSingletons had closed for the next test, and its
+  uncaught "connection pool has been closed" ended the whole run, at a test that changed with
+  timing. FreshAppSingletons now puts `TestUncaughtHandler` behind the app's handler (it prints,
+  as the JVM would, and the run goes on; `UncaughtInTestsTest`). Such a line in a test's output
+  is work that outlived its test, not that test's failure.
 - **YouTube Music songs open inside the loaded page too** (December 2026). With YouTube Music
   loaded in the player page, `open` asks it to navigate itself (`openInPage` → the `yt-navigate`
   event its own links send, with a `watchEndpoint`: `videoId`, `playlistId` from `&list=`,
@@ -1991,10 +2001,9 @@ installs on a phone over USB.
     now (`NativeTestFallback`; the video then stays on the page for a day, until the process
     ends). Unit tests stand in for the extraction with `NativeVideoPlayer.extractionForTests`
     (null: it fails; `TestStreams`: those streams are prepared with the test's OkHttp client;
-    NativePlayerTest) and `preparedForTests` (the media source goes to the test: no ExoPlayer in
-    unit tests; with one, a later test's process ended with exit value 10, an uncaught
-    "connection pool has been closed" in another test's progress write), and FreshAppSingletons
-    resets both and `NativeVideoStats`.
+    NativePlayerTest) and `preparedForTests` (the media source goes to the test, which checks it:
+    no ExoPlayer is made in unit tests, where nothing can play), and FreshAppSingletons resets
+    both and `NativeVideoStats`.
   - **Not in Stage 0**: native full screen, the floating card, captions, adaptive or Auto quality
     (a fixed height; no step-down on a slow network, where the page adapts), a lower quality while
     only the sound plays (the picture is off instead), the For you topics the page reports while
