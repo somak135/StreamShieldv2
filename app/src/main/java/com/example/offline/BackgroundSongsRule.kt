@@ -105,10 +105,12 @@ object BackgroundSongsRule {
 
     /**
      * The player page is woken: the app hidden, the app's player on the last song it has listed
-     * (the page continues after it) and within [WAKE_AHEAD_MS] of its end.
+     * (the page continues after it), meaning to play ([playing]: playing, or buffering to play)
+     * and within [WAKE_AHEAD_MS] of its end. Paused there, the time left stands still, and the
+     * page would stay woken (running as if seen) for as long as the pause lasts.
      */
-    fun wakePage(hidden: Boolean, onLastListed: Boolean, leftMs: Long?): Boolean =
-        hidden && onLastListed && leftMs != null && leftMs <= WAKE_AHEAD_MS
+    fun wakePage(hidden: Boolean, onLastListed: Boolean, leftMs: Long?, playing: Boolean): Boolean =
+        hidden && onLastListed && playing && leftMs != null && leftMs <= WAKE_AHEAD_MS
 
     fun mayPlay(c: BackgroundConditions): Boolean =
         c.enabled && c.upNextOn && !c.appVisible && !c.pip && c.hiddenForMs >= HIDDEN_MS &&

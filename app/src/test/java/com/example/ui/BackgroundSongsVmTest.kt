@@ -283,6 +283,134 @@ class BackgroundSongsVmTest {
         assertEquals(emptyList<Boolean>(), serviceUpdates())
     }
 
+    /** Saved song 2 played to its end while hidden: on the way back to the page at song 3. */
+    private fun wayBack(vm: StreamShieldViewModel) {
+        vm.save(1)
+        val item = switched(vm).single()
+        vm.offline(item, 0, playing = true)
+        // Online: offline, the stand-in would take over 1.5 s (wall clock) into the way back.
+        vm.setOnline(true)
+        vm.offline(item, 200, playing = false, ended = true)
+        assertEquals(PlaybackSource.WEB, vm.playbackSource.value)
+        serviceUpdates()
+    }
+
+    @Test
+    fun `YouTube Music starting a song paused on the way back`() {
+        val vm = newViewModel()
+        var pauses = 0
+        scope.launch { vm.webPauseRequests.collect { pauses++ } }
+        wayBack(vm)
+        com.example.service.PlaybackCommands.send(com.example.service.PlaybackCommand.PAUSE)
+        settle(maxMs = 50)
+        assertEquals(listOf(false), serviceUpdates())
+        // The page took its time; then YouTube Music starts the song it navigated to by itself
+        // (the page's pause stops only the app's own starts): paused again, never "playing" on
+        // the notification (out of the foreground since the pause, it could not return).
+        pass(2_000)
+        vm.onVideoState(page(2, 0, playing = true))
+        settle(maxMs = 50)
+        assertEquals(1, pauses)
+        assertFalse(vm.videoState.value.isPlaying)
+        assertEquals(ids[2], vm.videoState.value.videoId)
+        val told = serviceUpdates()
+        assertTrue(told.toString(), told.none { it })
+        // The page's paused report; then the user plays it: theirs, not paused again.
+        vm.onVideoState(page(2, 0, playing = false).copy(pageUserPaused = true))
+        settle(maxMs = 50)
+        com.example.service.PlaybackCommands.send(com.example.service.PlaybackCommand.PLAY)
+        settle(maxMs = 50)
+        vm.onVideoState(page(2, 1, playing = true))
+        settle(maxMs = 50)
+        assertEquals(1, pauses)
+        assertEquals(true, serviceUpdates().lastOrNull())
+    }
+
+    @Test
+    fun `Play after a pause on the way back lets the song play`() {
+        val vm = newViewModel()
+        var pauses = 0
+        scope.launch { vm.webPauseRequests.collect { pauses++ } }
+        wayBack(vm)
+        com.example.service.PlaybackCommands.send(com.example.service.PlaybackCommand.PAUSE)
+        settle(maxMs = 50)
+        com.example.service.PlaybackCommands.send(com.example.service.PlaybackCommand.PLAY)
+        settle(maxMs = 50)
+        vm.onVideoState(page(2, 0, playing = true))
+        settle(maxMs = 50)
+        assertEquals(0, pauses)
+        assertTrue(vm.videoState.value.isPlaying)
+        assertEquals(true, serviceUpdates().lastOrNull())
+    }
+
+    @Test
+    fun `a pause on the way back reaches the widget`() {
+        val vm = newViewModel()
+        wayBack(vm)
+        assertTrue(com.example.widget.MusicWidget.lastState(app).playing)
+        com.example.service.PlaybackCommands.send(com.example.service.PlaybackCommand.PAUSE)
+        settle(maxMs = 50)
+        // The widget shows what the notification does, not "playing" until the page's next report.
+        assertFalse(com.example.widget.MusicWidget.lastState(app).playing)
+    }
+
+    @Test
+    fun `a pause just after the switch keeps the song's name`() {
+        val vm = newViewModel()
+        vm.save(1, 2)
+        switched(vm)
+        // The app's player has not reported yet: the state is blank.
+        assertEquals("", vm.videoState.value.videoId)
+        serviceUpdates()
+        com.example.service.PlaybackCommands.send(com.example.service.PlaybackCommand.PAUSE)
+        settle(maxMs = 50)
+        // No update with a blank title (shown as "YouTube", no cover): the app's player's paused
+        // report follows with the song's name.
+        assertEquals(emptyList<Boolean>(), serviceUpdates())
+    }
+
+    @Test
+    fun `a pause near the end does not keep the page woken`() {
+        val vm = newViewModel()
+        vm.save(1)
+        val item = switched(vm).single()
+        vm.offline(item, 195, playing = true)
+        pass(1_000)
+        assertTrue(vm.playerPageWake.value)
+        // Paused 5 s before the end: the time left stands still, and the page would stay woken
+        // (running as if seen) for as long as the pause lasts.
+        vm.offline(item, 195, playing = false)
+        pass(1_000)
+        assertFalse(vm.playerPageWake.value)
+        vm.offline(item, 196, playing = true)
+        pass(1_000)
+        assertTrue(vm.playerPageWake.value)
+    }
+
+    @Test
+    fun `a video in between is not listening time`() {
+        val vm = newViewModel()
+        vm.onVideoState(page(0, 10, playing = true))
+        // The user opens a YouTube video in the player page: the song never reports its pause.
+        vm.onVideoState(
+            WebVideoState(
+                videoId = "aVideo00001", url = "https://m.youtube.com/watch?v=aVideo00001", title = "A video",
+                channel = "A channel", durationSec = 600, lengthSec = 600, positionSec = 5, isPlaying = true
+            )
+        )
+        settle(maxMs = 50)
+        val clockField = StreamShieldViewModel::class.java.getDeclaredField("listenClock").apply { isAccessible = true }
+        val clock = clockField.get(vm) as com.example.offline.ListenClock
+        // Three minutes of the video (the wall clock does not move with the test's clock).
+        com.example.offline.ListenClock::class.java.getDeclaredField("playingSince").apply { isAccessible = true }
+            .set(clock, System.currentTimeMillis() - 180_000L)
+        // The song again (from History): its 30 s count from now, not from before the video.
+        vm.onVideoState(page(0, 10, playing = true))
+        settle(maxMs = 50)
+        val heard = clock.heardMs(ids[0], System.currentTimeMillis())
+        assertTrue("heard $heard ms", heard < com.example.offline.UpNextRule.LISTEN_FIRST_MS)
+    }
+
     @Test
     fun `Stop does not start the service again`() {
         val vm = newViewModel()

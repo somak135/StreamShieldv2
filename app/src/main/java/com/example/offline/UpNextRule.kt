@@ -51,6 +51,16 @@ class ListenClock {
         this.playing = playing
     }
 
+    /**
+     * Another player took over at [now] (a video on the page, the user's own download): the song
+     * no longer plays, whatever it last reported (it may never report its pause). Its time so far
+     * is kept, and it counts again from its next "playing".
+     */
+    fun stop(now: Long) {
+        if (playing) heard += (now - playingSince).coerceAtLeast(0L)
+        playing = false
+    }
+
     /** How long [videoId] has played by [now]; 0 for any other song. */
     fun heardMs(videoId: String, now: Long): Long {
         if (videoId.isBlank() || videoId != id) return 0L

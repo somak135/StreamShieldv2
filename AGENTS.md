@@ -193,13 +193,21 @@ installs on a phone over USB.
   (`BackgroundPlaybackService.LEAVE_FOREGROUND_AFTER_MS`, counted from the pause's first update:
   later paused updates do not put it off), and a paused update calls `startForeground` only while
   owed (`foregroundOwed`: started with `startForegroundService` while not in the foreground; every
-  such start carries `EXTRA_FOREGROUND`, so keep adding it; `shutdown()` pays it too). Holds that
-  say "playing" across a hand-over (the autoplay gap, the switch to downloaded songs, the way back)
-  must outlast whatever takes over after them, and a pause from the notification, the app or a
-  headset ends them (`endReturning`, `fallbackStartingUntil`) and updates the service at once
-  (`syncBackgroundService`; not for Stop), or the paused notification would
-  say "playing". Check
-  with `adb shell dumpsys activity services <pkg>` (`isForeground=true types=0x00000002`).
+  such start carries `EXTRA_FOREGROUND`, so keep adding it; `shutdown()` pays it too, and
+  `ACTION_SHUTDOWN` calls it whenever the service is not in the foreground, as a start sent with
+  `startForegroundService` just after the shutdown is owed before it is delivered). Holds that
+  say "playing" across a hand-over (the autoplay gap, the switch to downloaded songs, the way back,
+  the native player's hand-over) must outlast whatever takes over after them, each re-syncs the
+  service when its time runs out (`resyncService`, which also draws the widget), and a pause from
+  the notification, the app or a headset ends them (`endReturning`, `fallbackStartingUntil`,
+  `playerSwitchUntil`) and, when one was holding, updates the service at once (`resyncService`;
+  not for Stop, nor while the state is blank just after a switch), or the paused notification
+  would say "playing". `resyncService` never touches the autoplay gap (the state before the page's
+  paused report still says "playing", which ended the gap and let the paused report start a new
+  one), and no gap starts at the user's own pause (`pageUserPaused`). A pause on the way back to
+  YouTube Music's page is remembered (`pausedReturnTo`, while hidden, at least 30 s): YouTube Music
+  may still start the song it navigated to by itself, and it is then paused again and shown paused.
+  Check with `adb shell dumpsys activity services <pkg>` (`isForeground=true types=0x00000002`).
 - **Autoplay while hidden.** With the screen off nothing is drawn, so YouTube's "Up next"
   countdown never finishes (in PiP it is hidden). `shield.js` moves on itself when a video ends
   while the app is hidden: on m.youtube.com it opens the next video named by the watch-next
@@ -1811,7 +1819,8 @@ installs on a phone over USB.
   1.5 %) while the up-next cache already held the next songs. With the app hidden 15 s (not PiP),
   a song playing on YouTube Music's page, no videos in the app's queue, no sleep timer to the end
   and no stand-in, and the queue's next song saved (the cache, or an audio download), the ViewModel
-  arms that song (`pageEndHold` → shield.js `config.endHold`; one-second tick and visibility
+  arms that song (`pageEndHold` → shield.js `config.endHold`, in every config push: the collector's
+  and `currentConfigJson` share `playerConfigJson`; one-second tick and visibility
   changes, `armBackgroundSongs`) and, in the song's last 20 s only (`prepareNow`: a ready player
   keeps its codec and audio output set up), makes the app's player ready with the run paused
   (`OfflinePlayRequest(play = false)`; `OfflinePlayerController` runs each request and append in
@@ -1842,7 +1851,8 @@ installs on a phone over USB.
   once) and keeps the notification "playing" 45 s (`RETURN_HOLD_MS`: those 30 s plus 15 s for the
   stand-in's switch; ending both at 30 s sent "paused" just before the stand-in's "playing", which
   Android refused, see "Foreground service rules"), and the page is woken (`playerPageWake`
-  in BrowserController's `keepAlive`) 10 s before the last listed song ends (`wakePage`). While
+  in BrowserController's `keepAlive`) 10 s before the last listed song ends (`wakePage`; only
+  while the app's player means to play, or a pause there kept it woken as long as it lasted). While
   the app's player plays the page rests: `keepAlive` is false for the OFFLINE source
   (`hasWebMedia`). Measured on the emulator (27 Dec 2026, 60 s, screen off): held page 0.3 % of a
   core in the renderer and 18 KB, against 4.1 % and 4.3 MB with the page playing; the player
@@ -1864,8 +1874,9 @@ installs on a phone over USB.
   ready" saves 4 songs ahead on Wi-Fi and 3 on mobile data (`UpNextRule.ahead(NetworkMonitor.kind)`,
   the owner: "keep the count 3"; a move to mobile data deletes nothing already saved, it only stops
   fetching at 3), and only once the song playing has played 30 s (`ListenClock`, fed by the page's
-  and the app player's state reports; pauses not counted; `upNextListenTick` starts the cache at
-  the 30 s mark instead of the next refresh). At a new song the fetch running for a song still
+  and the app player's state reports; pauses not counted; a video on the page, the user's own
+  download or the stand-in stop it, `ListenClock.stop`, as the song may never report its pause;
+  `upNextListenTick` starts the cache at the 30 s mark instead of the next refresh). At a new song the fetch running for a song still
   wanted finishes (`finishRunning`), no other starts. Both refresh paths (page, and idea 1's
   background songs) use it. Checked on Test_Phone_B: nothing fetched for 30 s, 3 ahead on mobile
   data, the 4th fetched at once when Wi-Fi came back. shield.js: the sound-only lowest quality now
@@ -1938,8 +1949,8 @@ installs on a phone over USB.
   is cleared first (`pushConfig`), then shield.js `nativeFallback(id, sec)` has the page's player
   `loadVideoById` at that point ('later' when the page never stripped it: its response comes
   whole; 'no' loads `watch?v=&t=`), and `holdForPlayerSwitch` keeps the notification "playing" up
-  to 20 s. Live: 0.3 s to playing for Big Buck Bunny, 12.8 s for a video with a scheduled pre-roll
-  (the SABR backoff). Diagnostics: "Native video: N played, M fell back (causes)" and the last
+  to 20 s (then the service follows the page's state). Live: 0.3 s to playing for Big Buck Bunny,
+  12.8 s for a video with a scheduled pre-roll (the SABR backoff). Diagnostics: "Native video: N played, M fell back (causes)" and the last
   open (`NativeVideoStats`); logcat `Native video: <id> ...` (formats, streams and first-frame
   times, cause; never a title). Test builds: `adb shell "am broadcast -a
   com.example.nativeplayer.TEST_SWEEP --es ids 'id1,id2'"` (DUMP; `--ei pause_ms`) logs per id

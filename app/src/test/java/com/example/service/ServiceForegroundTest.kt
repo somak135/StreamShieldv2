@@ -162,6 +162,31 @@ class ServiceForegroundTest {
     }
 
     @Test
+    fun `a shutdown out of the foreground still calls startForeground`() {
+        val controller = Robolectric.buildService(BackgroundPlaybackService::class.java).create()
+        val service = controller.get()
+        try {
+            service.onStartCommand(update(playing = true), 0, 1)
+            service.onStartCommand(update(playing = false), 0, 2)
+            pass(BackgroundPlaybackService.LEAVE_FOREGROUND_AFTER_MS + 100)
+            assertTrue(shadowOf(service).isForegroundStopped)
+            // Robolectric keeps the last startForeground()'s id through stopForeground(): cleared
+            // here, it shows whether the shutdown calls it again.
+            org.robolectric.shadows.ShadowService::class.java.getDeclaredField("lastForegroundNotificationId")
+                .apply { isAccessible = true }.setInt(shadowOf(service), 0)
+            // The app sends the shutdown, then (before it is delivered) an update with
+            // startForegroundService(): that start is owed already, though the service has not
+            // seen it. Stopping without startForeground() would make Android crash the app.
+            service.onStartCommand(Intent(app, BackgroundPlaybackService::class.java).setAction("com.example.action.BG_SHUTDOWN"), 0, 3)
+            assertEquals(BackgroundPlaybackService.NOTIFICATION_ID, shadowOf(service).lastForegroundNotificationId)
+            assertTrue(shadowOf(service).notificationShouldRemoved)
+            assertTrue(shadowOf(service).isStoppedBySelf)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
     fun `started with startForegroundService, a pause still calls startForeground once`() {
         val controller = Robolectric.buildService(BackgroundPlaybackService::class.java).create()
         val service = controller.get()

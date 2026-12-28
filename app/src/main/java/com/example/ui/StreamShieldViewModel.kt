@@ -219,6 +219,13 @@ private const val PLAYER_SWITCH_HOLD_MS = 20_000L
  * of another song (the one the page was held at) are not shown, until the song asked for plays.
  */
 private const val FALLBACK_RETURN_HOLD_MS = 15_000L
+/**
+ * The user paused (or stopped) on the way back to YouTube Music's page, before the page played the
+ * song asked for: if YouTube Music still starts it by itself (it navigated there), it is paused
+ * again, for this long after the pause at least (a page that rested can take up to
+ * BackgroundSongsRule.RETURN_START_MS), or until the way back's hold would have ended.
+ */
+private const val PAUSED_RETURN_MS = 30_000L
 /** YouTube Music songs remembered as played before the current one. */
 private const val RECENT_MUSIC_MAX = 5
 
@@ -1478,6 +1485,15 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
      */
     private var returningTo = ""
     private var returningUntil = 0L
+    /**
+     * The song the way back was bringing when the user paused or stopped ([PAUSED_RETURN_MS]):
+     * YouTube Music may still start it by itself (shield.js's pause stops only the app's own
+     * starts), and it is then paused again, the notification never "playing" in between (from the
+     * background the service could not return to the foreground). "" for none. Only while hidden:
+     * with the app in front a start may be the user's own tap in YouTube Music's page.
+     */
+    private var pausedReturnTo = ""
+    private var pausedReturnUntil = 0L
     private val _offlinePauseAtEnd = MutableStateFlow(false)
     /** The offline player stops at the end of the song (YouTube Music continues then). */
     val offlinePauseAtEnd: StateFlow<Boolean> = _offlinePauseAtEnd.asStateFlow()
@@ -1533,6 +1549,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch {
             combine(_appVisible, _isInPipMode) { visible, pip -> !visible && !pip }.distinctUntilChanged().collect { hidden ->
                 hiddenSince = if (hidden) android.os.SystemClock.elapsedRealtime() else 0L
+                // In front, a start of the song paused on the way back may be the user's own tap.
+                if (!hidden) pausedReturnTo = ""
                 if (fallbackActive && fallbackBackground) backgroundTick()
                 else if (_pageEndHold.value.isNotEmpty()) armBackgroundSongs()
             }
@@ -1682,19 +1700,40 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                 // page and the app's player, or the native video player and the page's: "playing"
                 // until the next player starts (up to 45 s on the way back while hidden) would show
                 // over the user's pause.
-                if (command == PlaybackCommand.PAUSE || command == PlaybackCommand.STOP ||
+                val pausing = command == PlaybackCommand.PAUSE || command == PlaybackCommand.STOP ||
                     (command == PlaybackCommand.TOGGLE && servicePlaying)
-                ) {
+                if (pausing) {
+                    val held = switchHold()
+                    // On the way back to YouTube Music's page: the song asked for must not play
+                    // after this pause when YouTube Music starts it by itself (onVideoState).
+                    if (returningTo.isNotEmpty() && hiddenNow()) {
+                        pausedReturnTo = returningTo
+                        pausedReturnUntil = maxOf(
+                            returningUntil, android.os.SystemClock.elapsedRealtime() + PAUSED_RETURN_MS
+                        )
+                    }
                     endReturning()
                     fallbackStartingUntil = 0L
                     playerSwitchUntil = 0L
-                    // The service follows at once: a pause from inside the app (the sleep timer,
-                    // "Still watching?") during a hold while hidden left the notification, the
-                    // foreground and the wake lock "playing" until the page's next report. A pause
-                    // from the notification has updated the service itself; this sends the same
-                    // (deduplicated by the signature). Not for STOP: the page may still report
-                    // playing, and an update would start the service the user just stopped.
-                    if (command != PlaybackCommand.STOP) syncBackgroundService(_videoState.value)
+                    // The service follows at once when a hold was what kept it "playing": a pause
+                    // from inside the app (the sleep timer, "Still watching?") during a hold while
+                    // hidden left the notification, the foreground and the wake lock "playing"
+                    // until the page's next report. Without a hold the page's paused report
+                    // follows; a re-sync from the state before it (still "playing") only ended
+                    // the autoplay gap as if the video played (resyncService never touches the gap).
+                    // A pause from the notification has updated the service itself; this sends the
+                    // same (deduplicated by the signature). Not for STOP: the page may still report
+                    // playing, and an update would start the service the user just stopped. Not
+                    // while the state is blank (just after a switch, before the next player's
+                    // first report): the notification would lose the song's name and cover.
+                    if (held && command != PlaybackCommand.STOP && _videoState.value.videoId.isNotBlank()) {
+                        resyncService()
+                    }
+                } else if (command == PlaybackCommand.PLAY || command == PlaybackCommand.TOGGLE ||
+                    command == PlaybackCommand.NEXT || command == PlaybackCommand.PREVIOUS
+                ) {
+                    // The user wants playback again: nothing more is paused for them.
+                    pausedReturnTo = ""
                 }
                 if (command == PlaybackCommand.STOP) {
                     bgSessionActive = false
@@ -1909,6 +1948,23 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun onVideoState(state: WebVideoState) {
+        if (pausedReturnTo.isNotEmpty()) {
+            when {
+                android.os.SystemClock.elapsedRealtime() >= pausedReturnUntil || !hiddenNow() -> pausedReturnTo = ""
+                state.isPlaying && state.videoId == pausedReturnTo && _playbackSource.value == PlaybackSource.WEB -> {
+                    // YouTube Music started the song the way back asked for, after the user's
+                    // pause: paused again, and shown paused (the service, out of the foreground
+                    // since the pause, could not return to it from the background). The page's
+                    // paused report follows.
+                    pausedReturnTo = ""
+                    _webPauseRequests.tryEmit(Unit)
+                    applyVideoState(state.copy(isPlaying = false, playRequested = false, pageUserPaused = true))
+                    return
+                }
+                // Something else plays (another song the user started): theirs.
+                state.isPlaying -> pausedReturnTo = ""
+            }
+        }
         if (returningUntil != 0L && _playbackSource.value == PlaybackSource.WEB) {
             val now = android.os.SystemClock.elapsedRealtime()
             when {
@@ -2361,7 +2417,38 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     // Background playback
     // ---------------------------------------------------------------------------------------
 
-    private fun syncBackgroundService(state: WebVideoState) {
+    /**
+     * A switch between players holds "playing" now (elapsed realtime): to downloaded songs or the
+     * saved songs ([fallbackStartingUntil], while the app's player has the source), back to
+     * YouTube Music's page ([returningUntil]) or from the native video player to the page's
+     * ([playerSwitchUntil]).
+     */
+    private fun switchHold(): Boolean {
+        val now = android.os.SystemClock.elapsedRealtime()
+        return (_playbackSource.value == PlaybackSource.OFFLINE && now < fallbackStartingUntil) ||
+            now < returningUntil || now < playerSwitchUntil
+    }
+
+    /**
+     * The service and the widget told again from the state held, outside a player's report: a
+     * hold ended (its time ran out, or the user paused), the autoplay gap timed out, or background
+     * play was turned on. Never
+     * changes the autoplay gap: the state may be from before the change (a pause that the page
+     * has not reported yet still says "playing", and the gap then ended as if the video played).
+     */
+    private fun resyncService() {
+        val state = _videoState.value
+        syncBackgroundService(state, fromReport = false)
+        // After the service: the widget shows what the notification does.
+        syncWidget(state)
+    }
+
+    /**
+     * Tells the playback service what [state] shows. [fromReport]: [state] is a player's report,
+     * which also starts and ends the autoplay gap; false for a state the app set itself
+     * ([resyncService], the way back's first state).
+     */
+    private fun syncBackgroundService(state: WebVideoState, fromReport: Boolean = true) {
         if (!preferences.value.backgroundPlayEnabled) {
             stopBackgroundSession()
             return
@@ -2370,14 +2457,11 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         // video plays. Skipped, the gap timed out as OVER and stayed so, and the next video's end
         // took the service out of the foreground, which Android does not let it re-enter while
         // the screen is off.
-        val holding = holdThroughAutoplayGap(state)
+        val holding = if (fromReport) holdThroughAutoplayGap(state) else gap == Gap.HOLDING
         // The native video player handed over to the page's (holdForPlayerSwitch): over once it plays.
         if (state.isPlaying) playerSwitchUntil = 0L
         // Switching to downloaded songs: no "paused" in between (see the gap below).
-        val switching = (_playbackSource.value == PlaybackSource.OFFLINE &&
-            android.os.SystemClock.elapsedRealtime() < fallbackStartingUntil) ||
-            android.os.SystemClock.elapsedRealtime() < returningUntil ||
-            android.os.SystemClock.elapsedRealtime() < playerSwitchUntil
+        val switching = switchHold()
         // A download's player that means to play stays "playing" through a seek's moment of
         // buffering (SponsorBlock skipping a song's last seconds): reported "paused", the service
         // left the foreground and, hidden, could not return; Android 17 then muted the app and cut
@@ -2549,7 +2633,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         }
         // Not during an ad (WebVideoState.adPlaying): the reported length is then the ad's and the
         // position the video's, so a mid-roll "reached the end" and started a gap that timed out.
-        if (gap == Gap.NONE && servicePlaying && !state.adPlaying && reachedEnd(state) &&
+        // Not for the user's own pause (WebVideoState.pageUserPaused) in a video's last seconds:
+        // nothing comes after it, and the hold showed "playing" for 30 s over the pause.
+        if (gap == Gap.NONE && servicePlaying && !state.adPlaying && !state.pageUserPaused && reachedEnd(state) &&
             _playbackSource.value == PlaybackSource.WEB &&
             (!_appVisible.value || _isInPipMode.value)
         ) {
@@ -2561,7 +2647,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                 gapJob = null   // this job: endAutoplayGap must not cancel it
                 if (gap == Gap.HOLDING) {
                     endAutoplayGap(GapEnd.TIMEOUT)
-                    syncBackgroundService(_videoState.value)
+                    resyncService()
                 }
             }
         }
@@ -2717,7 +2803,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch {
             prefsRepo.setBackgroundPlayEnabled(enabled)
             if (enabled) {
-                syncBackgroundService(_videoState.value)
+                resyncService()
             } else {
                 stopBackgroundSession()
             }
@@ -2741,7 +2827,19 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
      * not let the service back into the foreground from the background).
      */
     fun holdForPlayerSwitch() {
-        if (servicePlaying) playerSwitchUntil = android.os.SystemClock.elapsedRealtime() + PLAYER_SWITCH_HOLD_MS
+        if (!servicePlaying) return
+        val until = android.os.SystemClock.elapsedRealtime() + PLAYER_SWITCH_HOLD_MS
+        playerSwitchUntil = until
+        // Run out (the page never played, and may report nothing more: an error page, a stalled
+        // load): the service follows the page's state, as the other holds do when theirs ends.
+        // Otherwise it stayed "playing", in the foreground with the wake lock, for hours.
+        viewModelScope.launch {
+            delay(PLAYER_SWITCH_HOLD_MS)
+            if (playerSwitchUntil == until) {
+                playerSwitchUntil = 0L
+                resyncService()
+            }
+        }
     }
 
     private var playerSwitchUntil = 0L
@@ -4041,11 +4139,15 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     /** Follows playback for the switch to downloaded songs and back, and for the up-next cache. */
     private fun trackForFallback(state: WebVideoState) {
         if (_playbackSource.value == PlaybackSource.OFFLINE) {
-            if (!fallbackActive) return
-            if (fallbackBackground) {
+            if (fallbackActive && fallbackBackground) {
                 trackBackgroundSongs(state)
                 return
             }
+            // The user's own download, or downloaded songs standing in: YouTube Music's song no
+            // longer plays (it may never report its pause), so its 30 s stop counting
+            // (UpNextRule); the saved songs played in the background count as its songs do.
+            listenClock.stop(System.currentTimeMillis())
+            if (!fallbackActive) return
             if (state.isPlaying && state.videoId.isNotBlank()) {
                 fallbackPlayed.add(state.videoId)
                 fallbackStartingUntil = 0L
@@ -4058,6 +4160,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         if (endOfArmedSong(state) && startBackgroundSongs(state)) return
         if (!state.isMusicPage || state.videoId.isBlank()) {
             notPlayingSince = 0L
+            // A video took the page: the song's time stops (it never reported its pause). Not for
+            // a blank report (between two songs), after which the same song may go on unreported.
+            if (state.videoId.isNotBlank()) listenClock.stop(System.currentTimeMillis())
             return
         }
         val now = System.currentTimeMillis()
@@ -4214,7 +4319,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
                 delay(FALLBACK_START_HOLD_MS)
                 if (fallbackStartingUntil != 0L) {
                     fallbackStartingUntil = 0L
-                    syncBackgroundService(_videoState.value)
+                    resyncService()
                 }
             }
         }
@@ -4328,8 +4433,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     ) {
         returningTo = shown.videoId
         returningUntil = android.os.SystemClock.elapsedRealtime() + holdMs
+        pausedReturnTo = ""
         _videoState.value = shown
-        syncBackgroundService(shown)
+        syncBackgroundService(shown, fromReport = false)
         syncWidget(shown)
         if (wasExpanded) {
             _currentTab.value = AppTab.MUSIC
@@ -4347,7 +4453,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             delay(holdMs)
             if (returningUntil != 0L && android.os.SystemClock.elapsedRealtime() >= returningUntil) {
                 endReturning()
-                syncBackgroundService(_videoState.value)
+                resyncService()
             }
         }
     }
@@ -4516,7 +4622,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             delay(FALLBACK_START_HOLD_MS)
             if (fallbackStartingUntil != 0L) {
                 fallbackStartingUntil = 0L
-                syncBackgroundService(_videoState.value)
+                resyncService()
             }
         }
         return true
@@ -4556,10 +4662,12 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         if (_offlinePauseAtEnd.value != pauseAtEnd) _offlinePauseAtEnd.value = pauseAtEnd
         if (++fallbackTicks % 15 == 0) refreshUpNext()
         topUpBackgroundList()
-        // The last listed song nears its end: the page wakes, so the way back starts on a running page.
+        // The last listed song nears its end: the page wakes, so the way back starts on a running
+        // page. Only while the app's player means to play (a seek's buffering counts).
         val state = _videoState.value
         val wake = BackgroundSongsRule.wakePage(
-            hidden, state.videoId.isNotBlank() && state.videoId == backgroundListed.lastOrNull(), leftMsOf(state)
+            hidden, state.videoId.isNotBlank() && state.videoId == backgroundListed.lastOrNull(), leftMsOf(state),
+            playing = state.isPlaying || state.playRequested
         )
         if (_playerPageWake.value != wake) _playerPageWake.value = wake
     }

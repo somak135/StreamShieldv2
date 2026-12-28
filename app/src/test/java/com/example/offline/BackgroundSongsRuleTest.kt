@@ -102,11 +102,13 @@ class BackgroundSongsRuleTest {
         assertTrue(BackgroundSongsRule.prepareNow(BackgroundSongsRule.PREPARE_AHEAD_MS))
         // The length not known: made ready at once (as before).
         assertTrue(BackgroundSongsRule.prepareNow(null))
-        assertTrue(BackgroundSongsRule.wakePage(hidden = true, onLastListed = true, leftMs = 8_000L))
-        assertFalse(BackgroundSongsRule.wakePage(hidden = true, onLastListed = true, leftMs = 30_000L))
-        assertFalse(BackgroundSongsRule.wakePage(hidden = true, onLastListed = false, leftMs = 8_000L))
-        assertFalse(BackgroundSongsRule.wakePage(hidden = false, onLastListed = true, leftMs = 8_000L))
-        assertFalse(BackgroundSongsRule.wakePage(hidden = true, onLastListed = true, leftMs = null))
+        assertTrue(BackgroundSongsRule.wakePage(hidden = true, onLastListed = true, leftMs = 8_000L, playing = true))
+        assertFalse(BackgroundSongsRule.wakePage(hidden = true, onLastListed = true, leftMs = 30_000L, playing = true))
+        assertFalse(BackgroundSongsRule.wakePage(hidden = true, onLastListed = false, leftMs = 8_000L, playing = true))
+        assertFalse(BackgroundSongsRule.wakePage(hidden = false, onLastListed = true, leftMs = 8_000L, playing = true))
+        assertFalse(BackgroundSongsRule.wakePage(hidden = true, onLastListed = true, leftMs = null, playing = true))
+        // Paused near the end: the time left stands still, and the page is not woken for the pause.
+        assertFalse(BackgroundSongsRule.wakePage(hidden = true, onLastListed = true, leftMs = 8_000L, playing = false))
     }
 
     @Test

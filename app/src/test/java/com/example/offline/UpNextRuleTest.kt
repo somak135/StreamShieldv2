@@ -52,6 +52,22 @@ class UpNextRuleTest {
     }
 
     @Test
+    fun anotherPlayerStopsTheClock() {
+        val c = ListenClock()
+        c.note("a", playing = true, now = 0)
+        // A video took the page (the song never reported its pause): its time stops here.
+        c.stop(now = 5_000)
+        assertEquals(5_000, c.heardMs("a", 185_000))
+        // The same song playing again counts from then, not from before the video.
+        c.note("a", playing = true, now = 185_000)
+        assertEquals(15_000, c.heardMs("a", 195_000))
+        // Stopping while not playing changes nothing.
+        c.note("a", playing = false, now = 195_000)
+        c.stop(now = 300_000)
+        assertEquals(15_000, c.heardMs("a", 300_000))
+    }
+
+    @Test
     fun blankIdsAreIgnored() {
         val c = ListenClock()
         c.note("a", playing = true, now = 0)

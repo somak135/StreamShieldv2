@@ -35,6 +35,7 @@ import androidx.webkit.WebViewFeature
 import com.example.BuildConfig
 import com.example.data.ResumeRule
 import com.example.data.ShareLinkRule
+import com.example.data.ShieldPreferencesState
 import com.example.data.WebVideoState
 import com.example.data.extractYouTubeVideoId
 import com.example.data.isYouTubeBrowsePage
@@ -1233,11 +1234,8 @@ class BrowserController(
                 combine(
                     viewModel.pagePreferences, viewModel.isInPipMode, viewModel.appVisible, viewModel.playerPullMode, viewModel.playerPageCovered
                 ) { prefs, pip, visible, pull, covered ->
-                    { hold: Boolean, endHold: String, queued: Boolean, quality: String, full: Boolean, nativeVideo: String ->
-                        AdBlockShieldEngine.configJson(
-                            prefs, pip, appVisible = visible, pull = pull, pageShown = !covered, hold = hold,
-                            appQueue = queued, quality = quality, pageFull = full, endHold = endHold, nativeVideo = nativeVideo
-                        )
+                    { source: PlaybackSource, endHold: String, queued: Boolean, quality: String, full: Boolean, nativeVideo: String ->
+                        playerConfigJson(prefs, pip, visible, pull, covered, source, endHold, queued, quality, full, nativeVideo)
                     }
                 },
                 // Downloaded songs playing in the page's place: the page stays silent (see shield.js).
@@ -1253,7 +1251,7 @@ class BrowserController(
                 // Shown full size (not the floating card or under the mini-player): chips on the video.
                 viewModel.playerPageFull
             ) { json, (source, endHold, nativeId), queued, quality, full ->
-                json(source == PlaybackSource.OFFLINE, endHold, queued, quality, full, nativeId.orEmpty())
+                json(source, endHold, queued, quality, full, nativeId.orEmpty())
             }
                 .distinctUntilChanged().collect { pushConfig(it) }
         }
@@ -1342,19 +1340,37 @@ class BrowserController(
     // Page script plumbing
     // -------------------------------------------------------------------------------------------
 
-    private fun currentConfigJson(): String =
-        AdBlockShieldEngine.configJson(
-            viewModel.preferences.value,
-            viewModel.isInPipMode.value,
-            appVisible = viewModel.appVisible.value,
-            pull = viewModel.playerPullMode.value,
-            pageShown = !viewModel.playerPageCovered.value,
-            hold = viewModel.playbackSource.value == PlaybackSource.OFFLINE,
-            appQueue = viewModel.playQueue.value.isNotEmpty(),
-            quality = viewModel.pageQuality.value,
-            pageFull = viewModel.playerPageFull.value,
-            nativeVideo = _nativeVideo.value.orEmpty()
-        )
+    /**
+     * The player page's config from every input it has. One function, every parameter required,
+     * for both the collector that follows the inputs and [currentConfigJson]: the latter once left
+     * out `endHold`, and each default push (document start, a page load, the PiP echo) then told
+     * the page that no song was armed, so YouTube Music moved on at the armed song's end while the
+     * app's player also started.
+     */
+    private fun playerConfigJson(
+        prefs: ShieldPreferencesState, pip: Boolean, visible: Boolean, pull: String, covered: Boolean,
+        source: PlaybackSource, endHold: String, queued: Boolean, quality: String, full: Boolean, nativeVideo: String
+    ): String = AdBlockShieldEngine.configJson(
+        prefs, pip, appVisible = visible, pull = pull, pageShown = !covered,
+        // Downloaded songs playing in the page's place: the page stays silent (see shield.js).
+        hold = source == PlaybackSource.OFFLINE,
+        appQueue = queued, quality = quality, pageFull = full, endHold = endHold, nativeVideo = nativeVideo
+    )
+
+    /** The config now, for a push that is not the collector's (the same as its last, see [playerConfigJson]). */
+    private fun currentConfigJson(): String = playerConfigJson(
+        viewModel.preferences.value,
+        viewModel.isInPipMode.value,
+        viewModel.appVisible.value,
+        viewModel.playerPullMode.value,
+        viewModel.playerPageCovered.value,
+        viewModel.playbackSource.value,
+        viewModel.pageEndHold.value,
+        viewModel.playQueue.value.isNotEmpty(),
+        viewModel.pageQuality.value,
+        viewModel.playerPageFull.value,
+        _nativeVideo.value.orEmpty()
+    )
 
     private fun pushConfig(json: String = currentConfigJson()) {
         if (destroyed) return

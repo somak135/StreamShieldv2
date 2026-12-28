@@ -135,8 +135,16 @@ class BackgroundPlaybackService : Service() {
                 // the command itself drew nothing (next, previous); render() does it.
                 if (intent.getBooleanExtra(EXTRA_FOREGROUND, false) && !isForeground && intent.action != ACTION_STOP) render()
             }
-            // May arrive right after startForegroundService(): shutdown() honours that contract first.
-            ACTION_SHUTDOWN -> shutdown()
+            ACTION_SHUTDOWN -> {
+                // May arrive right after startForegroundService(): honour that contract first.
+                // Not only when owed ([foregroundOwed] knows the starts delivered so far): an
+                // update sent with startForegroundService() after this shutdown but before it was
+                // delivered is owed too, and stopping first makes Android crash the app. Out of
+                // the foreground and hidden, Android only refuses the call (caught), and the
+                // notification goes with the service.
+                if (!isForeground) startForegroundSafely(buildNotification())
+                shutdown()
+            }
             else -> {
                 // Restarted by the system with no state (the WebView is gone): nothing to control.
                 startForegroundSafely(buildNotification())
