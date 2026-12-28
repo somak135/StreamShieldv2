@@ -1903,19 +1903,43 @@ installs on a phone over USB.
     SurfaceView does not follow the scaled page).
   - **Shown again by Back.** A video the app let go without a fallback (another one tapped in the
     page or opened by the app; `nativeLetGo(id, sec)` tells the page where) keeps its stripped
-    response in YouTube's cache; shown again by Back or the page's history with no fresh response
-    (a fresh one with streams clears the mark, `noteNativeKept`), shield.js `reviveStripped` has
-    its player `loadVideoById` it there after 1.2 s (heartbeat; once).
+    response in YouTube's cache; shown again by Back or the page's history with no fresh response,
+    shield.js `reviveStripped` has its player `loadVideoById` it there after 1.2 s (heartbeat;
+    once). Usually YouTube fetches a fresh response instead (with its streams), and its player
+    then started from 0:00 (4702 test, 27 Dec 2026); `noteNativeKept` clears the mark and sets a
+    `pendingSeek` to the let-go point (`afterLoad`, as a tapped video's resume; not when the address
+    names a time). `internals.nativeStrip()` shows `revived`, `resumed`, `letGo` and the seek.
   - **Fallback** (`NativeFallbackRule`): extraction error or timeout, live, no fitting streams, a
-    player error (HTTP 403/410, decoder) or waiting for data over 8 s with the network up: the
+    player error (HTTP 403/410, decoder) or waiting for data over 8 s with the network up for 8 s
+    (`onlineForMs`: a wait that began offline once gave up the moment the network came back): the
     strip is cleared first (`pushConfig`), then shield.js `nativeFallback(id, sec)` has the page's
-    player `loadVideoById` at that point ('later' when the page never stripped it: its response
-    comes whole; 'no' loads `watch?v=&t=`), and `holdForPlayerSwitch` keeps the notification
-    "playing" up to 20 s. The handover point is the native position only when the native player
-    had this video's streams, else the open's (or a later asked) time (`handoverSec`); until the
-    page reports a position at or past it (10 s steps while playing), at most 20 s, its reports of
-    that video are dropped (`NativeHandover`), so history and the play log never take a rewind to
-    0. Live: 0.3 s to playing for Big Buck Bunny, 12.8 s for a video with a scheduled pre-roll
+    player `loadVideoById` at that point and sets a `pendingSeek` there ('later' when the page
+    never stripped it: its response comes whole; 'no' loads `watch?v=&t=`), and
+    `holdForPlayerSwitch` keeps the notification "playing" up to 20 s. The handover point is the
+    native position only when the native player had this video's streams, else the open's (or a
+    later asked) time (`handoverSec`).
+  - **No network is not a fallback** (`NativeNetworkRule`, 4702 test: a fallback while offline
+    left m.youtube's player on "An error occurred" for good, or played from 0:02 instead of 3:07
+    once the network was back). A network error (not an HTTP status) while `NetworkMonitor` is
+    offline keeps the video native and waiting (reported "playing", `stallAt`; the player idle);
+    when the network is back it prepares again where it was (Media3 keeps the position), or after
+    more than 5 minutes offline hands over (now with a network). Online, 3 tries 2, 4 and 8 s
+    apart, then the page. An extraction that fails offline waits the same way and extracts again.
+    A fallback for another cause while offline waits for the network before the page is asked
+    (`nativeHandoverWaiting`). `NativeVideoPlayer.networkWait` says "offline" / "retry".
+  - **After the handover** (`NativeHandover`, `NativeHandoverWatch`): the page's reports of the
+    video below the point are dropped for 20 s, then passed with the position raised to the point,
+    with no time limit, so History, Continue, RecLog and the play log never take a rewind; it ends
+    when the page reaches the point, the user seeks (the app's seekTo / previous, or a seek on the
+    page's player within 3 s of a trusted touch on it: shield.js `nativeHand.userSeek`), or another
+    video is opened. The app also asks the page every 3 s (`nativeHandoverState(id)`: playing /
+    paused with its time, loading, stuck = no media and YouTube's error, no player response or the
+    stripped one, gone): stuck after 8 s or loading after 25 s loads the page again at the point
+    (`watch?v=&t=`, once, never offline); playing or paused more than 10 s before the point is
+    sought there once; the watch ends at the point, on the user's seek, another video or after 2
+    minutes. Logcat: `... waits for the network`, `tries again in`, `network back after`, `the
+    page's player has no video (...), loaded again at Ns`, `sought to Ns`.
+    Live: 0.3 s to playing for Big Buck Bunny, 12.8 s for a video with a scheduled pre-roll
     (probably the SABR backoff after a stripped pre-roll, see "Slow video starts"; not checked).
   - Diagnostics: "Native video: N played, M fell back (causes)" and the last open
     (`NativeVideoStats`); logcat `Native video: <id> ...` (formats, streams and first-frame times,

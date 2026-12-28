@@ -77,12 +77,30 @@ class NativePlaybackRuleTest {
     }
 
     @Test
-    fun handoverEndsAfterItsLimit() {
+    fun handoverNeverLetsARewindThrough() {
+        // 4702 test: the page played from 0:02 after a handover at 3:07, and History took 0:50.
+        val h = NativeHandover()
+        h.begin("nativeVid01", 187, now = 0L)
+        assertEquals(NativeHandover.Verdict.DROP, h.judge("nativeVid01", 0, NativeHandover.HOLD_MS - 1))
+        // After the first hold the page's reports go to the app (its playing state), at the point.
+        assertEquals(NativeHandover.Verdict.RAISE, h.judge("nativeVid01", 50, NativeHandover.HOLD_MS))
+        assertEquals(NativeHandover.Verdict.RAISE, h.judge("nativeVid01", 120, 10 * 60_000L))
+        assertTrue(h.passes("nativeVid01", 120, 10 * 60_000L))
+        assertEquals(187, h.pointSec)
+        assertEquals("nativeVid01", h.holding)
+        // At the point (10 s steps): over, and later lower positions are the user's own.
+        assertEquals(NativeHandover.Verdict.PASS, h.judge("nativeVid01", 180, 11 * 60_000L))
+        assertNull(h.holding)
+        assertEquals(0, h.pointSec)
+        assertEquals(NativeHandover.Verdict.PASS, h.judge("nativeVid01", 30, 11 * 60_000L))
+    }
+
+    @Test
+    fun handoverEndsWhenTheUserSeeks() {
         val h = NativeHandover()
         h.begin("nativeVid01", 300, now = 0L)
-        assertFalse(h.passes("nativeVid01", 0, NativeHandover.HOLD_MS - 1))
-        assertTrue(h.passes("nativeVid01", 0, NativeHandover.HOLD_MS))
-        assertNull(h.holding)
+        h.clear()
+        assertEquals(NativeHandover.Verdict.PASS, h.judge("nativeVid01", 40, NativeHandover.HOLD_MS + 1))
     }
 
     @Test

@@ -108,10 +108,13 @@ object NativeFallbackRule {
      * True when playback has waited for data since [waitingSince] (ms; 0: not waiting) for
      * longer than [STALL_MS] while the phone has a network: the native path is not getting the
      * video (a refused or cut stream), so the page tries. Offline the wait goes on: the page could
-     * not do better, and ExoPlayer goes on by itself when the connection is back.
+     * not do better, and ExoPlayer goes on by itself when the connection is back. [onlineForMs]:
+     * how long the network has been up; the wait counts only from then (a wait that began offline
+     * gave up the moment the network came back, before ExoPlayer could fetch anything; the 4702
+     * test, 27 Dec 2026).
      */
-    fun stalled(waitingSince: Long, now: Long, online: Boolean): Boolean =
-        waitingSince > 0L && online && now - waitingSince > STALL_MS
+    fun stalled(waitingSince: Long, now: Long, online: Boolean, onlineForMs: Long = Long.MAX_VALUE): Boolean =
+        waitingSince > 0L && online && now - waitingSince > STALL_MS && onlineForMs > STALL_MS
 
     /** The cause of a player error for Diagnostics ("HTTP 403", "decoder", "network", ...). */
     fun errorCause(kind: ErrorKind, httpStatus: Int = 0): String = when (kind) {
@@ -204,21 +207,35 @@ object NativePlaybackRule {
 }
 
 /**
- * The page's reports right after a fallback (review of Stage 0, finding 7). Until the page's
- * player has loaded the video at the handover point (loadVideoById, up to ~13 s with a pre-roll
- * scheduled), its reports of that video can say "position 0, not playing": history, the play log
- * and the interruption flags would then take a rewind to 0 or a second start. So those reports are
- * dropped until the page reports a position at or past the handover point (in the page's 10 s
- * steps while playing), at most [HOLD_MS]; the notification stays "playing" meanwhile
- * (StreamShieldViewModel.holdForPlayerSwitch). Main thread only.
+ * The page's reports right after a fallback (review of Stage 0, finding 7; no time limit since the
+ * 4702 test, 27 Dec 2026, where a page that played from 0:02 overwrote History's 3:07 with 0:50).
+ * Until the page's player has the video at the handover point (loadVideoById, up to ~13 s with a
+ * pre-roll scheduled, longer on a bad connection), its reports of that video can say "position 0,
+ * not playing": history, Continue, the recommendation log, the play log and the interruption flags
+ * would then take a rewind or a second start. So:
+ * - for the first [HOLD_MS] those reports are dropped ([Verdict.DROP]); the notification stays
+ *   "playing" meanwhile (StreamShieldViewModel.holdForPlayerSwitch);
+ * - after that they go to the app with the position raised to the handover point
+ *   ([Verdict.RAISE]): the app follows the page's playing state, but a lower position never
+ *   overwrites the stored one, however long the page takes;
+ * - it ends when the page reports a position at or past the point (in the page's 10 s steps
+ *   while playing), when the user seeks (the page's player touched and sought, or the app's own
+ *   seek: [clear]), or when another video is opened or handed over.
+ * Main thread only.
  */
 class NativeHandover {
+    /** What happens to one of the page's reports. */
+    enum class Verdict { PASS, DROP, RAISE }
+
     private var videoId: String? = null
     private var atSec = 0
-    private var until = 0L
+    private var since = 0L
 
     /** Held now (for tests and Diagnostics). */
     val holding: String? get() = videoId
+
+    /** The handover point of the video held (seconds; 0: none). */
+    val pointSec: Int get() = if (videoId != null) atSec else 0
 
     /** [id] was handed to the page's player at [atSec] (nothing is held for a start at 0). */
     fun begin(id: String, atSec: Int, now: Long) {
@@ -228,34 +245,140 @@ class NativeHandover {
         }
         videoId = id
         this.atSec = atSec
-        until = now + HOLD_MS
+        since = now
     }
 
+    /** Over: reached, the user sought, or another video. */
     fun clear() {
         videoId = null
         atSec = 0
-        until = 0L
+        since = 0L
     }
 
-    /** Whether the page's report of [reportedId] at [positionSec] goes to the app (false: dropped). */
-    fun passes(reportedId: String, positionSec: Int, now: Long): Boolean {
-        val held = videoId ?: return true
-        if (now >= until) {
-            clear()
-            return true
-        }
-        if (reportedId != held) return true
+    /** What to do with the page's report of [reportedId] at [positionSec] (RAISE: pass it at [pointSec]). */
+    fun judge(reportedId: String, positionSec: Int, now: Long): Verdict {
+        val held = videoId ?: return Verdict.PASS
+        if (reportedId != held) return Verdict.PASS
         // The page reports positions in 10 s steps while playing (floor), exactly while paused.
         if (positionSec >= atSec / 10 * 10) {
             clear()
-            return true
+            return Verdict.PASS
         }
-        return false
+        return if (now - since < HOLD_MS) Verdict.DROP else Verdict.RAISE
     }
 
+    /** Whether the page's report goes to the app at all (false: dropped). */
+    fun passes(reportedId: String, positionSec: Int, now: Long): Boolean = judge(reportedId, positionSec, now) != Verdict.DROP
+
     companion object {
-        /** The longest the page's reports are held back after a fallback (ms). */
+        /** The page's reports of the video are dropped this long after a fallback, then raised (ms). */
         const val HOLD_MS = 20_000L
+    }
+}
+
+/**
+ * A network error of the native player (no answer, a connection cut or not made; not an HTTP
+ * status such as 403, where an answer came and the page's own client may get the video). Found in
+ * the 4702 test (27 Dec 2026): with no connection the player gave up after ~17 s and handed the
+ * video to the page's player, which loaded it offline and was left on YouTube's "An error
+ * occurred", or played it from the start once the network came back. Now the native player keeps
+ * the video and waits: offline, until the network is back (NetworkMonitor); online, it tries
+ * again [RETRIES] times after [retryDelayMs] (2, 4 and 8 s: just after a connection comes back,
+ * names and connections may still fail). Offline longer than [WAIT_MAX_MS] (as an in-page open
+ * waits for the network: InPageOpenFallback, PageLoadRetry), the video goes to the page's player
+ * once the network is back, never while offline. A failed extraction waits for the network the
+ * same way. Pure; tested on the JVM.
+ */
+object NativeNetworkRule {
+    enum class Action { WAIT_FOR_NETWORK, RETRY, FALL_BACK }
+
+    /** Tries again while online after network errors, before the page's player takes over. */
+    const val RETRIES = 3
+
+    /** The first try again waits this long (ms), each next one twice as long. */
+    const val RETRY_BASE_MS = 2_000L
+
+    /** Offline longer than this, the page's player takes over once the network is back (ms). */
+    const val WAIT_MAX_MS = 5 * 60_000L
+
+    /** After a player error ([networkKind]: a network error, not an HTTP status or a decoder). */
+    fun afterError(networkKind: Boolean, online: Boolean, retries: Int): Action = when {
+        !networkKind -> Action.FALL_BACK
+        !online -> Action.WAIT_FOR_NETWORK
+        retries < RETRIES -> Action.RETRY
+        else -> Action.FALL_BACK
+    }
+
+    /** After a failed or slow extraction: offline it waits for the network, online the page tries. */
+    fun afterExtractionFailed(online: Boolean): Action = if (online) Action.FALL_BACK else Action.WAIT_FOR_NETWORK
+
+    /** The wait before try number [retries] + 1 (ms). */
+    fun retryDelayMs(retries: Int): Long = RETRY_BASE_MS shl retries.coerceIn(0, 4)
+
+    /** The network is back after [offlineMs] of waiting: try again, or hand over after a long wait. */
+    fun onNetworkBack(offlineMs: Long): Action = if (offlineMs > WAIT_MAX_MS) Action.FALL_BACK else Action.RETRY
+}
+
+/**
+ * After a fallback, the app looks at the page's player until it plays the video at the handover
+ * point (BrowserController's handover watch; 4702 test, 27 Dec 2026: after a handover just as the
+ * network came back, m.youtube's player was left on "An error occurred" for good: no media, state
+ * -1, no player response; loadVideoById did not take on a page whose address had `&t=`). The page
+ * answers what its player does ([Page], shield.js `nativeHandoverState`); then:
+ * - another video shown: the watch ends;
+ * - the user touched the player and sought: the user's position wins (the report guard ends);
+ * - the video at or past the point (within [NEAR_S]): done;
+ * - after [WATCH_MAX_MS]: the watch ends (the report guard stays);
+ * - the video playing or paused well before the point: sought there, once;
+ * - offline: it waits (nothing is reloaded without a network);
+ * - no media (an error, nothing loaded) after [STUCK_AFTER_MS], or still loading after
+ *   [LOADING_MAX_MS]: the page is loaded again at the point (`&t=`, as InPageOpenFallback does),
+ *   once.
+ * Pure; tested on the JVM.
+ */
+object NativeHandoverWatch {
+    enum class Action { WAIT, DONE, USER, SEEK, RELOAD, STOP }
+
+    /** What the page's player does with the video handed over. */
+    enum class Page { PLAYING, PAUSED, LOADING, STUCK, GONE }
+
+    /** Looked at this often (ms). */
+    const val CHECK_MS = 3_000L
+
+    /** No media this long after the handover: the page is loaded again (ms). */
+    const val STUCK_AFTER_MS = 8_000L
+
+    /** Still loading this long (a stripped pre-roll's backoff alone takes ~13 s): loaded again (ms). */
+    const val LOADING_MAX_MS = 25_000L
+
+    /** The watch ends after this long (ms). */
+    const val WATCH_MAX_MS = 120_000L
+
+    /** Within this of the point counts as there (s; the page's reports come in 10 s steps). */
+    const val NEAR_S = 10
+
+    fun decide(
+        page: Page, positionSec: Int, pointSec: Int, userSought: Boolean, sinceMs: Long,
+        online: Boolean, sought: Boolean, reloaded: Boolean
+    ): Action = when {
+        page == Page.GONE -> Action.STOP
+        userSought -> Action.USER
+        (page == Page.PLAYING || page == Page.PAUSED) && positionSec >= pointSec - NEAR_S -> Action.DONE
+        sinceMs >= WATCH_MAX_MS -> Action.STOP
+        page == Page.PLAYING || page == Page.PAUSED -> if (sought) Action.WAIT else Action.SEEK
+        !online || reloaded -> Action.WAIT
+        page == Page.STUCK && sinceMs >= STUCK_AFTER_MS -> Action.RELOAD
+        page == Page.LOADING && sinceMs >= LOADING_MAX_MS -> Action.RELOAD
+        else -> Action.WAIT
+    }
+
+    /** The page's word ('playing', 'paused', 'loading', 'stuck', 'gone'); anything else: loading. */
+    fun pageOf(word: String): Page = when (word) {
+        "playing" -> Page.PLAYING
+        "paused" -> Page.PAUSED
+        "stuck" -> Page.STUCK
+        "gone" -> Page.GONE
+        else -> Page.LOADING
     }
 }
 

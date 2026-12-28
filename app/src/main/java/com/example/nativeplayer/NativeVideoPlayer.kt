@@ -59,7 +59,10 @@ import kotlin.math.abs
  * work as for the page's player, and routes the app's play / pause / seek here while it is
  * active. When it cannot play (extraction failed, a live stream, no fitting streams, a player
  * error, or waiting for data over [NativeFallbackRule.STALL_MS] with the network up), it stops
- * and tells [host], which hands the video to the page's player at the same point.
+ * and tells [host], which hands the video to the page's player at the same point. A network error
+ * (or an extraction that failed offline) is not such a case: the video stays and waits for the
+ * network, or tries again a few times while online ([NativeNetworkRule]); a page with no network
+ * could not play it either.
  *
  * It reports "playing" as the page does (asked to play, playing or waiting for data:
  * [NativePlaybackRule]); toggles go by the wanted state. While the app is out of sight (not PiP)
@@ -91,8 +94,11 @@ class NativeVideoPlayer(
         /** Read when the streams are picked. */
         fun quality(): Triple<VideoQuality, VideoQuality, NetworkKind>
 
-        /** The phone has a working network now (the stall watchdog). */
+        /** The phone has a working network now (the stall watchdog, the wait for the network). */
         fun online(): Boolean
+
+        /** How long the network has been up (ms; 0 while offline): the stall watchdog counts from then. */
+        fun onlineForMs(): Long
 
         /** The playback speed set in the app, read live. */
         fun speed(): Float
@@ -152,6 +158,19 @@ class NativeVideoPlayer(
     private var anchorAt = 0L
     private var anchorRate = 0f
     private var endReported = false
+    /**
+     * Held after a network error or an extraction that failed offline ([NativeNetworkRule];
+     * elapsed realtime; 0: not held): the video stays here, reported as waiting, instead of going
+     * to a page that has no network either.
+     */
+    private var netHeldSince = 0L
+    /** Held until the network is back ([onNetworkBack]); else a try again is due ([netRetry]). */
+    private var netOffline = false
+    /** Tries again while online since it last played ([NativeNetworkRule.RETRIES]). */
+    private var netRetries = 0
+    /** What failed was the extraction: the streams are fetched again. */
+    private var netExtraction = false
+    private val netRetry = Runnable { retryNow() }
 
     val active: Boolean get() = videoId != null
 
@@ -271,7 +290,8 @@ class NativeVideoPlayer(
             if (events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) || events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED)) {
                 val waiting = player.playbackState == Player.STATE_BUFFERING && player.playWhenReady
                 if (waiting && waitingSince == 0L) waitingSince = System.currentTimeMillis()
-                if (!waiting) waitingSince = 0L
+                // Held for the network (the player idle after its error): still waiting.
+                if (!waiting && netHeldSince == 0L) waitingSince = 0L
             }
             if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) && plan != null) {
                 // Kept in step: Media3 itself pauses on headphones unplugged or a lost audio focus.
@@ -279,7 +299,14 @@ class NativeVideoPlayer(
             }
             if (events.containsAny(Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED)) scheduleTick()
             if (events.containsAny(*ANCHOR_EVENTS)) scheduleSponsorCheck()
-            if (events.contains(Player.EVENT_IS_PLAYING_CHANGED) && player.isPlaying) everPlayed = true
+            if (events.contains(Player.EVENT_IS_PLAYING_CHANGED) && player.isPlaying) {
+                everPlayed = true
+                // Playing again after a network error: the wait is over, and so are its tries.
+                if (netHeldSince != 0L) Log.i(TAG, "Native video: $videoId plays again after ${seconds(SystemClock.elapsedRealtime() - netHeldSince)} without data")
+                netHeldSince = 0L
+                netOffline = false
+                netRetries = 0
+            }
             if (events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) && player.playbackState == Player.STATE_ENDED && !endReported) {
                 endReported = true
                 videoId?.let { id -> handler.post { if (videoId == id) host.onNativeEnded(id) } }
@@ -303,8 +330,96 @@ class NativeVideoPlayer(
 
         override fun onPlayerError(error: PlaybackException) {
             val id = videoId ?: return
-            fallBack(id, errorCause(error))
+            val cause = errorCause(error)
+            when (NativeNetworkRule.afterError(cause == NETWORK_CAUSE, host.online(), netRetries)) {
+                NativeNetworkRule.Action.WAIT_FOR_NETWORK -> holdForNetwork(id, cause, extraction = false)
+                NativeNetworkRule.Action.RETRY -> retryLater(id, cause)
+                NativeNetworkRule.Action.FALL_BACK -> fallBack(id, cause)
+            }
         }
+    }
+
+    // ---- network errors (NativeNetworkRule): the video waits here instead of going to the page ----
+
+    /** Offline: the video stays, reported as waiting, until the network is back ([onNetworkBack]). */
+    private fun holdForNetwork(id: String, cause: String, extraction: Boolean) {
+        handler.removeCallbacks(netRetry)
+        if (netHeldSince == 0L) netHeldSince = SystemClock.elapsedRealtime()
+        netOffline = true
+        netExtraction = extraction
+        if (waitingSince == 0L) waitingSince = System.currentTimeMillis()
+        Log.i(TAG, "Native video: $id waits for the network ($cause)")
+        host.onNativeChanged()
+    }
+
+    /** Online: tries again after [NativeNetworkRule.retryDelayMs]. */
+    private fun retryLater(id: String, cause: String) {
+        handler.removeCallbacks(netRetry)
+        if (netHeldSince == 0L) netHeldSince = SystemClock.elapsedRealtime()
+        netOffline = false
+        val delay = NativeNetworkRule.retryDelayMs(netRetries)
+        netRetries++
+        if (waitingSince == 0L) waitingSince = System.currentTimeMillis()
+        Log.i(TAG, "Native video: $id tries again in ${seconds(delay)} ($cause, try $netRetries of ${NativeNetworkRule.RETRIES})")
+        handler.postDelayed(netRetry, delay)
+        host.onNativeChanged()
+    }
+
+    /** The try again: the streams fetched again, or the player prepared again where it was. */
+    private fun retryNow() {
+        val id = videoId ?: return
+        if (netHeldSince == 0L) return
+        handler.removeCallbacks(netRetry)
+        // Gone offline meanwhile: waits for the network instead.
+        if (!host.online()) {
+            netOffline = true
+            return
+        }
+        netOffline = false
+        // The stall watchdog counts from this try.
+        waitingSince = System.currentTimeMillis()
+        if (netExtraction) {
+            netExtraction = false
+            extract(id)
+            return
+        }
+        val p = playerOrNull ?: return
+        if (plan == null) return
+        // Media3 keeps the position after an error: prepare goes on from there.
+        endReported = false
+        p.prepare()
+        p.playWhenReady = wantPlay
+        scheduleTick()
+        host.onNativeChanged()
+    }
+
+    /**
+     * The network is back (BrowserController, NetworkMonitor): a video held for it tries again, or
+     * after a long wait ([NativeNetworkRule.WAIT_MAX_MS]) goes to the page's player, now that the
+     * page can load it.
+     */
+    fun onNetworkBack() {
+        val id = videoId ?: return
+        if (netHeldSince == 0L || !netOffline) return
+        val offlineMs = SystemClock.elapsedRealtime() - netHeldSince
+        when (NativeNetworkRule.onNetworkBack(offlineMs)) {
+            NativeNetworkRule.Action.FALL_BACK -> {
+                Log.i(TAG, "Native video: $id network back after ${seconds(offlineMs)}, to the page's player")
+                fallBack(id, NETWORK_CAUSE)
+            }
+            else -> {
+                Log.i(TAG, "Native video: $id network back after ${seconds(offlineMs)}, tries again")
+                netRetries = 0
+                retryNow()
+            }
+        }
+    }
+
+    /** Held for the network now (tests, Diagnostics): "offline", "retry" or null. */
+    val networkWait: String? get() = when {
+        netHeldSince == 0L -> null
+        netOffline -> "offline"
+        else -> "retry"
     }
 
     private fun takeAnchor() {
@@ -328,7 +443,7 @@ class NativeVideoPlayer(
         override fun run() {
             val p = playerOrNull ?: return
             val id = videoId ?: return
-            if (NativeFallbackRule.stalled(waitingSince, System.currentTimeMillis(), host.online())) {
+            if (NativeFallbackRule.stalled(waitingSince, System.currentTimeMillis(), host.online(), host.onlineForMs())) {
                 fallBack(id, if (everPlayed) "stall" else "slow start")
                 return
             }
@@ -420,13 +535,23 @@ class NativeVideoPlayer(
      */
     fun start(id: String, startMs: Long) {
         stop()
-        val gen = ++generation
+        ++generation
         videoId = id
         openedAt = SystemClock.elapsedRealtime()
         wantPlay = true
         pendingStartMs = startMs.coerceAtLeast(0L)
         view.visibility = View.VISIBLE
         hideControls()
+        extract(id)
+    }
+
+    /**
+     * Fetches [id]'s streams and prepares them (at the start, and again once the network is back
+     * after an extraction that failed offline: [NativeNetworkRule.afterExtractionFailed]).
+     */
+    private fun extract(id: String) {
+        val gen = generation
+        job?.cancel()
         job = scope.launch {
             val t0 = SystemClock.elapsedRealtime()
             // Not waited for forever: the page shows no picture meanwhile. (Outside this scope:
@@ -455,13 +580,13 @@ class NativeVideoPlayer(
             extractMs = SystemClock.elapsedRealtime() - t0
             if (result == null) {
                 Log.i(TAG, "Native video: $id extraction took over ${seconds(EXTRACT_TIMEOUT_MS)}")
-                fallBack(id, "slow extraction")
+                extractionFailed(id, "slow extraction")
                 return@launch
             }
             val x = result.getOrElse { e ->
                 val cause = NativeFallbackRule.extractionCause(e.javaClass.simpleName)
                 Log.i(TAG, "Native video: $id extraction failed after ${seconds(extractMs)} (${e.javaClass.simpleName})")
-                fallBack(id, cause)
+                extractionFailed(id, cause)
                 return@launch
             }
             meta = x.meta
@@ -479,6 +604,15 @@ class NativeVideoPlayer(
                     prepare(choice.plan)
                 }
             }
+        }
+    }
+
+    /** Offline, the streams are fetched again once the network is back; online, the page's player takes over. */
+    private fun extractionFailed(id: String, cause: String) {
+        if (NativeNetworkRule.afterExtractionFailed(host.online()) == NativeNetworkRule.Action.WAIT_FOR_NETWORK) {
+            holdForNetwork(id, cause, extraction = true)
+        } else {
+            fallBack(id, cause)
         }
     }
 
@@ -538,6 +672,11 @@ class NativeVideoPlayer(
         job = null
         handler.removeCallbacks(tick)
         handler.removeCallbacks(sponsorCheck)
+        handler.removeCallbacks(netRetry)
+        netHeldSince = 0L
+        netOffline = false
+        netRetries = 0
+        netExtraction = false
         hideControls()
         playerOrNull?.let { p ->
             p.stop()
@@ -569,6 +708,11 @@ class NativeVideoPlayer(
         if (!active) return
         userPaused = false
         wantPlay = true
+        // Waiting to try again after a network error, online: the user's play tries now.
+        if (netHeldSince != 0L && !netOffline && host.online()) {
+            retryNow()
+            return
+        }
         val p = playerOrNull ?: return
         if (plan == null) return   // still extracting: prepare starts it
         if (p.playbackState == Player.STATE_ENDED) {
@@ -635,7 +779,11 @@ class NativeVideoPlayer(
     private fun reportsPlaying(): Boolean {
         val p = playerOrNull
         if (!active) return false
-        if (plan == null || p == null) return NativePlaybackRule.reportsPlaying(true, wantPlay, false, NativePlaybackRule.STATE_IDLE, false)
+        // Still extracting, or held for the network after an error (the player idle): as the page's
+        // own player waiting for data, "playing" when wanted (the notification stays in the foreground).
+        if (plan == null || p == null || netHeldSince != 0L) {
+            return NativePlaybackRule.reportsPlaying(true, wantPlay, false, NativePlaybackRule.STATE_IDLE, false)
+        }
         return NativePlaybackRule.reportsPlaying(
             extracting = false, wantPlay = wantPlay, playWhenReady = p.playWhenReady, state = p.playbackState,
             suppressed = p.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
@@ -677,6 +825,9 @@ class NativeVideoPlayer(
 
     companion object {
         private const val TAG = "StreamShield"
+
+        /** A player error's cause when it is a network error ([NativeFallbackRule.errorCause]). */
+        private val NETWORK_CAUSE = NativeFallbackRule.errorCause(NativeFallbackRule.ErrorKind.NETWORK)
 
         /** The extraction gives up after this long (ms): the page's player takes over. */
         const val EXTRACT_TIMEOUT_MS = 12_000L

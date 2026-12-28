@@ -1,7 +1,10 @@
 package com.example.browser
 
+import android.os.Looper
 import android.view.View
 import android.webkit.WebChromeClient
+import com.example.nativeplayer.NativeHandover
+import com.example.nativeplayer.NativeHandoverWatch
 import com.example.nativeplayer.NativeSponsorRule
 import com.example.nativeplayer.NativeTestFallback
 import com.example.nativeplayer.NativeVideoPlayer
@@ -23,6 +26,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -85,9 +89,34 @@ class NativePlayerTest {
 
     private fun scripts(): List<String> = synchronized(AnsweringWebView.scripts) { AnsweringWebView.scripts.toList() }
 
+    /** What NetworkMonitor says (its private setter, as its network callback calls it). */
+    private fun setOnline(vm: StreamShieldViewModel, online: Boolean) {
+        val monitor = StreamShieldViewModel::class.java.getDeclaredField("network").apply { isAccessible = true }.get(vm)
+        monitor.javaClass.getDeclaredMethod("set", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(monitor, online)
+        settle(maxMs = 50)
+    }
+
+    /** Runs the main looper's clock on by [ms] (the handover watch's checks), in steps. */
+    private fun advance(ms: Long) {
+        var left = ms
+        while (left > 0) {
+            val step = minOf(left, 1_000L)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(step))
+            settle(maxMs = 20)
+            left -= step
+        }
+    }
+
+    /** The page's answer to nativeHandoverState (a JSON string, as evaluateJavascript gives it). */
+    private fun pageSays(s: String, t: Int = 0, us: Boolean = false) {
+        val json = JSONObject().put("s", s).put("t", t).put("us", us).toString()
+        AnsweringWebView.answers["nativeHandoverState("] = { JSONObject.quote(json) }
+    }
+
     @Test
     fun `fallback hands over`() {
         val (vm, c) = newController()
+        setOnline(vm, true)
         c.open(url)
         settle(maxMs = 100)
         assertEquals("nativeVid01", c.nativeVideo.value)
@@ -107,6 +136,117 @@ class NativePlayerTest {
         assertEquals(40, vm.videoState.value.positionSec)
         // No native video: the test fallback does nothing.
         assertFalse(NativeTestFallback.handler!!.invoke("test: unit"))
+    }
+
+    /**
+     * 4702 test, (b): a fallback while offline went to the page at once; once the network came
+     * back the page played from 0:02 and History took 0:50 for 3:07. Now the handover waits for
+     * the network, and the page's lower reports never reach the app, however late.
+     */
+    @Test
+    fun `offline handover waits`() {
+        val (vm, c) = newController()
+        setOnline(vm, true)
+        c.open(url)
+        settle(maxMs = 100)
+        c.seekTo(45)
+        setOnline(vm, false)
+        AnsweringWebView.answers["nativeFallback("] = { "\"ok\"" }
+        assertTrue(NativeTestFallback.handler!!.invoke("test: unit"))
+        settle(maxMs = 100)
+        assertNull(c.nativeVideo.value)
+        assertFalse("not to the page while offline", scripts().any { "nativeFallback(\"nativeVid01\"" in it })
+        setOnline(vm, true)
+        settle({ scripts().any { "nativeFallback(\"nativeVid01\", 45)" in it } }, maxMs = 2_000)
+        assertTrue(scripts().toString(), scripts().any { "nativeFallback(\"nativeVid01\", 45)" in it })
+        // The page plays from the start: past the first hold its reports go through, at the point.
+        pageSays("playing", t = 50, us = false)
+        advance(NativeHandover.HOLD_MS + 1_000L)
+        report(c, state("nativeVid01", 2, true))
+        assertEquals("nativeVid01", vm.videoState.value.videoId)
+        assertEquals("never rewound", 45, vm.videoState.value.positionSec)
+        assertTrue(vm.videoState.value.isPlaying)
+        // The user's own seek (here the app's, from the notification) is theirs.
+        c.seekTo(10)
+        report(c, state("nativeVid01", 10, true))
+        assertEquals(10, vm.videoState.value.positionSec)
+    }
+
+    /** 4702 test, (a): after the handover the page's player stayed on YouTube's error: loaded again at the point. */
+    @Test
+    fun `stuck page reloaded`() {
+        val (vm, c) = newController()
+        setOnline(vm, true)
+        c.open(url)
+        settle(maxMs = 100)
+        c.seekTo(45)
+        AnsweringWebView.answers["nativeFallback("] = { "\"ok\"" }
+        pageSays("stuck")
+        assertTrue(NativeTestFallback.handler!!.invoke("test: unit"))
+        settle(maxMs = 100)
+        val before = shadowOf(c.webView).lastLoadedUrl
+        advance(NativeHandoverWatch.STUCK_AFTER_MS - 2_000L)
+        assertEquals("not yet", before, shadowOf(c.webView).lastLoadedUrl)
+        advance(NativeHandoverWatch.CHECK_MS + 2_000L)
+        assertEquals("https://m.youtube.com/watch?v=nativeVid01&t=45s", shadowOf(c.webView).lastLoadedUrl)
+        // Once only: still stuck after the reload, nothing more is loaded.
+        c.webView.loadUrl("about:blank")
+        advance(3 * NativeHandoverWatch.CHECK_MS)
+        assertEquals("about:blank", shadowOf(c.webView).lastLoadedUrl)
+    }
+
+    /** The page playing well before the point (YouTube's own start won): sought there, once. */
+    @Test
+    fun `early page sought`() {
+        val (vm, c) = newController()
+        setOnline(vm, true)
+        c.open(url)
+        settle(maxMs = 100)
+        AnsweringWebView.answers["nativeFallback("] = { "\"ok\"" }
+        pageSays("playing", t = 2)
+        assertTrue(NativeTestFallback.handler!!.invoke("test: unit"))
+        settle(maxMs = 100)
+        advance(NativeHandoverWatch.CHECK_MS * 3)
+        val seeks = scripts().filter { "seekTo(30)" in it }
+        assertEquals(scripts().toString(), 1, seeks.size)
+    }
+
+    /**
+     * 4702 test, item 4: a video played natively, then one tapped in the page (the page moved on
+     * by itself): the native player lets go and tells the page where (shield.js keeps it for Back).
+     */
+    @Test
+    fun `page moves on, let go`() {
+        val (_, c) = newController()
+        c.open(url)
+        settle(maxMs = 100)
+        report(c, state("nativeVid01", 30, true))
+        report(c, state("otherVid001", 0, true))
+        assertNull(c.nativeVideo.value)
+        assertTrue(scripts().toString(), scripts().any { "nativeLetGo(\"nativeVid01\", 30)" in it })
+    }
+
+    /** An extraction that fails offline waits for the network, then tries again (no fallback meanwhile). */
+    @Test
+    fun `offline extraction waits`() {
+        val (vm, c) = newController()
+        setOnline(vm, false)
+        c.open(url)
+        settle(maxMs = 100)
+        val p = player(c)
+        // The extraction fails (no network).
+        release.countDown()
+        settle({ p.networkWait != null }, maxMs = 3_000)
+        assertEquals("offline", p.networkWait)
+        assertEquals("still the native video", "nativeVid01", c.nativeVideo.value)
+        assertTrue("reported as waiting, playing wanted", p.fields().isPlaying)
+        assertFalse(scripts().any { "nativeFallback(" in it })
+        // Back online: fetched again; it fails again (online now), so the page's player takes it.
+        AnsweringWebView.answers["nativeFallback("] = { "\"ok\"" }
+        setOnline(vm, true)
+        settle({ c.nativeVideo.value == null }, maxMs = 3_000)
+        assertNull(c.nativeVideo.value)
+        assertTrue(scripts().toString(), scripts().any { "nativeFallback(\"nativeVid01\", 30)" in it })
     }
 
     @Test

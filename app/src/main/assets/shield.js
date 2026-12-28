@@ -664,7 +664,7 @@
     // streams). If the app's player cannot play after all, it clears config.nativeVideo and calls
     // nativeFallback, which has the page's player load the video again, with its streams, at the
     // same point (loadVideoById fetches the player response again).
-    var nativeStrip = { count: 0, fallbacks: 0, revived: 0, last: '', ids: Object.create(null), letGo: Object.create(null) };
+    var nativeStrip = { count: 0, fallbacks: 0, revived: 0, resumed: 0, last: '', ids: Object.create(null), letGo: Object.create(null) };
     var NATIVE_STRIPS_KEPT = 8;
 
     // The app's own player shows the video this page shows (its player has no streams for it).
@@ -673,12 +673,23 @@
     }
 
     // A response of a video stripped here before that now keeps its streams (YouTube fetched it
-    // again after the app let it go): this page's player has it whole, nothing to revive.
+    // again after the app let it go): this page's player has it whole, nothing to revive. But it
+    // starts it from 0:00 (Back to a video played natively, then left for one tapped in the page:
+    // the 4702 test, 27 Dec 2026), so a video the app let go continues where the app left it, as
+    // a video tapped in the page does (pendingSeek once its media has loaded). Not when the
+    // address names a time of its own.
     function noteNativeKept(pr, vd) {
         var id = String(vd.videoId || '');
         if (!id || !nativeStrip.ids[id] || config.nativeVideo === id || !pr.streamingData) return;
+        var at = nativeStrip.letGo[id] || 0;
         delete nativeStrip.ids[id];
         delete nativeStrip.letGo[id];
+        if (at <= 0) return;
+        if (currentVideoId() === id && /[?&](t|start)=/.test(location.search)) return;
+        var now = Date.now();
+        pendingSeek = { id: id, pos: at, until: now + RESUME_WAIT_MS, since: now, afterLoad: true };
+        nativeStrip.resumed++;
+        applyPendingSeek();
     }
 
     // The app's player let the video go without a fallback (another video opened, one tapped in
@@ -747,11 +758,18 @@
     // The app's player gave the video up: the page's own player plays it from startSec.
     // 'ok': loading; 'later': this page never stripped it (its response still comes, whole);
     // 'gone': the page shows another video now; 'no': no player to ask (the app loads the page).
+    // The page's player then starts at startSec even if YouTube's own start goes elsewhere
+    // (pendingSeek; a handover once played from 0:02 instead of 3:07), and the app looks at it
+    // (nativeHandoverState) until it plays there.
     function nativeFallback(id, startSec) {
         id = String(id || '');
         if (!id) return 'no';
         if (config.nativeVideo === id) config.nativeVideo = '';
-        if (!nativeStrip.ids[id]) return 'later';
+        var at = Math.max(0, Number(startSec) || 0);
+        if (!nativeStrip.ids[id]) {
+            if (currentVideoId() === id) handoverStarts(id, at);
+            return 'later';
+        }
         if (currentVideoId() !== id) return 'gone';
         var player = hookedPlayer || findPlayer();
         if (!player || typeof player.loadVideoById !== 'function') return 'no';
@@ -759,12 +777,67 @@
         delete nativeStrip.letGo[id];
         userPaused = false;
         try {
-            player.loadVideoById({ videoId: id, startSeconds: Math.max(0, Number(startSec) || 0) });
+            player.loadVideoById({ videoId: id, startSeconds: at });
         } catch (e) {
             return 'no';
         }
+        handoverStarts(id, at);
         nativeStrip.fallbacks++;
         return 'ok';
+    }
+
+    // A handover to this page's player: the user's own seeks on it are told apart from YouTube's
+    // start (a trusted touch on the player shortly before: nativeHand.touchAt), and the point is
+    // sought once the video's media has loaded.
+    var nativeHand = { id: '', at: 0, since: 0, touchAt: 0, userSeek: false };
+    var NATIVE_TOUCH_SEEK_MS = 3000;
+    var NATIVE_HANDOVER_SEEK_MS = 30000;
+    function handoverStarts(id, at) {
+        var now = Date.now();
+        nativeHand = { id: id, at: at, since: now, touchAt: 0, userSeek: false };
+        if (at > 0) pendingSeek = { id: id, pos: at, until: now + NATIVE_HANDOVER_SEEK_MS, since: now, afterLoad: true };
+    }
+
+    // A seek of the video playing: the user's when the player was touched just before.
+    function noteHandoverSeek() {
+        if (!nativeHand.id || nativeHand.userSeek || nativeHand.id !== currentVideoId()) return;
+        if (nativeHand.touchAt && Date.now() - nativeHand.touchAt <= NATIVE_TOUCH_SEEK_MS) nativeHand.userSeek = true;
+    }
+
+    // What this page's player does with the video handed over (the app's watch,
+    // NativeHandoverWatch), as JSON: s 'playing' / 'paused' (its media is there; t: its time),
+    // 'loading', 'stuck' (YouTube's error shown, no player response, or still the stripped one) or
+    // 'gone' (another video shown); us: the user sought it since the handover.
+    function nativeHandoverState(id) {
+        id = String(id || '');
+        var out = { s: 'loading', t: 0, us: false };
+        if (!id || isMusicSite() || currentVideoId() !== id) {
+            out.s = 'gone';
+            return JSON.stringify(out);
+        }
+        out.us = nativeHand.id === id && nativeHand.userSeek;
+        var v = findVideo();
+        var player = hookedPlayer || findPlayer();
+        var pr = null;
+        var st = -2;
+        try { if (player && typeof player.getPlayerResponse === 'function') pr = player.getPlayerResponse(); } catch (e) {}
+        try { if (player && typeof player.getPlayerState === 'function') st = Number(player.getPlayerState()); } catch (e) {}
+        var media = !!v && v.readyState >= 1 && isFinite(v.duration) && v.duration > 0 && !adActive &&
+            (holdsVideo(v, id) || (nativeHand.id === id && lastLoadAt >= nativeHand.since));
+        var unstarted = st === -1 || st === 5;
+        if (media && !(v.paused && unstarted)) {
+            out.s = v.paused ? 'paused' : 'playing';
+            out.t = Math.floor(v.currentTime || 0);
+        } else if (!media && (playerErrorShown() || !pr || (pr && !pr.streamingData && !adActive))) {
+            out.s = 'stuck';
+        }
+        return JSON.stringify(out);
+    }
+
+    // YouTube's error over the player (the stripped video's own, or a load that failed).
+    function playerErrorShown() {
+        var el = document.querySelector('.player-error-overlay, .ytp-error, ytm-player-error-message-renderer');
+        return !!el && el.getClientRects().length > 0;
     }
 
     // YouTube's captions are chosen in its player (its own key, which section 4's
@@ -4349,8 +4422,14 @@
     window.addEventListener('touchstart', function (e) {
         var t = e.target;
         holdTouch = !!(t && t.closest && t.closest('#movie_player, #player-container-id'));
+        // A seek soon after is the user's (a handover's guard ends: noteHandoverSeek).
+        if (holdTouch && e.isTrusted) nativeHand.touchAt = Date.now();
     }, { capture: true, passive: true });
-    window.addEventListener('touchend', function () { holdTouch = false; }, { capture: true, passive: true });
+    window.addEventListener('touchend', function (e) {
+        // The end of a drag along the seek bar counts too (the seek comes after it).
+        if (holdTouch && e.isTrusted) nativeHand.touchAt = Date.now();
+        holdTouch = false;
+    }, { capture: true, passive: true });
     window.addEventListener('touchcancel', function () {
         if (!holdTouch) return;
         holdTouch = false;
@@ -5777,6 +5856,8 @@
             reportState();
         });
         video.addEventListener('durationchange', function () { if (adActive) fastForwardAd(); });
+        // The user's seek on a video handed over from the app's player (nativeHandoverState).
+        video.addEventListener('seeking', noteHandoverSeek);
         video.addEventListener('playing', function () {
             userPaused = false;
             stallSince = 0;
@@ -9093,8 +9174,11 @@
 
     // The native video experiment: what the page stripped (stripForNative) and handed back.
     internals.nativeStrip = function () {
-        return { count: nativeStrip.count, fallbacks: nativeStrip.fallbacks, revived: nativeStrip.revived, last: nativeStrip.last,
-            ids: Object.keys(nativeStrip.ids), letGo: Object.assign({}, nativeStrip.letGo), revive: { waiting: nativeRevive.id, last: nativeRevive.last } };
+        return { count: nativeStrip.count, fallbacks: nativeStrip.fallbacks, revived: nativeStrip.revived, resumed: nativeStrip.resumed,
+            last: nativeStrip.last, ids: Object.keys(nativeStrip.ids), letGo: Object.assign({}, nativeStrip.letGo),
+            revive: { waiting: nativeRevive.id, last: nativeRevive.last },
+            hand: { id: nativeHand.id, at: nativeHand.at, userSeek: nativeHand.userSeek },
+            seek: pendingSeek ? { id: pendingSeek.id, pos: pendingSeek.pos, applied: !!pendingSeek.applied } : null };
     };
 
     window.__streamShield = {
@@ -9197,6 +9281,11 @@
         // The app's player let the video go without a fallback, at startSec (reviveStripped).
         nativeLetGo: function (id, startSec) {
             return nativeLetGo(id, startSec);
+        },
+        // What this page's player does with a video handed over from the app's (JSON; the app's
+        // handover watch): playing / paused / loading / stuck / gone, its time, a user's seek.
+        nativeHandoverState: function (id) {
+            return nativeHandoverState(id);
         },
         // The video after [id] that the watch-next response named, as an address ('' when none):
         // the app opens it after a native video's end ([auto]: Autoplay rules, as the page's own

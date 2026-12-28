@@ -1433,6 +1433,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     /** Android has a working internet connection (the default network, validated). */
     val networkOnline: StateFlow<Boolean> get() = network.online
+
+    /** When [networkOnline] last changed (elapsed realtime; the native player's stall watchdog). */
+    val networkChangedAt: Long get() = network.changedAt
     private val upNext = UpNextCache(application, viewModelScope)
     val upNextStats: StateFlow<UpNextCache.Stats> = upNext.stats
 

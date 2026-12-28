@@ -78,6 +78,61 @@ class NativeVideoRuleTest {
         assertTrue(NativeFallbackRule.stalled(since - 1, now, online = true))
         assertFalse("offline it waits", NativeFallbackRule.stalled(since - 60_000L, now, online = false))
         assertFalse("not waiting", NativeFallbackRule.stalled(0L, now, online = true))
+        // A wait that began offline counts from the network's return (4702 test: it gave up as
+        // soon as the network was back).
+        assertFalse("network back 3 s ago", NativeFallbackRule.stalled(since - 60_000L, now, online = true, onlineForMs = 3_000L))
+        assertTrue("back for longer than the limit", NativeFallbackRule.stalled(since - 60_000L, now, online = true, onlineForMs = NativeFallbackRule.STALL_MS + 1))
+    }
+
+    @Test
+    fun networkErrorsWaitForTheNetwork() {
+        val r = NativeNetworkRule
+        // Offline: never to the page (it has no network either).
+        assertEquals(NativeNetworkRule.Action.WAIT_FOR_NETWORK, r.afterError(networkKind = true, online = false, retries = 0))
+        assertEquals(NativeNetworkRule.Action.WAIT_FOR_NETWORK, r.afterError(networkKind = true, online = false, retries = 9))
+        // Online: a few tries, then the page.
+        for (i in 0 until NativeNetworkRule.RETRIES) {
+            assertEquals(NativeNetworkRule.Action.RETRY, r.afterError(networkKind = true, online = true, retries = i))
+        }
+        assertEquals(NativeNetworkRule.Action.FALL_BACK, r.afterError(networkKind = true, online = true, retries = NativeNetworkRule.RETRIES))
+        // An HTTP status (403) or a decoder error: the page's player at once, also offline.
+        assertEquals(NativeNetworkRule.Action.FALL_BACK, r.afterError(networkKind = false, online = true, retries = 0))
+        assertEquals(NativeNetworkRule.Action.FALL_BACK, r.afterError(networkKind = false, online = false, retries = 0))
+        assertEquals(listOf(2_000L, 4_000L, 8_000L), (0..2).map { r.retryDelayMs(it) })
+        // Back after a short drop: tries again; after a long one the page (with its network) takes it.
+        assertEquals(NativeNetworkRule.Action.RETRY, r.onNetworkBack(15_000L))
+        assertEquals(NativeNetworkRule.Action.FALL_BACK, r.onNetworkBack(NativeNetworkRule.WAIT_MAX_MS + 1))
+        assertEquals(NativeNetworkRule.Action.WAIT_FOR_NETWORK, r.afterExtractionFailed(online = false))
+        assertEquals(NativeNetworkRule.Action.FALL_BACK, r.afterExtractionFailed(online = true))
+    }
+
+    @Test
+    fun handoverWatchReloadsAStuckPage() {
+        val w = NativeHandoverWatch
+        val stuck = NativeHandoverWatch.Page.STUCK
+        fun decide(page: NativeHandoverWatch.Page, t: Int = 0, us: Boolean = false, since: Long = 10_000L, online: Boolean = true,
+                   sought: Boolean = false, reloaded: Boolean = false) = w.decide(page, t, 570, us, since, online, sought, reloaded)
+        // 4702 test (a): YouTube's error for good after the handover: loaded again at the point, once.
+        assertEquals(NativeHandoverWatch.Action.WAIT, decide(stuck, since = NativeHandoverWatch.STUCK_AFTER_MS - 1))
+        assertEquals(NativeHandoverWatch.Action.RELOAD, decide(stuck))
+        assertEquals(NativeHandoverWatch.Action.WAIT, decide(stuck, reloaded = true))
+        assertEquals("never while offline", NativeHandoverWatch.Action.WAIT, decide(stuck, online = false))
+        // Loading: given the time a stripped pre-roll's backoff takes.
+        assertEquals(NativeHandoverWatch.Action.WAIT, decide(NativeHandoverWatch.Page.LOADING, since = 20_000L))
+        assertEquals(NativeHandoverWatch.Action.RELOAD, decide(NativeHandoverWatch.Page.LOADING, since = NativeHandoverWatch.LOADING_MAX_MS))
+        // (b): playing from the start: sought to the point, once.
+        assertEquals(NativeHandoverWatch.Action.SEEK, decide(NativeHandoverWatch.Page.PLAYING, t = 2))
+        assertEquals(NativeHandoverWatch.Action.WAIT, decide(NativeHandoverWatch.Page.PLAYING, t = 2, sought = true))
+        assertEquals(NativeHandoverWatch.Action.SEEK, decide(NativeHandoverWatch.Page.PAUSED, t = 0))
+        // There (the page's 10 s steps): done.
+        assertEquals(NativeHandoverWatch.Action.DONE, decide(NativeHandoverWatch.Page.PLAYING, t = 562))
+        assertEquals(NativeHandoverWatch.Action.DONE, decide(NativeHandoverWatch.Page.PAUSED, t = 600))
+        // The user sought: theirs.
+        assertEquals(NativeHandoverWatch.Action.USER, decide(NativeHandoverWatch.Page.PLAYING, t = 30, us = true))
+        assertEquals(NativeHandoverWatch.Action.STOP, decide(NativeHandoverWatch.Page.GONE))
+        assertEquals(NativeHandoverWatch.Action.STOP, decide(stuck, since = NativeHandoverWatch.WATCH_MAX_MS))
+        assertEquals(NativeHandoverWatch.Page.LOADING, NativeHandoverWatch.pageOf(""))
+        assertEquals(NativeHandoverWatch.Page.STUCK, NativeHandoverWatch.pageOf("stuck"))
     }
 
     @Test
