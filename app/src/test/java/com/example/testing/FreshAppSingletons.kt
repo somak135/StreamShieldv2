@@ -57,12 +57,16 @@ class FreshAppSingletons : TestEnvironmentLifecyclePlugin {
 
         /**
          * Puts [TestUncaughtHandler] behind the app's crash handler: as the process's handler when
-         * there is none, and in place of an app crash handler with nothing behind it (whose crash
-         * would end the test process). A handler a test set itself is left alone.
+         * there is none, and in place of an earlier test's app crash handler (whose crash could end
+         * the test process). A handler a test set itself is left alone. Matched by class name:
+         * Robolectric loads the app's classes once per SDK sandbox (tests run on 28, 30, 33 and
+         * 35), so a handler left by a test in another sandbox is no `CrashReports.Handler` here;
+         * `CrashReports.install` then nested it, and one with nothing behind it ended the run.
          */
         private fun keepTestProcessOnUncaught() {
             val current = Thread.getDefaultUncaughtExceptionHandler()
-            if (current == null || (current is CrashReports.Handler && current.previous == null)) {
+            val name = current?.javaClass?.name
+            if (current == null || name == CrashReports.Handler::class.java.name || name == TestUncaughtHandler::class.java.name) {
                 Thread.setDefaultUncaughtExceptionHandler(TestUncaughtHandler)
             }
         }

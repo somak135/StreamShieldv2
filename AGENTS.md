@@ -511,7 +511,10 @@ installs on a phone over USB.
   it is inside a query) met the database FreshAppSingletons had closed for the next test, and its
   uncaught "connection pool has been closed" ended the whole run, at a test that changed with
   timing. FreshAppSingletons now puts `TestUncaughtHandler` behind the app's handler (it prints,
-  as the JVM would, and the run goes on; `UncaughtInTestsTest`). Such a line in a test's output
+  as the JVM would, and the run goes on; `UncaughtInTestsTest`), before every test in place of an
+  earlier test's crash handler, matched by class name: Robolectric loads the app's classes once
+  per SDK sandbox (tests run on 28, 30, 33 and 35), and a handler from another sandbox failed the
+  `is` check and was nested instead. Such a line in a test's output
   is work that outlived its test, not that test's failure.
 - **YouTube Music songs open inside the loaded page too** (December 2026). With YouTube Music
   loaded in the player page, `open` asks it to navigate itself (`openInPage` → the `yt-navigate`

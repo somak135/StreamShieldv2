@@ -810,8 +810,10 @@ class NativeVideoPlayer(
         if (videoId != id) return
         // Only the position of this video's own media: before its streams the player holds nothing
         // (or the last video's end), so the open's time (or a time asked for since) is the point.
+        // (No player with streams: unit tests prepare none, preparedForTests; the asked time then.)
+        val player = playerOrNull
         val position = NativePlaybackRule.handoverSec(
-            prepared = plan != null, positionMs = playerOrNull?.currentPosition ?: 0L, openStartSec = (pendingStartMs / 1000L).toInt()
+            prepared = plan != null && player != null, positionMs = player?.currentPosition ?: 0L, openStartSec = (pendingStartMs / 1000L).toInt()
         )
         // Playing wanted, or not: a paused (or closed) video stays paused on the page's player
         // (review of round 2, life-1: loadVideoById started it there by itself).
