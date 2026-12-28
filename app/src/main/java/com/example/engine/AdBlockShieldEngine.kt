@@ -83,7 +83,13 @@ object AdBlockShieldEngine {
          * The video the app's own player has (the native video experiment, nativeplayer/): the
          * page strips its streams. "" when none. Only the player page.
          */
-        nativeVideo: String = ""
+        nativeVideo: String = "",
+        /**
+         * A video the native player gave up while paused, which the app loads in the page again
+         * (`watch?v=&t=`, the handover watch's reload): the page keeps it paused when YouTube
+         * starts it by itself (shield.js `holdHandoverPaused`). "" when none. Only the player page.
+         */
+        nativePaused: String = ""
     ): String {
         // Only the player page plays in the background, in PiP and with the app's speed; the
         // Shorts tab plays only while it is on screen, at YouTube's own speed.
@@ -112,6 +118,7 @@ object AdBlockShieldEngine {
             .put("hold", hold && player)
             .put("endHold", if (player) endHold else "")
             .put("nativeVideo", if (player) nativeVideo else "")
+            .put("nativePaused", if (player) nativePaused else "")
             // "Ask about this video" on: the player page shows the ✦ button under videos.
             .put("ask", prefs.askEnabled && player)
             // "Synced lyrics" on: YouTube Music's page names each song's Lyrics tab (onLyricsInfo).

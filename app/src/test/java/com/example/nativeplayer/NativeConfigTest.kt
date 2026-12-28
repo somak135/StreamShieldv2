@@ -31,6 +31,15 @@ class NativeConfigTest {
         }
     }
 
+    /** A paused handover loaded again (review of round 2, life-1): only the player page keeps it paused. */
+    @Test
+    fun onlyThePlayerPageKeepsAHandoverPaused() {
+        val prefs = ShieldPreferencesState()
+        assertEquals("abcdefghijk", JSONObject(AdBlockShieldEngine.configJson(prefs, inPip = false, nativePaused = "abcdefghijk")).getString("nativePaused"))
+        assertEquals("", JSONObject(AdBlockShieldEngine.configJson(prefs, inPip = false)).getString("nativePaused"))
+        assertEquals("", JSONObject(AdBlockShieldEngine.configJson(prefs, inPip = false, role = "browse", nativePaused = "abcdefghijk")).getString("nativePaused"))
+    }
+
     @Test
     fun offUntilTurnedOnAndNeverInABackup() = runBlocking {
         val repo = UserPreferencesRepository(ApplicationProvider.getApplicationContext<Context>())

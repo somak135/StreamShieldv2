@@ -207,12 +207,27 @@ object NativePlaybackRule {
 
     /**
      * Where the page's player takes over after a fallback (seconds): the native position when the
-     * native player had this video's streams ([prepared]), else the open's own start time (the
-     * player may still hold nothing, or another video's last position).
+     * native player had this video's streams ([prepared]; 0 too: the user restarted it), else the
+     * time the start was asked for ([openStartSec]: the open's own, or a seek made since, 0
+     * included; the player may still hold nothing, or another video's last position). Review of
+     * round 2 (life-10): a 0 the user chose was replaced by the open's `t=`.
      */
-    fun handoverSec(prepared: Boolean, positionMs: Long, openStartSec: Int): Int {
-        val native = (positionMs / 1000L).toInt()
-        return if (prepared && native > 0) native else openStartSec.coerceAtLeast(0)
+    fun handoverSec(prepared: Boolean, positionMs: Long, openStartSec: Int): Int =
+        if (prepared) (positionMs / 1000L).toInt().coerceAtLeast(0) else openStartSec.coerceAtLeast(0)
+
+    /**
+     * Where the page should continue a video the native player let go without a fallback
+     * (shield.js `nativeLetGo`, for Back): the position, but 0 for a video that ended or was
+     * within [com.example.data.ResumeRule.END_MARGIN_SEC] of its end (review of round 2, page-4:
+     * the page jumped such a video to its end whenever it came back, and its autoplay moved on at
+     * once). [durationMs] 0: not known.
+     */
+    fun letGoSec(positionMs: Long, durationMs: Long, ended: Boolean): Int {
+        if (ended) return 0
+        val sec = (positionMs / 1000L).toInt().coerceAtLeast(0)
+        val length = (durationMs / 1000L).toInt()
+        if (length > 0 && sec >= length - com.example.data.ResumeRule.END_MARGIN_SEC) return 0
+        return sec
     }
 
     // Media3's Player.STATE_* (kept here so the rule stays free of Media3 for the JVM tests).

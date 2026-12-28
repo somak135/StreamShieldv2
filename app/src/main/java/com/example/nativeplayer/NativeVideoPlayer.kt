@@ -52,17 +52,19 @@ import kotlin.math.abs
  * ([NativeFormats]) and plays them in its own ExoPlayer on a SurfaceView ([view]), which the
  * player page lays over the page's video area (the top 16:9; the whole page in PiP). Minimal
  * controls of its own: a tap shows play/pause and a seek bar with the time, hidden again after
- * [CONTROLS_HIDE_MS] while it plays.
+ * [CONTROLS_HIDE_MS] while it plays, and whenever they cannot be seen ([setControlsSeen]).
  *
  * It reports nothing to the view model itself: BrowserController lays its playback fields over
  * the page's reports ([fields]), so the notification, lock screen, mini-player, history and PiP
  * work as for the page's player, and routes the app's play / pause / seek here while it is
  * active. When it cannot play (extraction failed, a live stream, no fitting streams, a player
  * error, or waiting for data over [NativeFallbackRule.STALL_MS] with the network up), it stops
- * and tells [host], which hands the video to the page's player at the same point. A network error
- * (or an extraction that failed offline) is not such a case: the video stays and waits for the
- * network, or tries again a few times while online ([NativeNetworkRule]); a page with no network
- * could not play it either.
+ * and tells [host], which hands the video to the page's player at the same point, playing only if
+ * playing was wanted (a paused video stays paused there). A network error (or an extraction that
+ * failed offline) is not such a case: the video stays and waits for the network, or tries again a
+ * few times while online ([NativeNetworkRule]); a page with no network could not play it either.
+ * A video paused (or closed) while it waits is neither fetched again nor handed over when the
+ * network is back: the user's play tries then.
  *
  * It reports "playing" as the page does (asked to play, playing or waiting for data:
  * [NativePlaybackRule]); toggles go by the wanted state. While the app is out of sight (not PiP)
@@ -82,8 +84,11 @@ class NativeVideoPlayer(
         /** Something a state report carries changed (playing, position, first frame, size...). */
         fun onNativeChanged()
 
-        /** The native player gave up on [videoId] at [positionSec]: the page's player takes over. */
-        fun onNativeFallback(videoId: String, positionSec: Int, cause: String)
+        /**
+         * The native player gave up on [videoId] at [positionSec]: the page's player takes over,
+         * playing only if [play] (playing was wanted: a paused or closed video stays paused there).
+         */
+        fun onNativeFallback(videoId: String, positionSec: Int, cause: String, play: Boolean)
 
         /** The video played to its end. */
         fun onNativeEnded(videoId: String)
@@ -227,13 +232,31 @@ class NativeVideoPlayer(
     private val hideControlsRunnable = Runnable { hideControls() }
     private val controlsTick = object : Runnable {
         override fun run() {
-            if (controls.visibility != View.VISIBLE) return
+            if (controls.visibility != View.VISIBLE || !controlsSeen) return
             updateControls()
             handler.postDelayed(this, 500L)
         }
     }
 
+    /**
+     * The controls can be seen: the app in front, the player full size, not PiP
+     * ([setControlsSeen]). While paused they stay up (as YouTube's), and their 500 ms tick with
+     * them, so out of sight they go (review of round 2, life-5: a paused video left with its
+     * controls up woke the main thread twice a second, also with the app hidden).
+     */
+    private var controlsSeen = true
+
+    /** The player is seen full size or not (BrowserController: app visible, page full, not PiP). */
+    fun setControlsSeen(seen: Boolean) {
+        controlsSeen = seen
+        if (!seen) hideControls()
+    }
+
+    /** The controls are up now, and their tick runs (tests). */
+    val controlsShown: Boolean get() = controls.visibility == View.VISIBLE
+
     private fun showControls() {
+        if (!controlsSeen) return
         controls.visibility = View.VISIBLE
         updateControls()
         handler.removeCallbacks(controlsTick)
@@ -381,6 +404,12 @@ class NativeVideoPlayer(
             return
         }
         netOffline = false
+        // Paused or closed meanwhile (review of round 2, life-6): nothing is fetched or buffered
+        // for a video nobody plays; the user's play tries then ([play]).
+        if (!wantPlay) {
+            Log.i(TAG, "Native video: $id waits for play to try again")
+            return
+        }
         // The stall watchdog counts from this try.
         waitingSince = System.currentTimeMillis()
         if (netExtraction) {
@@ -401,12 +430,19 @@ class NativeVideoPlayer(
     /**
      * The network is back (BrowserController, NetworkMonitor): a video held for it tries again, or
      * after a long wait ([NativeNetworkRule.WAIT_MAX_MS]) goes to the page's player, now that the
-     * page can load it.
+     * page can load it. A video paused or closed meanwhile stays held, neither prepared nor
+     * handed over: the user's play tries again then (review of round 2, life-6 and life-1).
      */
     fun onNetworkBack() {
         val id = videoId ?: return
         if (netHeldSince == 0L || !netOffline) return
         val offlineMs = SystemClock.elapsedRealtime() - netHeldSince
+        if (!wantPlay) {
+            netOffline = false
+            Log.i(TAG, "Native video: $id network back after ${seconds(offlineMs)}, paused: waits for play")
+            host.onNativeChanged()
+            return
+        }
         when (NativeNetworkRule.onNetworkBack(offlineMs)) {
             NativeNetworkRule.Action.FALL_BACK -> {
                 Log.i(TAG, "Native video: $id network back after ${seconds(offlineMs)}, to the page's player")
@@ -690,11 +726,23 @@ class NativeVideoPlayer(
         val position = NativePlaybackRule.handoverSec(
             prepared = plan != null, positionMs = playerOrNull?.currentPosition ?: 0L, openStartSec = (pendingStartMs / 1000L).toInt()
         )
+        // Playing wanted, or not: a paused (or closed) video stays paused on the page's player
+        // (review of round 2, life-1: loadVideoById started it there by itself).
+        val play = wantPlay
         val line = "fell back: $cause" + (plan?.let { " (${it.label})" } ?: "") + " after ${seconds(SystemClock.elapsedRealtime() - openedAt)}"
-        Log.i(TAG, "Native video: $id $line, at ${position}s")
+        Log.i(TAG, "Native video: $id $line, at ${position}s" + if (play) "" else ", paused")
         NativeVideoStats.fellBack(cause, line)
         stop()
-        host.onNativeFallback(id, position, cause)
+        host.onNativeFallback(id, position, cause, play)
+    }
+
+    /**
+     * Where the page should continue this video if it shows it again after the native player let
+     * it go without a fallback ([NativePlaybackRule.letGoSec]: 0 for an ended video).
+     */
+    fun letGoSec(): Int {
+        val ended = plan != null && playerOrNull?.playbackState == Player.STATE_ENDED
+        return NativePlaybackRule.letGoSec(positionMs(), durationMs(), ended)
     }
 
     /** Test builds' forced fallback (NativeTestFallback): false when no video is native now. */

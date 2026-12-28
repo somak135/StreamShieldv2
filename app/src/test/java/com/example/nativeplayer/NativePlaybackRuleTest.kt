@@ -59,8 +59,27 @@ class NativePlaybackRuleTest {
         assertEquals(83, NativePlaybackRule.handoverSec(prepared = true, positionMs = 83_400L, openStartSec = 10))
         // Before its streams the player holds nothing (or the last video's end): the open's time.
         assertEquals(10, NativePlaybackRule.handoverSec(prepared = false, positionMs = 412_000L, openStartSec = 10))
-        assertEquals(10, NativePlaybackRule.handoverSec(prepared = true, positionMs = 0L, openStartSec = 10))
         assertEquals(0, NativePlaybackRule.handoverSec(prepared = false, positionMs = 0L, openStartSec = -5))
+    }
+
+    /** Review of round 2, life-10: a 0 the user chose (a restart, a seek to the start) stays 0. */
+    @Test
+    fun handoverPointZeroStaysZero() {
+        // Restarted natively (Previous) in the first second: not the open's t= again.
+        assertEquals(0, NativePlaybackRule.handoverSec(prepared = true, positionMs = 400L, openStartSec = 300))
+        // Sought to 0:00 while the streams came: the time asked for is 0.
+        assertEquals(0, NativePlaybackRule.handoverSec(prepared = false, positionMs = 0L, openStartSec = 0))
+    }
+
+    /** Review of round 2, page-4: an ended video (or one at its end) is let go at 0, not at its end. */
+    @Test
+    fun letGoPointIsZeroAtTheEnd() {
+        assertEquals(75, NativePlaybackRule.letGoSec(75_400L, 300_000L, ended = false))
+        assertEquals(0, NativePlaybackRule.letGoSec(300_000L, 300_000L, ended = true))
+        assertEquals("ended flag alone", 0, NativePlaybackRule.letGoSec(120_000L, 300_000L, ended = true))
+        assertEquals("within 10 s of its end", 0, NativePlaybackRule.letGoSec(291_000L, 300_000L, ended = false))
+        assertEquals(289, NativePlaybackRule.letGoSec(289_000L, 300_000L, ended = false))
+        assertEquals("length not known", 42, NativePlaybackRule.letGoSec(42_000L, 0L, ended = false))
     }
 
     @Test
