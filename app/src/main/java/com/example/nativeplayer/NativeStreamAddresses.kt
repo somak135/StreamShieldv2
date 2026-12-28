@@ -145,6 +145,21 @@ class NativeStreamAddresses(
         for (url in initial) current[NativeAddressRule.keyOf(url)] = url
     }
 
+    /**
+     * A player request was refused for good ([refusedForGood]: no renewal or other user agent left;
+     * the HTTP status). Called on a loader thread; the native player posts it to the main thread
+     * and lets the page prepare while the buffer still plays (make-before-break, NativeSwitchRule):
+     * Media3 itself reports the refused load only once the buffer has run out.
+     */
+    @Volatile
+    var onRefusedForGood: ((code: Int) -> Unit)? = null
+
+    /** A player request ends refused ([onRefusedForGood]); nothing after [close]. */
+    fun refusedForGood(code: Int) {
+        if (closed) return
+        onRefusedForGood?.invoke(code)
+    }
+
     /** The address to read [url]'s stream from now (the opened one until renewed). */
     fun current(url: String): String = synchronized(lock) { current[NativeAddressRule.keyOf(url)] } ?: url
 

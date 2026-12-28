@@ -1431,6 +1431,199 @@ class NativePlayerTest {
         }
     }
 
+    // ---- Make-before-break (NativeSwitchRule; the fallback audit of 28 Dec 2026, A) ----
+
+    /** The native player's position and buffer as the switch reads them (no ExoPlayer in unit tests). */
+    private var nativePos = 40_000L
+    private var nativeBuffered = 70_000L
+    private var nativeWaiting = false
+
+    /** The page's answer to nativePrepareState. */
+    private fun prepSays(s: String, t: Double = 0.0, f: Boolean = false) {
+        val json = JSONObject().put("s", s).put("t", t).put("rs", if (s == "ready") 4 else 0).put("f", f).toString()
+        AnsweringWebView.answers["nativePrepareState("] = { JSONObject.quote(json) }
+    }
+
+    /** A native video playing at [nativePos] with media buffered, the page answering as it would. */
+    private fun preparing(wait: String = "0", prepare: String = "\"ok\""): Pair<StreamShieldViewModel, BrowserController> {
+        NativeVideoPlayer.prepareInputsForTests = {
+            NativeVideoPlayer.PrepareInputs(nativePos, nativeBuffered, waiting = nativeWaiting, wantPlay = true, speed = 1f)
+        }
+        AnsweringWebView.answers["nativePrerollWait("] = { wait }
+        AnsweringWebView.answers["nativePrepare("] = { prepare }
+        AnsweringWebView.answers["nativeSwitch("] = { "\"ok\"" }
+        AnsweringWebView.answers["nativeFallback("] = { "\"ok\"" }
+        prepSays("loading")
+        val (vm, c) = newController()
+        setOnline(vm, true)
+        c.open(url)
+        settle(maxMs = 100)
+        assertEquals("nativeVid01", c.nativeVideo.value)
+        return vm to c
+    }
+
+    /**
+     * A refused address with media buffered: the native player plays on while the page's player
+     * loads the video paused a little ahead (its streams kept), and the switch comes once the page
+     * is ready and the native position has reached that point: one nativeSwitch to the
+     * millisecond, no second load (nativeFallback), the notification held "playing" through it.
+     */
+    @Test
+    fun `prepared switch`() {
+        val (vm, c) = preparing()
+        assertTrue(NativeTestFallback.prepareHandler!!.invoke("HTTP 403"))
+        settle(maxMs = 100)
+        assertEquals("still native while the page prepares", "nativeVid01", c.nativeVideo.value)
+        assertTrue(scripts().toString(), scripts().any { "setConfig(" in it && "\"nativePrepare\":\"nativeVid01\"" in it })
+        assertTrue(scripts().toString(), scripts().any { "nativePrepare(\"nativeVid01\", 42.000)" in it })
+        // Loading: nothing switches, whatever the time.
+        advance(3_000)
+        assertEquals("nativeVid01", c.nativeVideo.value)
+        // Ready, the native position not at the point yet: still native.
+        prepSays("ready", 42.0)
+        nativePos = 41_500L
+        advance(500)
+        assertEquals("nativeVid01", c.nativeVideo.value)
+        assertFalse(scripts().toString(), scripts().any { "nativeSwitch(" in it })
+        // At the point: the switch, once.
+        nativePos = 42_010L
+        advance(600)
+        assertNull(c.nativeVideo.value)
+        val switches = scripts().filter { "nativeSwitch(" in it }
+        assertEquals(switches.toString(), 1, switches.size)
+        assertTrue(switches.first(), "nativeSwitch(\"nativeVid01\", 42.010, true)" in switches.first())
+        assertFalse("no second load", scripts().any { "nativeFallback(" in it })
+        val last = scripts().last { "setConfig(" in it }
+        assertTrue(last, "\"nativePrepare\":\"\"" in last && "\"nativeVideo\":\"\"" in last)
+        // The page's reports from the point pass; one from before it (YouTube's own start) does not.
+        report(c, state("nativeVid01", 0, false))
+        assertTrue("held: ${vm.videoState.value}", vm.videoState.value.videoId != "nativeVid01" || vm.videoState.value.positionSec != 0)
+        assertTrue(com.example.nativeplayer.NativeVideoStats.stats.value.fellBack.toString(),
+            com.example.nativeplayer.NativeVideoStats.stats.value.fellBack.isNotEmpty())
+    }
+
+    /** The lead follows the page's predicted pre-roll wait, and stays inside the native buffer. */
+    @Test
+    fun `prepared lead`() {
+        nativeBuffered = 44_000L
+        val (_, c) = preparing(wait = "4000")
+        assertTrue(NativeTestFallback.prepareHandler!!.invoke("HTTP 403"))
+        settle(maxMs = 100)
+        // 40 s + 5.5 s would pass the buffer's end (44 s): 43.5 s.
+        assertTrue(scripts().toString(), scripts().any { "nativePrepare(\"nativeVid01\", 43.500)" in it })
+        assertEquals("nativeVid01", c.nativeVideo.value)
+    }
+
+    /** The user's pause while the page prepares: the switch now, paused (paused stays paused). */
+    @Test
+    fun `prepared pause`() {
+        val (_, c) = preparing()
+        assertTrue(NativeTestFallback.prepareHandler!!.invoke("limited addresses"))
+        settle(maxMs = 100)
+        c.pause()
+        settle(maxMs = 100)
+        assertNull(c.nativeVideo.value)
+        assertTrue(scripts().toString(), scripts().any { "nativeSwitch(\"nativeVid01\", 40.000, false)" in it })
+        assertFalse(scripts().any { "nativeFallback(" in it })
+    }
+
+    /** The native buffer runs out (a stall, the player's error) before the page is ready: the switch at once, no second load. */
+    @Test
+    fun `prepared drained`() {
+        val (_, c) = preparing()
+        assertTrue(NativeTestFallback.prepareHandler!!.invoke("HTTP 403"))
+        settle(maxMs = 100)
+        nativePos = 44_000L
+        nativeWaiting = true
+        // What a stall or the player's error does while preparing.
+        assertTrue(NativeTestFallback.handler!!.invoke("test: stall"))
+        settle(maxMs = 100)
+        assertNull(c.nativeVideo.value)
+        assertTrue(scripts().toString(), scripts().any { "nativeSwitch(\"nativeVid01\", 44.000, true)" in it })
+        assertFalse(scripts().any { "nativeFallback(" in it })
+    }
+
+    /**
+     * A page still loading is waited for (the cap itself: NativeSwitchRuleTest); a failure of the
+     * native player meanwhile (here its stand-in extraction running out of time, as a stall or
+     * the player's error would) switches at once to the page already loading, no second load.
+     */
+    @Test
+    fun `prepared waits for the page`() {
+        val (_, c) = preparing()
+        assertTrue(NativeTestFallback.prepareHandler!!.invoke("HTTP 403"))
+        settle(maxMs = 100)
+        advance(com.example.nativeplayer.NativeFallbackRule.FIRST_EXTRACT_TIMEOUT_MS - 2_000)
+        assertEquals("nativeVid01", c.nativeVideo.value)
+        assertFalse(scripts().any { "nativeSwitch(" in it })
+        advance(3_000)
+        assertNull(c.nativeVideo.value)
+        assertTrue(scripts().toString(), scripts().any { "nativeSwitch(\"nativeVid01\"" in it })
+        assertFalse(scripts().any { "nativeFallback(" in it })
+    }
+
+    /** The page cannot prepare (no player), or too little is buffered: today's hand-over at once. */
+    @Test
+    fun `prepare refused`() {
+        val (_, c) = preparing(prepare = "\"no\"")
+        assertTrue(NativeTestFallback.prepareHandler!!.invoke("HTTP 403"))
+        settle(maxMs = 100)
+        assertNull(c.nativeVideo.value)
+        assertTrue(scripts().toString(), scripts().any { "nativeFallback(\"nativeVid01\", 30, true)" in it })
+        assertFalse(scripts().any { "nativeSwitch(" in it })
+    }
+
+    @Test
+    fun `prepare too little buffered`() {
+        nativeBuffered = 41_000L
+        val (_, c) = preparing()
+        assertTrue(NativeTestFallback.prepareHandler!!.invoke("HTTP 403"))
+        settle(maxMs = 100)
+        assertNull(c.nativeVideo.value)
+        assertFalse(scripts().toString(), scripts().any { "nativePrepare(\"nativeVid01\"" in it })
+        assertTrue(scripts().toString(), scripts().any { "nativeFallback(\"nativeVid01\"" in it })
+    }
+
+    /** Another video opened while the page prepares: the page is told, nothing switches. */
+    @Test
+    fun `prepare cancelled`() {
+        val (_, c) = preparing()
+        assertTrue(NativeTestFallback.prepareHandler!!.invoke("HTTP 403"))
+        settle(maxMs = 100)
+        c.open("https://m.youtube.com/watch?v=otherVid001")
+        settle(maxMs = 100)
+        assertTrue(scripts().toString(), scripts().any { "nativePrepareCancel(\"nativeVid01\")" in it })
+        prepSays("ready", 42.0)
+        nativePos = 43_000L
+        advance(1_000)
+        assertFalse(scripts().any { "nativeSwitch(" in it })
+    }
+
+    /** A hand-over for captions shows them on the page's player for that video. */
+    @Test
+    fun `captions on the page`() {
+        val (vm, c) = newController()
+        setOnline(vm, true)
+        c.open(url)
+        settle(maxMs = 100)
+        AnsweringWebView.answers["nativeFallback("] = { "\"ok\"" }
+        assertTrue(NativeTestFallback.handler!!.invoke("captions"))
+        settle(maxMs = 100)
+        assertTrue(scripts().toString(), scripts().any { "showCaptionsFor(\"nativeVid01\")" in it })
+    }
+
+    @Test
+    fun `no captions for other causes`() {
+        val (vm, c) = newController()
+        setOnline(vm, true)
+        c.open(url)
+        settle(maxMs = 100)
+        AnsweringWebView.answers["nativeFallback("] = { "\"ok\"" }
+        assertTrue(NativeTestFallback.handler!!.invoke("test: unit"))
+        settle(maxMs = 100)
+        assertFalse(scripts().toString(), scripts().any { "showCaptionsFor(" in it })
+    }
+
     /** Defect A: a Short the library knows (videos.isShort), opened as /watch?v=, goes to the page's player. */
     @Test
     fun `library Short to the page`() {

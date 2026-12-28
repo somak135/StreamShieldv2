@@ -78,7 +78,9 @@
     // page keeps that video's player response without its streams (stripForNative), so its own
     // player neither plays nor downloads it; '' when none. nativePaused: a video the app's player
     // gave up while paused, loaded again by the app: kept paused here (holdHandoverPaused).
-    var config = { adBlock: true, bgPlay: true, speed: 1.0, pip: false, sponsorSkip: true, autoplay: true, role: 'player', appVisible: true, pull: 'off', hold: false, ask: false, hideShorts: false, originalAudio: false, appQueue: false, quality: 'auto', lyrics: false, returnDislike: false, endHold: '', nativeVideo: '', nativePaused: '' };
+    // nativePrepare: the video this page's player prepares for the app's switch (make-before-
+    // break, nativePrepare): its response keeps its streams.
+    var config = { adBlock: true, bgPlay: true, speed: 1.0, pip: false, sponsorSkip: true, autoplay: true, role: 'player', appVisible: true, pull: 'off', hold: false, ask: false, hideShorts: false, originalAudio: false, appQueue: false, quality: 'auto', lyrics: false, returnDislike: false, endHold: '', nativeVideo: '', nativePaused: '', nativePrepare: '' };
     try {
         if (bridge && bridge.getConfig) {
             var initial = JSON.parse(String(bridge.getConfig()));
@@ -949,7 +951,12 @@
         var id = String(vd.videoId || '');
         if (!(config.nativeVideo && id === config.nativeVideo) && !takingOver(id)) return false;
         if (vd.isLive) return false;
+        // Prepared for the app's switch (make-before-break, nativePrepare): its streams stay.
+        if (nativePrep.id === id || config.nativePrepare === id) return false;
         if (!pr.streamingData && !pr.adSlots && !pr.playerAds) return false;
+        // How long YouTube would hold this video's bytes back after a fresh answer (a scheduled
+        // pre-roll): the app's lead when the page prepares it later (nativePrerollWait).
+        try { noteNativeWait(id, prerollWaitMs(pr)); } catch (e) {}
         delete pr.streamingData;
         delete pr.adSlots;
         delete pr.playerAds;
@@ -978,6 +985,9 @@
     function nativeFallback(id, startSec, play) {
         id = String(id || '');
         if (!id) return 'no';
+        // Prepared here already (make-before-break) and handed over the old way after all: it
+        // plays (or stays paused) from startSec, nothing is loaded again.
+        if (nativePrep.id === id && currentVideoId() === id && nativeSwitch(id, startSec, play) === 'ok') return 'ok';
         if (config.nativeVideo === id) config.nativeVideo = '';
         // A take-over's mark must not strip the response that brings its streams back.
         if (nativeTake.id === id) nativeTake.id = '';
@@ -987,6 +997,14 @@
             if (currentVideoId() === id) {
                 handoverStarts(id, at);
                 if (paused) keepHandoverPaused(id);
+                else if (nativeHold.id === id) {
+                    // Held paused by a preparing the app called off (nativePrepareCancel): it
+                    // has its streams here already, and plays now.
+                    endHandoverPaused();
+                    userPaused = false;
+                    var held = findVideo();
+                    if (held && held.paused && holdsVideo(held, id)) resumeVideo(held);
+                }
             }
             return 'later';
         }
@@ -995,7 +1013,11 @@
         if (!player || typeof player.loadVideoById !== 'function') return 'no';
         forgetNativeMarks(id);
         if (paused) keepHandoverPaused(id);
-        else userPaused = false;
+        else {
+            userPaused = false;
+            // (A hold left by a preparing called off must not pause this start.)
+            if (nativeHold.id === id) endHandoverPaused();
+        }
         try {
             player.loadVideoById({ videoId: id, startSeconds: at });
         } catch (e) {
@@ -1012,6 +1034,249 @@
             reportState(true);
         }
         return 'ok';
+    }
+
+    // ---- Make-before-break (the app's NativeSwitchRule; the fallback audit of 28 Dec 2026, A) ----
+    // The app's player breaks with media left to play (a refused address, limited addresses, a
+    // bot check met by a renewal, a failed caption fetch, the experiment switched off): it plays
+    // on while this page's player loads the video paused and muted a little ahead (nativePrepare),
+    // then the app switches once (nativeSwitch): its player stops first, this one seeks to the
+    // app's position if more than NATIVE_SYNC_S away and plays, with sound. Until then the fresh
+    // response keeps its streams (stripForNative), YouTube's own start is paused (the hold, with
+    // no exception for touches), the sound is off (muted; section 4's unmute leaves it), and the
+    // app looks at it (nativePrepareState). Never two sounds.
+    var nativePrep = { id: '', at: 0, since: 0, wasMuted: false, muted: false, count: 0, switched: 0, cancelled: 0 };
+    var NATIVE_SYNC_S = 0.3;
+    var NATIVE_READY_NEAR_S = 1.5;
+    // YouTube's hold-back after a fresh answer that scheduled a pre-roll, as Flow's PrerollWait
+    // (github.com/Flow-Tube/Flow, GPL-3.0): 0.8 x the START placement's skip offset, at most 8 s.
+    var PREROLL_MAX_WAIT_MS = 8000;
+    var PREROLL_SHARE = 0.8;
+    // m.youtube schedules its pre-roll as an adSlots entry with a playerBytesAdLayoutRenderer
+    // (AGENTS "Slow video starts": a ~4 s backoff); without a skip offset there, 5 s is assumed.
+    var PREROLL_DEFAULT_SKIP_MS = 5000;
+    var nativeWaits = Object.create(null);
+
+    function prerollWaitMs(pr) {
+        var best = 0;
+        var places = Array.isArray(pr.adPlacements) ? pr.adPlacements : [];
+        for (var i = 0; i < places.length && i < 20; i++) {
+            var r = places[i] && places[i].adPlacementRenderer;
+            var cfg = r && r.config && r.config.adPlacementConfig;
+            if (!cfg || cfg.kind !== 'AD_PLACEMENT_KIND_START') continue;
+            var ivr = r.renderer && r.renderer.instreamVideoAdRenderer;
+            var skip = Number(ivr && ivr.skipOffsetMilliseconds);
+            best = Math.max(best, skip > 0 ? skip * PREROLL_SHARE : PREROLL_MAX_WAIT_MS);
+        }
+        var slots = Array.isArray(pr.adSlots) ? pr.adSlots : [];
+        for (var k = 0; k < slots.length && k < 20; k++) {
+            var json = '';
+            try { json = JSON.stringify(slots[k]); } catch (e) {}
+            if (json.indexOf('playerBytesAdLayoutRenderer') < 0) continue;
+            var m = /"skipOffsetMilliseconds"\s*:\s*"?(\d+)/.exec(json);
+            best = Math.max(best, (m ? Number(m[1]) : PREROLL_DEFAULT_SKIP_MS) * PREROLL_SHARE);
+        }
+        return Math.min(PREROLL_MAX_WAIT_MS, Math.round(best));
+    }
+
+    function noteNativeWait(id, ms) {
+        delete nativeWaits[id];
+        nativeWaits[id] = ms;
+        var keys = Object.keys(nativeWaits);
+        if (keys.length > NATIVE_STRIPS_KEPT) delete nativeWaits[keys[0]];
+    }
+
+    function muteForPrep(v) {
+        if (!nativePrep.id || !v || v.muted) return;
+        try { v.muted = true; } catch (e) {}
+        nativePrep.muted = true;
+    }
+
+    function nativePrepare(id, startSec) {
+        id = String(id || '');
+        if (!id || isMusicSite() || currentVideoId() !== id) return 'gone';
+        var player = hookedPlayer || findPlayer();
+        if (!player || typeof player.loadVideoById !== 'function') return 'no';
+        var at = Math.max(0, Number(startSec) || 0);
+        if (nativeTake.id === id) nativeTake.id = '';
+        forgetNativeMarks(id);
+        var v = findVideo();
+        nativePrep = { id: id, at: at, since: Date.now(), wasMuted: !!(v && v.muted), muted: false,
+            count: nativePrep.count + 1, switched: nativePrep.switched, cancelled: nativePrep.cancelled };
+        // YouTube's own start (loadVideoById plays by itself) is paused, without the touch exception.
+        keepHandoverPaused(id);
+        muteForPrep(v);
+        try {
+            player.loadVideoById({ videoId: id, startSeconds: at });
+        } catch (e) {
+            nativePrep.id = '';
+            endHandoverPaused();
+            return 'no';
+        }
+        // Its media at that point even if YouTube's start goes elsewhere (pendingSeek).
+        handoverStarts(id, at);
+        // A first frame drawn before (the app's, or the stripped page's) is not this player's.
+        if (frameShownFor === id) {
+            frameShownFor = '';
+            reportState(true);
+        }
+        return 'ok';
+    }
+
+    function nativePrepareState(id) {
+        id = String(id || '');
+        var out = { s: 'loading', t: 0, rs: 0, f: false };
+        if (!id || isMusicSite() || currentVideoId() !== id) {
+            out.s = 'gone';
+            return JSON.stringify(out);
+        }
+        // Lost (this page was replaced meanwhile): the app's cap switches.
+        if (nativePrep.id !== id) {
+            out.s = 'stuck';
+            return JSON.stringify(out);
+        }
+        var v = findVideo();
+        muteForPrep(v);
+        // The point, sought once its media is there (a paused player may send no event for it).
+        try { applyPendingSeek(); } catch (e) {}
+        out.f = frameShownFor === id;
+        var media = !!v && !adActive && (holdsVideo(v, id) || lastLoadAt >= nativePrep.since);
+        if (media) {
+            out.t = v.currentTime || 0;
+            out.rs = v.readyState;
+            var sought = !(pendingSeek && pendingSeek.id === id && !pendingSeek.applied);
+            if (v.readyState >= 3 && !v.seeking && sought && Math.abs(out.t - nativePrep.at) <= NATIVE_READY_NEAR_S) out.s = 'ready';
+        } else if (playerErrorShown()) {
+            out.s = 'stuck';
+        }
+        return JSON.stringify(out);
+    }
+
+    // The preparing ends; [sound]: the switch (the sound back unless the user muted, or a
+    // SponsorBlock mute part goes on), else as it was before.
+    function endNativePrep(sound) {
+        var p = nativePrep;
+        if (!p.id) return;
+        p.id = '';
+        if (!p.muted) return;
+        var v = findVideo();
+        if (!v) return;
+        if (!sound) {
+            try { v.muted = p.wasMuted; } catch (e) {}
+            return;
+        }
+        if (userMuted || sponsorMute) return;
+        var player = hookedPlayer || findPlayer();
+        unmuting = true;
+        try {
+            if (player && typeof player.unMute === 'function') player.unMute();
+            v.muted = false;
+        } catch (e) {
+        } finally {
+            unmuting = false;
+        }
+    }
+
+    function nativeSwitch(id, startSec, play) {
+        id = String(id || '');
+        if (!id || isMusicSite() || currentVideoId() !== id) {
+            if (nativePrep.id === id) endNativePrep(false);
+            return 'gone';
+        }
+        if (config.nativeVideo === id) config.nativeVideo = '';
+        if (nativeTake.id === id) nativeTake.id = '';
+        if (nativePrep.id !== id) return 'no';
+        var at = Math.max(0, Number(startSec) || 0);
+        var paused = play === false;
+        var v = findVideo();
+        nativePrep.switched++;
+        if (!paused) endHandoverPaused();
+        endNativePrep(true);
+        // Its first frame from here on is reported as its own (the app's still waits for it).
+        if (frameShownFor === id) {
+            frameShownFor = '';
+            reportState(true);
+        }
+        // The point (pendingSeek, the user's seeks told apart), and the seek now if it is not there.
+        handoverStarts(id, at);
+        if (v && Math.abs((v.currentTime || 0) - at) > NATIVE_SYNC_S) {
+            try { v.currentTime = at; } catch (e) {}
+        }
+        if (paused) {
+            keepHandoverPaused(id);
+        } else {
+            userPaused = false;
+            resumeVideo(v);
+        }
+        return 'ok';
+    }
+
+    function nativePrepareCancel(id) {
+        id = String(id || '');
+        if (!id || nativePrep.id !== id) return 'no';
+        nativePrep.cancelled++;
+        endNativePrep(false);
+        return 'ok';
+    }
+
+    // ---- Captions for a video handed over from the app's player ----
+    // The hand-over came for captions (a caption fetch failed natively, no fitting track) or the
+    // app's player showed them: this page's player shows them for that video too. Found on the
+    // live m.youtube.com (28 Dec 2026, Playwright, Pixel 7 profile): after loadVideoById,
+    // loadModule('captions') + setOption('captions', 'track', {languageCode, kind}) selects the
+    // track in the player (getOption follows) and saves "on" in yt-player-caption-persistence;
+    // toggleSubtitlesOn() selects without saving. Whether the text then shows could not be seen
+    // there: YouTube answered the PC's timedtext requests with 429. The track is the one Ask reads
+    // (pickCaptionTrack: the original sound's language, a hand-made one first); YouTube's saved
+    // choice is put back as it was right after (and 1.5 s later: it may save late), so later
+    // videos start as the app decides (captionsOffUnlessChosen, setCaptionsChosen). Tried every
+    // 500 ms until the player has the video's caption list and shows a track, at most CAPTIONS_FOR_MS.
+    var CAPTIONS_FOR_MS = 20000;
+    var captionsFor = { id: '', until: 0, prefs: null, tries: 0, asked: false, last: '', how: '' };
+
+    function showCaptionsFor(id) {
+        id = String(id || '');
+        if (!id || !isMobileYouTube || isMusicSite()) return 'no';
+        captionsFor = { id: id, until: Date.now() + CAPTIONS_FOR_MS, prefs: captionPrefs(), tries: 0, asked: false,
+            last: captionsFor.last, how: '' };
+        return applyCaptionsFor();
+    }
+
+    function applyCaptionsFor() {
+        var w = captionsFor;
+        if (!w.id) return 'none';
+        var finish = function (how) {
+            w.how = how;
+            w.last = w.id;
+            w.id = '';
+            if (w.asked && w.prefs) {
+                var keep = w.prefs;
+                restoreCaptionPrefs(keep);
+                setTimeout(function () { restoreCaptionPrefs(keep); }, 1500);
+            }
+            return how;
+        };
+        if (Date.now() > w.until || currentVideoId() !== w.id) return finish('gave up');
+        var p = hookedPlayer || findPlayer();
+        var resp = null;
+        try { resp = p && typeof p.getPlayerResponse === 'function' ? p.getPlayerResponse() : null; } catch (e) {}
+        var mine = resp && resp.videoDetails && resp.videoDetails.videoId === w.id;
+        var list = mine && resp.captions && resp.captions.playerCaptionsTracklistRenderer;
+        var tracks = list && Array.isArray(list.captionTracks) ? list.captionTracks : null;
+        if (mine && !tracks) return finish('none');
+        var shown = null;
+        try { shown = p && typeof p.getOption === 'function' ? p.getOption('captions', 'track') : null; } catch (e) {}
+        if (tracks && tracks.length && shown && shown.languageCode) return finish(w.asked ? 'on' : 'on already');
+        w.tries++;
+        if (tracks && tracks.length && p && typeof p.setOption === 'function') {
+            var track = pickCaptionTrack(tracks, originalAudioLanguage(resp));
+            w.asked = true;
+            try { if (typeof p.loadModule === 'function') p.loadModule('captions'); } catch (e) {}
+            try { p.setOption('captions', 'track', { languageCode: track.languageCode || '', kind: track.kind || '' }); } catch (e) {}
+            if (w.prefs) restoreCaptionPrefs(w.prefs);
+        }
+        setTimeout(applyCaptionsFor, 500);
+        return 'waiting';
     }
 
     // A video handed over paused: YouTube starts it by itself (loadVideoById; a page the app
@@ -1034,7 +1299,11 @@
             nativeHold.id = '';
             return;
         }
-        if (now - lastPointerAt < 1500) {
+        // Muted while it prepares for the app's switch (no sound before the switch, ever).
+        if (nativePrep.id === nativeHold.id) muteForPrep(v);
+        // (Not while it prepares: the app's player plays it then, and taps on the page around it
+        // are not a play of this one.)
+        if (now - lastPointerAt < 1500 && nativePrep.id !== nativeHold.id) {
             // The user's own play on the page's player.
             nativeHold.id = '';
             userPaused = false;
@@ -4558,7 +4827,8 @@
     function ensureSound(video) {
         // Only the video of a watch page (or a song): feed previews stay as YouTube started them.
         // A part SponsorBlock mutes (section 4) stays muted.
-        if (!video || adActive || userMuted || sponsorMute || resumeHush || isBrowsePage() || outsideWatchPage()) return;
+        // Nor a video prepared for the app's switch (nativePrepare): silent until the switch.
+        if (!video || adActive || userMuted || sponsorMute || resumeHush || nativePrep.id || isBrowsePage() || outsideWatchPage()) return;
         if (!stillMuted(video)) return;
         // At most a few times per video, so the app never fights the page in a loop.
         var id = playingVideoId();
@@ -9543,6 +9813,9 @@
             hand: { id: nativeHand.id, at: nativeHand.at, userSeek: nativeHand.userSeek },
             hold: { id: nativeHold.id, held: nativeHold.held, userPaused: userPaused },
             take: { id: nativeTake.id, count: nativeTake.count },
+            prep: { id: nativePrep.id, at: nativePrep.at, count: nativePrep.count, switched: nativePrep.switched, cancelled: nativePrep.cancelled,
+                muted: nativePrep.muted, waits: Object.assign({}, nativeWaits) },
+            captions: { id: captionsFor.id, last: captionsFor.last, how: captionsFor.how, tries: captionsFor.tries },
             seek: pendingSeek ? { id: pendingSeek.id, pos: pendingSeek.pos, applied: !!pendingSeek.applied } : null };
     };
 
@@ -9642,6 +9915,33 @@
         // nativeTakeOver): it is paused here and loaded again without its streams.
         nativeTakeOver: function (id) {
             return nativeTakeOver(id);
+        },
+        // Make-before-break (the app's NativeSwitchRule): YouTube's hold-back for [id] after a
+        // fresh answer (ms; 0: no pre-roll scheduled), from the response stripped at the open.
+        nativePrerollWait: function (id) {
+            return nativeWaits[String(id || '')] || 0;
+        },
+        // The page's player loads [id] paused and muted at startSec while the app's plays on:
+        // 'ok', 'gone' (another video shown), 'no' (no player).
+        nativePrepare: function (id, startSec) {
+            return nativePrepare(id, startSec);
+        },
+        // How the prepared video is doing (JSON: s ready / loading / stuck / gone, t, rs, f).
+        nativePrepareState: function (id) {
+            return nativePrepareState(id);
+        },
+        // The switch: the app's player has stopped; this one plays from startSec ([play] false:
+        // stays paused), with sound. 'ok', 'gone', 'no' (nothing prepared here).
+        nativeSwitch: function (id, startSec, play) {
+            return nativeSwitch(id, startSec, play);
+        },
+        // The app no longer switches to it (another video opened): it stays paused here.
+        nativePrepareCancel: function (id) {
+            return nativePrepareCancel(id);
+        },
+        // Captions for a video handed over from the app's player (see showCaptionsFor).
+        showCaptionsFor: function (id) {
+            return showCaptionsFor(id);
         },
         // The app's native CC button: captions on or off, saved as YouTube's own choice.
         setCaptionsChosen: function (on) {

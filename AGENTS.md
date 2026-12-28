@@ -2085,7 +2085,10 @@ installs on a phone over USB.
   `play()` is never refused (AGENTS "Feed previews"). `NativeVideoPlayer` extracts with NewPipe
   (the pinned commit; 6 s limit, `EXTRACT_TIMEOUT_MS`: 528 opens measured streams in after
   1.5 s median, 2.4 s at the 99th percentile; it was 12 s, which kept a stuck open waiting that
-  long before the page was asked, fallback audit of 28 Dec 2026; the decoder list is read on the IO thread too), picks streams
+  long before the page was asked, fallback audit of 28 Dec 2026; the first extraction of a process,
+  until one has succeeded, gets 10 s, `NativeFallbackRule.extractTimeoutMs` /
+  `FIRST_EXTRACT_TIMEOUT_MS`: NewPipe starts cold and fetches YouTube's player script, reviewer
+  finding 4 of release-final; the decoder list is read on the IO thread too), picks streams
   with `NativeFormats` (the quality rule's height, Auto = 1080p on Wi-Fi / 480p on mobile data as
   a fixed height, compared with the stream's quality step, `VideoCandidate.quality`: YouTube's
   label, else the shorter side, because YouTube's format height is the long side of an upright
@@ -2202,9 +2205,60 @@ installs on a phone over USB.
     takes the still away at that report (or at once for 'later': the page had its picture), for
     'gone' / no answer, another video opened or loaded (`dropStillUnlessFor`), PiP, a touch, or
     10 s (`MAX_MS`; not while the handover waits for the network, counted again from the
-    handover). Logcat "last frame held over the page" / "last frame goes (why)". The sound gap is
-    unchanged (make-before-break, the page loading paused while the native player still plays, is
-    the next step: the audit's item A).
+    handover). Logcat "last frame held over the page" / "last frame goes (why)". For breaks with
+    media left to play the sound gap is closed by make-before-break (next bullet); the others
+    (stalls, decoder errors, failures at the open) keep this hand-over and its gap.
+  - **Make-before-break** (`NativeSwitchRule`, its KDoc is the rule; the audit's item A, 28 Dec
+    2026). Measured before on the emulator: 0.3-1.5 s of silence at every fallback, ~5.3 s on a
+    video with a scheduled pre-roll (dQw4w9WgXcQ: the page's fresh load meets the SABR backoff).
+    For the breaks that come with media still buffered (`NativeSwitchRule.prepares`: HTTP 403/410
+    once the renewals are spent, limited addresses from the check ahead, a bot check met by a
+    renewal, a caption fetch that failed while playing, the experiment switched off) and a video
+    that has played, is wanted playing, not held for the network, with at least 1.5 s buffered
+    (`eligible`, `MIN_AHEAD_MS`), the native player plays on (`NativeVideoPlayer.preparing`) while
+    `BrowserController.beginPrepare` has the page's player load the video paused and muted at a
+    point a little ahead: `targetMs` = native position + `leadMs` (2 s, or the predicted pre-roll
+    wait + 1.5 s, at most 8 s), never past the native buffer's end less 0.5 s. A refused address is
+    told the moment its request ends refused for good (`NativeStreamAddresses.onRefusedForGood`,
+    from `ChunkedStreamDataSource`; only a prepare, never an earlier hand-over: Media3 itself
+    reports the refused load only when the buffer has run out, 20-40 s later). Online only, and
+    only when the page is the loaded m.youtube page of that video; else today's hand-over at once.
+    Page side (shield.js): `nativePrerollWait(id)` is the hold-back YouTube would put on a fresh
+    answer, read from the response stripped at the open (`prerollWaitMs`, as Flow's PrerollWait:
+    0.8 x the START placement's `skipOffsetMilliseconds`, at most 8 s; an `adSlots` entry with a
+    `playerBytesAdLayoutRenderer` counts as a pre-roll, 5 s skip offset assumed when it names
+    none; that adSlots shape was not seen live, no pre-roll was scheduled in the two loads of
+    28 Dec); `nativePrepare(id, at)` (config.nativePrepare first, and `nativePrep`, so
+    `stripForNative` keeps the fresh response's streams although config.nativeVideo still names
+    it) `loadVideoById`s it there with a `pendingSeek`, pauses YouTube's own start
+    (`keepHandoverPaused`, strictly: no exception for a touch on the page meanwhile), mutes the
+    element (`muteForPrep`; section 4's `ensureSound` leaves it alone while `nativePrep.id`) and
+    forgets a first frame drawn before; `nativePrepareState(id)` (polled every 0.5 s,
+    `CHECK_MS`) answers ready (media of that video, readyState >= 3, not seeking, the point
+    sought, within 1.5 s of it), loading, stuck or gone, and whether it drew a frame. The switch
+    (`decide`): ready and the native position at the point (looked at again exactly then); at once
+    when the native player's buffer ran out (`onPlayerError` while preparing, a stall), it waits
+    for data while the page is ready, the user paused / played / sought (the native player's
+    `play`/`pause`/`seekTo` and Media3's own pause: `notifyPrepareUserAction`), or after 20 s
+    (`CAP_MS`); 'gone' (another video on the page) ends the preparing and the native player plays
+    on. Then `NativeVideoPlayer.switchOut`: the still is copied only if the page has drawn no frame
+    of it yet, the native player stops (silent first: never two sounds), and
+    `nativeFellBack(..., switchAtMs)` does the usual bookkeeping (fallback memory, the 30-min
+    refusal pause and the 2 h bot-check pause still count; `NativeHandover`, `holdForPlayerSwitch`,
+    `wakePage`) and calls `nativeSwitch(id, at, play)`: the page seeks to the native position (ms)
+    if more than 0.3 s away, unmutes (not if the user muted, nor inside a SponsorBlock mute part)
+    and plays, or stays paused (paused stays paused); 'ok' starts the handover watch, anything else
+    today's `nativeFallback` path. A `nativeFallback` of a video prepared there switches the same
+    way (no second load). The page told nothing more (another video opened: `stopNative`) gets
+    `nativePrepareCancel` (stays paused, its sound as before). The page answering 'no' / 'gone' to
+    `nativePrepare`, or too little buffered by then: today's hand-over at once (`abandonPrepare`).
+    Counted once, at the preparing's start ("fell back: X ... the page prepares while this plays
+    on"); logcat "the page's player prepares at Ns", "switches (why), the page ready after N s",
+    "switched to the page's player at Ns"; Diagnostics' last line "switched to the page's player
+    after N s (why; ...)"; `internals.nativeStrip().prep`. Expected gap: the JS round trip plus the
+    page's play start (~0.1-0.3 s, not measured on a device yet). Not checked: whether a hidden
+    page (screen off) gets its paused video ready (Chromium may defer a paused background video's
+    loading; the 20 s cap then switches to the page still loading).
   - **No network is not a fallback** (`NativeNetworkRule`, 4702 test: a fallback while offline
     left m.youtube's player on "An error occurred" for good, or played from 0:02 instead of 3:07
     once the network was back). A network error (not an HTTP status) while `NetworkMonitor` is
@@ -2281,7 +2335,7 @@ installs on a phone over USB.
     "am broadcast -a com.example.nativeplayer.TEST_SWEEP --es ids 'id1,id2'"` (`--ei pause_ms`)
     logs per id `Native sweep <id>: ...` (ok/exception type, heights/codecs/fps, audio itags,
     picks for Wi-Fi and mobile data, extraction ms); `adb shell am broadcast -a
-    com.example.nativeplayer.TEST_FALLBACK` (`--es cause <word>`; `--ez exact true` sends it without "test: ", so "HTTP 403" counts towards the 30-minute pause) makes the native video fall back
+    com.example.nativeplayer.TEST_FALLBACK` (`--es cause <word>`; `--ez exact true` sends it without "test: ", so "HTTP 403" counts towards the 30-minute pause; `--ez prepare true` makes it a make-before-break hand-over, whatever the cause, when the video is eligible, else today's) makes the native video fall back
     now (`NativeTestFallback`; the video then stays on the page for a day, until the process
     ends). Unit tests stand in for the extraction with `NativeVideoPlayer.extractionForTests`
     (null: it fails; `TestStreams`: those streams are prepared with the test's OkHttp client;
@@ -2373,7 +2427,21 @@ installs on a phone over USB.
     handing over seconds later; videos without captions still go native. The video handed over by
     the 429 itself is also remembered for the day like any fallback (`nativeMemory`), so it stays
     on the page's player for that day even after the 30 min. Whether the page's own
-    player gets its captions while the address is refused was not checked. A video with no tracks plays natively without
+    player gets its captions while the address is refused was not checked. **Captions on the
+    page after a hand-over**: a hand-over for captions (`NativeFallbackRule.isCaptions`: captions,
+    captions address expired, no fitting caption track) or of a video whose captions showed
+    natively (`NativeVideoPlayer.captionsWereShown`) has the page's player show them for that video
+    (`BrowserController.showCaptionsOnPage` → shield.js `showCaptionsFor(id)`, after 'ok' / 'later'
+    and after a make-before-break switch; not after a load of the page, 'no'): every 0.5 s, at
+    most 20 s, once the player has the video's caption list, `loadModule('captions')` +
+    `setOption('captions', 'track', {languageCode, kind})` with `pickCaptionTrack`'s track (as
+    Ask), until `getOption('captions', 'track')` names one; the `yt-player-caption*` keys are put
+    back as they were right after and 1.5 s later (`captionPrefs` / `restoreCaptionPrefs`), so
+    later videos start as the app decides. Checked on the live m.youtube.com (28 Dec 2026,
+    Playwright, Pixel 7 profile, signed out): after `loadVideoById` that call selects the track
+    (`getOption` follows) and saves "on" in `yt-player-caption-persistence` (hence the put-back);
+    `toggleSubtitlesOn()` selects without saving. Not seen: the text itself, YouTube answered the
+    PC's timedtext requests with 429. `internals.nativeStrip().captions`. A video with no tracks plays natively without
     captions (YouTube's player would have none either); no CC button then. Not done: YouTube's
     caption language menu, translations, the sticky caption language, srv3 styling and positions.
   - **Switching players** (the owner: "hopefully i would not have to do this home -> new vid ->

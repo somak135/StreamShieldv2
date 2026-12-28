@@ -89,7 +89,13 @@ object AdBlockShieldEngine {
          * (`watch?v=&t=`, the handover watch's reload): the page keeps it paused when YouTube
          * starts it by itself (shield.js `holdHandoverPaused`). "" when none. Only the player page.
          */
-        nativePaused: String = ""
+        nativePaused: String = "",
+        /**
+         * Make-before-break (nativeplayer/NativeSwitchRule): the video the page's player loads
+         * paused and muted while the native player plays on; its response is not stripped. "" when
+         * none. Only the player page.
+         */
+        nativePrepare: String = ""
     ): String {
         // Only the player page plays in the background, in PiP and with the app's speed; the
         // Shorts tab plays only while it is on screen, at YouTube's own speed.
@@ -119,6 +125,9 @@ object AdBlockShieldEngine {
             .put("endHold", if (player) endHold else "")
             .put("nativeVideo", if (player) nativeVideo else "")
             .put("nativePaused", if (player) nativePaused else "")
+            // Make-before-break: the video the page's player prepares while the native one plays
+            // on; its response keeps its streams (shield.js stripForNative).
+            .put("nativePrepare", if (player) nativePrepare else "")
             // "Ask about this video" on: the player page shows the ✦ button under videos.
             .put("ask", prefs.askEnabled && player)
             // "Synced lyrics" on: YouTube Music's page names each song's Lyrics tab (onLyricsInfo).

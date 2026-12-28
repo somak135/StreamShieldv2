@@ -290,7 +290,11 @@ video YouTube's player already has (from History, Home or a link) moves it to th
 at the same point; turning the experiment off hands a playing video back to YouTube's player at
 the same point. Live streams and Shorts stay on YouTube's player, and so does any video where
 the app's player fails: it hands the video over at the same point, playing or paused as it was,
-and keeps the last picture on screen until YouTube's player shows its own. When YouTube refuses
+and keeps the last picture on screen until YouTube's player shows its own. When the app's player
+still has some of the video loaded at that moment (YouTube refused it a few seconds or a minute
+in, or you switch the experiment off), it keeps playing while YouTube's player gets the video
+ready at the same moment, and then switches without a pause. YouTube's player shows captions for
+that video when the hand-over came because of captions or captions were on. When YouTube refuses
 the app's player twice within half an hour, videos start on YouTube's player for the next half
 hour. It is an experiment and may not work on every video.
 
