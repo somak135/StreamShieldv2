@@ -331,6 +331,23 @@ installs on a phone over USB.
 - **Less like a browser.** `shield.js`'s `streamshield-native-feel` stylesheet turns off text
   selection on both sites; text fields and the video description must stay selectable (tests
   check both).
+- **Offscreen animations and the ambient glow cost CPU on every frame** (found 27 Dec 2026: on
+  the owner's Pixel 9 Pro the app used ~171% of a core playing a video, the YouTube app 37%, and
+  the window was redrawn ~63 times a second). The WebView draws a frame for every running
+  animation, seen or not, so a page with one never goes quiet. `shield.js`'s `QUIET_CSS`
+  (stylesheet `streamshield-quiet`, both sites, every role) covers what was found: m.youtube's
+  lists end in `ytm-continuation-item-renderer`, whose `div.spinner` turns for good thousands of
+  pixels below the screen (9-15% of a core on a video page, playing or paused; `content-visibility:
+  auto; contain-intrinsic-size: auto 32px` skips it until it nears the screen, and the lists still
+  load more); YouTube's "cinematic" glow on video pages (`.player-cinematics`,
+  `ytm-cinematic-container-renderer`) copies a frame every ~12 s and cross-fades for 5 s at twice
+  the video's frame rate, behind the cream and black page backgrounds (hidden under
+  `html.ss-watch`; screenshots with and without it identical in both themes); YouTube Music
+  without a song keeps its hidden player page's Up next spinner turning (`player-ui-state`
+  INACTIVE). Before adding an animation of the app's own, make sure it ends; to look for new ones,
+  list `document.getAnimations()` with `playState === 'running'` and an infinite
+  `effect.getComputedTiming().iterations`, and count `BeginFrame` events in a DevTools trace of a
+  paused page (0 when quiet).
 - **Video page without the website header.** On the player page, video pages hide m.youtube's
   header so the video sits at the top (`WATCH_TOP_CSS`, `html.ss-watch` set from the address by
   `markWatchPage`, also on pushState/popstate). Marking from YouTube's own `html.sticky-player`

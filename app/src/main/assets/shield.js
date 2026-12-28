@@ -28,7 +28,8 @@
  *  11. Idle-callback timeouts are capped: the WebView gives YouTube's pages no idle time while
  *      a spinner turns, and YouTube's scheduler waited out 3 s timeouts to finish a video page.
  *  12. Less like a browser: no tap highlight, no text selection or dragging of links and images
- *      (text fields and the video description stay selectable), no scrollbars.
+ *      (text fields and the video description stay selectable), no scrollbars. Nothing unseen
+ *      animates (QUIET_CSS: end-of-list spinners, the "cinematic" glow).
  *  13. Hide Shorts (config.hideShorts): Shorts shelves and items on m.youtube.com's pages.
  *  14. Original audio and titles (config.originalAudio): dubs are taken out of the player
  *      response; titles YouTube translated show the original again.
@@ -2496,6 +2497,29 @@
         ':-webkit-full-screen .player-cinematics, :-webkit-full-screen ytm-cinematic-container-renderer { display: none !important; }'
     ].join('\n');
 
+    // Nothing unseen may animate (both sites, every role): the WebView draws a frame for every
+    // running animation, on screen or not, and a page with one never goes quiet (found 27 Dec
+    // 2026: ~171% of a core on a Pixel 9 Pro playing a video, 37% for the YouTube app; window
+    // redrawn ~63 times a second). None of these rules changes what is seen.
+    //  - m.youtube's lists end in ytm-continuation-item-renderer, whose div.spinner turns for good
+    //    thousands of pixels below the screen (related list, search, channel tabs): 9-15% of a
+    //    core while a video page shows, playing or paused. content-visibility: auto skips it until
+    //    it nears the screen; the list still loads more when scrolled (checked on search, channel
+    //    and video pages). `auto` keeps its last drawn size while skipped (its margins are inside
+    //    the box now: layout containment stops them collapsing out).
+    //  - YouTube's "cinematic" glow on video pages copies a frame every ~12 s and cross-fades for
+    //    5 s, redrawing the window at twice the video's rate. It is drawn behind the page: the
+    //    cream and black backgrounds cover it (screenshots identical with and without it, in both
+    //    themes), and full screen already hides it (NATIVE_FEEL_CSS).
+    //  - YouTube Music without a song keeps its hidden player page's Up next spinner turning
+    //    (`player-ui-state` INACTIVE, the page `visibility: hidden`) under its home, search,
+    //    artist and Explore pages.
+    var QUIET_CSS = [
+        'ytm-continuation-item-renderer { content-visibility: auto; contain-intrinsic-size: auto 32px; }',
+        'html.ss-watch .player-cinematics, html.ss-watch ytm-cinematic-container-renderer { display: none !important; }',
+        'ytmusic-app-layout[player-ui-state="INACTIVE"] ytmusic-player-page tp-yt-paper-spinner-lite { display: none !important; }'
+    ].join('\n');
+
     // Video pages in the player page look like the YouTube app's: the video at the very top, not
     // under the website's header (logo, search, menu). The app has its own search and the row
     // under the video has Share. The player container is fixed 48 px down and ytm-app is padded
@@ -2543,6 +2567,7 @@
         ensureStyle('streamshield-pip', PIP_CSS, config.pip);
         ensureStyle('streamshield-app-ui', APP_UI_CSS, isMobileYouTube);
         ensureStyle('streamshield-native-feel', NATIVE_FEEL_CSS, true);
+        ensureStyle('streamshield-quiet', QUIET_CSS, true);
         ensureStyle('streamshield-watch-top', WATCH_TOP_CSS, isMobileYouTube && !isBrowsePage());
         ensureStyle('streamshield-ask', ASK_CSS, isMobileYouTube && !isBrowsePage() && !!config.ask);
         ensureStyle('streamshield-shorts', SHORTS_CSS, !!config.hideShorts && !isMusicSite());

@@ -662,6 +662,65 @@ console.log('JSON pruning');
     await page.dblclick('#descText');
     const pickedDesc = await page.evaluate(() => { const s = String(window.getSelection()); window.getSelection().removeAllRanges(); return s; });
     check('double-tapping the description selects a word', pickedDesc.length > 0, pickedDesc);
+
+    // Nothing unseen animates: the WebView draws a frame for every running animation, on screen
+    // or not. The end-of-list spinner is skipped while far off screen, the "cinematic" glow is
+    // gone on video pages, and YouTube Music's hidden player page has no turning spinner.
+    const quiet = await page.evaluate(async () => {
+        const add = (html) => { const d = document.createElement('div'); d.innerHTML = html; document.body.appendChild(d); return d; };
+        const box = add('<div style="height: 6000px"></div><ytm-continuation-item-renderer id="contItem"><div class="spinner" style="width: 32px; height: 32px; animation: ss-test-spin 1s linear infinite"></div></ytm-continuation-item-renderer>'
+            + '<div id="player-cinematics-container" class="player-cinematics"><canvas></canvas></div>'
+            + '<ytm-cinematic-container-renderer id="cineRenderer"><canvas></canvas></ytm-cinematic-container-renderer>'
+            + '<ytmusic-app-layout id="ytmLayout" player-ui-state="INACTIVE"><ytmusic-player-page><div id="side-panel">'
+            + '<tp-yt-paper-spinner-lite id="ytmSpinner" class="loading-spinner" active></tp-yt-paper-spinner-lite></div></ytmusic-player-page></ytmusic-app-layout>');
+        const s = document.createElement('style');
+        s.textContent = '@keyframes ss-test-spin { to { transform: rotate(360deg); } }';
+        document.head.appendChild(s);
+        const display = (id) => getComputedStyle(document.getElementById(id)).display;
+        const cont = getComputedStyle(document.getElementById('contItem'));
+        const out = {
+            style: !!document.getElementById('streamshield-quiet'),
+            contVisibility: cont.contentVisibility,
+            contSize: cont.containIntrinsicHeight || cont.containIntrinsicSize,
+            watch: document.documentElement.classList.contains('ss-watch'),
+            cineOnWatch: [display('player-cinematics-container'), display('cineRenderer')],
+            ytmInactive: display('ytmSpinner')
+        };
+        document.getElementById('ytmLayout').setAttribute('player-ui-state', 'PLAYER_PAGE_OPEN');
+        out.ytmPlaying = display('ytmSpinner');
+        history.pushState({}, '', '/results?search_query=test');
+        await new Promise((r) => requestAnimationFrame(r));
+        out.cineElsewhere = [display('player-cinematics-container'), display('cineRenderer')];
+        history.pushState({}, '', '/watch?v=abc123def45');
+        await new Promise((r) => requestAnimationFrame(r));
+        out.cineBack = display('cineRenderer');
+        box.remove();
+        s.remove();
+        return out;
+    });
+    check('quiet stylesheet installed', quiet.style, quiet);
+    check('end-of-list spinner skipped while off screen (content-visibility: auto, 32 px)',
+        quiet.contVisibility === 'auto' && /32px/.test(quiet.contSize), quiet);
+    check('video page: cinematic glow not drawn', quiet.watch && quiet.cineOnWatch.every((d) => d === 'none'), quiet);
+    check('other pages: cinematic glow left to YouTube', quiet.cineElsewhere.every((d) => d !== 'none'), quiet);
+    check('back on a video page: cinematic glow gone again', quiet.cineBack === 'none', quiet);
+    check('YouTube Music without a song: hidden player page spinner not drawn', quiet.ytmInactive === 'none', quiet);
+    check('YouTube Music with a song: its spinner left alone', quiet.ytmPlaying !== 'none', quiet);
+    await context.close();
+}
+
+// The browse page (home, search, channels) gets the same quiet stylesheet: its lists end in the
+// same turning spinner.
+{
+    const { context, page } = await openWatchPage({ role: 'browse' });
+    const browseQuiet = await page.evaluate(() => {
+        const r = document.createElement('ytm-continuation-item-renderer');
+        document.body.appendChild(r);
+        const out = { style: !!document.getElementById('streamshield-quiet'), cv: getComputedStyle(r).contentVisibility };
+        r.remove();
+        return out;
+    });
+    check('browse page: end-of-list spinner skipped while off screen', browseQuiet.style && browseQuiet.cv === 'auto', browseQuiet);
     await context.close();
 }
 
