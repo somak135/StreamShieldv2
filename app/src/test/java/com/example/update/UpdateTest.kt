@@ -79,7 +79,7 @@ class UpdateTest {
         assertEquals("", UpdateRule.builtDay("soon"))
     }
 
-    private fun showYouTab(state: UpdateUiState, onUpdate: () -> Unit = {}, onLater: () -> Unit = {}) {
+    private fun showYouTab(state: UpdateUiState, onUpdate: () -> Unit = {}, onLater: () -> Unit = {}, onBrowser: () -> Unit = {}) {
         compose.setContent {
             MaterialTheme {
                 LibraryScreen(
@@ -103,7 +103,8 @@ class UpdateTest {
                     onDownload = {},
                     update = state,
                     onUpdate = onUpdate,
-                    onUpdateLater = onLater
+                    onUpdateLater = onLater,
+                    onUpdateInBrowser = onBrowser
                 )
             }
         }
@@ -211,23 +212,67 @@ class UpdateTest {
     }
 
     @Test
-    fun `after Update the card says to open the download, and Update opens it again`() {
-        var updates = 0
-        showYouTab(UpdateUiState(installedCode = 40, officialKey = true, latest = UpdateRule.parse(json(42)), sentToBrowser = 42), { updates++ })
-        compose.onNodeWithText(AppUpdater.BROWSER_HINT).assertIsDisplayed()
-        compose.onNodeWithTag("update_now").performClick()
-        assertEquals(1, updates)
+    fun `while downloading the card shows how far, without buttons`() {
+        showYouTab(UpdateUiState(installedCode = 40, officialKey = true, latest = UpdateRule.parse(json(42)), progress = 0.42f))
+        compose.onNodeWithText("Downloading… 42%").assertIsDisplayed()
+        compose.onAllNodesWithTag("update_now").assertCountEquals(0)
     }
 
     @Test
-    fun `the hint is for the build sent, and a missing browser is said`() {
+    fun `before Update the card says Android will ask, and offers no browser`() {
+        showYouTab(UpdateUiState(installedCode = 40, officialKey = true, latest = UpdateRule.parse(json(42))))
+        compose.onNodeWithText(com.example.ui.screens.ASKS_NOTE).assertIsDisplayed()
+        compose.onAllNodesWithTag("update_browser").assertCountEquals(0)
+    }
+
+    @Test
+    fun `while Android asks the card says so, without buttons`() {
+        showYouTab(UpdateUiState(installedCode = 40, officialKey = true, latest = UpdateRule.parse(json(42)), installing = true))
+        compose.onNodeWithText(AppUpdater.CONFIRM_HINT).assertIsDisplayed()
+        compose.onAllNodesWithTag("update_now").assertCountEquals(0)
+        compose.onAllNodesWithTag("update_browser").assertCountEquals(0)
+    }
+
+    @Test
+    fun `when the app cannot finish, Try again and Download in browser instead`() {
+        var updates = 0
+        var browser = 0
+        val stopped = UpdateUiState(
+            installedCode = 40, officialKey = true, latest = UpdateRule.parse(json(42)),
+            problem = UpdateProblem.CANCELLED, error = UpdateFallbackRule.CANCELLED
+        )
+        assertTrue(stopped.offerBrowser)
+        showYouTab(stopped, onUpdate = { updates++ }, onBrowser = { browser++ })
+        compose.onNodeWithText(UpdateFallbackRule.CANCELLED).assertIsDisplayed()
+        compose.onNodeWithText("Try again").performClick()
+        compose.onNodeWithText(AppUpdater.BROWSER_ACTION).assertIsDisplayed().performClick()
+        assertEquals(1, updates)
+        assertEquals(1, browser)
+    }
+
+    @Test
+    fun `a download signed with another key offers no browser`() {
+        val state = UpdateUiState(
+            installedCode = 40, officialKey = true, latest = UpdateRule.parse(json(42)),
+            problem = UpdateProblem.NOT_OFFICIAL, error = UpdateFallbackRule.NOT_OFFICIAL
+        )
+        assertFalse(state.offerBrowser)
+        showYouTab(state)
+        compose.onNodeWithText(UpdateFallbackRule.NOT_OFFICIAL).assertIsDisplayed()
+        compose.onAllNodesWithTag("update_browser").assertCountEquals(0)
+    }
+
+    @Test
+    fun `after the browser got it, the card says what to do and can open it again`() {
+        var browser = 0
         val newer = UpdateRule.parse(json(43))
         // A newer build came after the browser got 42: its own notes, not the hint.
         val state = UpdateUiState(installedCode = 40, officialKey = true, latest = newer, sentToBrowser = 42)
         assertFalse(state.sentLatest)
         assertTrue(state.copy(sentToBrowser = 43).sentLatest)
-        showYouTab(state.copy(error = AppUpdater.NO_BROWSER))
-        compose.onNodeWithText(AppUpdater.NO_BROWSER).assertIsDisplayed()
-        compose.onNodeWithText("Try again").assertIsDisplayed()
+        showYouTab(state.copy(sentToBrowser = 43), onBrowser = { browser++ })
+        compose.onNodeWithText(AppUpdater.BROWSER_HINT).assertIsDisplayed()
+        compose.onNodeWithTag("update_browser").performClick()
+        assertEquals(1, browser)
     }
 }

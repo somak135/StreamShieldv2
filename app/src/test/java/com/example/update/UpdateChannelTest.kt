@@ -49,13 +49,10 @@ class UpdateChannelTest {
         scope.coroutineContext[Job]?.cancel()
     }
 
-    /** The addresses Update handed to the browser. */
-    private val opened = mutableListOf<String>()
-
-    private fun updater(github: FakeGitHub, installedCode: Int, base: String = "") =
+    private fun updater(github: FakeGitHub, installedCode: Int, base: String = "", apkCheck: (java.io.File) -> Boolean = { true }) =
         AppUpdater(
             context, scope, github.client, installedCode = installedCode, installedName = "dev",
-            official = true, baseUrl = base, openUrl = { opened += it; true }
+            official = true, apkIsOfficial = apkCheck, baseUrl = base
         )
 
     private fun AppUpdater.checkAndWait() {
@@ -161,63 +158,37 @@ class UpdateChannelTest {
     }
 
     @Test
-    fun `Update opens the chosen channel's APK in the browser, never downloading it itself`() {
+    fun `a download from the channel left is not installed, and the chosen one is looked at`() {
+        val base = "http://10.0.2.2:8766"
+        val latch = CountDownLatch(1)
         val github = FakeGitHub().apply {
-            routes[UpdateRule.STABLE_VERSION_URL] = 200 to versionJson(910).toByteArray()
-            routes[UpdateRule.VERSION_URL] = 200 to versionJson(920).toByteArray()
+            routes["$base/stable/version.json"] = 200 to versionJson(910).toByteArray()
+            routes["$base/nightly/version.json"] = 200 to versionJson(920).toByteArray()
+            routes["$base/nightly/StreamShield.apk"] = 200 to apkBytes
+            // The test build's APK is slow to come.
+            slow = "$base/nightly/StreamShield.apk" to latch
         }
-        val updater = updater(github, 905)
-        updater.checkAndWait()
-        assertEquals(910, updater.state.value.latest?.versionCode)
-        updater.update()
-        shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(listOf(UpdateRule.STABLE_APK_URL), opened)
-        updater.state.value.let { s ->
-            assertEquals(910, s.sentToBrowser)
-            assertTrue(s.sentLatest)
-            assertEquals("", s.error)
-            assertEquals(AppUpdater.BROWSER_HINT, appUpdateStatus(s))
-        }
-        assertEquals(AppUpdater.BROWSER_HINT, org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
-
+        shadowOf(context.packageManager).setCanRequestPackageInstalls(true)
+        val updater = updater(github, 905, base = base)
         updater.setChannel(nightly = true)
         waitUntil { !updater.state.value.checking && updater.state.value.latest?.versionCode == 920 }
-        // The hint was for the release; 920 is offered afresh.
-        assertFalse(updater.state.value.sentLatest)
         updater.update()
-        assertEquals(listOf(UpdateRule.STABLE_APK_URL, UpdateRule.APK_URL), opened)
-        // The app itself never fetched an APK, nor handed one to Android's installer.
-        assertFalse(github.asked.any { it.endsWith(".apk") })
-        assertTrue(context.packageManager.packageInstaller.allSessions.isEmpty())
-    }
-
-    @Test
-    fun `without a browser Update says so, and the card stays`() {
-        val github = FakeGitHub().apply { routes[UpdateRule.STABLE_VERSION_URL] = 200 to versionJson(910).toByteArray() }
-        val updater = AppUpdater(
-            context, scope, github.client, installedCode = 905, installedName = "dev",
-            official = true, openUrl = { false }
-        )
-        updater.checkAndWait()
-        updater.later()
-        assertFalse(updater.state.value.showCard)
-        updater.update()
+        waitUntil { "$base/nightly/StreamShield.apk" in github.asked }
+        assertTrue(updater.state.value.busy)
+        // Test builds off while it downloads.
+        github.asked.clear()
+        updater.setChannel(nightly = false)
+        latch.countDown()
+        waitUntil { "$base/stable/version.json" in github.asked && !updater.state.value.checking && !updater.state.value.busy }
         updater.state.value.let { s ->
-            assertEquals(AppUpdater.NO_BROWSER, s.error)
-            assertEquals(0, s.sentToBrowser)
-            assertTrue("the failure shows even after Later", s.showCard)
-            assertEquals(AppUpdater.NO_BROWSER, appUpdateStatus(s))
+            assertFalse(s.busy || s.installing)
+            assertEquals("", s.error)
+            assertEquals(UpdateChannel.STABLE, s.channel)
+            assertEquals(910, s.latest?.versionCode)
         }
-    }
-
-    @Test
-    fun `nothing is opened when no newer build is offered`() {
-        val github = FakeGitHub().apply { routes[UpdateRule.STABLE_VERSION_URL] = 200 to versionJson(905).toByteArray() }
-        val updater = updater(github, 905)
-        updater.checkAndWait()
-        updater.update()
-        assertTrue(opened.isEmpty())
-        assertEquals(0, updater.state.value.sentToBrowser)
+        // Never handed to Android, and nothing left in the cache.
+        assertTrue(context.packageManager.packageInstaller.allSessions.isEmpty())
+        assertTrue(java.io.File(context.cacheDir, "update").listFiles().orEmpty().isEmpty())
     }
 
     @Test
@@ -347,7 +318,9 @@ class UpdateChannelTest {
         val github = FakeGitHub().apply {
             routes["$base/stable/version.json"] = 200 to versionJson(910).toByteArray()
             routes["$base/nightly/version.json"] = 200 to versionJson(920).toByteArray()
+            routes["$base/nightly/StreamShield.apk"] = 200 to apkBytes
         }
+        shadowOf(context.packageManager).setCanRequestPackageInstalls(true)
         val updater = updater(github, 905, base = base)
         updater.checkAndWait()
         assertEquals(910, updater.state.value.latest?.versionCode)
@@ -355,8 +328,9 @@ class UpdateChannelTest {
         waitUntil { !updater.state.value.checking }
         assertEquals(920, updater.state.value.latest?.versionCode)
         updater.update()
+        waitUntil { context.packageManager.packageInstaller.allSessions.isNotEmpty() || updater.state.value.error.isNotEmpty() }
         assertEquals("", updater.state.value.error)
-        assertEquals(listOf("$base/nightly/StreamShield.apk"), opened)
+        assertTrue("$base/nightly/StreamShield.apk" in github.asked)
         // GitHub itself is never asked.
         assertFalse(github.asked.any { it.startsWith(UpdateRule.REPO) })
     }

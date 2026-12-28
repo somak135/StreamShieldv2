@@ -10,10 +10,12 @@
     <!-- Downloads and smart-download refreshes run as WorkManager foreground work. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- No REQUEST_INSTALL_PACKAGES, UPDATE_PACKAGES_WITHOUT_USER_ACTION or REQUEST_DELETE_PACKAGES:
-         Update opens the new APK in the phone's browser and Android's own installer installs it
-         (update/AppUpdater.kt). Google Play Protect blocked a build holding them as a "Harmful app"
-         (December 2026); the "Build APK" workflow refuses a build that holds them. -->
+    <!-- The in-app update (update/AppUpdater.kt): installing the newer StreamShield.apk from
+         GitHub through Android's installer, which always asks the user to confirm. Never add
+         UPDATE_PACKAGES_WITHOUT_USER_ACTION, nor ask for USER_ACTION_NOT_REQUIRED: with them
+         Google Play Protect blocked new builds as a "Harmful app" (December 2026). The "Build
+         APK" workflow and UpdateNoSilentInstallTest refuse them. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Scanning a sync code (Settings → Sync): asked only when a scan starts. The camera is not
          required to install the app. -->
     <uses-permission android:name="android.permission.CAMERA" />
@@ -21,8 +23,9 @@
         android:name="android.hardware.camera"
         android:required="false" />
 
-    <!-- Update opens the APK's address in the default browser (AppUpdater.openInBrowser): seeing
-         which app that is needs this on Android 11+. -->
+    <!-- "Download in browser instead", when the in-app update cannot finish, opens the APK's
+         address in the default browser (AppUpdater.openInBrowser): seeing which app that is
+         needs this on Android 11+. -->
     <queries>
         <intent>
             <action android:name="android.intent.action.VIEW" />
@@ -115,7 +118,10 @@
                 android:resource="@xml/share_paths" />
         </provider>
 
-        <!-- "FTATube updated" after Android installed the update the browser downloaded. -->
+        <!-- The in-app update: Android's answer to the install, and "FTATube updated". -->
+        <receiver
+            android:name=".update.UpdateInstallReceiver"
+            android:exported="false" />
         <receiver
             android:name=".update.PackageReplacedReceiver"
             android:exported="false">

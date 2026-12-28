@@ -25,11 +25,11 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowSigningInfo
+import java.io.File
 
 /**
- * Safer updates: only a copy signed with StreamShield's key is offered one, the app holds no
- * permission to install apps (the browser downloads the update, Android's installer installs it),
- * and the release notices come with the same check.
+ * Safer updates: only a copy signed with StreamShield's key is offered one, a download must be
+ * StreamShield signed with that key too, and the release notices come with the same check.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -89,6 +89,32 @@ class UpdateSafetyTest {
     }
 
     @Test
+    fun `a downloaded APK must be StreamShield signed with the key`() {
+        val apk = File(context.cacheDir, "test.apk").apply { writeText("not really an apk") }
+        assertFalse("Android can't read it as an APK", AppSigning.apkIsOfficial(context, apk, certHash))
+        shadowOf(context.packageManager).setPackageArchiveInfo(apk.absolutePath, signed(context.packageName, cert))
+        assertTrue(AppSigning.apkIsOfficial(context, apk, certHash))
+        assertFalse(AppSigning.apkIsOfficial(context, apk, AppSigning.sha256Hex("another".toByteArray())))
+        shadowOf(context.packageManager).setPackageArchiveInfo(apk.absolutePath, signed("com.someone.else", cert))
+        assertFalse("another app, even with the right key", AppSigning.apkIsOfficial(context, apk, certHash))
+    }
+
+    @Test
+    fun `an archive's certificates are asked for the way every Android version reads them`() {
+        // Android 9, 10 and the first Android 13 release read an archive's certificates only for
+        // GET_SIGNATURES; GET_SIGNING_CERTIFICATES alone gave no signingInfo there.
+        @Suppress("DEPRECATION")
+        val signatures = PackageManager.GET_SIGNATURES
+        listOf(24, 26, 27, 28, 29, 30, 31, 33, 34, 35, 36).forEach { sdk ->
+            assertTrue("API $sdk", AppSigning.archiveFlags(sdk) and signatures != 0)
+        }
+        listOf(28, 29, 33, 36).forEach { sdk ->
+            assertTrue("API $sdk", AppSigning.archiveFlags(sdk) and PackageManager.GET_SIGNING_CERTIFICATES != 0)
+        }
+        assertEquals(0, AppSigning.archiveFlags(27) and PackageManager.GET_SIGNING_CERTIFICATES)
+    }
+
+    @Test
     fun `without signingInfo the signatures Android gave are read`() {
         @Suppress("DEPRECATION")
         val info = PackageInfo().apply {
@@ -97,7 +123,10 @@ class UpdateSafetyTest {
         }
         assertNull(info.signingInfo)
         assertEquals(listOf(certHash), AppSigning.signers(info)?.map { AppSigning.sha256Hex(it) })
-        assertTrue(AppSigning.signers(info)!!.let { AppSigning.isOfficial(it, certHash) })
+        val apk = File(context.cacheDir, "old-android.apk").apply { writeText("x") }
+        shadowOf(context.packageManager).setPackageArchiveInfo(apk.absolutePath, info)
+        assertTrue(AppSigning.apkIsOfficial(context, apk, certHash))
+        assertFalse(AppSigning.apkIsOfficial(context, apk))
         // Neither: Android said nothing about the signers.
         assertNull(AppSigning.signers(PackageInfo()))
     }
@@ -164,11 +193,7 @@ class UpdateSafetyTest {
             routes[UpdateRule.VERSION_URL] = 200 to versionJson().toByteArray()
             routes[NoticeRule.NOTICE_URL] = 200 to noticeJson.toByteArray()
         }
-        val opened = mutableListOf<String>()
-        val updater = AppUpdater(
-            context, scope, github.client, installedCode = 40, installedName = "dev", official = false,
-            openUrl = { opened += it; true }
-        )
+        val updater = AppUpdater(context, scope, github.client, installedCode = 40, installedName = "dev", official = false)
         updater.check()
         waitUntil { !updater.state.value.checking }
         val s = updater.state.value
@@ -180,8 +205,8 @@ class UpdateSafetyTest {
         assertTrue(s.lastCheckAt > 0L)
         updater.update()
         shadowOf(Looper.getMainLooper()).idle()
-        assertTrue("nothing opened in the browser", opened.isEmpty())
-        assertEquals(0, updater.state.value.sentToBrowser)
+        assertFalse(updater.state.value.busy)
+        assertFalse(UpdateRule.APK_URL in github.asked)
     }
 
     @Test
@@ -218,28 +243,70 @@ class UpdateSafetyTest {
         assertEquals("n2", fixed.state.value.notice?.id)
     }
 
+    private fun updateWith(apkCheck: (File) -> Boolean): Pair<AppUpdater, FakeGitHub> {
+        val github = FakeGitHub().apply {
+            routes[UpdateRule.VERSION_URL] = 200 to versionJson(42).toByteArray()
+            routes[UpdateRule.APK_URL] = 200 to apkBytes
+        }
+        shadowOf(context.packageManager).setCanRequestPackageInstalls(true)
+        val updater = AppUpdater(context, scope, github.client, installedCode = 40, installedName = "dev", official = true, apkIsOfficial = apkCheck)
+        updater.check()
+        waitUntil { !updater.state.value.checking }
+        assertTrue(updater.state.value.available)
+        updater.update()
+        waitUntil { !updater.state.value.busy || updater.state.value.installing }
+        return updater to github
+    }
+
     @Test
-    fun `the app holds no install permission, and has no installer receiver`() {
-        // Google Play Protect blocked build 58 as a "Harmful app" (December 2026); the browser
-        // downloads updates now. The "Build APK" workflow checks the built APK as well.
+    fun `a download signed with another key is not installed`() {
+        var checked: File? = null
+        val (updater, github) = updateWith { checked = it; false }
+        assertTrue(UpdateRule.APK_URL in github.asked)
+        // The size and SHA-256 matched, so the signature was looked at, and refused.
+        assertTrue(checked != null)
+        waitUntil { !updater.state.value.busy }
+        assertEquals(UpdateFallbackRule.NOT_OFFICIAL, updater.state.value.error)
+        // The browser would bring the same file: not offered.
+        assertFalse(updater.state.value.offerBrowser)
+        assertFalse(updater.state.value.installing)
+        assertFalse("the refused download is deleted", checked!!.exists())
+        assertTrue(context.packageManager.packageInstaller.allSessions.isEmpty())
+    }
+
+    @Test
+    fun `a download signed with the key goes to Android's installer`() {
+        var checked: File? = null
+        val (updater, _) = updateWith { checked = it; true }
+        waitUntil { context.packageManager.packageInstaller.allSessions.isNotEmpty() || updater.state.value.error.isNotEmpty() }
+        assertEquals(apkBytes.size.toLong(), checked?.length())
+        assertEquals("", updater.state.value.error)
+        assertTrue(updater.state.value.installing)
+        assertEquals(1, context.packageManager.packageInstaller.allSessions.size)
+    }
+
+    @Test
+    fun `the app may install its update, never without Android asking, and hears Android's answer`() {
+        // Google Play Protect blocked new builds holding the silent install (December 2026):
+        // REQUEST_INSTALL_PACKAGES stays, UPDATE_PACKAGES_WITHOUT_USER_ACTION never comes back.
         @Suppress("DEPRECATION")
         val info = context.packageManager.getPackageInfo(
             context.packageName,
             PackageManager.GET_PERMISSIONS or PackageManager.GET_RECEIVERS
         )
         val asked = info.requestedPermissions.orEmpty().toList()
+        assertTrue("android.permission.REQUEST_INSTALL_PACKAGES" in asked)
         listOf(
-            "android.permission.REQUEST_INSTALL_PACKAGES",
             "android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION",
             "android.permission.REQUEST_DELETE_PACKAGES"
         ).forEach { assertFalse(it, it in asked) }
         val receivers = info.receivers.orEmpty().map { it.name }
-        assertFalse(receivers.any { it.endsWith("UpdateInstallReceiver") })
+        assertTrue(receivers.any { it.endsWith(".update.UpdateInstallReceiver") })
         assertTrue("\"FTATube updated\" still comes", receivers.any { it.endsWith(".update.PackageReplacedReceiver") })
     }
 
     @Test
-    fun `Update hands the APK address to the default browser`() {
+    fun `Download in browser instead hands the APK address to the default browser`() {
         val browser = android.content.pm.ResolveInfo().apply {
             activityInfo = android.content.pm.ActivityInfo().apply {
                 packageName = "org.example.browser"
@@ -261,5 +328,4 @@ class UpdateSafetyTest {
         assertEquals("org.example.browser", started.`package`)
         assertTrue(started.flags and android.content.Intent.FLAG_ACTIVITY_NEW_TASK != 0)
     }
-
 }

@@ -122,6 +122,8 @@ fun LibraryScreen(
     update: com.example.update.UpdateUiState = com.example.update.UpdateUiState(),
     onUpdate: () -> Unit = {},
     onUpdateLater: () -> Unit = {},
+    /** "Download in browser instead" when the in-app update could not finish. */
+    onUpdateInBrowser: () -> Unit = {},
     /** A note from StreamShield (update/ReleaseNotices.kt) is [update]'s notice; Dismiss hides it. */
     onDismissNotice: (String) -> Unit = {},
     /** The last crash's report, until dismissed (diagnostics/CrashReports.kt). */
@@ -146,6 +148,7 @@ fun LibraryScreen(
             update = update,
             onUpdate = onUpdate,
             onUpdateLater = onUpdateLater,
+            onUpdateInBrowser = onUpdateInBrowser,
             onDismissNotice = onDismissNotice,
             crash = crash,
             onDismissCrash = onDismissCrash,
@@ -200,6 +203,7 @@ private fun LibraryRoot(
     update: com.example.update.UpdateUiState,
     onUpdate: () -> Unit,
     onUpdateLater: () -> Unit,
+    onUpdateInBrowser: () -> Unit,
     onDismissNotice: (String) -> Unit,
     crash: com.example.diagnostics.CrashReport?,
     onDismissCrash: () -> Unit,
@@ -244,7 +248,7 @@ private fun LibraryRoot(
             item(key = "notice_card") { ReleaseNoticeCard(notice, onDismiss = { onDismissNotice(notice.id) }) }
         }
         if (update.showCard) {
-            item(key = "update_card") { UpdateCard(update, onUpdate = onUpdate, onLater = onUpdateLater) }
+            item(key = "update_card") { UpdateCard(update, onUpdate = onUpdate, onLater = onUpdateLater, onBrowser = onUpdateInBrowser) }
         }
         if (crash != null) {
             item(key = "crash_card") { CrashCard(crash, onDismiss = onDismissCrash) }
@@ -666,11 +670,19 @@ fun NameDialog(title: String, initial: String, confirmLabel: String, onConfirm: 
 
 /**
  * "Update available" at the top of the You tab: the newer build on GitHub, what changed (its
- * commit line), and Update / Later. Update opens the download in the phone's browser; the card
- * then says to open it and tap Install (Android's installer replaces the app; update/AppUpdater.kt).
+ * commit line), and Update / Later. Update downloads it here (how far it got) and hands it to
+ * Android's installer, which asks to confirm; Android then closes the app to replace it
+ * (update/AppUpdater.kt). When the app cannot finish (installs not allowed, the confirmation
+ * cancelled, Android or Google Play Protect refused it, the download failed), the card says why
+ * and offers Try again and "Download in browser instead" ([UpdateFallbackRule]).
  */
 @Composable
-internal fun UpdateCard(state: com.example.update.UpdateUiState, onUpdate: () -> Unit, onLater: () -> Unit) {
+internal fun UpdateCard(
+    state: com.example.update.UpdateUiState,
+    onUpdate: () -> Unit,
+    onLater: () -> Unit,
+    onBrowser: () -> Unit = {}
+) {
     val latest = state.latest ?: return
     androidx.compose.material3.Surface(
         shape = RoundedCornerShape(12.dp),
@@ -699,8 +711,12 @@ internal fun UpdateCard(state: com.example.update.UpdateUiState, onUpdate: () ->
                     )
                 }
             }
+            val failed = state.error.isNotEmpty() && !state.busy
             val note = when {
-                state.error.isNotEmpty() -> state.error
+                state.progress >= 0f -> "Downloading… ${(state.progress * 100).toInt()}%"
+                state.installing -> com.example.update.AppUpdater.CONFIRM_HINT
+                state.needsPermission -> PERMISSION_NOTE
+                failed -> state.error
                 state.sentLatest -> com.example.update.AppUpdater.BROWSER_HINT
                 else -> latest.notes
             }
@@ -708,21 +724,54 @@ internal fun UpdateCard(state: com.example.update.UpdateUiState, onUpdate: () ->
                 Text(
                     note,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (state.error.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                    color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(start = 38.dp, top = 8.dp, end = 8.dp).testTag("update_note")
                 )
             }
-            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                TextButton(onClick = onLater, modifier = Modifier.testTag("update_later")) {
-                    Text("Later", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                // After the browser got it, the same button opens the download again.
-                TextButton(onClick = onUpdate, modifier = Modifier.testTag("update_now")) {
-                    Text(if (state.error.isNotEmpty()) "Try again" else "Update", fontWeight = FontWeight.Bold, modifier = Modifier.flareTint())
+            // Before Update: the truth about what follows (Android always asks; AppUpdater).
+            if (!state.busy && !state.needsPermission && !failed && !state.sentLatest) {
+                Text(
+                    ASKS_NOTE,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 38.dp, top = 4.dp, end = 8.dp).testTag("update_asks")
+                )
+            }
+            // The way out when the app cannot finish; after the browser got it, it opens it again.
+            if (state.offerBrowser || (state.sentLatest && !state.busy)) {
+                com.example.ui.components.RowLink(
+                    text = com.example.update.AppUpdater.BROWSER_ACTION,
+                    onClick = onBrowser,
+                    modifier = Modifier.padding(start = 38.dp, top = 4.dp).testTag("update_browser")
+                )
+            }
+            if (state.progress >= 0f) {
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { state.progress },
+                    modifier = Modifier.fillMaxWidth().padding(start = 38.dp, top = 10.dp, end = 8.dp, bottom = 10.dp)
+                )
+            } else if (state.installing) {
+                androidx.compose.material3.LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().padding(start = 38.dp, top = 10.dp, end = 8.dp, bottom = 10.dp)
+                )
+            } else {
+                Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                    TextButton(onClick = onLater, modifier = Modifier.testTag("update_later")) {
+                        Text("Later", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(onClick = onUpdate, modifier = Modifier.testTag("update_now")) {
+                        Text(if (failed) "Try again" else "Update", fontWeight = FontWeight.Bold, modifier = Modifier.flareTint())
+                    }
                 }
             }
         }
     }
 }
+
+/** The You tab's card before Update: Android asks before it installs (update/AppUpdater.kt). */
+internal const val ASKS_NOTE = "Android will ask you to confirm the update."
+
+/** The You tab's card while Android's "Install unknown apps" page is open for FTATube. */
+internal const val PERMISSION_NOTE = "In Android's settings, allow FTATube to install apps, then come back."
