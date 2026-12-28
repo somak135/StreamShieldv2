@@ -36,6 +36,13 @@ class PageLoadRetry(
     private val webView: WebView,
     private val online: StateFlow<Boolean>,
     private val scope: CoroutineScope,
+    /**
+     * Runs just before every load it makes itself (a timed try, the connection back, Retry): the
+     * player page is woken there if it rested (PageRestRule), or a page loaded into a resting
+     * WebView started its video hidden and Chromium refused the start (review of idea 4, 1).
+     * Before [stillWanted], so a trailing lambda stays [stillWanted].
+     */
+    private val beforeLoad: () -> Unit = {},
     private val stillWanted: (String) -> Boolean = { true }
 ) {
     /**
@@ -154,6 +161,7 @@ class PageLoadRetry(
         timer?.cancel()
         timer = null
         failed = false
+        beforeLoad()
         webView.loadUrl(target)
     }
 

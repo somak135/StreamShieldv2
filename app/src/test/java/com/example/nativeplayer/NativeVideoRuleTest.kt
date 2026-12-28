@@ -17,8 +17,27 @@ class NativeVideoRuleTest {
         queued: Boolean = false,
         captions: Boolean = false,
         fellBackAt: Long? = null,
-        wallUntil: Long = 0L
-    ) = NativeVideoRule.webReason(on, url, queued, captions, fellBackAt, wallUntil, now)
+        wallUntil: Long = 0L,
+        knownShort: Boolean = false
+    ) = NativeVideoRule.webReason(on, url, queued, captions, fellBackAt, wallUntil, now, knownShort)
+
+    /** Final check of 28 Dec 2026, defect A: a Short opened as /watch?v= stays on the page when the app knows it. */
+    @Test
+    fun aKnownShortStaysWhateverTheAddress() {
+        assertEquals("Short", reason(knownShort = true))
+        assertEquals("Short", reason("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=5", knownShort = true))
+        assertNull(reason(knownShort = false))
+    }
+
+    /** Defect A: a notice about another address never covers the native video. */
+    @Test
+    fun aNoticeCoversOnlyItsOwnVideo() {
+        assertTrue("no native video: as before", NativeVideoRule.noticeShown("http://www.youtube.com/shorts/3d05ZaTWzZA", null))
+        assertFalse(NativeVideoRule.noticeShown("http://www.youtube.com/shorts/3d05ZaTWzZA", "0SV9XFtqNAo"))
+        assertFalse(NativeVideoRule.noticeShown("https://music.youtube.com/", "0SV9XFtqNAo"))
+        assertTrue(NativeVideoRule.noticeShown("https://m.youtube.com/watch?v=0SV9XFtqNAo&t=5s", "0SV9XFtqNAo"))
+        assertTrue(NativeVideoRule.noticeShown("https://m.youtube.com/shorts/0SV9XFtqNAo", "0SV9XFtqNAo"))
+    }
 
     @Test
     fun anOrdinaryVideoGoesNative() {

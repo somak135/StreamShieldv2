@@ -661,7 +661,8 @@ class NativeVideoPlayer(
                     extractionForTests?.let { standIn ->
                         val t = standIn(id) ?: throw java.io.IOException("test extraction")
                         return@runCatching Extraction(
-                            false, Meta("T", "C", "", 300, 0L), t.videos, t.audios, HwDecoders(vp9 = true, av1 = false), t.renew, t.client
+                            false, Meta("T", "C", "", 300, 0L), t.videos, t.audios, HwDecoders(vp9 = true, av1 = false), t.renew, t.client,
+                            short = t.short
                         )
                     }
                     val info = NewPipeSupport.streamInfo(id)
@@ -676,7 +677,9 @@ class NativeVideoPlayer(
                             val fresh = NewPipeSupport.streamInfo(id)
                             NewPipeSupport.videoCandidates(fresh).map { it.url } + NewPipeSupport.audioCandidates(fresh).map { it.url }
                         },
-                        client = streamClient
+                        client = streamClient,
+                        // A Short opened as /watch?v= (not known as one before): the page plays it.
+                        short = info.isShortFormContent
                     )
                 }
             }
@@ -695,8 +698,8 @@ class NativeVideoPlayer(
                 return@launch
             }
             meta = x.meta
-            if (x.live) {
-                fallBack(id, "live")
+            if (x.live || x.short) {
+                fallBack(id, if (x.live) "live" else "Short")
                 return@launch
             }
             val (wifi, mobile, kind) = host.quality()
@@ -733,7 +736,9 @@ class NativeVideoPlayer(
         /** Blocking: a fresh extraction's addresses (NativeStreamAddresses' renewals). */
         val renew: () -> List<String>,
         /** Reads the streams (NewPipe's client in the app). */
-        val client: okhttp3.OkHttpClient
+        val client: okhttp3.OkHttpClient,
+        /** NewPipe's `isShortFormContent`: a Short, whatever the address (NativeVideoRule). */
+        val short: Boolean = false
     )
 
     private fun prepare(plan: NativePlan, renew: () -> List<String>, client: okhttp3.OkHttpClient) {
@@ -800,7 +805,8 @@ class NativeVideoPlayer(
         val videos: List<com.example.download.VideoCandidate>,
         val audios: List<com.example.download.AudioCandidate>,
         val renew: () -> List<String>,
-        val client: okhttp3.OkHttpClient
+        val client: okhttp3.OkHttpClient,
+        val short: Boolean = false
     )
 
     /** The open's addresses now (tests). */

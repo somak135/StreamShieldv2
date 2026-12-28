@@ -651,6 +651,57 @@ installs on a phone over USB.
   closed (or it plays again); closing the mini-player also ends the notification session. When
   `keepAlive` changes while the app is hidden, the WebView passes the real window visibility on
   to Chromium (it was told VISIBLE), or the page kept running at full speed (~7% of a core).
+- **A paused page rests after 2 minutes** (idea 4, E6, the owner's approval of 28 Dec 2026;
+  `ui/PageRestRule.kt`, its KDoc is the rule). A video or song paused *by the user* (or ended)
+  with the app hidden, not in PiP, the service not told "playing" (the 30 s autoplay gap, the
+  holds of a player switch, a seek's buffering), no stand-in waiting and no song armed for the
+  background saved songs, for 2 minutes without a break: `playerPageResting` turns true and
+  `BrowserController` stops keeping the page alive (`PageRestRule.keepAlive`; the saved songs'
+  `playerPageWake` still wins). Measured before: 0.8-1.0 % of a core paused in the background.
+  A pause the user did not ask for (a call took the sound) never rests, so Chromium's own resume
+  works. **Wake before play**: every path that may start playback on the page calls
+  `BrowserController.wakePage()` first (`play`, `togglePlay`, `next`, `previous`, so every
+  `PlaybackCommand` from the notification, lock screen, headset, widget and PiP; `open`, `load`,
+  `loadAndStart` (the way back from downloaded songs), `loadKeepingMusic`, `musicQueueAdd`,
+  `refreshPage`, the native player's hand-over `nativeFellBack` / `handToPage` (also after a
+  wait for the network) and its next video `advanceFromNative` (its end with Autoplay, and Next),
+  and `PageLoadRetry`'s own reloads (a timed try, the network back, Retry: its `beforeLoad`;
+  review of idea 4, a queued video loaded offline and retried minutes later started in a resting
+  page)). It sets `keepAlive` at once, from the current values (the collector follows), and
+  starts the 2 minutes again (a play that never reports rests again 2 minutes later); when that
+  woke a hidden page, everything sent to the page for `WAKE_SETTLE_MS` (150 ms) waits and goes
+  in the order sent (`evaluateAfterWake`: page commands, the in-page open, the native hand-over,
+  YouTube Music's queue and pages, the config; a PAUSE right after a PLAY stays after it), so the
+  play reaches a page Chromium already shows. `wakePage` reads `keepAlive` before the VM's wake:
+  the keep-alive collector can run inline when `playerPageResting` drops (Main.immediate, a call
+  from outside a coroutine), and read after it the page counted as alive already, so nothing
+  waited (found by `PageWakeTest`). A new play path must call `wakePage()` before it
+  reaches the page, and send through `runPageCommand` / `evaluateAfterWake`, not
+  `webView.evaluateJavascript`. The VM's
+  `playbackInputsChanged()` re-decides after each player report, service re-sync, gap end and
+  stand-in change; anything new that holds the service "playing" must be in
+  `pageRestInputs().servicePlaying`. Diagnostics "Idle" shows it (a rest counts only where it
+  changes something: background play on, the mini-player not closed); logcat "Player page:
+  resting" / "awake" / "woken to play" ("kept alive to play" when the page was not kept alive for
+  another reason, e.g. downloads giving the music back). Test on a device: pause, Home, wait 2+ min (`dumpsys gfxinfo` / top
+  shows the renderer idle), then Play from the lock screen, also after `dumpsys deviceidle
+  force-idle`; `PageWakeTest` / `IdleDrainVmTest`.
+- **The one-second loop runs only when needed** (idea 4, E7; `ui/TickNeedRule.kt`, its KDoc is
+  the rule). `fallbackTick`, `upNextListenTick`, `sleepTick` and `stillWatchingTick` ran every
+  second for the process's whole life; now `ensureTicker()` (end of the ViewModel) starts the loop
+  when a need may have begun (player reports, `resyncService`, the gap's end, the stand-in's
+  start, end and way back, and a collector on visibility, PiP, source, sleep timer, the question,
+  the armed song and the settings) and it stops after a tick that finds none: the sleep timer
+  counting, "Still watching?" asked or on while playing (on by default: anything playing runs
+  it; the gain is when paused or idle), the stand-in or background saved songs
+  playing, a song armed/prepared, YouTube Music playing on the page, the stand-in waiting for a
+  start (`notPlayingSince` set and not yet decided for that song), and 76 s after YouTube Music
+  last played (the up-next cache's 15 s refresh must see the 60 s stop; the loop's end also
+  refreshes once; a wall clock moved back closes that window, `TickNeedRule.sinceMs`). A state that a tick needs must be one of these, and setting it must call
+  `playbackInputsChanged()` (or be a flow in that collector), or the loop may not be running.
+  Nothing between the loop's last check and `tickJob = null` may suspend. The other
+  `while (true)` loops were left: the update check wakes hourly, the Continue look waits only
+  while a card shows.
 - **Saving only in `onStop` is not enough.** With a video playing, Home turns the app into PiP
   (paused, not stopped), and the process can end without `onStop` ever running. Channel pictures
   (`ChannelAvatars`) are therefore also written a minute after new ones arrive; they were lost on
@@ -708,7 +759,10 @@ installs on a phone over USB.
 - **Material `Surface` gives its children its own size** (`propagateMinConstraints`). The black
   strip behind the status bar on video pages was a direct child: it became screen-sized, sat
   under everything and never showed (invisible in the dark theme, a white status bar in the
-  light one). It is now drawn last, in a `Box` of its own.
+  light one). It is now drawn last, in a `Box` of its own (`StatusBarStrip`), as tall as the
+  screens' top inset (`WindowInsets.safeDrawing`, which pads them), not the status bar's: where
+  the camera cutout reaches lower (the emulator: 63 px status bar, 68 px cutout) a 5 px cream line
+  showed above the video in the light theme (final check of 28 Dec 2026; `StatusBarStripTest`).
 - **Theme colours must not collide.** Material picks a surface's content colour by exact colour
   match (`contentColorFor`): a container colour equal to `surfaceVariant` got grey
   `onSurfaceVariant` text (the mini-player did). Keep `surfaceVariant` distinct from every
@@ -1898,7 +1952,12 @@ installs on a phone over USB.
   minutes by the queue's own `dur`, no lookup needed; YouTube says unavailable, private,
   age-restricted: NewPipe's `ContentNotAvailableException`, `lastsForSession`) is not looked up again
   while the ViewModel lives; other failures (bot check, network) after 10 minutes as before. The
-  network parts are `UpNextCache.SongSource` (tests use their own, `UpNextCacheTest`). Checked on Test_Phone_B: nothing fetched for 30 s, 3 ahead on mobile
+  network parts are `UpNextCache.SongSource` (tests use their own, `UpNextCacheTest`). Under 1 GB
+  free on the phone (`MIN_FREE_BYTES`) nothing is fetched; that stop is now shown in Diagnostics
+  ("Saved / failed: … stopped: under 1 GB free on the phone", `Stats.lowSpace`, one logcat line):
+  it was silent, and is the likeliest cause of a radio that saved nothing for minutes and was fine
+  after a restart (which empties the cache's folder) in the final check of 28 Dec 2026 (5b, not
+  reproduced; the other early returns of `refreshUpNext` were read and none sticks). Checked on Test_Phone_B: nothing fetched for 30 s, 3 ahead on mobile
   data, the 4th fetched at once when Wi-Fi came back. shield.js: the sound-only lowest quality now
   also applies on YouTube Music's player page while a song is in its player (`musicQualityPage`,
   `qualityVideoId` = `playingVideoId()`); the app's chosen quality is never applied there
@@ -1946,7 +2005,12 @@ installs on a phone over USB.
   (a video link opened at a cold start, before the stored settings are read, waits for them:
   `BrowserController.open` → `storedPreferences()`; it read as the default, off).
   On, `BrowserController.open` asks `NativeVideoRule` whether the video may go native (an
-  m.youtube / www.youtube watch address; not a Short, YouTube Music, a `list=` mix or playlist,
+  m.youtube / www.youtube watch address; not a Short whatever its address (a `/watch?v=` Short
+  the app knows from the Shorts tab or a feed is refused at once; the library's `videos.isShort`
+  is asked right after the start and NewPipe's `isShortFormContent` once the streams come, and
+  either hands it to the page as a fallback "Short": a Short that played natively ended in the
+  page's next() going to its `/shorts/` page, which failed to load, final check of 28 Dec 2026),
+  YouTube Music, a `list=` mix or playlist,
   videos in the app's queue, captions wanted, a video the page already shows, downloads playing, a
   video that fell back in the last day, or anything for 2 h after a bot check). Captions wanted
   (`PageCaptions`) = YouTube's own choice from the last m.youtube report (`cc`, which only
@@ -2026,6 +2090,14 @@ installs on a phone over USB.
     (`openT`: the app's resume point stays in the address after an in-page open). The page keeps
     the 8 videos stripped last (one stripped again moves to the end). `internals.nativeStrip()`
     shows `revived`, `resumed`, `letGo`, `away`, `openT`, `back`, the seek and the paused hold.
+    YouTube's own start (the address's `t=`) still played a few seconds before that seek landed,
+    an audible replay: the sound is held off (`resumeHush`: muted once the element holds that
+    video, back as it was once it plays at the point, the 'playing' recheck done; at most 20 s; not
+    put back if the user muted; section 4's unmute leaves it alone meanwhile).
+  - **A notice never covers another video.** While the native player has a video, the page's
+    load-failure and open-waiting notices show only when their address names that video
+    (`NativeVideoRule.noticeShown`, in `MainActivity`): a failed `/shorts/` page's "Trying again"
+    stayed over the next native video, which played with sound and no picture.
   - **Fallback** (`NativeFallbackRule`): extraction error or timeout, live, no fitting streams, a
     player error (HTTP 403/410, decoder) or waiting for data over 8 s with the network up for 8 s
     (`onlineForMs`: a wait that began offline once gave up the moment the network came back): the

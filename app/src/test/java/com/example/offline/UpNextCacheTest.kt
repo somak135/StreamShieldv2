@@ -108,6 +108,26 @@ class UpNextCacheTest {
     private fun UpNextCache.ask(upcoming: List<QueueSong>, ahead: Int = UpNextCache.WINDOW, download: Boolean = true) =
         update("currentSong", upcoming, emptyList(), download, ahead) { false }
 
+    /**
+     * Final check of 28 Dec 2026, 5b (a new radio saved nothing for 4 minutes, with no attempt
+     * and no failure): under 1 GB free the cache stops without a trace. It now says so in its
+     * stats (Diagnostics), and fetches again once there is room.
+     */
+    @Test
+    fun lowSpaceIsShownAndPassesWithRoom() {
+        val source = FakeSource({ found() }) { _, _, part, _ -> part.writeBytes(ByteArray(10)) }
+        val cache = UpNextCache(context, scope, source)
+        var free = UpNextCache.MIN_FREE_BYTES - 1
+        cache.freeBytes = { free }
+        cache.ask(listOf(song(0)))
+        assertTrue("shown", waitFor { cache.stats.value.lowSpace })
+        assertTrue("nothing looked up", source.looked.isEmpty())
+        free = UpNextCache.MIN_FREE_BYTES * 2
+        cache.ask(listOf(song(0)))
+        assertTrue("saved once there is room", waitFor { cache.has(ids[0]) })
+        assertFalse(cache.stats.value.lowSpace)
+    }
+
     @Test
     fun aStoppedFetchLeavesTheNextFetchsFileAlone() {
         val oldGoesOn = CountDownLatch(1)

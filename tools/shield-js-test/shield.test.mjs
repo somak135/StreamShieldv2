@@ -8904,6 +8904,45 @@ console.log('Native video experiment (config.nativeVideo)');
     await context.close();
 }
 {
+    const { context, page } = await openWatchPage({ nativeVideo: '' });
+    // Final check of 28 Dec 2026: YouTube's own start (the address's t=) played a few seconds
+    // before the seek to the let-go point landed. The sound is held off until it plays there.
+    const hush = await page.evaluate(async () => {
+        const s = window.__streamShield;
+        const v = document.querySelector('video');
+        history.replaceState({}, '', '/watch?v=hushVideo01&t=5s');
+        s.setConfig({ nativeVideo: 'hushVideo01' });
+        JSON.parse(JSON.stringify({ responseContext: {}, playabilityStatus: { status: 'OK' }, streamingData: { adaptiveFormats: [{ itag: 248 }] },
+            videoDetails: { videoId: 'hushVideo01', lengthSeconds: '600' } }));
+        s.setConfig({ nativeVideo: '' });
+        s.nativeLetGo('hushVideo01', 20, 5);
+        history.pushState({}, '', '/watch?v=otherVid009');
+        await new Promise((res) => { window.addEventListener('popstate', res, { once: true }); history.back(); });
+        v.pause();
+        v.muted = false;
+        JSON.parse(JSON.stringify({ responseContext: {}, playabilityStatus: { status: 'OK' }, streamingData: { adaptiveFormats: [{ itag: 248 }] },
+            videoDetails: { videoId: 'hushVideo01', lengthSeconds: '600' } }));
+        const beforeLoad = v.muted;
+        v.load();
+        await new Promise((res) => v.addEventListener('loadedmetadata', res, { once: true }));
+        // YouTube's own start at the address's t=5s, after the page's seek.
+        await new Promise((res) => setTimeout(res, 50));
+        v.currentTime = 5;
+        const seekUntil = Date.now() + 2000;
+        while (Date.now() < seekUntil && (v.seeking || Math.abs(v.currentTime - 5) > 0.5)) await new Promise((res) => setTimeout(res, 20));
+        const atStart = { muted: v.muted, at: v.currentTime };
+        await v.play().catch(() => {});
+        const until = Date.now() + 3000;
+        while (Date.now() < until && (v.muted || Math.abs(v.currentTime - 20) > 1.5)) await new Promise((res) => setTimeout(res, 50));
+        return { beforeLoad, atStart, end: { muted: v.muted, at: v.currentTime } };
+    });
+    check('native video let go, Back: silent while YouTube starts it at the address\'s time',
+        hush.beforeLoad === false && hush.atStart.muted === true && Math.abs(hush.atStart.at - 5) < 0.5, hush);
+    check('native video let go, Back: the sound is back once it plays at the let-go point',
+        hush.end.muted === false && Math.abs(hush.end.at - 20) < 1.5, hush);
+    await context.close();
+}
+{
     // Review of round 2, life-1 / page-2: a fallback of a paused video (nativeFallback's third
     // argument false) has the page's player load it but keeps it paused: YouTube's own start is
     // paused again, until the user plays (the app's play, or a touch on the page just before).

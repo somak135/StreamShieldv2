@@ -721,7 +721,43 @@
         var now = Date.now();
         pendingSeek = { id: id, pos: at, until: now + RESUME_WAIT_MS, since: now, afterLoad: true };
         nativeStrip.resumed++;
+        resumeHush = { id: id, pos: at, since: now, until: now + RESUME_WAIT_MS, video: null, wasMuted: false };
         applyPendingSeek();
+    }
+
+    // Back to a video the app played natively: YouTube's own start (the address's t=, the app's
+    // open's time) played a few seconds before the seek to where the app left it landed, an
+    // audible replay (final check of 28 Dec 2026). So its sound is held off from when the element
+    // holds the video until it plays at that point (the seek checked again at 'playing' and
+    // landed), at most RESUME_WAIT_MS; then put back as it was (not if the user muted meanwhile).
+    // Muted once, never re-asserted; the unmute of section 4 leaves it alone meanwhile.
+    var resumeHush = null;
+    function updateResumeHush(video) {
+        var h = resumeHush;
+        if (!h) return;
+        video = video || findVideo();
+        var now = Date.now();
+        var here = currentVideoId() === h.id;
+        if (now > h.until || !here) { endResumeHush(); return; }
+        if (!video) return;
+        if (!h.video) {
+            // Only once the element holds that video (not the one the page is leaving).
+            if (!(lastLoadAt > h.since || holdsVideo(video, h.id))) return;
+            h.video = video;
+            h.wasMuted = !!video.muted;
+            try { video.muted = true; } catch (e) {}
+            return;
+        }
+        var landed = !video.seeking && !(pendingSeek && pendingSeek.id === h.id) &&
+            Math.abs((video.currentTime || 0) - h.pos) <= SEEK_RECHECK_S;
+        if (landed) endResumeHush();
+    }
+
+    function endResumeHush() {
+        var h = resumeHush;
+        resumeHush = null;
+        if (!h || !h.video || h.wasMuted || userMuted) return;
+        try { h.video.muted = false; } catch (e) {}
     }
 
     // The address's own start time (t= / start=, linkStartSeconds), -1 when it names none.
@@ -4374,7 +4410,7 @@
     function ensureSound(video) {
         // Only the video of a watch page (or a song): feed previews stay as YouTube started them.
         // A part SponsorBlock mutes (section 4) stays muted.
-        if (!video || adActive || userMuted || sponsorMute || isBrowsePage() || outsideWatchPage()) return;
+        if (!video || adActive || userMuted || sponsorMute || resumeHush || isBrowsePage() || outsideWatchPage()) return;
         if (!stillMuted(video)) return;
         // At most a few times per video, so the app never fights the page in a loop.
         var id = playingVideoId();
@@ -6012,6 +6048,7 @@
         video.addEventListener('loadedmetadata', function () {
             lastLoadAt = Date.now();
             applyPendingSeek();
+            updateResumeHush(video);
             trackNavigation();
             if (diag.loadMs < 0 && diag.videoId && diag.videoId === currentVideoId()) {
                 diag.loadMs = Date.now() - diag.navAt;
@@ -6027,11 +6064,15 @@
         video.addEventListener('durationchange', function () { if (adActive) fastForwardAd(); });
         // The user's seek on a video handed over from the app's player (nativeHandoverState).
         video.addEventListener('seeking', noteHandoverSeek);
+        // Back to a natively played video: its sound comes back once the seek has landed.
+        video.addEventListener('seeked', function () { if (resumeHush) updateResumeHush(video); });
+        video.addEventListener('timeupdate', function () { if (resumeHush) updateResumeHush(video); });
         video.addEventListener('playing', function () {
             userPaused = false;
             stallSince = 0;
             // A seek made before this video first played is checked once more (applyPendingSeek).
             applyPendingSeek(true);
+            updateResumeHush(video);
             cancelAutoAdvance();
             if (lastAdvanceAt && !adActive) clearAdvanceFlag();
             var id = currentVideoId();
@@ -6811,6 +6852,7 @@
             // A video the app played natively and let go, shown again without its streams.
             try { reviveStripped(); } catch (e) {}
             applyPendingSeek();
+            if (resumeHush) try { updateResumeHush(hookedVideo); } catch (e) {}
             if (lastAdvanceAt) resumeAfterAdvance(hookedVideo);
             startIfPending();
             // The lowest once only the sound has played for a while (returns at once otherwise);

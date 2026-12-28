@@ -1294,6 +1294,16 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     private fun isKnownShort(videoId: String): Boolean =
         videoId in shortsSeenSnapshot || videoId in feedShortIds
 
+    /** [videoId] is a Short the app knows from memory (the Shorts tab, the feeds; NativeVideoRule). Main thread. */
+    fun knownShortNow(videoId: String): Boolean = isKnownShort(videoId)
+
+    /** [videoId] is a Short the library knows (its row marked, or a feed's Short; NativeVideoRule). */
+    suspend fun libraryKnowsShort(videoId: String): Boolean = try {
+        withContext(Dispatchers.IO) { library.knownAsShort(videoId) }
+    } catch (_: Exception) {
+        false
+    }
+
     /**
      * The player's [video] is a Short: the player page shows it at its /shorts/ address, or the
      * app knows it as one ([isKnownShort]). Its library row is then marked as a Short, which For
@@ -1817,15 +1827,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         // connection and YouTube Music's playback.
         viewModelScope.launch(Dispatchers.IO) { UpNextCache.clearDir(getApplication()) }
         network.start()
-        viewModelScope.launch {
-            while (true) {
-                delay(1_000L)
-                fallbackTick()
-                upNextListenTick()
-                sleepTick()
-                stillWatchingTick()
-            }
-        }
+        // The one-second loop (fallbackTick, upNextListenTick, sleepTick, stillWatchingTick) runs
+        // only while something needs it (TickNeedRule; ensureTicker, at the end of this class).
         viewModelScope.launch { network.online.collect { online -> if (online) refreshUpNext() } }
         // Wi-Fi or mobile data: how many next songs are saved (UpNextRule.ahead).
         viewModelScope.launch { network.kind.drop(1).collect { refreshUpNext() } }
@@ -2086,10 +2089,15 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         // Saved songs in the background started or ended with this report: the notification and
         // widget keep the song that played until the next one reports (the switch), or already show
         // the page's next song (the way back); this report's ended song would replace them.
-        if ((fallbackActive && fallbackBackground) != backgroundBefore) return
+        if ((fallbackActive && fallbackBackground) != backgroundBefore) {
+            playbackInputsChanged()
+            return
+        }
         syncBackgroundService(state)
         // After the service: the widget shows what the notification does.
         syncWidget(state)
+        // After the service: what it was told decides whether the page may rest (idea 4).
+        playbackInputsChanged()
     }
 
     // ---------------------------------------------------------------------------------------
@@ -2451,6 +2459,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         syncBackgroundService(state, fromReport = false)
         // After the service: the widget shows what the notification does.
         syncWidget(state)
+        playbackInputsChanged()
     }
 
     /**
@@ -2549,6 +2558,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             lastWidgetSignature = ""
             MusicWidget.sessionEnded(getApplication())
         }
+        playbackInputsChanged()
     }
 
     private var lastWidgetSignature = ""
@@ -2682,6 +2692,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         }
         // Over until something plays again, so the same ended video does not start a new gap.
         gap = if (reason == GapEnd.PLAYING) Gap.NONE else Gap.OVER
+        playbackInputsChanged()
     }
 
     // ---------------------------------------------------------------------------------------
@@ -4260,6 +4271,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     private fun startFallback(trigger: FallbackTrigger, from: String, state: WebVideoState) {
         fallbackFromId = from
+        // Decided for this song: the stand-in no longer waits (PageRestRule), also when no songs
+        // are found below and nothing else changes (review of idea 4, nit 3).
+        playbackInputsChanged()
         val queue = upcoming?.songs.orEmpty()
         val listId = upcoming?.listId.orEmpty()
         val at = queue.indexOfFirst { it.videoId == from }
@@ -4330,6 +4344,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             _offlineExpanded.value = cover
             _videoState.value = WebVideoState()
             _offlinePlayRequests.tryEmit(OfflinePlayRequest(items, 0, if (first != null) startMs else 0L))
+            playbackInputsChanged()
             // Android may still report a working connection (a weak signal, or a page the phone
             // slowed down in the background): then "no connection" would be wrong.
             showBannerFor(
@@ -4380,6 +4395,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         // Playback is expected now: if YouTube Music cannot start the song, the switch happens again.
         lastWebPlayingAt = System.currentTimeMillis()
         notPlayingSince = 0L
+        // The one-second loop watches whether it starts (TickNeedRule's up-next window).
+        playbackInputsChanged()
         _webStartRequests.tryEmit(url)
         showBanner("Back online: YouTube Music continues")
         _fallbackDiagnostics.update { it.copy(back = "back online after $played songs, continued with ${next.title.ifBlank { next.videoId }}") }
@@ -4471,6 +4488,8 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         lastWebPlayingAt = System.currentTimeMillis()
         notPlayingSince = lastWebPlayingAt
         fallbackFromId = ""
+        // The one-second loop watches for the start (TickNeedRule: the stand-in waits), and the page is awake.
+        playbackInputsChanged()
         _openUrlRequests.tryEmit(PlayerOpen(url, seekIfShown = seekIfShown))
         viewModelScope.launch {
             delay(holdMs)
@@ -4850,6 +4869,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         fallbackPlayed.clear()
         fallbackQueue = emptyList()
         fallbackListId = ""
+        playbackInputsChanged()
     }
 
     // ---------------------------------------------------------------------------------------
@@ -6511,6 +6531,166 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     } catch (_: Exception) {
         null
     }
+
+    // ---------------------------------------------------------------------------------------
+    // Lower idle drain (idea 4): the paused player page rests in the background (PageRestRule),
+    // and the one-second loop runs only while something needs it (TickNeedRule). Declared last:
+    // reports that come during construction find [idleReady] false and wait for the first check
+    // below (the properties above are all set by then).
+    // ---------------------------------------------------------------------------------------
+
+    private val _playerPageResting = MutableStateFlow(false)
+    /** The player page rests (not kept "visible" to Chromium; BrowserController, PageRestRule). */
+    val playerPageResting: StateFlow<Boolean> = _playerPageResting.asStateFlow()
+    private val _idleDiagnostics = MutableStateFlow(IdleDiagnostics())
+    /** Settings → Diagnostics: "Idle". */
+    val idleDiagnostics: StateFlow<IdleDiagnostics> = _idleDiagnostics.asStateFlow()
+    /** Since when (elapsed realtime) the page may rest without a break; 0 while it may not. */
+    private var restCandidateSince = 0L
+    private var restJob: Job? = null
+    private var tickJob: Job? = null
+    private var idleReady = false
+
+    init {
+        idleReady = true
+        // Inputs that are flows; the player's reports, the service's holds and the stand-in call
+        // [playbackInputsChanged] themselves.
+        viewModelScope.launch {
+            combine(
+                combine(_appVisible, _isInPipMode, _playbackSource) { _, _, _ -> Unit },
+                combine(_sleepTimer, _stillWatching, _pageEndHold) { _, _, _ -> Unit },
+                preferences.map { it.stillWatchingMinutes to it.backgroundPlayEnabled }.distinctUntilChanged()
+            ) { _, _, _ -> Unit }.collect { playbackInputsChanged() }
+        }
+        playbackInputsChanged()
+    }
+
+    /** Something the page's rest or the one-second loop depends on may have changed (main thread). */
+    private fun playbackInputsChanged() {
+        if (!idleReady) return
+        updatePageRest()
+        ensureTicker()
+    }
+
+    private fun pageRestInputs(): PageRestRule.Inputs {
+        val state = _videoState.value
+        return PageRestRule.Inputs(
+            hidden = !_appVisible.value,
+            pip = _isInPipMode.value,
+            webSource = _playbackSource.value == PlaybackSource.WEB,
+            hasMedia = state.videoId.isNotBlank(),
+            playing = state.isPlaying || state.playRequested || state.adPlaying,
+            userPaused = state.pageUserPaused,
+            ended = state.ended,
+            servicePlaying = servicePlaying || gap == Gap.HOLDING || switchHold(),
+            standInWaiting = standInWaiting(state),
+            endHoldArmed = _pageEndHold.value.isNotEmpty()
+        )
+    }
+
+    /** The stand-in waits for the song to start (FallbackRule.trigger's notPlayingSince), not decided yet for it. */
+    private fun standInWaiting(state: WebVideoState): Boolean =
+        notPlayingSince > 0L && state.videoId.ifBlank { lastMusicId }.let { it.isNotBlank() && it != fallbackFromId }
+
+    private fun updatePageRest() {
+        if (!PageRestRule.mayRest(pageRestInputs())) {
+            restCandidateSince = 0L
+            restJob?.cancel()
+            restJob = null
+            if (_playerPageResting.value) setPageResting(false)
+            return
+        }
+        if (restCandidateSince != 0L) return
+        restCandidateSince = android.os.SystemClock.elapsedRealtime()
+        restJob?.cancel()
+        restJob = viewModelScope.launch {
+            // Uptime, which stops in deep sleep: elapsed realtime has moved at least as far.
+            delay(PageRestRule.REST_AFTER_MS)
+            restJob = null
+            if (PageRestRule.restsNow(restCandidateSince, android.os.SystemClock.elapsedRealtime()) &&
+                PageRestRule.mayRest(pageRestInputs())
+            ) setPageResting(true)
+        }
+    }
+
+    /** The current rest was counted in Diagnostics (it changed something). */
+    private var restCounted = false
+
+    private fun setPageResting(resting: Boolean) {
+        _playerPageResting.value = resting
+        // Counted and logged only where the rest changes something: with background play off, or
+        // a closed mini-player, the page was not kept alive anyway (review of idea 4, nit 4).
+        if (resting) {
+            val kept = preferences.value.backgroundPlayEnabled && _videoState.value.videoId != _miniPlayerDismissedFor.value
+            if (!kept) return
+            restCounted = true
+        } else {
+            if (!restCounted) return
+            restCounted = false
+        }
+        _idleDiagnostics.update {
+            if (resting) it.copy(resting = true, restingSince = System.currentTimeMillis(), rests = it.rests + 1)
+            else it.copy(resting = false)
+        }
+        android.util.Log.i("StreamShield", if (resting) "Player page: resting (paused 2 min in the background)" else "Player page: awake")
+    }
+
+    /**
+     * Before anything may start playback on the player page (BrowserController calls it first):
+     * the page is awake, and its 2 minutes towards rest start again.
+     */
+    fun wakePlayerPage() {
+        restCandidateSince = 0L
+        restJob?.cancel()
+        restJob = null
+        if (_playerPageResting.value) setPageResting(false)
+        // The 2 minutes start again from the wake: a play that never reports (a queue add or a
+        // load while paused, a play the page ignores) no longer leaves the page awake until some
+        // other input changes (review of idea 4, nit 3). A play reported meanwhile stops them.
+        if (idleReady) updatePageRest()
+    }
+
+    private fun tickInputs(): TickNeedRule.Inputs {
+        val state = _videoState.value
+        val web = _playbackSource.value == PlaybackSource.WEB
+        val now = System.currentTimeMillis()
+        return TickNeedRule.Inputs(
+            sleepTimerCounting = _sleepTimer.value.endsAt > 0L,
+            stillWatchingAsked = _stillWatching.value > 0L,
+            stillWatchingOn = preferences.value.stillWatchingMinutes > 0,
+            playing = state.isPlaying,
+            standingIn = fallbackActive,
+            backgroundArmed = _pageEndHold.value.isNotEmpty() || backgroundPrepared.isNotEmpty(),
+            webSongPlaying = web && state.isMusicPage && state.videoId.isNotBlank() && (state.isPlaying || state.playRequested),
+            standInWaiting = web && standInWaiting(state),
+            sinceSongPlayedMs = if (web && !fallbackActive) TickNeedRule.sinceMs(now, lastWebPlayingAt) else -1L
+        )
+    }
+
+    /** Starts the one-second loop if something needs it and it is not running. */
+    private fun ensureTicker() {
+        if (tickJob?.isActive == true || !TickNeedRule.needed(tickInputs())) return
+        _idleDiagnostics.update { it.copy(tickerRunning = true, tickerStarts = it.tickerStarts + 1) }
+        tickJob = viewModelScope.launch {
+            while (true) {
+                delay(1_000L)
+                fallbackTick()
+                upNextListenTick()
+                sleepTick()
+                stillWatchingTick()
+                if (!TickNeedRule.needed(tickInputs())) break
+            }
+            // Nothing between the check and here suspends, so no start is missed meanwhile.
+            tickJob = null
+            _idleDiagnostics.update { it.copy(tickerRunning = false) }
+            // The up-next cache's last word: fetching stops when YouTube Music no longer plays.
+            refreshUpNext()
+        }
+    }
+
+    /** Test hook: the one-second loop runs now. */
+    @androidx.annotation.VisibleForTesting
+    internal fun tickerRunningForTests(): Boolean = tickJob?.isActive == true
 
     override fun onCleared() {
         sync.close()

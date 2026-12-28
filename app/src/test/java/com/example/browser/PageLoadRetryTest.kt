@@ -166,6 +166,31 @@ class PageLoadRetryTest {
         scope.cancel()
     }
 
+    /** Review of idea 4, finding 1: every load it makes itself is preceded by [beforeLoad] (the player page's wake). */
+    @Test
+    fun `its own loads are announced first`() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        val webView = WebView(RuntimeEnvironment.getApplication())
+        val online = MutableStateFlow(false)
+        val seen = ArrayList<String?>()
+        val retry = PageLoadRetry(webView, online, scope, beforeLoad = { seen += shadowOf(webView).lastLoadedUrl })
+        webView.loadUrl("about:blank")
+        retry.onMainFrameError(url, WebViewClient.ERROR_HOST_LOOKUP)
+        idleFor(2_000)
+        assertEquals("the timed try, before its load", listOf<String?>("about:blank"), seen)
+        assertEquals(url, shadowOf(webView).lastLoadedUrl)
+        retry.onMainFrameError(url, WebViewClient.ERROR_HOST_LOOKUP)
+        webView.loadUrl("about:blank")
+        online.value = true
+        idleFor(0)
+        assertEquals("the connection back", 2, seen.size)
+        assertEquals(url, shadowOf(webView).lastLoadedUrl)
+        retry.onMainFrameError(url, WebViewClient.ERROR_HOST_LOOKUP)
+        retry.retry()
+        assertEquals("Retry", 3, seen.size)
+        scope.cancel()
+    }
+
     private fun idleFor(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
 
     @Test

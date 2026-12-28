@@ -105,7 +105,8 @@ class UpNextCache internal constructor(
         val loudnessDb: Double? = null
     )
 
-    data class Stats(val songs: Int = 0, val bytes: Long = 0L, val fetched: Int = 0, val failed: Int = 0)
+    /** [lowSpace]: the last fetch was not started because the phone had under [MIN_FREE_BYTES] free. */
+    data class Stats(val songs: Int = 0, val bytes: Long = 0L, val fetched: Int = 0, val failed: Int = 0, val lowSpace: Boolean = false)
 
     private val dir: File get() = dirOf(context)
     private val entries = ConcurrentHashMap<String, Entry>()
@@ -135,6 +136,14 @@ class UpNextCache internal constructor(
     private var workerLeaving = false
     private var fetched = 0
     private var failed = 0
+    /**
+     * The phone's free space (bytes; tests set their own). Under [MIN_FREE_BYTES] nothing is
+     * fetched; that stop was silent (no attempt, no failure, nothing in Diagnostics), so a phone
+     * near 1 GB free looked like a cache that never ran (final check of 28 Dec 2026, 5b: a new
+     * radio saved nothing for 4 minutes, fine again after a restart, which empties this folder).
+     */
+    internal var freeBytes: () -> Long = { dir.apply { mkdirs() }.usableSpace }
+    @Volatile private var lowSpace = false
 
     fun has(videoId: String): Boolean = entries[videoId]?.file?.exists() == true
 
@@ -247,7 +256,18 @@ class UpNextCache internal constructor(
                     if (next == null && worker === job) workerLeaving = true
                     next
                 } ?: break
-                if (dir.apply { mkdirs() }.usableSpace < MIN_FREE_BYTES) break
+                if (freeBytes() < MIN_FREE_BYTES) {
+                    if (!lowSpace) {
+                        lowSpace = true
+                        android.util.Log.i("StreamShield", "Up next: not saving, under 1 GB free on the phone")
+                        publish()
+                    }
+                    break
+                }
+                if (lowSpace) {
+                    lowSpace = false
+                    publish()
+                }
                 try {
                     if (!fetch(song) { isActive }) failures[song.videoId] = System.currentTimeMillis()
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -413,7 +433,7 @@ class UpNextCache internal constructor(
     private fun totalBytes(): Long = entries.values.sumOf { it.bytes }
 
     private fun publish() {
-        _stats.value = Stats(entries.size, totalBytes(), fetched, failed)
+        _stats.value = Stats(entries.size, totalBytes(), fetched, failed, lowSpace)
     }
 
     companion object {

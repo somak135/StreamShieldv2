@@ -12,7 +12,12 @@ package com.example.nativeplayer
  * This rule decides, when the app opens a video, whether it may go native at all. Only an
  * ordinary YouTube video page qualifies; everything the native player of Stage 0 cannot match
  * stays on the page's player, which already does it:
- * - Shorts (the Shorts tab and `/shorts/` pages), YouTube Music songs and the downloads player;
+ * - Shorts, whatever the address: the Shorts tab and `/shorts/` pages, and a Short opened as
+ *   `/watch?v=` that the app knows as one ([webReason]'s `knownShort`: seen in the Shorts tab, a
+ *   subscription feed's Short). The library's `videos.isShort` is asked right after the start and
+ *   the extraction's `isShortFormContent` once the streams come; either hands the Short to the
+ *   page (the native player has no Shorts end: the page's next() went to a `/shorts/` page that
+ *   failed to load; final check of 28 Dec 2026). YouTube Music songs and the downloads player;
  * - a mix or playlist (`list=`: the page knows the next item, the native player does not yet);
  * - videos waiting in the app's play queue (the queue's end-of-video handling reads the page);
  * - captions wanted (YouTube's own choice or Android's caption setting, PageCaptions: the native
@@ -37,7 +42,8 @@ object NativeVideoRule {
      * Why [url] stays on the page's player (null: it may go native). [on]: the experiment's
      * switch; [queued]: videos wait in the app's play queue; [captionsOn]: the page's last report
      * said YouTube's captions are chosen; [lastFallbackAt]: when this video last fell back (ms,
-     * null: never); [wallUntil]: extraction paused after a bot check until then (ms).
+     * null: never); [wallUntil]: extraction paused after a bot check until then (ms); [knownShort]:
+     * the app knows the video as a Short, whatever the address names.
      */
     fun webReason(
         on: Boolean,
@@ -46,7 +52,8 @@ object NativeVideoRule {
         captionsOn: Boolean,
         lastFallbackAt: Long?,
         wallUntil: Long,
-        now: Long
+        now: Long,
+        knownShort: Boolean = false
     ): String? {
         if (!on) return "off"
         val host = hostOf(url)
@@ -56,6 +63,7 @@ object NativeVideoRule {
         if (path.startsWith("/shorts/")) return "Short"
         if (path != "/watch") return "not a video page"
         if (videoIdOf(url) == null) return "not a video page"
+        if (knownShort) return "Short"
         if (!paramOf(url, "list").isNullOrBlank()) return "playlist or mix"
         if (queued) return "queue"
         if (captionsOn) return "captions on"
@@ -86,6 +94,20 @@ object NativeVideoRule {
         if (query.isEmpty()) return null
         return query.split('&').firstOrNull { it.substringBefore('=') == name }?.substringAfter('=', "")
     }
+
+    /**
+     * A notice about the page at [noticeUrl] (a failed load, an open waiting for the network) may
+     * cover the player while the native player has [nativeId] (null: none) only when it is about
+     * that video: the error page of another address (a Short's `/shorts/` page reached after the
+     * native video's end) covered the next native video's picture until a page load (final check
+     * of 28 Dec 2026).
+     */
+    fun noticeShown(noticeUrl: String, nativeId: String?): Boolean =
+        nativeId == null || anyVideoIdOf(noticeUrl) == nativeId
+
+    /** The video a watch or `/shorts/` address names, or null. */
+    fun anyVideoIdOf(url: String): String? = videoIdOf(url)
+        ?: pathOf(url).takeIf { it.startsWith("/shorts/") }?.removePrefix("/shorts/")?.substringBefore('/')?.takeIf { ID.matches(it) }
 
     /** "https://m.youtube.com/watch?v=<id>" with the time to start at (seconds; none at 0). */
     fun watchUrl(videoId: String, startSec: Int): String =

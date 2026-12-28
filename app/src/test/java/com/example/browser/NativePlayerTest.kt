@@ -858,4 +858,51 @@ class NativePlayerTest {
             c.destroy()
         }
     }
+
+    /**
+     * Final check of 28 Dec 2026 (defect A): a Short opened as /watch?v= played natively; at its
+     * end the page's next() went to its /shorts/ page, which failed. A Short the extraction names
+     * (isShortFormContent) goes to the page's player.
+     */
+    @Test
+    fun `extracted Short to the page`() {
+        NativeVideoPlayer.extractionForTests = { id ->
+            if (id == "nativeVid01") NativeVideoPlayer.TestStreams(
+                videos = streams { emptyList() }.videos, audios = streams { emptyList() }.audios,
+                renew = { emptyList() }, client = streamClient, short = true
+            ) else null
+        }
+        val (vm, c) = newController()
+        setOnline(vm, true)
+        AnsweringWebView.answers["nativeFallback("] = { "\"ok\"" }
+        try {
+            c.open(url)
+            settle({ c.nativeVideo.value == null }, maxMs = 5_000)
+            assertNull(c.nativeVideo.value)
+            assertEquals(1, com.example.nativeplayer.NativeVideoStats.stats.value.fellBack["Short"])
+            assertTrue(scripts().toString(), scripts().any { "nativeFallback(\"nativeVid01\", 30, true)" in it })
+            assertTrue("nothing prepared", preparedSources.isEmpty())
+        } finally {
+            served.countDown()
+            c.destroy()
+        }
+    }
+
+    /** Defect A: a Short the library knows (videos.isShort), opened as /watch?v=, goes to the page's player. */
+    @Test
+    fun `library Short to the page`() {
+        val (vm, c) = newController()
+        setOnline(vm, true)
+        kotlinx.coroutines.runBlocking {
+            com.example.data.StreamShieldDatabase.getInstance(harness.app).libraryDao().upsertVideo(
+                com.example.data.VideoEntity("nativeVid01", "A Short", "UC1", "C", 30, 0L, false, 1L, isShort = true)
+            )
+        }
+        AnsweringWebView.answers["nativeFallback("] = { "\"ok\"" }
+        c.open(url)
+        settle({ c.nativeVideo.value == null }, maxMs = 5_000)
+        assertNull(c.nativeVideo.value)
+        assertEquals(1, com.example.nativeplayer.NativeVideoStats.stats.value.fellBack["Short"])
+        assertTrue(scripts().toString(), scripts().any { "nativeFallback(\"nativeVid01\", 30, true)" in it })
+    }
 }

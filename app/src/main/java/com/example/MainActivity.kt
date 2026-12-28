@@ -44,7 +44,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.navigationBars
@@ -985,14 +984,19 @@ fun StreamShieldApp(
     // that failed while offline (InPageOpenFallback: m.youtube shows an empty page), while the
     // page's address still names that video. (The connection itself is read inside the notice,
     // so its changes recompose only the notice.)
-    val loadFailure by browser.loadFailure.collectAsStateWithLifecycle()
+    // Not the native player's video (the experiment, Stage 0): its SurfaceView is not moved with
+    // the scaled page, so it minimizes to the bar, as downloads do. While it plays, a notice about
+    // another address never covers its picture (NativeVideoRule.noticeShown).
+    val nativeVideo by browser.nativeVideo.collectAsStateWithLifecycle()
+    val loadFailureReported by browser.loadFailure.collectAsStateWithLifecycle()
+    val loadFailure = loadFailureReported?.takeIf { com.example.nativeplayer.NativeVideoRule.noticeShown(it.url, nativeVideo) }
     val openNoticeReported by browser.openNotice.collectAsStateWithLifecycle()
-    val openNotice = openNoticeReported?.takeIf { com.example.data.extractYouTubeVideoId(browserState.url) == it.open.videoId }
+    val openNotice = openNoticeReported?.takeIf {
+        com.example.data.extractYouTubeVideoId(browserState.url) == it.open.videoId &&
+            com.example.nativeplayer.NativeVideoRule.noticeShown(it.open.url, nativeVideo)
+    }
     // A YouTube video (not a song, download, Short or a closed one) minimizes into the live
     // floating card; everything else to the mini-player bar.
-    // Not the native player's video (the experiment, Stage 0): its SurfaceView is not moved with
-    // the scaled page, so it minimizes to the bar, as downloads do.
-    val nativeVideo by browser.nativeVideo.collectAsStateWithLifecycle()
     val canFloat = playbackSource == PlaybackSource.WEB && FloatingPlayer.isWatchPage(webPageUrl) &&
         videoState.videoId.isNotBlank() && !videoState.isMusicPage && videoState.videoId != miniPlayerDismissedFor &&
         nativeVideo == null
@@ -1869,6 +1873,7 @@ fun StreamShieldApp(
                 val upNextStats by viewModel.upNextStats.collectAsStateWithLifecycle()
                 val fallbackDiagnostics by viewModel.fallbackDiagnostics.collectAsStateWithLifecycle()
                 val backgroundSongs by viewModel.backgroundSongsDiagnostics.collectAsStateWithLifecycle()
+                val idleDiagnostics by viewModel.idleDiagnostics.collectAsStateWithLifecycle()
                 val nativeVideoStats by com.example.nativeplayer.NativeVideoStats.stats.collectAsStateWithLifecycle()
                 val askTrace by viewModel.askTrace.collectAsStateWithLifecycle()
                 val sponsorDiagnostics by viewModel.sponsorDiagnostics.collectAsStateWithLifecycle()
@@ -1988,6 +1993,7 @@ fun StreamShieldApp(
                     upNextStats = upNextStats,
                     fallbackDiagnostics = fallbackDiagnostics,
                     backgroundSongsLine = backgroundSongs.line(),
+                    idleLine = idleDiagnostics.line(),
                     nativeVideoOn = preferences.nativeVideoExperiment,
                     onToggleNativeVideo = viewModel::toggleNativeVideoExperiment,
                     nativeVideoLine = com.example.nativeplayer.NativeVideoStats.line(nativeVideoStats),
@@ -2098,18 +2104,12 @@ fun StreamShieldApp(
         // room empty), and in a Box of its own: the Surface gives its children its whole size,
         // which made the strip as tall as the screen and put it under everything (it never showed).
         Box(modifier = Modifier.fillMaxSize()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .windowInsetsTopHeight(WindowInsets.statusBars)
-                    .graphicsLayer {
-                        alpha = if (shortsBlack) 1f
-                        else if (playerOnTop && !isInPipMode && !showSettings) {
-                            (1f - playerSlide.value) * (1f - floatProgress.value)
-                        } else 0f
-                    }
-                    .background(Color.Black)
-            )
+            StatusBarStrip {
+                if (shortsBlack) 1f
+                else if (playerOnTop && !isInPipMode && !showSettings) {
+                    (1f - playerSlide.value) * (1f - floatProgress.value)
+                } else 0f
+            }
             // ... and behind the navigation bar on the Shorts tab, under its black tabs.
             if (shortsBlack) {
                 Box(
@@ -2329,6 +2329,25 @@ private sealed interface TabScreen {
  * Pull-to-refresh on a screen whose content is all on the phone (Library, Downloads, Music):
  * the same gesture as elsewhere; the lists are already current, so it only shows briefly.
  */
+/**
+ * The black strip behind the status bar on video pages and the Shorts tab ([alpha]: 0 elsewhere).
+ * As tall as the top inset the screens leave free (their content is padded by
+ * `WindowInsets.safeDrawing`), not only the status bar: on a phone whose camera cutout reaches
+ * lower (an emulator: status bar 63 px, cutout 68 px) the 5 px between them showed the cream
+ * background above the video in the light theme (final check of 28 Dec 2026).
+ */
+@Composable
+internal fun StatusBarStrip(alpha: () -> Float) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .windowInsetsTopHeight(WindowInsets.safeDrawing)
+            .graphicsLayer { this.alpha = alpha() }
+            .background(Color.Black)
+            .testTag("status_bar_strip")
+    )
+}
+
 @Composable
 private fun LocalRefresh(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     var refreshing by remember { mutableStateOf(false) }

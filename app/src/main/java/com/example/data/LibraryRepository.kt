@@ -42,6 +42,10 @@ class LibraryRepository(
     fun feed(limit: Int = FEED_LIMIT, hideShorts: Boolean = false): Flow<List<FeedItemEntity>> = dao.observeFeed(limit, hideShorts)
     /** Ids of every Short in the subscriptions' feeds, whatever [feed] leaves out. */
     fun feedShortIds(): Flow<Set<String>> = dao.observeFeedShortIds().map { it.toHashSet() }
+
+    /** The library knows [videoId] as a Short (its row marked, or a feed's `/shorts/` link). */
+    suspend fun knownAsShort(videoId: String): Boolean =
+        dao.getVideo(videoId)?.isShort == true || dao.isShortFeedItem(videoId)
     /** Watch rows of the feed's videos (the Subscriptions tab's chips). */
     fun feedWatchEntries(): Flow<List<WatchEntryEntity>> = dao.observeFeedWatchEntries()
     fun playlistVideos(playlistId: Long): Flow<List<PlaylistVideo>> = dao.observePlaylistVideos(playlistId)
