@@ -699,7 +699,10 @@ installs on a phone over USB.
   last played (the up-next cache's 15 s refresh must see the 60 s stop; the loop's end also
   refreshes once; a wall clock moved back closes that window, `TickNeedRule.sinceMs`). A state that a tick needs must be one of these, and setting it must call
   `playbackInputsChanged()` (or be a flow in that collector), or the loop may not be running.
-  Nothing between the loop's last check and `tickJob = null` may suspend. The other
+  The stand-in's need is its session (`fallbackActive`, paused included): closing the downloads
+  mini-player after a stand-in or background saved-songs run ends it (`dismissMiniPlayer` →
+  `endFallback`), or the loop ran for good with nothing playing (idea 4's emulator test;
+  `IdleDrainVmTest`). Nothing between the loop's last check and `tickJob = null` may suspend. The other
   `while (true)` loops were left: the update check wakes hourly, the Continue look waits only
   while a card shows.
 - **Saving only in `onStop` is not enough.** With a video playing, Home turns the app into PiP
@@ -760,9 +763,13 @@ installs on a phone over USB.
   strip behind the status bar on video pages was a direct child: it became screen-sized, sat
   under everything and never showed (invisible in the dark theme, a white status bar in the
   light one). It is now drawn last, in a `Box` of its own (`StatusBarStrip`), as tall as the
-  screens' top inset (`WindowInsets.safeDrawing`, which pads them), not the status bar's: where
-  the camera cutout reaches lower (the emulator: 63 px status bar, 68 px cutout) a 5 px cream line
-  showed above the video in the light theme (final check of 28 Dec 2026; `StatusBarStripTest`).
+  screens' top inset (`WindowInsets.safeDrawing`, which pads them), so it meets them also where a
+  camera cutout reaches below the status bar (`StatusBarStripTest`). The 5 px cream line above
+  the video in the light theme (final checks of 28 Dec 2026) was not that inset (63 px for both
+  on the emulator): it was the player screen's 2 dp loading slot above the WebView
+  (`FloatingPlayer.PAGE_TOP`), drawn in the cream background. `PageLoadingSlot` (BrowserScreen) is
+  black in both themes, its bar in the dark theme's colours on the light one (`PageLoadingSlotTest`
+  reads the pixels); the page, the placeholder and the floating card did not move.
 - **Theme colours must not collide.** Material picks a surface's content colour by exact colour
   match (`contentColorFor`): a container colour equal to `surfaceVariant` got grey
   `onSurfaceVariant` text (the mini-player did). Keep `surfaceVariant` distinct from every
@@ -1955,9 +1962,13 @@ installs on a phone over USB.
   network parts are `UpNextCache.SongSource` (tests use their own, `UpNextCacheTest`). Under 1 GB
   free on the phone (`MIN_FREE_BYTES`) nothing is fetched; that stop is now shown in Diagnostics
   ("Saved / failed: … stopped: under 1 GB free on the phone", `Stats.lowSpace`, one logcat line):
-  it was silent, and is the likeliest cause of a radio that saved nothing for minutes and was fine
+  it was silent, and is one likely cause of a radio that saved nothing for minutes and was fine
   after a restart (which empties the cache's folder) in the final check of 28 Dec 2026 (5b, not
-  reproduced; the other early returns of `refreshUpNext` were read and none sticks). Checked on Test_Phone_B: nothing fetched for 30 s, 3 ahead on mobile
+  reproduced). The other one (final review, finding 3): `refreshUpNext` returns early while the
+  song YouTube Music plays is not in its reported upcoming list (a stale queue); that is now one
+  logcat line per song ("Up next: the song playing (<id>) is not in the upcoming list ...") and
+  "waiting: the song playing is not in YouTube Music's upcoming list (since HH:mm)" after Saved /
+  failed (`UpNextCache.noteQueueMiss`, `Stats.queueMissSince`); the behaviour is unchanged. Checked on Test_Phone_B: nothing fetched for 30 s, 3 ahead on mobile
   data, the 4th fetched at once when Wi-Fi came back. shield.js: the sound-only lowest quality now
   also applies on YouTube Music's player page while a song is in its player (`musicQualityPage`,
   `qualityVideoId` = `playingVideoId()`); the app's chosen quality is never applied there
@@ -2006,9 +2017,16 @@ installs on a phone over USB.
   `BrowserController.open` → `storedPreferences()`; it read as the default, off).
   On, `BrowserController.open` asks `NativeVideoRule` whether the video may go native (an
   m.youtube / www.youtube watch address; not a Short whatever its address (a `/watch?v=` Short
-  the app knows from the Shorts tab or a feed is refused at once; the library's `videos.isShort`
-  is asked right after the start and NewPipe's `isShortFormContent` once the streams come, and
-  either hands it to the page as a fallback "Short": a Short that played natively ended in the
+  the app knows from the Shorts tab, a feed or an earlier `/shorts/` answer is refused at once;
+  the library's `videos.isShort` is asked right after the start; once the streams come, NewPipe's
+  `isShortFormContent` (false for a lookup by id: an unseen Short played natively in the smoke
+  test) and, for an upright or square video of up to 3 minutes only, one cookie-less
+  `HEAD https://www.youtube.com/shorts/<id>` without redirects (`ShortsAddressCheck`: 200 is a
+  Short, 303 to `/watch` is not, no clear answer counts as a Short; measured from the PC
+  28 Dec 2026, Short 0SV9XFtqNAo 200 in 1.0-1.4 s, video IHZwWFHWa-w 303 in 0.13-0.17 s; answers
+  kept in memory, `ShortsAddressRule`) decide before anything is prepared. Any of them hands it to
+  the page, logged and counted as "stays on the page (Short)" (`NativeVideoStats.shortsToPage`,
+  "1 Short left to the page"), not as a fallback: a Short that played natively ended in the
   page's next() going to its `/shorts/` page, which failed to load, final check of 28 Dec 2026),
   YouTube Music, a `list=` mix or playlist,
   videos in the app's queue, captions wanted, a video the page already shows, downloads playing, a
@@ -2093,7 +2111,13 @@ installs on a phone over USB.
     YouTube's own start (the address's `t=`) still played a few seconds before that seek landed,
     an audible replay: the sound is held off (`resumeHush`: muted once the element holds that
     video, back as it was once it plays at the point, the 'playing' recheck done; at most 20 s; not
-    put back if the user muted; section 4's unmute leaves it alone meanwhile).
+    put back if the user muted; section 4's unmute leaves it alone meanwhile). Final review of
+    28 Dec 2026: "back as it was" is section 4's unmute (`ensureSound`) for a video YouTube had
+    started muted; a SponsorBlock mute part at the point keeps its muting (`sponsorMute.wasMuted`
+    takes the pre-hush state); a seek after a touch (3 s) ends the hush at once at the user's place;
+    and YouTube's own start arriving after the seek landed is caught for 5 s (`resumeGuard`: a seek
+    to the address's start time with no touch is muted and pulled back to the point, once).
+    `internals.nativeStrip().hush` shows on / guard / pulledBack / userSought.
   - **A notice never covers another video.** While the native player has a video, the page's
     load-failure and open-waiting notices show only when their address names that video
     (`NativeVideoRule.noticeShown`, in `MainActivity`): a failed `/shorts/` page's "Trying again"
@@ -2183,7 +2207,7 @@ installs on a phone over USB.
     whose software-decoded start ran into the watchdog after two renewals, before a renewal
     restarted its clock; 22 of 22 after). From past the minute a limited extraction costs about
     1.5-2 s per renewal (first frame median 5.6 s against 4.0 s).
-  - Diagnostics: "Native video: N played, M fell back (causes)" and the last open
+  - Diagnostics: "Native video: N played, M fell back (causes)[, K Shorts left to the page]" and the last open
     (`NativeVideoStats`; an open counts as played at its first playing, `NativeOpenCount`, also
     one that played with the picture off while hidden and drew no frame; its first frame is added
     to the line, "when shown" after the picture was off); logcat `Native video: <id> ...` (formats, streams and first-frame times,

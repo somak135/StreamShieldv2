@@ -14,10 +14,13 @@ package com.example.nativeplayer
  * stays on the page's player, which already does it:
  * - Shorts, whatever the address: the Shorts tab and `/shorts/` pages, and a Short opened as
  *   `/watch?v=` that the app knows as one ([webReason]'s `knownShort`: seen in the Shorts tab, a
- *   subscription feed's Short). The library's `videos.isShort` is asked right after the start and
- *   the extraction's `isShortFormContent` once the streams come; either hands the Short to the
- *   page (the native player has no Shorts end: the page's next() went to a `/shorts/` page that
- *   failed to load; final check of 28 Dec 2026). YouTube Music songs and the downloads player;
+ *   subscription feed's Short, or YouTube's `/shorts/` answer this process). The library's
+ *   `videos.isShort` is asked right after the start, and once the streams come the extraction
+ *   asks NewPipe's `isShortFormContent` (false for a lookup by id) and, for an upright video of up
+ *   to 3 minutes, YouTube's `/shorts/` address ([ShortsAddressCheck]); any of them hands the Short
+ *   to the page before it plays, counted as staying on the page, not as a fallback (the native
+ *   player has no Shorts end: the page's next() went to a `/shorts/` page that failed to load;
+ *   final checks of 28 Dec 2026). YouTube Music songs and the downloads player;
  * - a mix or playlist (`list=`: the page knows the next item, the native player does not yet);
  * - videos waiting in the app's play queue (the queue's end-of-video handling reads the page);
  * - captions wanted (YouTube's own choice or Android's caption setting, PageCaptions: the native

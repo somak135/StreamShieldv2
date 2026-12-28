@@ -53,6 +53,7 @@ import com.example.nativeplayer.NativeFallbackMemory
 import com.example.nativeplayer.NativeHandoverWatch
 import com.example.nativeplayer.NativeVideoPlayer
 import com.example.nativeplayer.NativeVideoRule
+import com.example.nativeplayer.ShortsAddressCheck
 import com.example.service.PlaybackCommand
 import com.example.service.PlaybackCommands
 import com.example.ui.StreamShieldViewModel
@@ -533,7 +534,9 @@ class BrowserController(
             else -> NativeVideoRule.webReason(
                 on = true, url = url, queued = viewModel.playQueue.value.isNotEmpty(), captionsOn = pageCaptions.wanted(),
                 lastFallbackAt = id?.let { nativeMemory.lastFallbackAt(it) }, wallUntil = nativeMemory.wallUntil, now = now,
-                knownShort = id != null && viewModel.knownShortNow(id)
+                // In memory: the Shorts tab, the feeds, and YouTube's /shorts/ answers this process
+                // (ShortsAddressCheck), so a Short found once is never started natively again.
+                knownShort = id != null && (viewModel.knownShortNow(id) || ShortsAddressCheck.shared.cached(id) == true)
             )
         }
         if (reason != null || id == null) {
@@ -553,11 +556,11 @@ class BrowserController(
         // A Short the library knows (opened as /watch?v=): the page's player takes it, as for
         // Shorts known in memory (NativeVideoRule). Asked after the start, not before: the page
         // must be told at once whether it strips the video. (The extraction's own answer,
-        // isShortFormContent, does the same for a Short the app never saw.)
+        // isShortFormContent or YouTube's /shorts/ address, does the same for a Short the app never
+        // saw: ShortsAddressCheck.) Counted as staying on the page, not as a fallback.
         activity.lifecycleScope.launch {
             if (viewModel.libraryKnowsShort(id) && !destroyed && native.videoId == id) {
-                android.util.Log.i("StreamShield", "Native video: $id is a Short, to the page")
-                native.forceFallback("Short")
+                native.forceFallback(NativeVideoPlayer.SHORT)
             }
         }
     }

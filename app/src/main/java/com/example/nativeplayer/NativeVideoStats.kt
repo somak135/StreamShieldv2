@@ -20,6 +20,11 @@ object NativeVideoStats {
         val played: Int = 0,
         /** Fallbacks to the page's player by cause, in the order first seen. */
         val fellBack: Map<String, Int> = emptyMap(),
+        /**
+         * Shorts found only after the start (the library, or YouTube's `/shorts/` answer) and
+         * handed to the page's player: they stay on the page, they did not fail (not fallbacks).
+         */
+        val shortsToPage: Int = 0,
         /** The last open (formats and times, or its fallback). */
         val last: String = ""
     ) {
@@ -37,6 +42,9 @@ object NativeVideoStats {
         it.copy(fellBack = counts, last = line)
     }
 
+    /** A Short found after the start went to the page's player ([Stats.shortsToPage]). */
+    fun shortToPage(line: String) = _stats.update { it.copy(shortsToPage = it.shortsToPage + 1, last = line) }
+
     fun note(line: String) = _stats.update { it.copy(last = line) }
 
     /** Unit tests only (FreshAppSingletons): a process-wide value must not carry from one test to the next. */
@@ -46,12 +54,13 @@ object NativeVideoStats {
 
     /** Diagnostics' summary; null while nothing was tried (the line is left out). */
     fun line(s: Stats = _stats.value): String? {
-        if (s.played == 0 && s.fellBack.isEmpty()) return null
+        if (s.played == 0 && s.fellBack.isEmpty() && s.shortsToPage == 0) return null
         return buildString {
             append(s.played).append(" played, ").append(s.fellBackTotal).append(" fell back")
             if (s.fellBack.isNotEmpty()) {
                 append(" (").append(s.fellBack.entries.joinToString(", ") { "${it.key} ${it.value}" }).append(')')
             }
+            if (s.shortsToPage > 0) append(", ").append(s.shortsToPage).append(if (s.shortsToPage == 1) " Short" else " Shorts").append(" left to the page")
         }
     }
 }

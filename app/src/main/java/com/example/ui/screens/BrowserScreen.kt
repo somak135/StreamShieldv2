@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +57,7 @@ import com.example.ui.PULL_DRAG_RATE
 import com.example.ui.PendingVideo
 import com.example.ui.WebPull
 import com.example.ui.components.PullIndicator
+import com.example.ui.theme.AccentOnBlack
 import com.example.ui.components.webPullOffsetPx
 import com.example.browser.BrowserController
 import com.example.data.ShieldPreferencesState
@@ -113,14 +115,7 @@ fun BrowserScreen(
     // The video is the top 16:9 of the page (below the 2 dp loading slot); Ask lies under it.
     val videoBottom = 2.dp + maxWidth * 9f / 16f
     Column(modifier = Modifier.fillMaxSize()) {
-        if (!isInPipMode) {
-            // Fixed-height slot so the page does not jump when loading starts/stops.
-            Box(modifier = Modifier.fillMaxWidth().height(2.dp)) {
-                if (browserState.isLoading) {
-                    LinearProgressIndicator(color = MaterialTheme.colorScheme.primary, modifier = Modifier.fillMaxSize())
-                }
-            }
-        }
+        if (!isInPipMode) PageLoadingSlot(browserState.isLoading)
 
         Box(
             modifier = Modifier
@@ -182,6 +177,36 @@ fun BrowserScreen(
     }
     }
 }
+
+/**
+ * The fixed-height (2 dp) slot above the page where the loading bar runs, so the page does not
+ * jump when loading starts or stops (`FloatingPlayer.PAGE_TOP` is this slot). It is black in both
+ * themes: it lies between the black strip behind the status bar and the top of the video (or
+ * YouTube Music's black page), and in the light theme the cream background there showed as a
+ * 5 px line above the video (final check of 28 Dec 2026). On the black the bar takes the dark
+ * theme's colours in the light theme (its primary is near-black there); the dark theme keeps
+ * Material's defaults, as before.
+ */
+@Composable
+internal fun PageLoadingSlot(isLoading: Boolean) {
+    val lightTheme = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    Box(modifier = Modifier.fillMaxWidth().height(2.dp).background(Color.Black).testTag("page_loading_slot")) {
+        if (isLoading) {
+            if (lightTheme) {
+                LinearProgressIndicator(
+                    color = AccentOnBlack,
+                    trackColor = LOADING_TRACK_ON_BLACK,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                LinearProgressIndicator(color = MaterialTheme.colorScheme.primary, modifier = Modifier.fillMaxSize())
+            }
+        }
+    }
+}
+
+/** The dark scheme's secondaryContainer (Material's track colour for a linear bar there). */
+private val LOADING_TRACK_ON_BLACK = Color(0xFF2A2A2A)
 
 /**
  * What the video page will look like (the 16:9 thumbnail at the top, the title) while YouTube

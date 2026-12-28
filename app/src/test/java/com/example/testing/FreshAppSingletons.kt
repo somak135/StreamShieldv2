@@ -50,6 +50,9 @@ class FreshAppSingletons : TestEnvironmentLifecyclePlugin {
             // The native video experiment's extraction stand-in and the test fallback's handler.
             com.example.nativeplayer.NativeVideoPlayer.extractionForTests = null
             com.example.nativeplayer.NativeVideoPlayer.preparedForTests = null
+            com.example.nativeplayer.NativeVideoPlayer.shortsAnswerForTests = null
+            // YouTube's /shorts/ answers kept for the process (none asked in tests, but kept clean).
+            com.example.nativeplayer.ShortsAddressCheck.shared.clearForTests()
             com.example.nativeplayer.NativeTestFallback.handler = null
             // Diagnostics' native counts ("N played, M fell back"), which the native tests' fallbacks raise.
             com.example.nativeplayer.NativeVideoStats.resetForTests()

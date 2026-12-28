@@ -2326,15 +2326,12 @@ private sealed interface TabScreen {
 }
 
 /**
- * Pull-to-refresh on a screen whose content is all on the phone (Library, Downloads, Music):
- * the same gesture as elsewhere; the lists are already current, so it only shows briefly.
- */
-/**
  * The black strip behind the status bar on video pages and the Shorts tab ([alpha]: 0 elsewhere).
  * As tall as the top inset the screens leave free (their content is padded by
- * `WindowInsets.safeDrawing`), not only the status bar: on a phone whose camera cutout reaches
- * lower (an emulator: status bar 63 px, cutout 68 px) the 5 px between them showed the cream
- * background above the video in the light theme (final check of 28 Dec 2026).
+ * `WindowInsets.safeDrawing`), so it meets them on a phone whose camera cutout reaches below the
+ * status bar too. (The 5 px cream line above the video in the light theme on the emulator of the
+ * final check, 28 Dec 2026, was not this inset: status bar and inset were both 63 px there. It
+ * was the player screen's 2 dp loading slot, now black: `PageLoadingSlot` in BrowserScreen.)
  */
 @Composable
 internal fun StatusBarStrip(alpha: () -> Float) {
@@ -2348,6 +2345,10 @@ internal fun StatusBarStrip(alpha: () -> Float) {
     )
 }
 
+/**
+ * Pull-to-refresh on a screen whose content is all on the phone (Library, Downloads, Music):
+ * the same gesture as elsewhere; the lists are already current, so it only shows briefly.
+ */
 @Composable
 private fun LocalRefresh(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     var refreshing by remember { mutableStateOf(false) }

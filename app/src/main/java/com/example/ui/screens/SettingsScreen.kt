@@ -1419,7 +1419,7 @@ internal fun diagnosticItems(
         add(DiagnosticItem.Value("Background autoplay (${clock(autoplay.methodAt)})", how))
     }
     if (autoplay.gapResult.isNotBlank()) add(DiagnosticItem.Value("Background next-video gap", autoplay.gapResult))
-    if (upNext.songs > 0 || upNext.fetched > 0 || upNext.failed > 0 || upNext.lowSpace) {
+    if (upNext.songs > 0 || upNext.fetched > 0 || upNext.failed > 0 || upNext.lowSpace || upNext.queueMissSince > 0) {
         add(
             DiagnosticItem.Value(
                 "Next songs saved",
@@ -1429,7 +1429,11 @@ internal fun diagnosticItems(
         add(
             DiagnosticItem.Value(
                 "Saved / failed",
-                "${upNext.fetched} / ${upNext.failed}" + if (upNext.lowSpace) ", stopped: under 1 GB free on the phone" else ""
+                "${upNext.fetched} / ${upNext.failed}" + (if (upNext.lowSpace) ", stopped: under 1 GB free on the phone" else "") +
+                    // The ViewModel's early return (final review of 28 Dec 2026, finding 3).
+                    if (upNext.queueMissSince > 0) {
+                        ", waiting: the song playing is not in YouTube Music's upcoming list (since ${clock(upNext.queueMissSince)})"
+                    } else ""
             )
         )
     }

@@ -661,8 +661,8 @@ class NativeVideoPlayer(
                     extractionForTests?.let { standIn ->
                         val t = standIn(id) ?: throw java.io.IOException("test extraction")
                         return@runCatching Extraction(
-                            false, Meta("T", "C", "", 300, 0L), t.videos, t.audios, HwDecoders(vp9 = true, av1 = false), t.renew, t.client,
-                            short = t.short
+                            false, Meta("T", "C", "", t.durationSec, 0L), t.videos, t.audios, HwDecoders(vp9 = true, av1 = false), t.renew, t.client,
+                            short = ShortsAddressRule.isShort(t.short, t.videos, t.durationSec) { shortsAnswerForTests?.invoke(id) }
                         )
                     }
                     val info = NewPipeSupport.streamInfo(id)
@@ -671,15 +671,21 @@ class NativeVideoPlayer(
                         info.name.orEmpty(), info.uploaderName.orEmpty(), NewPipeSupport.channelIdFromUrl(info.uploaderUrl),
                         info.duration.toInt().coerceAtLeast(0), info.viewCount.coerceAtLeast(0L)
                     )
+                    val videos = NewPipeSupport.videoCandidates(info)
                     Extraction(
-                        live, meta, NewPipeSupport.videoCandidates(info), NewPipeSupport.audioCandidates(info), hw,
+                        live, meta, videos, NewPipeSupport.audioCandidates(info), hw,
                         renew = {
                             val fresh = NewPipeSupport.streamInfo(id)
                             NewPipeSupport.videoCandidates(fresh).map { it.url } + NewPipeSupport.audioCandidates(fresh).map { it.url }
                         },
                         client = streamClient,
                         // A Short opened as /watch?v= (not known as one before): the page plays it.
-                        short = info.isShortFormContent
+                        // NewPipe's isShortFormContent is false for a lookup by id, so an upright
+                        // video of up to 3 minutes is asked about at its /shorts/ address
+                        // (ShortsAddressCheck), before anything is prepared.
+                        short = !live && ShortsAddressRule.isShort(info.isShortFormContent, videos, meta.lengthSec) {
+                            ShortsAddressCheck.shared.ask(id)
+                        }
                     )
                 }
             }
@@ -699,7 +705,7 @@ class NativeVideoPlayer(
             }
             meta = x.meta
             if (x.live || x.short) {
-                fallBack(id, if (x.live) "live" else "Short")
+                fallBack(id, if (x.live) "live" else SHORT)
                 return@launch
             }
             val (wifi, mobile, kind) = host.quality()
@@ -806,7 +812,10 @@ class NativeVideoPlayer(
         val audios: List<com.example.download.AudioCandidate>,
         val renew: () -> List<String>,
         val client: okhttp3.OkHttpClient,
-        val short: Boolean = false
+        /** NewPipe's isShortFormContent; the /shorts/ question is asked as in the app ([shortsAnswerForTests]). */
+        val short: Boolean = false,
+        /** The video's length (s). */
+        val durationSec: Int = 300
     )
 
     /** The open's addresses now (tests). */
@@ -824,9 +833,19 @@ class NativeVideoPlayer(
         // Playing wanted, or not: a paused (or closed) video stays paused on the page's player
         // (review of round 2, life-1: loadVideoById started it there by itself).
         val play = wantPlay
-        val line = "fell back: $cause" + (plan?.let { " (${it.label})" } ?: "") + " after ${seconds(SystemClock.elapsedRealtime() - openedAt)}"
-        Log.i(TAG, "Native video: $id $line, at ${position}s" + if (play) "" else ", paused")
-        NativeVideoStats.fellBack(cause, line)
+        val after = " after ${seconds(SystemClock.elapsedRealtime() - openedAt)}"
+        if (cause == SHORT) {
+            // A Short found after the start (the library, NewPipe or YouTube's /shorts/ answer):
+            // it belongs on the page, nothing failed, so it is not counted as a fallback (final
+            // review of 28 Dec 2026, finding 5). The hand-over itself is the same.
+            val line = "stays on the page (Short)$after"
+            Log.i(TAG, "Native video: $id $line, at ${position}s" + if (play) "" else ", paused")
+            NativeVideoStats.shortToPage(line)
+        } else {
+            val line = "fell back: $cause" + (plan?.let { " (${it.label})" } ?: "") + after
+            Log.i(TAG, "Native video: $id $line, at ${position}s" + if (play) "" else ", paused")
+            NativeVideoStats.fellBack(cause, line)
+        }
         stop()
         host.onNativeFallback(id, position, cause, play)
     }
@@ -840,7 +859,10 @@ class NativeVideoPlayer(
         return NativePlaybackRule.letGoSec(positionMs(), durationMs(), ended)
     }
 
-    /** Test builds' forced fallback (NativeTestFallback): false when no video is native now. */
+    /**
+     * Test builds' forced fallback (NativeTestFallback), and a Short the library knows ([SHORT]):
+     * false when no video is native now.
+     */
     fun forceFallback(cause: String): Boolean {
         val id = videoId ?: return false
         fallBack(id, cause)
@@ -1038,6 +1060,16 @@ class NativeVideoPlayer(
          */
         @Volatile
         var extractionForTests: ((videoId: String) -> TestStreams?)? = null
+
+        /** The hand-over cause of a Short found after the start: it stays on the page, not a fallback. */
+        const val SHORT = "Short"
+
+        /**
+         * Unit tests only (FreshAppSingletons resets it): YouTube's answer to the `/shorts/`
+         * question for an [extractionForTests] video ([ShortsAddressCheck.ask]: true, false, null).
+         */
+        @Volatile
+        var shortsAnswerForTests: ((videoId: String) -> Boolean?)? = null
 
         /**
          * Unit tests only (FreshAppSingletons resets it): when set, [prepare] makes no ExoPlayer and

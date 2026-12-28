@@ -669,7 +669,7 @@
     // ids: stripped here (id -> when); letGo: let go by the app (id -> the point, s); away: the
     // address has named another video since it was let go; openT: the t= of the app's own open of
     // it (-1: none); back: the video the page's history (popstate) has just gone back to.
-    var nativeStrip = { count: 0, fallbacks: 0, revived: 0, resumed: 0, last: '', ids: Object.create(null), letGo: Object.create(null),
+    var nativeStrip = { count: 0, fallbacks: 0, revived: 0, resumed: 0, pulledBack: 0, userSought: 0, last: '', ids: Object.create(null), letGo: Object.create(null),
         away: Object.create(null), openT: Object.create(null), back: '' };
     var NATIVE_STRIPS_KEPT = 8;
 
@@ -721,7 +721,9 @@
         var now = Date.now();
         pendingSeek = { id: id, pos: at, until: now + RESUME_WAIT_MS, since: now, afterLoad: true };
         nativeStrip.resumed++;
-        resumeHush = { id: id, pos: at, since: now, until: now + RESUME_WAIT_MS, video: null, wasMuted: false };
+        resumeGuard = null;
+        resumeHush = { id: id, pos: at, start: own >= 0 ? own : 0, since: now, until: now + RESUME_WAIT_MS, video: null,
+            wasMuted: false, pulledBack: false };
         applyPendingSeek();
     }
 
@@ -731,7 +733,16 @@
     // holds the video until it plays at that point (the seek checked again at 'playing' and
     // landed), at most RESUME_WAIT_MS; then put back as it was (not if the user muted meanwhile).
     // Muted once, never re-asserted; the unmute of section 4 leaves it alone meanwhile.
+    // Final review of 28 Dec 2026: put back means sound for a video YouTube had started muted (its
+    // muted autoplay: section 4's unmute, ensureSound, decides), a SponsorBlock mute part at the
+    // point keeps its muting (and puts the sound back at its end), and a seek of the user's own
+    // during the hush (a touch just before) ends it at once, at the user's place. YouTube's own
+    // start can also come after the seek has landed (the 'playing' recheck cleared pendingSeek):
+    // for RESUME_GUARD_MS a seek to the address's start time that no touch asked for is muted and
+    // pulled back to the point once (resumeGuard, noteResumeSeek).
     var resumeHush = null;
+    var resumeGuard = null;
+    var RESUME_GUARD_MS = 5000;
     function updateResumeHush(video) {
         var h = resumeHush;
         if (!h) return;
@@ -750,14 +761,55 @@
         }
         var landed = !video.seeking && !(pendingSeek && pendingSeek.id === h.id) &&
             Math.abs((video.currentTime || 0) - h.pos) <= SEEK_RECHECK_S;
-        if (landed) endResumeHush();
+        if (landed) endResumeHush(true);
     }
 
-    function endResumeHush() {
+    // [landed]: it plays at the point (not a timeout, another video or the user's seek): YouTube's
+    // own start is watched for a little longer (resumeGuard), once.
+    function endResumeHush(landed) {
         var h = resumeHush;
         resumeHush = null;
-        if (!h || !h.video || h.wasMuted || userMuted) return;
+        if (!h || !h.video) return;
+        if (landed === true && !h.pulledBack) {
+            resumeGuard = { id: h.id, pos: h.pos, start: h.start, since: h.since, until: Date.now() + RESUME_GUARD_MS, wasMuted: h.wasMuted };
+        }
+        if (userMuted) return;
+        // A SponsorBlock mute part at the point: muted by the part now, which puts the sound back
+        // as it was before the hush when it ends.
+        if (sponsorMute) { sponsorMute.wasMuted = h.wasMuted; return; }
+        // Started muted by YouTube (no tap in the page): the usual unmute, as for any video.
+        if (h.wasMuted) { ensureSound(h.video); return; }
         try { h.video.muted = false; } catch (e) {}
+    }
+
+    // A seek starts ('seeking') while the hush or its guard is on.
+    function noteResumeSeek(video) {
+        var now = Date.now();
+        var touched = now - lastPointerAt < NATIVE_TOUCH_SEEK_MS;
+        var h = resumeHush;
+        if (h) {
+            if (!touched || !h.video || h.video !== video) return;
+            // The page's own seek to the point (applyPendingSeek) is not the user's.
+            if (Math.abs((video.currentTime || 0) - h.pos) <= SEEK_RECHECK_S) return;
+            // The user's own seek: their place, with sound, not pulled back to the point.
+            if (pendingSeek && pendingSeek.id === h.id) pendingSeek = null;
+            nativeStrip.userSought++;
+            endResumeHush(false);
+            return;
+        }
+        var g = resumeGuard;
+        if (!g) return;
+        if (now > g.until || currentVideoId() !== g.id || touched) { resumeGuard = null; return; }
+        var t = video.currentTime || 0;
+        if (Math.abs(t - g.start) > SEEK_RECHECK_S || Math.abs(t - g.pos) <= SEEK_RECHECK_S) return;
+        // YouTube's own start, late: silent again, back to the point, and the sound back once it
+        // plays there (no second guard).
+        resumeGuard = null;
+        nativeStrip.pulledBack++;
+        resumeHush = { id: g.id, pos: g.pos, start: g.start, since: g.since, until: now + RESUME_WAIT_MS, video: video,
+            wasMuted: g.wasMuted, pulledBack: true };
+        try { video.muted = true; } catch (e) {}
+        try { video.currentTime = g.pos; } catch (e) {}
     }
 
     // The address's own start time (t= / start=, linkStartSeconds), -1 when it names none.
@@ -6064,6 +6116,8 @@
         video.addEventListener('durationchange', function () { if (adActive) fastForwardAd(); });
         // The user's seek on a video handed over from the app's player (nativeHandoverState).
         video.addEventListener('seeking', noteHandoverSeek);
+        // Back to a natively played video: the user's own seek, or YouTube's own start come late.
+        video.addEventListener('seeking', function () { if (resumeHush || resumeGuard) noteResumeSeek(video); });
         // Back to a natively played video: its sound comes back once the seek has landed.
         video.addEventListener('seeked', function () { if (resumeHush) updateResumeHush(video); });
         video.addEventListener('timeupdate', function () { if (resumeHush) updateResumeHush(video); });
@@ -9389,6 +9443,7 @@
             last: nativeStrip.last, ids: Object.keys(nativeStrip.ids), letGo: Object.assign({}, nativeStrip.letGo),
             away: Object.keys(nativeStrip.away), openT: Object.assign({}, nativeStrip.openT), back: nativeStrip.back,
             revive: { waiting: nativeRevive.id, last: nativeRevive.last },
+            hush: { on: !!resumeHush, guard: !!resumeGuard, pulledBack: nativeStrip.pulledBack, userSought: nativeStrip.userSought },
             hand: { id: nativeHand.id, at: nativeHand.at, userSeek: nativeHand.userSeek },
             hold: { id: nativeHold.id, held: nativeHold.held, userPaused: userPaused },
             seek: pendingSeek ? { id: pendingSeek.id, pos: pendingSeek.pos, applied: !!pendingSeek.applied } : null };

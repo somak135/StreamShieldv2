@@ -12,7 +12,8 @@ package com.example.ui
  * - **"Still watching?"**: its question shows (its countdown), or it is on and something plays
  *   (the question is due after the minutes without a touch);
  * - **the downloads stand-in or the background saved songs play** (FallbackRule.mayReturn, the
- *   saved songs' list and page wake);
+ *   saved songs' list and page wake), i.e. their session is on (paused included); closing their
+ *   mini-player ends it (`dismissMiniPlayer`), or the loop ran for good after such a run;
  * - **a song is armed or prepared** for the background saved songs (BackgroundSongsRule);
  * - **YouTube Music plays a song on the page**: a stall becomes a switch to downloaded songs after
  *   FallbackRule's 5-10 s, the background saved songs are armed as the song nears its end, the

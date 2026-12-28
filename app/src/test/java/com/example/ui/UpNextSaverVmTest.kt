@@ -156,4 +156,48 @@ class UpNextSaverVmTest {
         vm.setKind(NetworkKind.WIFI)
         assertTrue(source.looked.toString(), waitFor { source.looked.contains(ids[4]) })
     }
+
+    /**
+     * Final review of 28 Dec 2026, finding 3: a song YouTube Music plays that its upcoming list
+     * does not hold saves nothing (unchanged), but no longer silently: one logcat line per song and
+     * a Diagnostics hint while it lasts, cleared once the list holds the song.
+     */
+    @Test
+    fun `a song missing from the upcoming list is shown`() {
+        val vm = viewModels.make(app)
+        settle({ vm.preferencesLoaded.value })
+        settle(maxMs = 300)
+        val source = Source()
+        val cache = UpNextCache(app, scope, source)
+        vm.field("upNext").set(vm, cache)
+        vm.setOnline(true)
+        org.robolectric.shadows.ShadowLog.clear()
+
+        // The list of another radio: the song playing (ids[0]) is not in it.
+        val items = JSONArray()
+        ids.drop(1).forEachIndexed { i, id ->
+            items.put(JSONObject().put("id", id).put("title", "Song $i").put("artist", "Artist").put("channelId", "UCartist").put("dur", 200))
+        }
+        vm.onMusicUpcoming(JSONObject().put("list", list).put("items", items).toString())
+        vm.onVideoState(page(10))
+        pass(2_000)
+        vm.onVideoState(page(20))
+        pass(16_000)
+        assertTrue("noted", cache.stats.value.queueMissSince > 0)
+        val lines = org.robolectric.shadows.ShadowLog.getLogsForTag("StreamShield").map { it.msg }
+            .filter { it.startsWith("Up next: the song playing") }
+        assertEquals(lines.toString(), 1, lines.size)
+        assertTrue(lines[0], lines[0].contains(ids[0]))
+        assertTrue(source.looked.isEmpty())
+
+        // The list now holds it: the hint goes.
+        val full = JSONArray()
+        ids.forEachIndexed { i, id ->
+            full.put(JSONObject().put("id", id).put("title", "Song $i").put("artist", "Artist").put("channelId", "UCartist").put("dur", 200))
+        }
+        vm.onMusicUpcoming(JSONObject().put("list", list).put("items", full).toString())
+        vm.onVideoState(page(30))
+        pass(16_000)
+        assertEquals(0L, cache.stats.value.queueMissSince)
+    }
 }

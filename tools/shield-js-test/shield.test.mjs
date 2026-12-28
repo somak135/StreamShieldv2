@@ -8943,6 +8943,106 @@ console.log('Native video experiment (config.nativeVideo)');
     await context.close();
 }
 {
+    // Final review of 28 Dec 2026 (findings 1 and 2): the hush after Back to a natively played
+    // video, in the orders the tester and the review describe.
+    const { context, page } = await openWatchPage({ nativeVideo: '', sponsorModes: { selfpromo: 'skip' } });
+    const r = await page.evaluate(async () => {
+        const s = window.__streamShield;
+        const v = document.querySelector('video');
+        const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+        const waitFor = async (f, ms) => { const u = Date.now() + ms; while (Date.now() < u && !f()) await sleep(25); return f(); };
+        const response = (id, len) => JSON.parse(JSON.stringify({ responseContext: {}, playabilityStatus: { status: 'OK' },
+            streamingData: { adaptiveFormats: [{ itag: 248 }] }, videoDetails: { videoId: id, lengthSeconds: len } }));
+        // Played natively from the app's open at t=5s, let go at 0:20, another video, then Back.
+        const backTo = async (id, len, mutedStart) => {
+            v.pause();
+            history.replaceState({}, '', '/watch?v=' + id + '&t=5s');
+            s.setConfig({ nativeVideo: id });
+            response(id, len);
+            s.setConfig({ nativeVideo: '' });
+            s.nativeLetGo(id, 20, 5);
+            history.pushState({}, '', '/watch?v=otherVid009');
+            await new Promise((res) => { window.addEventListener('popstate', res, { once: true }); history.back(); });
+            v.muted = mutedStart;
+            // YouTube's player swaps its media for the video it loads: nothing is held meanwhile
+            // (with the old clip held, a length equal to the new video's made it count as that video).
+            v.removeAttribute('src');
+            v.load();
+            response(id, len);
+            v.src = '/clip.webm';
+            v.load();
+            await new Promise((res) => v.addEventListener('loadedmetadata', res, { once: true }));
+            await waitFor(() => !v.seeking, 2000);
+        };
+        const out = {};
+
+        // Finding 2: YouTube's own start (t=5) comes after the 'playing' recheck cleared the seek.
+        await backTo('hushLate001', '600', false);
+        await v.play().catch(() => {});
+        await waitFor(() => !v.muted && Math.abs(v.currentTime - 20) < 1.5, 3000);
+        out.landed = { muted: v.muted, at: v.currentTime, hush: s.internals.nativeStrip().hush };
+        let heard = false;
+        const listen = () => { if (!v.muted && Math.abs(v.currentTime - 5) < 2) heard = true; };
+        ['seeking', 'seeked', 'timeupdate', 'playing'].forEach((t) => v.addEventListener(t, listen));
+        // Muted as the seek starts (the page's listener runs first).
+        v.addEventListener('seeking', () => { out.lateMuted = v.muted; }, { once: true });
+        v.currentTime = 5;
+        await waitFor(() => !v.seeking && !v.muted && Math.abs(v.currentTime - 20) < 1.5, 3000);
+        await sleep(400);
+        ['seeking', 'seeked', 'timeupdate', 'playing'].forEach((t) => v.removeEventListener(t, listen));
+        out.late = { heard, muted: v.muted, at: v.currentTime, hush: s.internals.nativeStrip().hush };
+
+        // Finding 1: a video YouTube started muted (its muted autoplay) gets its sound after the hush.
+        await backTo('hushMute001', '600', true);
+        v.currentTime = 5;   // YouTube's own start, before play
+        await waitFor(() => !v.seeking, 2000);
+        await v.play().catch(() => {});
+        await waitFor(() => !v.muted && Math.abs(v.currentTime - 20) < 1.5, 4000);
+        out.mutedStart = { muted: v.muted, at: v.currentTime, hush: s.internals.nativeStrip().hush.on };
+
+        // The user's own seek during the hush (a touch just before): sound, at the user's place.
+        await backTo('hushSeek001', '600', false);
+        const hushedBefore = v.muted;
+        document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, isPrimary: true }));
+        v.currentTime = 26;
+        await waitFor(() => !v.seeking, 2000);
+        await sleep(50);
+        const afterSeek = { muted: v.muted, hush: s.internals.nativeStrip().hush };
+        await v.play().catch(() => {});
+        await sleep(700);
+        out.userSeek = { hushedBefore, afterSeek, at: v.currentTime, muted: v.muted, seek: s.internals.nativeStrip().seek };
+
+        // A SponsorBlock mute part at the let-go point (18-24 s): muted by the part, sound after it.
+        // (After the touch above has aged: a seek within 3 s of a touch counts as the user's.)
+        v.pause();
+        await sleep(3200);
+        await backTo('hushSpons01', '30', false);
+        s.setSponsorSegments('hushSpons01', [{ s: 18, e: 24, c: 'selfpromo', a: 'mute', id: 'hmu1' }]);
+        v.currentTime = 5;
+        await waitFor(() => !v.seeking, 2000);
+        await v.play().catch(() => {});
+        await waitFor(() => !s.internals.nativeStrip().hush.on && v.currentTime > 20 && v.currentTime < 23, 4000);
+        await sleep(300);
+        out.inPart = { muted: v.muted, at: v.currentTime, hush: s.internals.nativeStrip().hush.on };
+        await waitFor(() => v.currentTime > 24.6, 6000);
+        await sleep(200);
+        out.afterPart = { muted: v.muted, at: v.currentTime };
+        v.pause();
+        return out;
+    });
+    check('hush (finding 2): YouTube\'s own t= seek after the seek landed is silent and pulled back to the let-go point',
+        r.landed.muted === false && r.landed.hush.guard === true && r.lateMuted === true && r.late.heard === false &&
+        r.late.muted === false && Math.abs(r.late.at - 20) < 1.5 && r.late.hush.pulledBack === 1, r);
+    check('hush (finding 1): a video YouTube started muted has sound once it plays at the let-go point',
+        r.mutedStart.muted === false && r.mutedStart.hush === false && Math.abs(r.mutedStart.at - 20) < 1.5, r.mutedStart);
+    check('hush: the user\'s own seek during it brings the sound back at once, at the user\'s place',
+        r.userSeek.hushedBefore === true && r.userSeek.afterSeek.muted === false && r.userSeek.afterSeek.hush.on === false &&
+        r.userSeek.afterSeek.hush.userSought === 1 && r.userSeek.at > 25 && r.userSeek.muted === false && r.userSeek.seek === null, r.userSeek);
+    check('hush: a SponsorBlock mute part at the let-go point stays muted, and the sound comes back after it',
+        r.inPart.muted === true && r.inPart.hush === false && r.afterPart.muted === false, { inPart: r.inPart, afterPart: r.afterPart });
+    await context.close();
+}
+{
     // Review of round 2, life-1 / page-2: a fallback of a paused video (nativeFallback's third
     // argument false) has the page's player load it but keeps it paused: YouTube's own start is
     // paused again, until the user plays (the app's play, or a touch on the page just before).

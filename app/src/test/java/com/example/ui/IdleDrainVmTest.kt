@@ -355,4 +355,37 @@ class IdleDrainVmTest {
         settle(maxMs = 50)
         assertTrue(vm.tickerRunningForTests())
     }
+
+    /**
+     * Idea 4 test, item 4: after a background saved-songs (or stand-in) run, closing the downloads
+     * mini-player left the session on (only a web session was ended), so the one-second loop ran
+     * for good with nothing playing. Closing it ends that session, and the loop stops.
+     */
+    @Test
+    fun `closing the saved songs mini-player stops the loop`() {
+        val vm = newViewModel()
+        vm.setOnline(false)
+        vm.setAppVisible(false)
+        settle(maxMs = 50)
+        fun flag(name: String, value: Boolean) =
+            StreamShieldViewModel::class.java.getDeclaredField(name).apply { isAccessible = true }.setBoolean(vm, value)
+        // As startBackgroundSongs leaves it: saved songs in the downloads player.
+        flag("fallbackActive", true)
+        flag("fallbackBackground", true)
+        @Suppress("UNCHECKED_CAST")
+        (StreamShieldViewModel::class.java.getDeclaredField("_playbackSource").apply { isAccessible = true }.get(vm)
+            as kotlinx.coroutines.flow.MutableStateFlow<PlaybackSource>).value = PlaybackSource.OFFLINE
+        StreamShieldViewModel::class.java.getDeclaredMethod("ensureTicker").apply { isAccessible = true }.invoke(vm)
+        settle(maxMs = 50)
+        pass(3_000)
+        assertTrue("the saved songs session keeps it", vm.tickerRunningForTests())
+
+        // The mini-player's close: a pause, then the dismissal (MainActivity).
+        com.example.service.PlaybackCommands.send(com.example.service.PlaybackCommand.PAUSE)
+        vm.dismissMiniPlayer()
+        settle(maxMs = 50)
+        pass(2_000)
+        assertFalse("the session ended", vm.standingInForMusic)
+        assertFalse("the loop stopped", vm.tickerRunningForTests())
+    }
 }

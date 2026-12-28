@@ -879,9 +879,81 @@ class NativePlayerTest {
             c.open(url)
             settle({ c.nativeVideo.value == null }, maxMs = 5_000)
             assertNull(c.nativeVideo.value)
-            assertEquals(1, com.example.nativeplayer.NativeVideoStats.stats.value.fellBack["Short"])
+            assertShortToPage()
             assertTrue(scripts().toString(), scripts().any { "nativeFallback(\"nativeVid01\", 30, true)" in it })
             assertTrue("nothing prepared", preparedSources.isEmpty())
+        } finally {
+            served.countDown()
+            c.destroy()
+        }
+    }
+
+    /** Final review finding 5: a Short handed to the page stays on the page; it is not a fallback. */
+    private fun assertShortToPage() {
+        val stats = com.example.nativeplayer.NativeVideoStats.stats.value
+        assertEquals("not a fallback", emptyMap<String, Int>(), stats.fellBack)
+        assertEquals(1, stats.shortsToPage)
+        assertEquals("0 played, 0 fell back, 1 Short left to the page", com.example.nativeplayer.NativeVideoStats.line(stats))
+    }
+
+    /** An upright video of up to 3 minutes (the picture's width below its height). */
+    private fun uprightStreams(durationSec: Int) = NativeVideoPlayer.TestStreams(
+        videos = listOf(
+            com.example.download.VideoCandidate(streamAddress(247, "v"), 1280, 30, "vp9", 1_000_000, com.example.download.Container.WEBM, true, width = 720)
+        ),
+        audios = streams { emptyList() }.audios, renew = { emptyList() }, client = streamClient, durationSec = durationSec
+    )
+
+    /**
+     * Smoke test of 28 Dec 2026 (item 2): a Short opened as /watch?v= with an empty library played
+     * natively, because NewPipe's isShortFormContent is false for a lookup by id. An upright video
+     * of up to 3 minutes is asked about at YouTube's /shorts/ address; a Short (200) goes to the
+     * page's player before anything is prepared, and the answer is kept, so the next open of it
+     * stays on the page at once.
+     */
+    @Test
+    fun `unknown upright Short asked at its shorts address`() {
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        NativeVideoPlayer.extractionForTests = { id -> if (id == "nativeVid01") uprightStreams(40) else null }
+        NativeVideoPlayer.shortsAnswerForTests = { asked.incrementAndGet(); true }
+        val (vm, c) = newController()
+        setOnline(vm, true)
+        AnsweringWebView.answers["nativeFallback("] = { "\"ok\"" }
+        try {
+            c.open(url)
+            settle({ c.nativeVideo.value == null }, maxMs = 5_000)
+            assertNull(c.nativeVideo.value)
+            assertEquals(1, asked.get())
+            assertShortToPage()
+            assertTrue(scripts().toString(), scripts().any { "nativeFallback(\"nativeVid01\", 30, true)" in it })
+            assertTrue("nothing prepared", preparedSources.isEmpty())
+        } finally {
+            served.countDown()
+            c.destroy()
+        }
+    }
+
+    /** An upright video YouTube does not call a Short (303 to /watch) plays natively; a landscape one is not asked about. */
+    @Test
+    fun `upright non-Short and landscape videos play natively`() {
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        NativeVideoPlayer.extractionForTests = { id -> if (id == "nativeVid01") uprightStreams(40) else null }
+        NativeVideoPlayer.shortsAnswerForTests = { asked.incrementAndGet(); false }
+        val (vm, c) = newController()
+        setOnline(vm, true)
+        try {
+            c.open(url)
+            prepared(c)
+            assertEquals("the native player has it", "nativeVid01", c.nativeVideo.value)
+            assertEquals(1, asked.get())
+            assertTrue(com.example.nativeplayer.NativeVideoStats.stats.value.fellBack.isEmpty())
+            // A short landscape video (the usual streams): nothing asked.
+            NativeVideoPlayer.extractionForTests = { streams { emptyList() } }
+            c.open("https://m.youtube.com/watch?v=otherVid002")
+            settle({ preparedSources.size >= 2 }, maxMs = 5_000)
+            assertEquals("prepared after its extraction", 2, preparedSources.size)
+            assertEquals("otherVid002", c.nativeVideo.value)
+            assertEquals("a landscape video is not asked about", 1, asked.get())
         } finally {
             served.countDown()
             c.destroy()
@@ -902,7 +974,7 @@ class NativePlayerTest {
         c.open(url)
         settle({ c.nativeVideo.value == null }, maxMs = 5_000)
         assertNull(c.nativeVideo.value)
-        assertEquals(1, com.example.nativeplayer.NativeVideoStats.stats.value.fellBack["Short"])
+        assertShortToPage()
         assertTrue(scripts().toString(), scripts().any { "nativeFallback(\"nativeVid01\", 30, true)" in it })
     }
 }

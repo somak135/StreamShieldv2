@@ -105,8 +105,19 @@ class UpNextCache internal constructor(
         val loudnessDb: Double? = null
     )
 
-    /** [lowSpace]: the last fetch was not started because the phone had under [MIN_FREE_BYTES] free. */
-    data class Stats(val songs: Int = 0, val bytes: Long = 0L, val fetched: Int = 0, val failed: Int = 0, val lowSpace: Boolean = false)
+    /**
+     * [lowSpace]: the last fetch was not started because the phone had under [MIN_FREE_BYTES] free.
+     * [queueMissSince]: since when (ms) YouTube Music plays a song its upcoming list does not hold,
+     * so the ViewModel asks nothing ([noteQueueMiss]; 0: not so).
+     */
+    data class Stats(
+        val songs: Int = 0,
+        val bytes: Long = 0L,
+        val fetched: Int = 0,
+        val failed: Int = 0,
+        val lowSpace: Boolean = false,
+        val queueMissSince: Long = 0L
+    )
 
     private val dir: File get() = dirOf(context)
     private val entries = ConcurrentHashMap<String, Entry>()
@@ -144,6 +155,18 @@ class UpNextCache internal constructor(
      */
     internal var freeBytes: () -> Long = { dir.apply { mkdirs() }.usableSpace }
     @Volatile private var lowSpace = false
+    @Volatile private var queueMissSince = 0L
+
+    /**
+     * The ViewModel saw YouTube Music play a song its upcoming list does not hold ([at]: now, ms),
+     * or no longer does (0). Shown in Diagnostics only; the first time of a run is kept.
+     */
+    fun noteQueueMiss(at: Long) {
+        val next = if (at <= 0L) 0L else if (queueMissSince > 0L) queueMissSince else at
+        if (next == queueMissSince) return
+        queueMissSince = next
+        publish()
+    }
 
     fun has(videoId: String): Boolean = entries[videoId]?.file?.exists() == true
 
@@ -433,7 +456,7 @@ class UpNextCache internal constructor(
     private fun totalBytes(): Long = entries.values.sumOf { it.bytes }
 
     private fun publish() {
-        _stats.value = Stats(entries.size, totalBytes(), fetched, failed, lowSpace)
+        _stats.value = Stats(entries.size, totalBytes(), fetched, failed, lowSpace, queueMissSince)
     }
 
     companion object {

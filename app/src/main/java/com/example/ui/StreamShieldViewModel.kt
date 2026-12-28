@@ -1473,6 +1473,12 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         if (item.origin == UpNextCache.ORIGIN) upNext.levelling(item.videoId) else null
     @Volatile
     private var upcoming: Upcoming? = null
+
+    /**
+     * The song [noteUpNextQueueMiss] last logged (once per song). Declared before `init`: its
+     * collectors can reach refreshUpNext at once.
+     */
+    private var upNextQueueMissFor = ""
     /** YouTube Music songs played before the current one, newest first. */
     private val recentMusic = ArrayDeque<String>()
     /** The YouTube Music song that played last. */
@@ -3552,7 +3558,16 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
      */
     fun dismissMiniPlayer() {
         _miniPlayerDismissedFor.value = _videoState.value.videoId
-        if (_playbackSource.value == PlaybackSource.WEB) stopBackgroundSession()
+        if (_playbackSource.value == PlaybackSource.WEB) {
+            stopBackgroundSession()
+        } else if (fallbackActive) {
+            // Downloaded songs standing in for YouTube Music, or the background saved songs: closing
+            // their mini-player ends that session too. It stayed on, and with it the one-second loop
+            // (TickNeedRule's standingIn) for as long as the process lived, with nothing playing
+            // (idea 4's emulator test). The songs stay paused in the downloads player; a song opened
+            // later starts as any song does.
+            endFallback()
+        }
     }
 
     fun openLibraryRoute(route: LibraryRoute) {
@@ -4146,8 +4161,13 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         val up = upcoming ?: return
         val current = lastMusicId
         val at = up.songs.indexOfFirst { it.videoId == current }
-        if (current.isBlank() || at < 0) return
         val now = System.currentTimeMillis()
+        if (current.isBlank() || at < 0) {
+            noteUpNextQueueMiss(current, up, now)
+            return
+        }
+        upNextQueueMissFor = ""
+        upNext.noteQueueMiss(0L)
         val allowed = preferences.value.upNextCacheEnabled && network.online.value &&
             _videoState.value.isMusicPage && now - lastWebPlayingAt <= UP_NEXT_PLAYING_MS
         val download = allowed && UpNextRule.listenedEnough(listenClock.heardMs(current, now))
@@ -4156,6 +4176,29 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
             current, up.songs.drop(at + 1), recentMusic.toList(), download, UpNextRule.ahead(network.kind.value),
             finishRunning = allowed
         ) { it in downloaded }
+    }
+
+    /**
+     * [refreshUpNext] found YouTube Music playing [current] while the upcoming list it reported
+     * ([up]) does not hold it, so nothing is saved (final review of 28 Dec 2026, finding 3: a radio
+     * that saved nothing for minutes was fine after a restart; this early return fits that as well
+     * as the low space Diagnostics already shows). Behaviour is unchanged: one logcat line per song
+     * and a Diagnostics hint ("waiting: ..." after Saved / failed) while it lasts.
+     */
+    private fun noteUpNextQueueMiss(current: String, up: Upcoming, now: Long) {
+        val state = _videoState.value
+        if (current.isBlank() || !state.isMusicPage || !state.isPlaying) {
+            upNext.noteQueueMiss(0L)
+            return
+        }
+        upNext.noteQueueMiss(now)
+        if (upNextQueueMissFor == current) return
+        upNextQueueMissFor = current
+        android.util.Log.i(
+            "StreamShield",
+            "Up next: the song playing ($current) is not in the upcoming list (${up.songs.size} songs, from " +
+                "${up.songs.firstOrNull()?.videoId ?: "-"}); nothing saved until it is"
+        )
     }
 
     /**

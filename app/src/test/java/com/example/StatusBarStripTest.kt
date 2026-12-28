@@ -23,10 +23,10 @@ import org.robolectric.annotation.Config
 import kotlin.math.roundToInt
 
 /**
- * Final check of 28 Dec 2026 (tester 1, note 1): in the light theme a 5 px cream line sat between
- * the status bar and the top of the video, because the black strip behind the status bar was as
- * tall as the status bar (63 px on the emulator) while the screens are padded by the safe drawing
- * area (68 px: the camera cutout reaches lower). The strip now covers the screens' whole top inset.
+ * The black strip behind the status bar is as tall as the top inset the screens are padded by
+ * (the safe drawing area), so it also meets them on a phone whose camera cutout reaches below the
+ * status bar (here: status bar 63 px, cutout 68 px). (The 5 px cream line of the final check of
+ * 28 Dec 2026 was the player screen's loading slot: PageLoadingSlotTest.)
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
