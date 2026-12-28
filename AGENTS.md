@@ -1862,8 +1862,11 @@ installs on a phone over USB.
   `play()` is never refused (AGENTS "Feed previews"). `NativeVideoPlayer` extracts with NewPipe
   (the pinned commit; 12 s limit; the decoder list is read on the IO thread too), picks streams
   with `NativeFormats` (the quality rule's height, Auto = 1080p on Wi-Fi / 480p on mobile data as
-  a fixed height; VP9 with a hardware decoder, then H.264, AV1 only in hardware, never HDR /
-  10-bit; a decoder must take the stream's size and frame rate, `areSizeAndRateSupported`, or a
+  a fixed height, compared with the stream's quality step, `VideoCandidate.quality`: YouTube's
+  label, else the shorter side, because YouTube's format height is the long side of an upright
+  video, 1920 for its 1080p; VP9 with a hardware decoder, then H.264, AV1 only in hardware, never
+  HDR / 10-bit; a decoder must take the stream's own width, height and frame rate
+  (`areSizeAndRateSupported`, either way round; a width derived from 16:9 is made even), or a
   VP9 stream counts as software and others are passed over; original Opus sound; a video with only
   a muxed stream or under 480p goes to the page) and plays a `MergingMediaSource` of two
   progressive sources read in ranges of about 30 s of the stream (`ChunkedStreamDataSource`,
@@ -1953,26 +1956,42 @@ installs on a phone over USB.
     same video is usually served in full (8 of 8 made seconds later; made at once, about 2 in 5
     were limited again, once four in a row). Now requests cover about 30 s of the stream
     (`NativeAddressRule.requestBytes`, 256 KB to 1 MiB), so the start plays inside the minute; one
-    1 KB request at 90 s (`checkAhead`, on IO after `prepare`) finds a limited extraction and
-    renews both streams with one fresh extraction (matched by itag and `clen`, the same file)
-    while the start plays, 3 s between renewals, at most 4; a refusal of the player's own request
-    renews too (it waits, at most 2 such renewals; the renewal runs on its own thread, as Media3
-    cancels a load by interrupting it), and a renewal restarts the stall watchdog's clock. What is
-    still refused fails at once (`NativeLoadErrorPolicy`: no retries for 403/404/410) and falls
-    back. Build 4712 (emulator): 110 of 110 opens from 0:00 played natively, first frame median
+    1 KB request at 90 s (`checkAhead`, on IO after `prepare`) finds a limited extraction and,
+    once the video has played 5 s past its start (`NativePlaybackRule.renewAheadNow`, from the
+    tick; a renewal is a whole NewPipe extraction, about four requests, and an open left within
+    seconds never reaches the minute), renews both streams with one fresh extraction (matched by
+    itag and `clen`, the same file), 3 s between renewals, at most 4. Its answer is acted on:
+    still limited after those (or no fresh extraction with the same file) hands the video to the
+    page at once (cause "limited addresses"). A refusal of the player's own request renews at
+    once (it waits, at most 2 such renewals; the renewal runs on its own thread, as Media3 cancels
+    a load by interrupting it; the refused answer is closed before the wait, and a load cancelled
+    meanwhile asks nothing more). The budget starts again once an address was served past the
+    minute and 5 s (`served`): later refusals (another network, to which the addresses are bound;
+    an address past its expiry) get their own renewals. A renewal whose extraction got no answer
+    (IOException) is not counted and ends the read as a network error, which the player holds for
+    the network (`NativeNetworkRule`). YouTube's bot check stopping a renewal ends the open's
+    renewals and falls back as "bot check" (the 2-hour pause of native opens); no request is
+    repeated against it. Only renewals a player request waited for restart the stall watchdog's
+    clock (`renewedForPlayer`; the check ahead's own do nothing for a stream it waits on). What
+    is still refused fails at once (`NativeLoadErrorPolicy`: no retries for 403/404/410) and
+    falls back. Build 4712 (emulator; it renewed ahead at once, the 5 s wait is not measured on a device yet): 110 of 110 opens from 0:00 played natively, first frame median
     2.3 s, the same for the 26 renewed ones; from 2:30, 64 of 66 (both misses one 60 fps video
     whose software-decoded start ran into the watchdog after two renewals, before a renewal
     restarted its clock; 22 of 22 after). From past the minute a limited extraction costs about
     1.5-2 s per renewal (first frame median 5.6 s against 4.0 s).
   - Diagnostics: "Native video: N played, M fell back (causes)" and the last open
-    (`NativeVideoStats`); logcat `Native video: <id> ...` (formats, streams and first-frame times,
+    (`NativeVideoStats`; an open counts as played at its first playing, `NativeOpenCount`, also
+    one that played with the picture off while hidden and drew no frame; its first frame is added
+    to the line, "when shown" after the picture was off); logcat `Native video: <id> ...` (formats, streams and first-frame times,
     cause, picture on/off, skips, the next video; never a title). Test builds (DUMP): `adb shell
     "am broadcast -a com.example.nativeplayer.TEST_SWEEP --es ids 'id1,id2'"` (`--ei pause_ms`)
     logs per id `Native sweep <id>: ...` (ok/exception type, heights/codecs/fps, audio itags,
     picks for Wi-Fi and mobile data, extraction ms); `adb shell am broadcast -a
     com.example.nativeplayer.TEST_FALLBACK` (`--es cause <word>`) makes the native video fall back
     now (`NativeTestFallback`; the video then stays on the page for a day, until the process
-    ends). Unit tests stand in for the extraction with `NativeVideoPlayer.extractionForTests`.
+    ends). Unit tests stand in for the extraction with `NativeVideoPlayer.extractionForTests`
+    (null: it fails; `TestStreams`: those streams are prepared, read through the test's OkHttp
+    client; NativePlayerTest), and FreshAppSingletons resets it and `NativeVideoStats`.
   - **Not in Stage 0**: native full screen, the floating card, captions, adaptive or Auto quality
     (a fixed height; no step-down on a slow network, where the page adapts), a lower quality while
     only the sound plays (the picture is off instead), the For you topics the page reports while

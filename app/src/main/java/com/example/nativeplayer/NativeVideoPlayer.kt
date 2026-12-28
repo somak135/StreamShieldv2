@@ -173,8 +173,15 @@ class NativeVideoPlayer(
     /** What failed was the extraction: the streams are fetched again. */
     private var netExtraction = false
     private val netRetry = Runnable { retryNow() }
-    /** Address renewals the stall watchdog has seen: a renewal is progress, its wait starts again. */
+    /**
+     * Address renewals a player request waited for that the stall watchdog has seen: such a renewal
+     * is progress, its wait starts again ([NativeStreamAddresses.renewedForPlayer]).
+     */
     private var renewedSeen = 0
+    /** Where playback started when the streams were prepared (ms): the check ahead renews from a few seconds past it. */
+    private var preparedAtMs = 0L
+    /** This open's part in Diagnostics' "N played" ([NativeOpenCount]). */
+    private val openCount = NativeOpenCount()
 
     val active: Boolean get() = videoId != null
 
@@ -304,6 +311,14 @@ class NativeVideoPlayer(
             if (events.containsAny(Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED)) scheduleTick()
             if (events.containsAny(*ANCHOR_EVENTS)) scheduleSponsorCheck()
             if (events.contains(Player.EVENT_IS_PLAYING_CHANGED) && player.isPlaying) {
+                // Counted as played at its first playing, with the picture off as well (life-9).
+                if (!everPlayed) videoId?.let { id ->
+                    val renewed = addresses?.renewed ?: 0
+                    val line = "${plan?.label ?: "?"} · streams ${seconds(extractMs)} · playing ${seconds(SystemClock.elapsedRealtime() - openedAt)}" +
+                        if (renewed > 0) " · addresses renewed" else ""
+                    Log.i(TAG, "Native video: $id playing, $line")
+                    openCount.playing(line)
+                }
                 everPlayed = true
                 // Playing again after a network error: the wait is over, and so are its tries.
                 if (netHeldSince != 0L) Log.i(TAG, "Native video: $videoId plays again after ${seconds(SystemClock.elapsedRealtime() - netHeldSince)} without data")
@@ -325,17 +340,20 @@ class NativeVideoPlayer(
             if (frameShown) return
             frameShown = true
             val frameMs = SystemClock.elapsedRealtime() - openedAt
-            val renewed = addresses?.renewed ?: 0
-            val line = "${plan?.label ?: "?"} · streams ${seconds(extractMs)} · first frame ${seconds(frameMs)}" +
-                if (renewed > 0) " · addresses renewed" else ""
-            Log.i(TAG, "Native video: $id first frame, $line")
-            NativeVideoStats.played(line)
+            Log.i(TAG, "Native video: $id first frame after ${seconds(frameMs)}")
+            openCount.firstFrame(frameMs)
             host.onNativeFirstFrame(id)
             host.onNativeChanged()
         }
 
         override fun onPlayerError(error: PlaybackException) {
             val id = videoId ?: return
+            // A renewal YouTube's bot check stopped: no tries again, and the cause pauses all
+            // native extractions for a while (NativeFallbackMemory), as at the open.
+            if (addresses?.botCheck == true) {
+                fallBack(id, NativeFallbackRule.BOT_CHECK)
+                return
+            }
             val cause = errorCause(error)
             when (NativeNetworkRule.afterError(cause == NETWORK_CAUSE, host.online(), netRetries)) {
                 NativeNetworkRule.Action.WAIT_FOR_NETWORK -> holdForNetwork(id, cause, extraction = false)
@@ -449,11 +467,20 @@ class NativeVideoPlayer(
         override fun run() {
             val p = playerOrNull ?: return
             val id = videoId ?: return
-            val renewed = addresses?.renewed ?: 0
+            val book = addresses
+            val renewed = book?.renewedForPlayer ?: 0
             if (renewed != renewedSeen) {
-                // Fresh addresses came (NativeStreamAddresses): the wait for data counts from now.
+                // Fresh addresses for a request the player waited on (NativeStreamAddresses; not the
+                // check ahead's own renewals): the wait for data counts from now.
                 renewedSeen = renewed
                 if (waitingSince > 0L) waitingSince = System.currentTimeMillis()
+            }
+            // The check ahead renews only once the video has played a while (an open left within
+            // seconds never reaches the limited minute, and a renewal is a whole extraction).
+            if (book != null && !book.renewalsAheadAllowed &&
+                NativePlaybackRule.renewAheadNow(everPlayed, p.currentPosition, preparedAtMs)
+            ) {
+                book.allowRenewalsAhead()
             }
             if (NativeFallbackRule.stalled(waitingSince, System.currentTimeMillis(), host.online(), host.onlineForMs())) {
                 fallBack(id, if (everPlayed) "stall" else "slow start")
@@ -513,6 +540,7 @@ class NativeVideoPlayer(
 
     private val pictureOff = Runnable {
         pictureWanted = false
+        openCount.pictureOff()
         playerOrNull?.let { applyPicture(it) }
     }
 
@@ -552,6 +580,9 @@ class NativeVideoPlayer(
         openedAt = SystemClock.elapsedRealtime()
         wantPlay = true
         pendingStartMs = startMs.coerceAtLeast(0L)
+        openCount.reset()
+        // Opened while hidden (autoplay with the screen off): the picture is off from the start.
+        if (!pictureWanted) openCount.pictureOff()
         view.visibility = View.VISIBLE
         hideControls()
         extract(id)
@@ -573,10 +604,13 @@ class NativeVideoPlayer(
                 runCatching {
                     val hw = hardwareDecoders(context)
                     // Tests: no request to YouTube; the stand-in waits as long as the test wants,
-                    // then the extraction fails (or the test lets the open go meanwhile).
+                    // then the extraction fails (null) or gives its streams (the test lets the open
+                    // go meanwhile, or plays its stand-in streams).
                     extractionForTests?.let { standIn ->
-                        standIn(id)
-                        throw java.io.IOException("test extraction")
+                        val t = standIn(id) ?: throw java.io.IOException("test extraction")
+                        return@runCatching Extraction(
+                            false, Meta("T", "C", "", 300, 0L), t.videos, t.audios, HwDecoders(vp9 = true, av1 = false), t.renew, t.client
+                        )
                     }
                     val info = NewPipeSupport.streamInfo(id)
                     val live = info.streamType == StreamType.LIVE_STREAM || info.streamType == StreamType.AUDIO_LIVE_STREAM
@@ -584,7 +618,14 @@ class NativeVideoPlayer(
                         info.name.orEmpty(), info.uploaderName.orEmpty(), NewPipeSupport.channelIdFromUrl(info.uploaderUrl),
                         info.duration.toInt().coerceAtLeast(0), info.viewCount.coerceAtLeast(0L)
                     )
-                    Extraction(live, meta, NewPipeSupport.videoCandidates(info), NewPipeSupport.audioCandidates(info), hw)
+                    Extraction(
+                        live, meta, NewPipeSupport.videoCandidates(info), NewPipeSupport.audioCandidates(info), hw,
+                        renew = {
+                            val fresh = NewPipeSupport.streamInfo(id)
+                            NewPipeSupport.videoCandidates(fresh).map { it.url } + NewPipeSupport.audioCandidates(fresh).map { it.url }
+                        },
+                        client = streamClient
+                    )
                 }
             }
             val result = withTimeoutOrNull(EXTRACT_TIMEOUT_MS) { extraction.await() }
@@ -615,7 +656,7 @@ class NativeVideoPlayer(
                     Log.i(TAG, "Native video: $id streams in ${seconds(extractMs)}, ${choice.plan.label} (asked ${target}p)")
                     NativeNetLog.note("$id picture ${NativeNetLog.describe(choice.plan.video.url)}")
                     NativeNetLog.note("$id sound ${NativeNetLog.describe(choice.plan.audio.url)}")
-                    prepare(choice.plan)
+                    prepare(choice.plan, x.renew, x.client)
                 }
             }
         }
@@ -636,24 +677,27 @@ class NativeVideoPlayer(
         val meta: Meta,
         val videos: List<com.example.download.VideoCandidate>,
         val audios: List<com.example.download.AudioCandidate>,
-        val hw: HwDecoders
+        val hw: HwDecoders,
+        /** Blocking: a fresh extraction's addresses (NativeStreamAddresses' renewals). */
+        val renew: () -> List<String>,
+        /** Reads the streams (NewPipe's client in the app). */
+        val client: okhttp3.OkHttpClient
     )
 
-    private fun prepare(plan: NativePlan) {
+    private fun prepare(plan: NativePlan, renew: () -> List<String>, client: okhttp3.OkHttpClient) {
         val id = videoId ?: return
+        val gen = generation
         val p = player()
         // The open's addresses, renewed when YouTube serves them only for the first minute
-        // (NativeStreamAddresses): the data sources read them from here.
-        val book = NativeStreamAddresses(id, listOf(plan.video.url, plan.audio.url), extract = {
-            val info = NewPipeSupport.streamInfo(id)
-            NewPipeSupport.videoCandidates(info).map { it.url } + NewPipeSupport.audioCandidates(info).map { it.url }
-        })
+        // (NativeStreamAddresses): the data sources read them from here. The check ahead renews
+        // only once the video has played a while (the tick: NativePlaybackRule.renewAheadNow).
+        val book = NativeStreamAddresses(id, listOf(plan.video.url, plan.audio.url), extract = renew, waitToRenewAhead = true)
         // A second prepare of one open (streams fetched again) lets the first book's renewals go.
         addresses?.close()
         renewedSeen = 0
         addresses = book
-        val factory = ProgressiveMediaSource.Factory(ChunkedStreamDataSource.Factory(streamClient, book))
-            .setLoadErrorHandlingPolicy(NativeLoadErrorPolicy())
+        preparedAtMs = pendingStartMs
+        val factory = sourceFactory(client, book)
         val source = MergingMediaSource(
             /* adjustPeriodTimeOffsets = */ true,
             /* clipDurations = */ true,
@@ -669,9 +713,36 @@ class NativeVideoPlayer(
         scheduleTick()
         host.onNativeChanged()
         // One small request past the first minute finds limited addresses while the start plays
-        // (the player's first requests stay inside that minute) and renews them meanwhile.
-        scope.launch(Dispatchers.IO) { book.checkAhead(streamClient, plan.audio.url) }
+        // (the player's first requests stay inside that minute) and renews them once it has played
+        // a while. Its answer is acted on: still limited after the renewals it may make, or
+        // stopped by YouTube's bot check, the page's player takes the video now, near its start,
+        // rather than at the minute (the player's own renewals would be spent by then).
+        scope.launch(Dispatchers.IO) {
+            val ahead = book.checkAhead(client, plan.audio.url)
+            handler.post { onCheckedAhead(id, gen, book, ahead) }
+        }
     }
+
+    /** The check ahead's answer ([NativeStreamAddresses.Ahead]), on the main thread. */
+    private fun onCheckedAhead(id: String, gen: Int, book: NativeStreamAddresses, ahead: NativeStreamAddresses.Ahead) {
+        if (gen != generation || videoId != id || addresses !== book) return
+        when (ahead) {
+            NativeStreamAddresses.Ahead.LIMITED -> fallBack(id, NativeFallbackRule.LIMITED)
+            NativeStreamAddresses.Ahead.BOT_CHECK -> fallBack(id, NativeFallbackRule.BOT_CHECK)
+            else -> Unit
+        }
+    }
+
+    /** What [extractionForTests] gives: streams (chosen as usual), the renewals' stand-in and the client reading them. */
+    class TestStreams(
+        val videos: List<com.example.download.VideoCandidate>,
+        val audios: List<com.example.download.AudioCandidate>,
+        val renew: () -> List<String>,
+        val client: okhttp3.OkHttpClient
+    )
+
+    /** The open's addresses now (tests). */
+    internal val addressesForTests: NativeStreamAddresses? get() = addresses
 
     private fun fallBack(id: String, cause: String) {
         if (videoId != id) return
@@ -726,6 +797,7 @@ class NativeVideoPlayer(
         anchorRate = 0f
         endReported = false
         renewedSeen = 0
+        preparedAtMs = 0L
         pendingStartMs = 0L
         view.visibility = View.GONE
     }
@@ -872,10 +944,19 @@ class NativeVideoPlayer(
 
         /**
          * Unit tests only (FreshAppSingletons resets it): stands in for NewPipe's extraction, on
-         * the IO thread; when it returns, the extraction fails. Null in the app.
+         * the IO thread; when it returns null, the extraction fails, else its [TestStreams] are
+         * played (no request to YouTube; the client is the test's). Null in the app.
          */
         @Volatile
-        var extractionForTests: ((videoId: String) -> Unit)? = null
+        var extractionForTests: ((videoId: String) -> TestStreams?)? = null
+
+        /**
+         * The streams' media sources: read through [ChunkedStreamDataSource] from [book]'s current
+         * addresses, without Media3's retries of a refused address ([NativeLoadErrorPolicy]).
+         */
+        internal fun sourceFactory(client: okhttp3.OkHttpClient, book: NativeStreamAddresses): ProgressiveMediaSource.Factory =
+            ProgressiveMediaSource.Factory(ChunkedStreamDataSource.Factory(client, book))
+                .setLoadErrorHandlingPolicy(NativeLoadErrorPolicy())
 
         /** Stream requests: NewPipe's client (its data counted in Diagnostics), shorter read waits. */
         val streamClient by lazy {
@@ -902,10 +983,10 @@ class NativeVideoPlayer(
                     }
                 }
                 fun has(family: String) = byFamily[family].orEmpty().any { it.first }
-                HwDecoders(vp9 = has("vp9"), av1 = has("av1")) { family, hardware, height, fps ->
+                HwDecoders(vp9 = has("vp9"), av1 = has("av1")) { family, hardware, width, height, fps ->
                     val list = byFamily[family].orEmpty().filter { !hardware || it.first }
-                    // YouTube's heights are the shorter side: try the picture both ways round.
-                    val width = (height * 16 + 8) / 9
+                    // The stream's own size (NativeFormats.frameSize; upright videos are taller than
+                    // wide), tried both ways round: decoders state their limits for landscape.
                     val rate = fps.coerceAtLeast(1).toDouble()
                     list.any { (_, caps, _) ->
                         caps == null || runCatching {

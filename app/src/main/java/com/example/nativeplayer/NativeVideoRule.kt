@@ -125,9 +125,15 @@ object NativeFallbackRule {
         ErrorKind.OTHER -> "player error"
     }
 
+    /** YouTube's bot check stopped an extraction or a renewal (pauses native extractions: NativeFallbackMemory). */
+    const val BOT_CHECK = "bot check"
+
+    /** The check ahead found the addresses still limited to the first minute after its renewals (NativeStreamAddresses). */
+    const val LIMITED = "limited addresses"
+
     /** The cause of a failed extraction, from the exception's simple class name. */
     fun extractionCause(exceptionName: String): String = when {
-        isWall(exceptionName) -> "bot check"
+        isWall(exceptionName) -> BOT_CHECK
         exceptionName.contains("AgeRestricted") -> "age restricted"
         exceptionName.isBlank() -> "extraction"
         else -> "extraction: $exceptionName"
@@ -153,7 +159,7 @@ class NativeFallbackMemory(private val maxVideos: Int = 200) {
         fellBack.remove(videoId)
         fellBack[videoId] = now
         while (fellBack.size > maxVideos) fellBack.remove(fellBack.keys.first())
-        if (cause == "bot check") wallUntil = now + NativeVideoRule.WALL_PAUSE_MS
+        if (cause == NativeFallbackRule.BOT_CHECK) wallUntil = now + NativeVideoRule.WALL_PAUSE_MS
     }
 }
 
@@ -198,6 +204,21 @@ object NativePlaybackRule {
         val native = (positionMs / 1000L).toInt()
         return if (prepared && native > 0) native else openStartSec.coerceAtLeast(0)
     }
+
+    /**
+     * The check ahead may renew limited addresses ([NativeStreamAddresses.checkAhead]) once the
+     * video has played [RENEW_AHEAD_AFTER_MS] past where its streams started ([startMs]): each
+     * renewal is a whole extraction (about four requests), and an open left within seconds never
+     * reaches the limited minute (review finding data-5; it renewed at once, whether or not the
+     * video would play). With the player's 40 s read ahead its loader crosses the minute at about
+     * 0:20, which leaves 15 s for up to three renewals 3 s apart; a refusal of the player's own
+     * request meanwhile renews at once (and a start past the minute renews there).
+     */
+    fun renewAheadNow(everPlayed: Boolean, positionMs: Long, startMs: Long): Boolean =
+        everPlayed && positionMs - startMs >= RENEW_AHEAD_AFTER_MS
+
+    /** See [renewAheadNow] (ms of the video). */
+    const val RENEW_AHEAD_AFTER_MS = 5_000L
 
     // Media3's Player.STATE_* (kept here so the rule stays free of Media3 for the JVM tests).
     const val STATE_IDLE = 1

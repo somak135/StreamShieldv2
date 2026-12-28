@@ -12,6 +12,7 @@ import com.example.nativeplayer.PageCaptions
 import com.example.testing.HangGuard
 import com.example.ui.StreamShieldViewModel
 import com.example.ui.settle
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -57,12 +58,13 @@ class NativePlayerTest {
         AnsweringWebView.scripts.clear()
         AnsweringWebView.answers.clear()
         // Extraction never finishes on its own: the video stays native ("extracting").
-        NativeVideoPlayer.extractionForTests = { release.await(60, TimeUnit.SECONDS) }
+        NativeVideoPlayer.extractionForTests = { release.await(60, TimeUnit.SECONDS); null }
     }
 
     @After
     fun tearDown() {
         release.countDown()
+        served.countDown()
         harness.tearDown()
     }
 
@@ -324,5 +326,208 @@ class NativePlayerTest {
             parsed
         )
         assertTrue(BrowserController.parseSponsorJson("not json").isEmpty())
+    }
+
+    // ---- the guards with the experiment off and the two-sounds refusals (review tests-1) ----
+
+    private fun nativeConfigs(): List<String> = scripts().filter { "setConfig(" in it && Regex("\"nativeVideo\":\"[^\"]").containsMatchIn(it) }
+
+    private fun exoPlayerOf(c: BrowserController): Any? =
+        NativeVideoPlayer::class.java.getDeclaredField("playerOrNull").apply { isAccessible = true }.get(player(c))
+
+    @Test
+    fun `switch off, nothing native`() {
+        val (vm, c) = harness.newViewModelAndController()
+        assertFalse(vm.preferences.value.nativeVideoExperiment)
+        c.open(url)
+        settle(maxMs = 100)
+        assertNull(c.nativeVideo.value)
+        assertFalse(player(c).active)
+        assertEquals(View.GONE, player(c).view.visibility)
+        assertNull("no ExoPlayer made", exoPlayerOf(c))
+        assertTrue(nativeConfigs().toString(), nativeConfigs().isEmpty())
+    }
+
+    @Test
+    fun `already on the page`() {
+        val (_, c) = newController()
+        // The page holds the video with its streams: a second player would be a second sound.
+        c.load("https://m.youtube.com/watch?v=nativeVid01")
+        settle(maxMs = 50)
+        c.open(url)
+        settle(maxMs = 100)
+        assertNull(c.nativeVideo.value)
+        assertFalse(player(c).active)
+        assertTrue(nativeConfigs().toString(), nativeConfigs().isEmpty())
+    }
+
+    @Test
+    fun `downloads playing`() {
+        val (vm, c) = newController()
+        @Suppress("UNCHECKED_CAST")
+        val source = StreamShieldViewModel::class.java.getDeclaredField("_playbackSource").apply { isAccessible = true }.get(vm)
+            as kotlinx.coroutines.flow.MutableStateFlow<com.example.ui.PlaybackSource>
+        source.value = com.example.ui.PlaybackSource.OFFLINE
+        c.open(url)
+        settle(maxMs = 100)
+        assertNull(c.nativeVideo.value)
+        assertFalse(player(c).active)
+    }
+
+    @Test
+    fun `opened again, seeks when asked`() {
+        val (_, c) = newController()
+        c.open(url)
+        settle(maxMs = 100)
+        val p = player(c)
+        assertEquals(30_000L, p.positionMs())
+        // Opened again without an asked time (the app's own resume): it stays where it is.
+        c.open("https://m.youtube.com/watch?v=nativeVid01&t=200s")
+        settle(maxMs = 100)
+        assertEquals(30_000L, p.positionMs())
+        // A Continue card or a link naming a time: there, still the same native open.
+        c.open("https://m.youtube.com/watch?v=nativeVid01&t=90s", seekIfShown = true)
+        settle(maxMs = 100)
+        assertEquals("nativeVid01", c.nativeVideo.value)
+        assertTrue(p.active)
+        assertEquals(90_000L, p.positionMs())
+        assertFalse("not let go", scripts().any { "nativeLetGo(" in it })
+    }
+
+    /** Review tests-2: the page's old video still reports for a moment after the tap; that is not "the page moved on". */
+    @Test
+    fun `old video's report dropped`() {
+        val (vm, c) = newController()
+        c.open(url)
+        settle(maxMs = 100)
+        report(c, state("otherVid001", 10, true))
+        assertEquals("nativeVid01", c.nativeVideo.value)
+        assertTrue(player(c).active)
+        assertFalse(scripts().any { "nativeLetGo(" in it })
+        assertTrue(vm.videoState.value.videoId != "otherVid001")
+    }
+
+    /** Review tests-5: the user's own seek on the page's player (seen by the handover watch) ends the guard. */
+    @Test
+    fun `page seek ends guard`() {
+        val (vm, c) = newController()
+        setOnline(vm, true)
+        c.open(url)
+        settle(maxMs = 100)
+        c.seekTo(45)
+        AnsweringWebView.answers["nativeFallback("] = { "\"ok\"" }
+        assertTrue(NativeTestFallback.handler!!.invoke("test: unit"))
+        settle(maxMs = 100)
+        pageSays("playing", t = 10, us = true)
+        advance(NativeHandover.HOLD_MS + 1_000L)
+        report(c, state("nativeVid01", 10, true))
+        assertEquals("the user's seek, not the handover point", 10, vm.videoState.value.positionSec)
+    }
+
+    // ---- prepared streams: the 403 fix's wiring into the player (review tests-3, data-3/4/5) ----
+
+    /** The player's own requests wait here (nothing is served, nothing plays). */
+    private val served = CountDownLatch(1)
+    private val checks = java.util.concurrent.atomic.AtomicInteger()
+
+    private fun streamAddress(itag: Int, src: String, clen: Long = 4_000_000L) =
+        "https://rr1---sn-test.googlevideo.com/videoplayback?itag=$itag&c=WEB&clen=$clen&dur=250.0&src=$src"
+
+    /** A media server stand-in: the check past the first minute is refused (a limited extraction). */
+    private val streamClient = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+        val request = chain.request()
+        if (request.header("Range").orEmpty().startsWith("bytes=0-")) {
+            try { served.await(20, TimeUnit.SECONDS) } catch (_: InterruptedException) {}
+            throw java.io.IOException("not served in tests")
+        }
+        checks.incrementAndGet()
+        okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1).code(403).message("Forbidden")
+            .body(ByteArray(0).toResponseBody(null)).build()
+    }.build()
+
+    private fun streams(renew: () -> List<String>) = NativeVideoPlayer.TestStreams(
+        videos = listOf(com.example.download.VideoCandidate(streamAddress(247, "v"), 720, 30, "vp9", 1_000_000, com.example.download.Container.WEBM, true)),
+        audios = listOf(com.example.download.AudioCandidate(streamAddress(251, "a", 4_100_000L), 135_000, "opus", com.example.download.Container.WEBM, true)),
+        renew = renew,
+        client = streamClient
+    )
+
+    private fun prepared(c: BrowserController): com.example.nativeplayer.NativeStreamAddresses {
+        settle({ player(c).addressesForTests != null }, maxMs = 5_000)
+        return player(c).addressesForTests!!
+    }
+
+    @Test
+    fun `prepared renews late, stop closes`() {
+        val renewals = java.util.concurrent.atomic.AtomicInteger()
+        NativeVideoPlayer.extractionForTests = { streams { renewals.incrementAndGet(); emptyList() } }
+        val (vm, c) = newController()
+        setOnline(vm, true)
+        try {
+            c.open(url)
+            val book = prepared(c)
+            settle({ checks.get() >= 1 }, maxMs = 5_000)
+            assertEquals("the check ahead ran", 1, checks.get())
+            Thread.sleep(300)
+            assertEquals("nothing renewed before the video has played", 0, renewals.get())
+            assertFalse(book.renewalsAheadAllowed)
+            // Another page: the native player lets go, and the open's book with it.
+            c.load("https://m.youtube.com/watch?v=otherVid002")
+            settle(maxMs = 100)
+            assertNull(c.nativeVideo.value)
+            assertNull("closed: no renewal after the open ended", book.renewAfterRefusal(streamAddress(251, "a", 4_100_000L)))
+            Thread.sleep(200)
+            assertEquals(0, renewals.get())
+        } finally {
+            served.countDown()
+            c.destroy()
+        }
+    }
+
+    private class ReCaptchaException : Exception("confirm you're not a bot")
+
+    /** Review data-3: a renewal stopped by the bot check hands the video over as "bot check", which pauses native opens. */
+    @Test
+    fun `bot check while renewing`() {
+        NativeVideoPlayer.extractionForTests = { id ->
+            if (id == "nativeVid01") streams { throw ReCaptchaException() } else { release.await(60, TimeUnit.SECONDS); null }
+        }
+        val (vm, c) = newController()
+        setOnline(vm, true)
+        AnsweringWebView.answers["nativeFallback("] = { "\"ok\"" }
+        try {
+            c.open(url)
+            prepared(c).allowRenewalsAhead()   // as after a few seconds of play
+            settle({ c.nativeVideo.value == null }, maxMs = 5_000)
+            assertNull(c.nativeVideo.value)
+            assertEquals(mapOf("bot check" to 1), com.example.nativeplayer.NativeVideoStats.stats.value.fellBack)
+            assertTrue(scripts().toString(), scripts().any { "nativeFallback(\"nativeVid01\", 30)" in it })
+            // The pause after a bot check: the next video stays on the page.
+            c.open("https://m.youtube.com/watch?v=otherVid002")
+            settle(maxMs = 100)
+            assertNull(c.nativeVideo.value)
+        } finally {
+            served.countDown()
+            c.destroy()
+        }
+    }
+
+    /** Review data-4: the check ahead's "still limited" hands the video over near its start, not at the minute. */
+    @Test
+    fun `still limited, handed over`() {
+        NativeVideoPlayer.extractionForTests = { streams { listOf(streamAddress(251, "other", 3_999_999L)) } }
+        val (vm, c) = newController()
+        setOnline(vm, true)
+        AnsweringWebView.answers["nativeFallback("] = { "\"ok\"" }
+        try {
+            c.open(url)
+            prepared(c).allowRenewalsAhead()
+            settle({ c.nativeVideo.value == null }, maxMs = 5_000)
+            assertNull(c.nativeVideo.value)
+            assertEquals(mapOf(com.example.nativeplayer.NativeFallbackRule.LIMITED to 1), com.example.nativeplayer.NativeVideoStats.stats.value.fellBack)
+        } finally {
+            served.countDown()
+            c.destroy()
+        }
     }
 }

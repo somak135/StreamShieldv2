@@ -8514,6 +8514,20 @@ console.log('Native video experiment (config.nativeVideo)');
 
     const frame = await page.evaluate(() => ({ other: window.__streamShield.nativeFrame('nativeVid01') }));
     check("native video: the app's first frame is taken only for the video shown", frame.other === 'no', frame);
+    // ... and taken for the video shown whose own player drew nothing: once ('ok', then 'no'), and
+    // what waits for the first frame (the Ask star's entrance) has its time.
+    const taken = await page.evaluate(() => {
+        const href = location.href;
+        history.pushState({}, '', '/watch?v=nativeNew01');
+        const before = window.__streamShield.internals.askIntro().frameAt;
+        const first = window.__streamShield.nativeFrame('nativeNew01');
+        const again = window.__streamShield.nativeFrame('nativeNew01');
+        const after = window.__streamShield.internals.askIntro().frameAt;
+        history.replaceState({}, '', href);
+        return { first, again, before, after };
+    });
+    check("native video: the app's first frame of the video shown is taken, once",
+        taken.first === 'ok' && taken.again === 'no' && taken.after > 0 && taken.after >= taken.before, taken);
     // The page's play() is never refused for the native video (refusing it on m.youtube once came
     // with a ~30 s black start screen): a play() call plays.
     await page.evaluate(() => window.__streamShield.setConfig({ nativeVideo: 'abc123def45' }));

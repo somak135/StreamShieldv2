@@ -43,4 +43,26 @@ class NativeConfigTest {
         repo.setNativeVideoExperiment(false)
         assertFalse(repo.preferencesFlow.first().nativeVideoExperiment)
     }
+
+    /**
+     * Review tests-8: the switch is this installation's own. Android's Auto Backup and device
+     * transfer copy the settings file but never noBackupFilesDir, so a value written by another
+     * installation reads as off until the switch is turned on here.
+     */
+    @Test
+    fun aSwitchFromAnotherInstallationReadsAsOff() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = UserPreferencesRepository(context)
+        repo.setNativeVideoExperiment(true)
+        assertTrue(repo.preferencesFlow.first().nativeVideoExperiment)
+        val idFile = java.io.File(context.noBackupFilesDir, com.example.data.InstallId.FILE)
+        assertTrue(idFile.exists())
+        // The new phone: the same settings file, an empty noBackupFilesDir.
+        assertTrue(idFile.delete())
+        val restored = UserPreferencesRepository(context)
+        assertFalse(restored.preferencesFlow.first().nativeVideoExperiment)
+        restored.setNativeVideoExperiment(true)
+        assertTrue(restored.preferencesFlow.first().nativeVideoExperiment)
+        restored.setNativeVideoExperiment(false)
+    }
 }

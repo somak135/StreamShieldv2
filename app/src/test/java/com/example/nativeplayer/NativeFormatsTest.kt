@@ -114,7 +114,7 @@ class NativeFormatsTest {
     fun aDecoderThatCannotTakeTheSizeOrRateIsPassedOver() {
         // The hardware VP9 decoder takes 1080p only up to 30 fps (a phone found by the review):
         // 1080p60 VP9 counts as software, and H.264 at 1080p30 comes first.
-        val hw30 = HwDecoders(vp9 = true, av1 = false) { family, hardware, height, fps ->
+        val hw30 = HwDecoders(vp9 = true, av1 = false) { family, hardware, _, height, fps ->
             !(family == "vp9" && hardware && height >= 1080 && fps > 30)
         }
         val p = plan(listOf(v(1080, "vp9", fps = 60), v(1080, "avc1.640028", fps = 30)), 1080, hw30)
@@ -122,8 +122,58 @@ class NativeFormatsTest {
         // At 1080p30 the hardware VP9 decoder is fine again.
         assertEquals("vp9", NativeFormats.codecName(plan(listOf(v(1080, "vp9"), v(1080, "avc1.640028")), 1080, hw30).video.codec))
         // No decoder at all for a size: that stream is not played; a lower one is.
-        val no1080 = HwDecoders(vp9 = true, av1 = false) { _, _, height, _ -> height < 1080 }
+        val no1080 = HwDecoders(vp9 = true, av1 = false) { _, _, _, height, _ -> height < 1080 }
         assertEquals(720, plan(listOf(v(1080, "vp9"), v(1080, "avc1.640028"), v(720, "vp9")), 1080, no1080).video.height)
+    }
+
+    /** An upright stream as NewPipe gives it: YouTube's height is the long side, the label the short one. */
+    private fun up(width: Int, height: Int, label: Int, codec: String = "vp9") = VideoCandidate(
+        url = "https://v/up/$label/$codec", height = height, fps = 30, codec = codec, bitrate = label * 1000,
+        container = if (codec.startsWith("avc")) Container.MP4 else Container.WEBM, videoOnly = true,
+        width = width, labelHeight = label
+    )
+
+    /** A decoder made for landscape 1920x1088 at most, sizes aligned to 2, tried both ways round (as hardwareDecoders). */
+    private val hw1080 = HwDecoders(vp9 = true, av1 = false) { _, _, width, height, _ ->
+        fun caps(w: Int, h: Int) = w <= 1920 && h <= 1088 && w % 2 == 0 && h % 2 == 0
+        caps(width, height) || caps(height, width)
+    }
+
+    private val uprightLadder = listOf(
+        up(1080, 1920, 1080), up(720, 1280, 720), up(480, 854, 480), up(360, 640, 360), up(240, 426, 240)
+    )
+
+    /**
+     * Review finding data-1: an upright video's 1080x1920 stream counted as 1920p, so Auto on Wi-Fi
+     * (1080) played 480x854 and Auto on mobile data (480) 240x426; and the decoder check derived
+     * the width as 16:9 of 1920 (3414x1920), which a 1080p decoder refuses.
+     */
+    @Test
+    fun uprightVideosGoByTheirLabelAndRealSize() {
+        val wifi = plan(uprightLadder, NativeFormats.AUTO_WIFI_HEIGHT, hw1080)
+        assertEquals(1920, wifi.video.height)
+        assertEquals(1080, wifi.video.quality)
+        assertEquals("the hardware decoder takes 1080x1920", "vp9", NativeFormats.codecName(wifi.video.codec))
+        assertEquals(0, NativeFormats.rank(wifi.video, hw1080))
+        assertEquals(480, plan(uprightLadder, NativeFormats.AUTO_MOBILE_HEIGHT, hw1080).video.quality)
+        assertEquals(720, plan(uprightLadder, 720, hw1080).video.quality)
+        assertTrue(plan(uprightLadder, 1080, hw1080).label.startsWith("1080p "))
+        // The decoder is asked about the stream's own size.
+        val asked = ArrayList<Pair<Int, Int>>()
+        NativeFormats.rank(up(1080, 1920, 1080), HwDecoders(vp9 = true, av1 = false) { _, _, w, h, _ -> asked += w to h; true })
+        assertEquals(listOf(1080 to 1920), asked)
+        // Without a label: the shorter side.
+        assertEquals(1080, up(1080, 1920, 0).quality)
+    }
+
+    /** Without a width (older data): 16:9 of the height, made even, so a 2-aligned decoder takes 240p (426x240, not 427x240). */
+    @Test
+    fun aDerivedWidthIsEven() {
+        assertEquals(854 to 480, NativeFormats.frameSize(v(480, "vp9")))
+        assertEquals(1920 to 1080, NativeFormats.frameSize(v(1080, "vp9")))
+        assertEquals(426 to 240, NativeFormats.frameSize(v(240, "vp9")))
+        assertEquals("240p (old: 427x240, odd)", 0, NativeFormats.rank(v(240, "vp9"), hw1080))
+        assertEquals(1422 to 800, NativeFormats.frameSize(v(800, "vp9")))
     }
 
     @Test

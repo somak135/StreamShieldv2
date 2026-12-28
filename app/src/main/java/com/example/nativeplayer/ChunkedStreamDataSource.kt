@@ -24,9 +24,12 @@ import kotlin.math.min
  *
  * The address comes from the open's [NativeStreamAddresses] ([addresses]): YouTube serves some
  * extractions' addresses only for the first minute of the video, so a refused address (403, 410)
- * is renewed there and the same range asked again from the fresh one. Without a renewal left
- * (or without [addresses]) it tries the other user agent once (the client's own for addresses of
- * NewPipe's visionOS client, which NewPipe's player sends, else the desktop one), then ends with
+ * is renewed there and the same range asked again from the fresh one; the refused answer is closed
+ * before that wait. A renewal that got no answer ends the read as a network error (the player
+ * waits for the network); a load cancelled while it waited ends there. Without a renewal left
+ * (or without [addresses]; not after YouTube's bot check) it tries the other user agent once
+ * (the client's own for addresses of NewPipe's visionOS client, which NewPipe's player sends,
+ * else the desktop one), then ends with
  * Media3's InvalidResponseCodeException, which the player reports as a bad HTTP status at once
  * ([NativeLoadErrorPolicy]): the native player then hands the video to the page
  * ([NativeFallbackRule]). Data goes through NewPipeSupport's OkHttp client, so Diagnostics'
@@ -111,21 +114,32 @@ class ChunkedStreamDataSource(
                 )
             }
             if (NativeAddressRule.refused(code)) {
+                // Closed before the wait for a renewal (up to 15 s): its connection goes back to the pool.
+                val headers = r.headers.toMultimap()
+                val message = r.message
+                r.close()
                 // A fresh address for this stream (the same file), or the other user agent once.
-                val fresh = addresses?.renewAfterRefusal(url)
-                if (fresh != null) {
-                    r.close()
-                    url = fresh
-                    userAgent = agentFor(fresh)
-                    triedOtherAgent = false
-                    continue
+                val renewal = addresses?.renew(url)
+                when (renewal) {
+                    is NativeStreamAddresses.Renewed.Address -> {
+                        url = renewal.url
+                        userAgent = agentFor(renewal.url)
+                        triedOtherAgent = false
+                        continue
+                    }
+                    // The renewal got no answer: a network error (the player waits for the network).
+                    is NativeStreamAddresses.Renewed.NoNetwork ->
+                        throw HttpDataSource.HttpDataSourceException.createForIOException(renewal.error, spec, type)
+                    else -> Unit
                 }
-                if (code == 403 && !triedOtherAgent) {
-                    r.close()
+                // Cancelled while it waited (a seek, a stop): nothing more to ask.
+                if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException("cancelled while renewing")
+                if (code == 403 && !triedOtherAgent && renewal != NativeStreamAddresses.Renewed.BotCheck) {
                     triedOtherAgent = true
                     userAgent = if (userAgent == NewPipeSupport.USER_AGENT) NewPipeSupport.visionOsUserAgent() else NewPipeSupport.USER_AGENT
                     continue
                 }
+                throw HttpDataSource.InvalidResponseCodeException(code, message, null, headers, spec, ByteArray(0))
             }
             if (code == 416 && end < 0) {
                 // Asked past the end of a file of unknown length: it ends here.
@@ -148,6 +162,8 @@ class ChunkedStreamDataSource(
             if (end < 0) {
                 end = RangeFetcher.totalFromContentRange(r.header("Content-Range")) ?: if (code == 200 && b.contentLength() > 0) b.contentLength() else -1L
             }
+            // Served past the first minute: not a limited address (the renewal budget starts again).
+            addresses?.served(url, if (code == 200) end - 1 else last)
             response = r
             body = b.byteStream()
             chunkLeft = if (code == 200) Long.MAX_VALUE else last - position + 1
