@@ -274,13 +274,21 @@ class BrowserController(
      * collector reads it.
      */
     private val _nativePrepare = MutableStateFlow("")
-    /** The preparing under way: [atMs] where the page waits (-1: not asked yet), what it said last. */
+    /**
+     * The preparing under way: [atMs] where the page waits (-1: not asked yet), what it said last
+     * ([pageMs] its time, [pageBufferedMs] the end of its buffer there, -1 unknown), and how often
+     * it was moved because it got ready late ([retargets]; [moving]: a move is being asked).
+     */
     private class NativePrep(val videoId: String, val cause: String, val startedAt: Long) {
         var atMs = -1L
         var asked = false
         var page = com.example.nativeplayer.NativeSwitchRule.Page.LOADING
         var pageFrame = false
         var readyAt = 0L
+        var pageMs = -1L
+        var pageBufferedMs = -1L
+        var retargets = 0
+        var moving = false
         /** The switch is under way (the native player copies its still, then stops): nothing more to decide. */
         var switching = false
     }
@@ -932,7 +940,7 @@ class BrowserController(
     /** Looks at the preparing page and decides ([com.example.nativeplayer.NativeSwitchRule.decide]). */
     private fun checkPrep() {
         val prep = nativePrep ?: return
-        if (destroyed || prep.switching) return
+        if (destroyed || prep.switching || prep.moving) return
         if (native.videoId != prep.videoId || native.preparing == null) {
             endPrep("the native player let it go", tellPage = true)
             return
@@ -941,10 +949,12 @@ class BrowserController(
             "window.__streamShield && window.__streamShield.nativePrepareState ? " +
                 "window.__streamShield.nativePrepareState(${JSONObject.quote(prep.videoId)}) : ''"
         ) { result ->
-            if (destroyed || nativePrep !== prep || prep.switching) return@evaluateAfterWake
+            if (destroyed || nativePrep !== prep || prep.switching || prep.moving) return@evaluateAfterWake
             val o = try { JSONObject(jsString(result)) } catch (_: Exception) { null }
             prep.page = com.example.nativeplayer.NativeSwitchRule.pageOf(o?.optString("s").orEmpty())
             prep.pageFrame = o?.optBoolean("f") == true
+            prep.pageMs = if ((o?.optInt("rs") ?: 0) >= 1) o?.optDouble("t", -1.0)?.takeIf { it >= 0.0 && !it.isNaN() }?.let { (it * 1000).toLong() } ?: -1L else -1L
+            prep.pageBufferedMs = o?.optDouble("be", -1.0)?.takeIf { it >= 0.0 && !it.isNaN() }?.let { (it * 1000).toLong() } ?: -1L
             if (prep.page == com.example.nativeplayer.NativeSwitchRule.Page.READY && prep.readyAt == 0L) {
                 prep.readyAt = SystemClock.elapsedRealtime()
             }
@@ -960,10 +970,13 @@ class BrowserController(
         val d = com.example.nativeplayer.NativeSwitchRule.decide(
             page = prep.page, nativeMs = inputs?.positionMs ?: 0L, atMs = prep.atMs, sinceMs = since,
             nativeWaiting = inputs?.waiting ?: true, drained = (now != null && !user) || inputs == null,
-            userActed = user, speed = inputs?.speed ?: 1f, online = viewModel.networkOnline.value
+            userActed = user, speed = inputs?.speed ?: 1f, online = viewModel.networkOnline.value,
+            pageMs = prep.pageMs, pageBufferedMs = prep.pageBufferedMs, nativeBufferedMs = inputs?.bufferedMs ?: -1L,
+            retargets = prep.retargets
         )
         when (d.action) {
             com.example.nativeplayer.NativeSwitchRule.Action.HAND_OVER -> giveUpPrep(prep, d.why)
+            com.example.nativeplayer.NativeSwitchRule.Action.RETARGET -> retargetPrep(prep, d.targetMs, inputs?.positionMs ?: 0L, d.why)
             com.example.nativeplayer.NativeSwitchRule.Action.WAIT -> {
                 mainHandler.removeCallbacks(prepCheck)
                 mainHandler.postDelayed(prepCheck, d.nextCheckMs)
@@ -982,15 +995,50 @@ class BrowserController(
                 prep.switching = true
                 val secs = since / 100 / 10.0
                 val ready = if (prep.readyAt > 0L) "the page ready after ${(prep.readyAt - prep.startedAt) / 100 / 10.0} s" else "the page not ready yet"
+                val moved = if (prep.retargets > 0) ", moved ${prep.retargets}x" else ""
                 val why = now ?: d.why
-                android.util.Log.i("StreamShield", "Native video: ${prep.videoId} switches ($why), $ready, after $secs s")
-                com.example.nativeplayer.NativeVideoStats.note("switched to the page's player after $secs s ($why; $ready)")
+                android.util.Log.i("StreamShield", "Native video: ${prep.videoId} switches ($why), $ready$moved, after $secs s")
+                com.example.nativeplayer.NativeVideoStats.note("switched to the page's player after $secs s ($why; $ready$moved)")
                 // The still is needed only while the page's player has drawn nothing of it yet.
                 if (!native.switchOut(pageFrame = prep.pageFrame && prep.page == com.example.nativeplayer.NativeSwitchRule.Page.READY)) {
                     prep.switching = false
                     endPrep("nothing to switch", tellPage = true)
                 }
             }
+        }
+    }
+
+    /**
+     * The page got ready after the native position passed its point
+     * ([com.example.nativeplayer.NativeSwitchRule.Action.RETARGET]): it moves, still paused and
+     * muted, to [targetMs] (shield.js `nativeRetarget`), so its seek happens while the native
+     * player plays on and the switch needs none; then it is looked at again as before. Any answer
+     * but 'ok' counts the moves as spent: the next look switches (with the page's seek).
+     */
+    private fun retargetPrep(prep: NativePrep, targetMs: Long, nativeMs: Long, why: String) {
+        mainHandler.removeCallbacks(prepCheck)
+        prep.moving = true
+        prep.retargets++
+        val atSec = String.format(java.util.Locale.ROOT, "%.3f", targetMs / 1000.0)
+        val buffered = if (prep.pageBufferedMs >= 0L) "${prep.pageBufferedMs / 100 / 10.0}s" else "?"
+        android.util.Log.i(
+            "StreamShield", "Native video: ${prep.videoId} the page's player moves to ${atSec}s ($why: native at ${nativeMs / 100 / 10.0}s, " +
+                "the page at ${prep.pageMs / 100 / 10.0}s, its buffer to $buffered; move ${prep.retargets})"
+        )
+        evaluateAfterWake(
+            "window.__streamShield && window.__streamShield.nativeRetarget ? window.__streamShield.nativeRetarget(${JSONObject.quote(prep.videoId)}, $atSec) : 'no'"
+        ) { answer ->
+            if (destroyed || nativePrep !== prep || prep.switching) return@evaluateAfterWake
+            prep.moving = false
+            if (answer?.trim('"') == "ok") {
+                prep.atMs = targetMs
+                prep.page = com.example.nativeplayer.NativeSwitchRule.Page.LOADING
+                prep.pageMs = -1L
+            } else {
+                prep.retargets = com.example.nativeplayer.NativeSwitchRule.MAX_RETARGETS
+            }
+            mainHandler.removeCallbacks(prepCheck)
+            mainHandler.postDelayed(prepCheck, com.example.nativeplayer.NativeSwitchRule.CHECK_MS)
         }
     }
 

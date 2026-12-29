@@ -9460,6 +9460,52 @@ console.log('Native video experiment (config.nativeVideo)');
     check('make-before-break: a switch within 0.3 s of the prepared point plays without a seek',
         noSeek.state === 'ready' && noSeek.answer === 'ok' && noSeek.seeks === 0 && noSeek.playing, noSeek);
 
+    // A page ready only after the app's position passed the point (NativeSwitchRule RETARGET; the
+    // final check's pre-roll runs, a seek at the switch cost 1-3 s of silence): it moves on, still
+    // paused, muted and held, reports where its buffer ends, is ready again there, and the switch
+    // then needs no seek.
+    const moved = await page.evaluate(async () => {
+        const s = window.__streamShield;
+        const v = document.querySelector('video');
+        v.pause();
+        v.muted = false;
+        s.setConfig({ nativeVideo: 'abc123def45' });
+        const untouched = s.nativeRetarget('abc123def45', 4);
+        s.nativePrepare('abc123def45', 1);
+        let first = {};
+        for (let i = 0; i < 20 && first.s !== 'ready'; i++) {
+            await new Promise((res) => setTimeout(res, 150));
+            first = JSON.parse(s.nativePrepareState('abc123def45'));
+        }
+        const gone = s.nativeRetarget('otherVid001', 4);
+        const answer = s.nativeRetarget('abc123def45', 4);
+        const seekingAt = v.seeking || Math.abs(v.currentTime - 4) < 0.05;
+        // YouTube's own start meanwhile stays paused and silent.
+        await v.play().catch(() => {});
+        await new Promise((res) => setTimeout(res, 200));
+        const held = { paused: v.paused, muted: v.muted };
+        let again = {};
+        for (let i = 0; i < 20 && again.s !== 'ready'; i++) {
+            await new Promise((res) => setTimeout(res, 150));
+            again = JSON.parse(s.nativePrepareState('abc123def45'));
+        }
+        let seeks = 0;
+        const count = () => { seeks++; };
+        v.addEventListener('seeking', count);
+        const switched = s.nativeSwitch('abc123def45', v.currentTime + 0.05, true);
+        await new Promise((res) => setTimeout(res, 600));
+        v.removeEventListener('seeking', count);
+        return { untouched, first, gone, answer, seekingAt, held, again, switched, seeks, playing: !v.paused, muted: v.muted,
+            prep: s.internals.nativeStrip().prep };
+    });
+    check('make-before-break: nativePrepareState reports the end of what is buffered from its time on',
+        moved.first.s === 'ready' && moved.first.be >= moved.first.t && moved.first.be > 0, moved.first);
+    check('make-before-break: a page ready late moves on (nativeRetarget), paused, muted and held; nothing prepared or another video: no / gone',
+        moved.untouched === 'no' && moved.gone === 'gone' && moved.answer === 'ok' && moved.seekingAt && moved.held.paused && moved.held.muted, moved);
+    check('make-before-break: ready again at the new point, and the switch there needs no seek',
+        moved.again.s === 'ready' && Math.abs(moved.again.t - 4) < 0.5 && moved.switched === 'ok' && moved.seeks === 0 && moved.playing && !moved.muted &&
+        moved.prep.moves === 1 && moved.prep.moved >= 1, moved);
+
     // A preparing cancelled while the app's player plays on (offline): the page's copy, which now
     // has its streams, stays paused and silent; a touch on the page does not start it.
     const keptSilent = await page.evaluate(async () => {

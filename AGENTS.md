@@ -2221,8 +2221,10 @@ installs on a phone over USB.
     that has played, is wanted playing, not held for the network, with at least 1.5 s buffered
     (`eligible`, `MIN_AHEAD_MS`), the native player plays on (`NativeVideoPlayer.preparing`) while
     `BrowserController.beginPrepare` has the page's player load the video paused and muted at a
-    point a little ahead: `targetMs` = native position + `leadMs` (2 s, or the predicted pre-roll
-    wait + 1.5 s, at most 8 s), never past the native buffer's end less 0.5 s. A refused address is
+    point a little ahead: `targetMs` = native position + `leadMs` (3 s, or the predicted pre-roll
+    wait + 3 s, at most 11 s; tuned on the final check of 28 Dec 2026, where the page was ready
+    1.0-2.4 s after the ask without a pre-roll and 5.5-6.7 s with a 4 s wait), never past the
+    native buffer's end less 0.5 s. A refused address is
     told the moment its request ends refused for good (`NativeStreamAddresses.onRefusedForGood`,
     from `ChunkedStreamDataSource`; only a prepare, never an earlier hand-over: Media3 itself
     reports the refused load only when the buffer has run out, 20-40 s later). Online only, and
@@ -2240,13 +2242,26 @@ installs on a phone over USB.
     element (`muteForPrep`; section 4's `ensureSound` leaves it alone while `nativePrep.id`) and
     forgets a first frame drawn before; `nativePrepareState(id)` (polled every 0.5 s,
     `CHECK_MS`) answers ready (media of that video, readyState >= 3, not seeking, the point
-    sought, within 1.5 s of it), loading, stuck or gone, and whether it drew a frame. The switch
-    (`decide`): ready and the native position at the point (looked at again exactly then); at once
+    sought, within 1.5 s of it), loading, stuck or gone, its time (`t`), the end of its buffered
+    range holding that time (`be`, -1 none) and whether it drew a frame. The switch (`decide`):
+    ready and the native position at the point, which is where the page actually waits (its `t`;
+    looked at again exactly then); **ready late** (the native position more than 0.3 s past that
+    point, 3 of 9 runs of the final check: a seek of m.youtube's player costs 0.55-2.9 s of
+    silence even inside its buffer, measured in that check's CDP traces) the page is moved
+    instead, `RETARGET`: `retargetPrep` → shield.js `nativeRetarget(id, at)` seeks it, still
+    paused, muted and strictly held, to the native position + 4 s (`RETARGET_LEAD_MS`; never past
+    the native buffer's end less 0.5 s, at least 2 s ahead, ending before the cap; at most 2
+    moves, `MAX_RETARGETS`; 'no' / 'gone' spends the moves), and it is waited for again, so its
+    seek happens while the native player still plays and the switch needs none; with the moves
+    spent or no room, the switch seeks it as before (logged "past the point by N ms, the page
+    seeks inside / beyond its buffer"); at once
     when the native player's buffer ran out (`onPlayerError` while preparing, a stall), it waits
     for data while the page is ready, the user paused / played / sought (the native player's
     `play`/`pause`/`seekTo` and Media3's own pause: `notifyPrepareUserAction`), or after 20 s
     (`CAP_MS`); 'gone' (another video on the page) ends the preparing and the native player plays
-    on. **Offline** (`decide(online = false)`) a page that is not ready is never switched to (it
+    on. **Offline** (`decide(online = false)`) a page that is not ready, or ready but with its
+    buffer (`be`) not reaching 1 s past the native position (`PAGE_COVER_MS`; it could only seek
+    into nothing; a move offline stays inside that buffer too), is never switched to (it
     could not load, and m.youtube stayed on "An error occurred", the 4702 problem): the preparing
     ends (`nativePrepareCancel`) and the native player plays on from its buffer, keeping the
     user's pause, play or seek; once that buffer ran out it is `HAND_OVER` (`giveUpPrep` →
@@ -2267,12 +2282,14 @@ installs on a phone over USB.
     native video). The page answering 'no' / 'gone' to
     `nativePrepare`, or too little buffered by then: today's hand-over at once (`abandonPrepare`).
     Counted once, at the preparing's start ("fell back: X ... the page prepares while this plays
-    on"); logcat "the page's player prepares at Ns", "switches (why), the page ready after N s",
-    "switched to the page's player at Ns"; Diagnostics' last line "switched to the page's player
-    after N s (why; ...)"; `internals.nativeStrip().prep`. Expected gap: the JS round trip plus the
-    page's play start (~0.1-0.3 s, not measured on a device yet). Not checked: whether a hidden
-    page (screen off) gets its paused video ready (Chromium may defer a paused background video's
-    loading; the 20 s cap then switches to the page still loading).
+    on"); logcat "the page's player prepares at Ns", "the page's player moves to Ns (...)",
+    "switches (why), the page ready after N s[, moved Nx]", "switched to the page's player at Ns";
+    Diagnostics' last line "switched to the page's player after N s (why; ...)";
+    `internals.nativeStrip().prep` (`moves` this preparing, `moved` in all). Measured on the
+    emulator before the moves and the new leads (build 5501): 0.35-0.8 s without a pre-roll,
+    0.7 / 3.1 / 1.3 s on dQw4w9WgXcQ with one (the two long ones ready late); expected now the
+    page's play start without a seek (~0.3-0.5 s on the emulator, not measured yet). A hidden
+    page (screen off) did get its paused video ready (1.0 s in that check).
   - **No network is not a fallback** (`NativeNetworkRule`, 4702 test: a fallback while offline
     left m.youtube's player on "An error occurred" for good, or played from 0:02 instead of 3:07
     once the network was back). A network error (not an HTTP status) while `NetworkMonitor` is
