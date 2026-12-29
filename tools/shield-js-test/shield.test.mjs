@@ -9685,6 +9685,53 @@ console.log('Native video experiment (config.nativeVideo)');
         brokenCopy.on.loads[0].startSeconds === 7 && brokenCopy.off.answer === 'ok' && brokenCopy.off.loads.length === 0 &&
         brokenCopy.brokenLoads === 1, brokenCopy);
 
+    // A copy that is ready is never "broken", even with YouTube's error still drawn over it (review
+    // of e2449e4, finding 5); a copy with no media of it 12 s after the preparing began is (H1's
+    // second half), one without media just after it began is not.
+    const brokenMore = await page.evaluate(async () => {
+        const s = window.__streamShield;
+        const v = document.querySelector('video');
+        v.pause();
+        await new Promise((res) => setTimeout(res, 300));
+        const err = document.createElement('div');
+        err.className = 'player-error-overlay';
+        err.style.cssText = 'display:block;width:10px;height:10px';
+        document.body.appendChild(err);
+        const start = s.internals.nativeStrip().prep;
+        s.setConfig({ nativeVideo: 'abc123def45' });
+        s.nativePrepare('abc123def45', v.currentTime);
+        await new Promise((res) => setTimeout(res, 300));
+        window.__loads = [];
+        const ready = { readyState: v.readyState, seeking: v.seeking };
+        ready.answer = s.nativeSwitch('abc123def45', v.currentTime, true, true);
+        ready.loads = window.__loads.length;
+        err.remove();
+        v.pause();
+        const run = (id, laterMs) => {
+            history.pushState({}, '', '/watch?v=' + id);
+            s.setConfig({ nativeVideo: id });
+            s.nativePrepare(id, 5);
+            window.__loads = [];
+            const realNow = Date.now;
+            if (laterMs) Date.now = () => realNow.call(Date) + laterMs;
+            let answer;
+            try { answer = s.nativeSwitch(id, 9, true, true); } finally { Date.now = realNow; }
+            v.pause();
+            return { answer, loads: window.__loads.slice() };
+        };
+        const fresh = run('noMedia0005', 0);
+        const stale = run('noMedia0006', 13000);
+        const end = s.internals.nativeStrip().prep;
+        history.pushState({}, '', '/watch?v=abc123def45');
+        s.setConfig({ nativeVideo: '' });
+        return { ready, fresh, stale, brokenLoads: end.brokenLoads - start.brokenLoads, switchLoads: end.switchLoads - start.switchLoads };
+    });
+    check('make-before-break: a ready copy under YouTube\'s error is not loaded again; a copy without media 12 s on is, at the point',
+        brokenMore.ready.readyState >= 3 && !brokenMore.ready.seeking && brokenMore.ready.answer === 'ok' && brokenMore.ready.loads === 0 &&
+        brokenMore.fresh.answer === 'ok' && brokenMore.fresh.loads.length === 0 &&
+        brokenMore.stale.answer === 'ok' && brokenMore.stale.loads.length === 1 && brokenMore.stale.loads[0].videoId === 'noMedia0006' &&
+        brokenMore.stale.loads[0].startSeconds === 9 && brokenMore.brokenLoads === 1 && brokenMore.switchLoads === 1, brokenMore);
+
     // Offline, a paused switch to a copy that has its media but is not ready this moment (a seek
     // under way; review of 8656fd0, H2) is sought, not loaded: a load would throw the buffer away.
     const offlineSeeking = await page.evaluate(async () => {
