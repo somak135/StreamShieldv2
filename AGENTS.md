@@ -1173,13 +1173,17 @@ installs on a phone over USB.
   answer comes to `UpdateInstallReceiver`: STATUS_PENDING_USER_ACTION's confirmation is passed to
   the updater (`confirmations`) and shown while the app is in front, or when it comes back (a
   start from the background is refused on Android 10+; with no screen of the app in the process
-  the receiver starts it itself); failures go to the card (`installFailures`). An install Android
-  dropped without an answer (the session gone 3 s after coming back from the confirmation) is
-  `NO_ANSWER`. **Fallback** (`UpdateFallbackRule`, its KDoc is the rule; the owner's principle:
+  the receiver tries to start it itself, which Android 10+ refuses silently, so that rare case
+  leaves the session waiting and the next Update downloads again); failures go to the card
+  (`installFailures`). Coming back to the app 3 s later with the session gone is `NO_ANSWER`;
+  with the session still there and no new confirmation (the person left Android's screen with
+  Home, it stays only in Recents) the kept confirmation (`shownConfirm`) is shown again, or the
+  card spun with no way out (review of release-final, finding 1; `UpdateFlowTest`). **Fallback** (`UpdateFallbackRule`, its KDoc is the rule; the owner's principle:
   the update stays in the app, the browser is the way out): installs not allowed, the
   confirmation cancelled (STATUS_FAILURE_ABORTED: "The update was cancelled."), any other refusal
   ("Android or Google Play Protect stopped the update", with Android's words when short; also
-  STATUS_FAILURE_BLOCKED), no space, no confirmation screen, a failed or mismatched download:
+  STATUS_FAILURE_BLOCKED, and an ABORTED whose message names `INSTALL_FAILED_VERIFICATION_FAILURE`:
+  Android 17 reports Play Protect's "Harmful app blocked" that way, `problemOf(status, detail)`), no space, no confirmation screen, a failed or mismatched download:
   the card (You tab, and About & updates' version row) says why and offers Try again and
   "Download in browser instead" (`useBrowser`: `UpdateRule.apkUrl` in the default browser,
   `openInBrowser` through the manifest's `<queries>`, so the GitHub app does not take it; then
@@ -2230,7 +2234,8 @@ installs on a phone over USB.
     none; that adSlots shape was not seen live, no pre-roll was scheduled in the two loads of
     28 Dec); `nativePrepare(id, at)` (config.nativePrepare first, and `nativePrep`, so
     `stripForNative` keeps the fresh response's streams although config.nativeVideo still names
-    it) `loadVideoById`s it there with a `pendingSeek`, pauses YouTube's own start
+    it; only `nativePrep` counts there, never config.nativePrepare alone: a page that replaced the
+    preparing one has no hold or mute, and kept streams played beside the native player) `loadVideoById`s it there with a `pendingSeek`, pauses YouTube's own start
     (`keepHandoverPaused`, strictly: no exception for a touch on the page meanwhile), mutes the
     element (`muteForPrep`; section 4's `ensureSound` leaves it alone while `nativePrep.id`) and
     forgets a first frame drawn before; `nativePrepareState(id)` (polled every 0.5 s,
@@ -2241,16 +2246,25 @@ installs on a phone over USB.
     for data while the page is ready, the user paused / played / sought (the native player's
     `play`/`pause`/`seekTo` and Media3's own pause: `notifyPrepareUserAction`), or after 20 s
     (`CAP_MS`); 'gone' (another video on the page) ends the preparing and the native player plays
-    on. Then `NativeVideoPlayer.switchOut`: the still is copied only if the page has drawn no frame
+    on. **Offline** (`decide(online = false)`) a page that is not ready is never switched to (it
+    could not load, and m.youtube stayed on "An error occurred", the 4702 problem): the preparing
+    ends (`nativePrepareCancel`) and the native player plays on from its buffer, keeping the
+    user's pause, play or seek; once that buffer ran out it is `HAND_OVER` (`giveUpPrep` →
+    today's hand-over, which waits for the network before the page is asked). Then `NativeVideoPlayer.switchOut`: the still is copied only if the page has drawn no frame
     of it yet, the native player stops (silent first: never two sounds), and
     `nativeFellBack(..., switchAtMs)` does the usual bookkeeping (fallback memory, the 30-min
     refusal pause and the 2 h bot-check pause still count; `NativeHandover`, `holdForPlayerSwitch`,
     `wakePage`) and calls `nativeSwitch(id, at, play)`: the page seeks to the native position (ms)
     if more than 0.3 s away, unmutes (not if the user muted, nor inside a SponsorBlock mute part)
-    and plays, or stays paused (paused stays paused); 'ok' starts the handover watch, anything else
+    and plays, or stays paused (paused stays paused); a page whose media is already within 0.3 s
+    is not sought again by its `pendingSeek` (marked applied: every switch sought before, 0.25-0.6 s
+    of silence with the page ready there, final check of 28 Dec 2026); 'ok' starts the handover watch, anything else
     today's `nativeFallback` path. A `nativeFallback` of a video prepared there switches the same
     way (no second load). The page told nothing more (another video opened: `stopNative`) gets
-    `nativePrepareCancel` (stays paused, its sound as before). The page answering 'no' / 'gone' to
+    `nativePrepareCancel` (stays paused, its sound as before; while config.nativeVideo still names
+    it, the app's player playing on, it stays muted and held paused for as long as that lasts, no
+    touch exception, and section 4's `ensureSound` never unmutes the page's copy of the app's
+    native video). The page answering 'no' / 'gone' to
     `nativePrepare`, or too little buffered by then: today's hand-over at once (`abandonPrepare`).
     Counted once, at the preparing's start ("fell back: X ... the page prepares while this plays
     on"); logcat "the page's player prepares at Ns", "switches (why), the page ready after N s",
@@ -2437,7 +2451,9 @@ installs on a phone over USB.
     `setOption('captions', 'track', {languageCode, kind})` with `pickCaptionTrack`'s track (as
     Ask), until `getOption('captions', 'track')` names one; the `yt-player-caption*` keys are put
     back as they were right after and 1.5 s later (`captionPrefs` / `restoreCaptionPrefs`), so
-    later videos start as the app decides. Checked on the live m.youtube.com (28 Dec 2026,
+    later videos start as the app decides. The player may also keep the track in memory across
+    in-page opens (not seen on a device): the next video the page shows has it turned off once
+    (`captionsAfterHandover`, `setOption('captions', 'track', {})`) unless the saved choice is on. Checked on the live m.youtube.com (28 Dec 2026,
     Playwright, Pixel 7 profile, signed out): after `loadVideoById` that call selects the track
     (`getOption` follows) and saves "on" in `yt-player-caption-persistence` (hence the put-back);
     `toggleSubtitlesOn()` selects without saving. Not seen: the text itself, YouTube answered the

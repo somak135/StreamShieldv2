@@ -960,18 +960,20 @@ class BrowserController(
         val d = com.example.nativeplayer.NativeSwitchRule.decide(
             page = prep.page, nativeMs = inputs?.positionMs ?: 0L, atMs = prep.atMs, sinceMs = since,
             nativeWaiting = inputs?.waiting ?: true, drained = (now != null && !user) || inputs == null,
-            userActed = user, speed = inputs?.speed ?: 1f
+            userActed = user, speed = inputs?.speed ?: 1f, online = viewModel.networkOnline.value
         )
         when (d.action) {
+            com.example.nativeplayer.NativeSwitchRule.Action.HAND_OVER -> giveUpPrep(prep, d.why)
             com.example.nativeplayer.NativeSwitchRule.Action.WAIT -> {
                 mainHandler.removeCallbacks(prepCheck)
                 mainHandler.postDelayed(prepCheck, d.nextCheckMs)
             }
             com.example.nativeplayer.NativeSwitchRule.Action.ABANDON -> {
                 // The native player can no longer play (its buffer ran out): handed over as
-                // before (the page, on another video, answers 'gone'). Else it plays on.
+                // before (the page, on another video, answers 'gone'). Else it plays on; a page
+                // still on this video (offline) drops the preparing and keeps its copy silent.
                 if (now != null && !user) giveUpPrep(prep, d.why) else {
-                    endPrep(d.why, tellPage = false)
+                    endPrep(d.why, tellPage = prep.page != com.example.nativeplayer.NativeSwitchRule.Page.GONE)
                     native.cancelPrepare(d.why)
                 }
             }

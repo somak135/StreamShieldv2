@@ -9435,6 +9435,68 @@ console.log('Native video experiment (config.nativeVideo)');
     });
     check('make-before-break: nativeFallback of a prepared video switches, no second load',
         viaFallback.answer === 'ok' && viaFallback.before === 1 && viaFallback.after === 1 && viaFallback.playing, viaFallback);
+
+    // A page ready at the point is not sought again at the switch (final check of 28 Dec 2026:
+    // every switch sought, 0.25-0.6 s of silence even with the page ready there).
+    const noSeek = await page.evaluate(async () => {
+        const s = window.__streamShield;
+        const v = document.querySelector('video');
+        v.pause();
+        s.setConfig({ nativeVideo: 'abc123def45' });
+        s.nativePrepare('abc123def45', 3);
+        let state = {};
+        for (let i = 0; i < 20 && state.s !== 'ready'; i++) {
+            await new Promise((res) => setTimeout(res, 150));
+            state = JSON.parse(s.nativePrepareState('abc123def45'));
+        }
+        let seeks = 0;
+        const count = () => { seeks++; };
+        v.addEventListener('seeking', count);
+        const answer = s.nativeSwitch('abc123def45', v.currentTime + 0.1, true);
+        await new Promise((res) => setTimeout(res, 600));
+        v.removeEventListener('seeking', count);
+        return { state: state.s, answer, seeks, playing: !v.paused };
+    });
+    check('make-before-break: a switch within 0.3 s of the prepared point plays without a seek',
+        noSeek.state === 'ready' && noSeek.answer === 'ok' && noSeek.seeks === 0 && noSeek.playing, noSeek);
+
+    // A preparing cancelled while the app's player plays on (offline): the page's copy, which now
+    // has its streams, stays paused and silent; a touch on the page does not start it.
+    const keptSilent = await page.evaluate(async () => {
+        const s = window.__streamShield;
+        const v = document.querySelector('video');
+        v.pause();
+        v.muted = false;
+        s.setConfig({ nativeVideo: 'abc123def45' });
+        s.nativePrepare('abc123def45', 1);
+        await new Promise((res) => setTimeout(res, 200));
+        const answer = s.nativePrepareCancel('abc123def45');
+        return { answer, muted: v.muted, paused: v.paused };
+    });
+    const vbox = await page.evaluate(() => { const b = document.querySelector('video').getBoundingClientRect(); return { x: b.left + 30, y: b.top + 30 }; });
+    await page.mouse.click(vbox.x, vbox.y);
+    const afterTouch = await page.evaluate(async () => {
+        const v = document.querySelector('video');
+        await v.play().catch(() => {});
+        await new Promise((res) => setTimeout(res, 300));
+        v.dispatchEvent(new Event('volumechange'));
+        await new Promise((res) => setTimeout(res, 100));
+        return { muted: v.muted, paused: v.paused };
+    });
+    check('make-before-break: a cancel while the app plays on keeps the page\'s copy paused and silent, also after a touch',
+        keptSilent.answer === 'ok' && keptSilent.muted && keptSilent.paused && afterTouch.muted && afterTouch.paused, { keptSilent, afterTouch });
+
+    // A page that replaced the preparing one (config.nativePrepare still names the video, but this
+    // page never prepared it): its response is stripped as any native video's, no second sound.
+    const replaced = await page.evaluate((base) => {
+        const s = window.__streamShield;
+        s.setConfig({ nativeVideo: 'abc123def45', nativePrepare: 'abc123def45' });
+        const r = JSON.parse(JSON.stringify(Object.assign({}, base, { videoDetails: Object.assign({}, base.videoDetails, { lengthSeconds: '30' }) })));
+        s.setConfig({ nativeVideo: '', nativePrepare: '' });
+        return { stripped: !r.streamingData, prep: s.internals.nativeStrip().prep.id };
+    }, fresh('abc123def45', 30));
+    check('make-before-break: config.nativePrepare alone does not keep the streams (a replaced page)',
+        replaced.stripped && replaced.prep === '', replaced);
     await context.close();
 }
 {
@@ -9469,6 +9531,29 @@ console.log('Native video experiment (config.nativeVideo)');
         r.answer === 'waiting' && r.calls.includes('load captions') && r.calls.includes('captions track {"languageCode":"en","kind":""}') && r.info.how === 'on', r);
     check("captions handed over: YouTube's saved choice for later videos is put back", r.after === r.before && JSON.parse(r.after).data === 'false', r);
     check('captions handed over: another video shown gives up', r.other.how === 'gave up', r.other);
+    // The next video this page shows does not keep the track selected for the handed-over one
+    // (the player may keep it in memory across in-page opens), YouTube's saved keys untouched.
+    const next = await page.evaluate(async () => {
+        const s = window.__streamShield;
+        const p = document.getElementById('movie_player');
+        const calls = [];
+        let shown = { languageCode: 'en', kind: '' };
+        p.getOption = () => shown;
+        p.setOption = (m, k, v) => { calls.push(m + ' ' + k + ' ' + JSON.stringify(v)); shown = v; };
+        const before = localStorage.getItem('yt-player-caption-persistence');
+        const mark = s.internals.nativeStrip().captions.offNext;
+        // The same video again: left alone.
+        document.querySelector('video').dispatchEvent(new Event('playing'));
+        const same = calls.length;
+        history.pushState({}, '', '/watch?v=otherVid001');
+        document.querySelector('video').dispatchEvent(new Event('loadedmetadata'));
+        document.querySelector('video').dispatchEvent(new Event('playing'));
+        await new Promise((res) => setTimeout(res, 50));
+        return { mark, same, calls, after: s.internals.nativeStrip().captions, kept: localStorage.getItem('yt-player-caption-persistence') === before };
+    });
+    check('captions handed over: the next video in the page has them turned off once, the saved choice kept',
+        next.mark === 'abc123def45' && next.same === 0 && next.calls.length === 1 && next.calls[0] === 'captions track {}' &&
+        next.after.offNext === '' && next.after.offDone === 1 && next.kept, next);
     await context.close();
 }
 {

@@ -40,6 +40,18 @@ class UpdateFallbackTest {
         assertNull(UpdateFallbackRule.problemOf(PackageInstaller.STATUS_PENDING_USER_ACTION))
         assertEquals(UpdateProblem.CANCELLED, UpdateFallbackRule.problemOf(PackageInstaller.STATUS_FAILURE_ABORTED))
         assertEquals(UpdateProblem.NO_SPACE, UpdateFallbackRule.problemOf(PackageInstaller.STATUS_FAILURE_STORAGE))
+        // Google Play Protect's block arrives as ABORTED on Android 17: not a cancel.
+        assertEquals(
+            UpdateProblem.INSTALL_FAILED,
+            UpdateFallbackRule.problemOf(
+                PackageInstaller.STATUS_FAILURE_ABORTED,
+                "INSTALL_FAILED_VERIFICATION_FAILURE: Install not allowed for file:///data/app/vmdl1.tmp"
+            )
+        )
+        assertEquals(
+            UpdateProblem.CANCELLED,
+            UpdateFallbackRule.problemOf(PackageInstaller.STATUS_FAILURE_ABORTED, "INSTALL_FAILED_ABORTED: User rejected permissions")
+        )
         listOf(
             PackageInstaller.STATUS_FAILURE, PackageInstaller.STATUS_FAILURE_BLOCKED,
             PackageInstaller.STATUS_FAILURE_CONFLICT, PackageInstaller.STATUS_FAILURE_INCOMPATIBLE,

@@ -157,6 +157,13 @@ class AppUpdater(
     private var sessionId = -1
     private var confirmShownAt = 0L
 
+    /**
+     * Android's confirmation last shown for [sessionId]: shown again when the app comes back while
+     * the session still waits (the person left Android's screen with Home; it stays only in Recents,
+     * and the card would otherwise spin with no way out).
+     */
+    private var shownConfirm: Intent? = null
+
     private val _state = MutableStateFlow(
         UpdateUiState(
             installedCode = installedCode,
@@ -390,6 +397,7 @@ class AppUpdater(
                 }
                 _state.update { it.copy(progress = -1f, installing = true) }
                 confirmShownAt = 0L
+                shownConfirm = null
                 sessionId = withContext(Dispatchers.IO) { install(apk) }
             }
             result.onFailure { e ->
@@ -458,16 +466,26 @@ class AppUpdater(
                 stopped(UpdateProblem.PERMISSION_OFF)
             }
         }
-        confirmations.value?.let { showConfirmation(it) }
+        val fresh = confirmations.value
+        fresh?.let { showConfirmation(it) }
         if (_state.value.installing && confirmShownAt > 0L) {
             val id = sessionId
+            val shownAt = confirmShownAt
             scope.launch {
                 // Android's answer to a cancel comes in this moment too; only silence counts.
                 delay(SESSION_LOOK_MS)
-                val gone = id >= 0 && withContext(Dispatchers.IO) {
-                    runCatching { context.packageManager.packageInstaller.getSessionInfo(id) == null }.getOrDefault(false)
+                val info = if (id < 0) null else withContext(Dispatchers.IO) {
+                    runCatching { context.packageManager.packageInstaller.getSessionInfo(id) }
                 }
-                if (gone && _state.value.installing && sessionId == id) stopped(UpdateProblem.NO_ANSWER)
+                if (!_state.value.installing || sessionId != id || info == null) return@launch
+                val gone = info.isSuccess && info.getOrNull() == null
+                if (gone) {
+                    stopped(UpdateProblem.NO_ANSWER)
+                } else if (info.isSuccess && fresh == null && visible && confirmShownAt == shownAt) {
+                    // Still waiting, and no new confirmation came: Android's screen went behind
+                    // the app. Show it again rather than leave the card spinning.
+                    shownConfirm?.let { showConfirmation(it) }
+                }
             }
         }
     }
@@ -484,6 +502,7 @@ class AppUpdater(
         try {
             context.startActivity(Intent(confirm).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             confirmShownAt = System.currentTimeMillis()
+            shownConfirm = confirm
         } catch (e: Exception) {
             android.util.Log.w("StreamShield", "Update: Android's confirmation didn't open: ${e.javaClass.simpleName}")
             runCatching { if (sessionId >= 0) context.packageManager.packageInstaller.abandonSession(sessionId) }
@@ -496,6 +515,7 @@ class AppUpdater(
         val offer = UpdateFallbackRule.offer(problem, detail) ?: return
         sessionId = -1
         confirmShownAt = 0L
+        shownConfirm = null
         _state.update { it.copy(progress = -1f, installing = false, problem = problem, error = offer.text) }
     }
 
@@ -780,8 +800,8 @@ class UpdateInstallReceiver : BroadcastReceiver() {
             }
             return
         }
-        val problem = UpdateFallbackRule.problemOf(status) ?: return
         val detail = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
+        val problem = UpdateFallbackRule.problemOf(status, detail) ?: return
         android.util.Log.w("StreamShield", "Update install stopped: status $status ${detail.take(200)}")
         AppUpdater.installFailures.value = AppUpdater.InstallFailure(problem, detail)
     }

@@ -951,8 +951,11 @@
         var id = String(vd.videoId || '');
         if (!(config.nativeVideo && id === config.nativeVideo) && !takingOver(id)) return false;
         if (vd.isLive) return false;
-        // Prepared for the app's switch (make-before-break, nativePrepare): its streams stay.
-        if (nativePrep.id === id || config.nativePrepare === id) return false;
+        // Prepared for the app's switch (make-before-break, nativePrepare): its streams stay. Only
+        // this page's own preparing counts: a page that replaced it while the app prepared
+        // (config.nativePrepare still names the video) has no hold or mute, and YouTube's start
+        // with sound would have played beside the app's player (review of release-final, 3).
+        if (nativePrep.id === id) return false;
         if (!pr.streamingData && !pr.adSlots && !pr.playerAds) return false;
         // How long YouTube would hold this video's bytes back after a fresh answer (a scheduled
         // pre-roll): the app's lead when the page prepares it later (nativePrerollWait).
@@ -1189,6 +1192,7 @@
         var at = Math.max(0, Number(startSec) || 0);
         var paused = play === false;
         var v = findVideo();
+        var prepSince = nativePrep.since;
         nativePrep.switched++;
         if (!paused) endHandoverPaused();
         endNativePrep(true);
@@ -1199,9 +1203,15 @@
         }
         // The point (pendingSeek, the user's seeks told apart), and the seek now if it is not there.
         handoverStarts(id, at);
+        var ownMedia = !!v && v.readyState >= 1 && !adActive && (holdsVideo(v, id) || lastLoadAt >= prepSince);
         if (v && Math.abs((v.currentTime || 0) - at) > NATIVE_SYNC_S) {
             try { v.currentTime = at; } catch (e) {}
         }
+        // Its media is there and at the point (or was just sought there): the pending seek counts
+        // as made, so applyPendingSeek does not seek it again. A page already within NATIVE_SYNC_S
+        // was sought anyway before (final check of 28 Dec 2026: 0.25-0.6 s of silence at every
+        // switch, 1-3 s when the point had passed the buffered part).
+        if (ownMedia && pendingSeek && pendingSeek.id === id) pendingSeek.applied = true;
         if (paused) {
             keepHandoverPaused(id);
         } else {
@@ -1215,6 +1225,16 @@
         id = String(id || '');
         if (!id || nativePrep.id !== id) return 'no';
         nativePrep.cancelled++;
+        if (config.nativeVideo === id) {
+            // The app's player plays on with it (offline, a cancelled preparing): this page's copy
+            // now has its streams, so it stays paused and silent (review of release-final, 6: a
+            // touch or a resync on the page would otherwise have played it with sound).
+            nativePrep.id = '';
+            var v = findVideo();
+            try { if (v) { v.muted = true; if (!v.paused) v.pause(); } } catch (e) {}
+            keepHandoverPaused(id);
+            return 'ok';
+        }
         endNativePrep(false);
         return 'ok';
     }
@@ -1248,6 +1268,8 @@
         var finish = function (how) {
             w.how = how;
             w.last = w.id;
+            // Selected here: the next video in this page must not keep them (captionsAfterHandover).
+            if (w.asked) captionsOffNext.id = w.id;
             w.id = '';
             if (w.asked && w.prefs) {
                 var keep = w.prefs;
@@ -1295,15 +1317,19 @@
         var v = e && e.target;
         if (!nativeHold.id || !v || v.tagName !== 'VIDEO') return;
         var now = Date.now();
-        if (now > nativeHold.until || currentVideoId() !== nativeHold.id) {
+        // The app's player plays this video (a preparing cancelled while it plays on): held for
+        // as long as that lasts, silent, and no touch on the page counts as its play.
+        var appPlays = !!config.nativeVideo && config.nativeVideo === nativeHold.id;
+        if ((now > nativeHold.until && !appPlays) || currentVideoId() !== nativeHold.id) {
             nativeHold.id = '';
             return;
         }
         // Muted while it prepares for the app's switch (no sound before the switch, ever).
         if (nativePrep.id === nativeHold.id) muteForPrep(v);
+        else if (appPlays) { try { v.muted = true; } catch (e2) {} }
         // (Not while it prepares: the app's player plays it then, and taps on the page around it
         // are not a play of this one.)
-        if (now - lastPointerAt < 1500 && nativePrep.id !== nativeHold.id) {
+        if (now - lastPointerAt < 1500 && nativePrep.id !== nativeHold.id && !appPlays) {
             // The user's own play on the page's player.
             nativeHold.id = '';
             userPaused = false;
@@ -1412,6 +1438,32 @@
         captionsChosenAt = Date.now();
         return 'ok';
     }
+    // m.youtube's player may keep a selected caption track in memory across in-page opens (as it
+    // keeps a dub's language; review of release-final, finding 4, not seen on a device): after
+    // captions were selected for a handed-over video, the next video this page shows has them
+    // turned off once, unless the viewer's saved choice is on (AGENTS "Captions only when
+    // chosen"). YouTube's saved keys are put back as they were.
+    var captionsOffNext = { id: '', done: 0 };
+    function captionsAfterHandover(e) {
+        var v = e && e.target;
+        if (!captionsOffNext.id || !v || v.tagName !== 'VIDEO') return;
+        var id = currentVideoId();
+        if (!id || id === captionsOffNext.id || isMusicSite()) return;
+        captionsOffNext.id = '';
+        if (captionsChosen()) return;
+        var p = hookedPlayer || findPlayer();
+        if (!p || typeof p.getOption !== 'function' || typeof p.setOption !== 'function') return;
+        var shown = null;
+        try { shown = p.getOption('captions', 'track'); } catch (e2) {}
+        if (!shown || !shown.languageCode) return;
+        var keep = captionPrefs();
+        try { p.setOption('captions', 'track', {}); } catch (e3) {}
+        restoreCaptionPrefs(keep);
+        captionsOffNext.done++;
+    }
+    document.addEventListener('loadedmetadata', captionsAfterHandover, true);
+    document.addEventListener('playing', captionsAfterHandover, true);
+
     function captionsChosen() {
         var now = Date.now();
         if (now - captionsChosenAt < 5000) return captionsChosenValue;
@@ -4828,7 +4880,9 @@
         // Only the video of a watch page (or a song): feed previews stay as YouTube started them.
         // A part SponsorBlock mutes (section 4) stays muted.
         // Nor a video prepared for the app's switch (nativePrepare): silent until the switch.
+        // Nor the page's copy of a video the app's player plays (config.nativeVideo).
         if (!video || adActive || userMuted || sponsorMute || resumeHush || nativePrep.id || isBrowsePage() || outsideWatchPage()) return;
+        if (config.nativeVideo && config.nativeVideo === currentVideoId()) return;
         if (!stillMuted(video)) return;
         // At most a few times per video, so the app never fights the page in a loop.
         var id = playingVideoId();
@@ -9815,7 +9869,8 @@
             take: { id: nativeTake.id, count: nativeTake.count },
             prep: { id: nativePrep.id, at: nativePrep.at, count: nativePrep.count, switched: nativePrep.switched, cancelled: nativePrep.cancelled,
                 muted: nativePrep.muted, waits: Object.assign({}, nativeWaits) },
-            captions: { id: captionsFor.id, last: captionsFor.last, how: captionsFor.how, tries: captionsFor.tries },
+            captions: { id: captionsFor.id, last: captionsFor.last, how: captionsFor.how, tries: captionsFor.tries,
+                offNext: captionsOffNext.id, offDone: captionsOffNext.done },
             seek: pendingSeek ? { id: pendingSeek.id, pos: pendingSeek.pos, applied: !!pendingSeek.applied } : null };
     };
 

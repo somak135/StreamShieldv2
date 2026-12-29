@@ -1584,6 +1584,66 @@ class NativePlayerTest {
         assertTrue(scripts().toString(), scripts().any { "nativeFallback(\"nativeVid01\"" in it })
     }
 
+    /**
+     * The production trigger: a player request refused for good (ChunkedStreamDataSource ->
+     * NativeStreamAddresses.refusedForGood -> onRefusedForGood) starts the page's preparing while
+     * the native player plays on (review of release-final, finding 5).
+     */
+    @Test
+    fun `prepared from a refused request`() {
+        NativeVideoPlayer.extractionForTests = { streams { emptyList() } }
+        val (_, c) = preparing()
+        try {
+            val book = prepared(c)
+            assertFalse(scripts().any { "nativePrepare(\"nativeVid01\"" in it })
+            book.refusedForGood(403)
+            settle({ scripts().any { "nativePrepare(\"nativeVid01\"" in it } }, maxMs = 2_000)
+            assertTrue(scripts().toString(), scripts().any { "nativePrepare(\"nativeVid01\", 42.000)" in it })
+            assertEquals("still native while the page prepares", "nativeVid01", c.nativeVideo.value)
+            assertFalse(scripts().any { "nativeFallback(" in it })
+        } finally {
+            served.countDown()
+            c.destroy()
+        }
+    }
+
+    /**
+     * Offline while the page prepares and is not ready (review of release-final, finding 2): the
+     * native player plays on (nothing switches to a page that cannot load, not even at the cap),
+     * and once its buffer ran out the video is handed over the old way, which waits for the
+     * network before the page is asked.
+     */
+    @Test
+    fun `prepared offline plays on, then waits for the network`() {
+        val (vm, c) = preparing()
+        assertTrue(NativeTestFallback.prepareHandler!!.invoke("HTTP 403"))
+        settle(maxMs = 100)
+        setOnline(vm, false)
+        advance(com.example.nativeplayer.NativeSwitchRule.CAP_MS + 1_000)
+        assertEquals("plays on natively", "nativeVid01", c.nativeVideo.value)
+        assertFalse(scripts().toString(), scripts().any { "nativeSwitch(" in it })
+        assertTrue("the page drops the preparing", scripts().any { "nativePrepareCancel(\"nativeVid01\")" in it })
+        assertNull("no longer preparing", player(c).preparing)
+    }
+
+    @Test
+    fun `prepared offline drained hands over when back online`() {
+        val (vm, c) = preparing()
+        assertTrue(NativeTestFallback.prepareHandler!!.invoke("HTTP 403"))
+        settle(maxMs = 100)
+        setOnline(vm, false)
+        nativePos = 44_000L
+        nativeWaiting = true
+        assertTrue(NativeTestFallback.handler!!.invoke("test: stall"))
+        settle(maxMs = 100)
+        assertFalse(scripts().toString(), scripts().any { "nativeSwitch(" in it })
+        assertFalse("not asked while offline", scripts().any { "nativeFallback(" in it })
+        setOnline(vm, true)
+        settle({ scripts().any { "nativeFallback(\"nativeVid01\"" in it } }, maxMs = 2_000)
+        assertTrue(scripts().toString(), scripts().any { "nativeFallback(\"nativeVid01\"" in it })
+        assertFalse(scripts().any { "nativeSwitch(" in it })
+    }
+
     /** Another video opened while the page prepares: the page is told, nothing switches. */
     @Test
     fun `prepare cancelled`() {

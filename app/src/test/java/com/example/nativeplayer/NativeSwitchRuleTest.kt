@@ -91,6 +91,19 @@ class NativeSwitchRuleTest {
     }
 
     @Test
+    fun offlineNeverSwitchesToAPageThatIsNotReady() {
+        // Not ready, the native player still has media: it plays on (and keeps the user's pause, play or seek).
+        assertEquals(Action.ABANDON, NativeSwitchRule.decide(Page.LOADING, 61_000L, 62_000L, 3_000L, false, false, false, online = false).action)
+        assertEquals(Action.ABANDON, NativeSwitchRule.decide(Page.STUCK, 61_000L, 62_000L, 3_000L, false, false, userActed = true, online = false).action)
+        assertEquals(Action.ABANDON, NativeSwitchRule.decide(Page.LOADING, 70_000L, 62_000L, NativeSwitchRule.CAP_MS, false, false, false, online = false).action)
+        // Its buffer ran out: today's hand-over, which waits for the network.
+        assertEquals(Action.HAND_OVER, NativeSwitchRule.decide(Page.LOADING, 61_000L, 62_000L, 3_000L, false, drained = true, userActed = false, online = false).action)
+        // Ready at the point: its media is there, the switch goes on as online.
+        assertEquals(Action.SWITCH_NOW, NativeSwitchRule.decide(Page.READY, 61_000L, 62_000L, 3_000L, false, drained = true, userActed = false, online = false).action)
+        assertEquals(Action.SWITCH, NativeSwitchRule.decide(Page.READY, 62_000L, 62_000L, 3_000L, false, false, false, online = false).action)
+    }
+
+    @Test
     fun anotherVideoOnThePageAbandons() {
         assertEquals(Action.ABANDON, NativeSwitchRule.decide(Page.GONE, 61_000L, 62_000L, 1_000L, false, drained = true, userActed = true).action)
         assertEquals(Page.READY, NativeSwitchRule.pageOf("ready"))

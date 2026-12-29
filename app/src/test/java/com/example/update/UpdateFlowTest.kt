@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Looper
 import android.provider.Settings
+import java.time.Duration
 import androidx.test.core.app.ApplicationProvider
 import com.example.ui.screens.appUpdateStatus
 import kotlinx.coroutines.CoroutineScope
@@ -175,6 +176,46 @@ class UpdateFlowTest {
         }
         updater.useBrowser()
         assertEquals(listOf(UpdateRule.STABLE_APK_URL), opened)
+    }
+
+    @Test
+    fun `a Google Play Protect block reported as aborted is not called a cancel`() {
+        val updater = installing()
+        // What Android 17 sent for "Harmful app blocked" (emulator, 28 Dec 2026).
+        answer(
+            PackageInstaller.STATUS_FAILURE_ABORTED,
+            message = "INSTALL_FAILED_VERIFICATION_FAILURE: Install not allowed for file:///data/app/vmdl178152269.tmp"
+        )
+        updater.state.value.let { s ->
+            assertFalse(s.installing)
+            assertEquals(UpdateProblem.INSTALL_FAILED, s.problem)
+            assertEquals(UpdateFallbackRule.STOPPED + ".", s.error)
+            assertTrue(s.offerBrowser)
+        }
+    }
+
+    @Test
+    fun `Android's confirmation left behind with Home is shown again when the app comes back`() {
+        val updater = installing()
+        val confirm = Intent("android.content.pm.action.CONFIRM_INSTALL")
+        answer(PackageInstaller.STATUS_PENDING_USER_ACTION, confirm = confirm)
+        assertEquals("android.content.pm.action.CONFIRM_INSTALL", shadowOf(app).nextStartedActivity?.action)
+        // Home on Android's screen, then FTATube from the launcher: the session still waits.
+        updater.onAppHidden()
+        updater.onAppShown()
+        assertNull("not at once: Android's answer to a cancel may still come", shadowOf(app).nextStartedActivity)
+        var again: Intent? = null
+        val end = System.currentTimeMillis() + 5000
+        while (again == null && System.currentTimeMillis() < end) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200))
+            Thread.sleep(20)
+            again = shadowOf(app).nextStartedActivity
+        }
+        assertEquals("android.content.pm.action.CONFIRM_INSTALL", again?.action)
+        assertTrue(updater.state.value.installing)
+        // A cancel there still ends it with Try again and the browser.
+        answer(PackageInstaller.STATUS_FAILURE_ABORTED)
+        assertEquals(UpdateProblem.CANCELLED, updater.state.value.problem)
     }
 
     @Test

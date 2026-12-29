@@ -32,9 +32,11 @@ enum class UpdateProblem {
 /**
  * What the update card says and offers when the in-app update stops (December 2026, the owner:
  * the update stays in the app, and the browser is the way out when the app cannot finish).
- * Every failure the browser could get past offers "Download in browser instead": Android's
- * installer then takes the APK the browser downloaded, and refuses one signed with another key
- * just as it would here. Not offered when the download is not FTATube's own ([UpdateProblem.NOT_OFFICIAL]:
+ * Every failure but two offers "Download in browser instead": Android's installer then takes the
+ * APK the browser downloaded, and refuses one signed with another key just as it would here. For
+ * some it cannot help (a Google Play Protect block is per file and is met again at Android's
+ * installer; no space stops that install too), but it does no harm and never loops.
+ * Not offered when the download is not FTATube's own ([UpdateProblem.NOT_OFFICIAL]:
  * the same file would come) or when no browser opened ([UpdateProblem.NO_BROWSER]). Pure, tested
  * without Android (UpdateFallbackTest).
  */
@@ -65,9 +67,13 @@ object UpdateFallbackRule {
      * Android's answer ([PackageInstaller.EXTRA_STATUS]) as a problem; null for an answer that is
      * not one (success, or the confirmation Android asks for, which [UpdateInstallReceiver] shows).
      */
-    fun problemOf(status: Int): UpdateProblem? = when (status) {
+    fun problemOf(status: Int, detail: String = ""): UpdateProblem? = when (status) {
         PackageInstaller.STATUS_SUCCESS, PackageInstaller.STATUS_PENDING_USER_ACTION -> null
-        PackageInstaller.STATUS_FAILURE_ABORTED -> UpdateProblem.CANCELLED
+        // Google Play Protect's "Harmful app blocked" comes as ABORTED too (28 Dec 2026, Android
+        // 17: "INSTALL_FAILED_VERIFICATION_FAILURE: Install not allowed ..."): not the person's
+        // cancel, and the card must say who stopped it.
+        PackageInstaller.STATUS_FAILURE_ABORTED ->
+            if (detail.contains(VERIFICATION_FAILURE)) UpdateProblem.INSTALL_FAILED else UpdateProblem.CANCELLED
         PackageInstaller.STATUS_FAILURE_STORAGE -> UpdateProblem.NO_SPACE
         // STATUS_FAILURE_BLOCKED (Google Play Protect, a device policy), CONFLICT, INCOMPATIBLE,
         // INVALID and plain FAILURE: Android refused it, whoever decided.
@@ -81,6 +87,9 @@ object UpdateFallbackRule {
     }
 
     private const val DETAIL_MAX = 60
+
+    /** Android's words when its package verifier (Google Play Protect) refused the install. */
+    private const val VERIFICATION_FAILURE = "INSTALL_FAILED_VERIFICATION_FAILURE"
 
     const val PERMISSION_OFF = "FTATube isn't allowed to install apps, so it can't install the update itself."
     const val PERMISSION_PAGE = "Android's settings didn't open. Allow FTATube to install apps there, then try again."

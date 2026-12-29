@@ -114,7 +114,13 @@ object NativeSwitchRule {
         SWITCH_NOW,
 
         /** The page shows another video: nothing to switch to (the native player plays on). */
-        ABANDON
+        ABANDON,
+
+        /**
+         * Today's hand-over at once, not to the prepared page: offline with the native buffer run
+         * out and the page not ready (its network wait, HandoverWaiting, then hands it over).
+         */
+        HAND_OVER
     }
 
     data class Decision(val action: Action, val why: String, val nextCheckMs: Long = CHECK_MS)
@@ -124,13 +130,21 @@ object NativeSwitchRule {
      * [atMs]: where the page waits; [sinceMs]: since the preparing began; [nativeWaiting]: the
      * native player waits for data; [drained]: its buffer ran out (a player error came);
      * [userActed]: the user paused, played or sought; [speed]: the playback speed (when to look
-     * again).
+     * again); [online]: Android reports a working network.
+     *
+     * Offline, a page that is not ready cannot become ready (review of release-final, finding 2:
+     * a switch to it left m.youtube on "An error occurred" for good, the 4702 problem the network
+     * wait was made for): the native player plays on from its buffer (ABANDON; a pause, play or
+     * seek stays with it too), and once that buffer ran out the video is handed over the old way
+     * (HAND_OVER), which waits for the network before the page is asked.
      */
     fun decide(
         page: Page, nativeMs: Long, atMs: Long, sinceMs: Long,
-        nativeWaiting: Boolean, drained: Boolean, userActed: Boolean, speed: Float = 1f
+        nativeWaiting: Boolean, drained: Boolean, userActed: Boolean, speed: Float = 1f, online: Boolean = true
     ): Decision = when {
         page == Page.GONE -> Decision(Action.ABANDON, "the page shows another video")
+        !online && page != Page.READY && drained && !userActed -> Decision(Action.HAND_OVER, "offline, the native buffer ran out, the page not ready")
+        !online && page != Page.READY -> Decision(Action.ABANDON, "offline, the page cannot load it")
         userActed -> Decision(Action.SWITCH_NOW, "the user's pause, play or seek")
         drained -> Decision(Action.SWITCH_NOW, "the native buffer ran out")
         sinceMs >= CAP_MS -> Decision(Action.SWITCH_NOW, "not ready after ${CAP_MS / 1000} s")
