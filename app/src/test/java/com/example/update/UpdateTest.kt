@@ -228,10 +228,12 @@ class UpdateTest {
     }
 
     @Test
-    fun `a waiting download says so, without buttons`() {
-        showYouTab(UpdateUiState(installedCode = 40, officialKey = true, latest = UpdateRule.parse(json(42)), progress = 0.1f, waiting = true))
-        compose.onNodeWithText(AppUpdater.WAITING_NOTE).assertIsDisplayed()
+    fun `a running download shows how far it got, without buttons`() {
+        // (Held back by Android's download manager it offers Cancel and the browser: below.)
+        showYouTab(UpdateUiState(installedCode = 40, officialKey = true, latest = UpdateRule.parse(json(42)), progress = 0.1f))
+        compose.onNodeWithText("Downloading… 10%").assertIsDisplayed()
         compose.onAllNodesWithTag("update_now").assertCountEquals(0)
+        compose.onAllNodesWithTag("update_cancel").assertCountEquals(0)
         compose.onAllNodesWithTag("update_browser").assertCountEquals(0)
     }
 

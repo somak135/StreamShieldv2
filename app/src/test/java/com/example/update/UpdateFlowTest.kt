@@ -291,8 +291,8 @@ class UpdateFlowTest {
         updater.update()
         waitUntil { downloads.entries.isNotEmpty() }
         updater.onAppHidden()
-        // One more fast look may still be under way.
-        Thread.sleep(200)
+        // A fast look already under way ends first (the main looper runs it).
+        waitUntil(400) { false }
         hold.countDown()
         waitUntil(1500) { updater.state.value.ready }
         assertFalse("hidden: not looked at again within the slow interval", updater.state.value.ready)
