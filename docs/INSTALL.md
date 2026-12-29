@@ -6,7 +6,8 @@ are in [BACKUP.md](BACKUP.md).
 
 ## Install
 
-FTATube needs Android 7.0 or newer.
+FTATube needs Android 7.0 or newer. It is tested on Android 13 and 17; older versions should
+work but are not tested.
 
 1. On your phone, tap
    [**Download StreamShield.apk**](https://github.com/somak135/StreamShieldv2/releases/latest/download/StreamShield.apk).
@@ -43,6 +44,8 @@ notification show how far it got), and the app checks it. Then the card says wha
   **FTATube-60.apk**), then **Continue** if Android warns about unknown apps, then **Update**. If
   Files opens somewhere else, go to **Download** first.
 - **Android 7:** tap **Install**, then **Install** in Android's screen.
+
+These steps were checked on Android 13 and 17; on Android 7 to 10 they are not tested.
 
 Android installs it over the app you have, and your library stays. The first time, Android
 asks you to allow **Files** (on Android 7, unknown sources) to install apps: turn on **Allow

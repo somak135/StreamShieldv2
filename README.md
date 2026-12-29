@@ -111,7 +111,8 @@ turn them on. [docs/PRIVACY.md](docs/PRIVACY.md) lists every server and what it 
 
 ## Install
 
-FTATube needs Android 7.0 or newer.
+FTATube needs Android 7.0 or newer. It is tested on Android 13 and 17; older versions should
+work but are not tested.
 
 1. On your phone, tap
    [**Download StreamShield.apk**](https://github.com/somak135/StreamShieldv2/releases/latest/download/StreamShield.apk)
