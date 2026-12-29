@@ -287,6 +287,8 @@ class BrowserController(
         var readyAt = 0L
         var pageMs = -1L
         var pageBufferedMs = -1L
+        /** Where the page's buffered range holding its time starts (shield.js `bs`; offline the switch needs the native position inside it). */
+        var pageStartMs = -1L
         var retargets = 0
         var moving = false
         /** The switch is under way (the native player copies its still, then stops): nothing more to decide. */
@@ -955,6 +957,7 @@ class BrowserController(
             prep.pageFrame = o?.optBoolean("f") == true
             prep.pageMs = if ((o?.optInt("rs") ?: 0) >= 1) o?.optDouble("t", -1.0)?.takeIf { it >= 0.0 && !it.isNaN() }?.let { (it * 1000).toLong() } ?: -1L else -1L
             prep.pageBufferedMs = o?.optDouble("be", -1.0)?.takeIf { it >= 0.0 && !it.isNaN() }?.let { (it * 1000).toLong() } ?: -1L
+            prep.pageStartMs = o?.optDouble("bs", -1.0)?.takeIf { it >= 0.0 && !it.isNaN() }?.let { (it * 1000).toLong() } ?: -1L
             if (prep.page == com.example.nativeplayer.NativeSwitchRule.Page.READY && prep.readyAt == 0L) {
                 prep.readyAt = SystemClock.elapsedRealtime()
             }
@@ -972,7 +975,7 @@ class BrowserController(
             nativeWaiting = inputs?.waiting ?: true, drained = (now != null && !user) || inputs == null,
             userActed = user, speed = inputs?.speed ?: 1f, online = viewModel.networkOnline.value,
             pageMs = prep.pageMs, pageBufferedMs = prep.pageBufferedMs, nativeBufferedMs = inputs?.bufferedMs ?: -1L,
-            retargets = prep.retargets
+            retargets = prep.retargets, pageStartMs = prep.pageStartMs
         )
         when (d.action) {
             com.example.nativeplayer.NativeSwitchRule.Action.HAND_OVER -> giveUpPrep(prep, d.why)
@@ -986,7 +989,7 @@ class BrowserController(
                 // before (the page, on another video, answers 'gone'). Else it plays on; a page
                 // still on this video (offline) drops the preparing and keeps its copy silent.
                 if (now != null && !user) giveUpPrep(prep, d.why) else {
-                    endPrep(d.why, tellPage = prep.page != com.example.nativeplayer.NativeSwitchRule.Page.GONE)
+                    endPrep(d.why, tellPage = prep.page != com.example.nativeplayer.NativeSwitchRule.Page.GONE, appPlaysOn = true)
                     native.cancelPrepare(d.why)
                 }
             }
@@ -1067,14 +1070,21 @@ class BrowserController(
         if (native.videoId == prep.videoId) native.abandonPrepare(why)
     }
 
-    /** The preparing ends ([tellPage]: the page drops it, the video stays paused there). */
-    private fun endPrep(why: String, tellPage: Boolean) {
+    /**
+     * The preparing ends ([tellPage]: the page drops it, the video stays paused there).
+     * [appPlaysOn]: the native player goes on playing that video (offline, ABANDON): the page's
+     * copy stays paused and silent for as long; else (the native video let go, another one
+     * opened) its sound goes back as it was. Said explicitly, not read from the page's config:
+     * [stopNative] tells the page before its config drops the native video (review of
+     * 5308de4..cb33eb7, finding 3: the let-go video was left muted).
+     */
+    private fun endPrep(why: String, tellPage: Boolean, appPlaysOn: Boolean = false) {
         val prep = nativePrep ?: return
         nativePrep = null
         mainHandler.removeCallbacks(prepCheck)
         _nativePrepare.value = ""
         android.util.Log.i("StreamShield", "Native video: ${prep.videoId} preparing ends ($why)")
-        if (tellPage && !destroyed) runPageCommand("nativePrepareCancel(${JSONObject.quote(prep.videoId)})")
+        if (tellPage && !destroyed) runPageCommand("nativePrepareCancel(${JSONObject.quote(prep.videoId)}, $appPlaysOn)")
     }
 
     /**

@@ -157,22 +157,66 @@ class NativeSwitchRuleTest {
         assertEquals(Action.ABANDON, NativeSwitchRule.decide(Page.LOADING, 70_000L, 62_000L, NativeSwitchRule.CAP_MS, false, false, false, online = false).action)
         // Its buffer ran out: today's hand-over, which waits for the network.
         assertEquals(Action.HAND_OVER, NativeSwitchRule.decide(Page.LOADING, 61_000L, 62_000L, 3_000L, false, drained = true, userActed = false, online = false).action)
-        // Ready at the point with its media buffered past the native position: the switch goes on as online.
+        // Ready with its range holding the native position and reaching past the native buffer
+        // (or the native player has nothing left): the switch goes on as online.
         assertEquals(Action.SWITCH_NOW, NativeSwitchRule.decide(Page.READY, 61_000L, 62_000L, 3_000L, false, drained = true, userActed = false,
-            online = false, pageMs = 62_000L, pageBufferedMs = 80_000L).action)
+            online = false, pageMs = 62_000L, pageBufferedMs = 80_000L, pageStartMs = 60_000L).action)
         assertEquals(Action.SWITCH, NativeSwitchRule.decide(Page.READY, 62_000L, 62_000L, 3_000L, false, false, false,
-            online = false, pageMs = 62_000L, pageBufferedMs = 80_000L).action)
+            online = false, pageMs = 62_000L, pageBufferedMs = 80_000L, nativeBufferedMs = 75_000L, pageStartMs = 61_900L).action)
         // Ready, but its buffer does not reach the native position (or is not known): it could only
         // seek into nothing offline, so it counts as not ready.
         assertEquals(Action.ABANDON, NativeSwitchRule.decide(Page.READY, 66_000L, 62_000L, 6_000L, false, false, false,
-            online = false, pageMs = 62_000L, pageBufferedMs = 66_500L, nativeBufferedMs = 90_000L).action)
+            online = false, pageMs = 62_000L, pageBufferedMs = 66_500L, nativeBufferedMs = 90_000L, pageStartMs = 60_000L).action)
         assertEquals(Action.HAND_OVER, NativeSwitchRule.decide(Page.READY, 66_000L, 62_000L, 6_000L, false, drained = true, userActed = false,
             online = false, pageMs = 62_000L).action)
-        // Ready late offline with its buffer far enough: moved inside that buffer only.
+        // Ready late offline with its range far enough: moved inside that range only.
         val moved = NativeSwitchRule.decide(Page.READY, 66_000L, 62_000L, 6_000L, false, false, false,
-            online = false, pageMs = 62_000L, pageBufferedMs = 69_000L, nativeBufferedMs = 90_000L)
+            online = false, pageMs = 62_000L, pageBufferedMs = 95_000L, nativeBufferedMs = 69_000L, pageStartMs = 60_000L)
         assertEquals(Action.RETARGET, moved.action)
         assertEquals(68_500L, moved.targetMs)
+    }
+
+    /**
+     * Review of 5308de4..cb33eb7, finding 1: offline, a ready page that holds less than the native
+     * player (prepared online at N+3 s with ~10 s buffered, the native player 40 s ahead) would
+     * play its short buffer and stall where the native player had 30 s more: the native player
+     * plays on. A page whose range starts ahead of the native position cannot be sought back
+     * there offline: waited for until the native position reaches it, never switched to on the
+     * user's pause or seek.
+     */
+    @Test
+    fun offlineSwitchesOnlyToAPageThatOutlastsTheNativePlayer() {
+        // Shorter than the native buffer: the native player plays on, at the point too.
+        val shorter = NativeSwitchRule.decide(Page.READY, 63_000L, 63_000L, 3_000L, false, false, false,
+            online = false, pageMs = 63_000L, pageBufferedMs = 73_000L, nativeBufferedMs = 100_000L, pageStartMs = 62_500L)
+        assertEquals(Action.ABANDON, shorter.action)
+        // The same page once the native player has nothing left: it plays what it holds.
+        assertEquals(Action.SWITCH_NOW, NativeSwitchRule.decide(Page.READY, 63_000L, 63_000L, 3_000L, true, false, false,
+            online = false, pageMs = 63_000L, pageBufferedMs = 73_000L, nativeBufferedMs = 63_000L, pageStartMs = 62_500L).action)
+        // Online nothing changes: it switches at the point.
+        assertEquals(Action.SWITCH, NativeSwitchRule.decide(Page.READY, 63_000L, 63_000L, 3_000L, false, false, false,
+            online = true, pageMs = 63_000L, pageBufferedMs = 73_000L, nativeBufferedMs = 100_000L, pageStartMs = 62_500L).action)
+
+        // Ready ahead (its range starts at 63 s, the native position 60 s): waited for, not sought back.
+        val ahead = NativeSwitchRule.decide(Page.READY, 60_000L, 63_000L, 3_000L, false, false, false,
+            online = false, pageMs = 63_000L, pageBufferedMs = 110_000L, nativeBufferedMs = 100_000L, pageStartMs = 63_000L)
+        assertEquals(Action.WAIT, ahead.action)
+        assertEquals(NativeSwitchRule.CHECK_MS, ahead.nextCheckMs)
+        // ... and the user's pause or seek there stays with the native player.
+        assertEquals(Action.ABANDON, NativeSwitchRule.decide(Page.READY, 60_000L, 63_000L, 3_000L, false, false, userActed = true,
+            online = false, pageMs = 63_000L, pageBufferedMs = 110_000L, nativeBufferedMs = 100_000L, pageStartMs = 63_000L).action)
+        // The native player waiting for data before the page's range: its own network wait.
+        assertEquals(Action.ABANDON, NativeSwitchRule.decide(Page.READY, 60_000L, 63_000L, 3_000L, true, false, false,
+            online = false, pageMs = 63_000L, pageBufferedMs = 110_000L, nativeBufferedMs = 60_000L, pageStartMs = 63_000L).action)
+        // Once the native position is in the range: the switch at the point.
+        assertEquals(Action.SWITCH, NativeSwitchRule.decide(Page.READY, 62_950L, 63_000L, 6_000L, false, false, false,
+            online = false, pageMs = 63_000L, pageBufferedMs = 110_000L, nativeBufferedMs = 100_000L, pageStartMs = 63_000L).action)
+        // The user's pause inside the range: switched (the page holds the place).
+        assertEquals(Action.SWITCH_NOW, NativeSwitchRule.decide(Page.READY, 64_000L, 63_000L, 6_000L, false, false, userActed = true,
+            online = false, pageMs = 63_000L, pageBufferedMs = 110_000L, nativeBufferedMs = 100_000L, pageStartMs = 63_000L).action)
+        // The range's start not reported: offline it never counts.
+        assertEquals(Action.ABANDON, NativeSwitchRule.decide(Page.READY, 63_000L, 63_000L, 3_000L, false, false, false,
+            online = false, pageMs = 63_000L, pageBufferedMs = 110_000L, nativeBufferedMs = 100_000L).action)
     }
 
     @Test

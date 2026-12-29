@@ -13,7 +13,9 @@ Every change to `main` is also published as the
   now always lets Android ask: tap **Update**, the app downloads the new version, and Android asks
   you to confirm it; your library stays. If the update cannot finish (installs not allowed, you
   cancelled, or Android or Play Protect stopped it), the card says why and offers **Try again**
-  and **Download in browser instead**.
+  and **Download in browser instead**. If you leave Android's question with the Home button, it
+  comes back when you return to the app (never twice on top of itself, and not after you
+  answered it).
 - **Play saved songs in the background (optional).** With the screen off, the next songs of
   YouTube Music's queue that **Keep next songs ready** has already saved play in the app's own
   player, in the same order, while YouTube Music's page rests. That uses less battery and data.
@@ -60,8 +62,10 @@ Every change to `main` is also published as the
   hour, videos start on YouTube's player for the next half hour instead of breaking a few seconds
   in. When YouTube stops the app's player while it still has some of the video loaded, the app's
   player now keeps playing while YouTube's player gets ready, and the switch happens at the same
-  moment of the video, without the silence of a few seconds it had (up to 5 seconds on videos
-  with an ad planned at the start). When the hand-over came because of captions, or captions were
+  moment of the video, with about a tenth of a second of silence instead of the few seconds it
+  had (up to 5 seconds on videos with an ad planned at the start). Without a connection it
+  switches only when YouTube's player has more of the video ready than the app's player, and if
+  you paused just before the switch, playing again starts where you paused. When the hand-over came because of captions, or captions were
   on in the app's player, YouTube's player shows captions for that video. It is an experiment and
   may not work on every video.
 

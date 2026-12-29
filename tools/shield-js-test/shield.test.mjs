@@ -9478,8 +9478,15 @@ console.log('Native video experiment (config.nativeVideo)');
             first = JSON.parse(s.nativePrepareState('abc123def45'));
         }
         const gone = s.nativeRetarget('otherVid001', 4);
+        // (Review of 5308de4..cb33eb7, 6: proven by the seek's own event, from a time away from 4 s.)
+        const before = v.currentTime;
+        let moveSeeks = 0;
+        const countMove = () => { moveSeeks++; };
+        v.addEventListener('seeking', countMove);
         const answer = s.nativeRetarget('abc123def45', 4);
-        const seekingAt = v.seeking || Math.abs(v.currentTime - 4) < 0.05;
+        await new Promise((res) => setTimeout(res, 50));
+        v.removeEventListener('seeking', countMove);
+        const seekingAt = before < 3 && moveSeeks >= 1 && Math.abs(v.currentTime - 4) < 0.1;
         // YouTube's own start meanwhile stays paused and silent.
         await v.play().catch(() => {});
         await new Promise((res) => setTimeout(res, 200));
@@ -9516,7 +9523,7 @@ console.log('Native video experiment (config.nativeVideo)');
         s.setConfig({ nativeVideo: 'abc123def45' });
         s.nativePrepare('abc123def45', 1);
         await new Promise((res) => setTimeout(res, 200));
-        const answer = s.nativePrepareCancel('abc123def45');
+        const answer = s.nativePrepareCancel('abc123def45', true);
         return { answer, muted: v.muted, paused: v.paused };
     });
     const vbox = await page.evaluate(() => { const b = document.querySelector('video').getBoundingClientRect(); return { x: b.left + 30, y: b.top + 30 }; });
@@ -9543,6 +9550,107 @@ console.log('Native video experiment (config.nativeVideo)');
     }, fresh('abc123def45', 30));
     check('make-before-break: config.nativePrepare alone does not keep the streams (a replaced page)',
         replaced.stripped && replaced.prep === '', replaced);
+
+    // The range holding its time, start and end (the app's offline switch needs the native
+    // position inside it; review of 5308de4..cb33eb7, finding 1).
+    const range = await page.evaluate(async () => {
+        const s = window.__streamShield;
+        const v = document.querySelector('video');
+        v.pause();
+        s.setConfig({ nativeVideo: 'abc123def45' });
+        s.nativePrepare('abc123def45', 2);
+        let st = {};
+        for (let i = 0; i < 20 && st.s !== 'ready'; i++) {
+            await new Promise((res) => setTimeout(res, 150));
+            st = JSON.parse(s.nativePrepareState('abc123def45'));
+        }
+        return st;
+    });
+    check('make-before-break: nativePrepareState reports the start of the buffered range too (bs <= t <= be)',
+        range.s === 'ready' && range.bs >= 0 && range.bs <= range.t && range.be >= range.t, range);
+
+    // The app lets the native video go while the page prepares (another video, a song): its
+    // config still names the video when the cancel comes, which now says the app does not play
+    // on: the sound goes back as it was (review of 5308de4..cb33eb7, finding 3: left muted).
+    const letGo = await page.evaluate(async () => {
+        const s = window.__streamShield;
+        const v = document.querySelector('video');
+        v.pause();
+        v.muted = false;
+        s.setConfig({ nativeVideo: 'abc123def45' });
+        s.nativePrepare('abc123def45', 1);
+        await new Promise((res) => setTimeout(res, 200));
+        const mutedWhilePrepared = v.muted;
+        const answer = s.nativePrepareCancel('abc123def45', false);
+        s.setConfig({ nativeVideo: '' });
+        return { mutedWhilePrepared, answer, muted: v.muted, calledOff: s.internals.nativeStrip().prep.calledOff };
+    });
+    check('make-before-break: a cancel for a let-go video puts its sound back even while the config still names it',
+        letGo.mutedWhilePrepared && letGo.answer === 'ok' && !letGo.muted && letGo.calledOff === '', letGo);
+
+    // A preparing called off offline whose copy never got its media (the hand-over tester: the
+    // later hand-over answered 'later' and the sound came 26 s after the network): loaded at the
+    // point. A copy with its media is left as it was ('later', resumed there).
+    const calledOff = await page.evaluate(async () => {
+        const s = window.__streamShield;
+        const v = document.querySelector('video');
+        window.__loads = [];
+        // A copy with its media: 'later', nothing loaded.
+        s.setConfig({ nativeVideo: 'abc123def45' });
+        s.nativePrepare('abc123def45', 1);
+        // Its fresh response (the clip's own length), as the page's load brings it.
+        JSON.parse(JSON.stringify({ responseContext: {}, playabilityStatus: { status: 'OK' }, streamingData: { adaptiveFormats: [{ itag: 248 }] },
+            videoDetails: { videoId: 'abc123def45', title: 'Prepared', author: 'A', lengthSeconds: String(Math.round(v.duration)) } }));
+        await new Promise((res) => setTimeout(res, 300));
+        s.nativePrepareCancel('abc123def45', true);
+        const loadsBefore = window.__loads.length;
+        const withMedia = s.nativeFallback('abc123def45', 1, true);
+        const loadsWithMedia = window.__loads.length - loadsBefore;
+        // A video whose copy never got anything (no answer came: no details, no media of it).
+        history.pushState({}, '', '/watch?v=noMedia0001');
+        s.setConfig({ nativeVideo: 'noMedia0001' });
+        const prep = s.nativePrepare('noMedia0001', 30);
+        const cancel = s.nativePrepareCancel('noMedia0001', true);
+        const mark = s.internals.nativeStrip().prep.calledOff;
+        window.__loads = [];
+        const answer = s.nativeFallback('noMedia0001', 41, true);
+        const out = { withMedia, loadsWithMedia, prep, cancel, mark, answer, loads: window.__loads.slice(),
+            info: s.internals.nativeStrip().prep, hold: s.internals.nativeStrip().hold };
+        history.pushState({}, '', '/watch?v=abc123def45');
+        return out;
+    });
+    check('make-before-break: a copy called off offline without its media is loaded at the point when handed over; one with media is not',
+        calledOff.withMedia === 'later' && calledOff.loadsWithMedia === 0 && calledOff.prep === 'ok' && calledOff.cancel === 'ok' &&
+        calledOff.mark === 'noMedia0001' && calledOff.answer === 'ok' && calledOff.loads.length === 1 &&
+        calledOff.loads[0].videoId === 'noMedia0001' && calledOff.loads[0].startSeconds === 41 &&
+        calledOff.info.calledOff === '' && calledOff.info.calledOffLoads === 1 && calledOff.hold.id === '', calledOff);
+
+    // The user's pause before the page was ready: its player loads it at the pause point, held
+    // paused (a seek of the <video> behind it left it seeking: Play took 8.5 s and started ~2 s past
+    // the pause, the hand-over tester, 28 Dec 2026).
+    const pausedEarly = await page.evaluate(async () => {
+        const s = window.__streamShield;
+        const v = document.querySelector('video');
+        // (Past the 1.5 s in which a play after a touch on the page counts as the user's; paused
+        // first, as the app's player was: the mock's loadVideoById plays the same element.)
+        await new Promise((res) => setTimeout(res, 1600));
+        v.pause();
+        history.pushState({}, '', '/watch?v=noMedia0002');
+        s.setConfig({ nativeVideo: 'noMedia0002' });
+        window.__loads = [];
+        s.nativePrepare('noMedia0002', 3.2);
+        const answer = s.nativeSwitch('noMedia0002', 1, false);
+        await v.play().catch(() => {});
+        await new Promise((res) => setTimeout(res, 300));
+        const out = { answer, loads: window.__loads.slice(), paused: v.paused, hold: s.internals.nativeStrip().hold,
+            seek: s.internals.nativeStrip().seek, switchLoads: s.internals.nativeStrip().prep.switchLoads };
+        history.pushState({}, '', '/watch?v=abc123def45');
+        return out;
+    });
+    check('make-before-break: a paused switch to a page not ready loads it at the pause point, held paused',
+        pausedEarly.answer === 'ok' && pausedEarly.loads.length === 2 && pausedEarly.loads[1].videoId === 'noMedia0002' &&
+        pausedEarly.loads[1].startSeconds === 1 && pausedEarly.paused && pausedEarly.hold.id === 'noMedia0002' &&
+        pausedEarly.switchLoads === 1 && pausedEarly.seek && pausedEarly.seek.pos === 1, pausedEarly);
     await context.close();
 }
 {
@@ -9600,6 +9708,39 @@ console.log('Native video experiment (config.nativeVideo)');
     check('captions handed over: the next video in the page has them turned off once, the saved choice kept',
         next.mark === 'abc123def45' && next.same === 0 && next.calls.length === 1 && next.calls[0] === 'captions track {}' &&
         next.after.offNext === '' && next.after.offDone === 1 && next.kept, next);
+    // Review of 5308de4..cb33eb7, finding 4: the handed-over video's own 'playing' just after the
+    // address moved does not use the mark up, and a track the player applies only after the next
+    // video's loadedmetadata is still turned off (looked at again).
+    const late = await page.evaluate(async () => {
+        const s = window.__streamShield;
+        const p = document.getElementById('movie_player');
+        const v = document.querySelector('video');
+        history.pushState({}, '', '/watch?v=abc123def45');
+        let shown = {};
+        const calls = [];
+        p.getOption = () => shown;
+        p.setOption = (m, k, val) => { calls.push(m + ' ' + k + ' ' + JSON.stringify(val)); shown = val; };
+        s.showCaptionsFor('abc123def45');
+        await new Promise((res) => setTimeout(res, 800));
+        const mark = s.internals.nativeStrip().captions.offNext;
+        calls.length = 0;
+        shown = { languageCode: 'en', kind: '' };
+        history.pushState({}, '', '/watch?v=thirdVid001');
+        // The old media's 'playing' in the in-page open's first moment: not the next video's.
+        v.dispatchEvent(new Event('playing'));
+        const afterOldPlaying = { calls: calls.length, mark: s.internals.nativeStrip().captions.offNext };
+        // The next video's media, its track applied a moment later.
+        shown = {};
+        v.dispatchEvent(new Event('loadedmetadata'));
+        const atLoad = calls.length;
+        await new Promise((res) => setTimeout(res, 300));
+        shown = { languageCode: 'en', kind: '' };
+        await new Promise((res) => setTimeout(res, 1200));
+        return { mark, afterOldPlaying, atLoad, calls, after: s.internals.nativeStrip().captions };
+    });
+    check('captions handed over: the old video\'s playing does not use the mark up; a track applied late is still turned off',
+        late.mark === 'abc123def45' && late.afterOldPlaying.calls === 0 && late.afterOldPlaying.mark === 'abc123def45' && late.atLoad === 0 &&
+        late.calls.length === 1 && late.calls[0] === 'captions track {}' && late.after.offNext === '' && late.after.offDone === 2, late);
     await context.close();
 }
 {

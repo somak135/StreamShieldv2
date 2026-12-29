@@ -42,8 +42,10 @@ import kotlin.math.abs
  * ([Action.RETARGET], at most [MAX_RETARGETS] times, only while the native buffer reaches there
  * and before [CAP_MS]): its seek then happens while the native player still plays, and the switch
  * needs none. Only when that is not possible does the switch seek the page as before. Offline the
- * page can seek only inside what it has buffered ([pageBufferedMs] in [decide]): a ready page whose
- * buffer does not reach the native position counts as not ready.
+ * page can play only what it has buffered (its range, `pageStartMs`..`pageBufferedMs` in [decide]):
+ * a ready page whose range does not hold the native position, or ends before the native buffer
+ * does, counts as not ready (review of 5308de4..cb33eb7, finding 1: it would have stalled offline
+ * where the native player still had media, or been sought back before what it holds).
  *
  * Pure, tested on the JVM (NativeSwitchRuleTest).
  */
@@ -173,16 +175,22 @@ object NativeSwitchRule {
      * error came); [userActed]: the user paused, played or sought; [speed]: the playback speed
      * (when to look again); [online]: Android reports a working network; [pageMs]: where the
      * page's player is (its media's time, -1 unknown); [pageBufferedMs]: the end of what it has
-     * buffered there (-1 unknown); [nativeBufferedMs]: the end of the native buffer (-1 unknown);
+     * buffered there (-1 unknown); [pageStartMs]: the start of that buffered range (-1 unknown);
+     * [nativeBufferedMs]: the end of the native buffer (-1 unknown);
      * [retargets]: how often the page was moved already.
      *
      * Offline, a page that is not ready cannot become ready (review of release-final, finding 2:
      * a switch to it left m.youtube on "An error occurred" for good, the 4702 problem the network
      * wait was made for): the native player plays on from its buffer (ABANDON; a pause, play or
      * seek stays with it too), and once that buffer ran out the video is handed over the old way
-     * (HAND_OVER), which waits for the network before the page is asked. A ready page whose
-     * buffer does not reach the native position ([PAGE_COVER_MS] past it) could only seek into
-     * nothing offline, and counts as not ready there.
+     * (HAND_OVER), which waits for the network before the page is asked. Offline a ready page
+     * counts only when its buffered range ([pageStartMs]..[pageBufferedMs]) holds the native
+     * position ([PAGE_COVER_MS] past it) and reaches at least as far as the native buffer
+     * ([nativeBufferedMs]), or the native player has nothing left ([drained], [nativeWaiting]):
+     * else it would play its shorter buffer and stall where the native player still had media,
+     * or be sought back before what it holds. A page ready ahead of the native position with such
+     * a buffer is waited for (the native position comes into its range), unless the user acted or
+     * the native player waits or ran out.
      *
      * Ready, the switch point is where the page waits ([pageMs], else [atMs]). The native position
      * past it by more than [SYNC_MS] (the page was ready late): [Action.RETARGET] to the native
@@ -194,15 +202,29 @@ object NativeSwitchRule {
     fun decide(
         page: Page, nativeMs: Long, atMs: Long, sinceMs: Long,
         nativeWaiting: Boolean, drained: Boolean, userActed: Boolean, speed: Float = 1f, online: Boolean = true,
-        pageMs: Long = -1L, pageBufferedMs: Long = -1L, nativeBufferedMs: Long = -1L, retargets: Int = 0
+        pageMs: Long = -1L, pageBufferedMs: Long = -1L, nativeBufferedMs: Long = -1L, retargets: Int = 0,
+        pageStartMs: Long = -1L
     ): Decision {
+        if (page == Page.GONE) return Decision(Action.ABANDON, "the page shows another video")
         // Offline, a ready page can only play what it holds.
-        val usable = page == Page.READY && (online || pageBufferedMs >= nativeMs + PAGE_COVER_MS)
+        if (!online) {
+            val ready = page == Page.READY && pageBufferedMs >= 0L
+            val outlasts = ready && (drained || nativeWaiting || (nativeBufferedMs >= 0L && pageBufferedMs >= nativeBufferedMs))
+            val covers = ready && pageBufferedMs >= nativeMs + PAGE_COVER_MS
+            val holds = covers && pageStartMs >= 0L && pageStartMs <= nativeMs + SYNC_MS
+            val ahead = ready && pageStartMs > nativeMs + SYNC_MS
+            when {
+                holds && outlasts -> Unit
+                ahead && outlasts && !userActed && !drained && !nativeWaiting -> {
+                    val left = ((pageStartMs - nativeMs) / speed.coerceAtLeast(0.1f)).toLong()
+                    return Decision(Action.WAIT, "offline, the page holds from ahead of the native position", left.coerceIn(20L, CHECK_MS))
+                }
+                drained && !userActed -> return Decision(Action.HAND_OVER, "offline, the native buffer ran out, the page cannot play there")
+                else -> return Decision(Action.ABANDON, if (ready) "offline, the page holds less than the native player" else "offline, the page cannot load it")
+            }
+        }
         val point = if (page == Page.READY && pageMs >= 0L) pageMs else atMs
         return when {
-            page == Page.GONE -> Decision(Action.ABANDON, "the page shows another video")
-            !online && !usable && drained && !userActed -> Decision(Action.HAND_OVER, "offline, the native buffer ran out, the page not ready")
-            !online && !usable -> Decision(Action.ABANDON, "offline, the page cannot load it")
             userActed -> Decision(Action.SWITCH_NOW, "the user's pause, play or seek")
             drained -> Decision(Action.SWITCH_NOW, "the native buffer ran out")
             sinceMs >= CAP_MS -> Decision(Action.SWITCH_NOW, "not ready after ${CAP_MS / 1000} s")

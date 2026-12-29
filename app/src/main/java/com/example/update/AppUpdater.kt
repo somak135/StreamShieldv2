@@ -164,6 +164,21 @@ class AppUpdater(
      */
     private var shownConfirm: Intent? = null
 
+    /**
+     * The app's window focus ([onWindowFocus]): Android's confirmation is a translucent dialog in
+     * another task, so the app is not stopped under it, but it has the focus. Shown again only
+     * when the app has had the focus for a while (no dialog above it: after the screen went off
+     * and on with the dialog up, a second one was stacked on it), and never once the person
+     * answered it (the focus came back to the app while it stayed in front: Update tapped, and a
+     * Play Protect scan or the install still running; a Cancel on a stale second dialog would
+     * have aborted an approved update). Review of 5308de4..cb33eb7, finding 2.
+     */
+    private var focused = true
+    private var focusSince = 0L
+    private var appShownAt = 0L
+    private var focusLostSinceConfirm = false
+    private var confirmAnswered = false
+
     private val _state = MutableStateFlow(
         UpdateUiState(
             installedCode = installedCode,
@@ -207,6 +222,9 @@ class AppUpdater(
             installFailures.collect { failure ->
                 if (failure != null) {
                     installFailures.value = null
+                    // Android may send one answer twice (a cancel, 4 ms apart, on the emulator):
+                    // only an install under way takes it.
+                    if (!_state.value.installing) return@collect
                     stopped(failure.problem, failure.detail)
                     // The channel changed while Android had the install: look at the new one.
                     if (lookAgain) {
@@ -452,6 +470,7 @@ class AppUpdater(
      */
     fun onAppShown() {
         visible = true
+        appShownAt = android.os.SystemClock.elapsedRealtime()
         // A notice past its last day goes (the app may have stayed open overnight).
         val notice = pickNotice()
         if (notice != _state.value.notice) _state.update { it.copy(notice = notice) }
@@ -481,7 +500,7 @@ class AppUpdater(
                 val gone = info.isSuccess && info.getOrNull() == null
                 if (gone) {
                     stopped(UpdateProblem.NO_ANSWER)
-                } else if (info.isSuccess && fresh == null && visible && confirmShownAt == shownAt) {
+                } else if (info.isSuccess && fresh == null && visible && confirmShownAt == shownAt && mayShowAgain()) {
                     // Still waiting, and no new confirmation came: Android's screen went behind
                     // the app. Show it again rather than leave the card spinning.
                     shownConfirm?.let { showConfirmation(it) }
@@ -496,6 +515,30 @@ class AppUpdater(
         if (_state.value.needsPermission) leftForPermission = true
     }
 
+    /**
+     * The app's window gained or lost the focus (MainActivity). The focus coming back while the
+     * app stayed in front, after Android's confirmation had taken it, is the person's answer to
+     * it; the focus coming back as the app itself comes back ([FOCUS_ON_SHOW_MS] after
+     * [onAppShown]: Home, then the launcher) is not.
+     */
+    fun onWindowFocus(hasFocus: Boolean) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!hasFocus) {
+            focused = false
+            if (shownConfirm != null) focusLostSinceConfirm = true
+            return
+        }
+        if (!focused && shownConfirm != null && focusLostSinceConfirm && visible && now - appShownAt > FOCUS_ON_SHOW_MS) {
+            confirmAnswered = true
+        }
+        focused = true
+        focusSince = now
+    }
+
+    /** Android's confirmation may be shown again: not answered, and no dialog above the app for a while. */
+    private fun mayShowAgain(): Boolean =
+        !confirmAnswered && focused && android.os.SystemClock.elapsedRealtime() - focusSince >= FOCUS_HELD_MS
+
     /** Shows Android's confirmation ([UpdateInstallReceiver] passed it on). */
     private fun showConfirmation(confirm: Intent) {
         confirmations.value = null
@@ -503,6 +546,8 @@ class AppUpdater(
             context.startActivity(Intent(confirm).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             confirmShownAt = System.currentTimeMillis()
             shownConfirm = confirm
+            focusLostSinceConfirm = false
+            confirmAnswered = false
         } catch (e: Exception) {
             android.util.Log.w("StreamShield", "Update: Android's confirmation didn't open: ${e.javaClass.simpleName}")
             runCatching { if (sessionId >= 0) context.packageManager.packageInstaller.abandonSession(sessionId) }
@@ -675,6 +720,12 @@ class AppUpdater(
         private const val NOTIFICATION_ID = 7301
         /** How long after coming back a silent install session is looked at ([onAppShown]). */
         private const val SESSION_LOOK_MS = 3000L
+
+        /** The focus coming back within this of [onAppShown] is the app coming back, not an answer to Android's confirmation (ms). */
+        private const val FOCUS_ON_SHOW_MS = 1500L
+
+        /** Android's confirmation is shown again only after the app has held the focus this long (ms). */
+        private const val FOCUS_HELD_MS = 1500L
         /** "FTATube updated" only shortly after an install started from the app. */
         private const val UPDATED_NOTICE_WINDOW_MS = 15 * 60 * 1000L
         /** ... or within a day of a download handed to the browser (installed when the person gets to it). */

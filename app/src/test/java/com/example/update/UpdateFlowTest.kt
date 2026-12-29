@@ -200,22 +200,79 @@ class UpdateFlowTest {
         val confirm = Intent("android.content.pm.action.CONFIRM_INSTALL")
         answer(PackageInstaller.STATUS_PENDING_USER_ACTION, confirm = confirm)
         assertEquals("android.content.pm.action.CONFIRM_INSTALL", shadowOf(app).nextStartedActivity?.action)
-        // Home on Android's screen, then FTATube from the launcher: the session still waits.
+        // Android's dialog takes the focus; Home on it, then FTATube from the launcher (the focus
+        // back as the app comes back): the session still waits.
+        updater.onWindowFocus(false)
         updater.onAppHidden()
         updater.onAppShown()
+        updater.onWindowFocus(true)
         assertNull("not at once: Android's answer to a cancel may still come", shadowOf(app).nextStartedActivity)
-        var again: Intent? = null
-        val end = System.currentTimeMillis() + 5000
-        while (again == null && System.currentTimeMillis() < end) {
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200))
-            Thread.sleep(20)
-            again = shadowOf(app).nextStartedActivity
-        }
-        assertEquals("android.content.pm.action.CONFIRM_INSTALL", again?.action)
+        assertEquals("android.content.pm.action.CONFIRM_INSTALL", startedWithin(5000)?.action)
         assertTrue(updater.state.value.installing)
         // A cancel there still ends it with Try again and the browser.
         answer(PackageInstaller.STATUS_FAILURE_ABORTED)
         assertEquals(UpdateProblem.CANCELLED, updater.state.value.problem)
+    }
+
+    /**
+     * Review of 5308de4..cb33eb7, finding 2: the screen off and on with Android's dialog still up
+     * (the app stopped and started under it, the dialog keeps the focus): no second dialog on it.
+     */
+    @Test
+    fun `Android's confirmation still up after the screen went off is not stacked`() {
+        val updater = installing()
+        answer(PackageInstaller.STATUS_PENDING_USER_ACTION, confirm = Intent("android.content.pm.action.CONFIRM_INSTALL"))
+        assertEquals("android.content.pm.action.CONFIRM_INSTALL", shadowOf(app).nextStartedActivity?.action)
+        updater.onWindowFocus(false)
+        updater.onAppHidden()
+        updater.onAppShown()
+        assertNull("the dialog above keeps the focus: not shown again", startedWithin(4500))
+        assertTrue(updater.state.value.installing)
+    }
+
+    /**
+     * Update tapped in Android's dialog (the focus back to the app while it stayed in front), then
+     * Home and back while Android installs or Play Protect scans: the answered dialog is not shown
+     * again (a Cancel on it would have aborted the approved update).
+     */
+    @Test
+    fun `an answered confirmation is not shown again`() {
+        val updater = installing()
+        answer(PackageInstaller.STATUS_PENDING_USER_ACTION, confirm = Intent("android.content.pm.action.CONFIRM_INSTALL"))
+        assertEquals("android.content.pm.action.CONFIRM_INSTALL", shadowOf(app).nextStartedActivity?.action)
+        updater.onWindowFocus(false)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(2_000))
+        updater.onWindowFocus(true)
+        updater.onAppHidden()
+        updater.onWindowFocus(false)
+        updater.onAppShown()
+        updater.onWindowFocus(true)
+        assertNull(startedWithin(4500))
+        assertTrue(updater.state.value.installing)
+    }
+
+    /** Android's answer sent twice (a cancel, seen 4 ms apart), or a stale one: only an install under way takes it. */
+    @Test
+    fun `an answer while nothing installs is dropped`() {
+        val updater = installing()
+        answer(PackageInstaller.STATUS_FAILURE_ABORTED)
+        assertEquals(UpdateProblem.CANCELLED, updater.state.value.problem)
+        answer(PackageInstaller.STATUS_FAILURE_BLOCKED, message = "INSTALL_FAILED_VERIFICATION_FAILURE")
+        assertEquals("the second answer changes nothing", UpdateProblem.CANCELLED, updater.state.value.problem)
+        assertEquals(UpdateFallbackRule.CANCELLED, updater.state.value.error)
+    }
+
+    /** The next activity Android was asked to start within [ms] of the app's clock, or null. */
+    private fun startedWithin(ms: Long): Intent? {
+        var started: Intent? = null
+        var waited = 0L
+        while (started == null && waited < ms) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200))
+            Thread.sleep(20)
+            waited += 200
+            started = shadowOf(app).nextStartedActivity
+        }
+        return started
     }
 
     @Test

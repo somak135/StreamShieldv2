@@ -1178,7 +1178,16 @@ installs on a phone over USB.
   (`installFailures`). Coming back to the app 3 s later with the session gone is `NO_ANSWER`;
   with the session still there and no new confirmation (the person left Android's screen with
   Home, it stays only in Recents) the kept confirmation (`shownConfirm`) is shown again, or the
-  card spun with no way out (review of release-final, finding 1; `UpdateFlowTest`). **Fallback** (`UpdateFallbackRule`, its KDoc is the rule; the owner's principle:
+  card spun with no way out (review of release-final, finding 1; `UpdateFlowTest`; on the
+  emulator it came back 2.7 s after the launcher tap). Only when no dialog is above the app
+  (`onWindowFocus` from MainActivity: the app has held the focus 1.5 s, `FOCUS_HELD_MS`;
+  Android's confirmation is a translucent dialog in another task, so the screen off and on with it
+  up stops and starts the app under it, and a second dialog was stacked on it) and never once
+  answered (the focus came back to the app while it stayed in front, more than 1.5 s after it was
+  shown, `FOCUS_ON_SHOW_MS`: Update tapped, Android installing or Play Protect scanning; Cancel on
+  a stale second dialog would have aborted the approved session, AOSP `setPermissionsResult`).
+  Review of 5308de4..cb33eb7, finding 2. Android may send one answer twice (a cancel, 4 ms
+  apart): a failure is taken only while an install is under way. **Fallback** (`UpdateFallbackRule`, its KDoc is the rule; the owner's principle:
   the update stays in the app, the browser is the way out): installs not allowed, the
   confirmation cancelled (STATUS_FAILURE_ABORTED: "The update was cancelled."), any other refusal
   ("Android or Google Play Protect stopped the update", with Android's words when short; also
@@ -1217,6 +1226,20 @@ installs on a phone over USB.
   fallback already in the card. Only a system-installer install with "Scan app" gives a verdict
   for a file Google has not seen (`adb install` of a new file is allowed unscanned); the logcat
   lines are Finsky's `VerifyApps: ... response=`, `overallScanResult` and `JIT scan response`.
+  **Second round (28 Dec 2026, evening): fast or debug does not decide it.** The release-final
+  code (2046057, the permission without the silent call) re-signed with a throwaway key and
+  scanned on Android 13: the R8 fast build (not debuggable, 5.4 MB) was blocked
+  (POTENTIALLY_UNWANTED, generic_malware), the debug build of the same code (28.6 MB) scanned
+  SAFE; the round before, a debug build with the official key (new-5502) was blocked on Android 17
+  (and Android 13 then applied the cached block unscanned). Same permissions, same sources: the
+  verdict is per file and cannot be predicted from build type or key. Earlier fast builds without
+  the release-final additions (H, H', H-e2e with the official key through the app's Update)
+  scanned SAFE; what in release-final tips it was not isolated (next step: fast builds bisecting
+  H..release-final; candidates the native hand-over code and the browser fallback's
+  DownloadManager / ACTION_VIEW code). Not tested: the in-app route with the official key for the
+  release-final code (the update tester's 5503 → 5504 fast builds reached Android's "Update this
+  app?" dialog and its re-show after Home, but Update was not tapped, so no scan ran). A published
+  file may therefore still be blocked; the card's "Download in browser instead" stays the way out.
 - **Updates only for the official key** (December 2026). `AppSigning.OFFICIAL_CERT_SHA256` is the
   SHA-256 of the shared signing certificate (public); the "Build APK" workflow's
   `SIGNING_CERT_SHA256` must be the same value (its "Check the signing key" step stops a build in
@@ -2259,27 +2282,44 @@ installs on a phone over USB.
     for data while the page is ready, the user paused / played / sought (the native player's
     `play`/`pause`/`seekTo` and Media3's own pause: `notifyPrepareUserAction`), or after 20 s
     (`CAP_MS`); 'gone' (another video on the page) ends the preparing and the native player plays
-    on. **Offline** (`decide(online = false)`) a page that is not ready, or ready but with its
-    buffer (`be`) not reaching 1 s past the native position (`PAGE_COVER_MS`; it could only seek
-    into nothing; a move offline stays inside that buffer too), is never switched to (it
-    could not load, and m.youtube stayed on "An error occurred", the 4702 problem): the preparing
-    ends (`nativePrepareCancel`) and the native player plays on from its buffer, keeping the
-    user's pause, play or seek; once that buffer ran out it is `HAND_OVER` (`giveUpPrep` →
-    today's hand-over, which waits for the network before the page is asked). Then `NativeVideoPlayer.switchOut`: the still is copied only if the page has drawn no frame
+    on. **Offline** (`decide(online = false)`) a page counts only when it is ready, its buffered
+    range holding its time (`bs`..`be` from `nativePrepareState`) holds the native position (start
+    at most 0.3 s after it, end 1 s past it, `PAGE_COVER_MS`) and reaches at least as far as the
+    native buffer (or the native player has nothing left: its buffer ran out, it waits for data);
+    a move offline stays inside that range too. A page ready *ahead* with such a range is waited
+    for until the native position reaches its start (not on the user's pause or seek, nor while
+    the native player waits). Anything else is never switched to (not ready: it could not load,
+    and m.youtube stayed on "An error occurred", the 4702 problem; ready but shorter than the
+    native buffer: it would play its few seconds and stall where the native player had more, or
+    be sought back before what it holds; review of 5308de4..cb33eb7, finding 1): the preparing
+    ends (`nativePrepareCancel(id, true)`) and the native player plays on from its buffer,
+    keeping the user's pause, play or seek; once that buffer ran out it is `HAND_OVER`
+    (`giveUpPrep` → today's hand-over, which waits for the network before the page is asked).
+    Such a copy may never have got its media (the network went first): the later `nativeFallback`
+    then `loadVideoById`s it at the point (`nativeCalledOff`, `copyHasMedia`; answered 'later' it
+    was left to YouTube's own retry, sound 26 s after the network came back instead of ~5 s, the
+    hand-over tester's o2 run). Then `NativeVideoPlayer.switchOut`: the still is copied only if the page has drawn no frame
     of it yet, the native player stops (silent first: never two sounds), and
     `nativeFellBack(..., switchAtMs)` does the usual bookkeeping (fallback memory, the 30-min
     refusal pause and the 2 h bot-check pause still count; `NativeHandover`, `holdForPlayerSwitch`,
     `wakePage`) and calls `nativeSwitch(id, at, play)`: the page seeks to the native position (ms)
     if more than 0.3 s away, unmutes (not if the user muted, nor inside a SponsorBlock mute part)
-    and plays, or stays paused (paused stays paused); a page whose media is already within 0.3 s
+    and plays, or stays paused (paused stays paused; **paused before the page was ready** (not
+    readyState >= 3 with its own media, or still seeking: the user's pause 0.7 s after the trigger)
+    its player `loadVideoById`s it at the pause point, held paused, instead of a seek of the
+    `<video>` behind YouTube's starting player, which sat "seeking" through the pause, and Play
+    then took 8.5-9 s and started at the prepared point, ~2 s past the pause; hand-over tester,
+    28 Dec 2026; `internals.nativeStrip().prep.switchLoads`); a page whose media is already within 0.3 s
     is not sought again by its `pendingSeek` (marked applied: every switch sought before, 0.25-0.6 s
     of silence with the page ready there, final check of 28 Dec 2026); 'ok' starts the handover watch, anything else
     today's `nativeFallback` path. A `nativeFallback` of a video prepared there switches the same
     way (no second load). The page told nothing more (another video opened: `stopNative`) gets
-    `nativePrepareCancel` (stays paused, its sound as before; while config.nativeVideo still names
-    it, the app's player playing on, it stays muted and held paused for as long as that lasts, no
-    touch exception, and section 4's `ensureSound` never unmutes the page's copy of the app's
-    native video). The page answering 'no' / 'gone' to
+    `nativePrepareCancel(id, false)` (stays paused, its sound as before); only the app's own
+    `nativePrepareCancel(id, true)` (offline, ABANDON: its player plays on) keeps it muted and held
+    paused for as long as config.nativeVideo names it, no touch exception, and section 4's
+    `ensureSound` never unmutes the page's copy of the app's native video. Said by the app, not
+    read from the config: `stopNative` cancels before its config drops the video, and the let-go
+    video was left muted (review of 5308de4..cb33eb7, finding 3). The page answering 'no' / 'gone' to
     `nativePrepare`, or too little buffered by then: today's hand-over at once (`abandonPrepare`).
     Counted once, at the preparing's start ("fell back: X ... the page prepares while this plays
     on"); logcat "the page's player prepares at Ns", "the page's player moves to Ns (...)",
@@ -2288,8 +2328,14 @@ installs on a phone over USB.
     `internals.nativeStrip().prep` (`moves` this preparing, `moved` in all). Measured on the
     emulator before the moves and the new leads (build 5501): 0.35-0.8 s without a pre-roll,
     0.7 / 3.1 / 1.3 s on dQw4w9WgXcQ with one (the two long ones ready late); expected now the
-    page's play start without a seek (~0.3-0.5 s on the emulator, not measured yet). A hidden
-    page (screen off) did get its paused video ready (1.0 s in that check).
+    page's play start without a seek. Measured after the moves (hand-over tester, 28 Dec 2026,
+    build 5505 on Test_Phone_C, a fake HTTP 410 at ~1:30; gap = native AudioTrack stop to the
+    page's time moving unmuted): 0.09-0.15 s without a pre-roll (3 runs), 0.09-0.14 s on
+    dQw4w9WgXcQ with one (4 runs), 0.07-0.16 s minimized and with the screen off; no overlap, no
+    rewind, no black frame, the session PLAYING throughout, no error overlay. A hidden page
+    (screen off) did get its paused video ready (1.0 s in that check). Left: during a paused
+    switch to a page not ready the session position flickered (0, 60000, 97054 ms, then right;
+    seen before the load-at-the-pause fix, not checked since).
   - **No network is not a fallback** (`NativeNetworkRule`, 4702 test: a fallback while offline
     left m.youtube's player on "An error occurred" for good, or played from 0:02 instead of 3:07
     once the network was back). A network error (not an HTTP status) while `NetworkMonitor` is
@@ -2470,7 +2516,11 @@ installs on a phone over USB.
     back as they were right after and 1.5 s later (`captionPrefs` / `restoreCaptionPrefs`), so
     later videos start as the app decides. The player may also keep the track in memory across
     in-page opens (not seen on a device): the next video the page shows has it turned off once
-    (`captionsAfterHandover`, `setOption('captions', 'track', {})`) unless the saved choice is on. Checked on the live m.youtube.com (28 Dec 2026,
+    (`captionsAfterHandover`, `setOption('captions', 'track', {})`) unless the saved choice is on;
+    only the next video's own media counts (its `loadedmetadata` after the address moved: the
+    handed-over video's `playing` in an in-page open's first ~5 ms is not it), and the mark is used
+    up only once it acted, or 8 s after that media came with no track shown (looked at again at 1,
+    3 and 6 s: the player may apply a remembered track late; review of 5308de4..cb33eb7, 4). Checked on the live m.youtube.com (28 Dec 2026,
     Playwright, Pixel 7 profile, signed out): after `loadVideoById` that call selects the track
     (`getOption` follows) and saves "on" in `yt-player-caption-persistence` (hence the put-back);
     `toggleSubtitlesOn()` selects without saving. Not seen: the text itself, YouTube answered the

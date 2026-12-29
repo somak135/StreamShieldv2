@@ -1439,8 +1439,8 @@ class NativePlayerTest {
     private var nativeWaiting = false
 
     /** The page's answer to nativePrepareState. */
-    private fun prepSays(s: String, t: Double = 0.0, f: Boolean = false, be: Double = -1.0) {
-        val json = JSONObject().put("s", s).put("t", t).put("rs", if (s == "ready") 4 else 0).put("f", f).put("be", be).toString()
+    private fun prepSays(s: String, t: Double = 0.0, f: Boolean = false, be: Double = -1.0, bs: Double = -1.0) {
+        val json = JSONObject().put("s", s).put("t", t).put("rs", if (s == "ready") 4 else 0).put("f", f).put("be", be).put("bs", bs).toString()
         AnsweringWebView.answers["nativePrepareState("] = { JSONObject.quote(json) }
     }
 
@@ -1707,8 +1707,43 @@ class NativePlayerTest {
         advance(com.example.nativeplayer.NativeSwitchRule.CAP_MS + 1_000)
         assertEquals("plays on natively", "nativeVid01", c.nativeVideo.value)
         assertFalse(scripts().toString(), scripts().any { "nativeSwitch(" in it })
-        assertTrue("the page drops the preparing", scripts().any { "nativePrepareCancel(\"nativeVid01\")" in it })
+        assertTrue("the page drops the preparing", scripts().any { "nativePrepareCancel(\"nativeVid01\", true)" in it })
         assertNull("no longer preparing", player(c).preparing)
+    }
+
+    /**
+     * Review of 5308de4..cb33eb7, finding 1: offline, a page ready at the point whose buffered
+     * range ends before the native buffer does is not switched to (it would stall where the
+     * native player still had media): the native player plays on and the page keeps its copy
+     * silent. One that outlasts it is switched to, at the point.
+     */
+    @Test
+    fun `prepared offline page shorter than native`() {
+        nativeBuffered = 90_000L
+        val (vm, c) = preparing()
+        assertTrue(NativeTestFallback.prepareHandler!!.invoke("HTTP 403"))
+        settle(maxMs = 100)
+        setOnline(vm, false)
+        nativePos = 43_000L
+        prepSays("ready", 43.0, be = 53.0, bs = 42.5)
+        advance(600)
+        assertEquals("plays on natively", "nativeVid01", c.nativeVideo.value)
+        assertFalse(scripts().toString(), scripts().any { "nativeSwitch(" in it })
+        assertTrue(scripts().toString(), scripts().any { "nativePrepareCancel(\"nativeVid01\", true)" in it })
+    }
+
+    @Test
+    fun `prepared offline page outlasting native switches`() {
+        nativeBuffered = 50_000L
+        val (vm, c) = preparing()
+        assertTrue(NativeTestFallback.prepareHandler!!.invoke("HTTP 403"))
+        settle(maxMs = 100)
+        setOnline(vm, false)
+        nativePos = 43_000L
+        prepSays("ready", 43.0, be = 60.0, bs = 42.5)
+        advance(600)
+        assertNull(c.nativeVideo.value)
+        assertTrue(scripts().toString(), scripts().any { "nativeSwitch(\"nativeVid01\", 43.000, true)" in it })
     }
 
     @Test
@@ -1737,7 +1772,7 @@ class NativePlayerTest {
         settle(maxMs = 100)
         c.open("https://m.youtube.com/watch?v=otherVid001")
         settle(maxMs = 100)
-        assertTrue(scripts().toString(), scripts().any { "nativePrepareCancel(\"nativeVid01\")" in it })
+        assertTrue(scripts().toString(), scripts().any { "nativePrepareCancel(\"nativeVid01\", false)" in it })
         prepSays("ready", 42.0)
         nativePos = 43_000L
         advance(1_000)
