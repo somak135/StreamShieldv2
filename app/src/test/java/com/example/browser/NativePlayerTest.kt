@@ -1551,7 +1551,7 @@ class NativePlayerTest {
         assertNull(c.nativeVideo.value)
         val switches = scripts().filter { "nativeSwitch(" in it }
         assertEquals(switches.toString(), 1, switches.size)
-        assertTrue(switches.first(), "nativeSwitch(\"nativeVid01\", 48.310, true, " in switches.first())
+        assertTrue(switches.first(), "nativeSwitch(\"nativeVid01\", 48.310, true, true)" in switches.first())
         assertEquals(1, scripts().count { "nativeRetarget(" in it })
         assertFalse("no second load", scripts().any { "nativeFallback(" in it })
     }
@@ -1578,7 +1578,7 @@ class NativePlayerTest {
         advance(600)
         assertNull("moves spent: switched", c.nativeVideo.value)
         assertEquals(2, scripts().count { "nativeRetarget(" in it })
-        assertTrue(scripts().toString(), scripts().any { "nativeSwitch(\"nativeVid01\", 53.500, true, " in it })
+        assertTrue(scripts().toString(), scripts().any { "nativeSwitch(\"nativeVid01\", 53.500, true, true)" in it })
     }
 
     /** A page that cannot move (no media of it yet: 'no'): the next look switches, with its seek. */
@@ -1596,7 +1596,7 @@ class NativePlayerTest {
         nativePos = 44_800L
         advance(600)
         assertNull(c.nativeVideo.value)
-        assertTrue(scripts().toString(), scripts().any { "nativeSwitch(\"nativeVid01\", 44.800, true, " in it })
+        assertTrue(scripts().toString(), scripts().any { "nativeSwitch(\"nativeVid01\", 44.800, true, true)" in it })
     }
 
     /** The user's pause while the page prepares: the switch now, paused (paused stays paused). */
@@ -1608,7 +1608,7 @@ class NativePlayerTest {
         c.pause()
         settle(maxMs = 100)
         assertNull(c.nativeVideo.value)
-        assertTrue(scripts().toString(), scripts().any { "nativeSwitch(\"nativeVid01\", 40.000, false, " in it })
+        assertTrue(scripts().toString(), scripts().any { "nativeSwitch(\"nativeVid01\", 40.000, false, true)" in it })
         assertFalse(scripts().any { "nativeFallback(" in it })
     }
 
@@ -1624,7 +1624,7 @@ class NativePlayerTest {
         assertTrue(NativeTestFallback.handler!!.invoke("test: stall"))
         settle(maxMs = 100)
         assertNull(c.nativeVideo.value)
-        assertTrue(scripts().toString(), scripts().any { "nativeSwitch(\"nativeVid01\", 44.000, true, " in it })
+        assertTrue(scripts().toString(), scripts().any { "nativeSwitch(\"nativeVid01\", 44.000, true, true)" in it })
         assertFalse(scripts().any { "nativeFallback(" in it })
     }
 

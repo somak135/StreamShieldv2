@@ -1285,9 +1285,11 @@
         // nothing and would leave YouTube's error until the network is back. A broken copy
         // (YouTube's error, or no media of it long after the preparing began: the network went
         // first, H1) is loaded at the point too, playing or paused, rather than sought on an empty
-        // player and left silent until the hand-over watch's 8 s "stuck" reload.
+        // player and left silent until the hand-over watch's 8 s "stuck" reload. A copy ready here
+        // is never broken, even with YouTube's error from the stripped page still drawn over it: a
+        // load would throw its buffer away (review of e2449e4, finding 5).
         var offline = online === false || navigator.onLine === false;
-        var broken = playerErrorShown() || (!ownMedia && Date.now() - prepSince > NATIVE_PREP_STALE_MS);
+        var broken = !readyHere && (playerErrorShown() || (!ownMedia && Date.now() - prepSince > NATIVE_PREP_STALE_MS));
         var loadHere = (paused && !readyHere && !(offline && ownMedia)) || (broken && !offline);
         var player = hookedPlayer || findPlayer();
         if (loadHere && player && typeof player.loadVideoById === 'function') {
