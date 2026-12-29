@@ -1070,6 +1070,11 @@
     var nativeCalledOffLoads = 0;
     // Paused switches to a page not ready, loaded again at the point (nativeSwitch).
     var nativeSwitchLoads = 0;
+    // ... of which broken copies (YouTube's error, or no media long after the preparing began).
+    var nativeSwitchBrokenLoads = 0;
+    // YouTube holds a fresh answer's bytes back at most PREROLL_MAX_WAIT_MS (8 s): a copy with no
+    // media of the video this long after the preparing began is not coming by itself.
+    var NATIVE_PREP_STALE_MS = 12000;
     var NATIVE_SYNC_S = 0.3;
     var NATIVE_READY_NEAR_S = 1.5;
     // YouTube's hold-back after a fresh answer that scheduled a pre-roll, as Flow's PrerollWait
@@ -1244,7 +1249,9 @@
         }
     }
 
-    function nativeSwitch(id, startSec, play) {
+    // [online]: the app's NetworkMonitor (false: no network; a load then throws away what is
+    // buffered here and leaves YouTube's error until it comes back).
+    function nativeSwitch(id, startSec, play, online) {
         id = String(id || '');
         if (!id || isMusicSite() || currentVideoId() !== id) {
             if (nativePrep.id === id) endNativePrep(false);
@@ -1274,12 +1281,22 @@
         // pause, and Play then took 8.5-9 s and started at the prepared point, ~2 s past the
         // user's pause (the hand-over tester, 28 Dec 2026). Its player loads it at the point
         // instead, held paused as any paused hand-over is.
+        // Offline, a copy with its media is only sought (review of 8656fd0, H2): a load could fetch
+        // nothing and would leave YouTube's error until the network is back. A broken copy
+        // (YouTube's error, or no media of it long after the preparing began: the network went
+        // first, H1) is loaded at the point too, playing or paused, rather than sought on an empty
+        // player and left silent until the hand-over watch's 8 s "stuck" reload.
+        var offline = online === false || navigator.onLine === false;
+        var broken = playerErrorShown() || (!ownMedia && Date.now() - prepSince > NATIVE_PREP_STALE_MS);
+        var loadHere = (paused && !readyHere && !(offline && ownMedia)) || (broken && !offline);
         var player = hookedPlayer || findPlayer();
-        if (paused && !readyHere && player && typeof player.loadVideoById === 'function') {
-            keepHandoverPaused(id);
+        if (loadHere && player && typeof player.loadVideoById === 'function') {
+            if (paused) keepHandoverPaused(id);
+            else userPaused = false;
             try {
                 player.loadVideoById({ videoId: id, startSeconds: at });
                 nativeSwitchLoads++;
+                if (broken) nativeSwitchBrokenLoads++;
                 return 'ok';
             } catch (e) {}
         }
@@ -9984,7 +10001,7 @@
             take: { id: nativeTake.id, count: nativeTake.count },
             prep: { id: nativePrep.id, at: nativePrep.at, count: nativePrep.count, switched: nativePrep.switched, cancelled: nativePrep.cancelled,
                 muted: nativePrep.muted, moves: nativePrep.moves, moved: nativePrep.moved, waits: Object.assign({}, nativeWaits),
-                calledOff: nativeCalledOff, calledOffLoads: nativeCalledOffLoads, switchLoads: nativeSwitchLoads },
+                calledOff: nativeCalledOff, calledOffLoads: nativeCalledOffLoads, switchLoads: nativeSwitchLoads, brokenLoads: nativeSwitchBrokenLoads },
             captions: { id: captionsFor.id, last: captionsFor.last, how: captionsFor.how, tries: captionsFor.tries,
                 offNext: captionsOffNext.id, offDone: captionsOffNext.done },
             seek: pendingSeek ? { id: pendingSeek.id, pos: pendingSeek.pos, applied: !!pendingSeek.applied } : null };
@@ -10102,9 +10119,9 @@
             return nativePrepareState(id);
         },
         // The switch: the app's player has stopped; this one plays from startSec ([play] false:
-        // stays paused), with sound. 'ok', 'gone', 'no' (nothing prepared here).
-        nativeSwitch: function (id, startSec, play) {
-            return nativeSwitch(id, startSec, play);
+        // stays paused), with sound; [online] false: the network is gone. 'ok', 'gone', 'no' (nothing prepared here).
+        nativeSwitch: function (id, startSec, play, online) {
+            return nativeSwitch(id, startSec, play, online);
         },
         // The prepared video moves to startSec (the page got ready after the app's position had
         // passed the point): 'ok', 'gone', 'no'.
