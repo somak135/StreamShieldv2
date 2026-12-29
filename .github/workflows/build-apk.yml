@@ -138,12 +138,13 @@ jobs:
           cp app/build/outputs/apk/fast/app-fast.apk dist/StreamShield.apk
 
       # Google Play Protect blocked new builds as a "Harmful app" (28 Dec 2026, AGENTS.md "In-app
-      # updates"): what it judges harmful is an app that may install apps (REQUEST_INSTALL_PACKAGES,
-      # which the in-app update needs) AND installs its update without asking the user
-      # (UPDATE_PACKAGES_WITHOUT_USER_ACTION with setRequireUserAction(USER_ACTION_NOT_REQUIRED)).
-      # Without the silent install the same app scanned safe. So Android must always ask: a build
-      # that holds that permission (a library's manifest can add it too) or whose code asks for
-      # the silent install stops here and is not published.
+      # updates"): every fresh build holding REQUEST_INSTALL_PACKAGES with the silent install, and
+      # 2 of 3 fresh files even where Android always asked; every build without an install
+      # permission scanned safe. So the app holds none: Android's DownloadManager downloads the
+      # update, and the Files app starts the installer
+      # (update/AppUpdater.kt). A build that holds an install permission (a library's manifest can
+      # add one; the app's manifest removes them) or whose code asks for the silent install stops
+      # here and is not published.
       - name: Check the permissions
         run: |
           aapt2=""
@@ -161,9 +162,9 @@ jobs:
             echo "::error::aapt2 listed no permissions for the APK."
             exit 1
           fi
-          bad=$(printf '%s\n' "$perms" | grep -oE "android\.permission\.(UPDATE_PACKAGES_WITHOUT_USER_ACTION|REQUEST_DELETE_PACKAGES)" | sort -u | tr '\n' ' ')
+          bad=$(printf '%s\n' "$perms" | grep -oE "android\.permission\.(REQUEST_INSTALL_PACKAGES|UPDATE_PACKAGES_WITHOUT_USER_ACTION|REQUEST_DELETE_PACKAGES)" | sort -u | tr '\n' ' ')
           if [ -n "$bad" ]; then
-            echo "::error::The APK asks for $bad. With the install permission, Google Play Protect blocks such builds as harmful; Android must always ask before the update (update/AppUpdater.kt). Nothing is published."
+            echo "::error::The APK asks for $bad. Google Play Protect blocks such builds as harmful; the update needs no install permission (update/AppUpdater.kt). Nothing is published."
             exit 1
           fi
           # The silent install in code (comments left out: KDoc and // lines, and the rest of a

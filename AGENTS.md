@@ -1157,95 +1157,105 @@ installs on a phone over USB.
   app kept it for every video (found 2026-12-23). `shield.js` (`holdTouch`) does not adopt a rate
   change while a finger is on the player, and a cancelled touch there puts `config.speed` back.
 - **In-app updates** (`update/`; December 2026, owner's request: an Update button that downloads
-  and installs; since 28 Dec 2026 Android always asks, the owner's decision). The "Build APK"
-  workflow publishes `version.json` next to StreamShield.apk on the "latest" pre-release and on
-  each version tag's release (run number = versionCode, commit, its first line, APK size and
-  SHA-256), and skips pushes that only change `*.md` / `docs/`, so a phone is never offered the
-  same app. `UpdateRule` looks once a day (Settings → About & updates → Check for updates) and only
-  in builds from GitHub (versionCode > 1; PC and AI Studio builds are 1). Update
-  (`AppUpdater.update`) downloads to `cacheDir/update`, checks size and SHA-256 and the signer
-  (`AppSigning.apkIsOfficial`), and hands the APK to a `PackageInstaller` session with
-  `REQUEST_INSTALL_PACKAGES` and **no** `setRequireUserAction`: Android asks every time ("Do you
-  want to update this app?" on Android 12+, "Do you want to install an update to this existing
-  application?" before). The first time Android's "Install unknown apps" page opens
-  (`needsPermission`); back with it allowed the update goes on (`onAppShown`), back without it
-  (the app was hidden in between, `onAppHidden`) the card offers the browser. The session's
-  answer comes to `UpdateInstallReceiver`: STATUS_PENDING_USER_ACTION's confirmation is passed to
-  the updater (`confirmations`) and shown while the app is in front, or when it comes back (a
-  start from the background is refused on Android 10+; with no screen of the app in the process
-  the receiver tries to start it itself, which Android 10+ refuses silently, so that rare case
-  leaves the session waiting and the next Update downloads again); failures go to the card
-  (`installFailures`). Coming back to the app 3 s later with the session gone is `NO_ANSWER`;
-  with the session still there and no new confirmation (the person left Android's screen with
-  Home, it stays only in Recents) the kept confirmation (`shownConfirm`) is shown again, or the
-  card spun with no way out (review of release-final, finding 1; `UpdateFlowTest`; on the
-  emulator it came back 2.7 s after the launcher tap). Only when no dialog is above the app
-  (`onWindowFocus` from MainActivity: the app has held the focus 1.5 s, `FOCUS_HELD_MS`;
-  Android's confirmation is a translucent dialog in another task, so the screen off and on with it
-  up stops and starts the app under it, and a second dialog was stacked on it) and never once
-  answered (the focus came back to the app while it stayed in front, more than 1.5 s after it was
-  shown, `FOCUS_ON_SHOW_MS`: Update tapped, Android installing or Play Protect scanning; Cancel on
-  a stale second dialog would have aborted the approved session, AOSP `setPermissionsResult`).
-  Review of 5308de4..cb33eb7, finding 2. Android may send one answer twice (a cancel, 4 ms
-  apart): a failure is taken only while an install is under way. **Fallback** (`UpdateFallbackRule`, its KDoc is the rule; the owner's principle:
-  the update stays in the app, the browser is the way out): installs not allowed, the
-  confirmation cancelled (STATUS_FAILURE_ABORTED: "The update was cancelled."), any other refusal
-  ("Android or Google Play Protect stopped the update", with Android's words when short; also
-  STATUS_FAILURE_BLOCKED, and an ABORTED whose message names `INSTALL_FAILED_VERIFICATION_FAILURE`:
-  Android 17 reports Play Protect's "Harmful app blocked" that way, `problemOf(status, detail)`), no space, no confirmation screen, a failed or mismatched download:
-  the card (You tab, and About & updates' version row) says why and offers Try again and
-  "Download in browser instead" (`useBrowser`: `UpdateRule.apkUrl` in the default browser,
-  `openInBrowser` through the manifest's `<queries>`, so the GitHub app does not take it; then
-  `BROWSER_HINT`). Not offered for a download signed with another key (`NOT_OFFICIAL`) or when no
-  browser opened. Before Update the card says "Android will ask you to confirm the update."
-  (`ASKS_NOTE`), while Android has it `CONFIRM_HINT`. `PackageReplacedReceiver` posts "FTATube
-  updated" within 15 min of an in-app install or a day of a browser download; a short note
-  ("updated to version N") replaces it when the app is up already (`uiStarted`). To test on the
-  emulator, install a PC build made with `-PversionCode=<lower than GitHub's>` (or
-  `-PupdateBaseUrl`, see Update channels); the in-app install needs Android's "Install unknown
-  apps" allowed for the app once.
-  **Play Protect (28 Dec 2026).** Google Play Protect blocked new files as a "Harmful app"
-  (`JIT scan response: {"verdict":"POTENTIALLY_UNWANTED", ... "threatType":"generic_malware"}`)
-  when they held `REQUEST_INSTALL_PACKAGES` *and* the silent install
-  (`setRequireUserAction(USER_ACTION_NOT_REQUIRED)` with `UPDATE_PACKAGES_WITHOUT_USER_ACTION`),
-  which the app used from build 40 to 58. Measured on Google Play emulator images (Android 13 and
-  17, no account), each APK a file Google had not seen, installed with "Scan app": on the 39-58
-  version ladder, 41-57 kept the safe verdicts they got when first judged (verdicts are kept per
-  file hash), 40 and 58 were blocked when judged now, and so was a fresh rebuild of 57's code;
-  two fresh keys were blocked the same way; the same app with the permission kept and the silent
-  call (and `UPDATE_PACKAGES_WITHOUT_USER_ACTION`) removed scanned SAFE 4 of 4 times, also with the
-  official key through the app's own Update ("Allow from this source" once, Android's "Do you
-  want to update this app?", then "App scan recommended" → Scan app → "This app looks safe" →
-  installed). So never bring `setRequireUserAction(USER_ACTION_NOT_REQUIRED)` or
-  `UPDATE_PACKAGES_WITHOUT_USER_ACTION` back: the workflow's "Check the permissions" step fails a
-  build whose APK (`aapt2 dump permissions`) holds `UPDATE_PACKAGES_WITHOUT_USER_ACTION` or
-  `REQUEST_DELETE_PACKAGES`, or whose `app/src/main` code (comments left out) names
-  `USER_ACTION_NOT_REQUIRED` / `setRequireUserAction`, and `UpdateNoSilentInstallTest` /
-  `UpdateSafetyTest` check the source and the merged manifest. Google's judgement is a learned
-  model that changed once that week: if new builds are blocked again, the browser download is the
-  fallback already in the card. Only a system-installer install with "Scan app" gives a verdict
-  for a file Google has not seen (`adb install` of a new file is allowed unscanned); the logcat
-  lines are Finsky's `VerifyApps: ... response=`, `overallScanResult` and `JIT scan response`.
-  **Second round (28 Dec 2026, evening): fast or debug does not decide it.** The release-final
-  code (2046057, the permission without the silent call) re-signed with a throwaway key and
-  scanned on Android 13: the R8 fast build (not debuggable, 5.4 MB) was blocked
-  (POTENTIALLY_UNWANTED, generic_malware), the debug build of the same code (28.6 MB) scanned
-  SAFE; the round before, a debug build with the official key (new-5502) was blocked on Android 17
-  (and Android 13 then applied the cached block unscanned). Same permissions, same sources: the
-  verdict is per file and cannot be predicted from build type or key. Earlier fast builds without
-  the release-final additions (H, H', H-e2e with the official key through the app's Update)
-  scanned SAFE; what in release-final tips it was not isolated (next step: fast builds bisecting
-  H..release-final; candidates the native hand-over code and the browser fallback's
-  DownloadManager / ACTION_VIEW code). Not tested: the in-app route with the official key for the
-  release-final code (the update tester's 5503 → 5504 fast builds reached Android's "Update this
-  app?" dialog and its re-show after Home, but Update was not tapped, so no scan ran). A published
-  file may therefore still be blocked; the card's "Download in browser instead" stays the way out.
+  and installs; since 28 Dec 2026 **without any install permission**, the owner's wish "keep the
+  update inside the app (no browser) and not show that warning"). The "Build APK" workflow
+  publishes `version.json` next to StreamShield.apk on the "latest" pre-release and on each version
+  tag's release (run number = versionCode, commit, its first line, APK size and SHA-256), and
+  skips pushes that only change `*.md` / `docs/`, so a phone is never offered the same app.
+  `UpdateRule` looks once a day (Settings → About & updates → Check for updates) and only in builds
+  from GitHub (versionCode > 1; PC and AI Studio builds are 1).
+  - **The download.** Update (`AppUpdater.update`) hands the channel's APK address to Android's
+    DownloadManager (`SystemUpdateDownloads`; GitHub's redirect is followed, title "FTATube N",
+    mime `application/vnd.android.package-archive`) and follows it once a second while it runs
+    (`POLL_MS`, nothing polls otherwise): progress on the card, "The download waits for a
+    connection…" while DownloadManager pauses it. Where it goes (`UpdateInstallRule.destination`):
+    Android 10+ the public Download folder (`setDestinationInExternalPublicDir`: no storage
+    permission from Android 10, and Files shows it under Download); Android 7-9 the app's own `Android/data/<package>/files/
+    Download` (`setDestinationInExternalFilesDir`: the public folder needs WRITE_EXTERNAL_STORAGE
+    there; Files still shows Android/data before Android 11). Finished, the file is copied through
+    `openDownloadedFile` into `cacheDir/update` (deleted after) and checked: size, SHA-256 and the
+    signer (`AppSigning.apkIsOfficial`); a bad one is removed with `DownloadManager.remove` and the
+    card says why (`MISMATCH` looks at the version again). The id, build, channel, "checked" and
+    file name are in the `app_update` preferences (`download_*`), so a download that went on with
+    the app closed is followed or ready at the next start (`resume`), Update for a build already
+    downloaded and checked reuses it, a ready file deleted meanwhile turns the card back to Update
+    (`onAppShown`, or Open Files downloads it again), and a download of an installed or replaced build,
+    or of a channel left, is removed. `PackageReplacedReceiver` removes the download after the
+    update.
+  - **The install** (`UpdateInstallRule`, its KDoc is the rule; `InstallRoute`). The app may not
+    start Android's installer itself: `InstallStart` refuses an install asked by a uid that does
+    not declare REQUEST_INSTALL_PACKAGES. **Android's Downloads screen and its "Download complete"
+    notification do not help either**: the Downloads provider passes the app that made the
+    download as the asker (`EXTRA_ORIGINATING_UID`), and the install is refused without a word
+    (logcat `Requesting uid <FTATube's uid> needs to declare permission
+    android.permission.REQUEST_INSTALL_PACKAGES`). Seen on Android 13 (experiments E1, E2) and on
+    Android 17 (28 Dec 2026, Medium_Phone_API_37.0, Google's package installer PIA V2: the
+    Downloads screen listed the download as "FTATube 9002", and both its tap and the notification's
+    tap were refused), although AOSP's Android 14+ `InstallStart` code takes the caller's uid
+    (web.md 4.1 expected that route to work from Android 14; it does not on Google's build). What
+    works on every version from 8 (checked on Android 13 and 17 with this code, Play images): the
+    Files app opened at the folder **by storage path** ("Open Files": `ACTION_VIEW` of the
+    ExternalStorageProvider document `primary:Download`, `MIME_TYPE_DIR`; it opened straight at
+    Download on both; else the storage root, else `CATEGORY_APP_FILES`). Files (DocumentsUI,
+    MANAGE_DOCUMENTS) starts the installer as itself: Android's "unknown apps" warning (Continue),
+    then "Update this app?"; the first time Android asks to allow Files as a source. So on Android
+    8+ the card says "Downloaded. Tap Open Files, then FTATube-N.apk in Download, then Update."
+    (`readyNote`), and DownloadManager's notification shows only while it runs
+    (`VISIBILITY_VISIBLE`, `notifyWhenDone` false: its "complete" tap installs nothing). Android 7
+    has no per-app permission: Install opens the file itself (`ACTION_VIEW` of
+    `getUriForDownloadedFile`), and the completion notification stays. Nothing opens by itself.
+    Testing note: Android 17's DownloadManager could not reach the PC at `10.0.2.2` (connect
+    timeout, the app itself could: local-network limits on the system downloader), so test builds
+    for this use `-PupdateBaseUrl=http://127.0.0.1:<port>` with `adb reverse tcp:<port>
+    tcp:<port>`.
+  - **Fallback** (`UpdateFallbackRule`, its KDoc is the rule): a failed, cancelled (removed from
+    its notification) or mismatched download, no space, no storage, Android's download manager
+    off (`NO_DOWNLOADER`), Files not opening (`NO_INSTALL_SCREEN`): the card (You
+    tab, and About & updates' version row) says why and offers Try again and "Download in browser
+    instead" (`useBrowser`: `UpdateRule.apkUrl` in the default browser, `openInBrowser` through the
+    manifest's `<queries>`, so the GitHub app does not take it; then `BROWSER_HINT`). The browser
+    link also stays beside a ready download (the person's choice). Not offered for a download
+    signed with another key (`NOT_OFFICIAL`) or when no browser opened. Before Update the card says
+    how this phone installs it (`beforeNote`). `PackageReplacedReceiver` posts "FTATube updated"
+    within a day of a download made ready or handed to the browser; a short note ("updated to
+    version N") replaces it when the app is up already (`uiStarted`). To test on the emulator,
+    install a PC build made with `-PversionCode=<lower than GitHub's>` (or `-PupdateBaseUrl`, see
+    Update channels).
+  - **Why no install permission: Google Play Protect (28 Dec 2026).** Play Protect blocked new
+    files as a "Harmful app" (`JIT scan response: {"verdict":"POTENTIALLY_UNWANTED", ...
+    "threatType":"generic_malware"}`). Measured on Google Play emulator images (Android 13 and 17,
+    no account), each APK a file Google had not seen, installed with "Scan app" (verdicts are kept
+    per file hash and shared by every device once given): with REQUEST_INSTALL_PACKAGES *and* the
+    silent install (`setRequireUserAction(USER_ACTION_NOT_REQUIRED)` +
+    `UPDATE_PACKAGES_WITHOUT_USER_ACTION`, builds 40-58), blocked every time (8+ files, any key; 41-57
+    keep the safe verdicts they got when first judged, a fresh rebuild of 57's code was blocked).
+    With the permission and no silent call: SAFE for several files (G, G4, H, H', H-e2e with the
+    official key and older code, the release-final debug build re-signed), but BLOCKED for 2 of 3
+    fresh files of the release-final code (new-5502, official key, debug; rf-fast-named-8010, fast),
+    so not predictable from build type or key. **Without any install permission: SAFE every time**,
+    also with the official key (E2b), and in every public report (about 10 other GitHub projects
+    removed the permission to get rid of the same warning; ZEROCHILL found its DownloadManager-only
+    build "safe" with its production key while its PackageInstaller updater, even with user
+    confirmation, was blocked). So the manifest removes REQUEST_INSTALL_PACKAGES,
+    UPDATE_PACKAGES_WITHOUT_USER_ACTION and REQUEST_DELETE_PACKAGES (`tools:node="remove"`, also
+    against a library's manifest), there is no PackageInstaller session code and no
+    `UpdateInstallReceiver`; the workflow's "Check the permissions" step fails a build whose APK
+    (`aapt2 dump permissions`, which must list INTERNET or the step fails too) holds any of the
+    three, or whose `app/src/main` code (comments left out) names `USER_ACTION_NOT_REQUIRED` /
+    `setRequireUserAction`; `UpdateNoInstallPermissionTest` (source manifest and code) and
+    `UpdateSafetyTest` (merged manifest) check the same. Never bring them back. Phones on builds
+    56-58 update through their silent updater (they still hold the permission): it installs a
+    permission-free file Google knows as safe without any dialog; Play Protect judges the new file,
+    not the old app. Only a system-installer install with "Scan app" gives a verdict for a file
+    Google has not seen (`adb install` of a new file is allowed unscanned); the logcat lines are
+    Finsky's `VerifyApps: ... response=`, `overallScanResult` and `JIT scan response`.
 - **Updates only for the official key** (December 2026). `AppSigning.OFFICIAL_CERT_SHA256` is the
   SHA-256 of the shared signing certificate (public); the "Build APK" workflow's
   `SIGNING_CERT_SHA256` must be the same value (its "Check the signing key" step stops a build in
   this repository signed with anything else). An update is offered only when the installed copy
   is officially signed (`officialKey == true`; null means "not known yet", so nothing is offered),
-  and the downloaded APK's signer is checked before installing. Read the downloaded file's
+  and the downloaded APK's signer is checked before the card offers to install it (a file signed
+  otherwise is removed from the phone). Read the downloaded file's
   signers with `GET_SIGNING_CERTIFICATES | GET_SIGNATURES` (`archiveFlags`): Android 9, 10 and
   the first Android 13 release read an archive's certificates only with `GET_SIGNATURES`, and
   the other flag alone refused every genuine update there. "Download in browser instead" leaves
@@ -1267,12 +1277,13 @@ installs on a phone over USB.
   newest test build ("Check that the tag holds the newest test build"): tag the tip of `main`, and
   push only the tag (the workflow creates the release; one made on GitHub's page first makes it
   fail). The last build seen and "Later" are kept per channel; switching during a download stops
-  it and nothing is installed; a switch checks the new channel at
-  once (a download already handed to Android or the browser is left to it). Diagnostics' Copy and
+  it and removes it, as it removes a finished one of the channel left; a switch checks the new
+  channel at once (a download handed to the browser is left to it). Diagnostics' Copy and
   crash reports carry an `Updates:` line. To test, `-PupdateBaseUrl=http://10.0.2.2:<port>`
   (debug or `-PwebviewDebug=true` builds only; published builds read GitHub) reads
-  `<base>/stable/…` and `<base>/nightly/…`; the in-app install needs Android's "Install unknown
-  apps" allowed for the app once ("Download in browser instead" opens `<base>/<channel>/StreamShield.apk`).
+  `<base>/stable/…` and `<base>/nightly/…` (DownloadManager fetches `<base>/<channel>/StreamShield.apk`
+  under the app's network security config, which allows 10.0.2.2 over http in test builds; "Download
+  in browser instead" opens the same address).
 - **Crash reports stay on the phone** (`diagnostics/CrashReports.kt`). The handler is set in
   `StreamShieldApplication.attachBaseContext` (content providers and WorkManager start before
   `onCreate`), chains to the previous handler, and writes at most the last 3 reports to

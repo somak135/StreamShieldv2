@@ -570,17 +570,20 @@ class SettingsScreenTest {
         compose.onNodeWithTag("setting_update_action").performClick()
         assertEquals(1, updates)
         compose.onAllNodesWithTag("setting_update_browser").assertCountEquals(0)
-        // Downloading, then Android asks: no buttons meanwhile.
+        // Downloading: no buttons meanwhile; then ready: what to tap, Open Files and the browser.
         state = state.copy(progress = 0.5f)
         compose.waitForIdle()
         compose.onNodeWithText("Downloading the update… 50%").assertExists()
         compose.onAllNodesWithTag("setting_update_action").assertCountEquals(0)
-        state = state.copy(progress = -1f, installing = true)
+        state = state.copy(progress = -1f, readyCode = 42, readyFile = "FTATube-42.apk", sdk = 35)
         compose.waitForIdle()
-        compose.onNodeWithText(com.example.update.AppUpdater.CONFIRM_HINT).assertExists()
-        // Cancelled in Android's confirmation: why, Try again, and the browser.
+        compose.onNodeWithText("Downloaded. Tap Open Files, then FTATube-42.apk in Download, then Update.").assertExists()
+        compose.onNodeWithTag("setting_update_browser").assertExists()
+        compose.onNodeWithText("Open Files").performClick()
+        assertEquals(2, updates)
+        // The download was cancelled: why, Try again, and the browser.
         state = state.copy(
-            installing = false, problem = com.example.update.UpdateProblem.CANCELLED,
+            readyCode = 0, problem = com.example.update.UpdateProblem.CANCELLED,
             error = com.example.update.UpdateFallbackRule.CANCELLED
         )
         compose.waitForIdle()
@@ -595,7 +598,7 @@ class SettingsScreenTest {
         compose.onNodeWithTag("setting_update_browser").performClick()
         assertEquals(2, browser)
         compose.onNodeWithTag("setting_update_action").performClick()
-        assertEquals(2, updates)
+        assertEquals(3, updates)
         scrollTo("setting_update_checks")
         // Built outside GitHub (a PC build): nothing to check against.
         state = com.example.update.UpdateUiState(installedCode = 1)

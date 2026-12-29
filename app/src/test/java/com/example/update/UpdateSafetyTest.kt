@@ -243,65 +243,79 @@ class UpdateSafetyTest {
         assertEquals("n2", fixed.state.value.notice?.id)
     }
 
+    private lateinit var downloads: FakeDownloads
+
     private fun updateWith(apkCheck: (File) -> Boolean): Pair<AppUpdater, FakeGitHub> {
         val github = FakeGitHub().apply {
             routes[UpdateRule.VERSION_URL] = 200 to versionJson(42).toByteArray()
             routes[UpdateRule.APK_URL] = 200 to apkBytes
         }
-        shadowOf(context.packageManager).setCanRequestPackageInstalls(true)
-        val updater = AppUpdater(context, scope, github.client, installedCode = 40, installedName = "dev", official = true, apkIsOfficial = apkCheck)
+        downloads = FakeDownloads(github.client, kotlin.io.path.createTempDirectory("dl").toFile())
+        val updater = AppUpdater(
+            context, scope, github.client, installedCode = 40, installedName = "dev", official = true,
+            apkIsOfficial = apkCheck, downloads = downloads, sdk = 35, openScreen = { true }, pollMs = 50
+        )
         updater.check()
         waitUntil { !updater.state.value.checking }
         assertTrue(updater.state.value.available)
         updater.update()
-        waitUntil { !updater.state.value.busy || updater.state.value.installing }
+        assertTrue(updater.state.value.busy)
+        waitUntil { !updater.state.value.busy }
         return updater to github
     }
 
     @Test
-    fun `a download signed with another key is not installed`() {
+    fun `a download signed with another key is removed, never offered to install`() {
         var checked: File? = null
         val (updater, github) = updateWith { checked = it; false }
         assertTrue(UpdateRule.APK_URL in github.asked)
         // The size and SHA-256 matched, so the signature was looked at, and refused.
         assertTrue(checked != null)
-        waitUntil { !updater.state.value.busy }
         assertEquals(UpdateFallbackRule.NOT_OFFICIAL, updater.state.value.error)
         // The browser would bring the same file: not offered.
         assertFalse(updater.state.value.offerBrowser)
-        assertFalse(updater.state.value.installing)
-        assertFalse("the refused download is deleted", checked!!.exists())
-        assertTrue(context.packageManager.packageInstaller.allSessions.isEmpty())
+        assertFalse(updater.state.value.ready)
+        assertFalse("the checked copy is deleted", checked!!.exists())
+        waitUntil { downloads.removed.isNotEmpty() }
+        assertEquals("the download is removed from the phone", 1, downloads.removed.size)
+        assertTrue(downloads.entries.isEmpty())
     }
 
     @Test
-    fun `a download signed with the key goes to Android's installer`() {
+    fun `a download signed with the key is ready to install`() {
         var checked: File? = null
-        val (updater, _) = updateWith { checked = it; true }
-        waitUntil { context.packageManager.packageInstaller.allSessions.isNotEmpty() || updater.state.value.error.isNotEmpty() }
-        assertEquals(apkBytes.size.toLong(), checked?.length())
-        assertEquals("", updater.state.value.error)
-        assertTrue(updater.state.value.installing)
-        assertEquals(1, context.packageManager.packageInstaller.allSessions.size)
+        var length = 0L
+        val (updater, _) = updateWith { checked = it; length = it.length(); true }
+        assertEquals(apkBytes.size.toLong(), length)
+        assertFalse("the checked copy is deleted", checked!!.exists())
+        updater.state.value.let { s ->
+            assertEquals("", s.error)
+            assertEquals(42, s.readyCode)
+            assertTrue(s.ready && s.showCard)
+            assertEquals("Open Files", s.actionLabel)
+        }
+        assertTrue(downloads.removed.isEmpty())
+        assertEquals(1, downloads.entries.size)
     }
 
     @Test
-    fun `the app may install its update, never without Android asking, and hears Android's answer`() {
-        // Google Play Protect blocked new builds holding the silent install (December 2026):
-        // REQUEST_INSTALL_PACKAGES stays, UPDATE_PACKAGES_WITHOUT_USER_ACTION never comes back.
+    fun `the app holds no install permission and still hears that it was updated`() {
+        // Google Play Protect blocked new builds holding REQUEST_INSTALL_PACKAGES (December 2026):
+        // none of the install permissions comes back, whatever a library's manifest says.
         @Suppress("DEPRECATION")
         val info = context.packageManager.getPackageInfo(
             context.packageName,
             PackageManager.GET_PERMISSIONS or PackageManager.GET_RECEIVERS
         )
         val asked = info.requestedPermissions.orEmpty().toList()
-        assertTrue("android.permission.REQUEST_INSTALL_PACKAGES" in asked)
+        assertTrue("the merged manifest was read", "android.permission.INTERNET" in asked)
         listOf(
+            "android.permission.REQUEST_INSTALL_PACKAGES",
             "android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION",
             "android.permission.REQUEST_DELETE_PACKAGES"
         ).forEach { assertFalse(it, it in asked) }
         val receivers = info.receivers.orEmpty().map { it.name }
-        assertTrue(receivers.any { it.endsWith(".update.UpdateInstallReceiver") })
+        assertFalse(receivers.any { it.endsWith(".update.UpdateInstallReceiver") })
         assertTrue("\"FTATube updated\" still comes", receivers.any { it.endsWith(".update.PackageReplacedReceiver") })
     }
 

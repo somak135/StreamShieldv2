@@ -10,12 +10,15 @@
     <!-- Downloads and smart-download refreshes run as WorkManager foreground work. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- The in-app update (update/AppUpdater.kt): installing the newer StreamShield.apk from
-         GitHub through Android's installer, which always asks the user to confirm. Never add
-         UPDATE_PACKAGES_WITHOUT_USER_ACTION, nor ask for USER_ACTION_NOT_REQUIRED: with them
-         Google Play Protect blocked new builds as a "Harmful app" (December 2026). The "Build
-         APK" workflow and UpdateNoSilentInstallTest refuse them. -->
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- The in-app update (update/AppUpdater.kt) holds NO install permission: Android's
+         DownloadManager downloads the newer StreamShield.apk, and the Files app (opened at the
+         Download folder) starts Android's installer, which asks.
+         With REQUEST_INSTALL_PACKAGES Google Play Protect blocked new builds as a "Harmful app"
+         (December 2026, AGENTS.md "In-app updates"). Removed here also when a library's manifest
+         would bring them; the "Build APK" workflow and UpdateNoInstallPermissionTest refuse them. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" tools:node="remove" />
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" tools:node="remove" />
     <!-- Scanning a sync code (Settings → Sync): asked only when a scan starts. The camera is not
          required to install the app. -->
     <uses-permission android:name="android.permission.CAMERA" />
@@ -118,10 +121,7 @@
                 android:resource="@xml/share_paths" />
         </provider>
 
-        <!-- The in-app update: Android's answer to the install, and "FTATube updated". -->
-        <receiver
-            android:name=".update.UpdateInstallReceiver"
-            android:exported="false" />
+        <!-- The in-app update: after it, the download goes and "FTATube updated" (update/AppUpdater.kt). -->
         <receiver
             android:name=".update.PackageReplacedReceiver"
             android:exported="false">

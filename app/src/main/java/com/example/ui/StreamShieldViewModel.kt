@@ -5316,8 +5316,9 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     }
 
     // -------------------------------------------------------------------------------------------
-    // App updates (update/AppUpdater.kt): GitHub's newest build, downloaded here and installed by
-    // Android's installer, which asks to confirm; the browser when the app cannot finish.
+    // App updates (update/AppUpdater.kt): GitHub's newest build, downloaded by Android's
+    // DownloadManager and installed from Android's Downloads screen or the Files app (the app
+    // holds no install permission); the browser when the app cannot finish.
     // -------------------------------------------------------------------------------------------
 
     private val updater = com.example.update.AppUpdater(getApplication(), viewModelScope)
@@ -5341,7 +5342,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    /** The You tab's card or Settings: download the newer build and hand it to Android's installer. */
+    /** The You tab's card or Settings: download the newer build, or once ready open where Android installs it. */
     fun startUpdate() = updater.update()
 
     /** "Download in browser instead": the in-app update could not finish, the browser downloads it. */
@@ -5601,8 +5602,6 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
     fun onSyncWindowFocus(window: SyncClipboard.Window, hasFocus: Boolean) = syncClipboard.onWindowFocus(window, hasFocus)
     /** The activity paused (true) or resumed: leaving pauses before the onStop that hides the code. Main thread. */
     fun onSyncActivityPaused(paused: Boolean) = syncClipboard.onActivityPaused(paused)
-    /** The activity's window gained or lost the focus: Android's update confirmation takes it (AppUpdater.onWindowFocus). Main thread. */
-    fun onAppWindowFocus(hasFocus: Boolean) = updater.onWindowFocus(hasFocus)
     fun showSyncInvite() = sync.showInvite()
     fun hideSyncInvite() = sync.hideInvite()
     fun loadSyncDevices() = sync.loadDevices()

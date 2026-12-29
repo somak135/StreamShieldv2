@@ -219,18 +219,47 @@ class UpdateTest {
     }
 
     @Test
-    fun `before Update the card says Android will ask, and offers no browser`() {
-        showYouTab(UpdateUiState(installedCode = 40, officialKey = true, latest = UpdateRule.parse(json(42))))
-        compose.onNodeWithText(com.example.ui.screens.ASKS_NOTE).assertIsDisplayed()
+    fun `before Update the card says how this phone installs it, and offers no browser`() {
+        val state = UpdateUiState(installedCode = 40, officialKey = true, latest = UpdateRule.parse(json(42)), sdk = 35)
+        showYouTab(state)
+        compose.onNodeWithText(UpdateInstallRule.beforeNote(35)).assertIsDisplayed()
+        compose.onNodeWithText("Update").assertIsDisplayed()
         compose.onAllNodesWithTag("update_browser").assertCountEquals(0)
     }
 
     @Test
-    fun `while Android asks the card says so, without buttons`() {
-        showYouTab(UpdateUiState(installedCode = 40, officialKey = true, latest = UpdateRule.parse(json(42)), installing = true))
-        compose.onNodeWithText(AppUpdater.CONFIRM_HINT).assertIsDisplayed()
+    fun `a waiting download says so, without buttons`() {
+        showYouTab(UpdateUiState(installedCode = 40, officialKey = true, latest = UpdateRule.parse(json(42)), progress = 0.1f, waiting = true))
+        compose.onNodeWithText(AppUpdater.WAITING_NOTE).assertIsDisplayed()
         compose.onAllNodesWithTag("update_now").assertCountEquals(0)
         compose.onAllNodesWithTag("update_browser").assertCountEquals(0)
+    }
+
+    @Test
+    fun `once downloaded and checked, the card says what to tap, with Open Files and the browser`() {
+        var updates = 0
+        var browser = 0
+        val ready = UpdateUiState(installedCode = 40, officialKey = true, latest = UpdateRule.parse(json(42)), readyCode = 42, readyFile = "FTATube-42.apk", sdk = 35)
+        assertTrue(ready.ready && ready.showCard && ready.offerBrowser)
+        // "Later" set it aside: the card still shows while the download waits to be installed.
+        assertTrue(ready.copy(dismissedCode = 42).showCard)
+        // A ready download of an older build is not this one's.
+        assertFalse(ready.copy(latest = UpdateRule.parse(json(43))).ready)
+        showYouTab(ready, onUpdate = { updates++ }, onBrowser = { browser++ })
+        compose.onNodeWithText("Downloaded. Tap Open Files, then FTATube-42.apk in Download, then Update.").assertIsDisplayed()
+        compose.onAllNodesWithTag("update_asks").assertCountEquals(0)
+        compose.onNodeWithText("Open Files").performClick()
+        compose.onNodeWithTag("update_browser").performClick()
+        assertEquals(1, updates)
+        assertEquals(1, browser)
+    }
+
+    @Test
+    fun `on Android 7 the ready card offers Install`() {
+        val ready = UpdateUiState(installedCode = 40, officialKey = true, latest = UpdateRule.parse(json(42)), readyCode = 42, readyFile = "FTATube-42.apk", sdk = 25)
+        showYouTab(ready)
+        compose.onNodeWithText("Downloaded. Tap Install, then Install in Android's screen.").assertIsDisplayed()
+        compose.onNodeWithText("Install").assertIsDisplayed()
     }
 
     @Test

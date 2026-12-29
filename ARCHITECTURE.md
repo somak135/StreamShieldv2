@@ -561,11 +561,16 @@ Import from Google Takeout, NewPipe, Tubular, PipePipe, LibreTube and FreeTube.
 - `UpdateRule.kt`: when the app looks for a newer build (once a day, only builds from GitHub,
   versionCode > 1), whether it offers one, and the `version.json` the "Build APK" workflow
   publishes on the "latest" release (pure Kotlin).
-- `AppUpdater.kt`: the check, and Update, which downloads the channel's APK, checks it and hands it
-  to Android's installer, which always asks to confirm (`UpdateInstallReceiver` shows Android's
-  confirmation and reports failures; no silent install, see AGENTS.md "In-app updates");
-  `PackageReplacedReceiver` ("FTATube updated"). Shown by the You tab's card (`UpdateCard` in
-  `LibraryScreen`) and Settings → About & updates.
+- `AppUpdater.kt`: the check, and Update, which has Android's DownloadManager download the
+  channel's APK, checks it (size, SHA-256, signer) and then shows what to tap; its Open Files button
+  opens the Files app at the Download folder, which starts Android's installer (Install opens the
+  file on Android 7). The app holds no install permission (Google Play Protect, see AGENTS.md
+  "In-app updates"). `PackageReplacedReceiver` removes the download and posts "FTATube updated".
+  Shown by the You tab's card (`UpdateCard` in `LibraryScreen`) and Settings → About & updates.
+- `UpdateDownloads.kt`: DownloadManager as the updater uses it (`SystemUpdateDownloads`; a
+  stand-in in tests).
+- `UpdateInstallRule.kt`: per Android version, where the download goes, which notification it
+  keeps, how the installer is reached and what the card says (pure Kotlin).
 - `UpdateFallbackRule.kt`: what the card says and offers when the in-app update stops (Try again,
   "Download in browser instead"; pure Kotlin).
 

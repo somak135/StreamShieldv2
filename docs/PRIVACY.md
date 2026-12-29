@@ -108,7 +108,9 @@ and sync.
 Once a day while **Check for updates** is on (**Settings** → **About & updates**), and when you
 tap **Check now** there, the app asks this project's GitHub page whether a newer version
 exists: `github.com` and GitHub's file servers under `githubusercontent.com`, which its
-downloads come from. It downloads the new version when you tap **Update**. If you choose
+downloads come from. When you tap **Update**, Android's own download manager downloads the new
+version from there into the phone's Download folder (on Android 9 and older, FTATube's own folder
+on the phone's storage); the file is removed after the update. If you choose
 **Download in browser instead**, your browser downloads it from there (the app hands it the
 address; the browser's own privacy rules apply to that download).
 

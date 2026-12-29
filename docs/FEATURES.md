@@ -248,9 +248,10 @@ wrong: [SYNC.md](SYNC.md).
 
 ### Updates
 
-A newer release shows on the You tab. **Update** downloads it, and Android asks you to confirm
-the update; your library stays. If that cannot finish, **Download in browser instead** gets the
-same file through your browser. With
+A newer release shows on the You tab. **Update** downloads it with Android's download manager and
+checks it; then **Open Files** opens the Files app at the Download folder, where you tap the
+update and Android asks you to confirm. Your library stays, and FTATube needs no permission to install apps. If that cannot
+finish, **Download in browser instead** gets the same file through your browser. With
 **Settings** → **About & updates** → **Test builds** on, every change arrives as soon as it is
 made. More in [INSTALL.md](INSTALL.md#updating).
 

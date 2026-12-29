@@ -35,25 +35,39 @@ time, and the app updates to those unless Test builds is on.
 ## Updating
 
 Once a day the app looks for a newer version, and the You tab then shows **Update available**.
-Tap **Update**: the app downloads the new version and checks it, then Android asks you to
-confirm (**Do you want to update this app?** on Android 12 and newer). Tap **Update** or
-**Install** there. Android installs it over the app you have, and your
-library stays. The first time, Android first asks you to allow FTATube to install apps: turn on
-**Allow from this source** and come back; the update goes on by itself.
+Tap **Update**: Android's download manager downloads the new version (the card and Android's
+notification show how far it got), and the app checks it. Then the card says what to tap:
 
-Android asks every time; FTATube never installs an update without you. Until December 2026 it
-did on Android 12 and newer, and Google Play Protect then started to block new versions as a
-"harmful app", a false alarm it raises for apps that update themselves without asking.
+- **Android 8 and newer:** tap **Open Files**. The Files app opens at the **Download** folder
+  (on Android 8 and 9, FTATube's own download folder); tap the file (for example
+  **FTATube-60.apk**), then **Continue** if Android warns about unknown apps, then **Update**. If
+  Files opens somewhere else, go to **Download** first.
+- **Android 7:** tap **Install**, then **Install** in Android's screen.
+
+Android installs it over the app you have, and your library stays. The first time, Android
+asks you to allow **Files** (on Android 7, unknown sources) to install apps: turn on **Allow
+from this source**, go back, and tap the file again. No browser is needed. Opening the file
+from Android's **Downloads** list or its **Download complete** notification does not work:
+Android refuses it there without a word, because FTATube made the download.
+
+FTATube itself has no permission to install apps, and never installs an update by itself. Until
+December 2026 it had one, and Google Play Protect then started to block new versions as a
+"harmful app", a false alarm it raises for apps that may install apps. Without the permission
+the warning does not come.
 
 Google Play Protect may still step in with **App scan recommended**, as it does for any app
 that is not from the Play Store. Choose **Scan app**, then **Install** once it says the app
 looks safe.
 
-If the update cannot finish in the app (you did not allow installs, you cancelled, Android or
-Google Play Protect stopped it, or the download failed), the card says why and offers **Try
-again** and **Download in browser instead**. The browser downloads the same file: open the
-download (from the browser's message or its downloads) and tap **Install**. If Android asks,
-allow your browser to install apps, as for the first install.
+If the update cannot finish in the app (the download failed or was cancelled, the file did not
+match the published update, or Files did not open), the card says why and offers
+**Try again** and **Download in browser instead**; the browser link also stays beside a finished
+download, if you prefer it. The browser downloads the same file: open the download (from the
+browser's message or its downloads) and tap **Install**. If Android asks, allow your browser to
+install apps, as for the first install.
+
+The downloaded file is removed after the update. If you delete it before installing, tap
+**Update** again.
 
 You can also update by hand: download the file from the link above again and open it.
 

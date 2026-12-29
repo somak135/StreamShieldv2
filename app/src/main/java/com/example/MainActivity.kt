@@ -582,8 +582,6 @@ class MainActivity : ComponentActivity() {
         super.onWindowFocusChanged(hasFocus)
         // Sync's Copy code: Android 10+ lets only the app in front see the clipboard.
         viewModel.onSyncWindowFocus(SyncClipboard.Window.ACTIVITY, hasFocus)
-        // In-app update: Android's confirmation takes the focus; it is shown again only while none is above the app.
-        viewModel.onAppWindowFocus(hasFocus)
     }
 
     override fun onStop() {

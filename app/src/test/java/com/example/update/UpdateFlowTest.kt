@@ -1,12 +1,9 @@
 package com.example.update
 
-import android.app.Application
+import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageInstaller
-import android.os.Looper
-import android.provider.Settings
-import java.time.Duration
+import android.provider.DocumentsContract
 import androidx.test.core.app.ApplicationProvider
 import com.example.ui.screens.appUpdateStatus
 import kotlinx.coroutines.CoroutineScope
@@ -16,284 +13,317 @@ import kotlinx.coroutines.SupervisorJob
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.concurrent.CountDownLatch
 
 /**
- * The in-app update in steps (28 Dec 2026, Android always asks): the "Install unknown apps" page,
- * Android's confirmation, its answers, and "Download in browser instead" whenever the app cannot
- * finish.
+ * The in-app update in steps (28 Dec 2026, no install permission): Android's DownloadManager
+ * downloads it, the app checks it, and the card's Open Files (Install on Android 7) opens where Android's
+ * installer is reached on this Android version; "Download in browser instead" whenever the app
+ * cannot finish.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class UpdateFlowTest {
 
     private val context = ApplicationProvider.getApplicationContext<Context>()
-    private val app get() = context as Application
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val opened = mutableListOf<String>()
+    private val screens = mutableListOf<Intent>()
+    private val dir = kotlin.io.path.createTempDirectory("dl").toFile()
+    private lateinit var github: FakeGitHub
+    private lateinit var downloads: FakeDownloads
 
     @Before
     fun clean() {
         context.getSharedPreferences("app_update", Context.MODE_PRIVATE).edit().clear().commit()
-        AppUpdater.installFailures.value = null
-        AppUpdater.confirmations.value = null
-        while (shadowOf(app).nextStartedActivity != null) Unit
+        github = FakeGitHub().apply {
+            routes[UpdateRule.STABLE_VERSION_URL] = 200 to versionJson(42).toByteArray()
+            routes[UpdateRule.STABLE_APK_URL] = 200 to apkBytes
+        }
+        downloads = FakeDownloads(github.client, dir)
     }
 
     @After
     fun stop() {
         scope.coroutineContext[Job]?.cancel()
-        AppUpdater.installFailures.value = null
-        AppUpdater.confirmations.value = null
     }
 
-    private fun offered(canInstall: Boolean, apk: Pair<Int, ByteArray> = 200 to apkBytes): AppUpdater {
-        val github = FakeGitHub().apply {
-            routes[UpdateRule.STABLE_VERSION_URL] = 200 to versionJson(42).toByteArray()
-            routes[UpdateRule.STABLE_APK_URL] = apk
-        }
-        shadowOf(context.packageManager).setCanRequestPackageInstalls(canInstall)
-        val updater = AppUpdater(
-            context, scope, github.client, installedCode = 40, installedName = "dev", official = true,
-            apkIsOfficial = { true }, openUrl = { opened += it; true }
-        )
+    private fun updater(
+        sdk: Int = 35,
+        accepts: (Intent) -> Boolean = { true },
+        apkCheck: (java.io.File) -> Boolean = { true },
+        installedCode: Int = 40
+    ) = AppUpdater(
+        context, scope, github.client, installedCode = installedCode, installedName = "dev", official = true,
+        apkIsOfficial = apkCheck, openUrl = { opened += it; true }, downloads = downloads, sdk = sdk,
+        openScreen = { screens += it; accepts(it) }, pollMs = 50
+    )
+
+    private fun offered(sdk: Int = 35, accepts: (Intent) -> Boolean = { true }, apkCheck: (java.io.File) -> Boolean = { true }): AppUpdater {
+        val updater = updater(sdk, accepts, apkCheck)
         updater.check()
         waitUntil { !updater.state.value.checking }
         assertTrue(updater.state.value.available)
         return updater
     }
 
-    /** Update, up to Android's installer. */
-    private fun installing(): AppUpdater {
-        val updater = offered(canInstall = true)
-        updater.update()
-        waitUntil { updater.state.value.installing || updater.state.value.error.isNotEmpty() }
-        assertTrue(updater.state.value.installing)
-        assertEquals(1, context.packageManager.packageInstaller.allSessions.size)
-        assertEquals(AppUpdater.CONFIRM_HINT, appUpdateStatus(updater.state.value))
-        return updater
-    }
-
-    private fun answer(status: Int, message: String? = null, confirm: Intent? = null) {
-        val intent = Intent(AppUpdater.ACTION_INSTALL_STATUS).putExtra(PackageInstaller.EXTRA_STATUS, status)
-        if (message != null) intent.putExtra(PackageInstaller.EXTRA_STATUS_MESSAGE, message)
-        if (confirm != null) intent.putExtra(Intent.EXTRA_INTENT, confirm)
-        UpdateInstallReceiver().onReceive(context, intent)
-        shadowOf(Looper.getMainLooper()).idle()
+    private fun AppUpdater.updateAndWait() {
+        update()
+        waitUntil { !state.value.busy }
     }
 
     @Test
-    fun `installs not allowed after Android's page, so the browser is offered`() {
-        val updater = offered(canInstall = false)
+    fun `Update hands the APK to Android's download manager, and Open Files opens Files at Download`() {
+        val updater = offered(sdk = 35)
         updater.update()
-        val page = shadowOf(app).nextStartedActivity
-        assertEquals(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, page.action)
-        assertTrue(updater.state.value.needsPermission)
-        assertFalse(updater.state.value.offerBrowser)
-        // Coming back without leaving (Android's page not shown yet) changes nothing.
-        updater.onAppShown()
-        assertTrue(updater.state.value.needsPermission)
-        updater.onAppHidden()
-        updater.onAppShown()
+        assertTrue(updater.state.value.busy)
+        waitUntil { !updater.state.value.busy }
+        val (_, entry) = downloads.only()
+        assertEquals(UpdateRule.STABLE_APK_URL, entry.url)
+        assertEquals(42, entry.code)
         updater.state.value.let { s ->
-            assertFalse(s.needsPermission)
-            assertEquals(UpdateProblem.PERMISSION_OFF, s.problem)
-            assertEquals(UpdateFallbackRule.PERMISSION_OFF, s.error)
+            assertTrue(s.ready)
+            assertEquals("Open Files", s.actionLabel)
+            assertEquals("Downloaded. Tap Open Files, then FTATube-42.apk in Download, then Update.", appUpdateStatus(s))
             assertTrue(s.offerBrowser)
-            assertTrue(s.showCard)
         }
-        updater.useBrowser()
-        assertEquals(listOf(UpdateRule.STABLE_APK_URL), opened)
-        updater.state.value.let { s ->
-            assertEquals(42, s.sentToBrowser)
-            assertEquals(UpdateProblem.NONE, s.problem)
-            assertEquals(AppUpdater.BROWSER_HINT, appUpdateStatus(s))
-        }
-        assertTrue(context.packageManager.packageInstaller.allSessions.isEmpty())
-    }
-
-    @Test
-    fun `installs allowed on Android's page, and the update goes on by itself`() {
-        val updater = offered(canInstall = false)
+        // Nothing opened by itself: the person taps Open Files.
+        assertTrue(screens.isEmpty())
         updater.update()
-        updater.onAppHidden()
-        shadowOf(context.packageManager).setCanRequestPackageInstalls(true)
-        updater.onAppShown()
-        waitUntil { updater.state.value.installing || updater.state.value.error.isNotEmpty() }
-        assertTrue(updater.state.value.installing)
+        waitUntil { screens.isNotEmpty() }
+        // Never Android's Downloads screen: it passes the app as the asker, and Android refuses.
+        assertEquals(Intent.ACTION_VIEW, screens.single().action)
+        assertEquals(DocumentsContract.Document.MIME_TYPE_DIR, screens.single().type)
+        // The download is used, not fetched again.
+        assertEquals(1, downloads.started.size)
         assertEquals(UpdateProblem.NONE, updater.state.value.problem)
     }
 
     @Test
-    fun `Android's confirmation shows while the app is in front, else when it comes back`() {
-        val updater = installing()
-        val confirm = Intent("android.content.pm.action.CONFIRM_INSTALL")
-        answer(PackageInstaller.STATUS_PENDING_USER_ACTION, confirm = confirm)
-        assertEquals("android.content.pm.action.CONFIRM_INSTALL", shadowOf(app).nextStartedActivity?.action)
-
-        // Hidden when Android asks: shown once the app is back.
-        updater.onAppHidden()
-        answer(PackageInstaller.STATUS_PENDING_USER_ACTION, confirm = confirm)
-        assertNull(shadowOf(app).nextStartedActivity)
-        updater.onAppShown()
-        assertEquals("android.content.pm.action.CONFIRM_INSTALL", shadowOf(app).nextStartedActivity?.action)
-        assertTrue(updater.state.value.installing)
-    }
-
-    @Test
-    fun `cancelled in Android's confirmation, so Try again and the browser`() {
-        val updater = installing()
-        answer(PackageInstaller.STATUS_FAILURE_ABORTED)
-        updater.state.value.let { s ->
-            assertFalse(s.installing)
-            assertEquals(UpdateProblem.CANCELLED, s.problem)
-            assertEquals(UpdateFallbackRule.CANCELLED, s.error)
-            assertTrue(s.offerBrowser)
-            assertEquals(UpdateFallbackRule.CANCELLED, appUpdateStatus(s))
-        }
-        // Try again goes through the app again.
+    fun `on Android 10 and later Open Files opens the Download folder by storage path`() {
+        val updater = offered(sdk = 33)
+        updater.updateAndWait()
+        assertEquals("Open Files", updater.state.value.actionLabel)
         updater.update()
-        waitUntil { updater.state.value.installing || updater.state.value.error.isNotEmpty() }
-        assertTrue(updater.state.value.installing)
-        assertEquals("", updater.state.value.error)
+        waitUntil { screens.isNotEmpty() }
+        val folder = screens.first()
+        assertEquals(Intent.ACTION_VIEW, folder.action)
+        assertEquals(DocumentsContract.Document.MIME_TYPE_DIR, folder.type)
+        assertEquals(
+            DocumentsContract.buildDocumentUri(UpdateInstallRule.STORAGE_AUTHORITY, "primary:Download"),
+            folder.data
+        )
+        assertEquals(1, screens.size)
     }
 
     @Test
-    fun `refused by Android or Google Play Protect, said plainly, and the browser offered`() {
-        val updater = installing()
-        answer(PackageInstaller.STATUS_FAILURE_BLOCKED, message = "INSTALL_FAILED_VERIFICATION_FAILURE")
+    fun `on Android 8 and 9 Files opens the app's own Download folder`() {
+        val updater = offered(sdk = 28)
+        updater.updateAndWait()
+        assertEquals(28, downloads.only().second.sdk)
+        updater.update()
+        waitUntil { screens.isNotEmpty() }
+        assertEquals(
+            DocumentsContract.buildDocumentUri(
+                UpdateInstallRule.STORAGE_AUTHORITY, "primary:Android/data/${context.packageName}/files/Download"
+            ),
+            screens.first().data
+        )
+    }
+
+    @Test
+    fun `when the folder does not open, the storage root, then the Files app, then the browser`() {
+        val updater = offered(sdk = 33, accepts = { false })
+        updater.updateAndWait()
+        updater.update()
+        waitUntil { updater.state.value.problem != UpdateProblem.NONE }
+        assertEquals(3, screens.size)
+        assertEquals("vnd.android.document/root", screens[1].type)
+        assertTrue(screens[2].hasCategory(Intent.CATEGORY_APP_FILES))
         updater.state.value.let { s ->
-            assertEquals(UpdateProblem.INSTALL_FAILED, s.problem)
-            assertTrue(s.error.startsWith(UpdateFallbackRule.STOPPED))
+            assertEquals(UpdateProblem.NO_INSTALL_SCREEN, s.problem)
+            assertEquals(UpdateFallbackRule.NO_INSTALL_SCREEN, s.error)
             assertTrue(s.offerBrowser)
+            assertEquals("Try again", s.actionLabel)
         }
         updater.useBrowser()
         assertEquals(listOf(UpdateRule.STABLE_APK_URL), opened)
     }
 
     @Test
-    fun `a Google Play Protect block reported as aborted is not called a cancel`() {
-        val updater = installing()
-        // What Android 17 sent for "Harmful app blocked" (emulator, 28 Dec 2026).
-        answer(
-            PackageInstaller.STATUS_FAILURE_ABORTED,
-            message = "INSTALL_FAILED_VERIFICATION_FAILURE: Install not allowed for file:///data/app/vmdl178152269.tmp"
-        )
-        updater.state.value.let { s ->
-            assertFalse(s.installing)
-            assertEquals(UpdateProblem.INSTALL_FAILED, s.problem)
-            assertEquals(UpdateFallbackRule.STOPPED + ".", s.error)
-            assertTrue(s.offerBrowser)
-        }
-    }
-
-    @Test
-    fun `Android's confirmation left behind with Home is shown again when the app comes back`() {
-        val updater = installing()
-        val confirm = Intent("android.content.pm.action.CONFIRM_INSTALL")
-        answer(PackageInstaller.STATUS_PENDING_USER_ACTION, confirm = confirm)
-        assertEquals("android.content.pm.action.CONFIRM_INSTALL", shadowOf(app).nextStartedActivity?.action)
-        // Android's dialog takes the focus; Home on it, then FTATube from the launcher (the focus
-        // back as the app comes back): the session still waits.
-        updater.onWindowFocus(false)
-        updater.onAppHidden()
-        updater.onAppShown()
-        updater.onWindowFocus(true)
-        assertNull("not at once: Android's answer to a cancel may still come", shadowOf(app).nextStartedActivity)
-        assertEquals("android.content.pm.action.CONFIRM_INSTALL", startedWithin(5000)?.action)
-        assertTrue(updater.state.value.installing)
-        // A cancel there still ends it with Try again and the browser.
-        answer(PackageInstaller.STATUS_FAILURE_ABORTED)
-        assertEquals(UpdateProblem.CANCELLED, updater.state.value.problem)
-    }
-
-    /**
-     * Review of 5308de4..cb33eb7, finding 2: the screen off and on with Android's dialog still up
-     * (the app stopped and started under it, the dialog keeps the focus): no second dialog on it.
-     */
-    @Test
-    fun `Android's confirmation still up after the screen went off is not stacked`() {
-        val updater = installing()
-        answer(PackageInstaller.STATUS_PENDING_USER_ACTION, confirm = Intent("android.content.pm.action.CONFIRM_INSTALL"))
-        assertEquals("android.content.pm.action.CONFIRM_INSTALL", shadowOf(app).nextStartedActivity?.action)
-        updater.onWindowFocus(false)
-        updater.onAppHidden()
-        updater.onAppShown()
-        assertNull("the dialog above keeps the focus: not shown again", startedWithin(4500))
-        assertTrue(updater.state.value.installing)
-    }
-
-    /**
-     * Update tapped in Android's dialog (the focus back to the app while it stayed in front), then
-     * Home and back while Android installs or Play Protect scans: the answered dialog is not shown
-     * again (a Cancel on it would have aborted the approved update).
-     */
-    @Test
-    fun `an answered confirmation is not shown again`() {
-        val updater = installing()
-        answer(PackageInstaller.STATUS_PENDING_USER_ACTION, confirm = Intent("android.content.pm.action.CONFIRM_INSTALL"))
-        assertEquals("android.content.pm.action.CONFIRM_INSTALL", shadowOf(app).nextStartedActivity?.action)
-        updater.onWindowFocus(false)
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(2_000))
-        updater.onWindowFocus(true)
-        updater.onAppHidden()
-        updater.onWindowFocus(false)
-        updater.onAppShown()
-        updater.onWindowFocus(true)
-        assertNull(startedWithin(4500))
-        assertTrue(updater.state.value.installing)
-    }
-
-    /** Android's answer sent twice (a cancel, seen 4 ms apart), or a stale one: only an install under way takes it. */
-    @Test
-    fun `an answer while nothing installs is dropped`() {
-        val updater = installing()
-        answer(PackageInstaller.STATUS_FAILURE_ABORTED)
-        assertEquals(UpdateProblem.CANCELLED, updater.state.value.problem)
-        answer(PackageInstaller.STATUS_FAILURE_BLOCKED, message = "INSTALL_FAILED_VERIFICATION_FAILURE")
-        assertEquals("the second answer changes nothing", UpdateProblem.CANCELLED, updater.state.value.problem)
-        assertEquals(UpdateFallbackRule.CANCELLED, updater.state.value.error)
-    }
-
-    /** The next activity Android was asked to start within [ms] of the app's clock, or null. */
-    private fun startedWithin(ms: Long): Intent? {
-        var started: Intent? = null
-        var waited = 0L
-        while (started == null && waited < ms) {
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200))
-            Thread.sleep(20)
-            waited += 200
-            started = shadowOf(app).nextStartedActivity
-        }
-        return started
-    }
-
-    @Test
-    fun `a failed download offers the browser`() {
-        val updater = offered(canInstall = true, apk = 404 to "Not Found".toByteArray())
+    fun `on Android 7 Install opens the downloaded file itself`() {
+        val updater = offered(sdk = 25)
+        updater.updateAndWait()
         updater.update()
-        waitUntil { !updater.state.value.busy }
+        waitUntil { screens.isNotEmpty() }
+        val view = screens.single()
+        assertEquals(Intent.ACTION_VIEW, view.action)
+        assertEquals(UpdateInstallRule.APK_MIME, view.type)
+        assertTrue(view.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+    }
+
+    @Test
+    fun `a failed download is removed and offers Try again and the browser`() {
+        github.routes[UpdateRule.STABLE_APK_URL] = 404 to "Not Found".toByteArray()
+        val updater = offered()
+        updater.updateAndWait()
         updater.state.value.let { s ->
             assertEquals(UpdateProblem.DOWNLOAD_FAILED, s.problem)
             assertTrue(s.offerBrowser)
             assertTrue(s.showCard)
+            assertFalse(s.ready)
         }
-        assertTrue(context.packageManager.packageInstaller.allSessions.isEmpty())
+        waitUntil { downloads.removed.isNotEmpty() }
+        // Try again: a new download.
+        github.routes[UpdateRule.STABLE_APK_URL] = 200 to apkBytes
+        updater.updateAndWait()
+        assertEquals(2, downloads.started.size)
+        assertTrue(updater.state.value.ready)
+    }
+
+    @Test
+    fun `a download that is not the published build is removed and the version looked at again`() {
+        github.routes[UpdateRule.STABLE_APK_URL] = 200 to apkBytes.copyOf(apkBytes.size - 1)
+        val updater = offered()
+        github.asked.clear()
+        updater.updateAndWait()
+        assertEquals(UpdateProblem.MISMATCH, updater.state.value.problem)
+        assertTrue(updater.state.value.offerBrowser)
+        waitUntil { UpdateRule.STABLE_VERSION_URL in github.asked && downloads.removed.isNotEmpty() }
+        assertTrue(downloads.entries.isEmpty())
+    }
+
+    @Test
+    fun `a download removed by the person is said, with Try again`() {
+        val hold = CountDownLatch(1)
+        downloads.hold = hold
+        val updater = offered()
+        updater.update()
+        waitUntil { downloads.entries.isNotEmpty() }
+        downloads.deleteByPerson(downloads.only().first)
+        waitUntil { !updater.state.value.busy }
+        hold.countDown()
+        assertEquals(UpdateProblem.CANCELLED, updater.state.value.problem)
+        assertTrue(updater.state.value.offerBrowser)
+    }
+
+    @Test
+    fun `a download held back says it waits`() {
+        val hold = CountDownLatch(1)
+        downloads.hold = hold
+        val updater = offered()
+        updater.update()
+        waitUntil { downloads.entries.isNotEmpty() }
+        val (_, entry) = downloads.only()
+        entry.download = UpdateDownload(UpdateDownload.State.PAUSED, reason = DownloadManager.PAUSED_WAITING_FOR_NETWORK)
+        waitUntil { updater.state.value.waiting }
+        assertEquals(AppUpdater.WAITING_NOTE, appUpdateStatus(updater.state.value))
+        hold.countDown()
+        waitUntil { !updater.state.value.busy }
+        assertTrue(updater.state.value.ready)
+    }
+
+    @Test
+    fun `Android's download manager turned off, or no storage, is said and offers the browser`() {
+        downloads.failStart = IllegalArgumentException("Unknown URL content://downloads/my_downloads")
+        val updater = offered()
+        updater.updateAndWait()
+        assertEquals(UpdateProblem.NO_DOWNLOADER, updater.state.value.problem)
+        assertTrue(updater.state.value.offerBrowser)
+        downloads.failStart = IllegalStateException("Failed to get external storage files directory")
+        updater.updateAndWait()
+        assertEquals(UpdateProblem.NO_STORAGE, updater.state.value.problem)
+    }
+
+    @Test
+    fun `a checked download is ready again after a restart, and a running one is followed`() {
+        val first = offered()
+        first.updateAndWait()
+        assertTrue(first.state.value.ready)
+        // The app closed and opened again: ready at once, nothing fetched again.
+        val again = updater()
+        waitUntil { again.state.value.readyCode == 42 }
+        assertTrue(again.state.value.ready)
+        assertEquals(1, downloads.started.size)
+
+        // A download still running when the app closed is followed by the next start.
+        context.getSharedPreferences("app_update", Context.MODE_PRIVATE).edit().clear().commit()
+        downloads.entries.clear()
+        val hold = CountDownLatch(1)
+        downloads.hold = hold
+        val running = offered()
+        running.update()
+        val prefs = context.getSharedPreferences("app_update", Context.MODE_PRIVATE)
+        waitUntil { prefs.contains("download_id") }
+        val next = updater()
+        assertTrue(next.state.value.busy)
+        hold.countDown()
+        waitUntil { next.state.value.ready }
+        assertEquals(2, downloads.started.size)
+    }
+
+    @Test
+    fun `a ready download deleted meanwhile turns the card back to Update, and Open Files fetches it again`() {
+        val updater = offered()
+        updater.updateAndWait()
+        assertTrue(updater.state.value.ready)
+        downloads.deleteByPerson(downloads.only().first)
+        updater.onAppShown()
+        waitUntil { !updater.state.value.ready }
+        assertEquals("Update", updater.state.value.actionLabel)
+
+        // Deleted while the card still said Open Files: downloaded again rather than a dead button.
+        updater.updateAndWait()
+        assertTrue(updater.state.value.ready)
+        downloads.deleteByPerson(downloads.only().first)
+        updater.update()
+        waitUntil { downloads.started.size == 3 }
+        waitUntil { updater.state.value.ready }
+        assertTrue(screens.isEmpty())
+    }
+
+    @Test
+    fun `a download of a build already installed is removed at start`() {
+        val updater = offered()
+        updater.updateAndWait()
+        val id = downloads.only().first
+        // Installed from elsewhere (the browser): this start is 42 itself.
+        updater(installedCode = 42)
+        waitUntil { id in downloads.removed }
+        assertTrue(downloads.entries.isEmpty())
+    }
+
+    @Test
+    fun `after the update the download is forgotten`() {
+        val updater = offered()
+        updater.updateAndWait()
+        AppUpdater.onPackageReplaced(context)
+        val prefs = context.getSharedPreferences("app_update", Context.MODE_PRIVATE)
+        assertEquals(-1L, prefs.getLong("download_id", -1L))
+        assertFalse(prefs.contains("download_code"))
+    }
+
+    @Test
+    fun `a download signed with another key never reaches the install screen`() {
+        val updater = offered(apkCheck = { false })
+        updater.updateAndWait()
+        assertEquals(UpdateProblem.NOT_OFFICIAL, updater.state.value.problem)
+        assertFalse(updater.state.value.offerBrowser)
+        assertEquals("Try again", updater.state.value.actionLabel)
+        assertTrue(screens.isEmpty())
     }
 
     @Test
     fun `without a browser it says so, and does not offer the browser again`() {
-        val github = FakeGitHub().apply { routes[UpdateRule.STABLE_VERSION_URL] = 200 to versionJson(42).toByteArray() }
         val updater = AppUpdater(
             context, scope, github.client, installedCode = 40, installedName = "dev", official = true,
-            openUrl = { false }
+            openUrl = { false }, downloads = downloads
         )
         updater.check()
         waitUntil { !updater.state.value.checking }
@@ -308,17 +338,15 @@ class UpdateFlowTest {
     }
 
     @Test
-    fun `nothing is opened or installed when no newer build is offered`() {
-        val github = FakeGitHub().apply { routes[UpdateRule.STABLE_VERSION_URL] = 200 to versionJson(40).toByteArray() }
-        val updater = AppUpdater(
-            context, scope, github.client, installedCode = 40, installedName = "dev", official = true,
-            openUrl = { opened += it; true }
-        )
+    fun `nothing is downloaded or opened when no newer build is offered`() {
+        github.routes[UpdateRule.STABLE_VERSION_URL] = 200 to versionJson(40).toByteArray()
+        val updater = updater()
         updater.check()
         waitUntil { !updater.state.value.checking }
         updater.useBrowser()
         updater.update()
         assertTrue(opened.isEmpty())
+        assertTrue(downloads.started.isEmpty())
         assertFalse(updater.state.value.busy)
     }
 }

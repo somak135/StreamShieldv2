@@ -8,14 +8,15 @@ Every change to `main` is also published as the
 
 ## Unreleased
 
-- **Updates ask before they install.** Google Play Protect started to block new versions as a
-  "harmful app", a false alarm it raises for apps that update themselves without asking. FTATube
-  now always lets Android ask: tap **Update**, the app downloads the new version, and Android asks
-  you to confirm it; your library stays. If the update cannot finish (installs not allowed, you
-  cancelled, or Android or Play Protect stopped it), the card says why and offers **Try again**
-  and **Download in browser instead**. If you leave Android's question with the Home button, it
-  comes back when you return to the app (never twice on top of itself, and not after you
-  answered it).
+- **Updates without the "harmful app" warning.** Google Play Protect started to block new
+  versions as a "harmful app", a false alarm it raises for apps that may install apps. FTATube no
+  longer asks for that permission at all. Tap **Update**: Android's own download manager downloads
+  the new version (you see how far it got, also in Android's notification) and FTATube checks it.
+  Then the card says what to tap: **Open Files** opens the Files app at the Download folder, where
+  you tap the file (**FTATube-** and the version number) and then **Update**. The first time,
+  Android asks you to allow Files to install apps. No browser is needed, and your library
+  stays. If something stops it, the card says why and offers **Try again** and **Download in
+  browser instead**. The downloaded file is removed after the update.
 - **Play saved songs in the background (optional).** With the screen off, the next songs of
   YouTube Music's queue that **Keep next songs ready** has already saved play in the app's own
   player, in the same order, while YouTube Music's page rests. That uses less battery and data.

@@ -50,3 +50,66 @@ internal class FakeGitHub {
             .body(body.toResponseBody()).build()
     }).build()
 }
+
+/**
+ * Android's DownloadManager for the tests: [start] downloads through [client] (a [FakeGitHub]'s)
+ * on a thread of its own, into [dir]. [hold] keeps new downloads running until counted down.
+ */
+internal class FakeDownloads(private val client: OkHttpClient, private val dir: java.io.File) : UpdateDownloads {
+    class Entry(val url: String, val code: Int, val sdk: Int, val file: java.io.File) {
+        @Volatile var download = UpdateDownload(UpdateDownload.State.WAITING)
+    }
+
+    val entries = ConcurrentHashMap<Long, Entry>()
+    val removed: MutableList<Long> = Collections.synchronizedList(mutableListOf())
+    val started: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    @Volatile var hold: CountDownLatch? = null
+    /** Thrown by [start] instead (Android's download manager off, no storage). */
+    @Volatile var failStart: Exception? = null
+    private val next = java.util.concurrent.atomic.AtomicLong(100)
+
+    override fun start(url: String, code: Int, sdk: Int): Long {
+        failStart?.let { throw it }
+        val id = next.incrementAndGet()
+        val entry = Entry(url, code, sdk, java.io.File(dir, "$id-${UpdateInstallRule.fileName(code)}"))
+        entry.download = UpdateDownload(UpdateDownload.State.RUNNING, total = -1L)
+        entries[id] = entry
+        started += url
+        Thread {
+            hold?.await(10, TimeUnit.SECONDS)
+            entry.download = try {
+                client.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { r ->
+                    if (!r.isSuccessful) {
+                        UpdateDownload(UpdateDownload.State.FAILED, reason = r.code)
+                    } else {
+                        val bytes = r.body!!.bytes()
+                        entry.file.writeBytes(bytes)
+                        UpdateDownload(UpdateDownload.State.DONE, bytes.size.toLong(), bytes.size.toLong(), fileName = UpdateInstallRule.fileName(code))
+                    }
+                }
+            } catch (_: java.io.IOException) {
+                UpdateDownload(UpdateDownload.State.FAILED, reason = android.app.DownloadManager.ERROR_HTTP_DATA_ERROR)
+            }
+        }.start()
+        return id
+    }
+
+    override fun query(id: Long): UpdateDownload? = entries[id]?.download
+
+    override fun open(id: Long): java.io.InputStream? =
+        entries[id]?.takeIf { it.download.state == UpdateDownload.State.DONE }?.file?.inputStream()
+
+    override fun remove(id: Long) {
+        removed += id
+        entries.remove(id)?.file?.delete()
+    }
+
+    override fun contentUri(id: Long): android.net.Uri? = entries[id]?.let { android.net.Uri.fromFile(it.file) }
+
+    /** The person removed download [id] (its notification's Cancel, or Files). */
+    fun deleteByPerson(id: Long) {
+        entries.remove(id)?.file?.delete()
+    }
+
+    fun only(): Pair<Long, Entry> = entries.entries.single().let { it.key to it.value }
+}

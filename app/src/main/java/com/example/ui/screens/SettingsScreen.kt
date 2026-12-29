@@ -857,7 +857,7 @@ private fun aboutStatus(state: com.example.update.UpdateUiState): String {
         !looks -> "built outside GitHub"
         state.officialKey == false -> "signed with another key"
         state.progress >= 0f -> "downloading the update"
-        state.installing -> "Android asks to confirm the update"
+        state.ready -> "version ${state.readyCode} is downloaded, ready to install"
         state.available -> "version ${state.latest?.versionCode} is available"
         state.checkFailed -> "couldn't check just now"
         state.aheadOfRelease -> "newer than the latest release"
@@ -869,7 +869,7 @@ private fun aboutStatus(state: com.example.update.UpdateUiState): String {
 
 /**
  * The slim line above the top list while an update is offered: "Version N is available" and
- * Update (as the You tab's card); while it downloads or Android asks to confirm, how far it got;
+ * Update (as the You tab's card); while it downloads, how far it got; once ready, what to tap;
  * when it stopped, why (About & updates and the You tab's card offer the browser then).
  */
 @Composable
@@ -894,6 +894,7 @@ private fun UpdateLine(state: com.example.update.UpdateUiState, onUpdate: () -> 
             when {
                 state.busy -> appUpdateStatus(state)
                 failed -> state.error
+                state.ready -> state.readyNote
                 state.sentLatest -> com.example.update.AppUpdater.BROWSER_HINT
                 else -> "Version ${state.latest?.versionCode} is available"
             },
@@ -905,7 +906,7 @@ private fun UpdateLine(state: com.example.update.UpdateUiState, onUpdate: () -> 
         )
         if (!state.busy) {
             SettingTextAction(
-                text = if (failed) "Try again" else "Update",
+                text = state.actionLabel,
                 onClick = onUpdate,
                 modifier = Modifier.testTag("settings_update_line_action")
             )
@@ -1839,15 +1840,15 @@ internal fun appUpdateStatus(state: com.example.update.UpdateUiState, now: Long 
     return when {
         !looks -> "Built outside GitHub: no updates from here"
         state.officialKey == false -> "Signed with another key: updates come from where this copy came from"
+        state.busy && state.waiting -> com.example.update.AppUpdater.WAITING_NOTE
         state.progress >= 0f -> "Downloading the update… ${(state.progress * 100).toInt()}%"
-        state.installing -> com.example.update.AppUpdater.CONFIRM_HINT
-        state.needsPermission -> "Allow FTATube to install apps in Android's settings, then come back"
         state.checking -> "Checking…"
         state.officialKey == null && state.checkFailed -> "Couldn't tell which key signed this copy; tries again later"
         state.officialKey == null && com.example.update.UpdateRule.isNewer(state.latest, state.installedCode) -> "Checking…"
         // The in-app update stopped (why; the card offers Try again and the browser), or the
         // browser got the download: what to do next.
         state.available && state.error.isNotEmpty() -> state.error
+        state.ready -> state.readyNote
         state.available && state.sentLatest -> com.example.update.AppUpdater.BROWSER_HINT
         state.available -> "Version ${state.latest?.versionCode} is available"
         state.checkFailed -> "Couldn't reach GitHub just now; tries again later"
@@ -1864,9 +1865,11 @@ internal fun appUpdateStatus(state: com.example.update.UpdateUiState, now: Long 
 /**
  * About & updates: this version with its commit, "Check for updates" (once a day, from
  * GitHub), "Test builds" (every push instead of numbered releases) and Check now / Update, and a
- * note from StreamShield when there is one (also on the You tab). Update downloads the build here
- * and Android asks to confirm it; when that cannot finish, the version row says why and offers
- * "Download in browser instead" (update/UpdateFallbackRule.kt). Builds made elsewhere than
+ * note from StreamShield when there is one (also on the You tab). Update downloads the build with
+ * Android's DownloadManager; once checked, the row says what to tap and Install / Open Files opens
+ * Android's Downloads screen or the Files app, whose installer asks (update/UpdateInstallRule.kt).
+ * When that cannot finish, the row says why and offers "Download in browser instead"
+ * (update/UpdateFallbackRule.kt). Builds made elsewhere than
  * GitHub (versionCode 1) do not look for updates, and a copy signed with another key is not
  * offered GitHub's (it updates from where it came from).
  */
@@ -1886,7 +1889,6 @@ private fun AppUpdateCard(
     val otherKey = looks && state.officialKey == false
     SettingsSectionCard(title = null) {
         val status = appUpdateStatus(state)
-        val failed = state.available && state.error.isNotEmpty() && !state.busy
         SettingRow(
             icon = Icons.Default.SystemUpdate,
             title = state.versionTitle,
@@ -1904,11 +1906,7 @@ private fun AppUpdateCard(
             trailing = if (looks && !otherKey && !state.busy) {
                 {
                     SettingTextAction(
-                        text = when {
-                            failed -> "Try again"
-                            state.available -> "Update"
-                            else -> "Check now"
-                        },
+                        text = if (state.available) state.actionLabel else "Check now",
                         onClick = if (state.available) onUpdate else onCheckNow,
                         modifier = Modifier.testTag("setting_update_action")
                     )

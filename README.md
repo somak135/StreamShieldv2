@@ -123,8 +123,9 @@ FTATube needs Android 7.0 or newer.
 4. Open FTATube. There is nothing to sign in to.
 
 After that the app can update itself: once a day it looks for a newer version, and the You tab
-shows **Update available** when there is one. **Update** downloads it and Android asks you to
-confirm; your library stays. It follows numbered releases, starting with
+shows **Update available** when there is one. **Update** downloads it; then you install it from
+the Files app (**Open Files**), and Android asks you to confirm.
+Your library stays. It follows numbered releases, starting with
 1.1.0. To get every change as soon as it is made instead, turn on **Settings** → **About &
 updates** → **Test builds**. [docs/INSTALL.md](docs/INSTALL.md) has the details.
 
@@ -154,7 +155,8 @@ these on the phone or on a computer.
 ## Questions people ask
 
 **Is it on the Play Store or F-Droid?** No. The APK on this page is the only place to get it,
-and the app updates itself from here (Android asks you to confirm each update).
+and the app updates itself from here (it downloads the update; you install it from the
+Files app, and Android asks you to confirm).
 
 **Do I need a Google account?** No. The one exception is Ask: its Gemini key comes from Google
 AI Studio, which needs an account. The app itself still has no sign-in.

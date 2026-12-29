@@ -49,11 +49,16 @@ class UpdateChannelTest {
         scope.coroutineContext[Job]?.cancel()
     }
 
-    private fun updater(github: FakeGitHub, installedCode: Int, base: String = "", apkCheck: (java.io.File) -> Boolean = { true }) =
-        AppUpdater(
+    private lateinit var downloads: FakeDownloads
+
+    private fun updater(github: FakeGitHub, installedCode: Int, base: String = "", apkCheck: (java.io.File) -> Boolean = { true }): AppUpdater {
+        downloads = FakeDownloads(github.client, kotlin.io.path.createTempDirectory("dl").toFile())
+        return AppUpdater(
             context, scope, github.client, installedCode = installedCode, installedName = "dev",
-            official = true, apkIsOfficial = apkCheck, baseUrl = base
+            official = true, apkIsOfficial = apkCheck, baseUrl = base, downloads = downloads, sdk = 35,
+            openScreen = { true }, pollMs = 50
         )
+    }
 
     private fun AppUpdater.checkAndWait() {
         check()
@@ -158,7 +163,7 @@ class UpdateChannelTest {
     }
 
     @Test
-    fun `a download from the channel left is not installed, and the chosen one is looked at`() {
+    fun `a download from the channel left is removed, and the chosen one is looked at`() {
         val base = "http://10.0.2.2:8766"
         val latch = CountDownLatch(1)
         val github = FakeGitHub().apply {
@@ -168,7 +173,6 @@ class UpdateChannelTest {
             // The test build's APK is slow to come.
             slow = "$base/nightly/StreamShield.apk" to latch
         }
-        shadowOf(context.packageManager).setCanRequestPackageInstalls(true)
         val updater = updater(github, 905, base = base)
         updater.setChannel(nightly = true)
         waitUntil { !updater.state.value.checking && updater.state.value.latest?.versionCode == 920 }
@@ -181,13 +185,16 @@ class UpdateChannelTest {
         latch.countDown()
         waitUntil { "$base/stable/version.json" in github.asked && !updater.state.value.checking && !updater.state.value.busy }
         updater.state.value.let { s ->
-            assertFalse(s.busy || s.installing)
+            assertFalse(s.busy || s.ready)
+            assertEquals(0, s.readyCode)
             assertEquals("", s.error)
             assertEquals(UpdateChannel.STABLE, s.channel)
             assertEquals(910, s.latest?.versionCode)
         }
-        // Never handed to Android, and nothing left in the cache.
-        assertTrue(context.packageManager.packageInstaller.allSessions.isEmpty())
+        // Removed from the phone, and nothing left in the cache.
+        waitUntil { downloads.removed.isNotEmpty() }
+        assertEquals(1, downloads.removed.size)
+        assertTrue(downloads.entries.isEmpty())
         assertTrue(java.io.File(context.cacheDir, "update").listFiles().orEmpty().isEmpty())
     }
 
@@ -320,7 +327,6 @@ class UpdateChannelTest {
             routes["$base/nightly/version.json"] = 200 to versionJson(920).toByteArray()
             routes["$base/nightly/StreamShield.apk"] = 200 to apkBytes
         }
-        shadowOf(context.packageManager).setCanRequestPackageInstalls(true)
         val updater = updater(github, 905, base = base)
         updater.checkAndWait()
         assertEquals(910, updater.state.value.latest?.versionCode)
@@ -328,8 +334,9 @@ class UpdateChannelTest {
         waitUntil { !updater.state.value.checking }
         assertEquals(920, updater.state.value.latest?.versionCode)
         updater.update()
-        waitUntil { context.packageManager.packageInstaller.allSessions.isNotEmpty() || updater.state.value.error.isNotEmpty() }
+        waitUntil { updater.state.value.ready || updater.state.value.error.isNotEmpty() }
         assertEquals("", updater.state.value.error)
+        assertEquals(920, updater.state.value.readyCode)
         assertTrue("$base/nightly/StreamShield.apk" in github.asked)
         // GitHub itself is never asked.
         assertFalse(github.asked.any { it.startsWith(UpdateRule.REPO) })
