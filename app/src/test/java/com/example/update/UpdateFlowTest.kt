@@ -64,7 +64,8 @@ class UpdateFlowTest {
     ) = AppUpdater(
         context, scope, github.client, installedCode = installedCode, installedName = "dev", official = true,
         apkIsOfficial = apkCheck, openUrl = { opened += it; true }, downloads = downloads, sdk = sdk,
-        openScreen = { screens += it; accepts(it) }, pollMs = 50, slowPollMs = slowPollMs
+        openScreen = { screens += it; accepts(it) }, pollMs = 50, slowPollMs = slowPollMs,
+        pendingHeldMs = 300, clock = { System.currentTimeMillis() }
     )
 
     private fun offered(sdk: Int = 35, accepts: (Intent) -> Boolean = { true }, apkCheck: (java.io.File) -> Boolean = { true }): AppUpdater {
@@ -149,6 +150,7 @@ class UpdateFlowTest {
         waitUntil { updater.state.value.problem != UpdateProblem.NONE }
         assertEquals(3, screens.size)
         assertEquals("vnd.android.document/root", screens[1].type)
+        assertTrue(screens[1].getBooleanExtra(UpdateInstallRule.EXTRA_SHOW_ADVANCED, false))
         assertTrue(screens[2].hasCategory(Intent.CATEGORY_APP_FILES))
         updater.state.value.let { s ->
             assertEquals(UpdateProblem.NO_INSTALL_SCREEN, s.problem)
@@ -299,9 +301,187 @@ class UpdateFlowTest {
         updater.onAppShown()
         waitUntil { updater.state.value.ready }
         assertTrue(updater.state.value.ready)
-        // Ready while hidden would have said so in a notification; shown, none stays.
+        // Checked only once the app showed (the look the app's showing woke): no notification.
         val shade = shadowOf(context.getSystemService(android.app.NotificationManager::class.java))
         assertEquals(0, shade.allNotifications.size)
+    }
+
+    /**
+     * Review of 5ab6fb0, finding 1: a download asked for with no connection stays pending (never
+     * "paused"); with no bytes for a while it counts as held back: Cancel and the browser. One that
+     * has bytes does not. Cancel, then Update at once: the old download is gone before the new starts.
+     */
+    @Test
+    fun `a download Android has not started counts as held back after a while`() {
+        val hold = CountDownLatch(1)
+        downloads.hold = hold
+        val updater = offered()
+        updater.update()
+        waitUntil { downloads.entries.isNotEmpty() }
+        val (id, entry) = downloads.only()
+        entry.download = UpdateDownload(UpdateDownload.State.WAITING, bytes = 1000L, total = 5000L)
+        waitUntil(800) { false }
+        assertFalse(updater.state.value.waiting)
+        entry.download = UpdateDownload(UpdateDownload.State.WAITING)
+        waitUntil { updater.state.value.waiting }
+        updater.state.value.let { s ->
+            assertTrue(s.canCancel)
+            assertEquals("Cancel", s.actionLabel)
+            assertTrue(s.offerBrowser)
+            assertEquals(AppUpdater.WAITING_NOTE, appUpdateStatus(s))
+        }
+        updater.update()
+        assertFalse(updater.state.value.busy)
+        hold.countDown()
+        updater.update()
+        waitUntil { downloads.started.size == 2 }
+        assertTrue(downloads.removedAtStart.toString(), id in downloads.removedAtStart[1])
+        waitUntil { updater.state.value.ready }
+        assertTrue(updater.state.value.ready)
+    }
+
+    /** Review of 5ab6fb0, finding 4: Cancel works also when the last check found nothing to offer. */
+    @Test
+    fun `a held back download can be cancelled after a check found nothing`() {
+        val hold = CountDownLatch(1)
+        downloads.hold = hold
+        val updater = offered()
+        updater.update()
+        waitUntil { downloads.entries.isNotEmpty() }
+        val (id, entry) = downloads.only()
+        entry.download = UpdateDownload(UpdateDownload.State.PAUSED, reason = DownloadManager.PAUSED_WAITING_FOR_NETWORK)
+        waitUntil { updater.state.value.waiting }
+        github.routes.remove(UpdateRule.STABLE_VERSION_URL)
+        updater.check()
+        waitUntil { updater.state.value.latest == null && !updater.state.value.checking }
+        assertTrue(updater.state.value.canCancel)
+        updater.update()
+        waitUntil { id in downloads.removed }
+        assertTrue(id in downloads.removed)
+        assertFalse(updater.state.value.busy)
+        hold.countDown()
+    }
+
+    /**
+     * Review of 5ab6fb0, finding 3: a newer build seen while the download was held back: the old
+     * one, once finished, is removed and never announced; the card offers the newer.
+     */
+    @Test
+    fun `a download overtaken by a newer build is removed, not announced`() {
+        val hold = CountDownLatch(1)
+        downloads.hold = hold
+        val updater = offered()
+        updater.update()
+        waitUntil { downloads.entries.isNotEmpty() }
+        val (id, entry) = downloads.only()
+        entry.download = UpdateDownload(UpdateDownload.State.PAUSED, reason = DownloadManager.PAUSED_WAITING_FOR_NETWORK)
+        waitUntil { updater.state.value.waiting }
+        github.routes[UpdateRule.STABLE_VERSION_URL] = 200 to versionJson(43).toByteArray()
+        updater.check()
+        waitUntil { updater.state.value.latest?.versionCode == 43 }
+        updater.onAppHidden()
+        hold.countDown()
+        waitUntil { id in downloads.removed }
+        assertTrue(id in downloads.removed)
+        updater.state.value.let { s ->
+            assertFalse(s.busy)
+            assertFalse(s.ready)
+            assertEquals(0, s.readyCode)
+            assertEquals("Update", s.actionLabel)
+        }
+        val shade = shadowOf(context.getSystemService(android.app.NotificationManager::class.java))
+        assertEquals(0, shade.allNotifications.size)
+    }
+
+    /**
+     * The update tester, 28 Dec 2026: a ready download's file deleted behind the download manager's
+     * back (it still says finished) turned up as an empty Download folder in Files. Now the card goes
+     * back to Update when the app shows, and Open Files fetches it again.
+     */
+    @Test
+    fun `a ready download whose file is gone is noticed though the download manager says finished`() {
+        val updater = offered()
+        updater.updateAndWait()
+        assertTrue(updater.state.value.ready)
+        val first = downloads.only().first
+        downloads.deleteFileOnly(first)
+        updater.onAppShown()
+        waitUntil { !updater.state.value.ready }
+        assertEquals("Update", updater.state.value.actionLabel)
+        waitUntil { first in downloads.removed }
+        assertTrue(first in downloads.removed)
+
+        updater.updateAndWait()
+        assertTrue(updater.state.value.ready)
+        downloads.deleteFileOnly(downloads.only().first)
+        updater.update()
+        waitUntil { downloads.started.size == 3 }
+        waitUntil { updater.state.value.ready }
+        assertTrue(updater.state.value.ready)
+        assertTrue(screens.isEmpty())
+
+        // A restart with the file gone: Update, not a dead Open Files.
+        downloads.deleteFileOnly(downloads.only().first)
+        val again = updater()
+        waitUntil { !again.state.value.busy }
+        assertFalse(again.state.value.ready)
+    }
+
+    /**
+     * Review of 5ab6fb0, finding 2: Android's DOWNLOAD_COMPLETE wakes the check at once (a frozen
+     * process never reaches its slow look); with no updater in the process (the app was closed), a
+     * finished download is announced and checked when the app opens. Another id does nothing.
+     */
+    @Test
+    fun `the download manager's completion is acted on at once`() {
+        val hold = CountDownLatch(1)
+        downloads.hold = hold
+        val updater = updater(slowPollMs = 60_000)
+        updater.check()
+        waitUntil { !updater.state.value.checking }
+        updater.update()
+        waitUntil { downloads.entries.isNotEmpty() }
+        val (id, entry) = downloads.only()
+        updater.onAppHidden()
+        waitUntil(400) { false }
+        hold.countDown()
+        waitUntil { entry.download.state == UpdateDownload.State.DONE }
+        waitUntil(600) { false }
+        assertFalse("not looked at again by itself within the slow interval", updater.state.value.ready)
+        var done = 0
+        UpdateDownloadReceiver().onReceive(
+            context, Intent(DownloadManager.ACTION_DOWNLOAD_COMPLETE).putExtra(DownloadManager.EXTRA_DOWNLOAD_ID, id)
+        )
+        AppUpdater.onDownloadComplete(context, id + 1, { done++ }, downloads)
+        assertEquals(1, done)
+        waitUntil { updater.state.value.ready }
+        assertTrue(updater.state.value.ready)
+        val shade = shadowOf(context.getSystemService(android.app.NotificationManager::class.java))
+        assertTrue(shade.allNotifications.map { shadowOf(it).contentTitle?.toString() }.contains("FTATube update downloaded"))
+        updater.onAppShown()
+        assertEquals(0, shade.allNotifications.size)
+    }
+
+    @Test
+    fun `with the app closed, the download manager's completion is announced`() {
+        val hold = CountDownLatch(1)
+        downloads.hold = hold
+        val updater = updater(slowPollMs = 60_000)
+        updater.check()
+        waitUntil { !updater.state.value.checking }
+        updater.update()
+        waitUntil { downloads.entries.isNotEmpty() }
+        val (id, entry) = downloads.only()
+        AppUpdater.forgetLiveForTests()
+        hold.countDown()
+        waitUntil { entry.download.state == UpdateDownload.State.DONE }
+        var done = 0
+        AppUpdater.onDownloadComplete(context, id, { done++ }, downloads)
+        waitUntil { done > 0 }
+        assertEquals(1, done)
+        val shade = shadowOf(context.getSystemService(android.app.NotificationManager::class.java))
+        val texts = shade.allNotifications.map { shadowOf(it).contentText?.toString() }
+        assertTrue(texts.toString(), "Open FTATube to check and install version 42." in texts)
     }
 
     /** Review of 18b0c68, U7: ready while the app is hidden: "FTATube update downloaded", gone when the app shows. */

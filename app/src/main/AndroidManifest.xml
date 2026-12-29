@@ -129,6 +129,16 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <!-- The update's download ended: checked now, even with the app's process frozen in the
+             background (update/AppUpdater.kt). Exported: Android's download manager is another
+             app; it only makes the app look at its own stored download. -->
+        <receiver
+            android:name=".update.UpdateDownloadReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.DOWNLOAD_COMPLETE" />
+            </intent-filter>
+        </receiver>
 
         <!-- WorkManager's foreground service, used for downloads (progress notification). -->
         <service

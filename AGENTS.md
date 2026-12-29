@@ -1169,16 +1169,26 @@ installs on a phone over USB.
     mime `application/vnd.android.package-archive`) and follows it once a second while it runs
     with the app in front (`POLL_MS`, nothing polls otherwise), every 20 s while DownloadManager
     holds it back or the app is hidden (`SLOW_POLL_MS`; at once when the app shows, `nudge`):
-    progress on the card, "The download waits for a connection…" while DownloadManager pauses it,
-    and then Cancel (the update button, `cancelDownload`) and "Download in browser instead" (it
-    may wait for hours; the check for a newer build still runs meanwhile; review of 18b0c68, U3).
+    progress on the card, "The download waits for a connection…" while DownloadManager pauses it
+    or has not started it 5 s after it was asked for (`PENDING_HELD_MS`: a download asked for
+    with no connection stays STATUS_PENDING and never reports a pause; review of 5ab6fb0, finding
+    1), and then Cancel (the update button, `cancelDownload`; also when the last check found
+    nothing to offer any more) and "Download in browser instead" (it may wait for hours; the check
+    for a newer build still runs meanwhile; review of 18b0c68, U3). A download overtaken by a newer
+    build meanwhile is removed once finished and never announced (`verify`; finding 3).
     No answer from DownloadManager (an exception) is never taken for "removed" (`look` returns a
     `Result`; 10 failed looks in a row say the download failed, keeping it for Try again), a
-    download no longer wanted is removed rather than only forgotten, and Update waits for the old
-    download's removal before it starts the new one (`removeNow`; else DownloadManager names the new
-    file `FTATube-N-1.apk` beside the old one; U4). Ready while the app is hidden, a notification
-    "FTATube update downloaded" opens the app (`notifyReady`, gone when the app shows or after
-    the update; Android 8+ show DownloadManager's own only while it runs; U7). Where it goes (`UpdateInstallRule.destination`):
+    download no longer wanted is removed rather than only forgotten, and Update waits for every
+    removal under way before it starts the new one (`removal`, also after Cancel; else
+    DownloadManager names the new file `FTATube-N-1.apk` beside the old one; U4). Ready while the
+    app is hidden, a notification "FTATube update downloaded" opens the app (`notifyReady`, gone
+    when the app shows or after the update; Android 8+ show DownloadManager's own only while it
+    runs; U7). A hidden app's process is frozen by Android 14+ within seconds, so its 20 s look
+    may not come: `UpdateDownloadReceiver` (DOWNLOAD_COMPLETE, which the download manager sends
+    to the package itself; exported, it only makes the app look at its own stored download id)
+    wakes the look at once (`downloadCompleted`, `goAsync` up to 9 s), and with no updater in
+    the process (the app closed) posts "Open FTATube to check and install version N." and the app
+    checks it when opened (`resume`; review of 5ab6fb0, finding 2; not yet seen on a device). Where it goes (`UpdateInstallRule.destination`):
     Android 10+ the public Download folder (`setDestinationInExternalPublicDir`: no storage
     permission from Android 10, and Files shows it under Download); Android 7-9 the app's own `Android/data/<package>/files/
     Download` (`setDestinationInExternalFilesDir`: the public folder needs WRITE_EXTERNAL_STORAGE
@@ -1189,7 +1199,9 @@ installs on a phone over USB.
     file name are in the `app_update` preferences (`download_*`), so a download that went on with
     the app closed is followed or ready at the next start (`resume`), Update for a build already
     downloaded and checked reuses it, a ready file deleted meanwhile turns the card back to Update
-    (`onAppShown`, or Open Files downloads it again), and a download of an installed or replaced build,
+    (`onAppShown`, `resume`, or Open Files downloads it again; `readyGone` also opens the file,
+    because a file deleted behind DownloadManager's back, `rm` or another app, leaves the entry
+    "successful": the update tester, 29 Dec 2026, Files opened an empty Download), and a download of an installed or replaced build,
     or of a channel left, is removed. `PackageReplacedReceiver` removes the download after the
     update.
   - **The install** (`UpdateInstallRule`, its KDoc is the rule; `InstallRoute`). The app may not
@@ -1208,13 +1220,14 @@ installs on a phone over USB.
     ExternalStorageProvider document `primary:Download`, `MIME_TYPE_DIR`; it opened straight at
     Download on both; else the storage root, else `CATEGORY_APP_FILES`). Files (DocumentsUI,
     MANAGE_DOCUMENTS) starts the installer as itself: Android's "unknown apps" warning (Continue),
-    then "Update this app?"; the first time Android asks to allow Files as a source. Both intents
+    then "Update this app?" (no screen to allow Files as a source came on Android 13 or 17: Files
+    may install apps already). Both intents
     carry `android.content.extra.SHOW_ADVANCED` (`UpdateInstallRule.EXTRA_SHOW_ADVANCED`): before
     Android 11 Files hides internal storage unless asked, and could open at Recent or Downloads,
     where the tap is refused (review of 18b0c68, U1; Android 8-10 not checked on a device). So on
     Android 8+ the card says "Downloaded. Tap Open Files, then FTATube-N.apk in Download, then
-    Update." (`readyNote`), and below it (`readyHint`) "Open it from Open Files: from the Downloads
-    list Android won't install it. Android should ask to update this app; if it asks to install a
+    Update." (`readyNote`), and below it (`readyHint`) "Use the Open Files button: from the
+    Downloads list Android won't install it. Android should ask to update this app; if it asks to install a
     new one, cancel." (U2: every place the Downloads provider serves refuses it without a word; U5:
     between the check and the tap the file sits where apps with the storage permission could
     replace it on Android 8-10, and Android's same-key rule then shows another package as a new
@@ -1284,6 +1297,21 @@ installs on a phone over USB.
     app?"), installed within 2 s with no Play Protect screen (the file's verdict was cached,
     `chooseScanResult returning verdict 15`). Build 58's silent updater (with the install
     permission already allowed) installed the permission-free 5604 in 2 s with no dialog at all.
+    **Device results of 5ab6fb0** (update tester, 29 Dec 2026, fast builds 5703 -> 5704 with
+    `-PupdateBaseUrl`): Android 17 (Medium_Phone_API_37.0): progress with no buttons while running;
+    the ready card with `readyHint`, Open Files and the browser link; held back (the server dropping
+    the transfer) "The download waits for a connection…" with Cancel and the browser link, Cancel
+    removed it and the card went back to Update; Update after Cancel and after a channel switch both
+    gave `FTATube-5704.apk` (no "-1"); ready while hidden (Home 2 s after Update) posted "FTATube
+    update downloaded", whose tap opened About & updates with the ready card; then 7 taps (Update,
+    Open Files, the file, Continue, Update, Play Protect's Scan app ~10 s, Install), "App updated",
+    the APK removed, "FTATube updated" posted, the app not reopened by Android. Android 13
+    (Test_Phone_API33): the same in 5 taps, no Play Protect screen (cached verdict). Seen there: with
+    the download finished while the app was hidden, Android 17's download manager left its own
+    "FTATube 5704" notification (indeterminate, with Cancel) for 5+ minutes after the download, the
+    check and the install: the platform's, not reproduced on 13, not fixed. Not seen on a device: the
+    check running while held back, a download asked for offline (pending), the DOWNLOAD_COMPLETE
+    receiver, Android 8-10's `SHOW_ADVANCED`.
 - **Updates only for the official key** (December 2026). `AppSigning.OFFICIAL_CERT_SHA256` is the
   SHA-256 of the shared signing certificate (public); the "Build APK" workflow's
   `SIGNING_CERT_SHA256` must be the same value (its "Check the signing key" step stops a build in

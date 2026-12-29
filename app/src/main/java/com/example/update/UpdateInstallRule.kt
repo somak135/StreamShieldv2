@@ -15,8 +15,9 @@ import android.app.DownloadManager
 enum class InstallRoute {
     /**
      * Android 8+: the Files app opened at the folder holding the file (by storage path, not the
-     * Downloads root): Files starts the installer as itself (MANAGE_DOCUMENTS), and Android asks
-     * once to allow Files. Checked on Android 13 (E2b, installed) and Android 17 ("Update this
+     * Downloads root): Files starts the installer as itself (MANAGE_DOCUMENTS); Android shows its
+     * unknown-apps warning, then "Update this app?" (no screen to allow Files came on Android 13 or
+     * 17). Checked on Android 13 (E2b, installed) and Android 17 ("Update this
      * app?", 28 Dec 2026).
      */
     FILES_APP,
@@ -125,7 +126,7 @@ object UpdateInstallRule {
      * an update of this one.
      */
     fun readyHint(sdk: Int): String = when (route(sdk)) {
-        InstallRoute.FILES_APP -> "Open it from Open Files: from the Downloads list Android won't install it. " + UPDATE_NOT_INSTALL
+        InstallRoute.FILES_APP -> "Use the Open Files button: from the Downloads list Android won't install it. " + UPDATE_NOT_INSTALL
         InstallRoute.OPEN_FILE -> UPDATE_NOT_INSTALL
     }
 

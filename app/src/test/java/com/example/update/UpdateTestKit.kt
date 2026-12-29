@@ -114,6 +114,11 @@ internal class FakeDownloads(private val client: OkHttpClient, private val dir: 
 
     override fun contentUri(id: Long): android.net.Uri? = entries[id]?.let { android.net.Uri.fromFile(it.file) }
 
+    /** Download [id]'s file deleted behind the download manager's back: it still says finished. */
+    fun deleteFileOnly(id: Long) {
+        entries[id]?.file?.delete()
+    }
+
     /** The person removed download [id] (its notification's Cancel, or Files). */
     fun deleteByPerson(id: Long) {
         entries.remove(id)?.file?.delete()
