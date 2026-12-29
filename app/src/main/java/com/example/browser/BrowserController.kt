@@ -1102,7 +1102,7 @@ class BrowserController(
         val at = String.format(java.util.Locale.ROOT, "%.3f", atMs / 1000.0)
         evaluateAfterWake(
             "window.__streamShield && window.__streamShield.nativeSwitch ? " +
-                "window.__streamShield.nativeSwitch(${JSONObject.quote(videoId)}, $at, $play) : 'no'"
+                "window.__streamShield.nativeSwitch(${JSONObject.quote(videoId)}, $at, $play, ${viewModel.networkOnline.value}) : 'no'"
         ) { result ->
             val answer = result?.trim('"')
             android.util.Log.i("StreamShield", "Native video: $videoId switched to the page's player at ${at}s ($cause${if (play) "" else ", paused"}): $answer")

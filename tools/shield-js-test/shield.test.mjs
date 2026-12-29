@@ -9651,6 +9651,66 @@ console.log('Native video experiment (config.nativeVideo)');
         pausedEarly.answer === 'ok' && pausedEarly.loads.length === 2 && pausedEarly.loads[1].videoId === 'noMedia0002' &&
         pausedEarly.loads[1].startSeconds === 1 && pausedEarly.paused && pausedEarly.hold.id === 'noMedia0002' &&
         pausedEarly.switchLoads === 1 && pausedEarly.seek && pausedEarly.seek.pos === 1, pausedEarly);
+
+    // A playing switch to a broken copy (YouTube's error over the player; review of 8656fd0, H1):
+    // loaded at the point online, not sought on an empty player; offline nothing is loaded.
+    const brokenCopy = await page.evaluate(async () => {
+        const s = window.__streamShield;
+        const v = document.querySelector('video');
+        v.pause();
+        const err = document.createElement('div');
+        err.className = 'player-error-overlay';
+        err.style.cssText = 'display:block;width:10px;height:10px';
+        document.body.appendChild(err);
+        const run = (id, online) => {
+            history.pushState({}, '', '/watch?v=' + id);
+            s.setConfig({ nativeVideo: id });
+            s.nativePrepare(id, 5);
+            window.__loads = [];
+            const answer = s.nativeSwitch(id, 7, true, online);
+            return { answer, loads: window.__loads.slice() };
+        };
+        const before = s.internals.nativeStrip().prep.brokenLoads;
+        const off = run('noMedia0004', false);
+        const on = run('noMedia0003', true);
+        const brokenLoads = s.internals.nativeStrip().prep.brokenLoads - before;
+        err.remove();
+        v.pause();
+        history.pushState({}, '', '/watch?v=abc123def45');
+        s.setConfig({ nativeVideo: '' });
+        return { off, on, brokenLoads };
+    });
+    check('make-before-break: a playing switch to a copy showing YouTube\'s error loads it at the point online, not offline',
+        brokenCopy.on.answer === 'ok' && brokenCopy.on.loads.length === 1 && brokenCopy.on.loads[0].videoId === 'noMedia0003' &&
+        brokenCopy.on.loads[0].startSeconds === 7 && brokenCopy.off.answer === 'ok' && brokenCopy.off.loads.length === 0 &&
+        brokenCopy.brokenLoads === 1, brokenCopy);
+
+    // Offline, a paused switch to a copy that has its media but is not ready this moment (a seek
+    // under way; review of 8656fd0, H2) is sought, not loaded: a load would throw the buffer away.
+    const offlineSeeking = await page.evaluate(async () => {
+        const s = window.__streamShield;
+        const v = document.querySelector('video');
+        v.pause();
+        const run = (online) => {
+            s.setConfig({ nativeVideo: 'abc123def45' });
+            s.nativePrepare('abc123def45', 1);
+            window.__loads = [];
+            v.currentTime = 2;
+            const seeking = v.seeking;
+            const answer = s.nativeSwitch('abc123def45', 2, false, online);
+            return { seeking, answer, loads: window.__loads.length };
+        };
+        const off = run(false);
+        await new Promise((res) => setTimeout(res, 300));
+        const on = run(true);
+        await new Promise((res) => setTimeout(res, 300));
+        v.pause();
+        s.setConfig({ nativeVideo: '' });
+        return { off, on };
+    });
+    check('make-before-break: offline, a paused switch to a copy with its media is not loaded again (online it is)',
+        offlineSeeking.off.seeking && offlineSeeking.off.answer === 'ok' && offlineSeeking.off.loads === 0 &&
+        offlineSeeking.on.answer === 'ok' && offlineSeeking.on.loads === 1, offlineSeeking);
     await context.close();
 }
 {

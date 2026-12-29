@@ -177,6 +177,15 @@ class AppUpdater(
     private var focusSince = 0L
     private var appShownAt = 0L
     private var focusLostSinceConfirm = false
+
+    /**
+     * Android's confirmation is (as far as the app knows) above it: from [showConfirmation] until
+     * the focus comes back as the app itself comes back (the confirmation is behind it then). Only
+     * a focus loss while it is above counts towards an answer: the app's own dialogs and sheets,
+     * the notification shade or a permission dialog later are not the person answering it (review
+     * of 8656fd0, H3: such a loss and regain once made the confirmation never shown again).
+     */
+    private var confirmOnTop = false
     private var confirmAnswered = false
 
     private val _state = MutableStateFlow(
@@ -525,11 +534,17 @@ class AppUpdater(
         val now = android.os.SystemClock.elapsedRealtime()
         if (!hasFocus) {
             focused = false
-            if (shownConfirm != null) focusLostSinceConfirm = true
+            if (shownConfirm != null && confirmOnTop) focusLostSinceConfirm = true
             return
         }
-        if (!focused && shownConfirm != null && focusLostSinceConfirm && visible && now - appShownAt > FOCUS_ON_SHOW_MS) {
-            confirmAnswered = true
+        if (!focused && shownConfirm != null && focusLostSinceConfirm && visible) {
+            if (now - appShownAt > FOCUS_ON_SHOW_MS) {
+                confirmAnswered = true
+            } else {
+                // The app came back over it (Home, then the launcher or Recents).
+                confirmOnTop = false
+                focusLostSinceConfirm = false
+            }
         }
         focused = true
         focusSince = now
@@ -548,6 +563,7 @@ class AppUpdater(
             shownConfirm = confirm
             focusLostSinceConfirm = false
             confirmAnswered = false
+            confirmOnTop = true
         } catch (e: Exception) {
             android.util.Log.w("StreamShield", "Update: Android's confirmation didn't open: ${e.javaClass.simpleName}")
             runCatching { if (sessionId >= 0) context.packageManager.packageInstaller.abandonSession(sessionId) }

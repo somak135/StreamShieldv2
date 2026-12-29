@@ -251,6 +251,32 @@ class UpdateFlowTest {
         assertTrue(updater.state.value.installing)
     }
 
+    /**
+     * Review of 8656fd0, H3: the confirmation left behind the app, then one of the app's own sheets
+     * (or the shade) takes the focus and gives it back: that is not the person's answer, and the
+     * confirmation is shown again the next time the app comes back.
+     */
+    @Test
+    fun `the app's own sheet is not an answer to Android's confirmation`() {
+        val updater = installing()
+        answer(PackageInstaller.STATUS_PENDING_USER_ACTION, confirm = Intent("android.content.pm.action.CONFIRM_INSTALL"))
+        assertEquals("android.content.pm.action.CONFIRM_INSTALL", shadowOf(app).nextStartedActivity?.action)
+        updater.onWindowFocus(false)
+        updater.onAppHidden()
+        updater.onAppShown()
+        updater.onWindowFocus(true)
+        // A sheet of the app's own opens at once: the look finds a window above the app.
+        updater.onWindowFocus(false)
+        assertNull(startedWithin(3500))
+        updater.onWindowFocus(true)
+        updater.onWindowFocus(false)
+        updater.onAppHidden()
+        updater.onAppShown()
+        updater.onWindowFocus(true)
+        assertEquals("android.content.pm.action.CONFIRM_INSTALL", startedWithin(5000)?.action)
+        assertTrue(updater.state.value.installing)
+    }
+
     /** Android's answer sent twice (a cancel, seen 4 ms apart), or a stale one: only an install under way takes it. */
     @Test
     fun `an answer while nothing installs is dropped`() {

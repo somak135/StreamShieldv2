@@ -1186,7 +1186,10 @@ installs on a phone over USB.
   answered (the focus came back to the app while it stayed in front, more than 1.5 s after it was
   shown, `FOCUS_ON_SHOW_MS`: Update tapped, Android installing or Play Protect scanning; Cancel on
   a stale second dialog would have aborted the approved session, AOSP `setPermissionsResult`).
-  Review of 5308de4..cb33eb7, finding 2. Android may send one answer twice (a cancel, 4 ms
+  Review of 5308de4..cb33eb7, finding 2. Only a focus loss while the confirmation is above the
+  app counts towards that answer (`confirmOnTop`, from showing it until the focus comes back as
+  the app comes back): the app's own sheets and dialogs, the shade or a permission dialog later
+  made it count as answered and never shown again (review of 8656fd0, H3). Android may send one answer twice (a cancel, 4 ms
   apart): a failure is taken only while an install is under way. **Fallback** (`UpdateFallbackRule`, its KDoc is the rule; the owner's principle:
   the update stays in the app, the browser is the way out): installs not allowed, the
   confirmation cancelled (STATUS_FAILURE_ABORTED: "The update was cancelled."), any other refusal
@@ -2302,14 +2305,20 @@ installs on a phone over USB.
     of it yet, the native player stops (silent first: never two sounds), and
     `nativeFellBack(..., switchAtMs)` does the usual bookkeeping (fallback memory, the 30-min
     refusal pause and the 2 h bot-check pause still count; `NativeHandover`, `holdForPlayerSwitch`,
-    `wakePage`) and calls `nativeSwitch(id, at, play)`: the page seeks to the native position (ms)
+    `wakePage`) and calls `nativeSwitch(id, at, play, online)`: the page seeks to the native position (ms)
     if more than 0.3 s away, unmutes (not if the user muted, nor inside a SponsorBlock mute part)
     and plays, or stays paused (paused stays paused; **paused before the page was ready** (not
     readyState >= 3 with its own media, or still seeking: the user's pause 0.7 s after the trigger)
     its player `loadVideoById`s it at the pause point, held paused, instead of a seek of the
     `<video>` behind YouTube's starting player, which sat "seeking" through the pause, and Play
     then took 8.5-9 s and started at the prepared point, ~2 s past the pause; hand-over tester,
-    28 Dec 2026; `internals.nativeStrip().prep.switchLoads`); a page whose media is already within 0.3 s
+    28 Dec 2026; `internals.nativeStrip().prep.switchLoads`; offline (`online`, the app's
+    `NetworkMonitor`) a copy that has its media is only sought, as a load would throw its buffer
+    away and leave YouTube's error; review of 8656fd0, H2); **a broken copy** (YouTube's error
+    over the player, or no media of the video 12 s after the preparing began,
+    `NATIVE_PREP_STALE_MS`: the network went first), playing or paused, is loaded at the point too
+    while online, rather than sought on an empty player and left silent until the hand-over
+    watch's 8 s "stuck" reload (review of 8656fd0, H1; `prep.brokenLoads`); a page whose media is already within 0.3 s
     is not sought again by its `pendingSeek` (marked applied: every switch sought before, 0.25-0.6 s
     of silence with the page ready there, final check of 28 Dec 2026); 'ok' starts the handover watch, anything else
     today's `nativeFallback` path. A `nativeFallback` of a video prepared there switches the same
