@@ -3,7 +3,7 @@ package com.example.update
 /** Why an in-app update stopped ([AppUpdater.update]); [UpdateFallbackRule] says what the card offers then. */
 enum class UpdateProblem {
     NONE,
-    /** The download was removed before it finished (its notification's Cancel, or the Downloads screen). */
+    /** The download was removed before it finished (its notification's Cancel, Files or the Downloads list). */
     CANCELLED,
     /** Not enough free space for the download (DownloadManager.ERROR_INSUFFICIENT_SPACE). */
     NO_SPACE,

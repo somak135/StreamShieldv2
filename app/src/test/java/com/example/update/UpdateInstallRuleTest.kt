@@ -46,6 +46,12 @@ class UpdateInstallRuleTest {
             UpdateInstallRule.readyNote(27, 60, "")
         )
         assertEquals("Downloaded. Tap Install, then Install in Android's screen.", UpdateInstallRule.readyNote(24, 60))
+        // Where not to open it, and what Android should ask (review of 18b0c68, U2 and U5).
+        for (sdk in 26..37) {
+            assertTrue("API $sdk", UpdateInstallRule.readyHint(sdk).contains("Downloads list"))
+            assertTrue("API $sdk", UpdateInstallRule.readyHint(sdk).contains("update this app"))
+        }
+        assertEquals("Android should ask to update this app; if it asks to install a new one, cancel.", UpdateInstallRule.readyHint(24))
         assertEquals("Open Files", UpdateInstallRule.buttonLabel(35))
         assertEquals("Open Files", UpdateInstallRule.buttonLabel(30))
         assertEquals("Install", UpdateInstallRule.buttonLabel(25))

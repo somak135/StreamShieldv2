@@ -671,8 +671,9 @@ fun NameDialog(title: String, initial: String, confirmLabel: String, onConfirm: 
 /**
  * "Update available" at the top of the You tab: the newer build on GitHub, what changed (its
  * commit line), and Update / Later. Update downloads it with Android's DownloadManager (how far
- * it got) and checks it; the card then says what to tap and its button opens Android's Downloads
- * screen (Android 14+) or the Files app (Android 8-13), where Android's installer is started
+ * it got; Cancel and the browser while Android holds it back) and checks it; the card then says
+ * what to tap, and where not (the Downloads list), and its button opens the Files app at the
+ * download (Android 8+; the file itself on Android 7), where Android's installer is started
  * (update/AppUpdater.kt, UpdateInstallRule). When the app cannot finish (the download failed or
  * was refused, nothing opened), the card says why and offers Try again and "Download in browser
  * instead" ([UpdateFallbackRule]); the browser link also stays beside a ready download.
@@ -731,6 +732,15 @@ internal fun UpdateCard(
                     modifier = Modifier.padding(start = 38.dp, top = 8.dp, end = 8.dp).testTag("update_note")
                 )
             }
+            // Ready: where not to open it, and what Android should ask (UpdateInstallRule.readyHint).
+            if (state.ready && !state.busy && !failed) {
+                Text(
+                    state.readyHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 38.dp, top = 4.dp, end = 8.dp).testTag("update_ready_hint")
+                )
+            }
             // Before Update: the truth about what follows on this phone (UpdateInstallRule).
             if (!state.busy && !failed && !state.ready && !state.sentLatest) {
                 Text(
@@ -754,6 +764,12 @@ internal fun UpdateCard(
                     androidx.compose.material3.LinearProgressIndicator(
                         modifier = Modifier.fillMaxWidth().padding(start = 38.dp, top = 10.dp, end = 8.dp, bottom = 10.dp)
                     )
+                    // Held back (it may wait for hours): a way out.
+                    Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                        TextButton(onClick = onUpdate, modifier = Modifier.testTag("update_cancel")) {
+                            Text(state.actionLabel, fontWeight = FontWeight.Bold, modifier = Modifier.flareTint())
+                        }
+                    }
                 } else {
                     androidx.compose.material3.LinearProgressIndicator(
                         progress = { state.progress },

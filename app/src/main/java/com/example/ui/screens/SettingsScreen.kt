@@ -904,7 +904,7 @@ private fun UpdateLine(state: com.example.update.UpdateUiState, onUpdate: () -> 
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
-        if (!state.busy) {
+        if (!state.busy || state.canCancel) {
             SettingTextAction(
                 text = state.actionLabel,
                 onClick = onUpdate,
@@ -1866,8 +1866,8 @@ internal fun appUpdateStatus(state: com.example.update.UpdateUiState, now: Long 
  * About & updates: this version with its commit, "Check for updates" (once a day, from
  * GitHub), "Test builds" (every push instead of numbered releases) and Check now / Update, and a
  * note from StreamShield when there is one (also on the You tab). Update downloads the build with
- * Android's DownloadManager; once checked, the row says what to tap and Install / Open Files opens
- * Android's Downloads screen or the Files app, whose installer asks (update/UpdateInstallRule.kt).
+ * Android's DownloadManager; once checked, the row says what to tap and Open Files opens the Files app
+ * at the download (Install opens the file on Android 7), whose installer asks (update/UpdateInstallRule.kt).
  * When that cannot finish, the row says why and offers "Download in browser instead"
  * (update/UpdateFallbackRule.kt). Builds made elsewhere than
  * GitHub (versionCode 1) do not look for updates, and a copy signed with another key is not
@@ -1895,6 +1895,15 @@ private fun AppUpdateCard(
             subtitle = status,
             modifier = Modifier.testTag("setting_app_version"),
             below = {
+                // Ready: where not to open it, and what Android should ask (UpdateInstallRule.readyHint).
+                if (state.ready && !state.busy && state.error.isEmpty()) {
+                    Text(
+                        state.readyHint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("setting_update_ready_hint")
+                    )
+                }
                 if (state.offerBrowser || (state.available && state.sentLatest && !state.busy)) {
                     RowLink(
                         text = com.example.update.AppUpdater.BROWSER_ACTION,
@@ -1903,7 +1912,7 @@ private fun AppUpdateCard(
                     )
                 }
             },
-            trailing = if (looks && !otherKey && !state.busy) {
+            trailing = if (looks && !otherKey && (!state.busy || state.canCancel)) {
                 {
                     SettingTextAction(
                         text = if (state.available) state.actionLabel else "Check now",

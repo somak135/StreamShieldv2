@@ -66,10 +66,15 @@ internal class FakeDownloads(private val client: OkHttpClient, private val dir: 
     @Volatile var hold: CountDownLatch? = null
     /** Thrown by [start] instead (Android's download manager off, no storage). */
     @Volatile var failStart: Exception? = null
+    /** [query] throws (a binder failure: no answer, not "removed"). */
+    @Volatile var failQuery = false
+    /** What had been removed when each download started (the old one must go first). */
+    val removedAtStart: MutableList<List<Long>> = Collections.synchronizedList(mutableListOf())
     private val next = java.util.concurrent.atomic.AtomicLong(100)
 
     override fun start(url: String, code: Int, sdk: Int): Long {
         failStart?.let { throw it }
+        removedAtStart += removed.toList()
         val id = next.incrementAndGet()
         val entry = Entry(url, code, sdk, java.io.File(dir, "$id-${UpdateInstallRule.fileName(code)}"))
         entry.download = UpdateDownload(UpdateDownload.State.RUNNING, total = -1L)
@@ -94,7 +99,10 @@ internal class FakeDownloads(private val client: OkHttpClient, private val dir: 
         return id
     }
 
-    override fun query(id: Long): UpdateDownload? = entries[id]?.download
+    override fun query(id: Long): UpdateDownload? {
+        if (failQuery) throw IllegalStateException("binder failure")
+        return entries[id]?.download
+    }
 
     override fun open(id: Long): java.io.InputStream? =
         entries[id]?.takeIf { it.download.state == UpdateDownload.State.DONE }?.file?.inputStream()

@@ -1167,8 +1167,18 @@ installs on a phone over USB.
   - **The download.** Update (`AppUpdater.update`) hands the channel's APK address to Android's
     DownloadManager (`SystemUpdateDownloads`; GitHub's redirect is followed, title "FTATube N",
     mime `application/vnd.android.package-archive`) and follows it once a second while it runs
-    (`POLL_MS`, nothing polls otherwise): progress on the card, "The download waits for a
-    connection…" while DownloadManager pauses it. Where it goes (`UpdateInstallRule.destination`):
+    with the app in front (`POLL_MS`, nothing polls otherwise), every 20 s while DownloadManager
+    holds it back or the app is hidden (`SLOW_POLL_MS`; at once when the app shows, `nudge`):
+    progress on the card, "The download waits for a connection…" while DownloadManager pauses it,
+    and then Cancel (the update button, `cancelDownload`) and "Download in browser instead" (it
+    may wait for hours; the check for a newer build still runs meanwhile; review of 18b0c68, U3).
+    No answer from DownloadManager (an exception) is never taken for "removed" (`look` returns a
+    `Result`; 10 failed looks in a row say the download failed, keeping it for Try again), a
+    download no longer wanted is removed rather than only forgotten, and Update waits for the old
+    download's removal before it starts the new one (`removeNow`; else DownloadManager names the new
+    file `FTATube-N-1.apk` beside the old one; U4). Ready while the app is hidden, a notification
+    "FTATube update downloaded" opens the app (`notifyReady`, gone when the app shows or after
+    the update; Android 8+ show DownloadManager's own only while it runs; U7). Where it goes (`UpdateInstallRule.destination`):
     Android 10+ the public Download folder (`setDestinationInExternalPublicDir`: no storage
     permission from Android 10, and Files shows it under Download); Android 7-9 the app's own `Android/data/<package>/files/
     Download` (`setDestinationInExternalFilesDir`: the public folder needs WRITE_EXTERNAL_STORAGE
@@ -1198,9 +1208,17 @@ installs on a phone over USB.
     ExternalStorageProvider document `primary:Download`, `MIME_TYPE_DIR`; it opened straight at
     Download on both; else the storage root, else `CATEGORY_APP_FILES`). Files (DocumentsUI,
     MANAGE_DOCUMENTS) starts the installer as itself: Android's "unknown apps" warning (Continue),
-    then "Update this app?"; the first time Android asks to allow Files as a source. So on Android
-    8+ the card says "Downloaded. Tap Open Files, then FTATube-N.apk in Download, then Update."
-    (`readyNote`), and DownloadManager's notification shows only while it runs
+    then "Update this app?"; the first time Android asks to allow Files as a source. Both intents
+    carry `android.content.extra.SHOW_ADVANCED` (`UpdateInstallRule.EXTRA_SHOW_ADVANCED`): before
+    Android 11 Files hides internal storage unless asked, and could open at Recent or Downloads,
+    where the tap is refused (review of 18b0c68, U1; Android 8-10 not checked on a device). So on
+    Android 8+ the card says "Downloaded. Tap Open Files, then FTATube-N.apk in Download, then
+    Update." (`readyNote`), and below it (`readyHint`) "Open it from Open Files: from the Downloads
+    list Android won't install it. Android should ask to update this app; if it asks to install a
+    new one, cancel." (U2: every place the Downloads provider serves refuses it without a word; U5:
+    between the check and the tap the file sits where apps with the storage permission could
+    replace it on Android 8-10, and Android's same-key rule then shows another package as a new
+    app), and DownloadManager's notification shows only while it runs
     (`VISIBILITY_VISIBLE`, `notifyWhenDone` false: its "complete" tap installs nothing). Android 7
     has no per-app permission: Install opens the file itself (`ACTION_VIEW` of
     `getUriForDownloadedFile`), and the completion notification stays. Nothing opens by itself.
@@ -1230,10 +1248,15 @@ installs on a phone over USB.
     `UPDATE_PACKAGES_WITHOUT_USER_ACTION`, builds 40-58), blocked every time (8+ files, any key; 41-57
     keep the safe verdicts they got when first judged, a fresh rebuild of 57's code was blocked).
     With the permission and no silent call: SAFE for several files (G, G4, H, H', H-e2e with the
-    official key and older code, the release-final debug build re-signed), but BLOCKED for 2 of 3
-    fresh files of the release-final code (new-5502, official key, debug; rf-fast-named-8010, fast),
-    so not predictable from build type or key. **Without any install permission: SAFE every time**,
-    also with the official key (E2b), and in every public report (about 10 other GitHub projects
+    official key and older code, the release-final debug build re-signed), but BLOCKED for some
+    fresh files of the release-final code (8656fd0): new-5502 (official key, debug) and
+    rf-fast-named-8010 (fast) blocked; rf-debug-named-8011 and three more fresh fast files of the
+    same code, key and signing (8012, 8013, 8014, re-signed with the same named key, apksigner v2,
+    5,389,241 B each) SAFE: 5 safe / 2 blocked of 7 (fast builds 3 of 4), so a per-file risk not
+    predictable from build type or key. **Without any install permission: SAFE every time**,
+    also with the official key (E2b), with this route's code (18b0c68: dl-fast-named-8020, fast,
+    named key; and fast-5604lo, the official key, scanned in the real flow below), and in every
+    public report (about 10 other GitHub projects
     removed the permission to get rid of the same warning; ZEROCHILL found its DownloadManager-only
     build "safe" with its production key while its PackageInstaller updater, even with user
     confirmation, was blocked). So the manifest removes REQUEST_INSTALL_PACKAGES,
@@ -1248,7 +1271,19 @@ installs on a phone over USB.
     permission-free file Google knows as safe without any dialog; Play Protect judges the new file,
     not the old app. Only a system-installer install with "Scan app" gives a verdict for a file
     Google has not seen (`adb install` of a new file is allowed unscanned); the logcat lines are
-    Finsky's `VerifyApps: ... response=`, `overallScanResult` and `JIT scan response`.
+    Finsky's `VerifyApps: ... response=`, `overallScanResult` and `JIT scan response`
+    (`response=9` / `overallScanResult 9` is "scan recommended", not the verdict).
+    **The flow as measured** (28 Dec 2026, 18b0c68 fast builds 5603 -> 5604lo, Play images, no
+    account): Android 17 (Medium_Phone_API_37.0): Update, "Downloaded…" in ~4 s, Open Files (Files
+    at Download), the file, Android's unknown-apps warning (Continue; it came on every run, no
+    "allow Files" toggle screen), "Update this app?" Update; for a file Google had not judged, Play
+    Protect's "App scan recommended" -> Scan app (6-13 s) -> "This app looks safe" -> Install
+    (`JIT scan response: {"verdict":"SAFE"}`), then "App updated"; 5 taps plus 2 for Play Protect.
+    Android did not reopen the app (Files stayed in front); "FTATube updated" was posted and the
+    APK left Download. Android 13 (Test_Phone_API33): the same 5 taps ("Do you want to update this
+    app?"), installed within 2 s with no Play Protect screen (the file's verdict was cached,
+    `chooseScanResult returning verdict 15`). Build 58's silent updater (with the install
+    permission already allowed) installed the permission-free 5604 in 2 s with no dialog at all.
 - **Updates only for the official key** (December 2026). `AppSigning.OFFICIAL_CERT_SHA256` is the
   SHA-256 of the shared signing certificate (public); the "Build APK" workflow's
   `SIGNING_CERT_SHA256` must be the same value (its "Check the signing key" step stops a build in

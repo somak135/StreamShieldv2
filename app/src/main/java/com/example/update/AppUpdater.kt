@@ -18,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -90,7 +92,13 @@ data class UpdateUiState(
      * "Download in browser instead" is offered: the in-app update stopped where the browser can
      * help, or the download is ready (the person may still prefer the browser).
      */
-    val offerBrowser: Boolean get() = available && !busy && (UpdateFallbackRule.offersBrowser(problem) || ready)
+    val offerBrowser: Boolean get() =
+        available && (!busy || waiting) && (UpdateFallbackRule.offersBrowser(problem) || ready || waiting)
+    /**
+     * Android's download manager holds the download back (no connection, waiting to retry): the
+     * card offers Cancel and the browser rather than a bar that may never move (review of 18b0c68, U3).
+     */
+    val canCancel: Boolean get() = busy && waiting
     /** The You tab's card: an update not set aside, or one being fetched, ready, or one that stopped. */
     val showCard: Boolean get() =
         (officialKey == true && UpdateRule.showCard(latest, installedCode, dismissedCode)) || busy ||
@@ -99,8 +107,11 @@ data class UpdateUiState(
     val beforeNote: String get() = UpdateInstallRule.beforeNote(sdk)
     /** Said once [ready]: what to tap ([UpdateInstallRule.readyNote]). */
     val readyNote: String get() = UpdateInstallRule.readyNote(sdk, readyCode, readyFile)
-    /** The update button's words: Try again after a stop, Install / Open Files when ready, else Update. */
+    /** Said below [readyNote]: where not to open it, and what Android should ask ([UpdateInstallRule.readyHint]). */
+    val readyHint: String get() = UpdateInstallRule.readyHint(sdk)
+    /** The update button's words: Cancel while held back, Try again after a stop, Install / Open Files when ready, else Update. */
     val actionLabel: String get() = when {
+        canCancel -> "Cancel"
         error.isNotEmpty() && !busy -> "Try again"
         ready -> UpdateInstallRule.buttonLabel(sdk)
         else -> "Update"
@@ -163,7 +174,9 @@ class AppUpdater(
     /** Opens one of Android's screens; false when none took it ([openScreen]; a stand-in in tests). */
     private val openScreen: (Intent) -> Boolean = { openScreen(context, it) },
     /** How often a running download is looked at (ms). */
-    private val pollMs: Long = POLL_MS
+    private val pollMs: Long = POLL_MS,
+    /** ... while Android's download manager holds it back, or the app is hidden (ms). */
+    private val slowPollMs: Long = SLOW_POLL_MS
 ) {
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -198,6 +211,13 @@ class AppUpdater(
     val state: StateFlow<UpdateUiState> = _state.asStateFlow()
 
     private var job: Job? = null
+
+    /** The app's screens are in front ([onAppShown] / [onAppHidden]): a running download is looked at often only then. */
+    @Volatile
+    private var visible = true
+
+    /** Wakes a download's slow look when the app comes to the front ([follow]). */
+    private val nudge = Channel<Unit>(Channel.CONFLATED)
 
     /** The notice request: short timeouts, it must never hold up the update check. */
     private val noticeHttp: OkHttpClient by lazy {
@@ -240,8 +260,11 @@ class AppUpdater(
         }
         _state.update { it.copy(progress = 0f) }
         job = scope.launch {
-            val d = withContext(Dispatchers.IO) { runCatching { downloads.query(id) }.getOrNull() }
+            val looked = look(id)
+            val d = looked.getOrNull()
             when {
+                // Android's download manager did not answer: followed, it is asked again.
+                looked.isFailure -> follow(id, latest, wanted, null)
                 d == null || d.state == UpdateDownload.State.FAILED -> {
                     dropDownload(id)
                     _state.update { it.copy(progress = -1f, waiting = false) }
@@ -265,7 +288,10 @@ class AppUpdater(
      * when this copy is signed with StreamShield's key (other copies are never offered one).
      */
     fun check() {
-        if (_state.value.checking || _state.value.busy || !UpdateRule.looksForUpdates(installedCode)) return
+        // Also while Android's download manager holds a download back (it may wait for hours):
+        // a newer build is still seen (review of 18b0c68, U3).
+        val heldBack = _state.value.busy && _state.value.waiting
+        if (_state.value.checking || (_state.value.busy && !heldBack) || !UpdateRule.looksForUpdates(installedCode)) return
         val asked = channel
         _state.update { it.copy(checking = true) }
         scope.launch {
@@ -390,6 +416,11 @@ class AppUpdater(
      */
     fun update() {
         val latest = _state.value.latest ?: return
+        // Held back by Android's download manager: the button is Cancel.
+        if (_state.value.canCancel) {
+            cancelDownload()
+            return
+        }
         // available: newer, and this copy is signed with StreamShield's key.
         if (_state.value.busy || !_state.value.available) return
         if (_state.value.ready) {
@@ -403,13 +434,16 @@ class AppUpdater(
             if (stored >= 0L) {
                 val same = prefs.getInt(KEY_DOWNLOAD_CODE, 0) == latest.versionCode &&
                     prefs.getString(KEY_DOWNLOAD_CHANNEL, null) == from.key
-                val d = if (same) withContext(Dispatchers.IO) { runCatching { downloads.query(stored) }.getOrNull() } else null
-                if (d != null && d.state != UpdateDownload.State.FAILED) {
+                val looked = if (same) look(stored) else null
+                val d = looked?.getOrNull()
+                if (looked?.isFailure == true || (d != null && d.state != UpdateDownload.State.FAILED)) {
                     android.util.Log.i("StreamShield", "Update ${latest.versionCode}: the download already there is used")
                     follow(stored, latest, from, d)
                     return@launch
                 }
-                dropDownload(stored)
+                // Removed before the new one starts, or DownloadManager names it "-1" beside the
+                // old file (review of 18b0c68, U4).
+                removeNow(stored)
             }
             val url = UpdateRule.apkUrl(from, baseUrl)
             val id = try {
@@ -432,13 +466,31 @@ class AppUpdater(
     }
 
     /**
-     * Follows download [id] once a [pollMs] while it runs (nothing else polls): progress on the
-     * card, then the check ([verify]). Removed by the person (its notification's Cancel), failed,
-     * or from a channel left meanwhile: the card says so, or the chosen channel is looked at.
+     * Follows download [id] (nothing else polls): once a [pollMs] while it runs with the app in
+     * front, once a [slowPollMs] while Android's download manager holds it back or the app is
+     * hidden (a download waiting for a connection may wait for hours; review of 18b0c68, U3), and
+     * at once when the app comes back. Progress on the card, then the check ([verify]). Removed by
+     * the person (its notification's Cancel), failed, or from a channel left meanwhile: the card
+     * says so, or the chosen channel is looked at. A download manager that does not answer is
+     * asked again ([MAX_LOOK_FAILURES] times in a row, then the card says it failed and the
+     * download is kept for Try again).
      */
     private suspend fun follow(id: Long, latest: LatestBuild, from: UpdateChannel, first: UpdateDownload?) {
-        var d = first ?: withContext(Dispatchers.IO) { runCatching { downloads.query(id) }.getOrNull() }
+        var looked: Result<UpdateDownload?> = if (first != null) Result.success(first) else look(id)
+        var d: UpdateDownload? = null
+        var failures = 0
         while (true) {
+            if (looked.isFailure) {
+                failures++
+                if (failures >= MAX_LOOK_FAILURES) {
+                    android.util.Log.w("StreamShield", "Update ${latest.versionCode}: Android's download manager does not answer")
+                    stopped(UpdateProblem.DOWNLOAD_FAILED)
+                    return
+                }
+            } else {
+                failures = 0
+                d = looked.getOrNull()
+            }
             if (channel != from) {
                 android.util.Log.i("StreamShield", "Update from ${from.key} set aside: the channel changed")
                 dropDownload(id)
@@ -447,7 +499,8 @@ class AppUpdater(
                 check()
                 return
             }
-            when (d?.state) {
+            val cur = d
+            when (if (looked.isFailure) UpdateDownload.State.WAITING else cur?.state) {
                 null -> {
                     android.util.Log.i("StreamShield", "Update ${latest.versionCode}: the download was removed")
                     forgetDownload()
@@ -455,26 +508,46 @@ class AppUpdater(
                     return
                 }
                 UpdateDownload.State.FAILED -> {
-                    android.util.Log.w("StreamShield", "Update ${latest.versionCode}: the download failed (reason ${d.reason})")
+                    android.util.Log.w("StreamShield", "Update ${latest.versionCode}: the download failed (reason ${cur?.reason})")
                     dropDownload(id)
-                    stopped(UpdateInstallRule.problemOf(d.reason))
+                    stopped(UpdateInstallRule.problemOf(cur?.reason ?: 0))
                     return
                 }
                 UpdateDownload.State.DONE -> {
-                    verify(id, latest, from, d.fileName)
+                    verify(id, latest, from, cur?.fileName.orEmpty())
                     return
                 }
-                else -> {
-                    val fraction = UpdateInstallRule.fraction(d.bytes, d.total, latest.size)
-                    val waiting = d.state == UpdateDownload.State.PAUSED
+                else -> if (looked.isSuccess && cur != null) {
+                    val fraction = UpdateInstallRule.fraction(cur.bytes, cur.total, latest.size)
+                    val waiting = cur.state == UpdateDownload.State.PAUSED
                     _state.update { it.copy(progress = fraction, waiting = waiting) }
                 }
             }
-            d = withContext(Dispatchers.IO) {
-                delay(pollMs)
-                runCatching { downloads.query(id) }.getOrNull()
-            }
+            val interval = if (_state.value.waiting || !visible) slowPollMs else pollMs
+            withContext(Dispatchers.IO) { withTimeoutOrNull(interval) { nudge.receive() } }
+            looked = look(id)
         }
+    }
+
+    /**
+     * DownloadManager's answer about download [id]: null inside is "no such download" (removed),
+     * a failure is no answer (a binder failure), which must not be taken for "removed" (review
+     * of 18b0c68, U4: a checked APK was left in Download untracked).
+     */
+    private suspend fun look(id: Long): Result<UpdateDownload?> =
+        withContext(Dispatchers.IO) { runCatching { downloads.query(id) } }
+
+    /**
+     * Held back by Android's download manager: Cancel removes the download, and the card is back
+     * to Update (with the browser beside it while it waited).
+     */
+    fun cancelDownload() {
+        if (!_state.value.canCancel) return
+        job?.cancel()
+        val id = prefs.getLong(KEY_DOWNLOAD_ID, -1L)
+        if (id >= 0L) dropDownload(id)
+        android.util.Log.i("StreamShield", "Update: the download waiting for Android's download manager was cancelled")
+        _state.update { it.copy(progress = -1f, waiting = false, error = "", problem = UpdateProblem.NONE) }
     }
 
     /**
@@ -520,6 +593,9 @@ class AppUpdater(
             .apply()
         android.util.Log.i("StreamShield", "Update ${latest.versionCode}: downloaded and checked, ${UpdateInstallRule.route(sdk)}")
         _state.update { it.copy(progress = -1f, waiting = false, readyCode = latest.versionCode, readyFile = name, error = "", problem = UpdateProblem.NONE) }
+        // Android 8+ show the download's notification only while it runs: with the app hidden
+        // nothing would say it is ready (review of 18b0c68, U7).
+        if (!visible) notifyReady(latest.versionCode)
     }
 
     /** null when download [id] is the published build signed with StreamShield's key, else why not. */
@@ -563,10 +639,12 @@ class AppUpdater(
     private fun openInstaller() {
         val id = prefs.getLong(KEY_DOWNLOAD_ID, -1L)
         scope.launch {
-            val d = if (id < 0L) null else withContext(Dispatchers.IO) { runCatching { downloads.query(id) }.getOrNull() }
-            if (d?.state != UpdateDownload.State.DONE) {
+            val looked = if (id < 0L) Result.success(null) else look(id)
+            // No answer from Android's download manager: the file is most likely there, so Files
+            // is opened all the same. Gone (or not finished): removed, and fetched again.
+            if (looked.isSuccess && looked.getOrNull()?.state != UpdateDownload.State.DONE) {
                 android.util.Log.i("StreamShield", "Update: the downloaded file is gone, downloading again")
-                forgetDownload()
+                if (id >= 0L) removeNow(id) else forgetDownload()
                 _state.update { it.copy(readyCode = 0, readyFile = "") }
                 update()
                 return@launch
@@ -602,8 +680,10 @@ class AppUpdater(
         )
         val root = DocumentsContract.buildRootUri(UpdateInstallRule.STORAGE_AUTHORITY, UpdateInstallRule.STORAGE_ROOT)
         return buildList {
-            add(Intent(Intent.ACTION_VIEW).setDataAndType(folder, DocumentsContract.Document.MIME_TYPE_DIR))
-            add(Intent(Intent.ACTION_VIEW).setDataAndType(root, ROOT_MIME))
+            add(Intent(Intent.ACTION_VIEW).setDataAndType(folder, DocumentsContract.Document.MIME_TYPE_DIR)
+                .putExtra(UpdateInstallRule.EXTRA_SHOW_ADVANCED, true))
+            add(Intent(Intent.ACTION_VIEW).setDataAndType(root, ROOT_MIME)
+                .putExtra(UpdateInstallRule.EXTRA_SHOW_ADVANCED, true))
             if (sdk >= Build.VERSION_CODES.Q) add(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_FILES))
         }
     }
@@ -617,7 +697,9 @@ class AppUpdater(
      */
     fun useBrowser() {
         val latest = _state.value.latest ?: return
-        if (_state.value.busy || !_state.value.available) return
+        if ((_state.value.busy && !_state.value.canCancel) || !_state.value.available) return
+        // A download Android's download manager holds back goes: the browser fetches it instead.
+        if (_state.value.canCancel) cancelDownload()
         val url = UpdateRule.apkUrl(channel, baseUrl)
         // For "FTATube updated" once Android has replaced the app (PackageReplacedReceiver).
         prefs.edit().putLong(KEY_STARTED_AT, System.currentTimeMillis()).putBoolean(KEY_LONG_WINDOW, true).apply()
@@ -636,28 +718,72 @@ class AppUpdater(
      * meanwhile (in Files or Downloads) turns the card back to Update.
      */
     fun onAppShown() {
+        visible = true
+        // A download being followed is looked at now (it was looked at slowly while hidden).
+        nudge.trySend(Unit)
+        runCatching { context.getSystemService(NotificationManager::class.java)?.cancel(READY_NOTIFICATION_ID) }
         // A notice past its last day goes (the app may have stayed open overnight).
         val notice = pickNotice()
         if (notice != _state.value.notice) _state.update { it.copy(notice = notice) }
         if (_state.value.readyCode > 0 && !_state.value.busy) {
             val id = prefs.getLong(KEY_DOWNLOAD_ID, -1L)
             scope.launch {
-                val d = if (id < 0L) null else withContext(Dispatchers.IO) { runCatching { downloads.query(id) }.getOrNull() }
-                if (d?.state != UpdateDownload.State.DONE && !_state.value.busy && _state.value.readyCode > 0) {
-                    forgetDownload()
+                val looked = if (id < 0L) Result.success(null) else look(id)
+                // Only a real "gone" counts (no answer is not one), and it is removed, not just
+                // forgotten (review of 18b0c68, U4).
+                if (looked.isSuccess && looked.getOrNull()?.state != UpdateDownload.State.DONE &&
+                    !_state.value.busy && _state.value.readyCode > 0
+                ) {
+                    if (id >= 0L) dropDownload(id) else forgetDownload()
                     _state.update { it.copy(readyCode = 0, readyFile = "") }
                 }
             }
         }
     }
 
-    /** The app went to the background (nothing to do for updates now; kept for the ViewModel's call). */
-    fun onAppHidden() = Unit
+    /** The app went to the background: a download being followed is looked at slowly ([follow]). */
+    fun onAppHidden() {
+        visible = false
+    }
+
+    /**
+     * "Update downloaded" while the app is hidden (Android 8+ show the download's own notification
+     * only while it runs); its tap opens the app, whose card says what to tap. Gone when the app
+     * shows. Not allowed (notifications off): nothing.
+     */
+    private fun notifyReady(code: Int) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        try {
+            ensureChannel(manager)
+            val open = PendingIntent.getActivity(
+                context, 1,
+                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle("FTATube update downloaded")
+                .setContentText("Open FTATube to install version $code.")
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build()
+            manager.notify(READY_NOTIFICATION_ID, notification)
+        } catch (_: SecurityException) {
+            // Notifications not allowed: the card says it when the app is opened.
+        }
+    }
 
     /** The in-app update stopped: the card says why and what it offers ([UpdateFallbackRule]). */
     private fun stopped(problem: UpdateProblem) {
         val offer = UpdateFallbackRule.offer(problem) ?: return
         _state.update { it.copy(progress = -1f, waiting = false, problem = problem, error = offer.text) }
+    }
+
+    /** Removes download [id] (its file too) and forgets it, and waits for the removal. */
+    private suspend fun removeNow(id: Long) {
+        forgetDownload()
+        _state.update { it.copy(readyCode = 0, readyFile = "") }
+        withContext(Dispatchers.IO) { runCatching { downloads.remove(id) } }
     }
 
     /** Removes download [id] (its file too) and forgets it. */
@@ -741,6 +867,12 @@ class AppUpdater(
         private const val NOTIFICATION_ID = 7301
         /** A running download is looked at this often (ms). */
         const val POLL_MS = 1000L
+        /** ... while Android's download manager holds it back, or the app is hidden (ms). */
+        const val SLOW_POLL_MS = 20_000L
+        /** DownloadManager not answering this many looks in a row: the card says the download failed. */
+        private const val MAX_LOOK_FAILURES = 10
+        /** "FTATube update downloaded" while the app was hidden ([notifyReady]). */
+        private const val READY_NOTIFICATION_ID = 7302
         /** DocumentsContract.Root.MIME_TYPE_ITEM: a storage root, which the Files app opens. */
         private const val ROOT_MIME = "vnd.android.document/root"
         /** "FTATube updated" within this of a download ready to install, or handed to the browser. */
@@ -756,6 +888,12 @@ class AppUpdater(
                 .readTimeout(30, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .build()
+        }
+
+        private fun ensureChannel(manager: NotificationManager) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.getNotificationChannel(CHANNEL_ID) == null) {
+                manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "App updates", NotificationManager.IMPORTANCE_DEFAULT))
+            }
         }
 
         private fun latestKey(channel: UpdateChannel): String =
@@ -807,6 +945,7 @@ class AppUpdater(
                 .remove(KEY_DOWNLOAD_CHECKED).remove(KEY_DOWNLOAD_FILE).apply()
             if (download >= 0L) runCatching { context.getSystemService(DownloadManager::class.java)?.remove(download) }
             File(context.cacheDir, "update").listFiles()?.forEach { it.delete() }
+            runCatching { context.getSystemService(NotificationManager::class.java)?.cancel(READY_NOTIFICATION_ID) }
             if (started <= 0L || System.currentTimeMillis() - started > UPDATED_NOTICE_WINDOW_MS) return
             // The app is open already (Android may reopen it by itself): the short note instead.
             if (uiStarted) {
@@ -817,9 +956,7 @@ class AppUpdater(
             }
             prefs.edit().putInt(KEY_UPDATED_TO, BuildConfig.VERSION_CODE).apply()
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.getNotificationChannel(CHANNEL_ID) == null) {
-                manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "App updates", NotificationManager.IMPORTANCE_DEFAULT))
-            }
+            ensureChannel(manager)
             val open = PendingIntent.getActivity(
                 context, 0,
                 Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),

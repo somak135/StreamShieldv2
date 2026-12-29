@@ -248,10 +248,29 @@ class UpdateTest {
         showYouTab(ready, onUpdate = { updates++ }, onBrowser = { browser++ })
         compose.onNodeWithText("Downloaded. Tap Open Files, then FTATube-42.apk in Download, then Update.").assertIsDisplayed()
         compose.onAllNodesWithTag("update_asks").assertCountEquals(0)
+        compose.onNodeWithTag("update_ready_hint").assertIsDisplayed()
         compose.onNodeWithText("Open Files").performClick()
         compose.onNodeWithTag("update_browser").performClick()
         assertEquals(1, updates)
         assertEquals(1, browser)
+    }
+
+    /** Review of 18b0c68, U3: held back by Android's download manager, the card offers Cancel and the browser. */
+    @Test
+    fun `a download held back offers Cancel and the browser`() {
+        var updates = 0
+        var browser = 0
+        val held = UpdateUiState(installedCode = 40, officialKey = true, latest = UpdateRule.parse(json(42)), progress = 0.2f, waiting = true, sdk = 35)
+        assertTrue(held.canCancel && held.offerBrowser)
+        showYouTab(held, onUpdate = { updates++ }, onBrowser = { browser++ })
+        compose.onNodeWithText(AppUpdater.WAITING_NOTE).assertIsDisplayed()
+        compose.onNodeWithTag("update_cancel").performClick()
+        compose.onNodeWithTag("update_browser").performClick()
+        assertEquals(1, updates)
+        assertEquals(1, browser)
+        // Running (not held back): neither.
+        assertFalse(held.copy(waiting = false).canCancel)
+        assertFalse(held.copy(waiting = false).offerBrowser)
     }
 
     @Test

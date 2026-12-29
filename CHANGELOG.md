@@ -16,7 +16,9 @@ Every change to `main` is also published as the
   you tap the file (**FTATube-** and the version number) and then **Update**. The first time,
   Android asks you to allow Files to install apps. No browser is needed, and your library
   stays. If something stops it, the card says why and offers **Try again** and **Download in
-  browser instead**. The downloaded file is removed after the update.
+  browser instead**; a download that waits for a connection can be cancelled. If FTATube is in
+  the background when the download is ready, a notification says so. The downloaded file is
+  removed after the update.
 - **Play saved songs in the background (optional).** With the screen off, the next songs of
   YouTube Music's queue that **Keep next songs ready** has already saved play in the app's own
   player, in the same order, while YouTube Music's page rests. That uses less battery and data.

@@ -5317,7 +5317,7 @@ class StreamShieldViewModel(application: Application) : AndroidViewModel(applica
 
     // -------------------------------------------------------------------------------------------
     // App updates (update/AppUpdater.kt): GitHub's newest build, downloaded by Android's
-    // DownloadManager and installed from Android's Downloads screen or the Files app (the app
+    // DownloadManager and installed from the Files app (Android 8+; the file opened directly on 7; the app
     // holds no install permission); the browser when the app cannot finish.
     // -------------------------------------------------------------------------------------------
 

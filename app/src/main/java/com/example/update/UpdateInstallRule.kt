@@ -65,6 +65,14 @@ object UpdateInstallRule {
     const val STORAGE_AUTHORITY = "com.android.externalstorage.documents"
     const val STORAGE_ROOT = "primary"
 
+    /**
+     * DocumentsContract.EXTRA_SHOW_ADVANCED (hidden): before Android 11 the Files app hides
+     * "Internal storage" unless asked to show it (or the person turned it on), and may then open
+     * at Recent or Downloads instead of the folder, where the file's tap is refused (review of
+     * 18b0c68, U1). Harmless on Android 11+.
+     */
+    const val EXTRA_SHOW_ADVANCED = "android.content.extra.SHOW_ADVANCED"
+
     fun route(sdk: Int): InstallRoute = if (sdk >= 26) InstallRoute.FILES_APP else InstallRoute.OPEN_FILE
 
     fun destination(sdk: Int): UpdateDestination =
@@ -108,6 +116,20 @@ object UpdateInstallRule {
             InstallRoute.OPEN_FILE -> "Downloaded. Tap Install, then Install in Android's screen."
         }
     }
+
+    /**
+     * Said below [readyNote] (review of 18b0c68, U2 and U5): opened from the Downloads list (Files'
+     * "Downloads", the Downloads app, its notification) Android refuses the install without a word,
+     * and the checked file sits where other apps could replace it before the tap (Android 8-10:
+     * apps with the storage permission), which Android shows as a new app to install rather than
+     * an update of this one.
+     */
+    fun readyHint(sdk: Int): String = when (route(sdk)) {
+        InstallRoute.FILES_APP -> "Open it from Open Files: from the Downloads list Android won't install it. " + UPDATE_NOT_INSTALL
+        InstallRoute.OPEN_FILE -> UPDATE_NOT_INSTALL
+    }
+
+    private const val UPDATE_NOT_INSTALL = "Android should ask to update this app; if it asks to install a new one, cancel."
 
     /** A failed download's reason (DownloadManager.COLUMN_REASON) as the card's problem. */
     fun problemOf(reason: Int): UpdateProblem = when (reason) {

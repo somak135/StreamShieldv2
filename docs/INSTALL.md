@@ -48,7 +48,9 @@ Android installs it over the app you have, and your library stays. The first tim
 asks you to allow **Files** (on Android 7, unknown sources) to install apps: turn on **Allow
 from this source**, go back, and tap the file again. No browser is needed. Opening the file
 from Android's **Downloads** list or its **Download complete** notification does not work:
-Android refuses it there without a word, because FTATube made the download.
+Android refuses it there without a word, because FTATube made the download. Android should ask
+to **update** this app; if it asks to install a new app instead, tap **Cancel** (the file is not
+FTATube's).
 
 FTATube itself has no permission to install apps, and never installs an update by itself. Until
 December 2026 it had one, and Google Play Protect then started to block new versions as a

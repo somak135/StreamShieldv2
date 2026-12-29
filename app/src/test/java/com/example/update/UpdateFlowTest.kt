@@ -18,6 +18,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.util.concurrent.CountDownLatch
 
@@ -58,11 +59,12 @@ class UpdateFlowTest {
         sdk: Int = 35,
         accepts: (Intent) -> Boolean = { true },
         apkCheck: (java.io.File) -> Boolean = { true },
-        installedCode: Int = 40
+        installedCode: Int = 40,
+        slowPollMs: Long = 200
     ) = AppUpdater(
         context, scope, github.client, installedCode = installedCode, installedName = "dev", official = true,
         apkIsOfficial = apkCheck, openUrl = { opened += it; true }, downloads = downloads, sdk = sdk,
-        openScreen = { screens += it; accepts(it) }, pollMs = 50
+        openScreen = { screens += it; accepts(it) }, pollMs = 50, slowPollMs = slowPollMs
     )
 
     private fun offered(sdk: Int = 35, accepts: (Intent) -> Boolean = { true }, apkCheck: (java.io.File) -> Boolean = { true }): AppUpdater {
@@ -120,6 +122,8 @@ class UpdateFlowTest {
             folder.data
         )
         assertEquals(1, screens.size)
+        // Before Android 11 Files hides internal storage unless asked (review of 18b0c68, U1).
+        assertTrue(folder.getBooleanExtra(UpdateInstallRule.EXTRA_SHOW_ADVANCED, false))
     }
 
     @Test
@@ -227,6 +231,126 @@ class UpdateFlowTest {
         hold.countDown()
         waitUntil { !updater.state.value.busy }
         assertTrue(updater.state.value.ready)
+    }
+
+    /**
+     * Review of 18b0c68, U3: a download Android holds back (no connection, waiting to retry) may
+     * wait for hours: the card offers Cancel and the browser, and a newer build is still seen.
+     */
+    @Test
+    fun `a download held back can be cancelled, or swapped for the browser`() {
+        val hold = CountDownLatch(1)
+        downloads.hold = hold
+        val updater = offered()
+        updater.update()
+        waitUntil { downloads.entries.isNotEmpty() }
+        val (id, entry) = downloads.only()
+        entry.download = UpdateDownload(UpdateDownload.State.PAUSED, reason = DownloadManager.PAUSED_WAITING_FOR_NETWORK)
+        waitUntil { updater.state.value.waiting }
+        updater.state.value.let { s ->
+            assertTrue(s.canCancel)
+            assertEquals("Cancel", s.actionLabel)
+            assertTrue(s.offerBrowser)
+        }
+        // A check still runs: a newer build is seen.
+        github.routes[UpdateRule.STABLE_VERSION_URL] = 200 to versionJson(43).toByteArray()
+        updater.check()
+        waitUntil { updater.state.value.latest?.versionCode == 43 }
+        // Cancel (the same button): removed, back to Update.
+        updater.update()
+        waitUntil { !updater.state.value.busy && id in downloads.removed }
+        assertTrue(id in downloads.removed)
+        assertEquals("Update", updater.state.value.actionLabel)
+        assertEquals(UpdateProblem.NONE, updater.state.value.problem)
+        hold.countDown()
+
+        // The browser while held back: the download goes, the browser gets it.
+        val hold2 = CountDownLatch(1)
+        downloads.hold = hold2
+        updater.update()
+        waitUntil { downloads.entries.isNotEmpty() }
+        val (id2, entry2) = downloads.only()
+        entry2.download = UpdateDownload(UpdateDownload.State.PAUSED, reason = DownloadManager.PAUSED_WAITING_TO_RETRY)
+        waitUntil { updater.state.value.waiting }
+        updater.useBrowser()
+        waitUntil { id2 in downloads.removed }
+        assertTrue(id2 in downloads.removed)
+        assertFalse(updater.state.value.busy)
+        assertEquals(listOf(UpdateRule.STABLE_APK_URL), opened)
+        hold2.countDown()
+    }
+
+    /** Review of 18b0c68, U3: hidden, a running download is looked at slowly, and at once when the app shows. */
+    @Test
+    fun `a download is looked at slowly while the app is hidden, and at once when it shows`() {
+        val hold = CountDownLatch(1)
+        downloads.hold = hold
+        val updater = updater(slowPollMs = 60_000)
+        updater.check()
+        waitUntil { !updater.state.value.checking }
+        updater.update()
+        waitUntil { downloads.entries.isNotEmpty() }
+        updater.onAppHidden()
+        // One more fast look may still be under way.
+        Thread.sleep(200)
+        hold.countDown()
+        waitUntil(1500) { updater.state.value.ready }
+        assertFalse("hidden: not looked at again within the slow interval", updater.state.value.ready)
+        updater.onAppShown()
+        waitUntil { updater.state.value.ready }
+        assertTrue(updater.state.value.ready)
+        // Ready while hidden would have said so in a notification; shown, none stays.
+        val shade = shadowOf(context.getSystemService(android.app.NotificationManager::class.java))
+        assertEquals(0, shade.allNotifications.size)
+    }
+
+    /** Review of 18b0c68, U7: ready while the app is hidden: "FTATube update downloaded", gone when the app shows. */
+    @Test
+    fun `a download ready while the app is hidden says so in a notification`() {
+        val hold = CountDownLatch(1)
+        downloads.hold = hold
+        val updater = offered()
+        updater.update()
+        waitUntil { downloads.entries.isNotEmpty() }
+        // Hidden, with the slow look short (200 ms in these tests).
+        updater.onAppHidden()
+        hold.countDown()
+        waitUntil { updater.state.value.ready }
+        val shade = shadowOf(context.getSystemService(android.app.NotificationManager::class.java))
+        val shown = shade.allNotifications.map { shadowOf(it).contentTitle?.toString() }
+        assertTrue(shown.toString(), "FTATube update downloaded" in shown)
+        updater.onAppShown()
+        assertEquals(0, shade.allNotifications.size)
+    }
+
+    /**
+     * Review of 18b0c68, U4: no answer from Android's download manager is not "removed": a ready
+     * download stays (Open Files still opens), and a download of an older build is removed before
+     * the new one starts (DownloadManager would name the new file "-1").
+     */
+    @Test
+    fun `no answer from the download manager is not taken for a removed download`() {
+        val updater = offered()
+        updater.updateAndWait()
+        assertTrue(updater.state.value.ready)
+        val id = downloads.only().first
+        downloads.failQuery = true
+        updater.onAppShown()
+        waitUntil(800) { false }
+        assertTrue(updater.state.value.ready)
+        updater.update()
+        waitUntil { screens.isNotEmpty() }
+        assertEquals(Intent.ACTION_VIEW, screens.first().action)
+        assertFalse(id in downloads.removed)
+        downloads.failQuery = false
+
+        // A newer build: the old download goes before the new one starts.
+        github.routes[UpdateRule.STABLE_VERSION_URL] = 200 to versionJson(43).toByteArray()
+        updater.check()
+        waitUntil { updater.state.value.latest?.versionCode == 43 }
+        updater.updateAndWait()
+        assertEquals(2, downloads.removedAtStart.size)
+        assertTrue(downloads.removedAtStart[1].toString(), id in downloads.removedAtStart[1])
     }
 
     @Test
