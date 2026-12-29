@@ -1047,8 +1047,10 @@
     // app's position if more than NATIVE_SYNC_S away and plays, with sound. Until then the fresh
     // response keeps its streams (stripForNative), YouTube's own start is paused (the hold, with
     // no exception for touches), the sound is off (muted; section 4's unmute leaves it), and the
-    // app looks at it (nativePrepareState). Never two sounds.
-    var nativePrep = { id: '', at: 0, since: 0, wasMuted: false, muted: false, count: 0, switched: 0, cancelled: 0 };
+    // app looks at it (nativePrepareState). Never two sounds. Ready only after the app's position
+    // had passed the point (a late page: a seek at the switch costs 0.5-3 s of silence, even
+    // inside what is buffered), the app moves it on, still paused and muted (nativeRetarget).
+    var nativePrep = { id: '', at: 0, since: 0, wasMuted: false, muted: false, count: 0, switched: 0, cancelled: 0, moves: 0, moved: 0 };
     var NATIVE_SYNC_S = 0.3;
     var NATIVE_READY_NEAR_S = 1.5;
     // YouTube's hold-back after a fresh answer that scheduled a pre-roll, as Flow's PrerollWait
@@ -1105,7 +1107,7 @@
         forgetNativeMarks(id);
         var v = findVideo();
         nativePrep = { id: id, at: at, since: Date.now(), wasMuted: !!(v && v.muted), muted: false,
-            count: nativePrep.count + 1, switched: nativePrep.switched, cancelled: nativePrep.cancelled };
+            count: nativePrep.count + 1, switched: nativePrep.switched, cancelled: nativePrep.cancelled, moves: 0, moved: nativePrep.moved };
         // YouTube's own start (loadVideoById plays by itself) is paused, without the touch exception.
         keepHandoverPaused(id);
         muteForPrep(v);
@@ -1126,9 +1128,21 @@
         return 'ok';
     }
 
+    // The end of the buffered range holding [t] (s), -1 when none does.
+    function bufferedEndAt(v, t) {
+        try {
+            var b = v.buffered;
+            for (var i = 0; b && i < b.length; i++) {
+                if (t >= b.start(i) - 0.05 && t <= b.end(i) + 0.05) return b.end(i);
+            }
+        } catch (e) {}
+        return -1;
+    }
+
     function nativePrepareState(id) {
         id = String(id || '');
-        var out = { s: 'loading', t: 0, rs: 0, f: false };
+        // be: the end of what it has buffered from its time on (the app's offline switch and its moves).
+        var out = { s: 'loading', t: 0, rs: 0, f: false, be: -1 };
         if (!id || isMusicSite() || currentVideoId() !== id) {
             out.s = 'gone';
             return JSON.stringify(out);
@@ -1147,12 +1161,37 @@
         if (media) {
             out.t = v.currentTime || 0;
             out.rs = v.readyState;
+            out.be = bufferedEndAt(v, out.t);
             var sought = !(pendingSeek && pendingSeek.id === id && !pendingSeek.applied);
             if (v.readyState >= 3 && !v.seeking && sought && Math.abs(out.t - nativePrep.at) <= NATIVE_READY_NEAR_S) out.s = 'ready';
         } else if (playerErrorShown()) {
             out.s = 'stuck';
         }
         return JSON.stringify(out);
+    }
+
+    // The app's position passed the point before this page was ready (NativeSwitchRule RETARGET):
+    // its player moves to startSec, still paused, muted and held, so the seek happens while the
+    // app's player plays on and the switch needs none. 'ok', 'gone' (another video shown), 'no'
+    // (nothing prepared here, or no media of it yet: the app switches as before).
+    function nativeRetarget(id, startSec) {
+        id = String(id || '');
+        if (!id || isMusicSite() || currentVideoId() !== id) return 'gone';
+        if (nativePrep.id !== id) return 'no';
+        var v = findVideo();
+        if (!v || adActive || v.readyState < 1 || !(holdsVideo(v, id) || lastLoadAt >= nativePrep.since)) return 'no';
+        var at = Math.max(0, Number(startSec) || 0);
+        nativePrep.at = at;
+        nativePrep.moves++;
+        nativePrep.moved++;
+        keepHandoverPaused(id);
+        muteForPrep(v);
+        if (!v.paused) pauseVideo(v);
+        // The point for the readiness check and a later 'playing' recheck, sought now.
+        handoverStarts(id, at);
+        try { v.currentTime = at; } catch (e) {}
+        if (pendingSeek && pendingSeek.id === id) pendingSeek.applied = true;
+        return 'ok';
     }
 
     // The preparing ends; [sound]: the switch (the sound back unless the user muted, or a
@@ -9868,7 +9907,7 @@
             hold: { id: nativeHold.id, held: nativeHold.held, userPaused: userPaused },
             take: { id: nativeTake.id, count: nativeTake.count },
             prep: { id: nativePrep.id, at: nativePrep.at, count: nativePrep.count, switched: nativePrep.switched, cancelled: nativePrep.cancelled,
-                muted: nativePrep.muted, waits: Object.assign({}, nativeWaits) },
+                muted: nativePrep.muted, moves: nativePrep.moves, moved: nativePrep.moved, waits: Object.assign({}, nativeWaits) },
             captions: { id: captionsFor.id, last: captionsFor.last, how: captionsFor.how, tries: captionsFor.tries,
                 offNext: captionsOffNext.id, offDone: captionsOffNext.done },
             seek: pendingSeek ? { id: pendingSeek.id, pos: pendingSeek.pos, applied: !!pendingSeek.applied } : null };
@@ -9981,7 +10020,7 @@
         nativePrepare: function (id, startSec) {
             return nativePrepare(id, startSec);
         },
-        // How the prepared video is doing (JSON: s ready / loading / stuck / gone, t, rs, f).
+        // How the prepared video is doing (JSON: s ready / loading / stuck / gone, t, rs, f, be).
         nativePrepareState: function (id) {
             return nativePrepareState(id);
         },
@@ -9989,6 +10028,11 @@
         // stays paused), with sound. 'ok', 'gone', 'no' (nothing prepared here).
         nativeSwitch: function (id, startSec, play) {
             return nativeSwitch(id, startSec, play);
+        },
+        // The prepared video moves to startSec (the page got ready after the app's position had
+        // passed the point): 'ok', 'gone', 'no'.
+        nativeRetarget: function (id, startSec) {
+            return nativeRetarget(id, startSec);
         },
         // The app no longer switches to it (another video opened): it stays paused here.
         nativePrepareCancel: function (id) {

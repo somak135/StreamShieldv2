@@ -28,17 +28,52 @@ import kotlin.math.abs
  * placement's skip offset (at most 8 s) after a /player answer that scheduled a pre-roll; the page
  * reads that from the response it stripped at the open (shield.js `prerollWaitMs`).
  *
+ * **A page ready late** (final check of 28 Dec 2026 on the emulator, build 5501): the page's paused
+ * player was ready 1.0-2.4 s after it was asked without a pre-roll and 5.5-6.7 s with a 4 s
+ * predicted wait, so with the old leads (2 s; wait + 1.5 s) the native position had passed the
+ * point in 3 of 9 runs, and the switch made the page seek. A seek of m.youtube's player costs
+ * silence even inside what it has buffered (its traces: 0.55 s for a 0.08 s seek with 20 s
+ * buffered ahead, 1.25 s and 2.9 s for 1.2-1.3 s seeks inside the buffer on dQw4w9WgXcQ, 0.8 s for
+ * an 8.6 s one on aqz-KE-bpKQ; the pre-roll's hold-back applies only to a fresh answer's first
+ * media request, not to these). So the leads now cover the measured readiness ([LEAD_MS] 3 s;
+ * the wait + [PREROLL_MARGIN_MS] 3 s), the switch point is where the page actually waits (its
+ * reported time), and a page ready after the native position passed that point by more than
+ * [SYNC_MS] is moved, still paused and muted, to the native position plus [RETARGET_LEAD_MS]
+ * ([Action.RETARGET], at most [MAX_RETARGETS] times, only while the native buffer reaches there
+ * and before [CAP_MS]): its seek then happens while the native player still plays, and the switch
+ * needs none. Only when that is not possible does the switch seek the page as before. Offline the
+ * page can seek only inside what it has buffered ([pageBufferedMs] in [decide]): a ready page whose
+ * buffer does not reach the native position counts as not ready.
+ *
  * Pure, tested on the JVM (NativeSwitchRuleTest).
  */
 object NativeSwitchRule {
     /** The lead without a scheduled pre-roll (ms): the page's /player answer and first data. */
-    const val LEAD_MS = 2_000L
+    const val LEAD_MS = 3_000L
 
-    /** The lead at most (ms; Flow's MAX_WAIT_MS). */
-    const val MAX_LEAD_MS = 8_000L
+    /** The lead at most (ms): Flow's MAX_WAIT_MS (8 s) plus [PREROLL_MARGIN_MS]. */
+    const val MAX_LEAD_MS = 11_000L
 
-    /** Added to a pre-roll's wait: the answer itself and the first data after it (ms). */
-    const val PREROLL_MARGIN_MS = 1_500L
+    /**
+     * Added to a pre-roll's wait: the answer itself, the first data after it and the player's own
+     * first seek to the point (ms; ready 1.5-2.7 s after a 4 s wait on the emulator).
+     */
+    const val PREROLL_MARGIN_MS = 3_000L
+
+    /**
+     * A page ready after the native position passed its point is moved this far ahead of the
+     * native position (ms): its paused seek took 0.55-2.9 s on the emulator, plus one look's slack.
+     */
+    const val RETARGET_LEAD_MS = 4_000L
+
+    /** A move closer than this to the native position would not finish in time: the switch seeks instead (ms). */
+    const val MIN_RETARGET_MS = 2_000L
+
+    /** The page is moved at most this often per preparing; then the switch seeks it, as before. */
+    const val MAX_RETARGETS = 2
+
+    /** Offline, the page's buffer must reach this far past the native position for a seek inside it (ms). */
+    const val PAGE_COVER_MS = 1_000L
 
     /** Less than this buffered ahead of the position: nothing to gain, today's hand-over (ms). */
     const val MIN_AHEAD_MS = 1_500L
@@ -110,6 +145,12 @@ object NativeSwitchRule {
         /** The page is ready at the point and the native position has reached it. */
         SWITCH,
 
+        /**
+         * The page was ready, but the native position passed its point: it moves (paused, muted)
+         * to [Decision.targetMs] while the native player plays on, and is waited for again.
+         */
+        RETARGET,
+
         /** Now, ready or not (the buffer ran out, the native player waits, the user acted, the cap). */
         SWITCH_NOW,
 
@@ -123,38 +164,80 @@ object NativeSwitchRule {
         HAND_OVER
     }
 
-    data class Decision(val action: Action, val why: String, val nextCheckMs: Long = CHECK_MS)
+    data class Decision(val action: Action, val why: String, val nextCheckMs: Long = CHECK_MS, val targetMs: Long = -1L)
 
     /**
      * The switch decision, each time the page is looked at. [nativeMs]: the native position;
-     * [atMs]: where the page waits; [sinceMs]: since the preparing began; [nativeWaiting]: the
-     * native player waits for data; [drained]: its buffer ran out (a player error came);
-     * [userActed]: the user paused, played or sought; [speed]: the playback speed (when to look
-     * again); [online]: Android reports a working network.
+     * [atMs]: where the page was asked to wait; [sinceMs]: since the preparing began;
+     * [nativeWaiting]: the native player waits for data; [drained]: its buffer ran out (a player
+     * error came); [userActed]: the user paused, played or sought; [speed]: the playback speed
+     * (when to look again); [online]: Android reports a working network; [pageMs]: where the
+     * page's player is (its media's time, -1 unknown); [pageBufferedMs]: the end of what it has
+     * buffered there (-1 unknown); [nativeBufferedMs]: the end of the native buffer (-1 unknown);
+     * [retargets]: how often the page was moved already.
      *
      * Offline, a page that is not ready cannot become ready (review of release-final, finding 2:
      * a switch to it left m.youtube on "An error occurred" for good, the 4702 problem the network
      * wait was made for): the native player plays on from its buffer (ABANDON; a pause, play or
      * seek stays with it too), and once that buffer ran out the video is handed over the old way
-     * (HAND_OVER), which waits for the network before the page is asked.
+     * (HAND_OVER), which waits for the network before the page is asked. A ready page whose
+     * buffer does not reach the native position ([PAGE_COVER_MS] past it) could only seek into
+     * nothing offline, and counts as not ready there.
+     *
+     * Ready, the switch point is where the page waits ([pageMs], else [atMs]). The native position
+     * past it by more than [SYNC_MS] (the page was ready late): [Action.RETARGET] to the native
+     * position plus [RETARGET_LEAD_MS] (never past the native buffer's end less
+     * [BUFFER_MARGIN_MS], offline never past the page's buffer less that), while fewer than
+     * [MAX_RETARGETS] moves were made, the move is at least [MIN_RETARGET_MS] ahead and it ends
+     * before [CAP_MS]; else the switch, with the page's seek.
      */
     fun decide(
         page: Page, nativeMs: Long, atMs: Long, sinceMs: Long,
-        nativeWaiting: Boolean, drained: Boolean, userActed: Boolean, speed: Float = 1f, online: Boolean = true
-    ): Decision = when {
-        page == Page.GONE -> Decision(Action.ABANDON, "the page shows another video")
-        !online && page != Page.READY && drained && !userActed -> Decision(Action.HAND_OVER, "offline, the native buffer ran out, the page not ready")
-        !online && page != Page.READY -> Decision(Action.ABANDON, "offline, the page cannot load it")
-        userActed -> Decision(Action.SWITCH_NOW, "the user's pause, play or seek")
-        drained -> Decision(Action.SWITCH_NOW, "the native buffer ran out")
-        sinceMs >= CAP_MS -> Decision(Action.SWITCH_NOW, "not ready after ${CAP_MS / 1000} s")
-        page != Page.READY -> Decision(Action.WAIT, "the page loads")
-        nativeWaiting -> Decision(Action.SWITCH_NOW, "the native player waits for data, the page is ready")
-        nativeMs >= atMs - AT_POINT_MS -> Decision(Action.SWITCH, "at the point")
-        else -> {
-            val left = ((atMs - nativeMs) / speed.coerceAtLeast(0.1f)).toLong()
-            Decision(Action.WAIT, "ready, the native position not at the point yet", left.coerceIn(20L, CHECK_MS))
+        nativeWaiting: Boolean, drained: Boolean, userActed: Boolean, speed: Float = 1f, online: Boolean = true,
+        pageMs: Long = -1L, pageBufferedMs: Long = -1L, nativeBufferedMs: Long = -1L, retargets: Int = 0
+    ): Decision {
+        // Offline, a ready page can only play what it holds.
+        val usable = page == Page.READY && (online || pageBufferedMs >= nativeMs + PAGE_COVER_MS)
+        val point = if (page == Page.READY && pageMs >= 0L) pageMs else atMs
+        return when {
+            page == Page.GONE -> Decision(Action.ABANDON, "the page shows another video")
+            !online && !usable && drained && !userActed -> Decision(Action.HAND_OVER, "offline, the native buffer ran out, the page not ready")
+            !online && !usable -> Decision(Action.ABANDON, "offline, the page cannot load it")
+            userActed -> Decision(Action.SWITCH_NOW, "the user's pause, play or seek")
+            drained -> Decision(Action.SWITCH_NOW, "the native buffer ran out")
+            sinceMs >= CAP_MS -> Decision(Action.SWITCH_NOW, "not ready after ${CAP_MS / 1000} s")
+            page != Page.READY -> Decision(Action.WAIT, "the page loads")
+            nativeWaiting -> Decision(Action.SWITCH_NOW, "the native player waits for data, the page is ready")
+            nativeMs - point > SYNC_MS -> {
+                val target = retargetMs(nativeMs, nativeBufferedMs, if (online) -1L else pageBufferedMs)
+                val late = nativeMs - point
+                if (target != null && retargets < MAX_RETARGETS && sinceMs + (target - nativeMs) < CAP_MS) {
+                    Decision(Action.RETARGET, "the page ready $late ms behind the native position", targetMs = target)
+                } else {
+                    val inside = pageBufferedMs >= nativeMs + PAGE_COVER_MS
+                    Decision(Action.SWITCH, "past the point by $late ms, the page seeks ${if (inside) "inside" else "beyond"} its buffer")
+                }
+            }
+            nativeMs >= point - AT_POINT_MS -> Decision(Action.SWITCH, "at the point")
+            else -> {
+                val left = ((point - nativeMs) / speed.coerceAtLeast(0.1f)).toLong()
+                Decision(Action.WAIT, "ready, the native position not at the point yet", left.coerceIn(20L, CHECK_MS))
+            }
         }
+    }
+
+    /**
+     * Where a page ready late moves to: [nativeMs] + [RETARGET_LEAD_MS], never past the native
+     * buffer's end ([nativeBufferedMs]; -1 unknown: nothing to bridge) nor, offline, the page's own
+     * ([pageBufferedMs], -1 online: not limited) less [BUFFER_MARGIN_MS]; null when that leaves
+     * less than [MIN_RETARGET_MS].
+     */
+    fun retargetMs(nativeMs: Long, nativeBufferedMs: Long, pageBufferedMs: Long = -1L): Long? {
+        if (nativeBufferedMs < 0L) return null
+        var end = nativeBufferedMs - BUFFER_MARGIN_MS
+        if (pageBufferedMs >= 0L) end = minOf(end, pageBufferedMs - BUFFER_MARGIN_MS)
+        val target = minOf(nativeMs + RETARGET_LEAD_MS, end)
+        return if (target - nativeMs >= MIN_RETARGET_MS) target else null
     }
 
     /** At the switch, the page's player seeks to the native position ([pageMs]: where it is). */

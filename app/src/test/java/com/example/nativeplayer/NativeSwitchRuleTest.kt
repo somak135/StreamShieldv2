@@ -36,21 +36,22 @@ class NativeSwitchRuleTest {
 
     @Test
     fun leadFollowsThePrerollWait() {
-        assertEquals(2_000L, NativeSwitchRule.leadMs(0L))
-        assertEquals(2_000L, NativeSwitchRule.leadMs(-1L))
+        // The page was ready 1.0-2.4 s after it was asked without a pre-roll (emulator, 28 Dec 2026).
+        assertEquals(3_000L, NativeSwitchRule.leadMs(0L))
+        assertEquals(3_000L, NativeSwitchRule.leadMs(-1L))
         // A short skip offset: never under the plain lead.
-        assertEquals(2_000L, NativeSwitchRule.leadMs(400L))
-        // m.youtube's usual ~4 s backoff (0.8 x a 5 s skip offset) plus the answer and first data.
-        assertEquals(5_500L, NativeSwitchRule.leadMs(4_000L))
-        assertEquals(8_000L, NativeSwitchRule.leadMs(8_000L))
-        assertEquals(8_000L, NativeSwitchRule.leadMs(60_000L))
+        assertEquals(3_400L, NativeSwitchRule.leadMs(400L))
+        // m.youtube's usual ~4 s backoff (0.8 x a 5 s skip offset): ready 5.5-6.7 s after the ask.
+        assertEquals(7_000L, NativeSwitchRule.leadMs(4_000L))
+        assertEquals(11_000L, NativeSwitchRule.leadMs(8_000L))
+        assertEquals(11_000L, NativeSwitchRule.leadMs(60_000L))
     }
 
     @Test
     fun targetStaysInsideTheNativeBuffer() {
         // Plenty buffered: position + lead.
-        assertEquals(62_000L, NativeSwitchRule.targetMs(60_000L, 90_000L, 0L))
-        assertEquals(65_500L, NativeSwitchRule.targetMs(60_000L, 90_000L, 4_000L))
+        assertEquals(63_000L, NativeSwitchRule.targetMs(60_000L, 90_000L, 0L))
+        assertEquals(67_000L, NativeSwitchRule.targetMs(60_000L, 90_000L, 4_000L))
         // Never past the buffer's end (less a margin).
         assertEquals(62_500L, NativeSwitchRule.targetMs(60_000L, 63_000L, 4_000L))
         // Too little buffered to bridge anything: today's hand-over.
@@ -71,9 +72,67 @@ class NativeSwitchRuleTest {
         assertEquals(200L, early.nextCheckMs)
         assertEquals(250L, NativeSwitchRule.decide(Page.READY, 61_500L, 62_000L, 1_500L, false, false, false, speed = 2f).nextCheckMs)
         assertEquals(NativeSwitchRule.CHECK_MS, NativeSwitchRule.decide(Page.READY, 50_000L, 62_000L, 1_000L, false, false, false).nextCheckMs)
-        // At the point (within a check's slack), or past it (a pre-roll's wait): switch.
+        // At the point (within a check's slack), or past it with nothing known of the native buffer: switch.
         assertEquals(Action.SWITCH, NativeSwitchRule.decide(Page.READY, 61_950L, 62_000L, 2_000L, false, false, false).action)
         assertEquals(Action.SWITCH, NativeSwitchRule.decide(Page.READY, 66_000L, 62_000L, 6_000L, false, false, false).action)
+        // Up to SYNC_MS past the point the page needs no seek: switch, no move.
+        assertEquals(Action.SWITCH, NativeSwitchRule.decide(Page.READY, 62_300L, 62_000L, 3_000L, false, false, false,
+            pageMs = 62_000L, nativeBufferedMs = 90_000L).action)
+    }
+
+    @Test
+    fun theSwitchPointIsWhereThePageWaits() {
+        // Asked for 99.230 s, YouTube's start left it at 99.000 s: the native position reaching 99.0 switches.
+        assertEquals(Action.SWITCH, NativeSwitchRule.decide(Page.READY, 98_950L, 99_230L, 3_000L, false, false, false, pageMs = 99_000L).action)
+        val early = NativeSwitchRule.decide(Page.READY, 98_700L, 99_230L, 3_000L, false, false, false, pageMs = 99_000L)
+        assertEquals(Action.WAIT, early.action)
+        assertEquals(300L, early.nextCheckMs)
+        // Not ready: the page's time does not count (still seeking there).
+        assertEquals(Action.WAIT, NativeSwitchRule.decide(Page.LOADING, 99_500L, 99_230L, 3_000L, false, false, false, pageMs = 0L).action)
+    }
+
+    @Test
+    fun aPageReadyLateMovesAheadInsteadOfSeekingAtTheSwitch() {
+        // The final check's t1c: asked at 99.230 s, ready 6.7 s later with the native position at
+        // 100.501 s (1.27 s past; its seek at the switch cost 2.9 s of silence). The native buffer
+        // reaches 131 s: the page moves to 104.5 s while the native player plays on.
+        val late = NativeSwitchRule.decide(Page.READY, 100_501L, 99_230L, 6_700L, false, false, false,
+            pageMs = 99_230L, pageBufferedMs = 120_000L, nativeBufferedMs = 131_000L)
+        assertEquals(Action.RETARGET, late.action)
+        assertEquals(104_501L, late.targetMs)
+        // A second time, still moved (at most MAX_RETARGETS).
+        assertEquals(Action.RETARGET, NativeSwitchRule.decide(Page.READY, 105_000L, 104_501L, 10_000L, false, false, false,
+            pageMs = 104_501L, nativeBufferedMs = 131_000L, retargets = 1).action)
+        // Moves spent: the switch, with the page's seek (inside or beyond its buffer).
+        val spent = NativeSwitchRule.decide(Page.READY, 100_501L, 99_230L, 6_700L, false, false, false,
+            pageMs = 99_230L, pageBufferedMs = 120_000L, nativeBufferedMs = 131_000L, retargets = NativeSwitchRule.MAX_RETARGETS)
+        assertEquals(Action.SWITCH, spent.action)
+        assertTrue(spent.why, spent.why.contains("inside"))
+        assertTrue(NativeSwitchRule.decide(Page.READY, 100_501L, 99_230L, 6_700L, false, false, false,
+            pageMs = 99_230L, pageBufferedMs = 100_000L, nativeBufferedMs = 131_000L, retargets = 2).why.contains("beyond"))
+        // The native buffer ends too soon for a move to finish: the switch.
+        assertEquals(Action.SWITCH, NativeSwitchRule.decide(Page.READY, 100_501L, 99_230L, 6_700L, false, false, false,
+            pageMs = 99_230L, nativeBufferedMs = 102_500L).action)
+        // A move that would end after the cap: the switch.
+        assertEquals(Action.SWITCH, NativeSwitchRule.decide(Page.READY, 100_501L, 99_230L, 16_500L, false, false, false,
+            pageMs = 99_230L, nativeBufferedMs = 131_000L).action)
+        // The user's action, a drained buffer and a waiting native player still switch at once.
+        assertEquals(Action.SWITCH_NOW, NativeSwitchRule.decide(Page.READY, 100_501L, 99_230L, 6_700L, false, false, userActed = true,
+            pageMs = 99_230L, nativeBufferedMs = 131_000L).action)
+        assertEquals(Action.SWITCH_NOW, NativeSwitchRule.decide(Page.READY, 100_501L, 99_230L, 6_700L, nativeWaiting = true, drained = false, userActed = false,
+            pageMs = 99_230L, nativeBufferedMs = 131_000L).action)
+    }
+
+    @Test
+    fun aMoveStaysInsideTheBuffers() {
+        assertEquals(64_000L, NativeSwitchRule.retargetMs(60_000L, 90_000L))
+        assertEquals(62_500L, NativeSwitchRule.retargetMs(60_000L, 63_000L))
+        assertEquals(62_000L, NativeSwitchRule.retargetMs(60_000L, 62_500L))
+        assertNull(NativeSwitchRule.retargetMs(60_000L, 62_400L))
+        assertNull("the native buffer unknown", NativeSwitchRule.retargetMs(60_000L, -1L))
+        // Offline: also inside the page's own buffer.
+        assertEquals(62_500L, NativeSwitchRule.retargetMs(60_000L, 90_000L, pageBufferedMs = 63_000L))
+        assertNull(NativeSwitchRule.retargetMs(60_000L, 90_000L, pageBufferedMs = 62_000L))
     }
 
     @Test
@@ -98,9 +157,22 @@ class NativeSwitchRuleTest {
         assertEquals(Action.ABANDON, NativeSwitchRule.decide(Page.LOADING, 70_000L, 62_000L, NativeSwitchRule.CAP_MS, false, false, false, online = false).action)
         // Its buffer ran out: today's hand-over, which waits for the network.
         assertEquals(Action.HAND_OVER, NativeSwitchRule.decide(Page.LOADING, 61_000L, 62_000L, 3_000L, false, drained = true, userActed = false, online = false).action)
-        // Ready at the point: its media is there, the switch goes on as online.
-        assertEquals(Action.SWITCH_NOW, NativeSwitchRule.decide(Page.READY, 61_000L, 62_000L, 3_000L, false, drained = true, userActed = false, online = false).action)
-        assertEquals(Action.SWITCH, NativeSwitchRule.decide(Page.READY, 62_000L, 62_000L, 3_000L, false, false, false, online = false).action)
+        // Ready at the point with its media buffered past the native position: the switch goes on as online.
+        assertEquals(Action.SWITCH_NOW, NativeSwitchRule.decide(Page.READY, 61_000L, 62_000L, 3_000L, false, drained = true, userActed = false,
+            online = false, pageMs = 62_000L, pageBufferedMs = 80_000L).action)
+        assertEquals(Action.SWITCH, NativeSwitchRule.decide(Page.READY, 62_000L, 62_000L, 3_000L, false, false, false,
+            online = false, pageMs = 62_000L, pageBufferedMs = 80_000L).action)
+        // Ready, but its buffer does not reach the native position (or is not known): it could only
+        // seek into nothing offline, so it counts as not ready.
+        assertEquals(Action.ABANDON, NativeSwitchRule.decide(Page.READY, 66_000L, 62_000L, 6_000L, false, false, false,
+            online = false, pageMs = 62_000L, pageBufferedMs = 66_500L, nativeBufferedMs = 90_000L).action)
+        assertEquals(Action.HAND_OVER, NativeSwitchRule.decide(Page.READY, 66_000L, 62_000L, 6_000L, false, drained = true, userActed = false,
+            online = false, pageMs = 62_000L).action)
+        // Ready late offline with its buffer far enough: moved inside that buffer only.
+        val moved = NativeSwitchRule.decide(Page.READY, 66_000L, 62_000L, 6_000L, false, false, false,
+            online = false, pageMs = 62_000L, pageBufferedMs = 69_000L, nativeBufferedMs = 90_000L)
+        assertEquals(Action.RETARGET, moved.action)
+        assertEquals(68_500L, moved.targetMs)
     }
 
     @Test

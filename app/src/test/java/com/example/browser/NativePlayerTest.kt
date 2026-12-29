@@ -1439,8 +1439,8 @@ class NativePlayerTest {
     private var nativeWaiting = false
 
     /** The page's answer to nativePrepareState. */
-    private fun prepSays(s: String, t: Double = 0.0, f: Boolean = false) {
-        val json = JSONObject().put("s", s).put("t", t).put("rs", if (s == "ready") 4 else 0).put("f", f).toString()
+    private fun prepSays(s: String, t: Double = 0.0, f: Boolean = false, be: Double = -1.0) {
+        val json = JSONObject().put("s", s).put("t", t).put("rs", if (s == "ready") 4 else 0).put("f", f).put("be", be).toString()
         AnsweringWebView.answers["nativePrepareState("] = { JSONObject.quote(json) }
     }
 
@@ -1475,23 +1475,24 @@ class NativePlayerTest {
         settle(maxMs = 100)
         assertEquals("still native while the page prepares", "nativeVid01", c.nativeVideo.value)
         assertTrue(scripts().toString(), scripts().any { "setConfig(" in it && "\"nativePrepare\":\"nativeVid01\"" in it })
-        assertTrue(scripts().toString(), scripts().any { "nativePrepare(\"nativeVid01\", 42.000)" in it })
+        assertTrue(scripts().toString(), scripts().any { "nativePrepare(\"nativeVid01\", 43.000)" in it })
         // Loading: nothing switches, whatever the time.
         advance(3_000)
         assertEquals("nativeVid01", c.nativeVideo.value)
         // Ready, the native position not at the point yet: still native.
-        prepSays("ready", 42.0)
-        nativePos = 41_500L
+        prepSays("ready", 43.0)
+        nativePos = 42_500L
         advance(500)
         assertEquals("nativeVid01", c.nativeVideo.value)
         assertFalse(scripts().toString(), scripts().any { "nativeSwitch(" in it })
         // At the point: the switch, once.
-        nativePos = 42_010L
+        nativePos = 43_010L
         advance(600)
         assertNull(c.nativeVideo.value)
         val switches = scripts().filter { "nativeSwitch(" in it }
         assertEquals(switches.toString(), 1, switches.size)
-        assertTrue(switches.first(), "nativeSwitch(\"nativeVid01\", 42.010, true)" in switches.first())
+        assertTrue(switches.first(), "nativeSwitch(\"nativeVid01\", 43.010, true)" in switches.first())
+        assertFalse("ready in time: never moved", scripts().any { "nativeRetarget(" in it })
         assertFalse("no second load", scripts().any { "nativeFallback(" in it })
         val last = scripts().last { "setConfig(" in it }
         assertTrue(last, "\"nativePrepare\":\"\"" in last && "\"nativeVideo\":\"\"" in last)
@@ -1509,9 +1510,93 @@ class NativePlayerTest {
         val (_, c) = preparing(wait = "4000")
         assertTrue(NativeTestFallback.prepareHandler!!.invoke("HTTP 403"))
         settle(maxMs = 100)
-        // 40 s + 5.5 s would pass the buffer's end (44 s): 43.5 s.
+        // 40 s + 7 s (the wait + 3 s) would pass the buffer's end (44 s): 43.5 s.
         assertTrue(scripts().toString(), scripts().any { "nativePrepare(\"nativeVid01\", 43.500)" in it })
         assertEquals("nativeVid01", c.nativeVideo.value)
+    }
+
+    /**
+     * The page ready only after the native position passed its point (the final check's pre-roll
+     * runs: a seek at the switch cost 1-3 s of silence): it moves ahead, still paused, while the
+     * native player plays on, and the switch comes at the new point with no seek. Moves are spent
+     * after MAX_RETARGETS: then the switch seeks it, as before.
+     */
+    @Test
+    fun `prepared page ready late moves ahead`() {
+        nativeBuffered = 80_000L
+        AnsweringWebView.answers["nativeRetarget("] = { "\"ok\"" }
+        val (_, c) = preparing()
+        assertTrue(NativeTestFallback.prepareHandler!!.invoke("HTTP 403"))
+        settle(maxMs = 100)
+        assertTrue(scripts().toString(), scripts().any { "nativePrepare(\"nativeVid01\", 43.000)" in it })
+        // Ready, but the native position is 1.3 s past the point.
+        nativePos = 44_300L
+        prepSays("ready", 43.0, be = 60.0)
+        advance(600)
+        assertEquals("still native", "nativeVid01", c.nativeVideo.value)
+        assertTrue(scripts().toString(), scripts().any { "nativeRetarget(\"nativeVid01\", 48.300)" in it })
+        assertFalse(scripts().any { "nativeSwitch(" in it })
+        // Seeking there: loading.
+        prepSays("loading")
+        nativePos = 45_000L
+        advance(600)
+        assertEquals("nativeVid01", c.nativeVideo.value)
+        // Ready at the new point before the native position: the switch once it gets there.
+        prepSays("ready", 48.3, be = 70.0)
+        nativePos = 48_000L
+        advance(600)
+        assertEquals("nativeVid01", c.nativeVideo.value)
+        nativePos = 48_310L
+        advance(600)
+        assertNull(c.nativeVideo.value)
+        val switches = scripts().filter { "nativeSwitch(" in it }
+        assertEquals(switches.toString(), 1, switches.size)
+        assertTrue(switches.first(), "nativeSwitch(\"nativeVid01\", 48.310, true)" in switches.first())
+        assertEquals(1, scripts().count { "nativeRetarget(" in it })
+        assertFalse("no second load", scripts().any { "nativeFallback(" in it })
+    }
+
+    /** A page that stays late after MAX_RETARGETS moves, or cannot move: the switch, with its seek. */
+    @Test
+    fun `prepared page late twice then switches`() {
+        nativeBuffered = 80_000L
+        AnsweringWebView.answers["nativeRetarget("] = { "\"ok\"" }
+        val (_, c) = preparing()
+        assertTrue(NativeTestFallback.prepareHandler!!.invoke("HTTP 403"))
+        settle(maxMs = 100)
+        nativePos = 44_300L
+        prepSays("ready", 43.0)
+        advance(600)
+        // Ready again, late again (the page still answers its old time).
+        nativePos = 49_000L
+        prepSays("ready", 48.3)
+        advance(600)
+        assertEquals(2, scripts().count { "nativeRetarget(" in it })
+        assertEquals("nativeVid01", c.nativeVideo.value)
+        nativePos = 53_500L
+        prepSays("ready", 53.0)
+        advance(600)
+        assertNull("moves spent: switched", c.nativeVideo.value)
+        assertEquals(2, scripts().count { "nativeRetarget(" in it })
+        assertTrue(scripts().toString(), scripts().any { "nativeSwitch(\"nativeVid01\", 53.500, true)" in it })
+    }
+
+    /** A page that cannot move (no media of it yet: 'no'): the next look switches, with its seek. */
+    @Test
+    fun `prepared page refusing to move switches`() {
+        nativeBuffered = 80_000L
+        AnsweringWebView.answers["nativeRetarget("] = { "\"no\"" }
+        val (_, c) = preparing()
+        assertTrue(NativeTestFallback.prepareHandler!!.invoke("HTTP 403"))
+        settle(maxMs = 100)
+        nativePos = 44_300L
+        prepSays("ready", 43.0)
+        advance(600)
+        assertEquals(1, scripts().count { "nativeRetarget(" in it })
+        nativePos = 44_800L
+        advance(600)
+        assertNull(c.nativeVideo.value)
+        assertTrue(scripts().toString(), scripts().any { "nativeSwitch(\"nativeVid01\", 44.800, true)" in it })
     }
 
     /** The user's pause while the page prepares: the switch now, paused (paused stays paused). */
@@ -1598,7 +1683,7 @@ class NativePlayerTest {
             assertFalse(scripts().any { "nativePrepare(\"nativeVid01\"" in it })
             book.refusedForGood(403)
             settle({ scripts().any { "nativePrepare(\"nativeVid01\"" in it } }, maxMs = 2_000)
-            assertTrue(scripts().toString(), scripts().any { "nativePrepare(\"nativeVid01\", 42.000)" in it })
+            assertTrue(scripts().toString(), scripts().any { "nativePrepare(\"nativeVid01\", 43.000)" in it })
             assertEquals("still native while the page prepares", "nativeVid01", c.nativeVideo.value)
             assertFalse(scripts().any { "nativeFallback(" in it })
         } finally {
